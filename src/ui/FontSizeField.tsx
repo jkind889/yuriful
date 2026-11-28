@@ -26,6 +26,8 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
   const draft = useRef<{ target: string | null } | null>(null)
   /** Keys held down in the field: input that comes with none is a value arriving whole. */
   const held = useRef(new Set<string>())
+  /** Enter, or an Esc that discarded a draft, is down: the keyboard leaves the field when it is let go. */
+  const releasing = useRef<string | null>(null)
 
   // The field never shows a stale draft: the text's size changed by anything else (Undo, a corner
   // scale, a new selection) or another text is selected, and the field shows the current size.
@@ -84,15 +86,18 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
     held.current.add(e.code || e.key)
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Enter') {
-      e.preventDefault() // nothing reaches the text that gets the keyboard back
+      // The keyboard goes back on the key's release: a held Enter's repeats stay here and never
+      // reach the text as line breaks.
+      e.preventDefault()
       commit()
-      release()
+      releasing.current = e.key
     } else if (e.key === 'Escape') {
-      // With nothing typed, Esc does nothing and the keyboard stays in the field, as it always did.
+      // With nothing typed, Esc does nothing and the keyboard stays in the field, as it always did
+      // (a held Esc's repeats after a discard land here too, and so never leave the edit).
       if (draft.current === null) return
       e.preventDefault()
       discard()
-      release()
+      releasing.current = e.key
     } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault()
       const target = draft.current?.target ?? editor.fontSizeTarget()
@@ -127,12 +132,24 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
       disabled={disabled}
       defaultValue={shown}
       onKeyDown={onKeyDown}
-      onKeyUp={(e) => held.current.delete(e.code || e.key)}
+      onKeyUp={(e) => {
+        held.current.delete(e.code || e.key)
+        // macOS sends no keyup for a key let go while Cmd is down: Cmd's own release clears them all.
+        if (e.key === 'Meta') held.current.clear()
+        if (releasing.current === e.key) {
+          releasing.current = null
+          release()
+        }
+      }}
       onInput={onInput}
       onMouseDown={onMouseDown}
-      onFocus={() => held.current.clear()}
+      onFocus={() => {
+        held.current.clear()
+        releasing.current = null
+      }}
       onBlur={() => {
         held.current.clear()
+        releasing.current = null
         commit()
       }}
     />

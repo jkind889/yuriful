@@ -221,3 +221,80 @@ test('a locked selection copies and cuts nothing; a foreign clipboard pasted on 
   await undoButton(page).click()
   await expect(undoButton(page)).toBeDisabled() // only the lock was recorded
 })
+
+test('cut a frame and paste it: it keeps its name, its contents move with it, a locked member stays behind loose', async ({ page }) => {
+  await row(page, 'cover').click()
+  await page.keyboard.press('Control+Shift+L')
+  await row(page, 'L').click()
+  await page.keyboard.press('Control+x')
+  await expect.poll(async () => (await storedDoc(page)).frames?.map((f) => f.id)).toEqual(['U'])
+  expect((await objects(page)).map((o) => [o.id, o.frameId])).toEqual([['cover', undefined], ['u', 'U']])
+  await pointAt(page, 760, 450)
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await storedDoc(page)).frames?.length).toBe(2)
+  const doc = await storedDoc(page)
+  const frame = doc.frames![1]!
+  expect(frame).toMatchObject({ name: 'LOONA [X X]', width: 460, height: 520 })
+  expect((doc.objects as Rec[]).filter((o) => o.frameId === frame.id).map((o) => o.text)).toEqual([REVIEW_TEXT])
+  expect((doc.objects as Rec[]).filter((o) => o.type === 'image')).toHaveLength(1) // the locked cover, not doubled
+  // Pasted again while that name is on the board, it is a copy.
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await storedDoc(page)).frames?.map((f) => f.name)).toEqual(['UNFORGIVEN', 'LOONA [X X]', 'LOONA [X X] copy'])
+})
+
+test('in a zoomed and panned view a turned card lands under the pointer, and in the middle of the view from a panel; a cut picture pasted after a reload is left out with a message', async ({ page }) => {
+  const view = { zoom: 0.8, panX: 20, panY: 10 }
+  await openBlank(page)
+  await seedRaw(page, 3, {
+    ...board,
+    viewport: view,
+    objects: [
+      { id: 't', type: 'text', text: 'Butterfly (나비)\nsoars', spans: [{ start: 0, end: 9, bold: true }], headings: [1], left: 120, top: 120, angle: 25, width: 260, fontSize: 18, frameId: 'L', surface: 'card' },
+      { id: 'cover', type: 'image', assetId: 'art', left: 120, top: 300, angle: 0, scaleX: 1, scaleY: 1, frameId: 'L' },
+      { id: 'cap', type: 'text', text: 'Cover, 2019', left: 120, top: 384, angle: 0, width: 120, fontSize: 14, frameId: 'L', captionOf: 'cover' },
+    ],
+  }, [{ id: 'art', name: 'Cover.png', width: 120, height: 80 }])
+  await openApp(page)
+  const host = (await page.locator('.canvas-host').boundingBox())!
+  const toPage = (x: number, y: number) => ({ x: host.x + x * view.zoom + view.panX, y: host.y + y * view.zoom + view.panY })
+  const centreOf = (id: string) => page.evaluate((id) => {
+    const r = document.querySelector('.scene-layer [data-id="' + id + '"]')!.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, id)
+
+  await row(page, 't').click()
+  await page.keyboard.press('Control+c')
+  const p = toPage(700, 250) // inside UNFORGIVEN
+  await page.mouse.move(p.x, p.y)
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const copy = (await objects(page))[3]!
+  expect(copy).toMatchObject({ angle: 25, frameId: 'U', surface: 'card', fontSize: 18 })
+  const c = await centreOf(copy.id)
+  expect(Math.abs(c.x - p.x)).toBeLessThan(2)
+  expect(Math.abs(c.y - p.y)).toBeLessThan(2)
+
+  const panel = (await page.locator('.inspector').boundingBox())!
+  await page.mouse.move(panel.x + 20, panel.y + 10)
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await objects(page)).length).toBe(5)
+  const mid = await centreOf((await objects(page))[4]!.id)
+  expect(Math.abs(mid.x - (host.x + host.width / 2))).toBeLessThan(2)
+  expect(Math.abs(mid.y - (host.y + host.height / 2))).toBeLessThan(2)
+
+  // The picture and its caption, cut: after a reload its bytes are gone from this device.
+  await row(page, 'cover').click()
+  await page.keyboard.press('Control+x')
+  await expect.poll(async () => (await objects(page)).some((o) => o.id === 'cover' || o.id === 'cap')).toBe(false)
+  await waitSaved(page)
+  await page.reload()
+  await expect(page.locator('.toolbar')).toBeVisible()
+  const q = toPage(300, 250)
+  await page.mouse.click(q.x, q.y)
+  await page.keyboard.press('Control+v')
+  await expect(page.getByText('An image was not pasted: it is no longer on this board.')).toBeVisible()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const caption = (await objects(page))[3]!
+  expect(caption).toMatchObject({ text: 'Cover, 2019' })
+  expect(caption.captionOf).toBeUndefined()
+})

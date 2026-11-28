@@ -420,8 +420,10 @@ describe('paste (C5 to C7, C9 to C12)', () => {
 
     const reloaded = await board([], [img('other', 0, 0)]) // a1 still on the board
     paste(new Map([[BOARD_CLIPBOARD_TYPE, raw]]))
-    expect(reloaded.doc().frames.map((f) => f.name)).toEqual(['LOONA [X X] copy'])
+    expect(reloaded.doc().frames.map((f) => f.name)).toEqual(['LOONA [X X]']) // no frame here has the name: it is kept
     expect(reloaded.doc().objects).toHaveLength(5)
+    paste(new Map([[BOARD_CLIPBOARD_TYPE, raw]]))
+    expect(reloaded.doc().frames.map((f) => f.name)).toEqual(['LOONA [X X]', 'LOONA [X X] copy'])
   })
 
   it('leaves out an image whose picture is not in this session: its caption arrives as ordinary text; nothing left, nothing happens (C9)', async () => {
@@ -503,6 +505,7 @@ describe('cut (C8)', () => {
     // cut, then paste: a move, nothing doubled
     paste(data)
     expect(b.doc().frames).toHaveLength(2)
+    expect(b.doc().frames.map((f) => f.name)).toContain('LOONA [X X]') // moved, not renamed "… copy"
     expect(b.doc().objects).toHaveLength(OBJECTS.length)
     expect(b.doc().objects.filter((o) => o.type === 'text' && o.text === 'Cover (커버)')).toHaveLength(1)
   })

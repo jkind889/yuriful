@@ -2884,10 +2884,13 @@ export class Editor {
     const board = this.snapshot()
     const pasting = 'at' in place
     const copiedOwners = new Map<string, string>()
+    // A copy is named "… copy", except a pasted frame whose name no frame on the board has: cut then
+    // paste is a move, and the frame keeps its name.
+    const names = new Set(board.frames.map((rec) => rec.name))
     const frames = scene.frames.map((rec) => {
       const id = newId()
       copiedOwners.set(rec.id, id)
-      const copy = { ...rec, id, name: normalizeFrameName(rec.name.slice(0, 75) + ' copy') }
+      const copy = { ...rec, id, name: pasting && !names.has(rec.name) ? rec.name : normalizeFrameName(rec.name.slice(0, 75) + ' copy') }
       delete copy.locked
       return copy
     })
