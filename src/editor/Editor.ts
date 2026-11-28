@@ -67,9 +67,10 @@ import { ABSENT } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
 import { hydrateBoard } from '../persistence/hydrate.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
-import { isConfirmKey, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
+import { isConfirmKey, isEditableTarget, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { ShortcutAction } from '../input/shortcuts.ts'
 import { AssetCache, isImageFile, readImageFile } from './assets.ts'
+import { BOARD_CLIPBOARD_TYPE, decodeBoardClipboard, encodeBoardClipboard } from './boardClipboard.ts'
 import { CROP_HIT_TOLERANCE, cropCursor, cropOverlay, drawCropOverlay } from './cropLayer.ts'
 import type { CaptionSnapPreview } from './captionSnapLayer.ts'
 import { DomScene } from './domScene.ts'
@@ -394,6 +395,10 @@ export class Editor {
   private readonly wheel = new WheelLatch()
   /** The last press on the canvas applied a crop (so the double-click it may begin does not reopen one). */
   private pressAppliedCrop = false
+  /** The last mouse position (client pixels) while it was over the board, or null: where a paste lands. */
+  private pointer: { x: number; y: number } | null = null
+  /** The last key pressed is still held and repeating (a paste it triggers adds nothing). */
+  private keyRepeating = false
   /** The press that began the current double-click followed a press that applied a crop. */
   private dblClickAfterCrop = false
   /** Everything the editor does with text (see `textAdapter.ts`). */
@@ -1751,6 +1756,48 @@ export class Editor {
         e.returnValue = ''
       }
     }
+    // Copy, cut and paste of board objects (rules C1 to C12): the browser's own events, so the keys and
+    // the Edit menu both work and no permission is asked. Bubble phase on the document: a panel that
+    // stops a paste on its way up keeps it.
+    const onCopy = (e: ClipboardEvent) => this.copyToClipboard(e, false)
+    const onCut = (e: ClipboardEvent) => this.copyToClipboard(e, true)
+    const onPaste = (e: ClipboardEvent) => this.pasteFromClipboard(e)
+    // Where a paste lands: the last mouse position, while it was over the board (not over a panel,
+    // the header or the toolbar). The only state a paste remembers.
+    const onPointer = (e: MouseEvent) => {
+      this.pointer = e.target instanceof Node && this.host.contains(e.target) ? { x: e.clientX, y: e.clientY } : null
+    }
+    // Out of the window: nothing is under the pointer any more.
+    const onPointerLeave = (e: MouseEvent) => {
+      if (e.relatedTarget === null) this.pointer = null
+    }
+    // A held key's repeat (an auto-repeating Ctrl/Cmd+V pastes once per press).
+    const onKeyRepeat = (e: KeyboardEvent) => {
+      this.keyRepeating = e.repeat
+    }
+    const onKeyRelease = () => {
+      this.keyRepeating = false
+    }
+    document.addEventListener('copy', onCopy)
+    document.addEventListener('cut', onCut)
+    document.addEventListener('paste', onPaste)
+    window.addEventListener('mousemove', onPointer, { capture: true })
+    window.addEventListener('mousedown', onPointer, { capture: true })
+    document.addEventListener('mouseout', onPointerLeave, { capture: true })
+    window.addEventListener('keydown', onKeyRepeat, { capture: true })
+    window.addEventListener('keyup', onKeyRelease, { capture: true })
+    this.cleanups.push(() => {
+      document.removeEventListener('copy', onCopy)
+      document.removeEventListener('cut', onCut)
+      document.removeEventListener('paste', onPaste)
+      window.removeEventListener('mousemove', onPointer, { capture: true })
+      window.removeEventListener('mousedown', onPointer, { capture: true })
+      document.removeEventListener('mouseout', onPointerLeave, { capture: true })
+      window.removeEventListener('keydown', onKeyRepeat, { capture: true })
+      window.removeEventListener('keyup', onKeyRelease, { capture: true })
+      this.pointer = null
+    })
+
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
@@ -2661,11 +2708,23 @@ export class Editor {
   deleteSelection() {
     if (!this.editable || this.busy || this.selectionLocked()) return
     this.finishEditing()
+    this.removeSelection(false)
+  }
+
+  /**
+   * Removes the selection as one undo step, with the attached captions of removed images (a locked
+   * caption stays, detached). Deleting a frame keeps its contents: they become loose (rule O6).
+   * `withContents` (Cut) also removes the unlocked contents of selected frames; locked ones stay, loose.
+   */
+  private removeSelection(withContents: boolean) {
     const objs = this.canvas.getActiveObjects()
     if (objs.length === 0) return
-    // Deleting a frame keeps its contents: they become loose (rule O6).
     const doomed = new Set<FabricObject>(objs)
-    const deletedImages = new Set(objs.filter(isImage).map(idOf))
+    if (withContents) {
+      const frames = new Set(objs.filter(isFrame).map(idOf))
+      for (const o of this.canvas.getObjects()) if (!isLocked(o) && ownerOf(o) !== undefined && frames.has(ownerOf(o))) doomed.add(o)
+    }
+    const deletedImages = new Set([...doomed].filter(isImage).map(idOf))
     for (const o of this.canvas.getObjects()) {
       const parent = captionOf(o)
       if (parent === undefined || !deletedImages.has(parent)) continue
@@ -2696,9 +2755,25 @@ export class Editor {
     this.canvas.requestRenderAll()
   }
 
-  /** The font size of the one selected text (headings keep their ratio). One undo step per text, coalesced. */
-  setFontSize(size: number) {
+  /**
+   * The font size of the one selected text (headings keep their ratio). One undo step per text,
+   * coalesced. `forText` (the Font size field): only while that text is still the one selected.
+   */
+  setFontSize(size: number, forText?: string | null) {
+    if (forText !== undefined && (forText === null || forText !== this.fontSizeTarget())) return
     this.text.setFontSize(size)
+  }
+
+  /** The id of the one selected unlocked text, whose size the Font size field sets; null otherwise. */
+  fontSizeTarget(): string | null {
+    const objs = this.canvas.getActiveObjects()
+    const only = objs.length === 1 ? objs[0] : undefined
+    return only && this.text.isText(only) && !isLocked(only) ? (idOf(only) ?? null) : null
+  }
+
+  /** Gives the keyboard back to the text being edited (its caret or range as they were); false when none is. */
+  focusEditedText(): boolean {
+    return this.text.focusEdit()
   }
 
   // ---- text formatting ----------------------------------------------------------------------
@@ -2772,28 +2847,61 @@ export class Editor {
   duplicateSelection() {
     if (!this.editable || this.busy || this.selectionLocked() || this.canvas.getActiveObjects().length === 0) return
     this.finishEditing()
-    const selected = new Set(this.selectedIds())
-    const scene = this.snapshot()
     const offset = 24 / this.getViewport().zoom
+    this.addCopies(this.copySource(), { dx: offset, dy: offset })
+  }
+
+  /**
+   * What Duplicate, Copy and Cut take from the board: the selected frames, the selected objects, the
+   * contents of selected frames (also ones not selected) and the attached captions of copied images,
+   * each exactly once, back to front. `unlockedOnly` (Cut) leaves out every locked thing.
+   */
+  private copySource(unlockedOnly = false): { scene: Scene; selected: Set<string> } {
+    const selected = new Set(this.selectedIds())
+    const board = this.snapshot()
+    const frames = board.frames.filter((rec) => selected.has(rec.id) && !(unlockedOnly && rec.locked))
+    const frameIds = new Set(frames.map((rec) => rec.id))
+    const taken = (rec: Scene['objects'][number]) => !(unlockedOnly && rec.locked)
+    const chosen = (rec: Scene['objects'][number]) => taken(rec) && (selected.has(rec.id) || (rec.frameId !== undefined && frameIds.has(rec.frameId)))
+    const images = new Set(board.objects.filter((rec) => rec.type === 'image' && chosen(rec)).map((rec) => rec.id))
+    const objects = board.objects.filter((rec) => chosen(rec) || (taken(rec) && rec.type === 'text' && rec.captionOf !== undefined && images.has(rec.captionOf)))
+    return { scene: { frames, objects }, selected }
+  }
+
+  /**
+   * Adds copies of `source` as one undo step, by Duplicate's rules: fresh ids, unlocked, a frame's
+   * copy named "… copy" and owning the copies of its contents, captions attached to their copied
+   * image (one whose image did not come along arrives as ordinary text), image bytes shared, each
+   * band's copies in front of it in their order, and the copies of the selected things selected.
+   * `place` moves every copy by the same amount: Duplicate's offset, or (a paste) whatever centres
+   * the box around them on `at`, staggered off anything of its kind it would sit exactly on.
+   * Anything else decides its owner as content placed there does, against the frames that were on
+   * the board before (Duplicate: from its source's owner; a paste: as newly created). False when
+   * nothing was added.
+   */
+  private addCopies(source: { scene: Scene; selected: ReadonlySet<string> }, place: { dx: number; dy: number } | { at: Point }): boolean {
+    const { scene, selected } = source
+    const board = this.snapshot()
+    const pasting = 'at' in place
     const copiedOwners = new Map<string, string>()
-    const frames = scene.frames.filter((rec) => selected.has(rec.id)).map((rec) => {
+    const frames = scene.frames.map((rec) => {
       const id = newId()
       copiedOwners.set(rec.id, id)
-      const copy = { ...rec, id, name: normalizeFrameName(rec.name.slice(0, 75) + ' copy'), left: round(rec.left + offset), top: round(rec.top + offset) }
+      const copy = { ...rec, id, name: normalizeFrameName(rec.name.slice(0, 75) + ' copy') }
       delete copy.locked
       return copy
     })
+    // A paste leaves out an image whose picture this session does not have (Duplicate's always does).
+    const sources = scene.objects.filter((rec) => rec.type !== 'image' || this.assets.get(rec.assetId) !== undefined)
+    const missing = scene.objects.length - sources.length
+    // Said, not silent: a picture cut before a reload is gone from this device by the time it is pasted.
+    if (missing > 0) this.notify('error', `${missing === 1 ? 'An image was' : `${missing} images were`} not pasted: ${missing === 1 ? 'it is' : 'they are'} no longer on this board.`)
+    const copies = new Map(sources.map((rec) => [rec.id, newId()]))
     const content: FabricObject[] = []
     const selection: FabricObject[] = []
-    const ownersAfterAdding: Array<() => void> = []
-    const chosen = (rec: Scene['objects'][number]) => selected.has(rec.id) || (rec.frameId !== undefined && copiedOwners.has(rec.frameId))
-    const images = new Set(scene.objects.filter((rec) => rec.type === 'image' && chosen(rec)).map((rec) => rec.id))
-    const sources = scene.objects.filter((rec) => chosen(rec) || (rec.type === 'text' && rec.captionOf !== undefined && images.has(rec.captionOf)))
-    const copies = new Map(sources.map((rec) => [rec.id, newId()]))
-
+    const owners: Array<{ obj: FabricObject; source: Scene['objects'][number]; copiedOwner: string | undefined }> = []
     for (const rec of sources) {
-      const copiedOwner = rec.frameId === undefined ? undefined : copiedOwners.get(rec.frameId)
-      const copy = { ...rec, id: copies.get(rec.id)!, left: round(rec.left + offset), top: round(rec.top + offset) }
+      const copy = { ...rec, id: copies.get(rec.id)! }
       delete copy.locked
       if (copy.type === 'text' && copy.captionOf) {
         const imageId = copies.get(copy.captionOf)
@@ -2805,26 +2913,116 @@ export class Editor {
         }
       }
       const obj = this.build(copy, (id) => this.assets.get(id))
-      if (!obj) return // nothing has been added yet
-      const decideOwner = () => {
-        if (!captionOf(obj)) setOwner(obj, copiedOwner ?? ownerAfterManipulation(rec.frameId, centerOf(obj), scene.frames, NO_FRAMES))
-      }
-      // A text proxy has its card's size only once it is on the canvas (the scene layer sizes it
-      // when it is added), so the owner is decided after adding, from that size.
-      ownersAfterAdding.push(decideOwner)
+      if (!obj) return false // nothing has been added yet
+      owners.push({ obj, source: rec, copiedOwner: rec.frameId === undefined ? undefined : copiedOwners.get(rec.frameId) })
       content.push(obj)
       if (selected.has(rec.id)) selection.push(obj)
     }
-    if (frames.length === 0 && content.length === 0) return
+    if (frames.length === 0 && content.length === 0) return false
 
     const frameObjects = frames.map((rec) => this.buildFrame(rec))
     this.canvas.discardActiveObject()
-    if (frameObjects.length) this.canvas.insertAt(scene.frames.length, ...frameObjects)
+    if (frameObjects.length) this.canvas.insertAt(board.frames.length, ...frameObjects)
+    // A text proxy has its card's size only once it is on the canvas (the scene layer sizes it when
+    // it is added), so the paste's box and every owner are decided after adding, from that size.
     if (content.length) this.canvas.add(...content)
-    for (const decide of ownersAfterAdding) decide()
+    const added = [...frameObjects, ...content]
+    const { dx, dy } = pasting ? this.pasteOffset(added, place.at, board) : place
+    for (const obj of added) this.placeObject(obj, round(obj.left + dx), round(obj.top + dy))
+    for (const { obj, source: rec, copiedOwner } of owners) {
+      if (captionOf(obj)) continue // a caption takes its image's owner
+      setOwner(obj, copiedOwner ?? ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), board.frames, NO_FRAMES))
+    }
     this.selectByIds([...frameObjects, ...selection])
     this.canvas.requestRenderAll()
     this.commit()
+    return true
+  }
+
+  /**
+   * Where a paste goes (rule C6): the move that centres the box around `added` as displayed on `at`,
+   * then Duplicate's offset (24 / zoom) down and right as many times as needed so that nothing pasted
+   * has the top-left corner (within 1 unit) of something of its kind already on the board.
+   */
+  private pasteOffset(added: readonly FabricObject[], at: Point, board: Scene): { dx: number; dy: number } {
+    const rects = added.map((o) => o.getBoundingRect())
+    const left = Math.min(...rects.map((r) => r.left))
+    const top = Math.min(...rects.map((r) => r.top))
+    const right = Math.max(...rects.map((r) => r.left + r.width))
+    const bottom = Math.max(...rects.map((r) => r.top + r.height))
+    const base = { dx: round(at.x - (left + right) / 2), dy: round(at.y - (top + bottom) / 2) }
+    const corners = (frames: boolean) => (frames ? board.frames : board.objects).map((r) => ({ x: r.left, y: r.top }))
+    const taken = { frames: corners(true), objects: corners(false) }
+    const sits = (dx: number, dy: number) =>
+      added.some((o) => (isFrame(o) ? taken.frames : taken.objects).some((c) => Math.abs(round(o.left + dx) - c.x) <= 1 && Math.abs(round(o.top + dy) - c.y) <= 1))
+    const offset = 24 / this.getViewport().zoom
+    let step = 0
+    // Every step moves past at least one corner it sat on, so this ends within one step per thing on the board.
+    while (step <= board.frames.length + board.objects.length && sits(base.dx + step * offset, base.dy + step * offset)) step++
+    return { dx: round(base.dx + step * offset), dy: round(base.dy + step * offset) }
+  }
+
+  // ---- copy, cut and paste of board objects ------------------------------------------------
+
+  /**
+   * Whether a `copy`, `cut` or `paste` event is the board's (rule C1). Never while a text is edited,
+   * when the event comes from a field or from a panel that keeps its own clipboard (the Frame tour,
+   * an open Jump or Board map panel: `data-clipboard="own"`), before the board has loaded, on a
+   * read-only board, while a gesture is unsettled or while cropping: then the board does nothing,
+   * reads nothing and prevents nothing.
+   */
+  private ownsClipboardEvent(e: ClipboardEvent): boolean {
+    if (!this.editable || this.busy || this.crop || this.state.editingText || this.text.editedTarget()) return false
+    if (isEditableTarget(e.target)) return false
+    return !(e.target instanceof Element && e.target.closest('[data-clipboard="own"]'))
+  }
+
+  /**
+   * Copy (and Cut, `cut`) with a selection outside an edit: what Duplicate would copy goes on the
+   * clipboard as records (`BOARD_CLIPBOARD_TYPE`), with the words of the copied texts as plain text
+   * and as Yuriful's own text copy. Nothing selected, or a locked selection, leaves the event and the
+   * clipboard alone. A copy changes nothing on the board; a cut then removes what it copied.
+   */
+  private copyToClipboard(e: ClipboardEvent, cut: boolean) {
+    const data = e.clipboardData
+    if (!data || !this.ownsClipboardEvent(e) || this.canvas.getActiveObjects().length === 0 || this.selectionLocked()) return
+    const source = this.copySource(cut)
+    if (source.scene.frames.length + source.scene.objects.length === 0) return
+    e.preventDefault()
+    data.clearData()
+    data.setData(BOARD_CLIPBOARD_TYPE, encodeBoardClipboard(source.scene, [...source.selected]))
+    const ids = new Set(source.scene.objects.map((rec) => rec.id))
+    const texts = this.canvas
+      .getObjects()
+      .filter((o) => this.text.isText(o) && ids.has(idOf(o) ?? ''))
+      .map((o) => ({ rect: o.getBoundingRect(), rec: toRecord(o) }))
+      .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left)
+      .flatMap(({ rec }) => (rec?.type === 'text' ? [rec] : []))
+    const words = this.text.clipboardOf(texts)
+    if (words) {
+      data.setData('text/plain', words.text)
+      data.setData('text/html', words.html)
+    }
+    if (cut) this.removeSelection(true)
+  }
+
+  /**
+   * Paste outside an edit (rules C5 to C12): the board's own records on the clipboard are added as
+   * copies (`addCopies`), centred on the pointer when it is over the board, else on the centre of the
+   * view. Anything else on the clipboard, data that would not load as a board, or a held key's
+   * repeat, adds nothing.
+   */
+  private pasteFromClipboard(e: ClipboardEvent) {
+    if (!e.clipboardData || !this.ownsClipboardEvent(e)) return
+    const raw = e.clipboardData.getData(BOARD_CLIPBOARD_TYPE)
+    if (!raw) return
+    e.preventDefault()
+    if (this.keyRepeating) return
+    const read = decodeBoardClipboard(raw)
+    if (!read) return
+    const rect = this.host.getBoundingClientRect()
+    const at = this.pointer ? screenToScene(this.getViewport(), { x: this.pointer.x - rect.left, y: this.pointer.y - rect.top }) : this.viewCenterScene()
+    this.addCopies(read, { at })
   }
 
   private layoutBounds(objects: readonly FabricObject[]) {

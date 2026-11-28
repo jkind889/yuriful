@@ -5,7 +5,7 @@ import { Decoration, DecorationSet } from 'prosemirror-view'
 import type { EditorView } from 'prosemirror-view'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clamp, round, roundPositive } from '../model/doc.ts'
 import { ownerAfterManipulation } from '../model/frames.ts'
-import type { FrameRecord, FontId } from '../model/types.ts'
+import type { FrameRecord, FontId, TextRecord } from '../model/types.ts'
 import { DEFAULT_TEXT_COLOR, fontOfRange, formatOfText, splitGraphemes } from '../model/richText.ts'
 import type { Mark, TextAlign, TextFormatting } from '../model/richText.ts'
 import { snapPreview } from './captionSnapLayer.ts'
@@ -21,7 +21,7 @@ import { noWrapRanges } from './sceneLayer.ts'
 import { rowDistance, rowElement, rowShown, rowsOfBlock } from './marginRows.ts'
 import type { Row } from './marginRows.ts'
 import { boxOf, contentFromDoc, docFromText, plainTextOfDoc, textOffsetAt, textblocksOf } from './textSchema.ts'
-import { createEditSession } from './textSession.ts'
+import { createEditSession, textClipboard } from './textSession.ts'
 import type { EditSession } from './textSession.ts'
 import { isBlankTextDoc } from '../model/textDoc.ts'
 import { heldFixedHeight, innerText, paperPad, paperToggle } from '../model/paper.ts'
@@ -104,6 +104,10 @@ export interface TextAdapter {
   startEditing(obj: FabricObject, at?: 'end' | ClientPoint): void
   /** Leaves the edit in progress, if any. */
   finishEditing(): void
+  /** Gives the keyboard back to the text being edited, its caret or selected range as they were; false when no text is edited. */
+  focusEdit(): boolean
+  /** What copying these texts from the board puts on the clipboard as words (`textClipboard`), or null when they hold none. */
+  clipboardOf(records: readonly TextRecord[]): { html: string; text: string } | null
   /**
    * Undo or Redo while a text is edited: a step of the edit's own history, the edit staying open
    * (true), or false when no text is edited and undo belongs to the board.
@@ -469,6 +473,17 @@ export class DomTextAdapter implements TextAdapter {
 
   editedRoot(): HTMLElement | null {
     return this.edit?.session.view?.dom ?? null
+  }
+
+  focusEdit(): boolean {
+    const view = this.edit?.session.view
+    if (!view) return false
+    view.focus()
+    return true
+  }
+
+  clipboardOf(records: readonly TextRecord[]): { html: string; text: string } | null {
+    return textClipboard(records)
   }
 
   /**

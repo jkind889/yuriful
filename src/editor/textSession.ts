@@ -26,6 +26,7 @@ import { blockOf, boxOf, contentFromDoc, docFromBlocks, docFromText, exceedsBoun
 import type { TextSource } from './textSchema.ts'
 import {
   META,
+  allText,
   applyPending,
   canonicalGuard,
   canonicalizeDoc,
@@ -300,15 +301,7 @@ function storedOffset(stored: string, offset: number): number {
  */
 export function clipboardSlice(slice: Slice, selection: Selection, baseFont: FontId): Slice {
   const shown = marks.font.create({ font: baseFont })
-  const withFonts = (frag: Fragment, code: boolean): Fragment => {
-    const out: PMNode[] = []
-    frag.forEach((n) => {
-      if (n.isText) out.push(code || marks.font.isInSet(n.marks) ? n : n.mark(shown.addToSet(n.marks)))
-      else out.push(n.copy(withFonts(n.content, n.type.spec.code === true)))
-    })
-    return Fragment.fromArray(out)
-  }
-  slice = new Slice(withFonts(slice.content, false), slice.openStart, slice.openEnd)
+  slice = new Slice(withShownFonts(slice.content, baseFont), slice.openStart, slice.openEnd)
   const { $from, $to } = selection
   // Inside a code block each code line is a line: a selection over code lines is a copy across lines.
   const overCodeLines = $from.parent.type.spec.code === true && $from.sameParent($to) && $from.parent.textBetween($from.parentOffset, $to.parentOffset).includes('\n')
@@ -358,6 +351,55 @@ export function clipboardSlice(slice: Slice, selection: Selection, baseFont: Fon
   const open = [inside($from, true) ? 'open-start' : '', inside($to, false) ? 'open-end' : ''].filter(Boolean)
   copyEdges = open.join(' ')
   return new Slice(closed, 0, 0)
+}
+
+/** Every character outside code with the font it is shown in: its own, or the box's `baseFont`. */
+function withShownFonts(frag: Fragment, baseFont: FontId, code = false): Fragment {
+  const shown = marks.font.create({ font: baseFont })
+  const out: PMNode[] = []
+  frag.forEach((n) => {
+    if (n.isText) out.push(code || marks.font.isInSet(n.marks) ? n : n.mark(shown.addToSet(n.marks)))
+    else out.push(n.copy(withShownFonts(n.content, baseFont, n.type.spec.code === true)))
+  })
+  return Fragment.fromArray(out)
+}
+
+/** The plain words a copy puts on the clipboard: a line per line. */
+const copiedText = (slice: Slice): string => slice.content.textBetween(0, slice.content.size, '\n')
+
+/**
+ * What copying whole cards from the board puts on the clipboard as text (`text/html` and
+ * `text/plain`), or null when they hold no line at all. One card gives exactly what Select all and
+ * copy inside it give (the same `clipboardSlice`, serializer and words, through a view of its own
+ * that is never shown). Several cards give their blocks one after another, each card as whole
+ * lines, every character in the font it is shown in.
+ */
+export function textClipboard(sources: readonly TextSource[]): { html: string; text: string } | null {
+  const read: Array<NonNullable<ReturnType<typeof docFromText>>> = []
+  for (const source of sources) {
+    const r = docFromText(source)
+    if (r && textblocksOf(r.doc).length > 0) read.push(r)
+  }
+  if (read.length === 0) return null
+  const only = read.length === 1 ? read[0] : undefined
+  const doc = only?.doc ?? docFromBlocks([])
+  const view = new EditorView(null, {
+    state: EditorState.create({ doc, selection: (only && allText(doc)) || undefined }),
+    transformCopied: (slice, v) => {
+      copyEdges = ''
+      return only ? clipboardSlice(slice, v.state.selection, only.box.font ?? DEFAULT_FONT) : slice
+    },
+    clipboardSerializer,
+    clipboardTextSerializer: copiedText,
+  })
+  try {
+    const blocks: PMNode[] = []
+    if (!only) for (const r of read) withShownFonts(r.doc.content, r.box.font ?? DEFAULT_FONT).forEach((n) => blocks.push(n))
+    const { dom, text } = view.serializeForClipboard(only ? view.state.selection.content() : new Slice(Fragment.fromArray(blocks), 0, 0))
+    return { html: dom.innerHTML, text }
+  } finally {
+    view.destroy()
+  }
 }
 
 export function copiedSlice(slice: Slice): Slice {
@@ -1826,7 +1868,7 @@ export class EditSession {
           return this.draggingOut ? slice : clipboardSlice(slice, view.state.selection, this.baseFont)
         },
         clipboardSerializer,
-        clipboardTextSerializer: (slice) => slice.content.textBetween(0, slice.content.size, '\n'),
+        clipboardTextSerializer: copiedText,
       },
     })
   }

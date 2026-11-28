@@ -2,10 +2,10 @@ import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
 import type { BlockKind, Editor, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
 import { FONT_STACKS } from '../editor/fonts.ts'
-import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../model/doc.ts'
 import type { Align } from '../model/layout.ts'
 import { FONT_IDS, FONT_LABELS, TEXT_PALETTE } from '../model/richText.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
+import { FontSizeField } from './FontSizeField.tsx'
 import { IconButton } from './IconButton.tsx'
 import {
   AlignCenterIcon,
@@ -267,21 +267,7 @@ function TextPanel({ editor, selection, text, blocks, locked }: { editor: Editor
       {selection.fontSize !== null && (
         <div className="inspector-row">
           <label htmlFor={`${id}-size`}>Font size</label>
-          <input
-            id={`${id}-size`}
-            className="number-input"
-            type="number"
-            inputMode="numeric"
-            min={MIN_FONT_SIZE}
-            max={MAX_FONT_SIZE}
-            step={1}
-            disabled={selection.locked}
-            value={Math.round(selection.fontSize)}
-            onChange={(e) => {
-              const n = e.currentTarget.valueAsNumber
-              if (Number.isFinite(n) && n >= MIN_FONT_SIZE && n <= MAX_FONT_SIZE) editor.setFontSize(n)
-            }}
-          />
+          <FontSizeField editor={editor} id={`${id}-size`} size={selection.fontSize} disabled={selection.locked} />
         </div>
       )}
 
