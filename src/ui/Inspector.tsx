@@ -116,6 +116,9 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
         <SelectContentsIcon />
         <span>Select with contents</span>
       </button>
+      <button type="button" className="secondary-btn inspector-btn" title="A new frame of this size, without its contents" onClick={() => editor.duplicateFrameEmpty()}>
+        Duplicate empty
+      </button>
       <p className="inspector-note">
         Something belongs to a frame once you move it into the frame. Moving or resizing the frame itself never picks things up.
       </p>

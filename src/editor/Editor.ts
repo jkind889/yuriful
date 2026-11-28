@@ -328,6 +328,10 @@ const DRAFT_CLICK_SLOP = 4
 /** A Text-tool drag narrower than this many font sizes is no usable width: it gives the default box, as a click does. */
 const MIN_TEXT_DRAG_EMS = 2
 const NO_FRAMES: ReadonlySet<string> = new Set()
+/** Scene units between a frame and its empty copy, and between the copy and a frame it steps past. */
+const EMPTY_COPY_GAP = 40
+/** The name Duplicate gives a frame's copy. */
+const copyName = (name: string): string => normalizeFrameName(name.slice(0, 75) + ' copy')
 
 const ZOOM_STEP = 1.25
 const MIN_SELECTION_FONT = MIN_FONT_SIZE
@@ -2843,6 +2847,47 @@ export class Editor {
     this.text.setPaper(on)
   }
 
+  /**
+   * Duplicate empty (rules D1 to D7): with exactly one frame selected (locked or not), adds a frame of
+   * its size, named as Duplicate names it, owning nothing and moving nothing. It goes 40 units right of
+   * the source, top aligned, and steps right past every frame it would overlap. It is selected alone,
+   * front-most among frames, as one undo step; the view pans to centre it when it is not entirely visible.
+   */
+  duplicateFrameEmpty() {
+    if (!this.editable || this.busy) return
+    this.finishEditing()
+    const objs = this.canvas.getActiveObjects()
+    const source = objs.length === 1 ? toFrameRecord(objs[0]!) : null
+    if (!source) return
+    const frames = this.frameRecords()
+    const box = { left: source.left + source.width + EMPTY_COPY_GAP, top: source.top, width: source.width, height: source.height }
+    const overlaps = (f: FrameRecord) => f.left < box.left + box.width && box.left < f.left + f.width && f.top < box.top + box.height && box.top < f.top + f.height
+    // Each step passes the right edge of a frame it overlapped, so this ends within one step per frame.
+    for (let step = 0; step <= frames.length; step++) {
+      const hit = frames.filter(overlaps)
+      if (hit.length === 0) break
+      box.left = Math.max(...hit.map((f) => f.left + f.width)) + EMPTY_COPY_GAP
+    }
+    const obj = this.buildFrame({ id: newId(), name: copyName(source.name), left: round(box.left), top: round(box.top), width: source.width, height: source.height })
+    this.canvas.insertAt(frames.length, obj)
+    this.canvas.discardActiveObject()
+    this.canvas.setActiveObject(obj)
+    this.canvas.requestRenderAll()
+    this.commit()
+    this.revealFrame(toFrameRecord(obj) ?? box)
+  }
+
+  /** Pans, zoom unchanged, to centre `box` when it is not entirely inside the visible canvas (an ordinary pan). */
+  private revealFrame(box: Box) {
+    const vp = this.getViewport()
+    const w = this.canvas.getWidth()
+    const h = this.canvas.getHeight()
+    const left = box.left * vp.zoom + vp.panX
+    const top = box.top * vp.zoom + vp.panY
+    if (left >= 0 && top >= 0 && left + box.width * vp.zoom <= w && top + box.height * vp.zoom <= h) return
+    this.setViewport({ zoom: vp.zoom, panX: w / 2 - (box.left + box.width / 2) * vp.zoom, panY: h / 2 - (box.top + box.height / 2) * vp.zoom })
+  }
+
   /** Duplicates selected objects and the contents of selected frames as one undo step. */
   duplicateSelection() {
     if (!this.editable || this.busy || this.selectionLocked() || this.canvas.getActiveObjects().length === 0) return
@@ -2890,7 +2935,7 @@ export class Editor {
     const frames = scene.frames.map((rec) => {
       const id = newId()
       copiedOwners.set(rec.id, id)
-      const copy = { ...rec, id, name: pasting && !names.has(rec.name) ? rec.name : normalizeFrameName(rec.name.slice(0, 75) + ' copy') }
+      const copy = { ...rec, id, name: pasting && !names.has(rec.name) ? rec.name : copyName(rec.name) }
       delete copy.locked
       return copy
     })
