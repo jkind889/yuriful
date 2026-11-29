@@ -156,6 +156,34 @@ test('a Ctrl+double-click that follows a link starts no edit; in the text being 
   // A plain click places the caret, as before.
   await page.mouse.click(p.x, p.y)
   expect(await editedText(page)).toMatchObject({ focused: true })
+  // A Ctrl+drag that starts on the link is a drag in the text: it follows nothing, even when it comes back to
+  // where it began, and it does not leave an earlier selection standing for the next key to replace.
+  await page.keyboard.press('Control+Home')
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight')
+  expect(await editedText(page)).toMatchObject({ start: 0, end: 5 })
+  const words = (await editedText(page))!.value
+  const lp = await linkPoint(page, 'r')
+  await page.keyboard.down('Control')
+  await page.mouse.move(lp.x, lp.y)
+  await page.mouse.down()
+  await page.mouse.move(lp.x + 40, lp.y, { steps: 4 })
+  await page.mouse.move(lp.x, lp.y, { steps: 4 })
+  await page.mouse.up()
+  await page.keyboard.up('Control')
+  await page.waitForTimeout(200)
+  const dragged = (await editedText(page))!
+  expect(dragged).toMatchObject({ value: words, focused: true }) // still editing, nothing followed
+  expect(dragged.start === 0 && dragged.end === 5).toBe(false) // the press took the selection, as any press does
+  // A Ctrl+press on the link released with Shift added follows nothing either.
+  await page.keyboard.down('Control')
+  await page.mouse.move(lp.x, lp.y)
+  await page.mouse.down()
+  await page.keyboard.down('Shift')
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  await page.keyboard.up('Control')
+  await page.waitForTimeout(200)
+  expect(await editedText(page)).toMatchObject({ value: words, focused: true })
   await ctrlClick(page, await linkPoint(page, 'r'))
   await expect.poll(async () => (await editedText(page)) === null).toBe(true)
   await expect.poll(async () => (await rec(page, 'r'))?.text).toBe(`${REVIEW} more`)

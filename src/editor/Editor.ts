@@ -332,7 +332,7 @@ function newTextSurface(): 'card' | undefined {
 
 /** A Frame- or Text-tool press that moves less than this many screen pixels is a click (default-sized frame or text). */
 const DRAFT_CLICK_SLOP = 4
-/** A Ctrl/Cmd+press on a link in the edited text that moves more than this many screen pixels before its release follows nothing. */
+/** A Ctrl/Cmd+press on a link in the edited text that moves more than this many screen pixels, at any time before its release, follows nothing. */
 const LINK_CLICK_SLOP = 3
 /** A Text-tool drag narrower than this many font sizes is no usable width: it gives the default box, as a click does. */
 const MIN_TEXT_DRAG_EMS = 2
@@ -418,7 +418,7 @@ export class Editor {
   private pressFollowedLink = false
   /** The press being swallowed is the second click after a follow: its `dblclick` is swallowed too. Set by every press. */
   private dblClickAfterLink = false
-  /** A Ctrl/Cmd+press on linked words in the edited text (rule K3), followed by its own release if that did not move. Cleared by that release, the next press and a window blur. */
+  /** A Ctrl/Cmd+press on linked words in the edited text (rule K3), followed by its own release if the pointer did not move. Cleared by that release, a move past the slop, the next press and a window blur. */
   private editLinkPress: { frame: string; x: number; y: number } | null = null
   /** Everything the editor does with text (see `textAdapter.ts`). */
   private readonly text: TextAdapter
@@ -1650,7 +1650,8 @@ export class Editor {
       // A Ctrl/Cmd+click on linked words in the edited text: leave the edit and jump (rule K3).
       const linkPress = this.editLinkPress
       this.editLinkPress = null
-      if (linkPress && e.button === 0 && Math.abs(e.clientX - linkPress.x) <= LINK_CLICK_SLOP && Math.abs(e.clientY - linkPress.y) <= LINK_CLICK_SLOP && this.text.linkInEdit(e.target) === linkPress.frame) {
+      // Still Ctrl or Cmd alone at the release, as at the press.
+      if (linkPress && e.button === 0 && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && this.text.linkInEdit(e.target) === linkPress.frame) {
         queueMicrotask(() => {
           if (this.followLink(linkPress.frame)) this.pressFollowedLink = true
         })
@@ -1704,7 +1705,12 @@ export class Editor {
     // A native drag (e.g. dragging selected text) ends with `dragend` and no `mouseup` at all.
     const onDragEnd = () => this.healPrimaryDown(0)
     const onMouseDown = (e: MouseEvent) => this.healPrimaryDown(e.button === 0 ? 0 : e.buttons)
-    const onMouseMove = (e: MouseEvent) => this.healPrimaryDown(e.buttons)
+    const onMouseMove = (e: MouseEvent) => {
+      // A Ctrl/Cmd+press on a link in the edited text that moves is a drag: it follows nothing, even if it comes back.
+      const linkPress = this.editLinkPress
+      if (linkPress && (Math.abs(e.clientX - linkPress.x) > LINK_CLICK_SLOP || Math.abs(e.clientY - linkPress.y) > LINK_CLICK_SLOP)) this.editLinkPress = null
+      this.healPrimaryDown(e.buttons)
+    }
     window.addEventListener('mousedown', onMouseDown, { capture: true })
     window.addEventListener('mouseup', onMouseUp, { capture: true })
     window.addEventListener('mousemove', onMouseMove, { capture: true })
@@ -1889,14 +1895,11 @@ export class Editor {
       return
     }
     if (inside) {
-      // Ctrl/Cmd+press on linked words: no caret, no selection; its release follows the link (rule K3).
+      // Ctrl/Cmd+press on linked words: its release, if the pointer never moved, follows the link (rule K3).
+      // The press itself stays the browser's, like any press in the text: it places the caret and a drag
+      // from it selects, so a selection made earlier is never left standing for the next key to replace.
       const frame = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey ? this.text.linkInEdit(e.target) : null
-      if (frame) {
-        e.preventDefault()
-        e.stopPropagation()
-        this.editLinkPress = { frame, x: e.clientX, y: e.clientY }
-        return
-      }
+      if (frame) this.editLinkPress = { frame, x: e.clientX, y: e.clientY }
       // In the edited text: the browser places the caret, unless it would not route this press there.
       if (this.text.strayPressInEdit(e)) {
         e.preventDefault()

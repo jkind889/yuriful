@@ -68,8 +68,9 @@ export function LinkRow({ editor, links, canLink, frames, locked }: {
       className="link-row"
       // The picker's keys are its own (it is rendered beside the panel, but its events come up through here).
       onKeyDownCapture={(e) => {
-        // Enter chooses and Esc closes on the press; the key's repeats while it is held go nowhere.
-        if (picking && !e.repeat && (e.key === 'Enter' || e.key === 'Escape')) leaveWith(e.key)
+        // Enter chooses, and Esc and Tab close, on the press; the key's repeats while it is held go nowhere
+        // (a held Tab would nest the list item the caret is in, or leave the edit).
+        if (picking && !e.repeat && (e.key === 'Enter' || e.key === 'Escape' || e.key === 'Tab')) leaveWith(e.key)
       }}
       onKeyDown={(e) => {
         if (!picking) return
