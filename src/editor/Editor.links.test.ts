@@ -4,7 +4,7 @@ import type { BoardDoc, FrameRecord, ObjectRecord, TextRecord } from '../model/t
 import { BOARD_CLIPBOARD_TYPE, encodeBoardClipboard } from './boardClipboard.ts'
 import { Editor } from './Editor.ts'
 import { idOf } from './objects.ts'
-import { canvasOf, press, release, tick } from './testing/drive.ts'
+import { canvasOf, dragBy, press, release, tick } from './testing/drive.ts'
 import type { FakeObject } from './testing/fakeFabric.ts'
 import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
 import { editSession, startEditing } from './testing/editing.ts'
@@ -229,5 +229,71 @@ describe('Ctrl/Cmd+K (L15)', () => {
     expect(s.handleKeyDown(keyEvent(s, 'k', { ctrlKey: true }))).toBe(true)
     expect(open).toHaveBeenCalledTimes(2)
     expect(s.handleKeyDown(keyEvent(s, 'k', { ctrlKey: true, altKey: true }))).toBe(false)
+  })
+})
+
+describe('following by Ctrl/Cmd+click (K1, K4, K5; the hit test itself only in the browser)', () => {
+  /** A primary press on `id` and its release with `init` (Fabric's release event), the hit test answering `link`. */
+  async function click(b: Awaited<ReturnType<typeof board>>, id: string, init: MouseEventInit, opts: { link?: string | null; move?: boolean } = {}) {
+    ;(b.editor as unknown as { text: { linkAt: () => string | null } }).text.linkAt = () => opts.link === undefined ? 'U' : opts.link
+    const target = b.obj(id)
+    if (id !== 'k') b.canvas.setActiveObject(target) // (Fabric selects on the press; the fake does not, and never a locked card)
+    const transform = press(b.canvas, target)
+    if (opts.move) dragBy(b.canvas, transform, 5, 0)
+    if (transform.actionPerformed) b.canvas.fire('object:modified', { e: new MouseEvent('mouseup'), target, transform, action: 'drag' })
+    b.canvas.fire('mouse:up', { e: new MouseEvent('mouseup', { button: 0, clientX: 50, clientY: 50, ...init }), isClick: !transform.actionPerformed, target, transform })
+    b.canvas._currentTransform = null
+    await tick()
+    await tick()
+  }
+
+  it('a Ctrl or Cmd click on linked words jumps, selects the card and records nothing; with Shift or Alt, without the key or off the words it is an ordinary click', async () => {
+    const b = await board()
+    const start = b.editor.getViewport()
+    await click(b, 'c', { ctrlKey: true, shiftKey: true })
+    await click(b, 'c', { ctrlKey: true, altKey: true })
+    await click(b, 'c', { ctrlKey: true }, { link: null })
+    expect(b.editor.getViewport()).toEqual(start)
+    await click(b, 'c', { metaKey: true })
+    expect(b.editor.getViewport()).not.toEqual(start)
+    expect(b.editor.getState().jumpReturns).toBe(true)
+    expect(b.canvas.getActiveObject()).toBe(b.obj('c'))
+    expect(b.editor.getState().canUndo).toBe(false)
+    expect(b.editor.getState().editingText).toBe(false) // a click on the selected card that follows starts no edit
+  })
+
+  it('a Ctrl press that moves is a drag and follows nothing', async () => {
+    const b = await board()
+    const start = b.editor.getViewport()
+    await click(b, 'c', { ctrlKey: true }, { move: true })
+    expect(b.editor.getViewport()).toEqual(start)
+    expect(b.editor.getState().canUndo).toBe(true)
+  })
+
+  it('follows nothing with the Hand or Text tool, while cropping, on a read-only board or through a locked card', async () => {
+    const b = await board(FRAMES, [...OBJECTS, txt('k', 800, 20, 'locked', { locked: true, spans: [{ start: 0, end: 6, link: 'U' }] })])
+    const start = b.editor.getViewport()
+    b.editor.setTool('text')
+    await click(b, 'c', { ctrlKey: true })
+    b.editor.setTool('select')
+    await click(b, 'k', { ctrlKey: true })
+    expect(b.editor.getViewport()).toEqual(start)
+    // (A read-only board shows nothing that a press could reach; the guard itself:)
+    const ro = await board(FRAMES, [OBJECTS[1]!, txt('p', 0, 0, 'Paper', { surface: 'card' })], { editable: new Set(['blocks', 'height']) })
+    expect((ro.editor as unknown as { followsLinkClick: (o: unknown) => boolean }).followsLinkClick({ e: new MouseEvent('mouseup', { ctrlKey: true }), isClick: true })).toBe(false)
+  })
+
+  it('the double-click a follow begins does nothing: its second press and its dblclick are swallowed; the next press is ordinary', async () => {
+    const b = await board()
+    await click(b, 'c', { ctrlKey: true })
+    const second = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 2 })
+    host.dispatchEvent(second)
+    expect(second.defaultPrevented).toBe(true)
+    const dbl = new MouseEvent('dblclick', { bubbles: true, cancelable: true })
+    host.dispatchEvent(dbl)
+    expect(dbl.defaultPrevented).toBe(true)
+    const next = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 2 })
+    host.dispatchEvent(next)
+    expect(next.defaultPrevented).toBe(false)
   })
 })

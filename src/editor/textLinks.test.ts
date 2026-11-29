@@ -64,19 +64,73 @@ describe('the link mark (L4)', () => {
     expect(stored(s)).toEqual({ text: '리뷰 trackby-track notes끝', spans: [{ start: 3, end: 22, link: 'F1' }] })
   })
 
-  it('a pasted plain word is linked inside a link, not at its edges; pasted HTML (also a card copied in Yuriful) brings no link', () => {
+  it('a pasted plain word is linked inside a link, not at its edges (the plain rules)', () => {
     const s = open({ text: REVIEW, spans: linked() }, { caret: 9 })
     s.paste({ text: 'P', plain: true })
     s.select(24)
     s.paste({ text: 'Q', plain: true })
     expect(stored(s)).toEqual({ text: '리뷰 track-Pby-track notesQ 끝', spans: [{ start: 3, end: 24, link: 'F1' }] })
-    // Yuriful's own copy of linked words, pasted in another text: words and marks, never the link.
-    const copied = textClipboard([{ text: '', blocks: [p({ text: 'Side A', link: 'F2', bold: true }), p({ text: 'x' })] }])!
-    expect(copied.html).toContain('data-link="F2"')
-    const html = copied.html
-    const dest = open({ text: 'Notes: ' }, { caret: 7 })
-    dest.paste({ html, text: 'Side A\nx' })
-    expect(JSON.stringify(stored(dest))).not.toContain('link')
+  })
+})
+
+describe('links through copy and paste of words (P1 to P4)', () => {
+  const onBoard = (...frames: string[]) => ({ hooks: { hasFrame: (f: string) => frames.includes(f) } })
+  const cardCopy = textClipboard([{ text: '', blocks: [p({ text: 'Side A', link: 'F2', bold: true }), p({ text: 'x' })] }])!
+
+  it('a card copied in Yuriful keeps its link when the frame is on the board, and arrives as plain words otherwise', () => {
+    expect(cardCopy.html).toContain('data-link="F2"')
+    const dest = open({ text: 'Notes: ' }, { caret: 7, ...onBoard('F2') })
+    dest.paste({ html: cardCopy.html, text: 'Side A\nx' })
+    expect(stored(dest)).toEqual({ text: 'Notes: Side A\nx', spans: [{ start: 7, end: 13, bold: true, link: 'F2' }] })
+    const gone = open({ text: 'Notes: ' }, { caret: 7, ...onBoard('F1') })
+    gone.paste({ html: cardCopy.html, text: 'Side A\nx' })
+    expect(stored(gone)).toEqual({ text: 'Notes: Side A\nx', spans: [{ start: 7, end: 13, bold: true }] })
+    dest.undo()
+    expect(stored(dest)).toEqual({ text: 'Notes: ' })
+  })
+
+  it('only Yuriful’s own marker unlocks a link: another editor’s HTML or a web link never makes one; a forged marker gains only a frame on the board', () => {
+    const foreign = open({ text: '' }, onBoard('F1'))
+    foreign.paste({ html: '<p data-pm-slice="1 1 []"><span data-link="F1">a</span><a href="https://example.com">b</a></p>', text: 'ab' })
+    expect(stored(foreign)).toEqual({ text: 'ab' })
+    const forged = open({ text: '' }, onBoard('F1'))
+    forged.paste({ html: '<p data-yuriful=""><span data-link="F1">a</span><span data-link="nowhere">b</span></p>', text: 'ab' })
+    expect(stored(forged)).toEqual({ text: 'ab', spans: [{ start: 0, end: 1, link: 'F1' }] })
+  })
+
+  it('pasted characters keep their own links and take none from the place; a paste inside a link splits it', () => {
+    const s = open({ text: REVIEW, spans: linked('F1') }, { caret: 9, ...onBoard('F1', 'F2') })
+    s.paste({ html: textClipboard([{ text: 'XY', spans: [{ start: 0, end: 1, link: 'F2' }] }])!.html, text: 'XY' })
+    expect(stored(s)).toEqual({ text: '리뷰 track-XYby-track notes 끝', spans: [{ start: 3, end: 9, link: 'F1' }, { start: 9, end: 10, link: 'F2' }, { start: 11, end: 25, link: 'F1' }] })
+    // Ctrl/Cmd+Shift+V: the plain rules, no link of its own.
+    const plain = open({ text: 'ab' }, { caret: 1, ...onBoard('F2') })
+    plain.paste({ html: cardCopy.html, text: 'Side A', plain: true })
+    expect(stored(plain)).toEqual({ text: 'aSide Ab' })
+  })
+
+  /** Cut [from, to) through a mounted view and paste it straight back, or copy it and paste it over itself. */
+  function backInPlace(source: { text: string; spans?: TextSpan[]; blocks?: BlockNode[] }, from: number, to: number, how: 'cut' | 'copy') {
+    const s = open(source)
+    s.mount(document.createElement('div'))
+    s.select(from, to)
+    const clip = s.view!.serializeForClipboard(s.state.selection.content())
+    if (how === 'cut') s.dispatch(s.state.tr.deleteSelection().setMeta('uiEvent', 'cut'))
+    s.paste({ html: clip.dom.innerHTML, text: clip.text })
+    const out = stored(s)
+    s.finish()
+    return out
+  }
+
+  it('a cut from the middle of a link pasted straight back gives back the whole link, and so does a copy pasted over itself', () => {
+    // The reviewer's case: cut `(나비)` from the middle of a link.
+    const source = { text: 'Butterfly (나비) soars', spans: [{ start: 0, end: 18, link: 'F1' }] }
+    expect(backInPlace(source, 10, 14, 'cut')).toEqual(source)
+    expect(backInPlace(source, 10, 14, 'copy')).toEqual(source)
+    // A copy across lines with a link at each end.
+    const lines = { text: 'Side A Butterfly\nSatellite end', spans: [{ start: 7, end: 16, link: 'F1' }, { start: 17, end: 26, link: 'F2' }] }
+    const want = lines
+    expect(backInPlace(lines, 9, 22, 'cut')).toEqual(want)
+    expect(backInPlace(lines, 9, 22, 'copy')).toEqual(want)
   })
 
   it('a line made a code block loses its links, as it loses its marks', () => {

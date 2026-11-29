@@ -11,7 +11,7 @@ import { resolveEditingShortcut, typedCharacter } from '../input/shortcuts.ts'
 import type { KeyEventLike } from '../input/shortcuts.ts'
 import { DEFAULT_FONT, canonicalTextFormatting, splitGraphemes } from '../model/richText.ts'
 import type { Mark, TextFormatting } from '../model/richText.ts'
-import { isListStart, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
+import { isListStart, keepLinks, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
 import { markdownToBlocks } from '../model/markdownPaste.ts'
 import type { TextContent } from '../model/textDoc.ts'
 import type { BlockNode, FontId } from '../model/types.ts'
@@ -147,6 +147,8 @@ export interface EditSessionHooks {
   onFormatKey?(mark: Mark, session: EditSession): void
   /** Ctrl/Cmd+K in the edited text: the link picker is asked for (claimed whether or not it opens). */
   onLinkKey?(session: EditSession): void
+  /** The frame is on the board: a pasted link to it is kept (`keepLinks`). Absent: every pasted link is kept. */
+  hasFrame?(frame: string): boolean
 }
 
 export interface EditSessionOptions {
@@ -1489,7 +1491,10 @@ export class EditSession {
       read.own &&
       data.html !== undefined &&
       (state.selection.empty ? cut !== null && cut.doc.eq(state.doc) && cut.caret === state.selection.from && cut.copy === copyKey(read) : this.copiedKey(state) === copyKey(read))
-    const target = this.pastedBlocks(this.current, read.blocks, read.inline, read.fromHeading, read.own, { openStart: read.openStart, openEnd: read.openEnd, own: read.own, ...(backInPlace ? { backInPlace } : {}) })
+    // A link Yuriful's own copy brings stays only when its frame is on the board now: the one rule for links
+    // to frames that are not there (`keepLinks`, as a load and a board paste apply it).
+    const blocks = keepLinks({ text: '', blocks: read.blocks }, (frame) => this.hooks.hasFrame?.(frame) ?? true).blocks ?? read.blocks
+    const target = this.pastedBlocks(this.current, blocks, read.inline, read.fromHeading, read.own, { openStart: read.openStart, openEnd: read.openEnd, own: read.own, ...(backInPlace ? { backInPlace } : {}) })
     if (!target) {
       // It does not fit: the clipboard's plain text, literally (never converted again), arriving as HTML's
       // characters do; when that does not fit either, nothing changes.

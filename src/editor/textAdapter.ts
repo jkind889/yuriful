@@ -1,4 +1,4 @@
-import type { FabricObject } from 'fabric'
+import type { FabricObject, Transform } from 'fabric'
 import type { Command, Transaction } from 'prosemirror-state'
 import type { Node as PMNode } from 'prosemirror-model'
 import { Decoration, DecorationSet } from 'prosemirror-view'
@@ -55,6 +55,8 @@ export interface TextHost {
   shownHistory(): { canUndo: boolean; canRedo: boolean }
   /** Ctrl/Cmd+K in the edited text: open the link picker if Link to frame… is enabled. */
   openLinkPicker(): void
+  /** A release that follows a link (a Ctrl/Cmd+click on linked words): the editor follows it; true when it does, and the click starts no edit. */
+  followsLinkClick(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): boolean
 }
 
 /** A point on the page (a mouse event's `clientX` and `clientY`); `extend`: a Shift-press, which selects from the caret the text kept. */
@@ -112,6 +114,10 @@ export interface TextAdapter {
   focusEdit(): boolean
   /** What copying these texts from the board puts on the clipboard as words (`textClipboard`), or null when they hold none. */
   clipboardOf(records: readonly TextRecord[]): { html: string; text: string } | null
+  /** The frame linked from the words of a card (not being edited) at a point on the page, as the browser hit-tests the card itself; null off its links. */
+  linkAt(obj: FabricObject, clientX: number, clientY: number): string | null
+  /** The frame linked from the words a press in the edited text lands on (its own target); null elsewhere. */
+  linkInEdit(target: EventTarget | null): string | null
   /**
    * Undo or Redo while a text is edited: a step of the edit's own history, the edit staying open
    * (true), or false when no text is edited and undo belongs to the board.
@@ -501,6 +507,29 @@ export class DomTextAdapter implements TextAdapter {
     return textClipboard(records)
   }
 
+  linkAt(obj: FabricObject, clientX: number, clientY: number): string | null {
+    const id = idOf(obj)
+    const card = id === undefined ? undefined : this.scene.layer.elementOf(id)
+    if (!card || this.edit?.target === obj || typeof document.elementsFromPoint !== 'function') return null
+    // The scene layer takes no presses (the canvas above it does), so the browser would not hit-test the card:
+    // for this one question it may, and is put back before anything is drawn.
+    const was = card.style.pointerEvents
+    card.style.pointerEvents = 'auto'
+    try {
+      const hit = document.elementsFromPoint(clientX, clientY).find((el) => card.contains(el))
+      const link = hit?.closest('[data-link]')
+      return link && card.contains(link) ? link.getAttribute('data-link') : null
+    } finally {
+      card.style.pointerEvents = was
+    }
+  }
+
+  linkInEdit(target: EventTarget | null): string | null {
+    const root = this.edit?.session.view?.dom
+    const link = root && target instanceof Element ? target.closest('[data-link]') : null
+    return link && root?.contains(link) ? link.getAttribute('data-link') : null
+  }
+
   /**
    * Starts editing a text: an edit session on its card data, its view mounted into the card's
    * body, the caret at the pressed point (`at`), at the end (`'end'`) or, for a new blank text,
@@ -539,6 +568,7 @@ export class DomTextAdapter implements TextAdapter {
         onLinkKey: (s) => {
           if (this.edit?.session === s) this.host.openLinkPicker()
         },
+        hasFrame: (frame) => this.host.frameRecords().some((f) => f.id === frame),
       },
       { decorate: (doc) => this.decorations(obj, doc) },
     )
@@ -1069,6 +1099,12 @@ export class DomTextAdapter implements TextAdapter {
       if (!e.shiftKey) this.caretMemo.set(target, { local: this.localPoint(target, e) })
     })
     c.on('mouse:up', (opt) => {
+      // A Ctrl/Cmd+click on linked words follows the link, and does nothing more: no edit begins.
+      if (this.host.followsLinkClick(opt as unknown as Parameters<TextHost['followsLinkClick']>[0])) {
+        this.armed = null
+        this.press = null
+        return
+      }
       const target = opt.target
       const e = opt.e
       if (!target || target !== this.armed || !(e instanceof MouseEvent) || e.button !== 0) return

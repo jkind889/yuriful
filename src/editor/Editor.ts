@@ -332,6 +332,8 @@ function newTextSurface(): 'card' | undefined {
 
 /** A Frame- or Text-tool press that moves less than this many screen pixels is a click (default-sized frame or text). */
 const DRAFT_CLICK_SLOP = 4
+/** A Ctrl/Cmd+press on a link in the edited text that moves more than this many screen pixels before its release follows nothing. */
+const LINK_CLICK_SLOP = 3
 /** A Text-tool drag narrower than this many font sizes is no usable width: it gives the default box, as a click does. */
 const MIN_TEXT_DRAG_EMS = 2
 const NO_FRAMES: ReadonlySet<string> = new Set()
@@ -412,6 +414,12 @@ export class Editor {
   private keyRepeating = false
   /** The press that began the current double-click followed a press that applied a crop. */
   private dblClickAfterCrop = false
+  /** A click just followed a link (rule K4): the next press, if it is that click's second (`detail` 2), and its double-click are swallowed. Cleared by the next press. */
+  private pressFollowedLink = false
+  /** The press being swallowed is the second click after a follow: its `dblclick` is swallowed too. Set by every press. */
+  private dblClickAfterLink = false
+  /** A Ctrl/Cmd+press on linked words in the edited text (rule K3), followed by its own release if that did not move. Cleared by that release, the next press and a window blur. */
+  private editLinkPress: { frame: string; x: number; y: number } | null = null
   /** Everything the editor does with text (see `textAdapter.ts`). */
   private readonly text: TextAdapter
   /** What draws the board: the scene layer under the canvas, kept in step with the canvas's proxies. */
@@ -468,6 +476,7 @@ export class Editor {
       syncCaptions: (edited) => this.syncCaptions(edited),
       shownHistory: () => ({ canUndo: this.state.canUndo, canRedo: this.state.canRedo }),
       openLinkPicker: () => this.openLinkPicker(),
+      followsLinkClick: (opt) => this.followsLinkClick(opt),
     }
     this.text = new DomTextAdapter(textHost, this.scene)
 
@@ -1565,6 +1574,15 @@ export class Editor {
           e.stopPropagation()
           return
         }
+        // The second press of a double-click begun by a click that followed a link does nothing (rule K4).
+        this.dblClickAfterLink = this.pressFollowedLink && e.detail >= 2
+        this.pressFollowedLink = false
+        this.editLinkPress = null
+        if (this.dblClickAfterLink) {
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
         if (this.text.editedTarget()) {
           this.editingPress(e)
           return
@@ -1601,6 +1619,18 @@ export class Editor {
       { capture: true },
     )
 
+    // The double-click begun by a click that followed a link starts no edit, crop or rename (rule K4).
+    listen(
+      stage,
+      'dblclick',
+      (e) => {
+        if (!this.dblClickAfterLink) return
+        e.preventDefault()
+        e.stopPropagation()
+      },
+      { capture: true },
+    )
+
     // Crop mode: the cursor says what a press would grab (Fabric applies `defaultCursor`, as nothing is a target).
     listen(
       wrapper,
@@ -1617,6 +1647,14 @@ export class Editor {
     // One permanent release listener. Capture on window runs before Fabric's own
     // (bubble-phase, document) listener, so it can keep non-primary releases from it.
     const onMouseUp = (e: MouseEvent) => {
+      // A Ctrl/Cmd+click on linked words in the edited text: leave the edit and jump (rule K3).
+      const linkPress = this.editLinkPress
+      this.editLinkPress = null
+      if (linkPress && e.button === 0 && Math.abs(e.clientX - linkPress.x) <= LINK_CLICK_SLOP && Math.abs(e.clientY - linkPress.y) <= LINK_CLICK_SLOP && this.text.linkInEdit(e.target) === linkPress.frame) {
+        queueMicrotask(() => {
+          if (this.followLink(linkPress.frame)) this.pressFollowedLink = true
+        })
+      }
       if (e.button === 0) {
         this.primaryDown = false
         if (this.pan?.button === 0) this.pan.end()
@@ -1747,6 +1785,7 @@ export class Editor {
       }
     }
     const onBlur = () => {
+      this.editLinkPress = null
       if (this.spaceHeld) {
         this.spaceHeld = false
         this.applyToolState()
@@ -1850,6 +1889,14 @@ export class Editor {
       return
     }
     if (inside) {
+      // Ctrl/Cmd+press on linked words: no caret, no selection; its release follows the link (rule K3).
+      const frame = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey ? this.text.linkInEdit(e.target) : null
+      if (frame) {
+        e.preventDefault()
+        e.stopPropagation()
+        this.editLinkPress = { frame, x: e.clientX, y: e.clientY }
+        return
+      }
       // In the edited text: the browser places the caret, unless it would not route this press there.
       if (this.text.strayPressInEdit(e)) {
         e.preventDefault()
@@ -2794,6 +2841,34 @@ export class Editor {
   canLinkText(): boolean {
     const s = this.state.selection
     return this.editable && !this.busy && s?.kind === 'text' && !s.locked && s.textLinks?.canLink === true
+  }
+
+  /**
+   * The frame a release follows (rules K1, K2, K5): a primary Ctrl or Cmd click (that modifier alone)
+   * that did not move, with the Select tool, on an editable board at rest, whose own target as the canvas
+   * decided it is an unlocked text that is not being edited, released over its linked words as the
+   * browser hit-tests the card (`linkAt`). Decided from the release event and Fabric's transform for its
+   * press; nothing is remembered.
+   */
+  private followsLinkClick(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): boolean {
+    const frame = this.linkClicked(opt)
+    if (!frame) return false
+    // Once Fabric and the editor have finished with the release: the click has selected the card.
+    queueMicrotask(() => {
+      if (this.followLink(frame)) this.pressFollowedLink = true
+    })
+    return true
+  }
+
+  private linkClicked(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): string | null {
+    const { e, transform } = opt
+    if (!(e instanceof MouseEvent) || e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !opt.isClick) return null
+    if (!this.editable || this.state.tool !== 'select' || this.state.handActive || this.crop) return null
+    const g = this.gesture
+    if (!transform || transform.action !== 'drag' || transform.actionPerformed || g?.kind !== 'transform' || g.transform !== transform) return null
+    const target = transform.target
+    if (target !== opt.target || !this.text.isText(target) || isLocked(target) || this.text.isEditing(target)) return null
+    return this.text.linkAt(target, e.clientX, e.clientY)
   }
 
   /** Ctrl/Cmd+K: the picker opens when Link to frame… is enabled; otherwise the key does nothing. */

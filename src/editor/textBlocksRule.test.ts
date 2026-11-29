@@ -3,7 +3,6 @@ import { DOMSerializer, Fragment, Slice as SliceClass } from 'prosemirror-model'
 import type { Node as PMNode, Slice } from 'prosemirror-model'
 import { EditorState, NodeSelection, Selection, TextSelection } from 'prosemirror-state'
 import type { Transaction } from 'prosemirror-state'
-import { Transform } from 'prosemirror-transform'
 import type { MarkState } from '../model/richText.ts'
 import { canonicalTextContent, MAX_BLOCK_DEPTH, MAX_LIST_START, MAX_TEXT_LENGTH, parseBlocks } from '../model/textDoc.ts'
 import type { BlockNode, InlineRun } from '../model/types.ts'
@@ -127,9 +126,6 @@ function tickOf(f: LineFacts): string | null {
 const containers = (f: LineFacts) => f.around.filter((a) => a === 'quote' || (LIST_KINDS as readonly string[]).includes(a)).length
 
 /** The content now, checked to be what a load gives back. */
-/** A document without its links. */
-const unlinked = (doc: PMNode): PMNode => new Transform(doc).removeMark(0, doc.content.size, textSchema.marks.link!).doc
-
 function content(s: EditSession): TextContent {
   const c = s.content()
   expect(canonicalTextContent(c as unknown as Record<string, unknown>)).toStrictEqual(c)
@@ -1485,7 +1481,7 @@ describe('paste, seeded and randomised', () => {
                       for (const b of list) {
                         if (b.type === 'paragraph' || b.type === 'heading') {
                           if (b.type === 'heading') own.add('bold') // a heading's text arrives bold where it is not a heading
-                          for (const r of b.content ?? []) for (const k of Object.keys(r)) if (k !== 'text' && k !== 'font') own.add(k)
+                          for (const r of b.content ?? []) for (const k of Object.keys(r)) if (k !== 'text' && k !== 'font') own.add(k === 'link' ? `link:${r.link}` : k)
                         } else if (b.type === 'blockquote') collect(b.blocks)
                         else if (b.type === 'bulletList' || b.type === 'orderedList' || b.type === 'taskList') for (const it of b.items) collect(it.blocks)
                       }
@@ -2260,9 +2256,7 @@ describe('a cut pasted back where it was, seeded and randomised', () => {
             else if (textBack && plainTextOfDoc(s.state.doc) !== text0) broken = `the text is ${JSON.stringify(plainTextOfDoc(s.state.doc))}, not ${JSON.stringify(text0)}`
             else if (wanted) {
               exact++
-              // (Pasted words arrive without their links in this build, so the blocks come back without links; the
-              // links of the characters a paste does not replace are checked by the link rule, `textLinks.test.ts`.)
-              if (!unlinked(s.state.doc).eq(unlinked(wanted))) broken = `the blocks are ${JSON.stringify(after)}, not ${JSON.stringify(wanted.toJSON())}`
+              if (!s.state.doc.eq(wanted)) broken = `the blocks are ${JSON.stringify(after)}, not ${JSON.stringify(wanted.toJSON())}`
             }
             if (!broken) {
               // (A paste that changed nothing has no undo step of its own.)
@@ -2389,8 +2383,7 @@ describe("Yuriful's own copy pasted anywhere, seeded and randomised: what rules 
     return null
   }
   const fontOfMarks = (m: string, base: string) => m.split(',').find((x) => x.startsWith('font:'))?.slice(5) ?? base
-  // (Pasted words arrive without their links in this build: a link is not one of the marks a paste keeps.)
-  const otherMarks = (m: string, heading: boolean) => m.split(',').filter((x) => x && !x.startsWith('font:') && !x.startsWith('link:') && !(heading && x === 'bold')).join(',')
+  const otherMarks = (m: string, heading: boolean) => m.split(',').filter((x) => x && !x.startsWith('font:') && !(heading && x === 'bold')).join(',')
 
   for (const mode of MODES) {
     it(`for random texts, selections and destinations (a caret in every kind of line, an empty line, an empty text) the lines at the caret are what the rule says (seeded) (${mode} texts)`, () =>

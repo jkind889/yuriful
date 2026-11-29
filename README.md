@@ -119,9 +119,11 @@ Words in a text can link to a frame of the board, for a contents list or a "see 
 - While you are editing, it links the highlighted words (not lines of code blocks), replacing any link they had. With only a caret inside a link, it points that whole link at the frame you choose. With a text selected but not being edited, it links all of its words.
 - The panel shows a **→ frame name** button for each frame linked from the highlighted words, the link the caret is in, or (not editing) the whole text, in reading order. Click it to go to that frame; **Return to start** brings back the view you came from. If you were editing, the text is left first, keeping what you typed. A renamed frame shows its new name at once.
 - **Remove link** takes the links off the highlighted words, off the whole link the caret is in, or off the whole text.
+- **Ctrl+click** (Cmd+click on a Mac) on linked words goes to their frame, with the Select tool, as the panel's button does; the click still selects the text. In a text you are editing it leaves the text first, keeping what you typed. A Ctrl+click anywhere else, even just past the words or on a sheet's margin, is an ordinary click, and a Ctrl+press that moves is an ordinary drag. A link under something else, such as an image, is not followed by clicking.
 - Typing inside a link is linked; typing just before or just after it is not. Enter inside a link leaves two links. A line made a code block loses its links.
 - Making or removing a link is a step of Undo of its own while you edit, part of the one step made when you leave; on a selected text it is one Undo step.
 - Deleting or cutting a frame turns every link to it back into plain words, in the same Undo step: Undo brings back the frame and its links. Duplicate and copying items keep the links pointing to the same frames; a pasted card loses links to frames that are not on the board.
+- Linked words you copy or cut, and the words of a linked card you copy on the board, stay linked when you paste them into a text, as long as the frame is still on the board; otherwise they arrive as plain words. A cut pasted straight back is exactly as it was, the link whole. Pasted words bring their own links and take none from where you paste them: pasted inside a link they split it, unless they carry the same link. `Ctrl/Cmd+Shift+V`, and text from anywhere else, never brings a link.
 
 ### Typing shortcuts
 
@@ -312,8 +314,9 @@ Everything is stored in this browser's IndexedDB, for this origin (`http://local
 - A click on the right margin puts the caret after the row's last visible character, before any spaces at the wrap; the End key puts it after them.
 - At a very low zoom, dragging the corner of an enormous box (tens of billions of units across) by a pixel can count as no resize at all, and moves the box instead.
 - Image bytes are stored as uploaded (no downscaling) and are also kept in memory for the session, so that undo can always bring an image back; very large images are limited by browser storage quota, and a failed write is reported in the header.
-- Links are followed from the panel only: not by clicking the words, not on a read-only board (where nothing can be selected) and not in the frame tour, which shows linked words underlined but cannot follow them. A locked text's links are followed from its panel when you select it in the layer list.
-- Words copied or cut from a text, or dragged within it, arrive without their links, also when you paste a whole copied card into another text. A frame you cut and paste is a new frame, so links to the old one go.
+- Links are not followed on a read-only board (where nothing can be selected) or in the frame tour, which shows linked words underlined but cannot follow them. A locked text cannot be clicked: its links are followed from its panel when you select it in the layer list.
+- The pointer does not change over linked words, so nothing shows that Ctrl+click follows them until you try.
+- Words dragged within their text arrive without their links (a drop pastes plain words). A frame you cut and paste is a new frame, so links to the old one go.
 - A build from before links shows linked words as plain words, and drops the links if it saves the board.
 - Inside a text being edited, linked words can sit a hundredth of a pixel from where they were before the link; wraps and line heights do not change.
 - Copied items travel only between Yuriful pages in the same browser. Pasted into another app or another browser, a copy brings only the words of its texts, and a copy of pictures or frames alone brings nothing. Tested in Chromium.
@@ -430,7 +433,7 @@ Shortcuts never fire while you are typing in a field or editing text (copy, cut 
 | `Enter` (while cropping)    | Apply the crop                 |
 | Double-click an image       | Crop it                        |
 
-Only the primary mouse button edits. The middle button pans. Holding Alt while pressing acts on the selected object even when something lies on top of it (see Layers); without Alt a press goes to the front-most object (inside the box of a multi-selection, to the selection), and a frame's label or outline wins either way. A locked object is never what a press goes to.
+Only the primary mouse button edits. The middle button pans. Ctrl+click (Cmd+click) on linked words goes to their frame (see Links to frames). Holding Alt while pressing acts on the selected object even when something lies on top of it (see Layers); without Alt a press goes to the front-most object (inside the box of a multi-selection, to the selection), and a frame's label or outline wins either way. A locked object is never what a press goes to.
 
 ## Architecture
 
