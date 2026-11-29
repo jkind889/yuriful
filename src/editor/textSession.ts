@@ -465,6 +465,8 @@ export class EditSession {
   private conversions = new Map<number, Pending | null>()
   /** The content last reported to `onChange` (the stored record's before any). */
   private reported: string
+  /** The press in progress, or the last one, had Ctrl or Cmd held without Shift: its click places a caret (`handleClick`). Set by every press. */
+  private modPress = false
   /** What ProseMirror is pasting or dropping right now (set by its clipboard hooks, read by `transformPasted`). */
   private incoming: 'text' | 'html' | null = null
   /**
@@ -1787,7 +1789,22 @@ export class EditSession {
         editable: () => this.editable,
         handleKeyDown: (_view, e) => this.handleKeyDown(e),
         handleTextInput: (view, from, to, text) => this.handleTextInput(from, to, text, view.composing),
+        // A click whose press had Ctrl or Cmd held is a click: it puts the caret where it lands. ProseMirror's
+        // own rule for it selects the whole block around the click (a node selection), so that the next key
+        // typed replaced the paragraph. Nothing in Yuriful asks for that (a divider is selected by a plain
+        // click on it), and a Ctrl/Cmd+click is how a link is followed, so it must be harmless when it
+        // follows nothing. ProseMirror decides at the press, so the press's modifiers count, whatever is
+        // held when the button comes up (`modPress`, set by every press).
+        handleClick: (view, pos) => {
+          if (!this.modPress) return false
+          this.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(pos))))
+          return true
+        },
         handleDOMEvents: {
+          mousedown: (_view, e) => {
+            this.modPress = e.button === 0 && (e.ctrlKey || e.metaKey) && !e.shiftKey
+            return false
+          },
           keydown: (_view, e) => {
             this.keepMoveToStart()
             this.caretKeyAt = CARET_KEYS.has(e.key) ? performance.now() : -Infinity

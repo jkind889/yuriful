@@ -174,6 +174,30 @@ test('a Ctrl+double-click that follows a link starts no edit; in the text being 
   const dragged = (await editedText(page))!
   expect(dragged).toMatchObject({ value: words, focused: true }) // still editing, nothing followed
   expect(dragged.start === 0 && dragged.end === 5).toBe(false) // the press took the selection, as any press does
+  // A short Ctrl+drag, which the text engine takes for a click, leaves a caret there: the next key is typed
+  // at the pointer and never over the whole paragraph.
+  await page.keyboard.down('Control')
+  await page.mouse.move(lp.x, lp.y)
+  await page.mouse.down()
+  await page.mouse.move(lp.x + 5, lp.y, { steps: 2 })
+  await page.mouse.up()
+  await page.keyboard.up('Control')
+  await page.waitForTimeout(200)
+  await page.keyboard.type('Q')
+  expect((await editedText(page))!.value.length).toBe(words.length + 1)
+  await page.keyboard.press('Backspace')
+  expect(await editedText(page)).toMatchObject({ value: words, focused: true })
+  // A Ctrl+click on words that are not linked places the caret too (it used to select the paragraph).
+  await page.keyboard.down('Control')
+  await page.mouse.click(p.x - 60, p.y - 30)
+  await page.keyboard.up('Control')
+  await page.waitForTimeout(200)
+  const caret = (await editedText(page))!
+  expect(caret.start).toBe(caret.end)
+  await page.keyboard.type('Q')
+  expect((await editedText(page))!.value.length).toBe(words.length + 1)
+  await page.keyboard.press('Backspace')
+  expect(await editedText(page)).toMatchObject({ value: words, focused: true })
   // A Ctrl+press on the link released with Shift added follows nothing either.
   await page.keyboard.down('Control')
   await page.mouse.move(lp.x, lp.y)
@@ -183,6 +207,22 @@ test('a Ctrl+double-click that follows a link starts no edit; in the text being 
   await page.keyboard.up('Shift')
   await page.keyboard.up('Control')
   await page.waitForTimeout(200)
+  expect(await editedText(page)).toMatchObject({ value: words, focused: true })
+  // ... and leaves a caret, not the paragraph selected: one key is one character.
+  await page.keyboard.type('Q')
+  expect((await editedText(page))!.value.length).toBe(words.length + 1)
+  await page.keyboard.press('Backspace')
+  // The same when Ctrl is let go before the button.
+  await page.keyboard.down('Control')
+  await page.mouse.move(lp.x, lp.y)
+  await page.mouse.down()
+  await page.keyboard.up('Control')
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  expect(await editedText(page)).toMatchObject({ value: words, focused: true })
+  await page.keyboard.type('Q')
+  expect((await editedText(page))!.value.length).toBe(words.length + 1)
+  await page.keyboard.press('Backspace')
   expect(await editedText(page)).toMatchObject({ value: words, focused: true })
   await ctrlClick(page, await linkPoint(page, 'r'))
   await expect.poll(async () => (await editedText(page)) === null).toBe(true)
@@ -220,7 +260,13 @@ test('not followed under an image, through a locked card, with the Hand tool or 
   await expect.poll(async () => (await editedText(page)) !== null).toBe(true)
   await ctrlClick(page, await linkPoint(page, 'o'))
   await followsNothing(page, start)
-  expect(await editedText(page)).not.toBeNull()
+  // The click placed a caret in the text beneath: the next key is typed there, not over the paragraph.
+  const beneath = (await editedText(page))!
+  expect(beneath.start).toBe(beneath.end)
+  await page.keyboard.type('Q')
+  expect((await editedText(page))!.value.length).toBe(beneath.value.length + 1)
+  await page.keyboard.press('Backspace')
+  expect((await editedText(page))!.value).toBe(beneath.value)
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   // A locked card's link is still followed from its panel.
