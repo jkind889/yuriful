@@ -79,7 +79,8 @@ export function LinkRow({ editor, links, canLink, frames, locked }: {
           // Ctrl/Cmd+K again closes the picker, and is never the browser's.
           e.preventDefault()
           if (!e.repeat) close()
-        } else if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey) {
+        } else if ((e.key === 'Escape' || e.key === 'Tab') && !e.ctrlKey && !e.metaKey) {
+          // Tab closes it too: it would otherwise leave the picker open with the keyboard nowhere.
           e.preventDefault()
           close()
         }

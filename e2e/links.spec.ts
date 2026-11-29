@@ -364,6 +364,12 @@ test('held keys in the picker: a held Enter links once and adds no line break to
   await page.keyboard.up('Escape')
   await expect(search(page)).toHaveCount(0)
   expect(await editedText(page)).toMatchObject({ value: REVIEW, start: BUTTERFLY.start, end: BUTTERFLY.end, focused: true })
+  // Tab closes it as Esc does: the keyboard is back in the text, never left nowhere.
+  await page.keyboard.press('Control+k')
+  await expect(search(page)).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(search(page)).toHaveCount(0)
+  expect(await editedText(page)).toMatchObject({ value: REVIEW, start: BUTTERFLY.start, end: BUTTERFLY.end, focused: true })
   // Ctrl+K in the picker's field is claimed and closes it.
   await page.keyboard.press('Control+k')
   await expect(search(page)).toBeFocused()
