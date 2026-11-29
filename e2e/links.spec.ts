@@ -303,3 +303,73 @@ test('the picker keeps its keys: J, Enter, Esc and Ctrl+C/V act in its field, ne
   await page.keyboard.press('Escape')
   expect((await rec(page, 'r'))?.spans).toBeUndefined()
 })
+
+for (const size of [{ width: 1280, height: 800 }, { width: 1366, height: 650 }, { width: 1536, height: 730 }]) {
+  test(`the picker opens in view, beside the panel, with every frame in sight (${size.width}×${size.height}); a layer row pressed while it is open is selected`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await edit(page, 100, 100)
+    await highlight(page, NOTES)
+    // The Link row itself is in view without scrolling the panel.
+    const link = (await button(page, 'Link to frame…').boundingBox())!
+    const panel = (await page.locator('.inspector').boundingBox())!
+    expect(link.y).toBeGreaterThanOrEqual(panel.y)
+    expect(link.y + link.height).toBeLessThanOrEqual(panel.y + panel.height)
+    const rowBefore = (await row(page, 'c').boundingBox())!
+    await page.keyboard.press('Control+k')
+    await expect(search(page)).toBeFocused()
+    // The search field and all three frames are really on screen: the element at each one's centre is itself.
+    const options = page.locator('.link-picker').getByRole('option')
+    await expect(options).toHaveCount(3)
+    for (const target of [search(page), options.nth(0), options.nth(1), options.nth(2)]) {
+      const box = (await target.boundingBox())!
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height).toBeLessThanOrEqual(size.height)
+      expect(box.x + box.width).toBeLessThanOrEqual(panel.x) // beside the panel, not under it
+      const hit = await target.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+      expect(hit).toBe(true)
+    }
+    // Opening it moved nothing in the column: the layer row is where it was, and a press on it selects it.
+    expect(await row(page, 'c').boundingBox()).toEqual(rowBefore)
+    await row(page, 'c').click()
+    await expect(search(page)).toHaveCount(0)
+    await expect(row(page, 'c')).toHaveAttribute('aria-selected', 'true')
+    expect(await editedText(page)).toBeNull()
+    expect((await rec(page, 'r'))?.spans).toBeUndefined()
+  })
+}
+
+test('held keys in the picker: a held Enter links once and adds no line break to the text; a held Esc only closes the picker; Ctrl+K again closes it', async ({ page }) => {
+  await edit(page, 100, 100)
+  await highlight(page, NOTES)
+  await page.keyboard.press('Control+k')
+  await page.keyboard.type('UNFOR')
+  await page.keyboard.down('Enter')
+  await page.keyboard.down('Enter')
+  await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  expect(await editedText(page)).toMatchObject({ value: REVIEW, start: NOTES.start, end: NOTES.end, focused: true })
+  await expect.poll(async () => (await rec(page, 'r'))?.spans).toEqual([{ start: NOTES.start, end: NOTES.end, link: 'U' }])
+  // An Enter pressed afresh afterwards is the text's own.
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  expect((await editedText(page))?.value).toBe(REVIEW.slice(0, NOTES.end) + '\n' + REVIEW.slice(NOTES.end))
+  await page.keyboard.press('Backspace')
+  // Esc held in the picker closes it and leaves the edit open.
+  await highlight(page, BUTTERFLY)
+  await page.keyboard.press('Control+k')
+  await expect(search(page)).toBeFocused()
+  await page.keyboard.down('Escape')
+  await page.keyboard.down('Escape')
+  await page.keyboard.down('Escape')
+  await page.keyboard.up('Escape')
+  await expect(search(page)).toHaveCount(0)
+  expect(await editedText(page)).toMatchObject({ value: REVIEW, start: BUTTERFLY.start, end: BUTTERFLY.end, focused: true })
+  // Ctrl+K in the picker's field is claimed and closes it.
+  await page.keyboard.press('Control+k')
+  await expect(search(page)).toBeFocused()
+  const prevented = page.evaluate(() => new Promise<boolean>((resolve) => window.addEventListener('keydown', function seen(e) { if (e.key.toLowerCase() !== 'k') return; window.removeEventListener('keydown', seen, true); setTimeout(() => resolve(e.defaultPrevented), 0) }, true)))
+  await page.keyboard.press('Control+k')
+  expect(await prevented).toBe(true)
+  await expect(search(page)).toHaveCount(0)
+  expect(await editedText(page)).toMatchObject({ start: BUTTERFLY.start, end: BUTTERFLY.end, focused: true })
+})

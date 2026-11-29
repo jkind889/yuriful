@@ -3,6 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import type { Editor } from '../editor/Editor.ts'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../model/doc.ts'
 import { committedFontSize, steppedFontSize } from './fontSizeDraft.ts'
+import { useHeldKeyGuard } from './heldKey.ts'
 
 /** The field's own spinner buttons and its right padding, in pixels from its right edge. */
 const SPINNER_WIDTH = 28
@@ -26,8 +27,8 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
   const draft = useRef<{ target: string | null } | null>(null)
   /** Keys held down in the field: input that comes with none is a value arriving whole. */
   const held = useRef(new Set<string>())
-  /** The Enter or Esc that took the keyboard out of the field, while it is still held: its repeats go nowhere. */
-  const leaving = useRef<string | null>(null)
+  /** Names the Enter or Esc that took the keyboard out of the field: while it is still held, its repeats go nowhere. */
+  const leaveWith = useHeldKeyGuard()
 
   // The field never shows a stale draft: the text's size changed by anything else (Undo, a corner
   // scale, a new selection) or another text is selected, and the field shows the current size.
@@ -90,32 +91,7 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
   })
 
   // The keyboard leaves the field on the key press itself, so that whatever is typed next, even
-  // before Enter is let go, goes to the text. The repeats of that same Enter or Esc while it is
-  // still held are dropped: they would add line breaks to the text, or leave the edit. Cleared by
-  // the key's release, by any other key press and by the window losing focus.
-  useEffect(() => {
-    const onDown = (e: KeyboardEvent) => {
-      if (leaving.current === null) return
-      if (e.repeat && e.key === leaving.current) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-      } else leaving.current = null
-    }
-    const onUp = (e: KeyboardEvent) => {
-      if (e.key === leaving.current) leaving.current = null
-    }
-    const clear = () => {
-      leaving.current = null
-    }
-    window.addEventListener('keydown', onDown, true)
-    window.addEventListener('keyup', onUp, true)
-    window.addEventListener('blur', clear)
-    return () => {
-      window.removeEventListener('keydown', onDown, true)
-      window.removeEventListener('keyup', onUp, true)
-      window.removeEventListener('blur', clear)
-    }
-  }, [])
+  // before Enter is let go, goes to the text; the repeats of that held key are dropped (`useHeldKeyGuard`).
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     held.current.add(e.code || e.key)
@@ -124,14 +100,14 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
       e.preventDefault() // nothing reaches the text that gets the keyboard back
       if (e.repeat) return // held in the field (a click brought the keyboard back here): once is enough
       commit()
-      leaving.current = e.key
+      leaveWith(e.key)
       release()
     } else if (e.key === 'Escape') {
       // With nothing typed, Esc does nothing and the keyboard stays in the field, as it always did.
       if (draft.current === null) return
       e.preventDefault()
       discard()
-      leaving.current = e.key
+      leaveWith(e.key)
       release()
     } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault()

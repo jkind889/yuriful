@@ -363,6 +363,9 @@ function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor
         </IconButton>
       </div>
 
+      {/* With the controls that act on words, above the whole-box ones, so that it is in view on a short window. */}
+      {selection.textLinks && <LinkRow editor={editor} links={selection.textLinks.links} canLink={selection.textLinks.canLink} frames={frames} locked={locked} />}
+
       <div className="inspector-row">
         <span id={`${id}-align`}>Align</span>
         <div className="btn-group" role="group" aria-labelledby={`${id}-align`}>
@@ -416,8 +419,6 @@ function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor
           Auto height
         </button>
       )}
-
-      {selection.textLinks && <LinkRow editor={editor} links={selection.textLinks.links} canLink={selection.textLinks.canLink} frames={frames} locked={locked} />}
     </>
   )
 }

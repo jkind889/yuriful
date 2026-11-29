@@ -1433,21 +1433,42 @@ button:disabled {
 }
 
 /* ---- the text panel's Link row and its picker ---- */
-.link-actions {
+.link-row {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+/* Link to frame… and Remove link side by side; each linked frame's button on a row of its own */
+.link-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.link-actions .inspector-btn {
+  padding: 0 6px;
+  white-space: nowrap;
+}
 .link-follow {
+  grid-column: 1 / -1;
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
 }
+/* The picker floats beside the right column, level with its top: always in view, and opening it
+   changes the height of nothing (the panel scrolls inside itself and would hide it). */
+.side-stack > .link-picker {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  z-index: 20;
+  pointer-events: auto;
+}
 .link-picker .frame-nav-panel {
   position: static;
-  width: auto;
-  margin-top: 6px;
-  box-shadow: none;
+  width: 300px;
+}
+.link-picker .frame-nav-results {
+  max-height: min(288px, calc(100vh - 200px));
 }
