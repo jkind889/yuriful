@@ -27,6 +27,9 @@ import type { TextSource } from './textSchema.ts'
 import {
   META,
   allText,
+  linkCommand,
+  marksOverSelection,
+  selectionLinks,
   applyPending,
   canonicalGuard,
   canonicalizeDoc,
@@ -69,7 +72,7 @@ import {
   replaceDocument,
   selectionOnCharacters,
 } from './textRules.ts'
-import type { BlockKind, BlockReadout, CompactContent, FormatReadout, Pending, ReplacementInput } from './textRules.ts'
+import type { BlockKind, BlockReadout, CompactContent, FormatReadout, LinkReadout, Pending, ReplacementInput } from './textRules.ts'
 
 /**
  * One edit of one text (plan Section 7): the ProseMirror state of the text being edited, the
@@ -142,6 +145,8 @@ export interface EditSessionHooks {
   canFireShortcut?(session: EditSession): boolean
   /** Ctrl/Cmd+B, I or U in the edited text. When absent the session toggles the mark itself. */
   onFormatKey?(mark: Mark, session: EditSession): void
+  /** Ctrl/Cmd+K in the edited text: the link picker is asked for (claimed whether or not it opens). */
+  onLinkKey?(session: EditSession): void
 }
 
 export interface EditSessionOptions {
@@ -406,10 +411,10 @@ export function copiedSlice(slice: Slice): Slice {
   const map = (frag: Fragment): Fragment => {
     const out: PMNode[] = []
     frag.forEach((n) => {
-      if (n.isText) out.push(n.mark(marks.font.removeFromSet(n.marks)))
+      if (n.isText) out.push(n.mark(marks.link.removeFromSet(marks.font.removeFromSet(n.marks))))
       else if (n.type === nodes.heading) {
         const children: PMNode[] = []
-        n.forEach((c) => children.push(c.mark(marks.bold.create().addToSet(marks.font.removeFromSet(c.marks)))))
+        n.forEach((c) => children.push(c.mark(marks.bold.create().addToSet(marks.link.removeFromSet(marks.font.removeFromSet(c.marks))))))
         out.push(nodes.paragraph.create(null, children))
       } else out.push(n.copy(map(n.content)))
     })
@@ -853,6 +858,7 @@ export class EditSession {
     const claimed = resolveEditingShortcut(e, ctx)
     if (!claimed) return false
     if (claimed === 'revert-shortcut') this.revertShortcut()
+    else if (claimed === 'link') this.hooks.onLinkKey?.(this)
     else if (claimed !== 'ignore') {
       if (this.hooks.onFormatKey) this.hooks.onFormatKey(claimed, this)
       else this.toggleMark(claimed)
@@ -973,9 +979,7 @@ export class EditSession {
     let composedMarks: readonly PMMark[]
     if (from === to) composedMarks = applyPending(state.doc.resolve(from).marks(), pendingOf(state), this.baseFont)
     else {
-      const $from = state.doc.resolve(from)
-      const first = $from.parent.isTextblock && $from.parentOffset < $from.parent.content.size ? $from.parent.childAfter($from.parentOffset).node : null
-      composedMarks = first?.isText ? first.marks : [] // a selection starting at a line break: no marks, like the break
+      composedMarks = marksOverSelection(state.doc, from, to) // a selection starting at a line break: no marks, like the break
       if (this.editable) {
         if (state.selection.from !== from || state.selection.to !== to) {
           this.dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to)))
@@ -1221,6 +1225,20 @@ export class EditSession {
     return true
   }
 
+  /**
+   * Links the selected characters outside code blocks to a frame, or with only a caret the whole
+   * link the caret is inside (null: removes those links), as an in-edit undo step of its own.
+   * True when anything changed.
+   */
+  setLink(frame: string | null): boolean {
+    return this.unlessComposing(() => this.runStep(linkCommand(frame)))
+  }
+
+  /** What the Link controls show for the selection or the caret (`selectionLinks`). */
+  links(): LinkReadout {
+    return selectionLinks(this.current)
+  }
+
   /** The font of the selected range, or with only a caret the font of what is typed next. */
   setFont(font: FontId): boolean {
     return this.unlessComposing(() => this.setFontNow(font))
@@ -1432,9 +1450,9 @@ export class EditSession {
 
   /** The marks plain text pasted at the selection of `state` takes: those of its first selected character, or the caret's, with the pending choices. */
   private placeMarks(state: EditorState): readonly PMMark[] {
-    const { $from, empty } = state.selection
+    const { $from, empty, from, to } = state.selection
     const first = !empty && $from.parent.isTextblock && $from.parentOffset < $from.parent.content.size ? $from.parent.childAfter($from.parentOffset).node : null
-    return applyPending(first?.isText ? first.marks : $from.marks(), pendingOf(state), this.baseFont)
+    return applyPending(first?.isText ? marksOverSelection(state.doc, from, to) : $from.marks(), pendingOf(state), this.baseFont)
   }
 
   /**
@@ -1668,7 +1686,7 @@ export class EditSession {
     const sel = oldState.selection
     const $at = sel.empty ? oldState.doc.resolve(Math.min(step.from, oldState.doc.content.size)) : sel.$from
     const first = !sel.empty && $at.parent.isTextblock && $at.parentOffset < $at.parent.content.size ? $at.parent.childAfter($at.parentOffset).node : null
-    const set = applyPending(first?.isText ? first.marks : $at.marks(), pending, this.baseFont)
+    const set = applyPending(first?.isText ? marksOverSelection(oldState.doc, sel.from, sel.to) : $at.marks(), pending, this.baseFont)
     const tr = newState.tr
     // Over a selection the settled replacement names the pasted characters (a rebuild replaces whole lines, whose other text keeps its formatting).
     const input = root.getMeta(META.inputRange) as { from: number; to: number } | undefined

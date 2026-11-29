@@ -3,6 +3,7 @@ import { DOMSerializer, Fragment, Slice as SliceClass } from 'prosemirror-model'
 import type { Node as PMNode, Slice } from 'prosemirror-model'
 import { EditorState, NodeSelection, Selection, TextSelection } from 'prosemirror-state'
 import type { Transaction } from 'prosemirror-state'
+import { Transform } from 'prosemirror-transform'
 import type { MarkState } from '../model/richText.ts'
 import { canonicalTextContent, MAX_BLOCK_DEPTH, MAX_LIST_START, MAX_TEXT_LENGTH, parseBlocks } from '../model/textDoc.ts'
 import type { BlockNode, InlineRun } from '../model/types.ts'
@@ -126,6 +127,9 @@ function tickOf(f: LineFacts): string | null {
 const containers = (f: LineFacts) => f.around.filter((a) => a === 'quote' || (LIST_KINDS as readonly string[]).includes(a)).length
 
 /** The content now, checked to be what a load gives back. */
+/** A document without its links. */
+const unlinked = (doc: PMNode): PMNode => new Transform(doc).removeMark(0, doc.content.size, textSchema.marks.link!).doc
+
 function content(s: EditSession): TextContent {
   const c = s.content()
   expect(canonicalTextContent(c as unknown as Record<string, unknown>)).toStrictEqual(c)
@@ -692,7 +696,7 @@ function generating<T>(mode: (typeof MODES)[number], body: () => T): T {
   }
 }
 
-/** A short line of text, sometimes with marks (bold, italic, inline code) and fonts. */
+/** A short line of text, sometimes with marks (bold, italic, inline code), fonts and links to frames. */
 function line(r: Rand, kind: 'paragraph' | 'heading'): BlockNode {
   const words = ['a', 'bc', 'def', 'gh', 'ij k']
   const runs: InlineRun[] = []
@@ -704,6 +708,7 @@ function line(r: Rand, kind: 'paragraph' | 'heading'): BlockNode {
     if (m === 2) run.italic = true
     if (m === 3) run.code = true
     if (m === 4) run.font = r.pick(['serif', 'mono'] as const)
+    if (m === 5) run.link = r.pick(['F1', 'F2'])
     runs.push(run)
   }
   const merged = runs.length > 0 ? { content: runs } : {}
@@ -817,7 +822,7 @@ function compactText(r: Rand): TextSource | null {
   const lines = Array.from({ length: n }, () => r.pick(GEN === 'ordinary' ? ['a', 'bc d', 'ef', '', 'gh'] : ['a', 'bc d', 'e\rf', '', 'gh']))
   let text = lines[0]!
   for (let i = 1; i < n; i++) text += r.pick(['\r\n', '\r\n', '\n']) + lines[i]
-  const spans = text.length > 1 && r.int(2) === 0 ? [{ start: 0, end: 1 + r.int(text.length - 1), ...(r.int(2) ? { bold: true } : { font: 'serif' as const }) }] : undefined
+  const spans = text.length > 1 && r.int(2) === 0 ? [{ start: 0, end: 1 + r.int(text.length - 1), ...r.pick([{ bold: true }, { font: 'serif' as const }, { link: 'F1' }]) }] : undefined
   const headings = r.int(3) === 0 ? Array.from({ length: n }, () => r.pick([0, 0, 1, 2])) : undefined
   const record = canonicalTextContent({ text, spans, headings } as unknown as Record<string, unknown>)
   return record as TextSource | null
@@ -1123,7 +1128,7 @@ function charMarks(doc: PMNode): Array<{ marks: string; code: boolean; heading: 
   textblocksOf(doc).forEach(({ node }, i) => {
     if (i > 0) out.push(null)
     node.forEach((child) => {
-      const marks = child.marks.map((m) => (m.type.name === 'font' ? `font:${m.attrs.font as string}` : m.type.name)).sort().join(',')
+      const marks = child.marks.map((m) => (m.type.name === 'font' ? `font:${m.attrs.font as string}` : m.type.name === 'link' ? `link:${m.attrs.frame as string}` : m.type.name)).sort().join(',')
       for (let k = 0; k < (child.text ?? '').length; k++) {
         if (node.type.spec.code && child.text![k] === '\n') out.push(null)
         else out.push({ marks, code: node.type.spec.code === true, heading: node.type === nodes.heading })
@@ -2255,7 +2260,9 @@ describe('a cut pasted back where it was, seeded and randomised', () => {
             else if (textBack && plainTextOfDoc(s.state.doc) !== text0) broken = `the text is ${JSON.stringify(plainTextOfDoc(s.state.doc))}, not ${JSON.stringify(text0)}`
             else if (wanted) {
               exact++
-              if (!s.state.doc.eq(wanted)) broken = `the blocks are ${JSON.stringify(after)}, not ${JSON.stringify(wanted.toJSON())}`
+              // (Pasted words arrive without their links in this build, so the blocks come back without links; the
+              // links of the characters a paste does not replace are checked by the link rule, `textLinks.test.ts`.)
+              if (!unlinked(s.state.doc).eq(unlinked(wanted))) broken = `the blocks are ${JSON.stringify(after)}, not ${JSON.stringify(wanted.toJSON())}`
             }
             if (!broken) {
               // (A paste that changed nothing has no undo step of its own.)
@@ -2382,7 +2389,8 @@ describe("Yuriful's own copy pasted anywhere, seeded and randomised: what rules 
     return null
   }
   const fontOfMarks = (m: string, base: string) => m.split(',').find((x) => x.startsWith('font:'))?.slice(5) ?? base
-  const otherMarks = (m: string, heading: boolean) => m.split(',').filter((x) => x && !x.startsWith('font:') && !(heading && x === 'bold')).join(',')
+  // (Pasted words arrive without their links in this build: a link is not one of the marks a paste keeps.)
+  const otherMarks = (m: string, heading: boolean) => m.split(',').filter((x) => x && !x.startsWith('font:') && !x.startsWith('link:') && !(heading && x === 'bold')).join(',')
 
   for (const mode of MODES) {
     it(`for random texts, selections and destinations (a caret in every kind of line, an empty line, an empty text) the lines at the caret are what the rule says (seeded) (${mode} texts)`, () =>

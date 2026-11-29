@@ -31,7 +31,8 @@ export function decodeBoardClipboard(raw: string): BoardClipboard | null {
     if (typeof data !== 'object' || data === null) return null
     const { yuriful, board, selected } = data as Record<string, unknown>
     if (yuriful !== 1 || !Array.isArray(selected)) return null
-    const doc = parseDoc(board)
+    // Links are checked against the board the paste lands on (`addCopies`), not the payload's own frames.
+    const doc = parseDoc(board, { keepLinks: true })
     if (!doc) return null
     return { scene: { frames: doc.frames, objects: doc.objects }, selected: new Set(selected.filter((id): id is string => typeof id === 'string')) }
   } catch {

@@ -8,7 +8,8 @@ import './frameNavigation.css'
 const searchKey = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').trim().toLowerCase().replace(/\s+/g, ' ')
 const coordinate = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 
-function FrameSearch({ id, frames, onJump }: {
+/** Search and pick a frame: the Jump panel's list, also the text panel's link picker. */
+export function FrameSearch({ id, frames, onJump }: {
   id: string
   frames: readonly FrameDestination[]
   onJump: (id: string) => void

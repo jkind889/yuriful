@@ -6,9 +6,9 @@ import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-li
 import { AllSelection, EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection } from 'prosemirror-state'
 import type { Command, Transaction } from 'prosemirror-state'
 import { AddMarkStep, RemoveMarkStep, Transform, canJoin, findWrapping, liftTarget } from 'prosemirror-transform'
-import { DEFAULT_FONT, MARKS, canonicalTextFormatting, headingsAfterEdit, isHeadingLevel, markMask, spansFromCharStyles, splitGraphemes, textAfterEdit, withPendingMarks } from '../model/richText.ts'
+import { DEFAULT_FONT, MARKS, canonicalTextFormatting, diffText, headingsAfterEdit, isHeadingLevel, markMask, paragraphsOf, spansFromCharStyles, splitGraphemes, textAfterEdit, withPendingMarks } from '../model/richText.ts'
 import type { CharStyle, HeadingLevel, Mark, MarkState, PendingTextStyle, RangeFormat, TextFormatting } from '../model/richText.ts'
-import { RUN_MARKS, blockOf, blockTypeFor, boxOf, contentFromDoc, docFromText, exceedsBounds, fontOf, isCompactDoc, isItemType, isListType, levelOf, marks, marksOfRun, nodes, plainTextOfDoc, posAtTextOffset, runKey, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
+import { RUN_MARKS, blockOf, blockTypeFor, boxOf, contentFromDoc, docFromText, exceedsBounds, fontOf, isCompactDoc, isItemType, isListType, levelOf, linkOf, marks, marksOfRun, nodes, plainTextOfDoc, posAtTextOffset, runKey, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
 import type { TextSource } from './textSchema.ts'
 import type { TextContent } from '../model/textDoc.ts'
 import { blocksToLegacy, isListStart, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
@@ -502,6 +502,8 @@ function runsOfUnits(text: string, units: ReadonlyArray<readonly PMMark[]>): Inl
     for (const m of RUN_MARKS) if (marks[m].isInSet(units[start]!)) run[m] = true
     const font = fontOf(units[start]!)
     if (font) run.font = font
+    const link = linkOf(units[start]!)
+    if (link) run.link = link
     out.push(run)
     start = i
   }
@@ -555,17 +557,20 @@ function canonicalizeBlock(tr: Transaction, block: PMNode, contentStart: number,
         break
       }
       // Not just inserted: the whole character has every mark any part of it has, and the first
-      // font, as the compact form's canonical spans give it (`canonicalSpans`).
+      // font and link, as the compact form's canonical spans give them (`canonicalSpans`).
       if (!picked) {
         let set: readonly PMMark[] = []
         let font: PMMark | undefined
+        let link: PMMark | undefined
         for (let k = at; k < end; k++) {
           for (const m of units[k]!) {
             if (m.type === marks.font) font ??= m
+            else if (m.type === marks.link) link ??= m
             else set = m.addToSet(set)
           }
         }
         if (font) set = font.addToSet(set)
+        if (link) set = link.addToSet(set)
         for (let k = at; k < end; k++) units[k] = set
       }
     }
@@ -1117,6 +1122,96 @@ export function clearRangeFonts(tr: Transaction): boolean {
     }
   })
   return changed
+}
+
+// ---- links to frames --------------------------------------------------------------------------------
+
+/**
+ * The link a caret is inside (the characters on both sides of it link to the same frame), as the
+ * unbroken run with that link around it; null at either end of a link or outside one.
+ */
+export function linkAtCaret(state: EditorState): { from: number; to: number; frame: string } | null {
+  const $c = caretOf(state)
+  const frame = $c?.nodeBefore && linkOf($c.nodeBefore.marks)
+  if (!$c || !frame || !$c.nodeAfter || linkOf($c.nodeAfter.marks) !== frame) return null
+  const kids: Array<{ from: number; to: number; frame: string | undefined }> = []
+  const start = $c.start()
+  $c.parent.forEach((child, offset) => {
+    kids.push({ from: start + offset, to: start + offset + child.nodeSize, frame: linkOf(child.marks) })
+  })
+  let lo = kids.findIndex((k) => k.from < $c.pos && $c.pos <= k.to)
+  let hi = kids.findIndex((k) => k.from <= $c.pos && $c.pos < k.to)
+  while (lo > 0 && kids[lo - 1]!.frame === frame) lo--
+  while (hi < kids.length - 1 && kids[hi + 1]!.frame === frame) hi++
+  return { from: kids[lo]!.from, to: kids[hi]!.to, frame }
+}
+
+/**
+ * The marks text arriving over the selection [from, to) takes: those of its first selected character
+ * (none when it starts at a line break), except its link, which stays only when the character after
+ * the selection links to the same frame. That is ProseMirror's `marksAcross` for a mark that is not
+ * inclusive, applied to the link alone (inline code keeps its earlier rule). Typing, pastes and
+ * compositions over a selection all take their marks from here.
+ */
+export function marksOverSelection(doc: PMNode, from: number, to: number): readonly PMMark[] {
+  const charAt = (pos: number) => {
+    const $p = doc.resolve(pos)
+    return $p.parent.isTextblock && $p.parentOffset < $p.parent.content.size ? $p.parent.childAfter($p.parentOffset).node : null
+  }
+  const first = charAt(from)
+  if (!first?.isText) return []
+  const link = marks.link.isInSet(first.marks)
+  if (!link) return first.marks
+  const after = charAt(to)
+  return after?.isText && link.isInSet(after.marks) ? first.marks : link.removeFromSet(first.marks)
+}
+
+/** Links every character of a range outside code blocks to `frame`, replacing any link it had (null: removes their links). True when anything changed. */
+export function setRangeLink(tr: Transaction, from: number, to: number, frame: string | null): boolean {
+  let changed = false
+  for (const s of segments(tr.doc, from, to)) {
+    if ((linkOf(s.marks) ?? null) === frame) continue
+    tr.removeMark(s.from, s.to, marks.link)
+    if (frame !== null) tr.addMark(s.from, s.to, marks.link.create({ frame }))
+    changed = true
+  }
+  return changed
+}
+
+/** Link to a frame (`frame`) or remove the link (null): the selected range, or with only a caret the whole link the caret is inside (rules L7, L8). */
+export function linkCommand(frame: string | null): Command {
+  return (state, dispatch) => {
+    const sel = state.selection
+    const range = caretOf(state) ? linkAtCaret(state) : { from: sel.from, to: sel.to }
+    const tr = state.tr
+    if (!range || !setRangeLink(tr, range.from, range.to, frame)) return false
+    dispatch?.(tr)
+    return true
+  }
+}
+
+/** What the Link controls show: the frames linked from the characters concerned (each once, in reading order), and whether Link to frame… applies. */
+export interface LinkReadout {
+  links: string[]
+  canLink: boolean
+}
+
+/** The links of a range's characters outside code blocks (a whole box: 0 to the end). */
+export function rangeLinks(doc: PMNode, from: number, to: number): LinkReadout {
+  const hit = segments(doc, from, to)
+  const links = new Set<string>()
+  for (const s of hit) {
+    const frame = linkOf(s.marks)
+    if (frame) links.add(frame)
+  }
+  return { links: [...links], canLink: hit.length > 0 }
+}
+
+/** The links of the selected range, or the link the caret is inside. */
+export function selectionLinks(state: EditorState): LinkReadout {
+  if (!caretOf(state)) return rangeLinks(state.doc, state.selection.from, state.selection.to)
+  const around = linkAtCaret(state)
+  return around ? { links: [around.frame], canLink: true } : { links: [], canLink: false }
 }
 
 // ---- blocks: lists, checklists, quotes, code blocks, dividers ---------------------------------------
@@ -2949,8 +3044,48 @@ export function textareaInputContent(old: CompactContent, baseFont: FontId, selF
       start = end
     })
   })
+  // Links are not Fabric's: kept by every character the input does not replace, and taken by what
+  // comes in only as ProseMirror gives a mark that is not inclusive (`linksAfterInput`).
+  const links = linksAfterInput(old, selFrom, selTo, nextText, caret)
+  if (links.some((l) => l !== undefined)) {
+    for (const p of paragraphsOf(nextText)) {
+      for (const a of p.chars) {
+        const link = links[a]
+        if (link) chars.set(a, { ...(chars.get(a) ?? { mask: 0 }), link })
+      }
+    }
+  }
   const fmt = canonicalTextFormatting(nextText, { font: baseFont, spans: spansFromCharStyles(nextText, headings, (a) => chars.get(a)), headings })
   return { text: nextText, ...(fmt.spans && { spans: fmt.spans }), ...(fmt.headings && { headings: fmt.headings }) }
 }
 
 const BOLD_BIT = markMask({ bold: true })
+
+/**
+ * The link of each UTF-16 unit of `nextText` after an input replaced [selFrom, selTo) of `old` (a
+ * compact text, LF line breaks). Every unit the input kept keeps its link. What came in is linked
+ * only as ProseMirror links text typed or pasted with a mark that is not inclusive: at a caret,
+ * when the characters on both sides of it in its line share the link; over a selection, when its
+ * first character and the character after it share the link.
+ */
+const LINE_BREAK = String.fromCharCode(10)
+const CARRIAGE_RETURN = String.fromCharCode(13)
+
+export function linksAfterInput(old: CompactContent, selFrom: number, selTo: number, nextText: string, caret: number): Array<string | undefined> {
+  const was: Array<string | undefined> = new Array(old.text.length)
+  for (const s of old.spans ?? []) if (s.link) for (let k = s.start; k < s.end; k++) was[k] = s.link
+  const out: Array<string | undefined> = new Array(nextText.length)
+  if (!was.some((l) => l !== undefined)) return out
+  const fits = old.text.slice(0, selFrom) === nextText.slice(0, selFrom) && nextText.length - (old.text.length - selTo) >= selFrom && old.text.slice(selTo) === nextText.slice(nextText.length - (old.text.length - selTo))
+  const change = fits ? { start: selFrom, prevEnd: selTo, nextEnd: nextText.length - (old.text.length - selTo) } : diffText(old.text, nextText, caret)
+  const isBreak = (k: number) => k < 0 || k >= old.text.length || old.text[k] === LINE_BREAK || old.text[k] === CARRIAGE_RETURN
+  const linkAt = (k: number) => (isBreak(k) ? undefined : was[k])
+  const { start, prevEnd, nextEnd } = change
+  const incoming = start === prevEnd ? (linkAt(start - 1) === linkAt(start) ? linkAt(start) : undefined) : linkAt(start) === linkAt(prevEnd) ? linkAt(start) : undefined
+  for (let k = 0; k < nextText.length; k++) {
+    if (k < start) out[k] = was[k]
+    else if (k >= nextEnd) out[k] = was[k - nextEnd + prevEnd]
+    else if (nextText[k] !== LINE_BREAK) out[k] = incoming
+  }
+  return out
+}

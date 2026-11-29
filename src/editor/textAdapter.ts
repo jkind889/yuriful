@@ -15,15 +15,15 @@ import type { TextBlockInfo, TextFormatInfo } from './Editor.ts'
 import type { FrameCanvas } from './FrameCanvas.ts'
 import { ProxyRect, captionOf, captionSideOf, centerOf, createProxy, idOf, isLocked, ownerOf, setOwner, setTextData, textDataOf, toRecord } from './objects.ts'
 import type { TextData } from './objects.ts'
-import { BLOCK_KINDS, boxBlocks, boxCommandContent, boxFormat, clearRangeFonts, setBoxLevel, toggleBlockKind, toggleBoxMark } from './textRules.ts'
-import type { BlockKind } from './textRules.ts'
+import { BLOCK_KINDS, boxBlocks, boxCommandContent, boxFormat, clearRangeFonts, rangeLinks, setBoxLevel, setRangeLink, toggleBlockKind, toggleBoxMark } from './textRules.ts'
+import type { BlockKind, LinkReadout } from './textRules.ts'
 import { noWrapRanges } from './sceneLayer.ts'
 import { rowDistance, rowElement, rowShown, rowsOfBlock } from './marginRows.ts'
 import type { Row } from './marginRows.ts'
 import { boxOf, contentFromDoc, docFromText, plainTextOfDoc, textOffsetAt, textblocksOf } from './textSchema.ts'
 import { createEditSession, textClipboard } from './textSession.ts'
 import type { EditSession } from './textSession.ts'
-import { isBlankTextDoc } from '../model/textDoc.ts'
+import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
 import { heldFixedHeight, innerText, paperPad, paperToggle } from '../model/paper.ts'
 import type { TextContent } from '../model/textDoc.ts'
 
@@ -53,6 +53,8 @@ export interface TextHost {
   syncCaptions(edited?: FabricObject): void
   /** What the history buttons show now (refreshed only when in-edit undo changes them). */
   shownHistory(): { canUndo: boolean; canRedo: boolean }
+  /** Ctrl/Cmd+K in the edited text: open the link picker if Link to frame… is enabled. */
+  openLinkPicker(): void
 }
 
 /** A point on the page (a mouse event's `clientX` and `clientY`); `extend`: a Shift-press, which selects from the caret the text kept. */
@@ -74,6 +76,8 @@ export interface TextAdapter {
   isBlank(obj: FabricObject | null | undefined): boolean
   fontSizeOf(obj: FabricObject): number
   formatInfo(obj: FabricObject): TextFormatInfo
+  /** What the Link controls show: the frames linked (editing: from the range, or the caret's link; otherwise the whole box) and whether Link to frame… applies. */
+  linkInfo(obj: FabricObject): LinkReadout
   /** What the block controls show (inline code, lists, quote, code block). */
   blockInfo(obj: FabricObject): TextBlockInfo
   /** Folds any residual scale into the text's size (no limit of its own); true when there was one. */
@@ -129,6 +133,10 @@ export interface TextAdapter {
   /** A divider at the caret of the edited text (nothing outside an edit). */
   insertDivider(): void
   setFont(font: FontId): void
+  /** Links the selection (editing), the caret's link, or the whole box to a frame; null removes those links (rules L7, L8). */
+  setLink(frame: string | null): void
+  /** Drops the links of a text that `keep` rejects (a frame removed), changing nothing else; true when it had any. */
+  dropLinks(obj: FabricObject, keep: (frame: string) => boolean): boolean
   setAlign(align: TextAlign): void
   setColor(color: string): void
   /** Auto height: the selected text grows with its words again (its fixed height goes, its top edge stays). */
@@ -342,6 +350,13 @@ export class DomTextAdapter implements TextAdapter {
     return { editing: false, font, align: read.box.align ?? 'left', color: read.box.color ?? DEFAULT_TEXT_COLOR, ...state }
   }
 
+  linkInfo(obj: FabricObject): LinkReadout {
+    const td = textDataOf(obj)
+    if (td && this.edit?.target === obj) return this.edit.session.links()
+    const read = td ? docFromText(td) : null
+    return read ? rangeLinks(read.doc, 0, read.doc.content.size) : { links: [], canLink: false }
+  }
+
   /** What the block controls show: inline code and each block, over the whole box, or while it is edited the selection or caret. */
   blockInfo(obj: FabricObject): TextBlockInfo {
     const td = textDataOf(obj)
@@ -520,6 +535,9 @@ export class DomTextAdapter implements TextAdapter {
         // The session would toggle the mark itself; the adapter's command does it once, behind the editor's guards.
         onFormatKey: (mark, s) => {
           if (this.edit?.session === s) this.toggleMark(mark)
+        },
+        onLinkKey: (s) => {
+          if (this.edit?.session === s) this.host.openLinkPicker()
         },
       },
       { decorate: (doc) => this.decorations(obj, doc) },
@@ -1180,6 +1198,20 @@ export class DomTextAdapter implements TextAdapter {
   setFont(font: FontId) {
     const obj = this.formatTarget()
     if (obj && !this.inEdit(obj, (s) => s.setFont(font))) this.formatBox(obj, 'font', (tr) => clearRangeFonts(tr), (fmt) => ({ ...fmt, font }))
+  }
+
+  setLink(frame: string | null) {
+    const obj = this.formatTarget()
+    if (obj && !this.inEdit(obj, (s) => s.setLink(frame))) this.formatBox(obj, frame === null ? 'unlink' : 'link', (tr) => setRangeLink(tr, 0, tr.doc.content.size, frame))
+  }
+
+  dropLinks(obj: FabricObject, keep: (frame: string) => boolean): boolean {
+    const td = textDataOf(obj)
+    const next = td && keepLinks(td, keep)
+    if (!td || !next || next === td) return false
+    setTextData(obj, next)
+    this.syncCard(obj)
+    return true
   }
 
   setAlign(align: TextAlign) {

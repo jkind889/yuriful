@@ -24,6 +24,8 @@ export type ShortcutAction =
   | 'format-bold'
   | 'format-italic'
   | 'format-underline'
+  /** Ctrl/Cmd+K on one selected text: the link picker, when Link to frame… is enabled. */
+  | 'link-picker'
   /** Claimed so that the browser's own action does not happen, and does nothing (a held formatting key repeating). */
   | 'ignore'
 
@@ -89,6 +91,7 @@ export function resolveShortcut(e: KeyEventLike, ctx: ShortcutContext): Shortcut
       if (key === 'b') return e.repeat ? 'ignore' : 'format-bold'
       if (key === 'i') return e.repeat ? 'ignore' : 'format-italic'
       if (key === 'u') return e.repeat ? 'ignore' : 'format-underline'
+      if (key === 'k') return e.repeat ? 'ignore' : 'link-picker'
     }
     return null
   }
@@ -139,7 +142,7 @@ export function resolveShortcut(e: KeyEventLike, ctx: ShortcutContext): Shortcut
  * characters of the typing shortcut that just fired, or nothing at all (`ignore`: a held
  * formatting key repeating, claimed only to keep the browser's own action from happening).
  */
-export type EditingShortcut = 'bold' | 'italic' | 'underline' | 'revert-shortcut' | 'ignore'
+export type EditingShortcut = 'bold' | 'italic' | 'underline' | 'link' | 'revert-shortcut' | 'ignore'
 
 export interface EditingContext {
   /** The editable root of the text being edited (where its keys arrive), or null when no text is being edited. */
@@ -168,6 +171,7 @@ export function resolveEditingShortcut(e: KeyEventLike, ctx: EditingContext): Ed
   if (key === 'b') return e.repeat ? 'ignore' : 'bold'
   if (key === 'i') return e.repeat ? 'ignore' : 'italic'
   if (key === 'u') return e.repeat ? 'ignore' : 'underline'
+  if (key === 'k') return e.repeat ? 'ignore' : 'link'
   return null
 }
 

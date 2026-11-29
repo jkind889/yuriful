@@ -111,6 +111,18 @@ Select one text and the panel on the right shows its formatting: font, size, hea
 - Formatting never changes which frame an existing text belongs to, even when a heading makes it taller. A new text's frame is decided once more when you first stop typing in it, from where its box then is, so formatting done while first typing it can count.
 - Holding `Ctrl/Cmd+B`, `I` or `U` down toggles once, however long you hold it.
 
+### Links to frames
+
+Words in a text can link to a frame of the board, for a contents list or a "see the track-by-track notes" pointer. Linked words get a thin underline in the accent colour and are otherwise as they were; words you also underlined show one line, the link's. Linking never moves a word or changes the box.
+
+- **Link to frame…** in the panel, or `Ctrl/Cmd+K`, opens a frame list with a search field. Choose a frame (click it, or the arrow keys and Enter) and the link is made; Esc or a click elsewhere closes the list and changes nothing. Either way the keyboard goes back to the text you are editing, with the same words highlighted.
+- While you are editing, it links the highlighted words (not lines of code blocks), replacing any link they had. With only a caret inside a link, it points that whole link at the frame you choose. With a text selected but not being edited, it links all of its words.
+- The panel shows a **→ frame name** button for each frame linked from the highlighted words, the link the caret is in, or (not editing) the whole text, in reading order. Click it to go to that frame; **Return to start** brings back the view you came from. If you were editing, the text is left first, keeping what you typed. A renamed frame shows its new name at once.
+- **Remove link** takes the links off the highlighted words, off the whole link the caret is in, or off the whole text.
+- Typing inside a link is linked; typing just before or just after it is not. Enter inside a link leaves two links. A line made a code block loses its links.
+- Making or removing a link is a step of Undo of its own while you edit, part of the one step made when you leave; on a selected text it is one Undo step.
+- Deleting or cutting a frame turns every link to it back into plain words, in the same Undo step: Undo brings back the frame and its links. Duplicate and copying items keep the links pointing to the same frames; a pasted card loses links to frames that are not on the board.
+
 ### Typing shortcuts
 
 While you type in a text, three markers turn into formatting, as a quicker way to press the same buttons. The markers disappear; they are never stored.
@@ -300,6 +312,10 @@ Everything is stored in this browser's IndexedDB, for this origin (`http://local
 - A click on the right margin puts the caret after the row's last visible character, before any spaces at the wrap; the End key puts it after them.
 - At a very low zoom, dragging the corner of an enormous box (tens of billions of units across) by a pixel can count as no resize at all, and moves the box instead.
 - Image bytes are stored as uploaded (no downscaling) and are also kept in memory for the session, so that undo can always bring an image back; very large images are limited by browser storage quota, and a failed write is reported in the header.
+- Links are followed from the panel only: not by clicking the words, not on a read-only board (where nothing can be selected) and not in the frame tour, which shows linked words underlined but cannot follow them. A locked text's links are followed from its panel when you select it in the layer list.
+- Words copied or cut from a text, or dragged within it, arrive without their links, also when you paste a whole copied card into another text. A frame you cut and paste is a new frame, so links to the old one go.
+- A build from before links shows linked words as plain words, and drops the links if it saves the board.
+- Inside a text being edited, linked words can sit a hundredth of a pixel from where they were before the link; wraps and line heights do not change.
 - Copied items travel only between Yuriful pages in the same browser. Pasted into another app or another browser, a copy brings only the words of its texts, and a copy of pictures or frames alone brings nothing. Tested in Chromium.
 - A cut frame takes all its unlocked contents, including an unlocked caption of a locked picture: the picture stays, and the caption pastes back as an ordinary text.
 - A number pasted into the Font size field from the right-click menu, or dropped on it, applies at once, as the arrows do.
@@ -390,7 +406,7 @@ npm run test:e2e           # starts its own dev server on :5199 and runs e2e/*.s
 
 ## Keyboard shortcuts
 
-Shortcuts never fire while you are typing in a field or editing text (copy, cut and paste then act on that field or text), except `Ctrl/Cmd+B`, `I`, `U` in a text you are editing, and `Backspace` straight after a typing shortcut (see above). In a text you are editing, Undo and Redo step through that text (see Formatting text). While a drag, resize, frame or text box is in progress only `Esc` and the zoom keys respond. While cropping only `Enter`, `Esc`, the zoom keys and `Space` respond.
+Shortcuts never fire while you are typing in a field or editing text (copy, cut and paste then act on that field or text), except `Ctrl/Cmd+B`, `I`, `U` and `K` in a text you are editing, and `Backspace` straight after a typing shortcut (see above). In a text you are editing, Undo and Redo step through that text (see Formatting text). While a drag, resize, frame or text box is in progress only `Esc` and the zoom keys respond. While cropping only `Enter`, `Esc`, the zoom keys and `Space` respond.
 
 | Key                         | Action                         |
 | --------------------------- | ------------------------------ |
@@ -408,6 +424,7 @@ Shortcuts never fire while you are typing in a field or editing text (copy, cut 
 | `Ctrl/Cmd+Shift+V` (in a text you are editing) | Paste the plain text, never as blocks |
 | `Tab` / `Shift+Tab` (in a list item) | Nest the item / move it back out (elsewhere in a text, `Tab` leaves it) |
 | `Ctrl/Cmd+B` / `I` / `U`    | Bold / italic / underline: the selected characters (or what you type next) while editing a text; the whole box when one text is selected |
+| `Ctrl/Cmd+K`                | Link to frame…: the highlighted words, or the link the caret is in, while editing; the whole text when one text is selected |
 | `+` / `-` / `0` / `Shift+1` | Zoom in / out / 100% / fit     |
 | `Esc`                       | Cancel what is in progress (also a crop); otherwise leave the tool, or deselect |
 | `Enter` (while cropping)    | Apply the crop                 |

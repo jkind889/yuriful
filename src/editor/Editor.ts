@@ -52,7 +52,7 @@ import type { Layout } from '../model/layout.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
 import type { BlockKind } from './textRules.ts'
 export type { BlockKind } from './textRules.ts'
-import { isBlankTextDoc } from '../model/textDoc.ts'
+import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
 import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
@@ -151,6 +151,13 @@ export interface SelectionInfo {
   text: TextFormatInfo | null
   /** The block controls of the one selected text (see `TextBlockInfo`), or null. */
   textBlocks: TextBlockInfo | null
+  /**
+   * The Link controls for the one selected text: the frames linked from the characters concerned
+   * (editing: the range, or the link the caret is inside; otherwise the whole box), in reading order,
+   * each once, and whether Link to frame… applies (a character outside a code block, or a caret
+   * inside a link). Null for anything else.
+   */
+  textLinks: { links: string[]; canLink: boolean } | null
 }
 
 /**
@@ -460,6 +467,7 @@ export class Editor {
       syncSelection: () => this.syncSelection(),
       syncCaptions: (edited) => this.syncCaptions(edited),
       shownHistory: () => ({ canUndo: this.state.canUndo, canRedo: this.state.canRedo }),
+      openLinkPicker: () => this.openLinkPicker(),
     }
     this.text = new DomTextAdapter(textHost, this.scene)
 
@@ -853,6 +861,7 @@ export class Editor {
       textPaper: this.text.isText(single) ? this.text.hasPaper(single) : null,
       text: this.text.isText(single) ? this.text.formatInfo(single) : null,
       textBlocks: this.text.isText(single) ? this.text.blockInfo(single) : null,
+      textLinks: this.text.isText(single) ? this.text.linkInfo(single) : null,
     }
   }
 
@@ -2016,6 +2025,8 @@ export class Editor {
         return this.toggleMark('italic')
       case 'format-underline':
         return this.toggleMark('underline')
+      case 'link-picker':
+        return this.openLinkPicker()
       case 'ignore':
         return
       case 'escape':
@@ -2741,6 +2752,8 @@ export class Editor {
       for (const o of this.canvas.getObjects()) {
         const owner = ownerOf(o)
         if (owner !== undefined && deletedFrames.has(owner) && !doomed.has(o)) setOwner(o, undefined)
+        // A frame that goes takes every link to it: the words become plain, in the same step (rule L10).
+        if (!doomed.has(o) && this.text.isText(o)) this.text.dropLinks(o, (frame) => !deletedFrames.has(frame))
       }
     }
     this.canvas.discardActiveObject()
@@ -2766,6 +2779,49 @@ export class Editor {
   setFontSize(size: number, forText?: string | null) {
     if (forText !== undefined && (forText === null || forText !== this.fontSizeTarget())) return
     this.text.setFontSize(size)
+  }
+
+  // ---- links to frames ------------------------------------------------------------------------
+
+  private linkPicker: (() => void) | null = null
+
+  /** The UI registers how to open the link picker (Ctrl/Cmd+K, or Link to frame…). */
+  setLinkPicker(open: (() => void) | null) {
+    this.linkPicker = open
+  }
+
+  /** Link to frame… is enabled: one unlocked text whose range, caret or whole box can take a link, on an editable board at rest. */
+  canLinkText(): boolean {
+    const s = this.state.selection
+    return this.editable && !this.busy && s?.kind === 'text' && !s.locked && s.textLinks?.canLink === true
+  }
+
+  /** Ctrl/Cmd+K: the picker opens when Link to frame… is enabled; otherwise the key does nothing. */
+  private openLinkPicker() {
+    this.syncSelection()
+    if (this.canLinkText()) this.linkPicker?.()
+  }
+
+  /** Links the selected text's range, the link at its caret, or the whole card to a frame of the board (rule L7). */
+  setTextLink(frame: string) {
+    if (!this.editable || this.busy || !this.frameRecords().some((f) => f.id === frame)) return
+    this.text.setLink(frame)
+  }
+
+  /** Removes the links of the selected text's range, the link at its caret, or the whole card (rule L8). */
+  removeTextLink() {
+    if (!this.editable || this.busy) return
+    this.text.setLink(null)
+  }
+
+  /**
+   * Follows a link from the panel (rule L16): leaves a text edit first, as Esc does, keeping what was
+   * typed, then jumps to the frame with `jumpToFrame`. Nothing happens while navigation is not possible.
+   */
+  followLink(frame: string): boolean {
+    if (!this.canNavigateIgnoringEdit()) return false
+    this.finishEditing()
+    return this.jumpToFrame(frame)
   }
 
   /** The id of the one selected unlocked text, whose size the Font size field sets; null otherwise. */
@@ -2941,6 +2997,7 @@ export class Editor {
     })
     // A paste leaves out an image whose picture this session does not have (Duplicate's always does).
     const sources = scene.objects.filter((rec) => rec.type !== 'image' || this.assets.get(rec.assetId) !== undefined)
+    const boardFrames = new Set(board.frames.map((f) => f.id))
     const missing = scene.objects.length - sources.length
     // Said, not silent: a picture cut before a reload is gone from this device by the time it is pasted.
     if (missing > 0) this.notify('error', `${missing === 1 ? 'An image was' : `${missing} images were`} not pasted: ${missing === 1 ? 'it is' : 'they are'} no longer on this board.`)
@@ -2949,7 +3006,8 @@ export class Editor {
     const selection: FabricObject[] = []
     const owners: Array<{ obj: FabricObject; source: Scene['objects'][number]; copiedOwner: string | undefined }> = []
     for (const rec of sources) {
-      const copy = { ...rec, id: copies.get(rec.id)! }
+      // Links keep their frame ids (never a copied frame's); a link to a frame not on the board goes (rule L12).
+      const copy = { ...(rec.type === 'text' ? keepLinks(rec, (frame) => boardFrames.has(frame)) : rec), id: copies.get(rec.id)! }
       delete copy.locked
       if (copy.type === 'text' && copy.captionOf) {
         const imageId = copies.get(copy.captionOf)
@@ -3357,8 +3415,11 @@ export class Editor {
   }
 
   canNavigateFrames(): boolean {
-    return this.live && !this.busy && !this.primaryDown && !this.pan && !this.crop &&
-      !this.state.editingText && !this.spaceHeld && !this.layerPressActive
+    return this.canNavigateIgnoringEdit() && !this.state.editingText
+  }
+
+  private canNavigateIgnoringEdit(): boolean {
+    return this.live && !this.busy && !this.primaryDown && !this.pan && !this.crop && !this.spaceHeld && !this.layerPressActive
   }
 
   jumpToFrame(id: string): boolean {

@@ -1,5 +1,5 @@
 import { boardAppearance } from './appearance.ts'
-import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, needsRichFence } from './textDoc.ts'
+import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, keepLinks, needsRichFence } from './textDoc.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
 import type { BoardDoc, CropRect, FrameRecord, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
 
@@ -121,8 +121,8 @@ function parseFrame(raw: unknown): FrameRecord | null {
  * is wrong or the version is unknown; callers must not overwrite the stored value in
  * that case. Membership (`frameId`) is restored as stored and never recomputed.
  */
-export function parseDoc(raw: unknown): BoardDoc | null {
-  return readDoc(raw, 'load')
+export function parseDoc(raw: unknown, opts: { keepLinks?: boolean } = {}): BoardDoc | null {
+  return readDoc(raw, 'load', opts.keepLinks === true)
 }
 
 /**
@@ -134,7 +134,7 @@ export function isLoadableDoc(raw: unknown): boolean {
   return readDoc(raw, 'check') !== null
 }
 
-function readDoc(raw: unknown, reading: Reading): BoardDoc | null {
+function readDoc(raw: unknown, reading: Reading, keepAllLinks = false): BoardDoc | null {
   if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3) || !Array.isArray(raw.objects)) return null
   const seen = new Set<string>()
   const hasFrames = raw.version !== 1
@@ -159,7 +159,9 @@ function readDoc(raw: unknown, reading: Reading): BoardDoc | null {
     // A dangling or malformed owner is dropped (the object becomes loose), not fatal.
     const owner = hasFrames ? (o as Record<string, unknown>).frameId : undefined
     if (isStr(owner) && frameIds.has(owner)) rec.frameId = owner
-    objects.push(rec)
+    // A link to a frame the board does not have is dropped, like a dangling owner (rule L3). A
+    // clipboard payload keeps them: what it lands on decides (`keepAllLinks`).
+    objects.push(rec.type === 'text' && reading === 'load' && !keepAllLinks ? keepLinks(rec, (id) => frameIds.has(id)) : rec)
   }
 
   // Resolve after reading all objects: the image can be above or below the caption.

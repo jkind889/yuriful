@@ -1269,6 +1269,18 @@ button:disabled {
 .yuriful-prose span[data-font] {
   line-height: 0;
 }
+/* A link to a frame: a thin underline in the accent colour (ACCENT), drawn without changing the
+   layout; words also underlined show only the link's line */
+.yuriful-prose .yp-link {
+  text-decoration-line: underline;
+  text-decoration-color: #6c7bf2;
+  text-decoration-thickness: max(1px, 0.05em);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.1em;
+}
+.yuriful-prose .yp-link u {
+  text-decoration-line: none;
+}
 .yuriful-prose .yp-nowrap {
   white-space: nowrap;
 }
@@ -1418,4 +1430,24 @@ button:disabled {
 .scene-text.has-paper.is-editing {
   outline: 1.5px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* ---- the text panel's Link row and its picker ---- */
+.link-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.link-follow {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.link-picker .frame-nav-panel {
+  position: static;
+  width: auto;
+  margin-top: 6px;
+  box-shadow: none;
 }
