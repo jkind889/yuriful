@@ -316,6 +316,9 @@ Everything is stored in this browser's IndexedDB, for this origin (`http://local
 - Image bytes are stored as uploaded (no downscaling) and are also kept in memory for the session, so that undo can always bring an image back; very large images are limited by browser storage quota, and a failed write is reported in the header.
 - Links are not followed on a read-only board (where nothing can be selected) or in the frame tour, which shows linked words underlined but cannot follow them. A locked text cannot be clicked: its links are followed from its panel when you select it in the layer list.
 - The pointer does not change over linked words, so nothing shows that Ctrl+click follows them until you try.
+- While you edit a text, a click with Ctrl (or Cmd) and Shift both held selects the whole paragraph, and the next key replaces it (Undo brings it back). It did so before links existed; a click with Ctrl or Cmd alone places the caret.
+- While the link list is open, the words you highlighted are not shown highlighted in the text, though they are still the ones that get linked. The list can cover part of a card that sits near the panel; choosing a frame or Esc closes it.
+- The link list stays open with its field in view however tall the window is, but the **→ frame** buttons are in the panel, which scrolls inside itself when it does not fit above the layer list.
 - Words dragged within their text arrive without their links (a drop pastes plain words). A frame you cut and paste is a new frame, so links to the old one go.
 - A build from before links shows linked words as plain words, and drops the links if it saves the board.
 - Inside a text being edited, linked words can sit a hundredth of a pixel from where they were before the link; wraps and line heights do not change.
