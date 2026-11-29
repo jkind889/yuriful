@@ -241,7 +241,9 @@ describe('following by Ctrl/Cmd+click (K1, K4, K5; the hit test itself only in t
     const transform = press(b.canvas, target)
     if (opts.move) dragBy(b.canvas, transform, 5, 0)
     if (transform.actionPerformed) b.canvas.fire('object:modified', { e: new MouseEvent('mouseup'), target, transform, action: 'drag' })
-    b.canvas.fire('mouse:up', { e: new MouseEvent('mouseup', { button: 0, clientX: 50, clientY: 50, ...init }), isClick: !transform.actionPerformed, target, transform })
+    // Released over the card itself (the fake takes clientX/clientY as scene coordinates): a follow needs the card to be the front-most thing there.
+    const [, , , , x = 0, y = 0] = (target as unknown as { calcTransformMatrix(): number[] }).calcTransformMatrix()
+    b.canvas.fire('mouse:up', { e: new MouseEvent('mouseup', { button: 0, clientX: x, clientY: y, ...init }), isClick: !transform.actionPerformed, target, transform })
     b.canvas._currentTransform = null
     await tick()
     await tick()
@@ -281,6 +283,17 @@ describe('following by Ctrl/Cmd+click (K1, K4, K5; the hit test itself only in t
     // (A read-only board shows nothing that a press could reach; the guard itself:)
     const ro = await board(FRAMES, [OBJECTS[1]!, txt('p', 0, 0, 'Paper', { surface: 'card' })], { editable: new Set(['blocks', 'height']) })
     expect((ro.editor as unknown as { followsLinkClick: (o: unknown) => boolean }).followsLinkClick({ e: new MouseEvent('mouseup', { ctrlKey: true }), isClick: true })).toBe(false)
+  })
+
+  it('follows nothing through something locked lying over the words; unlocked text beside it still follows', async () => {
+    // A locked text whose box covers the middle of the contents card: the press goes through it to the card, the link is hidden.
+    const b = await board(FRAMES, [...OBJECTS, txt('lid', 0, 380, 'Locked cover over the contents', { locked: true, width: 400, height: 200 })])
+    const start = b.editor.getViewport()
+    await click(b, 'c', { ctrlKey: true })
+    expect(b.editor.getViewport()).toEqual(start)
+    expect(b.canvas.getActiveObject()).toBe(b.obj('c')) // the click itself went through
+    await click(b, 'r', { ctrlKey: true })
+    expect(b.editor.getViewport()).not.toEqual(start)
   })
 
   it('the double-click a follow begins does nothing: its second press and its dblclick are swallowed; the next press is ordinary', async () => {

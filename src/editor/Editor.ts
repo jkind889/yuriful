@@ -1182,14 +1182,7 @@ export class Editor {
     const c = this.canvas
     const p = c.getScenePoint(e)
     const objects = c.getObjects()
-    let front: FabricObject | undefined
-    for (let i = objects.length - 1; i >= 0; i--) {
-      const o = objects[i]!
-      if (o.visible && boxHolds(o.calcTransformMatrix(), o.width, o.height, p)) {
-        front = o
-        break
-      }
-    }
+    const front = this.frontObjectAt(p)
     const edited = this.text.editedTarget()
     const selecting = e.buttons === 1 && edited !== null && front === edited
     const held = e.buttons !== 0 && !selecting
@@ -1204,6 +1197,28 @@ export class Editor {
       frameOverlay: !!c.frameOverlayAt(objects, p, true),
       front: id ? { id, scroll: this.text.isText(front) ? this.scene.layer.scrollOf(id) : null } : null,
     })
+  }
+
+  /** The front-most visible object whose box holds a scene point (`boxHolds`, in the object's own coordinates), locked or not. */
+  private frontObjectAt(p: Point): FabricObject | undefined {
+    const objects = this.canvas.getObjects()
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i]!
+      if (o.visible && boxHolds(o.calcTransformMatrix(), o.width, o.height, p)) return o
+    }
+    return undefined
+  }
+
+  /**
+   * Nothing lies over `obj` at a mouse event: it is the front-most object there, locked ones counted,
+   * and no frame's label or outline is there, a locked frame's included. A press goes through a locked
+   * thing to what lies beneath, but words under one are hidden: a link there is not followed by a click
+   * (owner decision, 2026-11-28).
+   */
+  private uncoveredAt(obj: FabricObject, e: MouseEvent): boolean {
+    const c = this.canvas
+    const p = c.getScenePoint(e)
+    return this.frontObjectAt(p) === obj && !c.frameOverlayAt(c.getObjects(), p, true)
   }
 
   /** The handle of a selected object under a pointer event (`'mb'`, `'tl'`...), or undefined. */
@@ -1899,7 +1914,9 @@ export class Editor {
       // The press itself stays the browser's, like any press in the text: it places the caret and a drag
       // from it selects, so a selection made earlier is never left standing for the next key to replace.
       const frame = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey ? this.text.linkInEdit(e.target) : null
-      if (frame) this.editLinkPress = { frame, x: e.clientX, y: e.clientY }
+      const edited = this.text.editedTarget()
+      // Not through something locked lying over the words (`uncoveredAt`).
+      if (frame && edited && this.uncoveredAt(edited, e)) this.editLinkPress = { frame, x: e.clientX, y: e.clientY }
       // In the edited text: the browser places the caret, unless it would not route this press there.
       if (this.text.strayPressInEdit(e)) {
         e.preventDefault()
@@ -2871,6 +2888,8 @@ export class Editor {
     if (!transform || transform.action !== 'drag' || transform.actionPerformed || g?.kind !== 'transform' || g.transform !== transform) return null
     const target = transform.target
     if (target !== opt.target || !this.text.isText(target) || isLocked(target) || this.text.isEditing(target)) return null
+    // Something locked lying over the words lets the press through, but hides them: nothing is followed.
+    if (!this.uncoveredAt(target, e)) return null
     return this.text.linkAt(target, e.clientX, e.clientY)
   }
 

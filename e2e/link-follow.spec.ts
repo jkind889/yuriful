@@ -205,6 +205,24 @@ test('not followed under an image, through a locked card, with the Hand tool or 
   await row(page, 't').click({ modifiers: ['Shift'] })
   await ctrlClick(page, await linkPoint(page, 'r'))
   await followsNothing(page, start)
+  // A locked picture over the words lets a click through to the card beneath, but its link is hidden: not followed,
+  // from the idle card or from its text being edited.
+  await page.keyboard.press('Escape')
+  await row(page, 'cover').click()
+  await page.keyboard.press('Control+Shift+L')
+  await expect(page.locator('.inspector-title')).toHaveText('Image · Locked')
+  await waitSaved(page)
+  const covered = await linkPoint(page, 'o')
+  await ctrlClick(page, covered)
+  await followsNothing(page, start)
+  await expect(row(page, 'o')).toHaveAttribute('aria-selected', 'true') // the click went through to the card
+  await page.mouse.dblclick(covered.x, covered.y)
+  await expect.poll(async () => (await editedText(page)) !== null).toBe(true)
+  await ctrlClick(page, await linkPoint(page, 'o'))
+  await followsNothing(page, start)
+  expect(await editedText(page)).not.toBeNull()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
   // A locked card's link is still followed from its panel.
   await row(page, 'k').click()
   await page.getByRole('button', { name: '→ UNFORGIVEN', exact: true }).click()
