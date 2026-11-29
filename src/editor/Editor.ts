@@ -2933,15 +2933,32 @@ export class Editor {
     this.revealFrame(toFrameRecord(obj) ?? box)
   }
 
-  /** Pans, zoom unchanged, to centre `box` when it is not entirely inside the visible canvas (an ordinary pan). */
+  /**
+   * Pans, zoom unchanged, to centre `box` in the part of the canvas a person can see, when it is not
+   * entirely inside that part (an ordinary pan). That part is the canvas between the panels that
+   * float over its sides (the toolbar at the left, the inspector and the layer list at the right):
+   * a frame under a panel is not in view.
+   */
   private revealFrame(box: Box) {
     const vp = this.getViewport()
-    const w = this.canvas.getWidth()
     const h = this.canvas.getHeight()
+    const host = this.host.getBoundingClientRect()
+    let clearLeft = 0
+    let clearRight = this.canvas.getWidth()
+    for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers')) {
+      const r = panel.getBoundingClientRect()
+      if (r.width === 0 || r.height === 0) continue
+      if (r.left + r.width / 2 < host.left + host.width / 2) clearLeft = Math.max(clearLeft, r.right - host.left)
+      else clearRight = Math.min(clearRight, r.left - host.left)
+    }
+    if (clearRight <= clearLeft) {
+      clearLeft = 0
+      clearRight = this.canvas.getWidth()
+    }
     const left = box.left * vp.zoom + vp.panX
     const top = box.top * vp.zoom + vp.panY
-    if (left >= 0 && top >= 0 && left + box.width * vp.zoom <= w && top + box.height * vp.zoom <= h) return
-    this.setViewport({ zoom: vp.zoom, panX: w / 2 - (box.left + box.width / 2) * vp.zoom, panY: h / 2 - (box.top + box.height / 2) * vp.zoom })
+    if (left >= clearLeft && top >= 0 && left + box.width * vp.zoom <= clearRight && top + box.height * vp.zoom <= h) return
+    this.setViewport({ zoom: vp.zoom, panX: (clearLeft + clearRight) / 2 - (box.left + box.width / 2) * vp.zoom, panY: h / 2 - (box.top + box.height / 2) * vp.zoom })
   }
 
   /** Duplicates selected objects and the contents of selected frames as one undo step. */

@@ -15,7 +15,7 @@ const SPINNER_WIDTH = 28
  * spinner step, a value dropped or pasted from the menu), applies at once like a step. After Enter,
  * or an Esc that discarded a draft, the keyboard goes back to the text being edited, if any, with
  * its caret or range as they were; otherwise the field lets go of it. Esc with nothing typed does
- * nothing.
+ * nothing. A press on the board always takes the keyboard out of the field.
  */
 export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; id: string; size: number; disabled: boolean }) {
   const shown = Math.round(size)
@@ -26,8 +26,8 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
   const draft = useRef<{ target: string | null } | null>(null)
   /** Keys held down in the field: input that comes with none is a value arriving whole. */
   const held = useRef(new Set<string>())
-  /** Enter, or an Esc that discarded a draft, is down: the keyboard leaves the field when it is let go. */
-  const releasing = useRef<string | null>(null)
+  /** The Enter or Esc that took the keyboard out of the field, while it is still held: its repeats go nowhere. */
+  const leaving = useRef<string | null>(null)
 
   // The field never shows a stale draft: the text's size changed by anything else (Undo, a corner
   // scale, a new selection) or another text is selected, and the field shows the current size.
@@ -73,31 +73,66 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
 
   // A draft is committed before a press anywhere else does anything (F9): by the browser's own blur
   // the canvas would already have handled the press, and the size could land on another text. The
-  // capture phase on the document runs first. Focus then goes wherever the press puts it.
+  // capture phase on the document runs first. On a press on the board the field then lets go of
+  // the keyboard itself: a press that ends a text edit is kept from the browser, which would leave
+  // the keyboard here, and the next Backspace would change this field instead of deleting what was
+  // just selected. Anywhere else focus is left as the press leaves it (a panel or toolbar button
+  // never takes the keyboard, so it stays here, as before).
   useEffect(() => {
-    const commitPending = (e: PointerEvent) => {
-      if (input.current && document.activeElement === input.current && e.target !== input.current) commit()
+    const leave = (e: PointerEvent) => {
+      const el = input.current
+      if (!el || document.activeElement !== el || e.target === el) return
+      commit()
+      if (e.target instanceof Element && e.target.closest('.canvas-host') !== null) el.blur()
     }
-    document.addEventListener('pointerdown', commitPending, true)
-    return () => document.removeEventListener('pointerdown', commitPending, true)
+    document.addEventListener('pointerdown', leave, true)
+    return () => document.removeEventListener('pointerdown', leave, true)
   })
+
+  // The keyboard leaves the field on the key press itself, so that whatever is typed next, even
+  // before Enter is let go, goes to the text. The repeats of that same Enter or Esc while it is
+  // still held are dropped: they would add line breaks to the text, or leave the edit. Cleared by
+  // the key's release, by any other key press and by the window losing focus.
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      if (leaving.current === null) return
+      if (e.repeat && e.key === leaving.current) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      } else leaving.current = null
+    }
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === leaving.current) leaving.current = null
+    }
+    const clear = () => {
+      leaving.current = null
+    }
+    window.addEventListener('keydown', onDown, true)
+    window.addEventListener('keyup', onUp, true)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('keydown', onDown, true)
+      window.removeEventListener('keyup', onUp, true)
+      window.removeEventListener('blur', clear)
+    }
+  }, [])
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     held.current.add(e.code || e.key)
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Enter') {
-      // The keyboard goes back on the key's release: a held Enter's repeats stay here and never
-      // reach the text as line breaks.
-      e.preventDefault()
+      e.preventDefault() // nothing reaches the text that gets the keyboard back
+      if (e.repeat) return // held in the field (a click brought the keyboard back here): once is enough
       commit()
-      releasing.current = e.key
+      leaving.current = e.key
+      release()
     } else if (e.key === 'Escape') {
-      // With nothing typed, Esc does nothing and the keyboard stays in the field, as it always did
-      // (a held Esc's repeats after a discard land here too, and so never leave the edit).
+      // With nothing typed, Esc does nothing and the keyboard stays in the field, as it always did.
       if (draft.current === null) return
       e.preventDefault()
       discard()
-      releasing.current = e.key
+      leaving.current = e.key
+      release()
     } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault()
       const target = draft.current?.target ?? editor.fontSizeTarget()
@@ -136,20 +171,12 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
         held.current.delete(e.code || e.key)
         // macOS sends no keyup for a key let go while Cmd is down: Cmd's own release clears them all.
         if (e.key === 'Meta') held.current.clear()
-        if (releasing.current === e.key) {
-          releasing.current = null
-          release()
-        }
       }}
       onInput={onInput}
       onMouseDown={onMouseDown}
-      onFocus={() => {
-        held.current.clear()
-        releasing.current = null
-      }}
+      onFocus={() => held.current.clear()}
       onBlur={() => {
         held.current.clear()
-        releasing.current = null
         commit()
       }}
     />
