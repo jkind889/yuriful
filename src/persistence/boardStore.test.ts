@@ -713,6 +713,36 @@ describe('the version 3 fence: first save of a board with a rich text', () => {
 
       const reopened = await new IndexedDbBoardStore(factory).load()
       expect(reopened?.doc.wires).toEqual(wired.wires)
+      expect(reopened?.needsWireFence).toBeUndefined()
+    }
+  })
+
+  it('flags pre-fence wired v2/v3 rows with needsWireFence on load without flagging unwired rows', async () => {
+    for (const dbVer of [2, 3] as const) {
+      const factory = new IDBFactory()
+      const legacyWired = {
+        version: dbVer,
+        title: 'Pre-fence wired',
+        frames: [
+          { id: 'f1', name: 'One', left: 0, top: 0, width: 200, height: 120 },
+          { id: 'f2', name: 'Two', left: 300, top: 0, width: 200, height: 120 },
+        ],
+        objects: [],
+        wires: [{ id: 'w1', fromFrameId: 'f1', fromEdge: 'right', toFrameId: 'f2', toEdge: 'left' }],
+        viewport: { zoom: 1, panX: 0, panY: 0 },
+      }
+      await putRaw(factory, { doc: legacyWired, rev: 'r1', updatedAt: 1 }, dbVer)
+      const { store } = newStore(factory)
+      const loaded = await store.load()
+      expect(loaded?.needsWireFence).toBe(true)
+      expect(loaded?.doc.wires).toHaveLength(1)
+
+      // Saving promotes to v4 and clears needsWireFence on subsequent load
+      await store.save(loaded!.doc, loaded!.token, none)
+      expect((await readRaw(factory)).version).toBe(4)
+      const reloaded = await new IndexedDbBoardStore(factory).load()
+      expect(reloaded?.needsWireFence).toBeUndefined()
+      expect(reloaded?.doc.wires).toHaveLength(1)
     }
   })
 

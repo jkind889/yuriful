@@ -65,9 +65,9 @@ import type { CanvasPrefs } from '../model/prefs.ts'
 import { fitImageScale, fitViewport, screenToScene, zoomAround } from '../model/viewport.ts'
 import type { Point, Rect, Size } from '../model/viewport.ts'
 import { Autosaver } from '../persistence/autosave.ts'
-import { ABSENT } from '../persistence/boardStore.ts'
+import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
-import { hydrateBoard } from '../persistence/hydrate.ts'
+import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
 import { isConfirmKey, isEditableTarget, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { ShortcutAction } from '../input/shortcuts.ts'
@@ -288,7 +288,9 @@ interface Gesture {
   wire?: {
     fromFrameId: string
     fromEdge: FrameEdge
+    start: Point
     pointer: Point
+    dragged: boolean
     target: { frameId: string; edge: FrameEdge } | null
     end: () => void
   }
@@ -369,6 +371,8 @@ function newTextSurface(): 'card' | undefined {
 
 /** A Frame- or Text-tool press that moves less than this many screen pixels is a click (default-sized frame or text). */
 const DRAFT_CLICK_SLOP = 4
+/** Minimum screen-pixel drag distance required before a wire gesture snaps or commits (prevents bare clicks on overlapping frames from creating wires). */
+const WIRE_DRAG_SLOP = 6
 /** A Ctrl/Cmd+press on a link in the edited text that moves more than this many screen pixels, at any time before its release, follows nothing. */
 const LINK_CLICK_SLOP = 3
 /** A Text-tool drag narrower than this many font sizes is no usable width: it gives the default box, as a click does. */
@@ -618,15 +622,31 @@ export class Editor {
       case 'empty':
         this.autosaver.markLoaded(ABSENT)
         break
-      case 'restored':
+      case 'restored': {
+        let token = outcome.token
+        if (outcome.needsWireFence) {
+          // Atomically promote a pre-fence wired v2/v3 row to database/wire version 4 before
+          // exposing the editable canvas, so an older v3-capped build at the same origin cannot
+          // strip wires before the user's next save. Never mutates or loses data on failure.
+          try {
+            token = await this.store.save(outcome.doc, token, (id) => this.assets.bytes(id))
+          } catch (e) {
+            if (this.disposed) return
+            this.showStoredBoard(outcome.doc)
+            this.enterReadOnly(describeLoadFailure(e), e instanceof BoardConflictError)
+            break
+          }
+          if (this.disposed) return
+        }
         this.showStoredBoard(outcome.doc) // ownership is restored exactly as stored, never recomputed
-        this.autosaver.markLoaded(outcome.token)
+        this.autosaver.markLoaded(token)
         // Only after a complete, successful restore: drop bytes the stored board never referenced.
         // The store re-checks the token, so a prune that arrives after the board changed does nothing.
-        void this.store.pruneAssets(referencedAssetIds(outcome.doc.objects), outcome.token).catch(() => {
+        void this.store.pruneAssets(referencedAssetIds(outcome.doc.objects), token).catch(() => {
           /* cleanup only; unreferenced bytes are harmless */
         })
         break
+      }
       case 'blocked':
         // Fail closed: show what could be shown, but never write or prune anything.
         if (outcome.partial) this.showStoredBoard(outcome.partial)
@@ -3081,6 +3101,7 @@ export class Editor {
     const portFrames: DrawnPortFrame[] = []
     const g = this.gesture
     if (g?.wire) {
+      if (!g.wire.dragged) return
       const from = overlays.get(g.wire.fromFrameId)
       if (!from) return
       const targetOverlay = g.wire.target ? overlays.get(g.wire.target.frameId) : undefined
@@ -3251,7 +3272,10 @@ export class Editor {
       }
       const vp = this.viewportPointOf(ev)
       g.wire.pointer = vp
-      g.wire.target = this.wireTargetAt(vp, fromFrameId)
+      if (!g.wire.dragged && Math.hypot(vp.x - startVp.x, vp.y - startVp.y) >= WIRE_DRAG_SLOP) {
+        g.wire.dragged = true
+      }
+      g.wire.target = g.wire.dragged ? this.wireTargetAt(vp, fromFrameId) : null
       this.canvas.requestRenderAll()
     }
     const up = (ev: MouseEvent) => {
@@ -3259,8 +3283,11 @@ export class Editor {
       g.wire.end()
       const vp = this.viewportPointOf(ev)
       g.wire.pointer = vp
-      g.wire.target = this.wireTargetAt(vp, fromFrameId)
-      if (g.wire.target) {
+      if (!g.wire.dragged && Math.hypot(vp.x - startVp.x, vp.y - startVp.y) >= WIRE_DRAG_SLOP) {
+        g.wire.dragged = true
+      }
+      g.wire.target = g.wire.dragged ? this.wireTargetAt(vp, fromFrameId) : null
+      if (g.wire.dragged && g.wire.target) {
         g.kind = 'settling'
         const id = g.id
         queueMicrotask(() => this.settle(id))
@@ -3278,7 +3305,7 @@ export class Editor {
       id: ++this.gestureSeq,
       kind: 'wire',
       base: this.snapshot(),
-      wire: { fromFrameId, fromEdge, pointer: startVp, target: null, end },
+      wire: { fromFrameId, fromEdge, start: startVp, pointer: startVp, dragged: false, target: null, end },
     }
     this.gesture = g
     window.addEventListener('mousemove', move)

@@ -267,4 +267,39 @@ describe('visual frame wires', () => {
     await tick()
     expect(doc().wires).toHaveLength(1)
   })
+
+  it('requires a real screen-space drag threshold so bare clicks and jitter over overlapping frames create no wire', async () => {
+    // Frame a's right port at (258, 100) sits inside overlapping frame b's interior (220..460, 20..220)
+    const { editor, select, doc } = await open([F('a', 40, 40, 200, 120), F('b', 220, 20, 240, 200)])
+    select('a')
+    const rightPort = portPosition({ left: 40, top: 40, width: 200, height: 120 }, 'right')
+
+    // Bare click on connector dot inside b's interior -> no wire
+    host.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: rightPort.x, clientY: rightPort.y, bubbles: true, cancelable: true }))
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: rightPort.x, clientY: rightPort.y }))
+    await tick()
+    expect(doc().wires).toBeUndefined()
+
+    // Small 3px jitter on connector dot -> still no wire
+    host.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: rightPort.x, clientY: rightPort.y, bubbles: true, cancelable: true }))
+    window.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: rightPort.x + 3, clientY: rightPort.y + 2 }))
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: rightPort.x + 3, clientY: rightPort.y + 2 }))
+    await tick()
+    expect(doc().wires).toBeUndefined()
+
+    // Bare click in W mode inside overlap (230, 100) -> no wire
+    editor.setTool('wire')
+    host.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: 230, clientY: 100, bubbles: true, cancelable: true }))
+    window.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: 232, clientY: 101 }))
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: 232, clientY: 101 }))
+    await tick()
+    expect(doc().wires).toBeUndefined()
+
+    // Deliberate short drag (12 screen px) from a into b -> creates wire
+    host.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: 230, clientY: 100, bubbles: true, cancelable: true }))
+    window.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: 242, clientY: 100 }))
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: 242, clientY: 100 }))
+    await tick()
+    expect(doc().wires).toHaveLength(1)
+  })
 })

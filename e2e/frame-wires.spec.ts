@@ -320,3 +320,98 @@ for (const startVersion of [2, 3] as const) {
     }
   })
 }
+
+test('bare clicks and jitter over overlapping frames create no wire; deliberate short drag works across zoom levels', async ({ page }) => {
+  // Frame A (80..280, 120..240) overlaps Frame B (240..480, 100..300):
+  // A's right connector dot at (298, 180) sits inside B's empty interior.
+  const overlapBoard = {
+    version: 2,
+    title: 'Overlap',
+    frames: [
+      { id: 'a', name: 'Frame A', left: 80, top: 120, width: 200, height: 120 },
+      { id: 'b', name: 'Frame B', left: 240, top: 100, width: 240, height: 200 },
+    ],
+    objects: [],
+    viewport: { zoom: 1, panX: 0, panY: 0 },
+  }
+  await openBlank(page)
+  await seedRaw(page, 2, overlapBoard)
+  await openApp(page)
+  const origin = await canvasOrigin(page)
+
+  // 1. Select Frame A: bare click and 3px jitter on A's right connector dot inside B's interior -> zero wires
+  await row(page, 'a').click()
+  const rightPort = { x: origin.x + 298, y: origin.y + 180 }
+  await page.mouse.click(rightPort.x, rightPort.y)
+  await dragMouse(page, rightPort, { x: rightPort.x + 3, y: rightPort.y + 2 }, 3)
+  expect((await storedDoc(page)).wires).toBeUndefined()
+  await expect(undoButton(page)).toBeDisabled()
+
+  // 2. W mode: bare click and 3px jitter inside the overlapping area (260, 180) -> zero wires
+  await page.keyboard.press('w')
+  await page.mouse.click(origin.x + 260, origin.y + 180)
+  await dragMouse(page, { x: origin.x + 260, y: origin.y + 180 }, { x: origin.x + 263, y: origin.y + 182 }, 3)
+  expect((await storedDoc(page)).wires).toBeUndefined()
+  await expect(undoButton(page)).toBeDisabled()
+
+  // 3. Deliberate short drag (14 screen px) from A's right port at 1x -> creates wire
+  await page.keyboard.press('Escape')
+  await row(page, 'a').click()
+  await dragMouse(page, rightPort, { x: rightPort.x + 14, y: rightPort.y }, 4)
+  await waitSaved(page)
+  expect((await storedDoc(page)).wires).toHaveLength(1)
+
+  // 4. Undo, zoom out (-), and verify deliberate short screen-space drag still creates a wire in W mode
+  await undoButton(page).click()
+  await waitSaved(page)
+  expect((await storedDoc(page)).wires).toBeUndefined()
+  await page.keyboard.press('-')
+  await page.keyboard.press('-')
+  await waitSaved(page)
+  const vp = (await storedDoc(page)).viewport
+  expect(vp.zoom).toBeLessThan(1)
+  const ax = origin.x + 180 * vp.zoom + vp.panX
+  const ay = origin.y + 180 * vp.zoom + vp.panY
+  const bx = origin.x + 360 * vp.zoom + vp.panX
+  const by = origin.y + 180 * vp.zoom + vp.panY
+  await page.keyboard.press('w')
+  // Bare click inside A at zoomed-out scale creates nothing
+  await page.mouse.click(ax, ay)
+  expect((await storedDoc(page)).wires).toBeUndefined()
+  // Real drag from A to B at zoomed-out scale creates the wire
+  await dragMouse(page, { x: ax, y: ay }, { x: bx, y: by }, 6)
+  await waitSaved(page)
+  expect((await storedDoc(page)).wires).toHaveLength(1)
+})
+
+for (const legacyVersion of [2, 3] as const) {
+  test(`booting with a pre-fence wired v${legacyVersion} board atomically promotes it to v4 before editing`, async ({ page }) => {
+    const preFenceWired = {
+      ...fanOutBoard,
+      version: legacyVersion,
+      objects: legacyVersion === 3
+        ? [...fanOutBoard.objects, { id: 'rich', type: 'text', text: 'Rich', left: 130, top: 300, angle: 0, width: 140, fontSize: 16, surface: 'card', frameId: 'c1' }]
+        : fanOutBoard.objects,
+      wires: [
+        { id: 'w1', fromFrameId: 'hub', fromEdge: 'bottom', toFrameId: 'c1', toEdge: 'top' },
+        { id: 'w2', fromFrameId: 'hub', fromEdge: 'bottom', toFrameId: 'c2', toEdge: 'top', arrow: true },
+        { id: 'w3', fromFrameId: 'hub', fromEdge: 'bottom', toFrameId: 'c3', toEdge: 'top' },
+      ],
+    }
+    await openBlank(page)
+    await seedRaw(page, legacyVersion, preFenceWired)
+    expect(await dbVersion(page)).toBe(legacyVersion)
+
+    // Merely opening the app (no edits!) promotes the wired row to DB v4 and wire v4
+    await openApp(page)
+    expect(await dbVersion(page)).toBe(4)
+    const promoted = await storedDoc(page)
+    expect(promoted.version).toBe(4)
+    expect(promoted.wires).toHaveLength(3)
+
+    // Reloading preserves all 3 wires intact
+    await page.reload()
+    await expect(row(page, 'hub')).toBeVisible()
+    expect((await storedDoc(page)).wires).toEqual(promoted.wires)
+  })
+}

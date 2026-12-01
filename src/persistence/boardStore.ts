@@ -27,6 +27,11 @@ export interface LoadedBoard {
   doc: BoardDoc
   assets: Map<string, StoredAsset>
   token: RevisionToken
+  /**
+   * True only when a pre-fence wired board (written with wires into a v2/v3 database) was
+   * loaded and should be atomically promoted to database/wire version 4 before editing begins.
+   */
+  needsWireFence?: boolean
 }
 
 /** Supplies the original bytes of an asset this session has seen, if it still has them. */
@@ -322,7 +327,8 @@ export class IndexedDbBoardStore implements BoardStore {
     for (const a of all) {
       if (a && typeof a.id === 'string' && isArrayBuffer(a.bytes)) assets.set(a.id, a)
     }
-    return { doc, assets, token: tokenOf(row) }
+    const needsWireFence = (doc.wires?.length ?? 0) > 0 && db.version < 4
+    return { doc, assets, token: tokenOf(row), ...(needsWireFence && { needsWireFence: true }) }
   }
 
   async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes): Promise<RevisionToken> {
