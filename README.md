@@ -77,6 +77,14 @@ Open **Jump to…** or press `J` to search by frame name. Use the arrow keys and
 
 Open **Frame tour** for a detached view of the selected frames, or the frames on screen if you have no frame selected. Use **Previous frame**, **Next frame**, or the left and right arrows. Press Esc to return to the canvas. The tour leaves the board view and selection as they were.
 
+### Visual frame wires
+
+Frames can be connected visually with thin curved wires between their edges, including one-to-many fan-out from one frame edge to several frames. Visual wires are independent of inline text-to-frame links and never move connected frames together: dragging or resizing either frame stretches its wires in place.
+
+- **Create a wire:** select an unlocked frame and drag from any of the four edge connector dots outside its outline to another frame (the source frame stays selected so you can fan out several wires in a row), or choose **Wire frames** (`W`) and drag from any frame to another. Press `Esc` while dragging to cancel.
+- **Inspect or edit a wire:** click a wire on empty canvas to select it (content, frame labels, outlines and marquee drags always take priority so wires never block editing). In the Inspector, turn **Arrowhead** on or off, **Flip direction**, or click **Delete wire** (or press `Delete` / `Backspace`). Selecting a wired frame also lists its attached wires in the Inspector with one-click selection and removal.
+- **Deleting or duplicating frames:** deleting or cutting a frame removes its attached wires in the same undo step; Undo restores both together. Duplicating or pasting several wired frames together copies the wires between them; duplicating a single frame or using **Duplicate empty** leaves the copy unwired.
+
 ### Transforming several things at once
 
 A multi-selection can be moved, scaled proportionally from a corner, and (if it contains no frame) rotated. Those are exactly the transforms the saved board can represent, so nothing drifts on save, undo or reload. There is no free-aspect stretch or skew of a group, and holding Shift no longer unlocks one. When scaling would push a text below 6 px or above 400 px, or a frame below 24 units, the whole selection stops together at that point instead of some members scaling further than others.
@@ -416,7 +424,7 @@ Shortcuts never fire while you are typing in a field or editing text (copy, cut 
 
 | Key                         | Action                         |
 | --------------------------- | ------------------------------ |
-| `V` / `H` / `T` / `F` / `I` | Select / Hand / Text / Frame / Add image |
+| `V` / `H` / `T` / `F` / `W` / `I` | Select / Hand / Text / Frame / Wire frames / Add image |
 | `Space` (hold)              | Temporary hand                 |
 | `Ctrl/Cmd+Z`                | Undo (in a text you are editing, one step of that text) |
 | `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`| Redo (likewise)                |

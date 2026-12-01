@@ -17,6 +17,7 @@ import {
   BoldIcon,
   BulletListIcon,
   ChecklistIcon,
+  CloseIcon,
   CodeBlockIcon,
   DividerIcon,
   InlineCodeIcon,
@@ -35,7 +36,7 @@ import {
 } from './icons.tsx'
 
 const kindHeading = (s: SelectionInfo) =>
-  s.kind === 'multiple' ? `${s.count} objects` : s.kind === 'text' ? 'Text' : s.kind === 'frame' ? 'Frame' : 'Image'
+  s.kind === 'multiple' ? `${s.count} objects` : s.kind === 'text' ? 'Text' : s.kind === 'frame' ? 'Frame' : s.kind === 'wire' ? 'Wire' : 'Image'
 const heading = (s: SelectionInfo) => (s.locked ? `${kindHeading(s)} · Locked` : kindHeading(s))
 
 const itemCount = (n: number) => (n === 0 ? 'Nothing yet' : n === 1 ? '1 item' : `${n} items`)
@@ -121,10 +122,87 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
       <button type="button" className="secondary-btn inspector-btn" title="A new frame of this size, without its contents" onClick={() => editor.duplicateFrameEmpty()}>
         Duplicate empty
       </button>
+      {selection.frameWires && selection.frameWires.length > 0 && (
+        <>
+          <div className="inspector-row">
+            <span>Wires</span>
+            <span className="inspector-value" data-testid="frame-wire-count">
+              {selection.frameWires.length}
+            </span>
+          </div>
+          <ul className="wire-list" aria-label="Frame wires">
+            {selection.frameWires.map((w) => (
+              <li key={w.id} className="wire-list-row">
+                <button type="button" className="secondary-btn wire-select-btn" onClick={() => editor.selectWire(w.id)}>
+                  <span className="wire-dir" aria-hidden="true">{w.direction === 'out' ? '→' : '←'}</span>
+                  <span className="wire-target">{w.otherFrameName}</span>
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn wire-remove-btn"
+                  aria-label={`Remove wire ${w.direction === 'out' ? 'to' : 'from'} ${w.otherFrameName}`}
+                  title="Remove wire"
+                  onClick={() => editor.deleteWire(w.id)}
+                >
+                  <CloseIcon />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <p className="inspector-note">
         Something belongs to a frame once you move it into the frame. Moving or resizing the frame itself never picks things up.
       </p>
     </>
+  )
+}
+
+/** Selected visual wire between two frames. */
+function WirePanel({ editor, wire }: { editor: Editor; wire: NonNullable<SelectionInfo['wire']> }) {
+  const arrowId = useId()
+  return (
+    <aside
+      className="floating inspector"
+      aria-label="Selection"
+      onMouseDown={(e) => {
+        if (!(e.target as HTMLElement).closest('input, label, select, textarea')) e.preventDefault()
+      }}
+    >
+      <div className="inspector-title">Wire</div>
+      <div className="inspector-row">
+        <span>From</span>
+        <span className="inspector-value wire-endpoint" title={wire.fromFrameName}>{wire.fromFrameName}</span>
+      </div>
+      <div className="inspector-row">
+        <span>To</span>
+        <span className="inspector-value wire-endpoint" title={wire.toFrameName}>{wire.toFrameName}</span>
+      </div>
+      <div className="inspector-row">
+        <span id={arrowId}>Arrowhead</span>
+        <button
+          type="button"
+          className="choice-btn paper-btn"
+          aria-labelledby={arrowId}
+          aria-pressed={wire.arrow}
+          onClick={() => editor.setWireArrow(wire.id, !wire.arrow)}
+        >
+          {wire.arrow ? 'On' : 'Off'}
+        </button>
+      </div>
+      <button type="button" className="secondary-btn inspector-btn" onClick={() => editor.flipWire(wire.id)}>
+        Flip direction
+      </button>
+      <button
+        type="button"
+        className="danger-btn"
+        aria-keyshortcuts="Delete Backspace"
+        onClick={() => editor.deleteWire(wire.id)}
+      >
+        <TrashIcon />
+        <span>Delete wire</span>
+      </button>
+    </aside>
   )
 }
 
@@ -487,6 +565,7 @@ export function Inspector({ editor, selection, cropping, onReplace, frames }: {
     return () => watch.disconnect()
   })
   if (cropping) return <CropPanel editor={editor} />
+  if (selection.kind === 'wire' && selection.wire) return <WirePanel editor={editor} wire={selection.wire} />
   return (
     <aside
       ref={panel}

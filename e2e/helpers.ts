@@ -358,11 +358,21 @@ export interface StoredFrame {
   height: number
   locked?: true
 }
+export interface StoredWire {
+  id: string
+  fromFrameId: string
+  fromEdge: 'top' | 'right' | 'bottom' | 'left'
+  toFrameId: string
+  toEdge: 'top' | 'right' | 'bottom' | 'left'
+  arrow?: true
+}
+
 export interface StoredBoard {
   version: number
   title: string
   frames?: StoredFrame[]
   objects: StoredObject[]
+  wires?: StoredWire[]
   viewport: { zoom: number; panX: number; panY: number }
 }
 

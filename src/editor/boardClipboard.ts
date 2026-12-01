@@ -17,7 +17,14 @@ export interface BoardClipboard {
 
 /** The records written as a stored board would be (`serializeDoc`), with the selected ids beside them. */
 export function encodeBoardClipboard(scene: Scene, selected: readonly string[]): string {
-  const board = serializeDoc({ version: DOC_VERSION, title: 'Clipboard', frames: [...scene.frames], objects: [...scene.objects], viewport: { ...DEFAULT_VIEWPORT } })
+  const board = serializeDoc({
+    version: DOC_VERSION,
+    title: 'Clipboard',
+    frames: [...scene.frames],
+    objects: [...scene.objects],
+    ...(scene.wires?.length ? { wires: [...scene.wires] } : {}),
+    viewport: { ...DEFAULT_VIEWPORT },
+  })
   return JSON.stringify({ yuriful: 1, board, selected })
 }
 
@@ -34,7 +41,10 @@ export function decodeBoardClipboard(raw: string): BoardClipboard | null {
     // Links are checked against the board the paste lands on (`addCopies`), not the payload's own frames.
     const doc = parseDoc(board, { keepLinks: true })
     if (!doc) return null
-    return { scene: { frames: doc.frames, objects: doc.objects }, selected: new Set(selected.filter((id): id is string => typeof id === 'string')) }
+    return {
+      scene: { frames: doc.frames, objects: doc.objects, ...(doc.wires && { wires: doc.wires }) },
+      selected: new Set(selected.filter((id): id is string => typeof id === 'string')),
+    }
   } catch {
     return null
   }

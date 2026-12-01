@@ -1,7 +1,8 @@
 import { boardAppearance } from './appearance.ts'
 import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, keepLinks, needsRichFence } from './textDoc.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
-import type { BoardDoc, CropRect, FrameRecord, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
+import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
+import { isFrameEdge, pruneWires, sameWireEndpoints } from './wires.ts'
 
 export const MIN_ZOOM = 0.05
 export const MAX_ZOOM = 8
@@ -116,6 +117,14 @@ function parseFrame(raw: unknown): FrameRecord | null {
   return { id, name: name.trim() === '' ? DEFAULT_FRAME_NAME : name, left, top, width, height, ...lockOf(raw) }
 }
 
+function parseWire(raw: unknown): FrameWireRecord | null {
+  if (!isRecord(raw)) return null
+  const { id, fromFrameId, fromEdge, toFrameId, toEdge } = raw
+  if (!isStr(id) || id === '' || !isStr(fromFrameId) || fromFrameId === '' || !isStr(toFrameId) || toFrameId === '') return null
+  if (!isFrameEdge(fromEdge) || !isFrameEdge(toEdge)) return null
+  return { id, fromFrameId, fromEdge, toFrameId, toEdge, ...(raw.arrow === true && { arrow: true as const }) }
+}
+
 /**
  * Validates untrusted stored data (wire versions 1, 2 and 3). Returns null when the shape
  * is wrong or the version is unknown; callers must not overwrite the stored value in
@@ -174,6 +183,20 @@ function readDoc(raw: unknown, reading: Reading, keepAllLinks = false): BoardDoc
     }
   }
 
+  const wires: FrameWireRecord[] = []
+  if (hasFrames && raw.wires !== undefined) {
+    if (!Array.isArray(raw.wires)) return null
+    for (const w of raw.wires) {
+      const wire = parseWire(w)
+      if (!wire || seen.has(wire.id)) return null
+      seen.add(wire.id)
+      // A dangling endpoint, self-wire or exact duplicate is dropped leniently, like a dangling owner or text link.
+      if (wire.fromFrameId === wire.toFrameId || !frameIds.has(wire.fromFrameId) || !frameIds.has(wire.toFrameId)) continue
+      if (wires.some((existing) => sameWireEndpoints(existing, wire))) continue
+      wires.push(wire)
+    }
+  }
+
   const title = isStr(raw.title) && raw.title.trim() !== '' ? raw.title : DEFAULT_TITLE
   let viewport = { ...DEFAULT_VIEWPORT }
   if (isRecord(raw.viewport)) {
@@ -183,7 +206,7 @@ function readDoc(raw: unknown, reading: Reading, keepAllLinks = false): BoardDoc
     }
   }
   const appearance = boardAppearance(raw.appearance)
-  return { version: DOC_VERSION, title, frames, objects, viewport, ...(appearance && { appearance }) }
+  return { version: DOC_VERSION, title, frames, objects, ...(wires.length > 0 && { wires }), viewport, ...(appearance && { appearance }) }
 }
 
 /**
@@ -235,16 +258,30 @@ function writable(rec: ObjectRecord): ObjectRecord {
  * Optional fields (such as `locked`) are written by every version, and only when set: a key
  * whose value is undefined is never stored.
  */
+function storableWire(wire: FrameWireRecord): FrameWireRecord {
+  const out: FrameWireRecord = {
+    id: wire.id,
+    fromFrameId: wire.fromFrameId,
+    fromEdge: wire.fromEdge,
+    toFrameId: wire.toFrameId,
+    toEdge: wire.toEdge,
+  }
+  if (wire.arrow === true) out.arrow = true
+  return out
+}
+
 export function serializeDoc(doc: BoardDoc): StoredDoc {
   const appearance = boardAppearance(doc.appearance)
   const objects = doc.objects.map(writable) // never stores an explicit undefined owner
   const framed = doc.frames.length > 0
   if (!framed) for (const o of objects) delete o.frameId // no frame exists, so there is nothing to own it
+  const frameIds = new Set(doc.frames.map((f) => f.id))
+  const wires = framed && doc.wires ? pruneWires(doc.wires, frameIds).map(storableWire) : []
   const meta = { title: doc.title }
   const tail = { viewport: { ...doc.viewport }, ...(appearance && { appearance }) }
-  if (needsRichFence({ objects })) return { version: 3, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...tail }
+  if (needsRichFence({ objects })) return { version: 3, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...(wires.length > 0 && { wires }), ...tail }
   if (!framed) return { version: 1, ...meta, objects, ...tail }
-  return { version: 2, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...tail }
+  return { version: 2, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...(wires.length > 0 && { wires }), ...tail }
 }
 
 export function referencedAssetIds(objects: readonly ObjectRecord[]): Set<string> {
@@ -281,9 +318,9 @@ function recordsEqual(a: readonly object[], b: readonly object[]): boolean {
   return a.length === b.length && a.every((x, i) => valuesEqual(x, b[i]))
 }
 
-/** Structural equality of everything on the canvas, including z-order and ownership. */
+/** Structural equality of everything on the canvas, including z-order, ownership and frame wires. */
 export function sceneEqual(a: Scene, b: Scene): boolean {
-  return recordsEqual(a.frames, b.frames) && recordsEqual(a.objects, b.objects)
+  return recordsEqual(a.frames, b.frames) && recordsEqual(a.objects, b.objects) && recordsEqual(a.wires ?? [], b.wires ?? [])
 }
 
 export function clamp(n: number, min: number, max: number): number {
