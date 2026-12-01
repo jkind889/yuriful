@@ -144,7 +144,7 @@ export function isLoadableDoc(raw: unknown): boolean {
 }
 
 function readDoc(raw: unknown, reading: Reading, keepAllLinks = false): BoardDoc | null {
-  if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3) || !Array.isArray(raw.objects)) return null
+  if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== 4) || !Array.isArray(raw.objects)) return null
   const seen = new Set<string>()
   const hasFrames = raw.version !== 1
 
@@ -184,7 +184,7 @@ function readDoc(raw: unknown, reading: Reading, keepAllLinks = false): BoardDoc
   }
 
   const wires: FrameWireRecord[] = []
-  if (hasFrames && raw.wires !== undefined) {
+  if (raw.version === 4 || (hasFrames && raw.wires !== undefined)) {
     if (!Array.isArray(raw.wires)) return null
     for (const w of raw.wires) {
       const wire = parseWire(w)
@@ -279,9 +279,10 @@ export function serializeDoc(doc: BoardDoc): StoredDoc {
   const wires = framed && doc.wires ? pruneWires(doc.wires, frameIds).map(storableWire) : []
   const meta = { title: doc.title }
   const tail = { viewport: { ...doc.viewport }, ...(appearance && { appearance }) }
-  if (needsRichFence({ objects })) return { version: 3, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...(wires.length > 0 && { wires }), ...tail }
+  if (wires.length > 0) return { version: 4, ...meta, frames: doc.frames.map((f) => storable(f)), objects, wires, ...tail }
+  if (needsRichFence({ objects })) return { version: 3, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...tail }
   if (!framed) return { version: 1, ...meta, objects, ...tail }
-  return { version: 2, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...(wires.length > 0 && { wires }), ...tail }
+  return { version: 2, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...tail }
 }
 
 export function referencedAssetIds(objects: readonly ObjectRecord[]): Set<string> {

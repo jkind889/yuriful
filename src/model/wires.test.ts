@@ -128,7 +128,7 @@ describe('wire persistence and scene equality', () => {
       wires: [W('w1', 'f1', 'f2'), W('w2', 'f1', 'f2', { fromEdge: 'right', toEdge: 'left', arrow: true })],
     }
     const stored = serializeDoc(wired)
-    expect(stored.version).toBe(2)
+    expect(stored.version).toBe(4)
     expect(isLoadableDoc(stored)).toBe(true)
     const loaded = parseDoc(stored)
     expect(loaded?.wires).toEqual(wired.wires)

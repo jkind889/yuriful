@@ -18,6 +18,8 @@ export interface DrawnPortFrame {
   outline: Box
   label?: Box
   hoveredEdge: FrameEdge | null
+  /** Edges whose connector dots should be shown. Omit for all four edges. */
+  edges?: readonly FrameEdge[]
 }
 
 export interface DrawnDraftWire {
@@ -107,7 +109,7 @@ export function drawWireControls(
   ctx.lineJoin = 'round'
 
   for (const frame of portFrames) {
-    for (const edge of FRAME_EDGES) {
+    for (const edge of frame.edges ?? FRAME_EDGES) {
       const p = portPosition(frame.outline, edge)
       // Skip a port that would visually collide with the frame's label pill.
       const l = frame.label

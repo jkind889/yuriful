@@ -219,24 +219,37 @@ export interface StoredDocV2 {
   title: string
   frames: FrameRecord[]
   objects: ObjectRecord[]
-  wires?: FrameWireRecord[]
   viewport: Viewport
   appearance?: BoardAppearance
 }
 
-/** Written only for a board with a text that uses `blocks`, `height` or `surface`. `frames` is always present. */
+/** Written only for a board with a text that uses `blocks`, `height` or `surface` (and no wires). `frames` is always present. */
 export interface StoredDocV3 {
   version: 3
   title: string
   frames: FrameRecord[]
   objects: ObjectRecord[]
-  wires?: FrameWireRecord[]
+  viewport: Viewport
+  appearance?: BoardAppearance
+}
+
+/**
+ * Written only for a board with visual frame wires. `frames` and `wires` are always present.
+ * Promotes IndexedDB to version 4 so older builds (which stop at version 3) fail closed
+ * read-only instead of stripping wires on save.
+ */
+export interface StoredDocV4 {
+  version: 4
+  title: string
+  frames: FrameRecord[]
+  objects: ObjectRecord[]
+  wires: FrameWireRecord[]
   viewport: Viewport
   appearance?: BoardAppearance
 }
 
 /** The document as stored on disk. */
-export type StoredDoc = StoredDocV1 | StoredDocV2 | StoredDocV3
+export type StoredDoc = StoredDocV1 | StoredDocV2 | StoredDocV3 | StoredDocV4
 
 export interface StoredAsset {
   id: string

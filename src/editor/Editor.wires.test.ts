@@ -240,4 +240,31 @@ describe('visual frame wires', () => {
     await tick()
     expect(doc().wires).toHaveLength(1)
   })
+
+  it('yields Select-mode connector dots to unlocked content beneath them while keeping W mode as deliberate fallback', async () => {
+    // Frame a right port sits at (40 + 200 + 18, 40 + 60) = (258, 100); place an unlocked text card right over it
+    const { editor, select, doc } = await open(
+      [F('a', 40, 40, 200, 120), F('b', 420, 40, 200, 120)],
+      [txt('blocker', 220, 85, { width: 120 })],
+    )
+    select('a')
+    const rightPort = portPosition({ left: 40, top: 40, width: 200, height: 120 }, 'right')
+    const down = new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: rightPort.x, clientY: rightPort.y, bubbles: true, cancelable: true })
+    host.dispatchEvent(down)
+    // Select mode must NOT claim the press over the text card
+    expect(down.defaultPrevented).toBe(false)
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: 460, clientY: 100 }))
+    await tick()
+    expect(doc().wires).toBeUndefined()
+
+    // W mode remains a deliberate fallback even when content sits over the edge port
+    editor.setTool('wire')
+    const wireDown = new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: rightPort.x, clientY: rightPort.y, bubbles: true, cancelable: true })
+    host.dispatchEvent(wireDown)
+    expect(wireDown.defaultPrevented).toBe(true)
+    window.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: 460, clientY: 100 }))
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: 460, clientY: 100 }))
+    await tick()
+    expect(doc().wires).toHaveLength(1)
+  })
 })

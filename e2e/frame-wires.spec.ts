@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { dbVersion, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
 
 /**
  * Visual frame wires: real-browser regression tests using isolated browser contexts and
@@ -232,3 +232,91 @@ test('wires render visibly on canvas, stretch on frame resize, and yield to cont
   await page.mouse.click(origin.x + 510, origin.y + 225)
   await expect(page.locator('.inspector-title')).toHaveText('Text')
 })
+
+test('text beneath a selected frame connector dot wins click and drag; unobstructed port and W mode still wire', async ({ page }) => {
+  const boardWithCardUnderPort = {
+    ...fanOutBoard,
+    objects: [
+      ...fanOutBoard.objects,
+      // hub bottom-center is (480, 170), so its bottom connector port is at (480, 188)
+      { id: 'underPort', type: 'text', text: 'Under connector', left: 410, top: 176, angle: 0, width: 160, fontSize: 18 },
+    ],
+  }
+  await openBlank(page)
+  await seedRaw(page, 2, boardWithCardUnderPort)
+  await openApp(page)
+  const origin = await canvasOrigin(page)
+  const hubBottomPort = { x: origin.x + 480, y: origin.y + 188 }
+
+  // Select hub: clicking at hubBottomPort must select the text card beneath it, not start a wire
+  await row(page, 'hub').click()
+  await expect(page.locator('.inspector-title')).toHaveText('Frame')
+  await page.mouse.click(hubBottomPort.x, hubBottomPort.y)
+  await expect(page.locator('.inspector-title')).toHaveText('Text')
+
+  // Re-select hub: dragging from hubBottomPort must drag the text card, creating zero wires
+  await row(page, 'hub').click()
+  await dragMouse(page, hubBottomPort, { x: hubBottomPort.x + 80, y: hubBottomPort.y + 40 })
+  await waitSaved(page)
+  const afterDrag = await storedDoc(page)
+  expect(afterDrag.wires).toBeUndefined()
+  const movedCard = afterDrag.objects.find((o) => o.id === 'underPort')
+  expect(movedCard?.left).toBeGreaterThan(460)
+  expect(movedCard?.top).toBeGreaterThan(200)
+
+  // Now that the bottom port is clear (or using an unobstructed port), ordinary port drag creates a wire
+  await row(page, 'hub').click()
+  await dragMouse(page, hubBottomPort, { x: origin.x + 480, y: origin.y + 290 })
+  await waitSaved(page)
+  expect((await storedDoc(page)).wires).toHaveLength(1)
+
+  // W mode remains a deliberate fallback even if content sits near an edge
+  await page.keyboard.press('w')
+  await dragMouse(page, { x: origin.x + 480, y: origin.y + 165 }, { x: origin.x + 210, y: origin.y + 290 })
+  await waitSaved(page)
+  expect((await storedDoc(page)).wires).toHaveLength(2)
+})
+
+for (const startVersion of [2, 3] as const) {
+  test(`saving wires from a v${startVersion} board promotes IndexedDB to v4 fence so v3 builds cannot overwrite them`, async ({ page }) => {
+    const seeded = startVersion === 3
+      ? {
+          ...fanOutBoard,
+          version: 3,
+          objects: [
+            ...fanOutBoard.objects,
+            { id: 'rich', type: 'text', text: 'Rich card', left: 130, top: 300, angle: 0, width: 140, fontSize: 16, surface: 'card', frameId: 'c1' },
+          ],
+        }
+      : fanOutBoard
+
+    await openBlank(page)
+    await seedRaw(page, startVersion, seeded)
+    await openApp(page)
+    expect(await dbVersion(page)).toBe(startVersion)
+
+    const origin = await canvasOrigin(page)
+    await row(page, 'hub').click()
+    const hubBottomPort = { x: origin.x + 480, y: origin.y + 188 }
+    await dragMouse(page, hubBottomPort, { x: origin.x + 210, y: origin.y + 290 })
+    await dragMouse(page, hubBottomPort, { x: origin.x + 480, y: origin.y + 290 })
+    await dragMouse(page, hubBottomPort, { x: origin.x + 750, y: origin.y + 290 })
+    await waitSaved(page)
+
+    // Database atomically promoted to version 4 and wire format is version 4 with all 3 wires
+    expect(await dbVersion(page)).toBe(4)
+    const saved = await storedDoc(page)
+    expect(saved.version).toBe(4)
+    expect(saved.wires).toHaveLength(3)
+
+    // Reloading in the new build preserves all 3 wires and existing content
+    await page.reload()
+    await expect(row(page, 'hub')).toBeVisible()
+    const reloaded = await storedDoc(page)
+    expect(reloaded.version).toBe(4)
+    expect(reloaded.wires).toEqual(saved.wires)
+    if (startVersion === 3) {
+      expect(reloaded.objects.find((o) => o.id === 'rich')).toMatchObject({ surface: 'card' })
+    }
+  })
+}

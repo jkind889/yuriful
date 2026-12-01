@@ -30,7 +30,7 @@ import {
   rectFromDrag,
 } from '../model/frames.ts'
 import type { Box } from '../model/frames.ts'
-import { draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, pruneWires, sameWireEndpoints, wireCurve } from '../model/wires.ts'
+import { FRAME_EDGES, draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, portPosition, pruneWires, sameWireEndpoints, wireCurve } from '../model/wires.ts'
 import { collectFrameDestinations } from '../model/frameDestinations.ts'
 import type { FrameDestination } from '../model/frameDestinations.ts'
 import { frameTourPath } from '../model/frameTour.ts'
@@ -3110,16 +3110,45 @@ export class Editor {
         const frameId = idOf(active)
         const overlay = frameId ? overlays.get(frameId) : undefined
         if (frameId && overlay) {
-          portFrames.push({
-            frameId,
-            outline: overlay.outline,
-            label: overlay.label,
-            hoveredEdge: this.hoveredPort?.frameId === frameId ? this.hoveredPort.edge : null,
-          })
+          const edges = this.visibleSelectPorts(overlay, this.canvas.getObjects())
+          if (edges.length > 0) {
+            portFrames.push({
+              frameId,
+              outline: overlay.outline,
+              label: overlay.label,
+              edges,
+              hoveredEdge: this.hoveredPort?.frameId === frameId && edges.includes(this.hoveredPort.edge) ? this.hoveredPort.edge : null,
+            })
+          }
         }
       }
     }
     drawWireControls(ctx, portFrames, null)
+  }
+
+  /**
+   * True when an unlocked content object (text or image) or an unlocked frame's label/outline
+   * sits at `scenePt`. Used in Select mode so connector dots never intercept or obscure real
+   * canvas targets; the dedicated Wire frames tool (`W`) remains a deliberate fallback.
+   */
+  private portBlockedAt(scenePt: Point, objs: readonly FabricObject[]): boolean {
+    if (this.canvas.frameOverlayAt(objs, new FabricPoint(scenePt.x, scenePt.y)) !== undefined) return true
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const o = objs[i]!
+      if (!isFrame(o) && !isLocked(o) && o.visible && boxHolds(o.calcTransformMatrix(), o.width, o.height, scenePt)) return true
+    }
+    return false
+  }
+
+  /** Edges of a selected frame whose connector dots are clear of its label and of any unlocked target beneath them. */
+  private visibleSelectPorts(overlay: FrameOverlay, objs: readonly FabricObject[]): FrameEdge[] {
+    const view = this.getViewport()
+    const l = overlay.label
+    return FRAME_EDGES.filter((edge) => {
+      const p = portPosition(overlay.outline, edge)
+      if (p.x >= l.left - 4 && p.x <= l.left + l.width + 4 && p.y >= l.top - 4 && p.y <= l.top + l.height + 4) return false
+      return !this.portBlockedAt(screenToScene(view, p), objs)
+    })
   }
 
   private hitWireAt(vp: Point): string | null {
@@ -3193,10 +3222,12 @@ export class Editor {
       const active = this.canvas.getActiveObject()
       if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) && !this.handleUnder(active, e)) {
         const frameId = idOf(active)
-        if (frameId) {
+        const objs = this.canvas.getObjects()
+        const scenePt = screenToScene(this.getViewport(), vp)
+        if (frameId && !this.portBlockedAt(scenePt, objs)) {
           const overlay = frameOverlay(active, this.canvas.viewportTransform)
           const edge = hitFramePort(overlay.outline, vp, overlay.label)
-          if (edge) {
+          if (edge && this.visibleSelectPorts(overlay, objs).includes(edge)) {
             this.beginWireDrag(frameId, edge, vp)
             return true
           }
@@ -3293,18 +3324,19 @@ export class Editor {
       }
       if (!nextPort && !this.wireTargetAt(vp)) nextWire = this.hitWireAt(vp)
     } else if (this.state.tool === 'select') {
+      const objs = this.canvas.getObjects()
+      const scenePt = screenToScene(this.getViewport(), vp)
       const active = this.canvas.getActiveObject()
-      if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) && !this.handleUnder(active, e)) {
+      if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) && !this.handleUnder(active, e) && !this.portBlockedAt(scenePt, objs)) {
         const frameId = idOf(active)
         if (frameId) {
           const overlay = frameOverlay(active, this.canvas.viewportTransform)
           const edge = hitFramePort(overlay.outline, vp, overlay.label)
-          if (edge) nextPort = { frameId, edge }
+          if (edge && this.visibleSelectPorts(overlay, objs).includes(edge)) nextPort = { frameId, edge }
         }
       }
       if (!nextPort) {
-        const scenePt = this.canvas.getScenePoint(e)
-        if (!this.canvas.frameOverlayAt(this.canvas.getObjects(), scenePt, true) && !this.frontContentAt(scenePt)) {
+        if (!this.canvas.frameOverlayAt(objs, new FabricPoint(scenePt.x, scenePt.y), true) && !this.frontContentAt(scenePt)) {
           nextWire = this.hitWireAt(vp)
         }
       }

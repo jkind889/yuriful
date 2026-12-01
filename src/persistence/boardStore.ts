@@ -103,10 +103,12 @@ const DB_NAME = 'yuriful'
  * version its board's wire version needs (`DB_VERSION_FOR_WIRE`) by the first save that needs
  * it, and is never demoted: version 2 holds (or has held) a board with frames, which
  * milestone 1 cannot open; version 3 holds (or has held) a board with a rich text, which
- * builds that stop at version 2 cannot open. Anything newer opens read-only.
+ * builds that stop at version 2 cannot open; version 4 holds (or has held) a board with
+ * visual frame wires, which builds that stop at version 3 cannot open (so they fail closed
+ * read-only rather than stripping wires on save). Anything newer opens read-only.
  */
-const FENCED_DB_VERSION = 3
-const DB_VERSION_FOR_WIRE: Readonly<Record<StoredDoc['version'], number>> = { 1: 1, 2: 2, 3: 3 }
+const FENCED_DB_VERSION = 4
+const DB_VERSION_FOR_WIRE: Readonly<Record<StoredDoc['version'], number>> = { 1: 1, 2: 2, 3: 3, 4: 4 }
 const BOARDS = 'boards'
 const ASSETS = 'assets'
 /** There is a single board; the key leaves room for a board list later. */

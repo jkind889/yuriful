@@ -53,8 +53,9 @@ describe('parseDoc: wire version 1 (milestone 1 boards)', () => {
     expect(parseDoc(null)).toBeNull()
     expect(parseDoc('x')).toBeNull()
     expect(parseDoc([])).toBeNull()
-    expect(parseDoc({ ...wireV1(), version: 4 })).toBeNull()
-    expect(parseDoc({ ...wireV1(), frames: [], version: 4 })).toBeNull()
+    expect(parseDoc({ ...wireV1(), version: 5 })).toBeNull()
+    expect(parseDoc({ ...wireV1(), frames: [], version: 5 })).toBeNull()
+    expect(parseDoc({ ...wireV1(), frames: [], version: 4 })).toBeNull() // v4 requires wires array
     expect(parseDoc({ ...wireV1(), version: 0 })).toBeNull()
     expect(parseDoc({ ...wireV1(), version: '1' })).toBeNull()
     expect(parseDoc({ ...wireV1(), objects: 'nope' })).toBeNull()
@@ -625,7 +626,7 @@ describe('isLoadableDoc: the cheap check before every save agrees with parseDoc'
     ['junk height and surface', v3([{ ...text, height: -1, surface: 'x' }])],
     // Refused.
     ['not an object', 'x'],
-    ['unknown version', { ...wireV1(), version: 4 }],
+    ['unknown version', { ...wireV1(), version: 5 }],
     ['objects not a list', { ...wireV1(), objects: {} }],
     ['v3 without frames', { ...v3([text]), frames: undefined }],
     ['v2 bad frame', { ...wire(framed()), frames: [{ ...frame, width: 0 }] }],
