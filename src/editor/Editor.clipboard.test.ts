@@ -44,11 +44,23 @@ const OBJECTS: ObjectRecord[] = [
 ]
 
 type Clip = Map<string, string>
-function clipEvent(type: 'copy' | 'cut' | 'paste', data: Clip = new Map(), target: EventTarget = document.body) {
+interface ClipItemLike {
+  kind: 'file' | 'string'
+  type: string
+  getAsFile?: () => File | null
+}
+function clipEvent(
+  type: 'copy' | 'cut' | 'paste',
+  data: Clip = new Map(),
+  target: EventTarget = document.body,
+  extra: { files?: File[]; items?: ClipItemLike[] } = {},
+) {
   const clipboardData = {
     getData: (t: string) => data.get(t) ?? '',
     setData: (t: string, v: string) => void data.set(t, v),
     clearData: () => data.clear(),
+    files: extra.files ?? [],
+    items: extra.items ?? [],
     get types() {
       return [...data.keys()]
     },
@@ -60,19 +72,31 @@ function clipEvent(type: 'copy' | 'cut' | 'paste', data: Clip = new Map(), targe
 }
 const copy = (target?: EventTarget) => clipEvent('copy', new Map(), target)
 const cut = () => clipEvent('cut')
-const paste = (data: Clip, target?: EventTarget) => clipEvent('paste', data, target)
+const paste = (data: Clip, target?: EventTarget, extra?: { files?: File[]; items?: ClipItemLike[] }) => clipEvent('paste', data, target, extra)
+const pngFile = (name = 'screenshot.png', bytes = [137, 80, 78, 71]) => new File([new Uint8Array(bytes)], name, { type: 'image/png' })
+const fileItem = (file: File): ClipItemLike => ({ kind: 'file', type: file.type, getAsFile: () => file })
+const settleAsync = async () => {
+  for (let i = 0; i < 4; i++) {
+    await new Promise<void>((resolve) => {
+      const ch = new MessageChannel()
+      ch.port1.onmessage = () => resolve()
+      ch.port2.postMessage(null)
+    })
+  }
+}
 
 let host: HTMLDivElement
 const editors: Editor[] = []
 const flush = () => vi.advanceTimersByTimeAsync(10_000)
 
-function make(frames: FrameRecord[], objects: ObjectRecord[], opts: { assets?: string[]; editable?: Set<'blocks' | 'height' | 'surface'> } = {}) {
+function make(frames: FrameRecord[], objects: ObjectRecord[], opts: { assets?: string[]; editable?: Set<'blocks' | 'height' | 'surface'>; assetCache?: FakeAssets } = {}) {
   const doc: BoardDoc = { ...createEmptyDoc(), title: 'Reviews', frames, objects }
   const assets = new Map((opts.assets ?? ['a1']).map((id) => [id, asset(id)]))
   const store = new SpyStore(frames.length + objects.length > 0 ? { doc, assets } : null)
-  const editor = new Editor(host, store, new FakeAssets(), undefined, { measurer: new FakeCardMeasurer(), ...(opts.editable && { editableRichFields: opts.editable }) })
+  const assetCache = opts.assetCache ?? new FakeAssets()
+  const editor = new Editor(host, store, assetCache, undefined, { measurer: new FakeCardMeasurer(), ...(opts.editable && { editableRichFields: opts.editable }) })
   editors.push(editor)
-  return { editor, store, canvas: canvasOf(editor) }
+  return { editor, store, canvas: canvasOf(editor), assetCache }
 }
 
 async function board(frames = FRAMES, objects = OBJECTS, opts: Parameters<typeof make>[2] = {}) {
@@ -565,6 +589,125 @@ describe('paste (C5 to C7, C9 to C12)', () => {
     const exactLines = Array(MAX_EXTERNAL_PASTE_LINES).fill('a').join('\n')
     expect(paste(new Map([['text/plain', exactLines]]))).toMatchObject({ prevented: true })
     expect(b.doc().objects).toHaveLength(OBJECTS.length + 2)
+  })
+
+  it('pastes supported external image files from files/items without duplicating, prefers image over URL/text, supports pointer/view center, frames, batch undo, sequential pastes, and persistence', async () => {
+    const b = await board()
+    const before = b.doc()
+    const shot = pngFile('screenshot.png')
+    b.pointAt(1200, 150) // inside UNFORGIVEN
+    // Both files and items expose the same image, and a URL/HTML are also present: paste ONE image only.
+    expect(
+      paste(
+        new Map([['text/plain', 'https://example.com/screenshot.png'], ['text/html', '<img src="https://example.com/screenshot.png">']]),
+        document.body,
+        { files: [shot], items: [fileItem(shot)] },
+      ),
+    ).toMatchObject({ prevented: true })
+    await settleAsync()
+    const afterOne = b.doc()
+    expect(afterOne.objects).toHaveLength(OBJECTS.length + 1)
+    const firstImg = afterOne.objects.at(-1) as ImageRecord
+    expect(firstImg).toMatchObject({ type: 'image', frameId: 'U', angle: 0 })
+    expect(boxOf(b, [firstImg.id]).cx).toBeCloseTo(1200, 1)
+    expect(boxOf(b, [firstImg.id]).cy).toBeCloseTo(150, 1)
+    expect(b.selected()).toEqual([firstImg.id])
+    await flush()
+    expect(b.store.attempts.at(-1)?.doc.objects).toHaveLength(OBJECTS.length + 1)
+
+    // Image from items alone (files empty) with pointer over panel -> view center.
+    const panel = document.createElement('div')
+    document.body.appendChild(panel)
+    b.pointAt(10, 10, panel)
+    const ref2 = pngFile('ref2.png', [137, 80, 78, 71, 2])
+    expect(paste(new Map(), document.body, { files: [], items: [fileItem(ref2)] })).toMatchObject({ prevented: true })
+    await settleAsync()
+    expect(b.doc().objects).toHaveLength(OBJECTS.length + 2)
+    const secondImg = b.doc().objects.at(-1) as ImageRecord
+    expect(secondImg.type).toBe('image')
+    const vp = b.editor.getViewport()
+    const canvas = b.canvas as unknown as { getWidth(): number; getHeight(): number }
+    expect(boxOf(b, [secondImg.id]).cx).toBeCloseTo((canvas.getWidth() / 2 - vp.panX) / vp.zoom, 1)
+    expect(boxOf(b, [secondImg.id]).cy).toBeCloseTo((canvas.getHeight() / 2 - vp.panY) / vp.zoom, 1)
+
+    // Subsequent plain text paste still works normally.
+    b.pointAt(800, 900)
+    expect(paste(new Map([['text/plain', 'Follow-up note']]))).toMatchObject({ prevented: true })
+    expect(b.doc().objects).toHaveLength(OBJECTS.length + 3)
+    expect((b.doc().objects.at(-1) as TextRecord).text).toBe('Follow-up note')
+
+    // Undo/redo across text and sequential images.
+    b.editor.undo()
+    expect(b.doc().objects).toHaveLength(OBJECTS.length + 2)
+    b.editor.undo()
+    expect(b.doc()).toEqual(afterOne)
+    b.editor.undo()
+    expect(b.doc()).toEqual(before)
+    b.editor.redo()
+    expect(b.doc()).toEqual(afterOne)
+
+    // Batch of two images in one paste event is one undo step.
+    const batch1 = pngFile('batch1.png', [137, 80, 78, 71, 3])
+    const batch2 = pngFile('batch2.png', [137, 80, 78, 71, 4])
+    expect(paste(new Map(), document.body, { files: [batch1, batch2] })).toMatchObject({ prevented: true })
+    await settleAsync()
+    expect(b.doc().objects).toHaveLength(OBJECTS.length + 3)
+    b.editor.undo()
+    expect(b.doc()).toEqual(afterOne)
+  })
+
+  it('keeps internal payload precedence and malformed no-op over image files, respects focus guards and key repeat, and surfaces corrupt image errors', async () => {
+    const assetCache = new FakeAssets()
+    const b = await board(FRAMES, OBJECTS, { assetCache })
+    const before = b.doc()
+    const shot = pngFile('shot.png')
+
+    // Malformed internal payload with an image file beside it stays a no-op.
+    expect(paste(new Map([[BOARD_CLIPBOARD_TYPE, '{bad']]), document.body, { files: [shot] })).toMatchObject({ prevented: true })
+    await settleAsync()
+    expect(b.doc()).toEqual(before)
+
+    // Valid internal payload with an image file beside it pastes the internal object only.
+    b.select('u')
+    const { data } = copy()
+    expect(paste(new Map(data), document.body, { files: [shot] })).toMatchObject({ prevented: true })
+    await settleAsync()
+    expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
+    expect(b.doc().objects.at(-1)?.type).toBe('text')
+    b.editor.undo()
+
+    // Focus guards (editing text, input, data-clipboard="own") and held-key repeat block image paste.
+    b.select('n')
+    startEditing(b.editor, b.obj('n'))
+    expect(paste(new Map(), document.body, { files: [shot] })).toMatchObject({ prevented: false })
+    b.editor.setTool('select')
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    expect(paste(new Map(), input, { files: [shot] })).toMatchObject({ prevented: false })
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', ctrlKey: true, repeat: true }))
+    expect(paste(new Map(), document.body, { files: [shot] })).toMatchObject({ prevented: true })
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'v', code: 'KeyV' }))
+    await settleAsync()
+    expect(b.doc()).toEqual(before)
+
+    // Non-image file only is ignored.
+    const pdf = new File([new Uint8Array([1, 2, 3])], 'notes.pdf', { type: 'application/pdf' })
+    expect(paste(new Map(), document.body, { files: [pdf], items: [fileItem(pdf)] })).toMatchObject({ prevented: false })
+    await settleAsync()
+    expect(b.doc()).toEqual(before)
+
+    // Corrupt image file reports importer error notice with no object, no undo, and no save.
+    await flush()
+    const savesBefore = b.store.attempts.length
+    assetCache.load = () => Promise.reject(new Error('corrupt'))
+    const corrupt = pngFile('corrupt.png', [0, 1, 2])
+    expect(paste(new Map([['text/plain', 'https://example.com/corrupt.png']]), document.body, { files: [corrupt] })).toMatchObject({ prevented: true })
+    await settleAsync()
+    expect(b.editor.getState().notice?.message).toBe('Could not read corrupt.png.')
+    expect(b.doc()).toEqual(before)
+    expect(b.editor.getState().canUndo).toBe(false)
+    await flush()
+    expect(b.store.attempts).toHaveLength(savesBefore)
   })
 
   it('rolls back cleanly without leaving a partial card, undo step, or save if placement throws during paste', async () => {

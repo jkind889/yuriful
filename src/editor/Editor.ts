@@ -379,6 +379,27 @@ function countLines(text: string): number {
   return lines
 }
 
+/**
+ * Extracts supported image files from a native paste event without duplicating files when
+ * browsers expose the same file(s) in both `clipboardData.files` and `clipboardData.items`.
+ */
+function clipboardImageFiles(data: DataTransfer): File[] {
+  if (data.files?.length) {
+    const fromFiles = Array.from(data.files).filter(isImageFile)
+    if (fromFiles.length > 0) return fromFiles
+  }
+  const fromItems: File[] = []
+  if (data.items?.length) {
+    for (let i = 0; i < data.items.length; i++) {
+      const item = data.items[i]
+      if (item?.kind !== 'file') continue
+      const file = item.getAsFile()
+      if (file && isImageFile(file)) fromItems.push(file)
+    }
+  }
+  return fromItems
+}
+
 /** A Frame- or Text-tool press that moves less than this many screen pixels is a click (default-sized frame or text). */
 const DRAFT_CLICK_SLOP = 4
 /** Minimum screen-pixel drag distance required before a wire gesture snaps or commits (prevents bare clicks on overlapping frames from creating wires). */
@@ -3935,10 +3956,11 @@ export class Editor {
   /**
    * Paste outside an edit (rules C5 to C12): the board's own records on the clipboard take
    * precedence and are added as copies (`addCopies`), centred on the pointer when it is over the
-   * board, else on the centre of the view; an invalid internal payload stays a no-op. Otherwise,
-   * external `text/plain` creates one ordinary selected text box with the same placement, frame
-   * ownership, limits, undo and persistence. Image-only or blank data, or a held key's repeat,
-   * adds nothing.
+   * board, else on the centre of the view; an invalid internal payload stays a no-op. Next,
+   * supported image files from `clipboardData.files`/`items` are imported through `addImageFiles`
+   * at the pointer or view centre (ignoring any URL/text beside them). Otherwise, external
+   * `text/plain` creates one ordinary selected text box with the same placement, frame ownership,
+   * limits, undo and persistence. Blank/unsupported data or a held key's repeat adds nothing.
    */
   private pasteFromClipboard(e: ClipboardEvent) {
     const data = e.clipboardData
@@ -3951,6 +3973,14 @@ export class Editor {
       const read = decodeBoardClipboard(raw)
       if (!read) return
       this.addCopies(read, { at: this.pasteTargetPoint() })
+      return
+    }
+    const images = clipboardImageFiles(data)
+    if (images.length > 0) {
+      e.preventDefault()
+      if (this.keyRepeating) return
+      const at = this.pointer ? { clientX: this.pointer.x, clientY: this.pointer.y } : undefined
+      void this.addImageFiles(images, at)
       return
     }
     const plain = data.getData('text/plain')
