@@ -1493,7 +1493,9 @@ describe('paste, seeded and randomised', () => {
                     for (let i = prefix.length; i < now.length - suffix.length && !broken; i++) {
                       const c = marksNow[i]
                       if (!c || c.code) continue
-                      const taken = c.marks.split(',').filter((m) => m !== '' && !m.startsWith('font:') && !own.has(m))
+                      // External pastes inherit the place's font and (when strictly inside an existing link) its link;
+                      // Yuriful's own copy brings its own links and takes none from around it.
+                      const taken = c.marks.split(',').filter((m) => m !== '' && !m.startsWith('font:') && (read?.own || !m.startsWith('link:')) && !own.has(m))
                       if (taken.length > 0) broken = `pasted character ${i} took ${taken.join(',')} from around it (its source has ${[...own].join(',') || 'no marks'})`
                     }
                   }

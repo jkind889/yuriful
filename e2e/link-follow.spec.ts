@@ -350,4 +350,51 @@ test.describe('links through copy and paste of words', () => {
     await expect.poll(async () => (await rec(page, 'n'))?.text).toBe('Notes: Butterfly (나비)')
     expect((await rec(page, 'n'))?.spans).toBeUndefined()
   })
+
+  test('pasting external plain text inside an existing link inherits the link target continuously; outside stays unlinked', async ({ page }) => {
+    await open(page)
+    // Helper: dispatch an in-memory paste into the active ProseMirror editor without touching the OS clipboard.
+    const pasteInEditor = (plain: string, html?: string) =>
+      page.evaluate(
+        ({ plain, html }) => {
+          const dt = new DataTransfer()
+          dt.setData('text/plain', plain)
+          if (html !== undefined) dt.setData('text/html', html)
+          document.querySelector('.scene-layer .ProseMirror')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+        },
+        { plain, html },
+      )
+
+    // 1. Caret strictly inside linked text "Butterfly (나비)" on card t (offset 9, between "Butterfly" and " (나비)").
+    await editRange(page, 't', 0, 0)
+    await expect.poll(async () => (await editedText(page))?.start).toBe(0)
+    for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowRight')
+    await expect.poll(async () => (await editedText(page))?.start).toBe(9)
+    await pasteInEditor(' Wings', '<span> Wings</span>')
+    await expect.poll(async () => (await rec(page, 't'))?.text).toBe('Butterfly Wings (나비)')
+    // Must stay ONE continuous link span (not split) and keep the caret right after " Wings" (offset 15).
+    expect((await rec(page, 't'))?.spans).toEqual([{ start: 0, end: 20, link: 'U' }])
+    expect(await page.locator('.scene-layer .ProseMirror span[data-link="U"]').count()).toBe(1)
+    expect(await editedText(page)).toMatchObject({ focused: true, start: 15, end: 15 })
+    // One-step in-edit Undo restores the original link cleanly.
+    await undoButton(page).click()
+    await expect.poll(async () => (await rec(page, 't'))?.text).toBe('Butterfly (나비)')
+    expect((await rec(page, 't'))?.spans).toEqual([{ start: 0, end: 14, link: 'U' }])
+
+    // Pure text/plain (no HTML) strictly inside the link also inherits the link.
+    await pasteInEditor(' Gold')
+    await expect.poll(async () => (await rec(page, 't'))?.text).toBe('Butterfly Gold (나비)')
+    expect((await rec(page, 't'))?.spans).toEqual([{ start: 0, end: 19, link: 'U' }])
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await rec(page, 't'))?.spans).toEqual([{ start: 0, end: 19, link: 'U' }])
+
+    // 2. Caret outside the link on card r (offset 0): pasted text stays unlinked, existing links shift intact.
+    await editRange(page, 'r', 0, 0)
+    await expect.poll(async () => (await editedText(page))?.start).toBe(0)
+    await pasteInEditor('Intro ', '<span>Intro </span>')
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await rec(page, 'r'))?.text?.startsWith('Intro ')).toBe(true)
+    const r = await rec(page, 'r')
+    expect(r?.spans).toEqual([{ start: 29, end: 49, link: 'U' }, { start: 51, end: 60, link: 'L' }])
+  })
 })

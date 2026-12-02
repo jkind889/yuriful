@@ -1332,12 +1332,21 @@ export class EditSession {
     return fontOf(sel.empty ? sel.$from.marks() : (sel.$from.marksAcross(sel.$to) ?? []))
   }
 
+  /** The link of the place text arrives at (when strictly inside one link, never at its edges, outside, or in a code block). */
+  private destinationLink(state: EditorState): PMMark | undefined {
+    const sel = state.selection
+    if (sel.$from.parent.type.spec.code) return undefined
+    if (sel.empty) return marks.link.isInSet(sel.$from.marks())
+    return marks.link.isInSet(marksOverSelection(state.doc, sel.from, sel.to))
+  }
+
   /**
    * Pasted HTML or dropped text arriving: it keeps its own bold, italic, underline and
    * strikethrough (a heading's text arrives bold), takes the font of the place it arrives at
-   * and never its own, and gets the pending choices.
+   * and never its own, inherits the destination link when `destLink` is provided (external paste
+   * inside an existing link), and gets the pending choices.
    */
-  arriving(slice: Slice, destFont: FontId | undefined): Slice {
+  arriving(slice: Slice, destFont: FontId | undefined, destLink?: PMMark): Slice {
     const pending = this.pending
     const base = this.baseFont
     const font: readonly PMMark[] = destFont && destFont !== base ? [marks.font.create({ font: destFont })] : []
@@ -1345,9 +1354,11 @@ export class EditSession {
     const map = (frag: Fragment): Fragment => {
       const out: PMNode[] = []
       frag.forEach((n) => {
+        if (n.type.spec.code) return out.push(n)
         if (!n.isText) return out.push(n.copy(map(n.content)))
         let set = n.marks
         for (const m of font) set = m.addToSet(set)
+        if (destLink && !marks.link.isInSet(set)) set = destLink.addToSet(set)
         out.push(n.mark(applyPending(set, pending, base)))
       })
       return Fragment.fromArray(out)
@@ -1410,9 +1421,9 @@ export class EditSession {
       const structural = read.blocks.some((b) => b.type !== 'paragraph' || (b.content ?? []).some((r) => r.font !== undefined || r.code === true))
       // (Yuriful's own copy always follows the copy-and-paste rule, even lines with no marks at all.)
       if (structural || read.own) return this.pasteHtmlBlocks(read, data)
-      // Only lines with bold, italic, underline or strikethrough: as before.
+      // Only lines with bold, italic, underline or strikethrough: as before, inheriting the destination link when inside one.
       const body = new DOMParser().parseFromString(sanitizePastedHTML(data.html), 'text/html').body
-      const slice = this.arriving(pasteParser.parseSlice(body, { context: sel.$from }), this.destinationFont(this.current))
+      const slice = this.arriving(pasteParser.parseSlice(body, { context: sel.$from }), this.destinationFont(this.current), this.destinationLink(this.current))
       if (slice.size === 0 && !data.text) return false // nothing to paste: the selection stays
       this.pastedSlice = slice
       this.dispatch(this.current.tr.replaceSelection(slice).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'))
@@ -1424,10 +1435,15 @@ export class EditSession {
 
   /**
    * `text` pasted literally as the plain text of a clipboard that carried HTML: its characters arrive as
-   * HTML's do (`arriving`: no mark from the place, its font, the pending choices).
+   * HTML's do (`arriving`: no mark from the place, its font, the pending choices, and the destination link
+   * when `inheritLink` is true so external text pasted inside a link stays linked).
    */
-  private pasteArriving(text: string): boolean {
-    const slice = this.arriving(this.plainTextSlice(text, this.current.selection.$from), this.destinationFont(this.current))
+  private pasteArriving(text: string, inheritLink = true): boolean {
+    const slice = this.arriving(
+      this.plainTextSlice(text, this.current.selection.$from),
+      this.destinationFont(this.current),
+      inheritLink ? this.destinationLink(this.current) : undefined,
+    )
     this.pastedSlice = slice
     this.dispatch(this.current.tr.replaceSelection(slice).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'))
     return true
@@ -1501,7 +1517,7 @@ export class EditSession {
       // It does not fit: the clipboard's plain text, literally (never converted again), arriving as HTML's
       // characters do; when that does not fit either, nothing changes.
       const text = data.text || htmlPlainText(data.html ?? '')
-      return text ? this.pasteArriving(text) : false
+      return text ? this.pasteArriving(text, !read.own) : false
     }
     this.dispatch(target.setMeta(META.levelsSet, true).setMeta('uiEvent', 'paste').scrollIntoView())
     return true
@@ -1563,9 +1579,10 @@ export class EditSession {
    */
   private pasteMarks(content: Fragment, state: EditorState, bold: boolean, ownFonts = false): Fragment {
     const pending = pendingOf(state)
-    // Yuriful's own copy brings each character's font as it was shown: one with none is in the box's base font.
+    // Yuriful's own copy brings each character's font and links as they were shown: one with none is in the box's base font and unlinked.
     const font = ownFonts ? undefined : this.destinationFont(state)
     const fontMark = font && font !== this.baseFont ? marks.font.create({ font }) : null
+    const linkMark = ownFonts ? undefined : this.destinationLink(state)
     const restyle = (frag: Fragment, heading: boolean): Fragment => {
       const out: PMNode[] = []
       frag.forEach((n) => {
@@ -1573,6 +1590,7 @@ export class EditSession {
         if (!n.isText) return void out.push(n.copy(restyle(n.content, n.type === nodes.heading)))
         let set: readonly PMMark[] = n.marks
         if (fontMark && !marks.font.isInSet(set)) set = fontMark.addToSet(set)
+        if (linkMark && !marks.link.isInSet(set)) set = linkMark.addToSet(set)
         if (bold) set = marks.bold.create().addToSet(set)
         set = applyPending(set, pending, this.baseFont)
         if (heading) set = marks.bold.removeFromSet(set)
