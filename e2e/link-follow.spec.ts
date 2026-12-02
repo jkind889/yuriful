@@ -381,6 +381,17 @@ test.describe('links through copy and paste of words', () => {
     await expect.poll(async () => (await rec(page, 't'))?.text).toBe('Butterfly (나비)')
     expect((await rec(page, 't'))?.spans).toEqual([{ start: 0, end: 14, link: 'U' }])
 
+    // Negative: genuine formatted external HTML pasted inside the link keeps its formatting and does not inherit the link.
+    await pasteInEditor('Bold', '<strong>Bold</strong>')
+    await expect.poll(async () => (await rec(page, 't'))?.text).toBe('ButterflyBold (나비)')
+    expect((await rec(page, 't'))?.spans).toEqual([
+      { start: 0, end: 9, link: 'U' },
+      { start: 9, end: 13, bold: true },
+      { start: 13, end: 18, link: 'U' },
+    ])
+    await undoButton(page).click()
+    await expect.poll(async () => (await rec(page, 't'))?.text).toBe('Butterfly (나비)')
+
     // Pure text/plain (no HTML) strictly inside the link also inherits the link.
     await pasteInEditor(' Gold')
     await expect.poll(async () => (await rec(page, 't'))?.text).toBe('Butterfly Gold (나비)')

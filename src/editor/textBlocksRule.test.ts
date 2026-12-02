@@ -1490,12 +1490,13 @@ describe('paste, seeded and randomised', () => {
                     const fromText = markdownToBlocks(data.text)
                     if (fromText) collect(fromText)
                     const marksNow = charMarks(afterDoc)
+                    const literalPlainFromHtml = Boolean(read?.plain && !read.own && !fromText)
                     for (let i = prefix.length; i < now.length - suffix.length && !broken; i++) {
                       const c = marksNow[i]
                       if (!c || c.code) continue
-                      // External pastes inherit the place's font and (when strictly inside an existing link) its link;
-                      // Yuriful's own copy brings its own links and takes none from around it.
-                      const taken = c.marks.split(',').filter((m) => m !== '' && !m.startsWith('font:') && (read?.own || !m.startsWith('link:')) && !own.has(m))
+                      // Literal plain words from unformatted HTML inherit an enclosing link; formatted HTML,
+                      // converted Markdown, and Yuriful's own copy never take a link from around the caret.
+                      const taken = c.marks.split(',').filter((m) => m !== '' && !m.startsWith('font:') && (!literalPlainFromHtml || !m.startsWith('link:')) && !own.has(m))
                       if (taken.length > 0) broken = `pasted character ${i} took ${taken.join(',')} from around it (its source has ${[...own].join(',') || 'no marks'})`
                     }
                   }
