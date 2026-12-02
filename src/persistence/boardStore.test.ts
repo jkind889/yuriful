@@ -498,7 +498,7 @@ describe('the fence: first save of a board with a frame', () => {
 
   it('refuses to read or write a database from a newer build', async () => {
     const factory = new IDBFactory()
-    await putRaw(factory, { doc: serializeDoc(textOnly()), rev: 'future', updatedAt: 1 }, 4)
+    await putRaw(factory, { doc: serializeDoc(textOnly()), rev: 'future', updatedAt: 1 }, 5)
     const before = await readRaw(factory)
     const { store } = newStore(factory)
     await expect(store.load()).rejects.toBeInstanceOf(NewerBoardError)
@@ -506,7 +506,7 @@ describe('the fence: first save of a board with a frame', () => {
     await expect(store.save(withFrame(textOnly('nope')), { kind: 'rev', rev: 'future' }, none)).rejects.toBeInstanceOf(NewerBoardError)
     await expect(store.pruneAssets(new Set(), { kind: 'rev', rev: 'future' })).rejects.toBeInstanceOf(NewerBoardError)
     expect(await readRaw(factory)).toEqual(before)
-    expect(before.version).toBe(4)
+    expect(before.version).toBe(5)
   })
 })
 
@@ -673,14 +673,77 @@ describe('the version 3 fence: first save of a board with a rich text', () => {
     expect(await readRaw(factory)).toMatchObject({ version: 3, row: { doc: { version: 3, title: 'Rich' } } })
   })
 
-  it('a database newer than version 3 stays out of reach', async () => {
+  it('a database newer than version 4 stays out of reach', async () => {
     const factory = new IDBFactory()
-    await putRaw(factory, { doc: serializeDoc(richCard()), rev: 'future', updatedAt: 1 }, 4)
+    await putRaw(factory, { doc: serializeDoc(richCard()), rev: 'future', updatedAt: 1 }, 5)
     const before = await readRaw(factory)
     const { store } = newStore(factory)
     await expect(store.load()).rejects.toBeInstanceOf(NewerBoardError)
     await expect(store.save(richCard('nope'), { kind: 'rev', rev: 'future' }, none)).rejects.toBeInstanceOf(NewerBoardError)
     expect(await readRaw(factory)).toEqual(before)
+  })
+
+  it('first save of a wired board promotes v2 and v3 databases to version 4 atomically and preserves wires on reload', async () => {
+    for (const startRich of [false, true]) {
+      const factory = new IDBFactory()
+      const { store } = newStore(factory)
+      const base: BoardDoc = {
+        ...(startRich ? richCard('Wired') : textOnly('Wired')),
+        frames: [
+          { id: 'f1', name: 'One', left: 0, top: 0, width: 200, height: 120 },
+          { id: 'f2', name: 'Two', left: 300, top: 0, width: 200, height: 120 },
+        ],
+      }
+      const t1 = await store.save(base, ABSENT, none)
+      expect((await readRaw(factory)).version).toBe(startRich ? 3 : 2)
+
+      const wired: BoardDoc = {
+        ...base,
+        wires: [
+          { id: 'w1', fromFrameId: 'f1', fromEdge: 'right', toFrameId: 'f2', toEdge: 'left' },
+          { id: 'w2', fromFrameId: 'f1', fromEdge: 'bottom', toFrameId: 'f2', toEdge: 'top', arrow: true },
+        ],
+      }
+      await store.save(wired, t1, none)
+      const raw = await readRaw(factory)
+      // Promoted to DB version 4 with wire version 4 so builds capped at version 3 (69a5fe8 / 02c3629)
+      // fail closed with NewerBoardError instead of stripping wires on save.
+      expect(raw.version).toBe(4)
+      expect(raw.row?.doc).toMatchObject({ version: 4, wires: wired.wires })
+
+      const reopened = await new IndexedDbBoardStore(factory).load()
+      expect(reopened?.doc.wires).toEqual(wired.wires)
+      expect(reopened?.needsWireFence).toBeUndefined()
+    }
+  })
+
+  it('flags pre-fence wired v2/v3 rows with needsWireFence on load without flagging unwired rows', async () => {
+    for (const dbVer of [2, 3] as const) {
+      const factory = new IDBFactory()
+      const legacyWired = {
+        version: dbVer,
+        title: 'Pre-fence wired',
+        frames: [
+          { id: 'f1', name: 'One', left: 0, top: 0, width: 200, height: 120 },
+          { id: 'f2', name: 'Two', left: 300, top: 0, width: 200, height: 120 },
+        ],
+        objects: [],
+        wires: [{ id: 'w1', fromFrameId: 'f1', fromEdge: 'right', toFrameId: 'f2', toEdge: 'left' }],
+        viewport: { zoom: 1, panX: 0, panY: 0 },
+      }
+      await putRaw(factory, { doc: legacyWired, rev: 'r1', updatedAt: 1 }, dbVer)
+      const { store } = newStore(factory)
+      const loaded = await store.load()
+      expect(loaded?.needsWireFence).toBe(true)
+      expect(loaded?.doc.wires).toHaveLength(1)
+
+      // Saving promotes to v4 and clears needsWireFence on subsequent load
+      await store.save(loaded!.doc, loaded!.token, none)
+      expect((await readRaw(factory)).version).toBe(4)
+      const reloaded = await new IndexedDbBoardStore(factory).load()
+      expect(reloaded?.needsWireFence).toBeUndefined()
+      expect(reloaded?.doc.wires).toHaveLength(1)
+    }
   })
 
   it('failed-restore-blocks-writes-on-unknown-block-type: a version 3 row with an unknown block is unreadable and left as it is', async () => {

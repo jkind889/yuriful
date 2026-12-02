@@ -123,7 +123,7 @@ export function Overlays({ editor }: { editor: Editor }) {
     fileInput.current?.click()
   }
   const readOnly = state?.readOnly ?? null
-  const showEmpty = !!state && state.ready && readOnly === null && state.objectCount === 0 && !state.editingText && state.tool !== 'frame'
+  const showEmpty = !!state && state.ready && readOnly === null && state.objectCount === 0 && !state.editingText && state.tool !== 'frame' && state.tool !== 'wire'
   const notice = state?.notice ?? null
 
   return (

@@ -311,7 +311,7 @@ test.describe('storage that refuses or stalls', () => {
   test('a database from a newer build is read-only here and nothing in it is written', async ({ page }) => {
     const errors = errorsOf(page)
     await openBlank(page)
-    await seedRaw(page, 4, { version: 1, title: 'From the future', objects: [TEXT], viewport: UNIT })
+    await seedRaw(page, 5, { version: 1, title: 'From the future', objects: [TEXT], viewport: UNIT })
     const before = await snapshotIdb(page)
     await page.goto('/')
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
@@ -324,7 +324,7 @@ test.describe('storage that refuses or stalls', () => {
     await page.mouse.click(500, 500)
     await page.waitForTimeout(AUTOSAVE_QUIET_MS)
     expect(await snapshotIdb(page)).toEqual(before)
-    expect(await dbVersion(page)).toBe(4)
+    expect(await dbVersion(page)).toBe(5)
     expect(errors).toEqual([])
   })
 

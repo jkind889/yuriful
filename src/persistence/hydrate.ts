@@ -1,7 +1,7 @@
 import { EDITABLE_RICH_FIELDS, uneditableRichFields } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
 import type { BoardDoc, ObjectRecord, StoredAsset } from '../model/types.ts'
-import { NewerBoardError, StorageBusyError, UnreadableBoardError } from './boardStore.ts'
+import { BoardConflictError, NewerBoardError, StorageBusyError, UnreadableBoardError } from './boardStore.ts'
 import type { BoardStore, RevisionToken } from './boardStore.ts'
 
 export type HydrationOutcome =
@@ -11,7 +11,7 @@ export type HydrationOutcome =
    * Everything stored was restored; saving may be enabled. `token` identifies the
    * stored revision that was read, and every later write must still match it.
    */
-  | { kind: 'restored'; doc: BoardDoc; token: RevisionToken }
+  | { kind: 'restored'; doc: BoardDoc; token: RevisionToken; needsWireFence?: boolean }
   /**
    * The stored board could not be fully restored. The session must be read-only
    * (no edits, no saving, no pruning) so the original document and image bytes are
@@ -22,9 +22,10 @@ export type HydrationOutcome =
 
 const reason = (e: unknown) => (e instanceof Error && e.message ? e.message : 'unknown error')
 
-function describeLoadFailure(e: unknown): string {
+export function describeLoadFailure(e: unknown): string {
   if (e instanceof UnreadableBoardError) return 'The saved board could not be read. It is shown read-only so it cannot be overwritten.'
   if (e instanceof NewerBoardError) return 'This board was saved by a newer yuriful. It is read-only here so that nothing in it is lost.'
+  if (e instanceof BoardConflictError) return 'This board was changed in another tab. Reload to see the latest version.'
   if (e instanceof StorageBusyError) {
     return 'Storage is held by another yuriful tab, so the board could not be loaded. Close other yuriful tabs, then reload this one.'
   }
@@ -82,5 +83,5 @@ export async function hydrateBoard(
       message: `${failed} saved image${failed === 1 ? '' : 's'} could not be loaded. The board is read-only so the original and its images stay exactly as stored.`,
     }
   }
-  return { kind: 'restored', doc: loaded.doc, token: loaded.token }
+  return { kind: 'restored', doc: loaded.doc, token: loaded.token, ...(loaded.needsWireFence && { needsWireFence: true }) }
 }

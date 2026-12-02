@@ -10,6 +10,7 @@ export type ShortcutAction =
   | 'tool-hand'
   | 'tool-text'
   | 'tool-frame'
+  | 'tool-wire'
   | 'add-image'
   | 'zoom-in'
   | 'zoom-out'
@@ -129,6 +130,8 @@ export function resolveShortcut(e: KeyEventLike, ctx: ShortcutContext): Shortcut
       return 'tool-text'
     case 'f':
       return 'tool-frame'
+    case 'w':
+      return 'tool-wire'
     case 'i':
       return 'add-image'
     case 'j':

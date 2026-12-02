@@ -165,6 +165,23 @@ export interface FrameRecord {
   locked?: true
 }
 
+/** Which edge of a frame a visual wire attaches to. */
+export type FrameEdge = 'top' | 'right' | 'bottom' | 'left'
+
+/**
+ * A visual curved wire connecting two frame edges. Independent of inline text links to frames
+ * and independent of frame movement (connected frames move freely and the wire stretches).
+ */
+export interface FrameWireRecord {
+  id: string
+  fromFrameId: string
+  fromEdge: FrameEdge
+  toFrameId: string
+  toEdge: FrameEdge
+  /** Optional arrowhead at the target (`toFrameId`) edge. Only ever `true`; absent means plain curve. */
+  arrow?: true
+}
+
 export interface Viewport {
   zoom: number
   panX: number
@@ -173,19 +190,20 @@ export interface Viewport {
 
 /**
  * The board as the app holds it. `frames` and `objects` are each in z-order, back to
- * front; every frame sits behind every object.
+ * front; every frame sits behind every object. `wires` is omitted when empty.
  */
 export interface BoardDoc {
   version: typeof DOC_VERSION
   title: string
   frames: FrameRecord[]
   objects: ObjectRecord[]
+  wires?: FrameWireRecord[]
   viewport: Viewport
   appearance?: BoardAppearance
 }
 
 /** What undo/redo and gestures snapshot: everything on the canvas, nothing about the view. */
-export type Scene = Pick<BoardDoc, 'frames' | 'objects'>
+export type Scene = Pick<BoardDoc, 'frames' | 'objects' | 'wires'>
 
 /** Exactly the shape milestone 1 wrote. Still written for any board without frames. */
 export interface StoredDocV1 {
@@ -205,7 +223,7 @@ export interface StoredDocV2 {
   appearance?: BoardAppearance
 }
 
-/** Written only for a board with a text that uses `blocks`, `height` or `surface`. `frames` is always present. */
+/** Written only for a board with a text that uses `blocks`, `height` or `surface` (and no wires). `frames` is always present. */
 export interface StoredDocV3 {
   version: 3
   title: string
@@ -215,8 +233,23 @@ export interface StoredDocV3 {
   appearance?: BoardAppearance
 }
 
+/**
+ * Written only for a board with visual frame wires. `frames` and `wires` are always present.
+ * Promotes IndexedDB to version 4 so older builds (which stop at version 3) fail closed
+ * read-only instead of stripping wires on save.
+ */
+export interface StoredDocV4 {
+  version: 4
+  title: string
+  frames: FrameRecord[]
+  objects: ObjectRecord[]
+  wires: FrameWireRecord[]
+  viewport: Viewport
+  appearance?: BoardAppearance
+}
+
 /** The document as stored on disk. */
-export type StoredDoc = StoredDocV1 | StoredDocV2 | StoredDocV3
+export type StoredDoc = StoredDocV1 | StoredDocV2 | StoredDocV3 | StoredDocV4
 
 export interface StoredAsset {
   id: string

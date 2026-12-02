@@ -1,6 +1,6 @@
 import type { Editor, EditorState } from '../editor/Editor.ts'
 import { IconButton } from './IconButton.tsx'
-import { FrameIcon, HandIcon, ImageIcon, SelectIcon, TextIcon } from './icons.tsx'
+import { FrameIcon, HandIcon, ImageIcon, SelectIcon, TextIcon, WireIcon } from './icons.tsx'
 
 export function Toolbar({ editor, state, onAddImage }: { editor: Editor; state: EditorState; onAddImage: () => void }) {
   const hand = state.tool === 'hand'
@@ -37,6 +37,17 @@ export function Toolbar({ editor, state, onAddImage }: { editor: Editor; state: 
         onClick={() => editor.setTool(state.tool === 'frame' ? 'select' : 'frame')}
       >
         <FrameIcon />
+      </IconButton>
+      <IconButton
+        label="Wire frames"
+        shortcut="W"
+        keys="W"
+        tipSide="right"
+        pressed={state.tool === 'wire'}
+        disabled={locked}
+        onClick={() => editor.setTool(state.tool === 'wire' ? 'select' : 'wire')}
+      >
+        <WireIcon />
       </IconButton>
     </div>
   )

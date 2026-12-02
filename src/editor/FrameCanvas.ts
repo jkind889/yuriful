@@ -21,22 +21,29 @@ type TargetsInfo = ReturnType<Canvas['searchPossibleTargets']>
 export class FrameCanvas extends Canvas {
   /** Rectangle (scene units) of a frame that is being drawn; rendered dashed, following the view. */
   draft: Box | null = null
+  /** Optional hook to draw visual frame wires right below frame outlines/labels. */
+  drawWires: ((ctx: CanvasRenderingContext2D) => void) | null = null
+  /** Optional hook to draw wire connector ports and draft wire right above frame outlines/labels. */
+  drawWireOverlay: ((ctx: CanvasRenderingContext2D) => void) | null = null
 
   constructor(...args: ConstructorParameters<typeof Canvas>) {
     super(...args)
     this.on('after:render', ({ ctx }) => {
       // Only the main scene: exports and other contexts get no editing chrome.
       if (ctx !== this.getContext()) return
+      this.drawWires?.(ctx)
       const selected = new Set<FabricObject>(this.getActiveObjects())
       const frames: DrawnFrame[] = []
       for (const obj of this.getObjects()) {
         if (isFrame(obj) && obj.visible) frames.push({ overlay: frameOverlay(obj, this.viewportTransform), selected: selected.has(obj) })
       }
-      if (frames.length === 0 && !this.draft) return
-      const [zoom, , , , panX, panY] = this.viewportTransform
-      const d = this.draft
-      const draft = d ? { left: d.left * zoom + panX, top: d.top * zoom + panY, width: d.width * zoom, height: d.height * zoom } : null
-      drawFrameOverlays(ctx, frames, draft, this.getRetinaScaling())
+      if (frames.length > 0 || this.draft) {
+        const [zoom, , , , panX, panY] = this.viewportTransform
+        const d = this.draft
+        const draft = d ? { left: d.left * zoom + panX, top: d.top * zoom + panY, width: d.width * zoom, height: d.height * zoom } : null
+        drawFrameOverlays(ctx, frames, draft, this.getRetinaScaling())
+      }
+      this.drawWireOverlay?.(ctx)
     })
   }
 

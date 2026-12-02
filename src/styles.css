@@ -608,6 +608,50 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
+.wire-list {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: -4px 0 0;
+  padding: 0;
+}
+.wire-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  align-items: center;
+}
+.wire-select-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  text-align: left;
+  min-width: 0;
+}
+.wire-dir {
+  color: var(--muted);
+  flex: none;
+}
+.wire-target,
+.wire-endpoint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wire-endpoint {
+  max-width: 132px;
+}
+.wire-remove-btn {
+  width: 26px;
+  height: 26px;
+}
+.wire-remove-btn svg {
+  width: 14px;
+  height: 14px;
+}
 
 /* ---- right column: inspector on top, layer list anchored at the bottom ---- */
 .overlays > .side-stack {

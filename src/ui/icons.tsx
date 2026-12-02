@@ -46,6 +46,13 @@ export const FrameIcon = () => (
     <path d="M7 3v18M17 3v18M3 7h18M3 17h18" />
   </Svg>
 )
+export const WireIcon = () => (
+  <Svg>
+    <circle cx="5.5" cy="6.5" r="2" />
+    <circle cx="18.5" cy="17.5" r="2" />
+    <path d="M7.5 6.5c5 0 4 11 9 11" />
+  </Svg>
+)
 export const SelectContentsIcon = () => (
   <Svg>
     <rect x="4" y="4" width="16" height="16" rx="2" strokeDasharray="3 3" />

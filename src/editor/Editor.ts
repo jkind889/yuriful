@@ -22,6 +22,7 @@ import {
   DEFAULT_FRAME_SCREEN,
   MIN_FRAME_SIZE,
   allowedScaleFactor,
+  containsPoint,
   membersToRelease,
   minFrameSide,
   nextFrameName,
@@ -29,6 +30,7 @@ import {
   rectFromDrag,
 } from '../model/frames.ts'
 import type { Box } from '../model/frames.ts'
+import { FRAME_EDGES, draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, portPosition, pruneWires, sameWireEndpoints, wireCurve } from '../model/wires.ts'
 import { collectFrameDestinations } from '../model/frameDestinations.ts'
 import type { FrameDestination } from '../model/frameDestinations.ts'
 import { frameTourPath } from '../model/frameTour.ts'
@@ -58,14 +60,14 @@ import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
 import type { LayerDropSide, LayerOp } from '../model/layers.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
-import type { BoardDoc, FontId, FrameRecord, ImageRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
+import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
 import { fitImageScale, fitViewport, screenToScene, zoomAround } from '../model/viewport.ts'
 import type { Point, Rect, Size } from '../model/viewport.ts'
 import { Autosaver } from '../persistence/autosave.ts'
-import { ABSENT } from '../persistence/boardStore.ts'
+import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
-import { hydrateBoard } from '../persistence/hydrate.ts'
+import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
 import { isConfirmKey, isEditableTarget, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { ShortcutAction } from '../input/shortcuts.ts'
@@ -80,6 +82,10 @@ import { CANVAS_OWNER, WheelLatch, boxHolds, pickWheelOwner } from './wheelGestu
 import type { WheelOwner } from './wheelGesture.ts'
 import { FeedbackLayer } from './feedbackLayer.ts'
 import { FrameCanvas } from './FrameCanvas.ts'
+import { frameOverlay, hitsFrameOverlay } from './frameLayer.ts'
+import type { FrameOverlay } from './frameLayer.ts'
+import { drawFrameWires, drawWireControls } from './wireLayer.ts'
+import type { DrawnDraftWire, DrawnPortFrame, DrawnWire } from './wireLayer.ts'
 import type { AssetSource } from './assets.ts'
 import { EMPTY_LAYERS, computeLayers } from './layerList.ts'
 import type { LayerItem } from './layerList.ts'
@@ -113,11 +119,30 @@ import type { CardMeasurer } from './sceneLayer.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import type { TextAdapter, TextHost } from './textAdapter.ts'
 
-export type Tool = 'select' | 'hand' | 'text' | 'frame'
+export type Tool = 'select' | 'hand' | 'text' | 'frame' | 'wire'
 export type { LayerItem } from './layerList.ts'
 
+export interface WireInfo {
+  id: string
+  fromFrameId: string
+  fromFrameName: string
+  fromEdge: FrameEdge
+  toFrameId: string
+  toFrameName: string
+  toEdge: FrameEdge
+  arrow: boolean
+}
+
+export interface FrameWireSummary {
+  id: string
+  direction: 'out' | 'in'
+  otherFrameId: string
+  otherFrameName: string
+  arrow: boolean
+}
+
 export interface SelectionInfo {
-  kind: 'image' | 'text' | 'frame' | 'multiple'
+  kind: 'image' | 'text' | 'frame' | 'wire' | 'multiple'
   count: number
   /** Only for a single text object. */
   fontSize: number | null
@@ -158,6 +183,10 @@ export interface SelectionInfo {
    * inside a link). Null for anything else.
    */
   textLinks: { links: string[]; canLink: boolean } | null
+  /** Only for a single selected visual frame wire. */
+  wire: WireInfo | null
+  /** Only for a single selected frame: visual wires attached to it. */
+  frameWires: readonly FrameWireSummary[] | null
 }
 
 /**
@@ -242,7 +271,7 @@ export interface EditorState {
 interface Gesture {
   /** Fresh per gesture, so a queued settlement can tell that it has been cancelled or replaced. */
   id: number
-  kind: 'draft' | 'transform' | 'settling'
+  kind: 'draft' | 'transform' | 'wire' | 'settling'
   base: Scene
   /** A press on an object: Fabric's own transform record, which identifies the gesture in Fabric's events. */
   transform?: Transform
@@ -255,6 +284,16 @@ interface Gesture {
    * coordinates.
    */
   draft?: { start: Point; end: Point; tool?: 'text' }
+  /** A visual frame wire being dragged from a frame edge to another frame. */
+  wire?: {
+    fromFrameId: string
+    fromEdge: FrameEdge
+    start: Point
+    pointer: Point
+    dragged: boolean
+    target: { frameId: string; edge: FrameEdge } | null
+    end: () => void
+  }
 }
 
 /**
@@ -332,6 +371,8 @@ function newTextSurface(): 'card' | undefined {
 
 /** A Frame- or Text-tool press that moves less than this many screen pixels is a click (default-sized frame or text). */
 const DRAFT_CLICK_SLOP = 4
+/** Minimum screen-pixel drag distance required before a wire gesture snaps or commits (prevents bare clicks on overlapping frames from creating wires). */
+const WIRE_DRAG_SLOP = 6
 /** A Ctrl/Cmd+press on a link in the edited text that moves more than this many screen pixels, at any time before its release, follows nothing. */
 const LINK_CLICK_SLOP = 3
 /** A Text-tool drag narrower than this many font sizes is no usable width: it gives the default box, as a click does. */
@@ -424,6 +465,14 @@ export class Editor {
   private readonly text: TextAdapter
   /** What draws the board: the scene layer under the canvas, kept in step with the canvas's proxies. */
   private readonly scene: DomScene
+  /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
+  private wires: FrameWireRecord[] = []
+  /** Currently selected visual wire, mutually exclusive with Fabric object selection. */
+  private selectedWireId: string | null = null
+  private hoveredWireId: string | null = null
+  private hoveredPort: { frameId: string; edge: FrameEdge } | null = null
+  /** A primary press on empty canvas over a wire: selects it on release if it did not become a drag/marquee. */
+  private wireClickCandidate: { wireId: string; x: number; y: number } | null = null
 
   constructor(
     private readonly host: HTMLElement,
@@ -519,6 +568,8 @@ export class Editor {
       },
     })
 
+    this.canvas.drawWires = (ctx) => this.renderWires(ctx)
+    this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
     this.bindCanvasEvents()
     this.bindDomEvents()
     this.cleanups.push(canvasPrefs.subscribe(() => {
@@ -571,15 +622,31 @@ export class Editor {
       case 'empty':
         this.autosaver.markLoaded(ABSENT)
         break
-      case 'restored':
+      case 'restored': {
+        let token = outcome.token
+        if (outcome.needsWireFence) {
+          // Atomically promote a pre-fence wired v2/v3 row to database/wire version 4 before
+          // exposing the editable canvas, so an older v3-capped build at the same origin cannot
+          // strip wires before the user's next save. Never mutates or loses data on failure.
+          try {
+            token = await this.store.save(outcome.doc, token, (id) => this.assets.bytes(id))
+          } catch (e) {
+            if (this.disposed) return
+            this.showStoredBoard(outcome.doc)
+            this.enterReadOnly(describeLoadFailure(e), e instanceof BoardConflictError)
+            break
+          }
+          if (this.disposed) return
+        }
         this.showStoredBoard(outcome.doc) // ownership is restored exactly as stored, never recomputed
-        this.autosaver.markLoaded(outcome.token)
+        this.autosaver.markLoaded(token)
         // Only after a complete, successful restore: drop bytes the stored board never referenced.
         // The store re-checks the token, so a prune that arrives after the board changed does nothing.
-        void this.store.pruneAssets(referencedAssetIds(outcome.doc.objects), outcome.token).catch(() => {
+        void this.store.pruneAssets(referencedAssetIds(outcome.doc.objects), token).catch(() => {
           /* cleanup only; unreferenced bytes are harmless */
         })
         break
+      }
       case 'blocked':
         // Fail closed: show what could be shown, but never write or prune anything.
         if (outcome.partial) this.showStoredBoard(outcome.partial)
@@ -607,6 +674,10 @@ export class Editor {
     this.setState({ readOnly: message, reloadSuggested, tool: 'hand' }) // not editable from here on, so leaving the edit below commits nothing
     this.dropStagedImports()
     this.finishEditing()
+    this.selectedWireId = null
+    this.hoveredWireId = null
+    this.hoveredPort = null
+    this.wireClickCandidate = null
     this.canvas.discardActiveObject()
     this.applyToolState()
     this.canvas.upperCanvasEl.style.cursor = this.canvas.defaultCursor // the hand at once, not only after the next mouse move
@@ -624,6 +695,7 @@ export class Editor {
     this.disposed = true
     this.clearFeedback()
     if (this.noticeTimer) clearTimeout(this.noticeTimer)
+    this.gesture?.wire?.end()
     this.gesture = null // invalidates any queued settlement
     this.stagedImports = []
     this.stagedReplacements = []
@@ -660,7 +732,9 @@ export class Editor {
       const rec = toRecord(obj)
       if (rec) objects.push(rec)
     }
-    return { frames, objects }
+    const frameIds = new Set(frames.map((f) => f.id))
+    const wires = pruneWires(this.wires, frameIds).map((w) => ({ ...w }))
+    return wires.length > 0 ? { frames, objects, wires } : { frames, objects }
   }
 
   /**
@@ -763,6 +837,11 @@ export class Editor {
         if (obj) built.push(obj)
       }
       if (built.length) this.canvas.add(...built)
+      const frameIds = new Set(scene.frames.map((f) => f.id))
+      this.wires = pruneWires(scene.wires ?? [], frameIds).map((w) => ({ ...w }))
+      if (this.selectedWireId && (!this.wires.some((w) => w.id === this.selectedWireId) || selected.size > 0)) {
+        this.selectedWireId = null
+      }
       this.scene.rebuild() // text proxies take their cards' sizes before a selection is formed
       this.selectByIds(built.filter((o) => selected.has(idOf(o) ?? '')))
     } finally {
@@ -828,7 +907,49 @@ export class Editor {
 
   private computeSelection(): SelectionInfo | null {
     const objs = this.canvas.getActiveObjects()
-    if (objs.length === 0) return null
+    if (objs.length === 0) {
+      if (!this.selectedWireId) return null
+      const wire = this.wires.find((w) => w.id === this.selectedWireId)
+      if (!wire) {
+        this.selectedWireId = null
+        return null
+      }
+      const names = this.frameNamesById()
+      const fromFrameName = names.get(wire.fromFrameId)
+      const toFrameName = names.get(wire.toFrameId)
+      if (fromFrameName === undefined || toFrameName === undefined) {
+        this.selectedWireId = null
+        return null
+      }
+      return {
+        kind: 'wire',
+        count: 1,
+        fontSize: null,
+        frameName: null,
+        memberCount: null,
+        locked: false,
+        layer: { front: false, forward: false, backward: false, back: false },
+        layout: null,
+        image: null,
+        caption: { edit: null, canEdit: false, attached: false, canDetach: false, canMake: false, canStyle: false },
+        textHeight: null,
+        textPaper: null,
+        text: null,
+        textBlocks: null,
+        textLinks: null,
+        wire: {
+          id: wire.id,
+          fromFrameId: wire.fromFrameId,
+          fromFrameName,
+          fromEdge: wire.fromEdge,
+          toFrameId: wire.toFrameId,
+          toFrameName,
+          toEdge: wire.toEdge,
+          arrow: wire.arrow === true,
+        },
+        frameWires: null,
+      }
+    }
     const ids = new Set(this.selectedIds())
     const order = this.layeredOrder()
     const first = objs[0]
@@ -842,6 +963,21 @@ export class Editor {
     const canDetach = this.captionToDetach(objs) !== undefined
     const styledText = this.detachedTextWithBackground(single)
     const styled = attached ?? styledText
+    let frameWires: FrameWireSummary[] | null = null
+    if (frame && frameId) {
+      const names = this.frameNamesById()
+      frameWires = this.wires.flatMap((w): FrameWireSummary[] => {
+        if (w.fromFrameId === frameId) {
+          const other = names.get(w.toFrameId)
+          return other !== undefined ? [{ id: w.id, direction: 'out', otherFrameId: w.toFrameId, otherFrameName: other, arrow: w.arrow === true }] : []
+        }
+        if (w.toFrameId === frameId) {
+          const other = names.get(w.fromFrameId)
+          return other !== undefined ? [{ id: w.id, direction: 'in', otherFrameId: w.fromFrameId, otherFrameName: other, arrow: w.arrow === true }] : []
+        }
+        return []
+      })
+    }
     return {
       kind: objs.length > 1 ? 'multiple' : frame ? 'frame' : this.text.isText(single) ? 'text' : 'image',
       count: objs.length,
@@ -871,7 +1007,19 @@ export class Editor {
       text: this.text.isText(single) ? this.text.formatInfo(single) : null,
       textBlocks: this.text.isText(single) ? this.text.blockInfo(single) : null,
       textLinks: this.text.isText(single) ? this.text.linkInfo(single) : null,
+      wire: null,
+      frameWires,
     }
+  }
+
+  private frameNamesById(): Map<string, string> {
+    const names = new Map<string, string>()
+    for (const o of this.canvas.getObjects()) {
+      if (!isFrame(o)) continue
+      const id = idOf(o)
+      if (id) names.set(id, frameNameOf(o) ?? '')
+    }
+    return names
   }
 
   private imageInfo(img: FabricObject, locked: boolean): SelectionInfo['image'] {
@@ -942,6 +1090,7 @@ export class Editor {
     const c = this.canvas
     const onSelection = () => {
       const active = c.getActiveObject()
+      if (active && this.selectedWireId !== null) this.selectedWireId = null
       if (active instanceof ActiveSelection) {
         // Frames have no angle, so a selection that contains one cannot be rotated. A
         // content-only selection can. (Set both ways: Shift-click changes a selection in place.)
@@ -1053,12 +1202,28 @@ export class Editor {
     // The Text tool: a primary press on empty canvas (or a frame's click-through interior)
     // starts dragging out a text box. A press on an object, or on a frame's label or outline,
     // is Fabric's as before (it has a target). A plain click is this draft too, settled as a
-    // default box. Only facts are recorded here.
+    // default box. In Select mode on empty canvas, remembers a press on a visual wire so a
+    // plain click selects it without blocking marquee drags. Only facts are recorded here.
     c.on('mouse:down', (opt) => {
-      if (!this.editable || this.gesture || this.state.tool !== 'text' || this.state.handActive || !isPrimary(opt.e) || opt.target) return
-      const p = c.getScenePoint(opt.e)
-      const start = { x: p.x, y: p.y }
-      this.gesture = { id: ++this.gestureSeq, kind: 'draft', base: this.snapshot(), draft: { start, end: start, tool: 'text' } }
+      this.wireClickCandidate = null
+      if (!this.editable || this.gesture || this.state.handActive || !isPrimary(opt.e) || opt.target) return
+      if (this.state.tool === 'text') {
+        const p = c.getScenePoint(opt.e)
+        const start = { x: p.x, y: p.y }
+        this.gesture = { id: ++this.gestureSeq, kind: 'draft', base: this.snapshot(), draft: { start, end: start, tool: 'text' } }
+        return
+      }
+      if (this.state.tool === 'select' && opt.e instanceof MouseEvent) {
+        const vp = this.viewportPointOf(opt.e)
+        const wireId = this.hitWireAt(vp)
+        if (wireId) {
+          this.wireClickCandidate = { wireId, x: opt.e.clientX, y: opt.e.clientY }
+        } else if (this.selectedWireId !== null) {
+          this.selectedWireId = null
+          c.requestRenderAll()
+          this.syncState()
+        }
+      }
     })
     c.on('mouse:move', (opt) => {
       const g = this.gesture
@@ -1144,6 +1309,8 @@ export class Editor {
     })
     c.on('mouse:up', (opt) => {
       if (!isPrimary(opt.e)) return // other buttons never start, finish or clear anything
+      const candidate = this.wireClickCandidate
+      this.wireClickCandidate = null
       const g = this.gesture
       if (g?.kind !== 'settling') this.clearFeedback()
       if (g?.kind === 'transform') {
@@ -1156,6 +1323,16 @@ export class Editor {
         g.kind = 'settling'
         const id = g.id
         queueMicrotask(() => this.settle(id))
+      } else if (
+        candidate &&
+        !g &&
+        opt.e instanceof MouseEvent &&
+        Math.hypot(opt.e.clientX - candidate.x, opt.e.clientY - candidate.y) < DRAFT_CLICK_SLOP &&
+        c.getActiveObjects().length === 0
+      ) {
+        this.selectedWireId = candidate.wireId
+        c.requestRenderAll()
+        this.syncState()
       }
       this.queueIdle()
     })
@@ -1245,6 +1422,7 @@ export class Editor {
     }
     try {
       if (g.draft) this.settleDraft(g.draft)
+      else if (g.wire) this.settleWire(g.wire)
       else if (g.transform) this.settleTransform(g, g.transform)
     } finally {
       // Whatever happened, the gesture is over: the board must never stay busy.
@@ -1521,6 +1699,12 @@ export class Editor {
       this.canvas.requestRenderAll()
       return true
     }
+    if (g.wire) {
+      g.wire.end()
+      this.gesture = null
+      this.canvas.requestRenderAll()
+      return true
+    }
     this.applying = true // Fabric may fire `object:modified` while its transform is ended; it must not settle
     try {
       if (g.transform && this.canvas._currentTransform === g.transform) this.canvas.endCurrentTransform()
@@ -1627,6 +1811,11 @@ export class Editor {
           this.cropPress(e)
           return
         }
+        if (this.editable && !this.busy && this.wirePress(e)) {
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
         this.dblClickAfterCrop = this.pressAppliedCrop
         this.pressAppliedCrop = false
         this.primaryDown = true
@@ -1647,14 +1836,18 @@ export class Editor {
     )
 
     // Crop mode: the cursor says what a press would grab (Fabric applies `defaultCursor`, as nothing is a target).
+    // Wire hover: highlights edge ports and wires without touching the document.
     listen(
       wrapper,
       'mousemove',
       (e) => {
         const s = this.crop
-        if (!s || s.drag || this.state.handActive) return
-        const hit = this.cropHitAt(s, e)
-        this.canvas.defaultCursor = hit ? cropCursor(hit, s.full.angle) : 'default'
+        if (s && !s.drag && !this.state.handActive) {
+          const hit = this.cropHitAt(s, e)
+          this.canvas.defaultCursor = hit ? cropCursor(hit, s.full.angle) : 'default'
+          return
+        }
+        this.updateWireHover(e)
       },
       { capture: true },
     )
@@ -2066,6 +2259,8 @@ export class Editor {
         return this.setTool('text')
       case 'tool-frame':
         return this.setTool('frame')
+      case 'tool-wire':
+        return this.setTool('wire')
       case 'add-image':
         return this.editable && !this.busy ? this.imagePicker?.() : undefined
       case 'zoom-in':
@@ -2099,7 +2294,11 @@ export class Editor {
       case 'escape':
         if (this.busy) return
         if (this.state.tool !== 'select') this.setTool('select')
-        else {
+        else if (this.selectedWireId !== null) {
+          this.selectedWireId = null
+          this.canvas.requestRenderAll()
+          this.syncState()
+        } else {
           this.canvas.discardActiveObject()
           this.canvas.requestRenderAll()
         }
@@ -2151,11 +2350,11 @@ export class Editor {
     const editable = this.state.ready && this.state.readOnly === null
     const cropping = this.crop !== null
     this.canvas.selection = editable && tool === 'select' && !hand && !cropping
-    // The Frame tool draws over whatever is there: it must not grab or select anything. Nor
-    // does anything while cropping (the editor handles those presses itself).
-    this.canvas.skipTargetFind = hand || !editable || tool === 'frame' || cropping
-    this.canvas.defaultCursor = hand ? 'grab' : tool === 'text' ? 'text' : tool === 'frame' ? 'crosshair' : 'default'
-    this.canvas.hoverCursor = hand ? 'grab' : tool === 'text' ? 'text' : tool === 'frame' ? 'crosshair' : 'move'
+    // The Frame and Wire tools act over whatever is there: Fabric must not grab or select objects.
+    // Nor does anything while cropping (the editor handles those presses itself).
+    this.canvas.skipTargetFind = hand || !editable || tool === 'frame' || tool === 'wire' || cropping
+    this.canvas.defaultCursor = hand ? 'grab' : tool === 'text' ? 'text' : tool === 'frame' || tool === 'wire' ? 'crosshair' : 'default'
+    this.canvas.hoverCursor = hand ? 'grab' : tool === 'text' ? 'text' : tool === 'frame' || tool === 'wire' ? 'crosshair' : 'move'
     this.canvas.requestRenderAll()
     this.setState({ handActive: hand })
   }
@@ -2769,7 +2968,7 @@ export class Editor {
     const target = this.canvas.getObjects().find((o) => idOf(o) === id && listed(o))
     if (!target) return
     this.finishEditing() // commits typed text as its own step; a blank text is discarded
-    if (this.state.tool === 'text' || this.state.tool === 'frame') this.switchTool('select')
+    if (this.state.tool === 'text' || this.state.tool === 'frame' || this.state.tool === 'wire') this.switchTool('select')
     // A selection that contains a locked item contains nothing else: a locked row is always
     // selected alone (a toggle click acts as a plain one), and toggling an unlocked row while
     // a locked item is selected replaces the selection.
@@ -2790,6 +2989,10 @@ export class Editor {
   deleteSelection() {
     if (!this.editable || this.busy || this.selectionLocked()) return
     this.finishEditing()
+    if (this.canvas.getActiveObjects().length === 0 && this.selectedWireId) {
+      this.deleteWire(this.selectedWireId)
+      return
+    }
     this.removeSelection(false)
   }
 
@@ -2822,6 +3025,9 @@ export class Editor {
         // A frame that goes takes every link to it: the words become plain, in the same step (rule L10).
         if (!doomed.has(o) && this.text.isText(o)) this.text.dropLinks(o, (frame) => !deletedFrames.has(frame))
       }
+      // Visual wires attached to deleted frames go in the same undo step.
+      this.wires = this.wires.filter((w) => !deletedFrames.has(w.fromFrameId) && !deletedFrames.has(w.toFrameId))
+      if (this.selectedWireId && !this.wires.some((w) => w.id === this.selectedWireId)) this.selectedWireId = null
     }
     this.canvas.discardActiveObject()
     this.canvas.remove(...doomed)
@@ -2834,6 +3040,10 @@ export class Editor {
     if (!this.editable || this.busy) return
     const objs = this.canvas.getObjects().filter((o) => !isLocked(o))
     this.finishEditing()
+    this.selectedWireId = null
+    this.hoveredWireId = null
+    this.hoveredPort = null
+    this.wireClickCandidate = null
     this.canvas.discardActiveObject()
     this.selectByIds(objs)
     this.canvas.requestRenderAll()
@@ -2846,6 +3056,415 @@ export class Editor {
   setFontSize(size: number, forText?: string | null) {
     if (forText !== undefined && (forText === null || forText !== this.fontSizeTarget())) return
     this.text.setFontSize(size)
+  }
+
+  // ---- visual frame wires ---------------------------------------------------------------------
+
+  private viewportPointOf(e: MouseEvent): Point {
+    const rect = this.host.getBoundingClientRect()
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+
+  private frameOverlaysById(): Map<string, FrameOverlay> {
+    const map = new Map<string, FrameOverlay>()
+    const vpt = this.canvas.viewportTransform
+    for (const o of this.canvas.getObjects()) {
+      if (!isFrame(o) || !o.visible) continue
+      const id = idOf(o)
+      if (id) map.set(id, frameOverlay(o, vpt))
+    }
+    return map
+  }
+
+  private renderWires(ctx: CanvasRenderingContext2D) {
+    if (this.wires.length === 0) return
+    const overlays = this.frameOverlaysById()
+    const drawn: DrawnWire[] = []
+    for (const w of this.wires) {
+      const from = overlays.get(w.fromFrameId)
+      const to = overlays.get(w.toFrameId)
+      if (!from || !to) continue
+      drawn.push({
+        id: w.id,
+        curve: wireCurve(from.outline, w.fromEdge, to.outline, w.toEdge),
+        arrow: w.arrow === true,
+        selected: this.selectedWireId === w.id,
+        hovered: this.hoveredWireId === w.id,
+      })
+    }
+    drawFrameWires(ctx, drawn)
+  }
+
+  private renderWireOverlay(ctx: CanvasRenderingContext2D) {
+    if (!this.editable || this.crop || this.state.handActive) return
+    const overlays = this.frameOverlaysById()
+    const portFrames: DrawnPortFrame[] = []
+    const g = this.gesture
+    if (g?.wire) {
+      if (!g.wire.dragged) return
+      const from = overlays.get(g.wire.fromFrameId)
+      if (!from) return
+      const targetOverlay = g.wire.target ? overlays.get(g.wire.target.frameId) : undefined
+      const target = targetOverlay && g.wire.target ? { box: targetOverlay.outline, edge: g.wire.target.edge } : null
+      const draft: DrawnDraftWire = {
+        curve: draftWireCurve(from.outline, g.wire.fromEdge, g.wire.pointer, target),
+        snapped: target !== null,
+        sourceAnchor: edgeAnchor(from.outline, g.wire.fromEdge),
+        targetAnchor: target ? edgeAnchor(target.box, target.edge) : null,
+      }
+      drawWireControls(ctx, portFrames, draft)
+      return
+    }
+    if (this.busy) return
+    if (this.state.tool === 'wire') {
+      for (const [frameId, overlay] of overlays) {
+        portFrames.push({
+          frameId,
+          outline: overlay.outline,
+          label: overlay.label,
+          hoveredEdge: this.hoveredPort?.frameId === frameId ? this.hoveredPort.edge : null,
+        })
+      }
+    } else if (this.state.tool === 'select') {
+      const active = this.canvas.getActiveObject()
+      if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active)) {
+        const frameId = idOf(active)
+        const overlay = frameId ? overlays.get(frameId) : undefined
+        if (frameId && overlay) {
+          const edges = this.visibleSelectPorts(overlay, this.canvas.getObjects())
+          if (edges.length > 0) {
+            portFrames.push({
+              frameId,
+              outline: overlay.outline,
+              label: overlay.label,
+              edges,
+              hoveredEdge: this.hoveredPort?.frameId === frameId && edges.includes(this.hoveredPort.edge) ? this.hoveredPort.edge : null,
+            })
+          }
+        }
+      }
+    }
+    drawWireControls(ctx, portFrames, null)
+  }
+
+  /**
+   * True when an unlocked content object (text or image) or an unlocked frame's label/outline
+   * sits at `scenePt`. Used in Select mode so connector dots never intercept or obscure real
+   * canvas targets; the dedicated Wire frames tool (`W`) remains a deliberate fallback.
+   */
+  private portBlockedAt(scenePt: Point, objs: readonly FabricObject[]): boolean {
+    if (this.canvas.frameOverlayAt(objs, new FabricPoint(scenePt.x, scenePt.y)) !== undefined) return true
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const o = objs[i]!
+      if (!isFrame(o) && !isLocked(o) && o.visible && boxHolds(o.calcTransformMatrix(), o.width, o.height, scenePt)) return true
+    }
+    return false
+  }
+
+  /** Edges of a selected frame whose connector dots are clear of its label and of any unlocked target beneath them. */
+  private visibleSelectPorts(overlay: FrameOverlay, objs: readonly FabricObject[]): FrameEdge[] {
+    const view = this.getViewport()
+    const l = overlay.label
+    return FRAME_EDGES.filter((edge) => {
+      const p = portPosition(overlay.outline, edge)
+      if (p.x >= l.left - 4 && p.x <= l.left + l.width + 4 && p.y >= l.top - 4 && p.y <= l.top + l.height + 4) return false
+      return !this.portBlockedAt(screenToScene(view, p), objs)
+    })
+  }
+
+  private hitWireAt(vp: Point): string | null {
+    if (this.wires.length === 0) return null
+    const overlays = this.frameOverlaysById()
+    const curves: Array<{ id: string; curve: ReturnType<typeof wireCurve> }> = []
+    for (const w of this.wires) {
+      const from = overlays.get(w.fromFrameId)
+      const to = overlays.get(w.toFrameId)
+      if (!from || !to) continue
+      curves.push({ id: w.id, curve: wireCurve(from.outline, w.fromEdge, to.outline, w.toEdge) })
+    }
+    return hitWire(curves, vp)
+  }
+
+  /** Front-most frame under `vp` (port, outline, label or interior), excluding `excludeFrameId`. */
+  private wireTargetAt(vp: Point, excludeFrameId?: string): { frameId: string; edge: FrameEdge } | null {
+    const vpt = this.canvas.viewportTransform
+    const objects = this.canvas.getObjects()
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const obj = objects[i]!
+      if (!isFrame(obj) || !obj.visible) continue
+      const frameId = idOf(obj)
+      if (!frameId || frameId === excludeFrameId) continue
+      const overlay = frameOverlay(obj, vpt)
+      const portEdge = hitFramePort(overlay.outline, vp, overlay.label)
+      if (portEdge) return { frameId, edge: portEdge }
+      if (containsPoint(overlay.outline, vp) || hitsFrameOverlay(overlay, vp)) {
+        return { frameId, edge: nearestEdge(overlay.outline, vp) }
+      }
+    }
+    return null
+  }
+
+  /** Front-most visible non-frame object whose box holds `p`, locked or not. */
+  private frontContentAt(p: Point): FabricObject | undefined {
+    const objects = this.canvas.getObjects()
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i]!
+      if (!isFrame(o) && o.visible && boxHolds(o.calcTransformMatrix(), o.width, o.height, p)) return o
+    }
+    return undefined
+  }
+
+  /**
+   * Handles a primary press that starts a wire drag (Wire tool on any frame, or Select tool on
+   * a selected unlocked frame's edge connector port) or selects a wire in Wire tool mode.
+   * Returns true when the press was claimed and must not reach Fabric.
+   */
+  private wirePress(e: MouseEvent): boolean {
+    const vp = this.viewportPointOf(e)
+    if (this.state.tool === 'wire') {
+      const hit = this.wireTargetAt(vp)
+      if (hit) {
+        this.beginWireDrag(hit.frameId, hit.edge, vp)
+        return true
+      }
+      const wireId = this.hitWireAt(vp)
+      if (wireId) {
+        this.selectWire(wireId)
+        return true
+      }
+      if (this.selectedWireId !== null) {
+        this.selectedWireId = null
+        this.canvas.requestRenderAll()
+        this.syncState()
+      }
+      return true
+    }
+    if (this.state.tool === 'select') {
+      const active = this.canvas.getActiveObject()
+      if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) && !this.handleUnder(active, e)) {
+        const frameId = idOf(active)
+        const objs = this.canvas.getObjects()
+        const scenePt = screenToScene(this.getViewport(), vp)
+        if (frameId && !this.portBlockedAt(scenePt, objs)) {
+          const overlay = frameOverlay(active, this.canvas.viewportTransform)
+          const edge = hitFramePort(overlay.outline, vp, overlay.label)
+          if (edge && this.visibleSelectPorts(overlay, objs).includes(edge)) {
+            this.beginWireDrag(frameId, edge, vp)
+            return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
+  private beginWireDrag(fromFrameId: string, fromEdge: FrameEdge, startVp: Point) {
+    this.clearFeedback()
+    this.wireClickCandidate = null
+    this.hoveredPort = null
+    this.hoveredWireId = null
+    const move = (ev: MouseEvent) => {
+      if (this.gesture !== g || !g.wire) return
+      if ((ev.buttons & 1) === 0) {
+        this.cancelGesture()
+        this.queueIdle()
+        return
+      }
+      const vp = this.viewportPointOf(ev)
+      g.wire.pointer = vp
+      if (!g.wire.dragged && Math.hypot(vp.x - startVp.x, vp.y - startVp.y) >= WIRE_DRAG_SLOP) {
+        g.wire.dragged = true
+      }
+      g.wire.target = g.wire.dragged ? this.wireTargetAt(vp, fromFrameId) : null
+      this.canvas.requestRenderAll()
+    }
+    const up = (ev: MouseEvent) => {
+      if (ev.button !== 0 || this.gesture !== g || !g.wire) return
+      g.wire.end()
+      const vp = this.viewportPointOf(ev)
+      g.wire.pointer = vp
+      if (!g.wire.dragged && Math.hypot(vp.x - startVp.x, vp.y - startVp.y) >= WIRE_DRAG_SLOP) {
+        g.wire.dragged = true
+      }
+      g.wire.target = g.wire.dragged ? this.wireTargetAt(vp, fromFrameId) : null
+      if (g.wire.dragged && g.wire.target) {
+        g.kind = 'settling'
+        const id = g.id
+        queueMicrotask(() => this.settle(id))
+      } else {
+        this.gesture = null
+        this.canvas.requestRenderAll()
+        this.queueIdle()
+      }
+    }
+    const end = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+    }
+    const g: Gesture = {
+      id: ++this.gestureSeq,
+      kind: 'wire',
+      base: this.snapshot(),
+      wire: { fromFrameId, fromEdge, start: startVp, pointer: startVp, dragged: false, target: null, end },
+    }
+    this.gesture = g
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    this.canvas.requestRenderAll()
+  }
+
+  private settleWire(wire: NonNullable<Gesture['wire']>) {
+    if (!wire.target || wire.target.frameId === wire.fromFrameId) return
+    const frameIds = new Set(this.frameRecords().map((f) => f.id))
+    if (!frameIds.has(wire.fromFrameId) || !frameIds.has(wire.target.frameId)) return
+    const next: FrameWireRecord = {
+      id: newId(),
+      fromFrameId: wire.fromFrameId,
+      fromEdge: wire.fromEdge,
+      toFrameId: wire.target.frameId,
+      toEdge: wire.target.edge,
+    }
+    if (this.wires.some((existing) => sameWireEndpoints(existing, next))) return
+    this.wires.push(next)
+  }
+
+  private updateWireHover(e: MouseEvent) {
+    if (!this.editable || this.busy || this.crop || this.state.handActive) {
+      if (this.hoveredPort || this.hoveredWireId) {
+        this.hoveredPort = null
+        this.hoveredWireId = null
+        this.canvas.requestRenderAll()
+      }
+      return
+    }
+    const vp = this.viewportPointOf(e)
+    let nextPort: { frameId: string; edge: FrameEdge } | null = null
+    let nextWire: string | null = null
+    if (this.state.tool === 'wire') {
+      const overlays = this.frameOverlaysById()
+      for (const [frameId, overlay] of overlays) {
+        const edge = hitFramePort(overlay.outline, vp, overlay.label)
+        if (edge) {
+          nextPort = { frameId, edge }
+          break
+        }
+      }
+      if (!nextPort && !this.wireTargetAt(vp)) nextWire = this.hitWireAt(vp)
+    } else if (this.state.tool === 'select') {
+      const objs = this.canvas.getObjects()
+      const scenePt = screenToScene(this.getViewport(), vp)
+      const active = this.canvas.getActiveObject()
+      if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) && !this.handleUnder(active, e) && !this.portBlockedAt(scenePt, objs)) {
+        const frameId = idOf(active)
+        if (frameId) {
+          const overlay = frameOverlay(active, this.canvas.viewportTransform)
+          const edge = hitFramePort(overlay.outline, vp, overlay.label)
+          if (edge && this.visibleSelectPorts(overlay, objs).includes(edge)) nextPort = { frameId, edge }
+        }
+      }
+      if (!nextPort) {
+        if (!this.canvas.frameOverlayAt(objs, new FabricPoint(scenePt.x, scenePt.y), true) && !this.frontContentAt(scenePt)) {
+          nextWire = this.hitWireAt(vp)
+        }
+      }
+    }
+    const portChanged = this.hoveredPort?.frameId !== nextPort?.frameId || this.hoveredPort?.edge !== nextPort?.edge
+    const wireChanged = this.hoveredWireId !== nextWire
+    if (portChanged || wireChanged) {
+      this.hoveredPort = nextPort
+      this.hoveredWireId = nextWire
+      if (this.state.tool === 'select') {
+        this.canvas.defaultCursor = nextPort ? 'crosshair' : nextWire ? 'pointer' : 'default'
+      }
+      this.canvas.requestRenderAll()
+    }
+  }
+
+  /** Creates a visual wire between two frames as one undo step. Returns the wire id, or null if invalid/duplicate. */
+  addWire(fromFrameId: string, fromEdge: FrameEdge, toFrameId: string, toEdge: FrameEdge, opts: { arrow?: boolean } = {}): string | null {
+    if (!this.editable || this.busy || fromFrameId === toFrameId) return null
+    this.finishEditing()
+    const frameIds = new Set(this.frameRecords().map((f) => f.id))
+    if (!frameIds.has(fromFrameId) || !frameIds.has(toFrameId)) return null
+    const wire: FrameWireRecord = {
+      id: newId(),
+      fromFrameId,
+      fromEdge,
+      toFrameId,
+      toEdge,
+      ...(opts.arrow ? { arrow: true as const } : {}),
+    }
+    if (this.wires.some((existing) => sameWireEndpoints(existing, wire))) return null
+    this.wires.push(wire)
+    this.canvas.requestRenderAll()
+    this.commit()
+    return wire.id
+  }
+
+  /** Selects a visual wire (clearing any object selection), or clears wire selection when null. */
+  selectWire(id: string | null) {
+    if (!this.editable || this.busy) return
+    if (id !== null && !this.wires.some((w) => w.id === id)) return
+    this.finishEditing()
+    if (id !== null) this.canvas.discardActiveObject()
+    this.selectedWireId = id
+    this.canvas.requestRenderAll()
+    this.syncState()
+  }
+
+  /** Turns a wire's target arrowhead on or off as one undo step. */
+  setWireArrow(id: string, arrow: boolean) {
+    if (!this.editable || this.busy) return
+    const index = this.wires.findIndex((w) => w.id === id)
+    if (index === -1) return
+    const current = this.wires[index]!
+    if ((current.arrow === true) === arrow) return
+    this.finishEditing()
+    const next: FrameWireRecord = {
+      id: current.id,
+      fromFrameId: current.fromFrameId,
+      fromEdge: current.fromEdge,
+      toFrameId: current.toFrameId,
+      toEdge: current.toEdge,
+      ...(arrow ? { arrow: true as const } : {}),
+    }
+    this.wires[index] = next
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  /** Swaps a wire's source and target endpoints as one undo step. */
+  flipWire(id: string) {
+    if (!this.editable || this.busy) return
+    const index = this.wires.findIndex((w) => w.id === id)
+    if (index === -1) return
+    const current = this.wires[index]!
+    const flipped: FrameWireRecord = {
+      id: current.id,
+      fromFrameId: current.toFrameId,
+      fromEdge: current.toEdge,
+      toFrameId: current.fromFrameId,
+      toEdge: current.fromEdge,
+      ...(current.arrow ? { arrow: true as const } : {}),
+    }
+    if (this.wires.some((existing, i) => i !== index && sameWireEndpoints(existing, flipped))) return
+    this.finishEditing()
+    this.wires[index] = flipped
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  /** Removes a visual wire as one undo step. */
+  deleteWire(id: string) {
+    if (!this.editable || this.busy) return
+    const index = this.wires.findIndex((w) => w.id === id)
+    if (index === -1) return
+    this.finishEditing()
+    this.wires.splice(index, 1)
+    if (this.selectedWireId === id) this.selectedWireId = null
+    if (this.hoveredWireId === id) this.hoveredWireId = null
+    this.canvas.requestRenderAll()
+    this.commit()
   }
 
   // ---- links to frames ------------------------------------------------------------------------
@@ -3080,7 +3699,8 @@ export class Editor {
     const chosen = (rec: Scene['objects'][number]) => taken(rec) && (selected.has(rec.id) || (rec.frameId !== undefined && frameIds.has(rec.frameId)))
     const images = new Set(board.objects.filter((rec) => rec.type === 'image' && chosen(rec)).map((rec) => rec.id))
     const objects = board.objects.filter((rec) => chosen(rec) || (taken(rec) && rec.type === 'text' && rec.captionOf !== undefined && images.has(rec.captionOf)))
-    return { scene: { frames, objects }, selected }
+    const wires = (board.wires ?? []).filter((w) => frameIds.has(w.fromFrameId) && frameIds.has(w.toFrameId))
+    return { scene: { frames, objects, ...(wires.length > 0 && { wires }) }, selected }
   }
 
   /**
@@ -3152,6 +3772,22 @@ export class Editor {
     for (const { obj, source: rec, copiedOwner } of owners) {
       if (captionOf(obj)) continue // a caption takes its image's owner
       setOwner(obj, copiedOwner ?? ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), board.frames, NO_FRAMES))
+    }
+    if (scene.wires?.length) {
+      for (const w of scene.wires) {
+        const fromFrameId = copiedOwners.get(w.fromFrameId)
+        const toFrameId = copiedOwners.get(w.toFrameId)
+        if (!fromFrameId || !toFrameId || fromFrameId === toFrameId) continue
+        const copied: FrameWireRecord = {
+          id: newId(),
+          fromFrameId,
+          fromEdge: w.fromEdge,
+          toFrameId,
+          toEdge: w.toEdge,
+          ...(w.arrow && { arrow: true as const }),
+        }
+        if (!this.wires.some((existing) => sameWireEndpoints(existing, copied))) this.wires.push(copied)
+      }
     }
     this.selectByIds([...frameObjects, ...selection])
     this.canvas.requestRenderAll()
