@@ -796,6 +796,27 @@ describe('paste (C5 to C7, C9 to C12)', () => {
       expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
       expect(b.selected()).toEqual(['i1'])
     }
+
+    // 4. Delayed paste + user focuses an editable UI field (or data-clipboard="own" panel) while the same object stays selected: preserves selection and focus.
+    {
+      const cache = new FakeAssets()
+      const b = await board(FRAMES, OBJECTS, { assetCache: cache })
+      const releaseAll = deferLoads(cache)
+      b.select('u')
+      b.pointAt(800, 900)
+      expect(paste(new Map(), document.body, { files: [pngFile('delayed-field.png')] })).toMatchObject({ prevented: true })
+      await settleAsync()
+      const input = document.createElement('input')
+      document.body.appendChild(input)
+      input.focus()
+      expect(document.activeElement).toBe(input)
+      await releaseAll()
+      expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
+      expect(b.selected()).toEqual(['u'])
+      expect(document.activeElement).toBe(input)
+      input.blur()
+      input.remove()
+    }
   })
 
   it('rolls back cleanly without leaving a partial card, undo step, or save if placement throws during paste', async () => {

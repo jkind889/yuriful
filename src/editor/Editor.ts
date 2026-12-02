@@ -1777,6 +1777,12 @@ export class Editor {
     return this.crop !== null || this.state.editingText || this.text.editedTarget() !== null
   }
 
+  /** True when keyboard focus is inside an editable UI field or a panel that owns its own clipboard. */
+  private hasEditableFocus(): boolean {
+    const active = this.host.ownerDocument.activeElement
+    return isEditableTarget(active) || (active instanceof Element && active.closest('[data-clipboard="own"]') !== null)
+  }
+
   /** The board is at rest: apply what had to wait for a gesture, edit or crop to end. */
   private idle() {
     if (this.gesture || !this.editable) return
@@ -1791,7 +1797,7 @@ export class Editor {
     for (const batch of ready) {
       this.applyImport(
         batch.records,
-        batch.fromPaste ? { fromPaste: true, preserveSelection: batch.selectionEpoch !== this.selectionEpoch } : undefined,
+        batch.fromPaste ? { fromPaste: true, preserveSelection: batch.selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() } : undefined,
       )
     }
     // In the order they were requested, so the latest request for an image is the one left showing.
@@ -2942,7 +2948,10 @@ export class Editor {
       } else if (this.busy || (fromPaste && this.isPasteEditBlocked())) {
         this.stagedImports.push(batch) // applied by idle() once the gesture, edit or crop has settled
       } else {
-        this.applyImport(batch.records, fromPaste ? { fromPaste: true, preserveSelection: selectionEpoch !== this.selectionEpoch } : undefined)
+        this.applyImport(
+          batch.records,
+          fromPaste ? { fromPaste: true, preserveSelection: selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() } : undefined,
+        )
       }
     }
     const problems: string[] = []
