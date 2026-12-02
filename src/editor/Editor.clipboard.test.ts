@@ -9,7 +9,7 @@ import { canvasOf, press, release, tick } from './testing/drive.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import type { FakeObject } from './testing/fakeFabric.ts'
 import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
-import { editSession, startEditing } from './testing/editing.ts'
+import { editSession, insertText, startEditing } from './testing/editing.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 
@@ -708,6 +708,94 @@ describe('paste (C5 to C7, C9 to C12)', () => {
     expect(b.editor.getState().canUndo).toBe(false)
     await flush()
     expect(b.store.attempts).toHaveLength(savesBefore)
+  })
+
+  it('queues a delayed clipboard image paste while a newer text edit or crop is open, preserves a newer selection, and keeps undo steps independent', async () => {
+    const deferLoads = (cache: FakeAssets) => {
+      const origLoad = cache.load.bind(cache)
+      const pending: Array<() => void> = []
+      cache.load = (a) =>
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          pending.push(() => {
+            void origLoad(a).then(resolve, reject)
+          })
+        })
+      return async () => {
+        for (const fn of pending.splice(0)) fn()
+        await settleAsync()
+      }
+    }
+
+    // 1. Delayed paste + user starts editing a text box: edit stays open, paste queues until edit finishes, independent undo steps.
+    {
+      const cache = new FakeAssets()
+      const b = await board(FRAMES, OBJECTS, { assetCache: cache })
+      const releaseAll = deferLoads(cache)
+      b.pointAt(1200, 150) // inside UNFORGIVEN
+      expect(paste(new Map(), document.body, { files: [pngFile('delayed-edit.png')] })).toMatchObject({ prevented: true })
+      await settleAsync() // file.arrayBuffer() finishes, waiting on asset decode
+      b.select('u')
+      startEditing(b.editor, b.obj('u'), 'end')
+      insertText(b.editor, ' edited')
+      await releaseAll()
+      expect(b.editor.getState().editingText).toBe(true)
+      expect(b.doc().objects).toHaveLength(OBJECTS.length) // still queued while editing
+      b.editor.setTool('select') // explicitly end text edit
+      await settleAsync()
+      expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
+      const pasted = b.doc().objects.at(-1) as ImageRecord
+      expect(pasted).toMatchObject({ type: 'image', frameId: 'U' })
+      expect(boxOf(b, [pasted.id]).cx).toBeCloseTo(1200, 1)
+      expect(boxOf(b, [pasted.id]).cy).toBeCloseTo(150, 1)
+      expect(b.selected()).toEqual(['u']) // newer selection preserved
+      expect((b.doc().objects.find((o) => o.id === 'u') as TextRecord).text).toBe('Plain card edited')
+      // Independent undo steps: undo #1 removes paste, undo #2 reverts text edit.
+      b.editor.undo()
+      expect(b.doc().objects).toHaveLength(OBJECTS.length)
+      expect((b.doc().objects.find((o) => o.id === 'u') as TextRecord).text).toBe('Plain card edited')
+      b.editor.undo()
+      expect((b.doc().objects.find((o) => o.id === 'u') as TextRecord).text).toBe('Plain card')
+    }
+
+    // 2. Delayed paste + user selects a different item: paste inserts at paste-time coords without hijacking selection, so Delete removes the user's item.
+    {
+      const cache = new FakeAssets()
+      const b = await board(FRAMES, OBJECTS, { assetCache: cache })
+      const releaseAll = deferLoads(cache)
+      b.pointAt(800, 900)
+      expect(paste(new Map(), document.body, { files: [pngFile('delayed-sel.png')] })).toMatchObject({ prevented: true })
+      await settleAsync()
+      b.select('u')
+      await releaseAll()
+      expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
+      const pasted = b.doc().objects.at(-1) as ImageRecord
+      expect(pasted.type).toBe('image')
+      expect(b.selected()).toEqual(['u'])
+      b.editor.deleteSelection()
+      expect(b.doc().objects.some((o) => o.id === 'u')).toBe(false)
+      expect(b.doc().objects.some((o) => o.id === pasted.id)).toBe(true)
+    }
+
+    // 3. Delayed paste + user starts/adjusts a crop: crop stays open until explicitly applied/cancelled, and undo steps stay independent.
+    {
+      const cache = new FakeAssets()
+      const b = await board(FRAMES, OBJECTS, { assetCache: cache })
+      const releaseAll = deferLoads(cache)
+      b.pointAt(800, 900)
+      expect(paste(new Map(), document.body, { files: [pngFile('delayed-crop.png')] })).toMatchObject({ prevented: true })
+      await settleAsync()
+      b.select('i1')
+      b.editor.startCrop()
+      expect(b.editor.getState().cropping).toBe(true)
+      await releaseAll()
+      expect(b.editor.getState().cropping).toBe(true)
+      expect(b.doc().objects).toHaveLength(OBJECTS.length) // still queued during crop
+      b.editor.cancelCrop()
+      await settleAsync()
+      expect(b.editor.getState().cropping).toBe(false)
+      expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
+      expect(b.selected()).toEqual(['i1'])
+    }
   })
 
   it('rolls back cleanly without leaving a partial card, undo step, or save if placement throws during paste', async () => {

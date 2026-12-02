@@ -430,6 +430,12 @@ const isPrimary = (e: Event): boolean => {
 
 const suppressesSnap = (e: Event) => e instanceof MouseEvent && (e.ctrlKey || e.metaKey)
 
+interface StagedImport {
+  records: ImageRecord[]
+  fromPaste: boolean
+  selectionEpoch: number
+}
+
 /**
  * Owns the Fabric canvas, history, assets and autosave. React never touches
  * Fabric objects: it renders `getState()` snapshots and calls the methods here.
@@ -460,8 +466,11 @@ export class Editor {
   private noticeSeq = 0
   private gesture: Gesture | null = null
   private gestureSeq = 0
-  /** Image batches that finished decoding while a gesture was in progress. */
-  private stagedImports: ImageRecord[][] = []
+  /** Image batches that finished decoding while a gesture (or, for paste, a newer edit or crop) was in progress. */
+  private stagedImports: StagedImport[] = []
+  /** Incremented whenever the user changes selection or enters an edit/crop, so a delayed paste never hijacks a newer selection. */
+  private selectionEpoch = 0
+  private lastSelectedWireId: string | null = null
   /** Replacement pictures that finished decoding while a gesture was in progress (applied in request order). */
   private stagedReplacements: ReplaceJob[] = []
   /** Numbers each `replaceImageFile` call, in the order they were made. */
@@ -1077,6 +1086,14 @@ export class Editor {
 
   private syncState() {
     const active = this.canvas.getActiveObject()
+    const wasEditing = this.state.editingText
+    const wasCropping = this.state.cropping
+    const editingText = this.text.isEditing(active)
+    const cropping = this.crop !== null
+    if ((!wasEditing && editingText) || (!wasCropping && cropping) || this.selectedWireId !== this.lastSelectedWireId) {
+      this.selectionEpoch++
+      this.lastSelectedWireId = this.selectedWireId
+    }
     // While a text is edited, Undo and Redo step that edit (Owner Decision 11).
     const edit = this.text.editHistory()
     this.setState({
@@ -1087,9 +1104,12 @@ export class Editor {
       // An open crop that differs from where it began can be undone too: Undo applies it, then undoes it.
       canUndo: edit ? edit.canUndo : this.history.canUndo || (this.crop !== null && !sameCrop(storedCrop(this.crop.rect, this.crop.size), storedCrop(this.crop.start, this.crop.size))),
       canRedo: edit ? edit.canRedo : this.history.canRedo,
-      editingText: this.text.isEditing(active),
-      cropping: this.crop !== null,
+      editingText,
+      cropping,
     })
+    if (((wasEditing && !editingText) || (wasCropping && !cropping)) && this.stagedImports.length > 0 && !this.gesture && !this.isPasteEditBlocked()) {
+      this.queueIdle()
+    }
   }
 
   // ---- canvas events -----------------------------------------------------------
@@ -1120,6 +1140,7 @@ export class Editor {
   private bindCanvasEvents() {
     const c = this.canvas
     const onSelection = () => {
+      if (!this.applying) this.selectionEpoch++
       const active = c.getActiveObject()
       if (active && this.selectedWireId !== null) this.selectedWireId = null
       if (active instanceof ActiveSelection) {
@@ -1752,16 +1773,33 @@ export class Editor {
     queueMicrotask(() => this.idle())
   }
 
-  /** The board is at rest: apply what had to wait for a gesture to end. */
+  private isPasteEditBlocked(): boolean {
+    return this.crop !== null || this.state.editingText || this.text.editedTarget() !== null
+  }
+
+  /** The board is at rest: apply what had to wait for a gesture, edit or crop to end. */
   private idle() {
     if (this.gesture || !this.editable) return
-    for (const batch of this.stagedImports.splice(0)) this.applyImport(batch)
+    const blocked = this.isPasteEditBlocked()
+    const ready: StagedImport[] = []
+    const waiting: StagedImport[] = []
+    for (const batch of this.stagedImports) {
+      if (batch.fromPaste && blocked) waiting.push(batch)
+      else ready.push(batch)
+    }
+    this.stagedImports = waiting
+    for (const batch of ready) {
+      this.applyImport(
+        batch.records,
+        batch.fromPaste ? { fromPaste: true, preserveSelection: batch.selectionEpoch !== this.selectionEpoch } : undefined,
+      )
+    }
     // In the order they were requested, so the latest request for an image is the one left showing.
     for (const job of this.stagedReplacements.splice(0).sort((a, b) => a.seq - b.seq)) this.applyReplace(job)
   }
 
   private dropStagedImports() {
-    const dropped = this.stagedImports.reduce((n, batch) => n + batch.length, 0)
+    const dropped = this.stagedImports.reduce((n, batch) => n + batch.records.length, 0)
     this.stagedImports = []
     const replacements = this.stagedReplacements.length
     this.stagedReplacements = []
@@ -2849,9 +2887,14 @@ export class Editor {
   /**
    * Decodes the files into image records without touching the canvas, then adds them:
    * at once when the board is at rest, otherwise as soon as the gesture in progress
-   * has settled. `at` is in client (screen) coordinates, e.g. a drop position.
+   * (or, for a clipboard paste, a newer text edit or crop) has settled. `at` is in
+   * client (screen) coordinates, e.g. a drop or paste position.
    */
-  async addImageFiles(files: readonly File[], at?: { clientX: number; clientY: number }) {
+  async addImageFiles(
+    files: readonly File[],
+    at?: { clientX: number; clientY: number },
+    opts: { fromPaste?: boolean; selectionEpoch?: number } = {},
+  ) {
     if (!this.editable) {
       if (this.live) this.notify('error', `This board is read-only. ${this.state.readOnly ?? ''}`.trim())
       else if (!this.disposed) this.notify('info', 'The board is still loading. Try again in a moment.')
@@ -2865,6 +2908,8 @@ export class Editor {
     const zoom = this.getViewport().zoom
     const center = at ? screenToScene(this.getViewport(), { x: at.clientX - rect.left, y: at.clientY - rect.top }) : this.viewCenterScene()
     const maxSide = 480 / zoom
+    const fromPaste = opts.fromPaste === true
+    const selectionEpoch = opts.selectionEpoch ?? this.selectionEpoch
 
     for (const file of images) {
       try {
@@ -2889,14 +2934,15 @@ export class Editor {
     if (this.disposed) return
 
     if (prepared.length > 0) {
+      const batch: StagedImport = { records: prepared, fromPaste, selectionEpoch }
       if (!this.editable) {
         // The board became read-only while the files were being read.
-        this.stagedImports.push(prepared)
+        this.stagedImports.push(batch)
         this.dropStagedImports()
-      } else if (this.busy) {
-        this.stagedImports.push(prepared) // applied by idle() once the gesture has settled
+      } else if (this.busy || (fromPaste && this.isPasteEditBlocked())) {
+        this.stagedImports.push(batch) // applied by idle() once the gesture, edit or crop has settled
       } else {
-        this.applyImport(prepared)
+        this.applyImport(batch.records, fromPaste ? { fromPaste: true, preserveSelection: selectionEpoch !== this.selectionEpoch } : undefined)
       }
     }
     const problems: string[] = []
@@ -2920,9 +2966,13 @@ export class Editor {
   }
 
   /** Adds one imported batch as its own history step. Never called from a Fabric callback. */
-  private applyImport(records: readonly ImageRecord[]) {
+  private applyImport(records: readonly ImageRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean } = {}) {
     if (!this.editable || this.busy) return
-    this.finishEditing() // first, so that text being typed is committed as its own step
+    if (opts.fromPaste) {
+      if (this.isPasteEditBlocked()) return
+    } else {
+      this.finishEditing() // first, so that text being typed is committed as its own step
+    }
     const added: FabricObject[] = []
     for (const rec of records) {
       const obj = this.build(rec, (id) => this.assets.get(id))
@@ -2932,8 +2982,12 @@ export class Editor {
       added.push(obj)
     }
     if (added.length === 0) return
-    this.canvas.discardActiveObject()
-    this.selectByIds(added.slice(-1))
+    if (!opts.preserveSelection) {
+      const epoch = this.selectionEpoch
+      this.canvas.discardActiveObject()
+      this.selectByIds(added.slice(-1))
+      this.selectionEpoch = epoch
+    }
     this.canvas.requestRenderAll()
     this.commit()
   }
@@ -2998,6 +3052,7 @@ export class Editor {
     const listed = (o: FabricObject) => !this.text.isBlank(o)
     const target = this.canvas.getObjects().find((o) => idOf(o) === id && listed(o))
     if (!target) return
+    this.selectionEpoch++
     this.finishEditing() // commits typed text as its own step; a blank text is discarded
     if (this.state.tool === 'text' || this.state.tool === 'frame' || this.state.tool === 'wire') this.switchTool('select')
     // A selection that contains a locked item contains nothing else: a locked row is always
@@ -3980,7 +4035,7 @@ export class Editor {
       e.preventDefault()
       if (this.keyRepeating) return
       const at = this.pointer ? { clientX: this.pointer.x, clientY: this.pointer.y } : undefined
-      void this.addImageFiles(images, at)
+      void this.addImageFiles(images, at, { fromPaste: true, selectionEpoch: this.selectionEpoch })
       return
     }
     const plain = data.getData('text/plain')

@@ -492,6 +492,121 @@ test('external image paste respects focus guards, malformed internal payload no-
   expect(await count(page)).toBe(5)
 })
 
+test('delayed clipboard image paste never steals focus from a newer text edit, never hijacks a newer selection, and never commits or breaks undo of a newer crop', async ({ page }) => {
+  // Helper: dispatch an in-memory paste whose File.arrayBuffer() waits on a page-level gate.
+  const startDelayedPaste = async (name: string, color: string) => {
+    await page.evaluate(async ({ name, color }) => {
+      const c = document.createElement('canvas')
+      c.width = 100
+      c.height = 80
+      const ctx = c.getContext('2d')!
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 100, 80)
+      const blob = await new Promise<Blob>((resolve) => c.toBlob((b) => resolve(b!), 'image/png'))
+      const buf = await blob.arrayBuffer()
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      ;(window as unknown as { __releaseDelayedPaste?: () => void }).__releaseDelayedPaste = release
+      const file = new File([buf], name, { type: 'image/png' })
+      Object.defineProperty(file, 'arrayBuffer', {
+        value: async () => {
+          await gate
+          return buf.slice(0)
+        },
+      })
+      const dt = new DataTransfer()
+      // Add via a custom clipboardData proxy exposing the gated File without touching OS clipboard.
+      const ev = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(ev, 'clipboardData', {
+        value: {
+          files: [file],
+          items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+          types: ['Files'],
+          getData: (t: string) => dt.getData(t),
+        },
+      })
+      document.body.dispatchEvent(ev)
+    }, { name, color })
+  }
+  const releaseDelayedPaste = () =>
+    page.evaluate(() => {
+      ;(window as unknown as { __releaseDelayedPaste?: () => void }).__releaseDelayedPaste?.()
+    })
+
+  // 1. Delayed paste + user starts typing in an existing text box: edit keeps focus; paste lands after Esc as its own undo step.
+  await pointAt(page, 800, 220) // inside UNFORGIVEN
+  await startDelayedPaste('delayed-text.png', '#4f46e5')
+  const card = await at(page, 640, 112)
+  await page.mouse.dblclick(card.x, card.y)
+  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' alpha')
+  await releaseDelayedPaste()
+  await page.waitForTimeout(200)
+  expect(await editedText(page)).toMatchObject({ focused: true, value: 'Fearless 정리 alpha' })
+  expect(await objects(page)).toHaveLength(3) // queued while editing
+  await page.keyboard.type(' beta')
+  await page.keyboard.press('Escape')
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const img1 = (await objects(page))[3]!
+  expect(img1).toMatchObject({ type: 'image', frameId: 'U' })
+  expect((await objects(page)).find((o) => o.id === 'u')?.text).toBe('Fearless 정리 alpha beta')
+  await expect(row(page, 'u')).toHaveAttribute('aria-selected', 'true')
+  // Undo #1 removes only the pasted image; Undo #2 reverts the text edit.
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+  expect((await objects(page)).find((o) => o.id === 'u')?.text).toBe('Fearless 정리 alpha beta')
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).find((o) => o.id === 'u')?.text).toBe('Fearless 정리')
+
+  // 2. Delayed paste + user selects a different item (r): selection stays on r, so Delete removes r (not the pasted image).
+  await pointAt(page, 800, 520)
+  await startDelayedPaste('delayed-sel.png', '#059669')
+  await row(page, 'r').click()
+  await expect(row(page, 'r')).toHaveAttribute('aria-selected', 'true')
+  await releaseDelayedPaste()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const img2 = (await objects(page))[3]!
+  await expect(row(page, 'r')).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Delete')
+  await expect.poll(async () => (await objects(page)).some((o) => o.id === 'r')).toBe(false)
+  expect((await objects(page)).some((o) => o.id === img2.id)).toBe(true)
+  // Restore r for step 3.
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).some((o) => o.id === 'r')).toBe(true)
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+
+  // 3. Delayed paste + user starts and adjusts a crop: crop stays open; applying crop and undoing undoes paste then crop independently.
+  await pointAt(page, 800, 520)
+  await startDelayedPaste('delayed-crop.png', '#d97706')
+  await row(page, 'cover').click()
+  await page.getByRole('button', { name: 'Crop image', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
+  // Drag the right crop edge inward by 30px (cover is at 90, 440, 120x80).
+  const rightEdge = await at(page, 210, 480)
+  await page.mouse.move(rightEdge.x, rightEdge.y)
+  await page.mouse.down()
+  await page.mouse.move(rightEdge.x - 30, rightEdge.y, { steps: 4 })
+  await page.mouse.up()
+  await releaseDelayedPaste()
+  await page.waitForTimeout(200)
+  await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
+  expect(await objects(page)).toHaveLength(3) // still queued during crop
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const croppedCover = (await objects(page)).find((o) => o.id === 'cover') as Rec & { crop?: { width: number } }
+  expect(croppedCover.crop?.width).toBeLessThan(120)
+  // Undo #1 removes the pasted image; Undo #2 undoes the crop!
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+  expect(((await objects(page)).find((o) => o.id === 'cover') as Rec & { crop?: unknown }).crop).toBeDefined()
+  await undoButton(page).click()
+  await expect.poll(async () => ((await objects(page)).find((o) => o.id === 'cover') as Rec & { crop?: unknown }).crop).toBeUndefined()
+})
+
 test('cut a frame and paste it: it keeps its name, its contents move with it, a locked member stays behind loose', async ({ page }) => {
   await row(page, 'cover').click()
   await page.keyboard.press('Control+Shift+L')
