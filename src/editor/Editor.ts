@@ -52,7 +52,7 @@ import type { Layout } from '../model/layout.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
 import type { BlockKind } from './textRules.ts'
 export type { BlockKind } from './textRules.ts'
-import { isBlankTextDoc } from '../model/textDoc.ts'
+import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
 import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
@@ -67,9 +67,10 @@ import { ABSENT } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
 import { hydrateBoard } from '../persistence/hydrate.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
-import { isConfirmKey, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
+import { isConfirmKey, isEditableTarget, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { ShortcutAction } from '../input/shortcuts.ts'
 import { AssetCache, isImageFile, readImageFile } from './assets.ts'
+import { BOARD_CLIPBOARD_TYPE, decodeBoardClipboard, encodeBoardClipboard } from './boardClipboard.ts'
 import { CROP_HIT_TOLERANCE, cropCursor, cropOverlay, drawCropOverlay } from './cropLayer.ts'
 import type { CaptionSnapPreview } from './captionSnapLayer.ts'
 import { DomScene } from './domScene.ts'
@@ -150,6 +151,13 @@ export interface SelectionInfo {
   text: TextFormatInfo | null
   /** The block controls of the one selected text (see `TextBlockInfo`), or null. */
   textBlocks: TextBlockInfo | null
+  /**
+   * The Link controls for the one selected text: the frames linked from the characters concerned
+   * (editing: the range, or the link the caret is inside; otherwise the whole box), in reading order,
+   * each once, and whether Link to frame… applies (a character outside a code block, or a caret
+   * inside a link). Null for anything else.
+   */
+  textLinks: { links: string[]; canLink: boolean } | null
 }
 
 /**
@@ -324,9 +332,15 @@ function newTextSurface(): 'card' | undefined {
 
 /** A Frame- or Text-tool press that moves less than this many screen pixels is a click (default-sized frame or text). */
 const DRAFT_CLICK_SLOP = 4
+/** A Ctrl/Cmd+press on a link in the edited text that moves more than this many screen pixels, at any time before its release, follows nothing. */
+const LINK_CLICK_SLOP = 3
 /** A Text-tool drag narrower than this many font sizes is no usable width: it gives the default box, as a click does. */
 const MIN_TEXT_DRAG_EMS = 2
 const NO_FRAMES: ReadonlySet<string> = new Set()
+/** Scene units between a frame and its empty copy, and between the copy and a frame it steps past. */
+const EMPTY_COPY_GAP = 40
+/** The name Duplicate gives a frame's copy. */
+const copyName = (name: string): string => normalizeFrameName(name.slice(0, 75) + ' copy')
 
 const ZOOM_STEP = 1.25
 const MIN_SELECTION_FONT = MIN_FONT_SIZE
@@ -394,8 +408,18 @@ export class Editor {
   private readonly wheel = new WheelLatch()
   /** The last press on the canvas applied a crop (so the double-click it may begin does not reopen one). */
   private pressAppliedCrop = false
+  /** The last mouse position (client pixels) while it was over the board, or null: where a paste lands. */
+  private pointer: { x: number; y: number } | null = null
+  /** The last key pressed is still held and repeating (a paste it triggers adds nothing). */
+  private keyRepeating = false
   /** The press that began the current double-click followed a press that applied a crop. */
   private dblClickAfterCrop = false
+  /** A click just followed a link (rule K4): the next press, if it is that click's second (`detail` 2), and its double-click are swallowed. Cleared by the next press. */
+  private pressFollowedLink = false
+  /** The press being swallowed is the second click after a follow: its `dblclick` is swallowed too. Set by every press. */
+  private dblClickAfterLink = false
+  /** A Ctrl/Cmd+press on linked words in the edited text (rule K3), followed by its own release if the pointer did not move. Cleared by that release, a move past the slop, the next press and a window blur. */
+  private editLinkPress: { frame: string; x: number; y: number } | null = null
   /** Everything the editor does with text (see `textAdapter.ts`). */
   private readonly text: TextAdapter
   /** What draws the board: the scene layer under the canvas, kept in step with the canvas's proxies. */
@@ -451,6 +475,8 @@ export class Editor {
       syncSelection: () => this.syncSelection(),
       syncCaptions: (edited) => this.syncCaptions(edited),
       shownHistory: () => ({ canUndo: this.state.canUndo, canRedo: this.state.canRedo }),
+      openLinkPicker: () => this.openLinkPicker(),
+      followsLinkClick: (opt) => this.followsLinkClick(opt),
     }
     this.text = new DomTextAdapter(textHost, this.scene)
 
@@ -844,6 +870,7 @@ export class Editor {
       textPaper: this.text.isText(single) ? this.text.hasPaper(single) : null,
       text: this.text.isText(single) ? this.text.formatInfo(single) : null,
       textBlocks: this.text.isText(single) ? this.text.blockInfo(single) : null,
+      textLinks: this.text.isText(single) ? this.text.linkInfo(single) : null,
     }
   }
 
@@ -1155,14 +1182,7 @@ export class Editor {
     const c = this.canvas
     const p = c.getScenePoint(e)
     const objects = c.getObjects()
-    let front: FabricObject | undefined
-    for (let i = objects.length - 1; i >= 0; i--) {
-      const o = objects[i]!
-      if (o.visible && boxHolds(o.calcTransformMatrix(), o.width, o.height, p)) {
-        front = o
-        break
-      }
-    }
+    const front = this.frontObjectAt(p)
     const edited = this.text.editedTarget()
     const selecting = e.buttons === 1 && edited !== null && front === edited
     const held = e.buttons !== 0 && !selecting
@@ -1177,6 +1197,28 @@ export class Editor {
       frameOverlay: !!c.frameOverlayAt(objects, p, true),
       front: id ? { id, scroll: this.text.isText(front) ? this.scene.layer.scrollOf(id) : null } : null,
     })
+  }
+
+  /** The front-most visible object whose box holds a scene point (`boxHolds`, in the object's own coordinates), locked or not. */
+  private frontObjectAt(p: Point): FabricObject | undefined {
+    const objects = this.canvas.getObjects()
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i]!
+      if (o.visible && boxHolds(o.calcTransformMatrix(), o.width, o.height, p)) return o
+    }
+    return undefined
+  }
+
+  /**
+   * Nothing lies over `obj` at a mouse event: it is the front-most object there, locked ones counted,
+   * and no frame's label or outline is there, a locked frame's included. A press goes through a locked
+   * thing to what lies beneath, but words under one are hidden: a link there is not followed by a click
+   * (owner decision, 2026-11-28).
+   */
+  private uncoveredAt(obj: FabricObject, e: MouseEvent): boolean {
+    const c = this.canvas
+    const p = c.getScenePoint(e)
+    return this.frontObjectAt(p) === obj && !c.frameOverlayAt(c.getObjects(), p, true)
   }
 
   /** The handle of a selected object under a pointer event (`'mb'`, `'tl'`...), or undefined. */
@@ -1547,6 +1589,15 @@ export class Editor {
           e.stopPropagation()
           return
         }
+        // The second press of a double-click begun by a click that followed a link does nothing (rule K4).
+        this.dblClickAfterLink = this.pressFollowedLink && e.detail >= 2
+        this.pressFollowedLink = false
+        this.editLinkPress = null
+        if (this.dblClickAfterLink) {
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
         if (this.text.editedTarget()) {
           this.editingPress(e)
           return
@@ -1583,6 +1634,18 @@ export class Editor {
       { capture: true },
     )
 
+    // The double-click begun by a click that followed a link starts no edit, crop or rename (rule K4).
+    listen(
+      stage,
+      'dblclick',
+      (e) => {
+        if (!this.dblClickAfterLink) return
+        e.preventDefault()
+        e.stopPropagation()
+      },
+      { capture: true },
+    )
+
     // Crop mode: the cursor says what a press would grab (Fabric applies `defaultCursor`, as nothing is a target).
     listen(
       wrapper,
@@ -1599,6 +1662,15 @@ export class Editor {
     // One permanent release listener. Capture on window runs before Fabric's own
     // (bubble-phase, document) listener, so it can keep non-primary releases from it.
     const onMouseUp = (e: MouseEvent) => {
+      // A Ctrl/Cmd+click on linked words in the edited text: leave the edit and jump (rule K3).
+      const linkPress = this.editLinkPress
+      this.editLinkPress = null
+      // Still Ctrl or Cmd alone at the release, as at the press.
+      if (linkPress && e.button === 0 && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && this.text.linkInEdit(e.target) === linkPress.frame) {
+        queueMicrotask(() => {
+          if (this.followLink(linkPress.frame)) this.pressFollowedLink = true
+        })
+      }
       if (e.button === 0) {
         this.primaryDown = false
         if (this.pan?.button === 0) this.pan.end()
@@ -1648,7 +1720,12 @@ export class Editor {
     // A native drag (e.g. dragging selected text) ends with `dragend` and no `mouseup` at all.
     const onDragEnd = () => this.healPrimaryDown(0)
     const onMouseDown = (e: MouseEvent) => this.healPrimaryDown(e.button === 0 ? 0 : e.buttons)
-    const onMouseMove = (e: MouseEvent) => this.healPrimaryDown(e.buttons)
+    const onMouseMove = (e: MouseEvent) => {
+      // A Ctrl/Cmd+press on a link in the edited text that moves is a drag: it follows nothing, even if it comes back.
+      const linkPress = this.editLinkPress
+      if (linkPress && (Math.abs(e.clientX - linkPress.x) > LINK_CLICK_SLOP || Math.abs(e.clientY - linkPress.y) > LINK_CLICK_SLOP)) this.editLinkPress = null
+      this.healPrimaryDown(e.buttons)
+    }
     window.addEventListener('mousedown', onMouseDown, { capture: true })
     window.addEventListener('mouseup', onMouseUp, { capture: true })
     window.addEventListener('mousemove', onMouseMove, { capture: true })
@@ -1729,6 +1806,7 @@ export class Editor {
       }
     }
     const onBlur = () => {
+      this.editLinkPress = null
       if (this.spaceHeld) {
         this.spaceHeld = false
         this.applyToolState()
@@ -1751,6 +1829,48 @@ export class Editor {
         e.returnValue = ''
       }
     }
+    // Copy, cut and paste of board objects (rules C1 to C12): the browser's own events, so the keys and
+    // the Edit menu both work and no permission is asked. Bubble phase on the document: a panel that
+    // stops a paste on its way up keeps it.
+    const onCopy = (e: ClipboardEvent) => this.copyToClipboard(e, false)
+    const onCut = (e: ClipboardEvent) => this.copyToClipboard(e, true)
+    const onPaste = (e: ClipboardEvent) => this.pasteFromClipboard(e)
+    // Where a paste lands: the last mouse position, while it was over the board (not over a panel,
+    // the header or the toolbar). The only state a paste remembers.
+    const onPointer = (e: MouseEvent) => {
+      this.pointer = e.target instanceof Node && this.host.contains(e.target) ? { x: e.clientX, y: e.clientY } : null
+    }
+    // Out of the window: nothing is under the pointer any more.
+    const onPointerLeave = (e: MouseEvent) => {
+      if (e.relatedTarget === null) this.pointer = null
+    }
+    // A held key's repeat (an auto-repeating Ctrl/Cmd+V pastes once per press).
+    const onKeyRepeat = (e: KeyboardEvent) => {
+      this.keyRepeating = e.repeat
+    }
+    const onKeyRelease = () => {
+      this.keyRepeating = false
+    }
+    document.addEventListener('copy', onCopy)
+    document.addEventListener('cut', onCut)
+    document.addEventListener('paste', onPaste)
+    window.addEventListener('mousemove', onPointer, { capture: true })
+    window.addEventListener('mousedown', onPointer, { capture: true })
+    document.addEventListener('mouseout', onPointerLeave, { capture: true })
+    window.addEventListener('keydown', onKeyRepeat, { capture: true })
+    window.addEventListener('keyup', onKeyRelease, { capture: true })
+    this.cleanups.push(() => {
+      document.removeEventListener('copy', onCopy)
+      document.removeEventListener('cut', onCut)
+      document.removeEventListener('paste', onPaste)
+      window.removeEventListener('mousemove', onPointer, { capture: true })
+      window.removeEventListener('mousedown', onPointer, { capture: true })
+      document.removeEventListener('mouseout', onPointerLeave, { capture: true })
+      window.removeEventListener('keydown', onKeyRepeat, { capture: true })
+      window.removeEventListener('keyup', onKeyRelease, { capture: true })
+      this.pointer = null
+    })
+
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
@@ -1790,6 +1910,13 @@ export class Editor {
       return
     }
     if (inside) {
+      // Ctrl/Cmd+press on linked words: its release, if the pointer never moved, follows the link (rule K3).
+      // The press itself stays the browser's, like any press in the text: it places the caret and a drag
+      // from it selects, so a selection made earlier is never left standing for the next key to replace.
+      const frame = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey ? this.text.linkInEdit(e.target) : null
+      const edited = this.text.editedTarget()
+      // Not through something locked lying over the words (`uncoveredAt`).
+      if (frame && edited && this.uncoveredAt(edited, e)) this.editLinkPress = { frame, x: e.clientX, y: e.clientY }
       // In the edited text: the browser places the caret, unless it would not route this press there.
       if (this.text.strayPressInEdit(e)) {
         e.preventDefault()
@@ -1965,6 +2092,8 @@ export class Editor {
         return this.toggleMark('italic')
       case 'format-underline':
         return this.toggleMark('underline')
+      case 'link-picker':
+        return this.openLinkPicker()
       case 'ignore':
         return
       case 'escape':
@@ -2661,11 +2790,23 @@ export class Editor {
   deleteSelection() {
     if (!this.editable || this.busy || this.selectionLocked()) return
     this.finishEditing()
+    this.removeSelection(false)
+  }
+
+  /**
+   * Removes the selection as one undo step, with the attached captions of removed images (a locked
+   * caption stays, detached). Deleting a frame keeps its contents: they become loose (rule O6).
+   * `withContents` (Cut) also removes the unlocked contents of selected frames; locked ones stay, loose.
+   */
+  private removeSelection(withContents: boolean) {
     const objs = this.canvas.getActiveObjects()
     if (objs.length === 0) return
-    // Deleting a frame keeps its contents: they become loose (rule O6).
     const doomed = new Set<FabricObject>(objs)
-    const deletedImages = new Set(objs.filter(isImage).map(idOf))
+    if (withContents) {
+      const frames = new Set(objs.filter(isFrame).map(idOf))
+      for (const o of this.canvas.getObjects()) if (!isLocked(o) && ownerOf(o) !== undefined && frames.has(ownerOf(o))) doomed.add(o)
+    }
+    const deletedImages = new Set([...doomed].filter(isImage).map(idOf))
     for (const o of this.canvas.getObjects()) {
       const parent = captionOf(o)
       if (parent === undefined || !deletedImages.has(parent)) continue
@@ -2678,6 +2819,8 @@ export class Editor {
       for (const o of this.canvas.getObjects()) {
         const owner = ownerOf(o)
         if (owner !== undefined && deletedFrames.has(owner) && !doomed.has(o)) setOwner(o, undefined)
+        // A frame that goes takes every link to it: the words become plain, in the same step (rule L10).
+        if (!doomed.has(o) && this.text.isText(o)) this.text.dropLinks(o, (frame) => !deletedFrames.has(frame))
       }
     }
     this.canvas.discardActiveObject()
@@ -2696,9 +2839,98 @@ export class Editor {
     this.canvas.requestRenderAll()
   }
 
-  /** The font size of the one selected text (headings keep their ratio). One undo step per text, coalesced. */
-  setFontSize(size: number) {
+  /**
+   * The font size of the one selected text (headings keep their ratio). One undo step per text,
+   * coalesced. `forText` (the Font size field): only while that text is still the one selected.
+   */
+  setFontSize(size: number, forText?: string | null) {
+    if (forText !== undefined && (forText === null || forText !== this.fontSizeTarget())) return
     this.text.setFontSize(size)
+  }
+
+  // ---- links to frames ------------------------------------------------------------------------
+
+  private linkPicker: (() => void) | null = null
+
+  /** The UI registers how to open the link picker (Ctrl/Cmd+K, or Link to frame…). */
+  setLinkPicker(open: (() => void) | null) {
+    this.linkPicker = open
+  }
+
+  /** Link to frame… is enabled: one unlocked text whose range, caret or whole box can take a link, on an editable board at rest. */
+  canLinkText(): boolean {
+    const s = this.state.selection
+    return this.editable && !this.busy && s?.kind === 'text' && !s.locked && s.textLinks?.canLink === true
+  }
+
+  /**
+   * The frame a release follows (rules K1, K2, K5): a primary Ctrl or Cmd click (that modifier alone)
+   * that did not move, with the Select tool, on an editable board at rest, whose own target as the canvas
+   * decided it is an unlocked text that is not being edited, released over its linked words as the
+   * browser hit-tests the card (`linkAt`). Decided from the release event and Fabric's transform for its
+   * press; nothing is remembered.
+   */
+  private followsLinkClick(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): boolean {
+    const frame = this.linkClicked(opt)
+    if (!frame) return false
+    // Once Fabric and the editor have finished with the release: the click has selected the card.
+    queueMicrotask(() => {
+      if (this.followLink(frame)) this.pressFollowedLink = true
+    })
+    return true
+  }
+
+  private linkClicked(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): string | null {
+    const { e, transform } = opt
+    if (!(e instanceof MouseEvent) || e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !opt.isClick) return null
+    if (!this.editable || this.state.tool !== 'select' || this.state.handActive || this.crop) return null
+    const g = this.gesture
+    if (!transform || transform.action !== 'drag' || transform.actionPerformed || g?.kind !== 'transform' || g.transform !== transform) return null
+    const target = transform.target
+    if (target !== opt.target || !this.text.isText(target) || isLocked(target) || this.text.isEditing(target)) return null
+    // Something locked lying over the words lets the press through, but hides them: nothing is followed.
+    if (!this.uncoveredAt(target, e)) return null
+    return this.text.linkAt(target, e.clientX, e.clientY)
+  }
+
+  /** Ctrl/Cmd+K: the picker opens when Link to frame… is enabled; otherwise the key does nothing. */
+  private openLinkPicker() {
+    this.syncSelection()
+    if (this.canLinkText()) this.linkPicker?.()
+  }
+
+  /** Links the selected text's range, the link at its caret, or the whole card to a frame of the board (rule L7). */
+  setTextLink(frame: string) {
+    if (!this.editable || this.busy || !this.frameRecords().some((f) => f.id === frame)) return
+    this.text.setLink(frame)
+  }
+
+  /** Removes the links of the selected text's range, the link at its caret, or the whole card (rule L8). */
+  removeTextLink() {
+    if (!this.editable || this.busy) return
+    this.text.setLink(null)
+  }
+
+  /**
+   * Follows a link from the panel (rule L16): leaves a text edit first, as Esc does, keeping what was
+   * typed, then jumps to the frame with `jumpToFrame`. Nothing happens while navigation is not possible.
+   */
+  followLink(frame: string): boolean {
+    if (!this.canNavigateIgnoringEdit()) return false
+    this.finishEditing()
+    return this.jumpToFrame(frame)
+  }
+
+  /** The id of the one selected unlocked text, whose size the Font size field sets; null otherwise. */
+  fontSizeTarget(): string | null {
+    const objs = this.canvas.getActiveObjects()
+    const only = objs.length === 1 ? objs[0] : undefined
+    return only && this.text.isText(only) && !isLocked(only) ? (idOf(only) ?? null) : null
+  }
+
+  /** Gives the keyboard back to the text being edited (its caret or range as they were); false when none is. */
+  focusEditedText(): boolean {
+    return this.text.focusEdit()
   }
 
   // ---- text formatting ----------------------------------------------------------------------
@@ -2768,32 +3000,128 @@ export class Editor {
     this.text.setPaper(on)
   }
 
+  /**
+   * Duplicate empty (rules D1 to D7): with exactly one frame selected (locked or not), adds a frame of
+   * its size, named as Duplicate names it, owning nothing and moving nothing. It goes 40 units right of
+   * the source, top aligned, and steps right past every frame it would overlap. It is selected alone,
+   * front-most among frames, as one undo step; the view pans to centre it when it is not entirely visible.
+   */
+  duplicateFrameEmpty() {
+    if (!this.editable || this.busy) return
+    this.finishEditing()
+    const objs = this.canvas.getActiveObjects()
+    const source = objs.length === 1 ? toFrameRecord(objs[0]!) : null
+    if (!source) return
+    const frames = this.frameRecords()
+    const box = { left: source.left + source.width + EMPTY_COPY_GAP, top: source.top, width: source.width, height: source.height }
+    const overlaps = (f: FrameRecord) => f.left < box.left + box.width && box.left < f.left + f.width && f.top < box.top + box.height && box.top < f.top + f.height
+    // Each step passes the right edge of a frame it overlapped, so this ends within one step per frame.
+    for (let step = 0; step <= frames.length; step++) {
+      const hit = frames.filter(overlaps)
+      if (hit.length === 0) break
+      box.left = Math.max(...hit.map((f) => f.left + f.width)) + EMPTY_COPY_GAP
+    }
+    const obj = this.buildFrame({ id: newId(), name: copyName(source.name), left: round(box.left), top: round(box.top), width: source.width, height: source.height })
+    this.canvas.insertAt(frames.length, obj)
+    this.canvas.discardActiveObject()
+    this.canvas.setActiveObject(obj)
+    this.canvas.requestRenderAll()
+    this.commit()
+    this.revealFrame(toFrameRecord(obj) ?? box)
+  }
+
+  /**
+   * Pans, zoom unchanged, to centre `box` in the part of the canvas a person can see, when it is not
+   * entirely inside that part (an ordinary pan). That part is the canvas between the panels that
+   * float over its sides (the toolbar at the left, the inspector and the layer list at the right):
+   * a frame under a panel is not in view.
+   */
+  private revealFrame(box: Box) {
+    const vp = this.getViewport()
+    const h = this.canvas.getHeight()
+    const host = this.host.getBoundingClientRect()
+    let clearLeft = 0
+    let clearRight = this.canvas.getWidth()
+    for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers')) {
+      const r = panel.getBoundingClientRect()
+      if (r.width === 0 || r.height === 0) continue
+      if (r.left + r.width / 2 < host.left + host.width / 2) clearLeft = Math.max(clearLeft, r.right - host.left)
+      else clearRight = Math.min(clearRight, r.left - host.left)
+    }
+    if (clearRight <= clearLeft) {
+      clearLeft = 0
+      clearRight = this.canvas.getWidth()
+    }
+    const left = box.left * vp.zoom + vp.panX
+    const top = box.top * vp.zoom + vp.panY
+    if (left >= clearLeft && top >= 0 && left + box.width * vp.zoom <= clearRight && top + box.height * vp.zoom <= h) return
+    this.setViewport({ zoom: vp.zoom, panX: (clearLeft + clearRight) / 2 - (box.left + box.width / 2) * vp.zoom, panY: h / 2 - (box.top + box.height / 2) * vp.zoom })
+  }
+
   /** Duplicates selected objects and the contents of selected frames as one undo step. */
   duplicateSelection() {
     if (!this.editable || this.busy || this.selectionLocked() || this.canvas.getActiveObjects().length === 0) return
     this.finishEditing()
-    const selected = new Set(this.selectedIds())
-    const scene = this.snapshot()
     const offset = 24 / this.getViewport().zoom
+    this.addCopies(this.copySource(), { dx: offset, dy: offset })
+  }
+
+  /**
+   * What Duplicate, Copy and Cut take from the board: the selected frames, the selected objects, the
+   * contents of selected frames (also ones not selected) and the attached captions of copied images,
+   * each exactly once, back to front. `unlockedOnly` (Cut) leaves out every locked thing.
+   */
+  private copySource(unlockedOnly = false): { scene: Scene; selected: Set<string> } {
+    const selected = new Set(this.selectedIds())
+    const board = this.snapshot()
+    const frames = board.frames.filter((rec) => selected.has(rec.id) && !(unlockedOnly && rec.locked))
+    const frameIds = new Set(frames.map((rec) => rec.id))
+    const taken = (rec: Scene['objects'][number]) => !(unlockedOnly && rec.locked)
+    const chosen = (rec: Scene['objects'][number]) => taken(rec) && (selected.has(rec.id) || (rec.frameId !== undefined && frameIds.has(rec.frameId)))
+    const images = new Set(board.objects.filter((rec) => rec.type === 'image' && chosen(rec)).map((rec) => rec.id))
+    const objects = board.objects.filter((rec) => chosen(rec) || (taken(rec) && rec.type === 'text' && rec.captionOf !== undefined && images.has(rec.captionOf)))
+    return { scene: { frames, objects }, selected }
+  }
+
+  /**
+   * Adds copies of `source` as one undo step, by Duplicate's rules: fresh ids, unlocked, a frame's
+   * copy named "… copy" and owning the copies of its contents, captions attached to their copied
+   * image (one whose image did not come along arrives as ordinary text), image bytes shared, each
+   * band's copies in front of it in their order, and the copies of the selected things selected.
+   * `place` moves every copy by the same amount: Duplicate's offset, or (a paste) whatever centres
+   * the box around them on `at`, staggered off anything of its kind it would sit exactly on.
+   * Anything else decides its owner as content placed there does, against the frames that were on
+   * the board before (Duplicate: from its source's owner; a paste: as newly created). False when
+   * nothing was added.
+   */
+  private addCopies(source: { scene: Scene; selected: ReadonlySet<string> }, place: { dx: number; dy: number } | { at: Point }): boolean {
+    const { scene, selected } = source
+    const board = this.snapshot()
+    const pasting = 'at' in place
     const copiedOwners = new Map<string, string>()
-    const frames = scene.frames.filter((rec) => selected.has(rec.id)).map((rec) => {
+    // A copy is named "… copy", except a pasted frame whose name no frame on the board has: cut then
+    // paste is a move, and the frame keeps its name.
+    const names = new Set(board.frames.map((rec) => rec.name))
+    const frames = scene.frames.map((rec) => {
       const id = newId()
       copiedOwners.set(rec.id, id)
-      const copy = { ...rec, id, name: normalizeFrameName(rec.name.slice(0, 75) + ' copy'), left: round(rec.left + offset), top: round(rec.top + offset) }
+      const copy = { ...rec, id, name: pasting && !names.has(rec.name) ? rec.name : copyName(rec.name) }
       delete copy.locked
       return copy
     })
+    // A paste leaves out an image whose picture this session does not have (Duplicate's always does).
+    const sources = scene.objects.filter((rec) => rec.type !== 'image' || this.assets.get(rec.assetId) !== undefined)
+    const boardFrames = new Set(board.frames.map((f) => f.id))
+    const missing = scene.objects.length - sources.length
+    // Said, not silent: a picture cut before a reload is gone from this device by the time it is pasted.
+    if (missing > 0) this.notify('error', `${missing === 1 ? 'An image was' : `${missing} images were`} not pasted: ${missing === 1 ? 'it is' : 'they are'} no longer on this board.`)
+    const copies = new Map(sources.map((rec) => [rec.id, newId()]))
     const content: FabricObject[] = []
     const selection: FabricObject[] = []
-    const ownersAfterAdding: Array<() => void> = []
-    const chosen = (rec: Scene['objects'][number]) => selected.has(rec.id) || (rec.frameId !== undefined && copiedOwners.has(rec.frameId))
-    const images = new Set(scene.objects.filter((rec) => rec.type === 'image' && chosen(rec)).map((rec) => rec.id))
-    const sources = scene.objects.filter((rec) => chosen(rec) || (rec.type === 'text' && rec.captionOf !== undefined && images.has(rec.captionOf)))
-    const copies = new Map(sources.map((rec) => [rec.id, newId()]))
-
+    const owners: Array<{ obj: FabricObject; source: Scene['objects'][number]; copiedOwner: string | undefined }> = []
     for (const rec of sources) {
-      const copiedOwner = rec.frameId === undefined ? undefined : copiedOwners.get(rec.frameId)
-      const copy = { ...rec, id: copies.get(rec.id)!, left: round(rec.left + offset), top: round(rec.top + offset) }
+      // Links keep their frame ids (never a copied frame's); a link to a frame not on the board goes (rule L12).
+      const copy = { ...(rec.type === 'text' ? keepLinks(rec, (frame) => boardFrames.has(frame)) : rec), id: copies.get(rec.id)! }
       delete copy.locked
       if (copy.type === 'text' && copy.captionOf) {
         const imageId = copies.get(copy.captionOf)
@@ -2805,26 +3133,116 @@ export class Editor {
         }
       }
       const obj = this.build(copy, (id) => this.assets.get(id))
-      if (!obj) return // nothing has been added yet
-      const decideOwner = () => {
-        if (!captionOf(obj)) setOwner(obj, copiedOwner ?? ownerAfterManipulation(rec.frameId, centerOf(obj), scene.frames, NO_FRAMES))
-      }
-      // A text proxy has its card's size only once it is on the canvas (the scene layer sizes it
-      // when it is added), so the owner is decided after adding, from that size.
-      ownersAfterAdding.push(decideOwner)
+      if (!obj) return false // nothing has been added yet
+      owners.push({ obj, source: rec, copiedOwner: rec.frameId === undefined ? undefined : copiedOwners.get(rec.frameId) })
       content.push(obj)
       if (selected.has(rec.id)) selection.push(obj)
     }
-    if (frames.length === 0 && content.length === 0) return
+    if (frames.length === 0 && content.length === 0) return false
 
     const frameObjects = frames.map((rec) => this.buildFrame(rec))
     this.canvas.discardActiveObject()
-    if (frameObjects.length) this.canvas.insertAt(scene.frames.length, ...frameObjects)
+    if (frameObjects.length) this.canvas.insertAt(board.frames.length, ...frameObjects)
+    // A text proxy has its card's size only once it is on the canvas (the scene layer sizes it when
+    // it is added), so the paste's box and every owner are decided after adding, from that size.
     if (content.length) this.canvas.add(...content)
-    for (const decide of ownersAfterAdding) decide()
+    const added = [...frameObjects, ...content]
+    const { dx, dy } = pasting ? this.pasteOffset(added, place.at, board) : place
+    for (const obj of added) this.placeObject(obj, round(obj.left + dx), round(obj.top + dy))
+    for (const { obj, source: rec, copiedOwner } of owners) {
+      if (captionOf(obj)) continue // a caption takes its image's owner
+      setOwner(obj, copiedOwner ?? ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), board.frames, NO_FRAMES))
+    }
     this.selectByIds([...frameObjects, ...selection])
     this.canvas.requestRenderAll()
     this.commit()
+    return true
+  }
+
+  /**
+   * Where a paste goes (rule C6): the move that centres the box around `added` as displayed on `at`,
+   * then Duplicate's offset (24 / zoom) down and right as many times as needed so that nothing pasted
+   * has the top-left corner (within 1 unit) of something of its kind already on the board.
+   */
+  private pasteOffset(added: readonly FabricObject[], at: Point, board: Scene): { dx: number; dy: number } {
+    const rects = added.map((o) => o.getBoundingRect())
+    const left = Math.min(...rects.map((r) => r.left))
+    const top = Math.min(...rects.map((r) => r.top))
+    const right = Math.max(...rects.map((r) => r.left + r.width))
+    const bottom = Math.max(...rects.map((r) => r.top + r.height))
+    const base = { dx: round(at.x - (left + right) / 2), dy: round(at.y - (top + bottom) / 2) }
+    const corners = (frames: boolean) => (frames ? board.frames : board.objects).map((r) => ({ x: r.left, y: r.top }))
+    const taken = { frames: corners(true), objects: corners(false) }
+    const sits = (dx: number, dy: number) =>
+      added.some((o) => (isFrame(o) ? taken.frames : taken.objects).some((c) => Math.abs(round(o.left + dx) - c.x) <= 1 && Math.abs(round(o.top + dy) - c.y) <= 1))
+    const offset = 24 / this.getViewport().zoom
+    let step = 0
+    // Every step moves past at least one corner it sat on, so this ends within one step per thing on the board.
+    while (step <= board.frames.length + board.objects.length && sits(base.dx + step * offset, base.dy + step * offset)) step++
+    return { dx: round(base.dx + step * offset), dy: round(base.dy + step * offset) }
+  }
+
+  // ---- copy, cut and paste of board objects ------------------------------------------------
+
+  /**
+   * Whether a `copy`, `cut` or `paste` event is the board's (rule C1). Never while a text is edited,
+   * when the event comes from a field or from a panel that keeps its own clipboard (the Frame tour,
+   * an open Jump or Board map panel: `data-clipboard="own"`), before the board has loaded, on a
+   * read-only board, while a gesture is unsettled or while cropping: then the board does nothing,
+   * reads nothing and prevents nothing.
+   */
+  private ownsClipboardEvent(e: ClipboardEvent): boolean {
+    if (!this.editable || this.busy || this.crop || this.state.editingText || this.text.editedTarget()) return false
+    if (isEditableTarget(e.target)) return false
+    return !(e.target instanceof Element && e.target.closest('[data-clipboard="own"]'))
+  }
+
+  /**
+   * Copy (and Cut, `cut`) with a selection outside an edit: what Duplicate would copy goes on the
+   * clipboard as records (`BOARD_CLIPBOARD_TYPE`), with the words of the copied texts as plain text
+   * and as Yuriful's own text copy. Nothing selected, or a locked selection, leaves the event and the
+   * clipboard alone. A copy changes nothing on the board; a cut then removes what it copied.
+   */
+  private copyToClipboard(e: ClipboardEvent, cut: boolean) {
+    const data = e.clipboardData
+    if (!data || !this.ownsClipboardEvent(e) || this.canvas.getActiveObjects().length === 0 || this.selectionLocked()) return
+    const source = this.copySource(cut)
+    if (source.scene.frames.length + source.scene.objects.length === 0) return
+    e.preventDefault()
+    data.clearData()
+    data.setData(BOARD_CLIPBOARD_TYPE, encodeBoardClipboard(source.scene, [...source.selected]))
+    const ids = new Set(source.scene.objects.map((rec) => rec.id))
+    const texts = this.canvas
+      .getObjects()
+      .filter((o) => this.text.isText(o) && ids.has(idOf(o) ?? ''))
+      .map((o) => ({ rect: o.getBoundingRect(), rec: toRecord(o) }))
+      .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left)
+      .flatMap(({ rec }) => (rec?.type === 'text' ? [rec] : []))
+    const words = this.text.clipboardOf(texts)
+    if (words) {
+      data.setData('text/plain', words.text)
+      data.setData('text/html', words.html)
+    }
+    if (cut) this.removeSelection(true)
+  }
+
+  /**
+   * Paste outside an edit (rules C5 to C12): the board's own records on the clipboard are added as
+   * copies (`addCopies`), centred on the pointer when it is over the board, else on the centre of the
+   * view. Anything else on the clipboard, data that would not load as a board, or a held key's
+   * repeat, adds nothing.
+   */
+  private pasteFromClipboard(e: ClipboardEvent) {
+    if (!e.clipboardData || !this.ownsClipboardEvent(e)) return
+    const raw = e.clipboardData.getData(BOARD_CLIPBOARD_TYPE)
+    if (!raw) return
+    e.preventDefault()
+    if (this.keyRepeating) return
+    const read = decodeBoardClipboard(raw)
+    if (!read) return
+    const rect = this.host.getBoundingClientRect()
+    const at = this.pointer ? screenToScene(this.getViewport(), { x: this.pointer.x - rect.left, y: this.pointer.y - rect.top }) : this.viewCenterScene()
+    this.addCopies(read, { at })
   }
 
   private layoutBounds(objects: readonly FabricObject[]) {
@@ -3111,8 +3529,11 @@ export class Editor {
   }
 
   canNavigateFrames(): boolean {
-    return this.live && !this.busy && !this.primaryDown && !this.pan && !this.crop &&
-      !this.state.editingText && !this.spaceHeld && !this.layerPressActive
+    return this.canNavigateIgnoringEdit() && !this.state.editingText
+  }
+
+  private canNavigateIgnoringEdit(): boolean {
+    return this.live && !this.busy && !this.primaryDown && !this.pan && !this.crop && !this.spaceHeld && !this.layerPressActive
   }
 
   jumpToFrame(id: string): boolean {

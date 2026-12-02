@@ -175,7 +175,7 @@ export function Overlays({ editor }: { editor: Editor }) {
       {state?.ready && (
         // The inspector on top and the layer list anchored at the bottom share one column, so they never overlap.
         <div className="side-stack">
-          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} />}
+          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} frames={state.frameDestinations} />}
           {state.layers.length > 0 && (
             <LayerPanel editor={editor} layers={state.layers} readOnly={readOnly !== null} open={layersOpen} onToggleOpen={toggleLayers} />
           )}

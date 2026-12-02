@@ -11,7 +11,7 @@ import { resolveEditingShortcut, typedCharacter } from '../input/shortcuts.ts'
 import type { KeyEventLike } from '../input/shortcuts.ts'
 import { DEFAULT_FONT, canonicalTextFormatting, splitGraphemes } from '../model/richText.ts'
 import type { Mark, TextFormatting } from '../model/richText.ts'
-import { isListStart, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
+import { isListStart, keepLinks, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
 import { markdownToBlocks } from '../model/markdownPaste.ts'
 import type { TextContent } from '../model/textDoc.ts'
 import type { BlockNode, FontId } from '../model/types.ts'
@@ -26,6 +26,10 @@ import { blockOf, boxOf, contentFromDoc, docFromBlocks, docFromText, exceedsBoun
 import type { TextSource } from './textSchema.ts'
 import {
   META,
+  allText,
+  linkCommand,
+  marksOverSelection,
+  selectionLinks,
   applyPending,
   canonicalGuard,
   canonicalizeDoc,
@@ -68,7 +72,7 @@ import {
   replaceDocument,
   selectionOnCharacters,
 } from './textRules.ts'
-import type { BlockKind, BlockReadout, CompactContent, FormatReadout, Pending, ReplacementInput } from './textRules.ts'
+import type { BlockKind, BlockReadout, CompactContent, FormatReadout, LinkReadout, Pending, ReplacementInput } from './textRules.ts'
 
 /**
  * One edit of one text (plan Section 7): the ProseMirror state of the text being edited, the
@@ -141,6 +145,10 @@ export interface EditSessionHooks {
   canFireShortcut?(session: EditSession): boolean
   /** Ctrl/Cmd+B, I or U in the edited text. When absent the session toggles the mark itself. */
   onFormatKey?(mark: Mark, session: EditSession): void
+  /** Ctrl/Cmd+K in the edited text: the link picker is asked for (claimed whether or not it opens). */
+  onLinkKey?(session: EditSession): void
+  /** The frame is on the board: a pasted link to it is kept (`keepLinks`). Absent: every pasted link is kept. */
+  hasFrame?(frame: string): boolean
 }
 
 export interface EditSessionOptions {
@@ -300,15 +308,7 @@ function storedOffset(stored: string, offset: number): number {
  */
 export function clipboardSlice(slice: Slice, selection: Selection, baseFont: FontId): Slice {
   const shown = marks.font.create({ font: baseFont })
-  const withFonts = (frag: Fragment, code: boolean): Fragment => {
-    const out: PMNode[] = []
-    frag.forEach((n) => {
-      if (n.isText) out.push(code || marks.font.isInSet(n.marks) ? n : n.mark(shown.addToSet(n.marks)))
-      else out.push(n.copy(withFonts(n.content, n.type.spec.code === true)))
-    })
-    return Fragment.fromArray(out)
-  }
-  slice = new Slice(withFonts(slice.content, false), slice.openStart, slice.openEnd)
+  slice = new Slice(withShownFonts(slice.content, baseFont), slice.openStart, slice.openEnd)
   const { $from, $to } = selection
   // Inside a code block each code line is a line: a selection over code lines is a copy across lines.
   const overCodeLines = $from.parent.type.spec.code === true && $from.sameParent($to) && $from.parent.textBetween($from.parentOffset, $to.parentOffset).includes('\n')
@@ -360,14 +360,63 @@ export function clipboardSlice(slice: Slice, selection: Selection, baseFont: Fon
   return new Slice(closed, 0, 0)
 }
 
+/** Every character outside code with the font it is shown in: its own, or the box's `baseFont`. */
+function withShownFonts(frag: Fragment, baseFont: FontId, code = false): Fragment {
+  const shown = marks.font.create({ font: baseFont })
+  const out: PMNode[] = []
+  frag.forEach((n) => {
+    if (n.isText) out.push(code || marks.font.isInSet(n.marks) ? n : n.mark(shown.addToSet(n.marks)))
+    else out.push(n.copy(withShownFonts(n.content, baseFont, n.type.spec.code === true)))
+  })
+  return Fragment.fromArray(out)
+}
+
+/** The plain words a copy puts on the clipboard: a line per line. */
+const copiedText = (slice: Slice): string => slice.content.textBetween(0, slice.content.size, '\n')
+
+/**
+ * What copying whole cards from the board puts on the clipboard as text (`text/html` and
+ * `text/plain`), or null when they hold no line at all. One card gives exactly what Select all and
+ * copy inside it give (the same `clipboardSlice`, serializer and words, through a view of its own
+ * that is never shown). Several cards give their blocks one after another, each card as whole
+ * lines, every character in the font it is shown in.
+ */
+export function textClipboard(sources: readonly TextSource[]): { html: string; text: string } | null {
+  const read: Array<NonNullable<ReturnType<typeof docFromText>>> = []
+  for (const source of sources) {
+    const r = docFromText(source)
+    if (r && textblocksOf(r.doc).length > 0) read.push(r)
+  }
+  if (read.length === 0) return null
+  const only = read.length === 1 ? read[0] : undefined
+  const doc = only?.doc ?? docFromBlocks([])
+  const view = new EditorView(null, {
+    state: EditorState.create({ doc, selection: (only && allText(doc)) || undefined }),
+    transformCopied: (slice, v) => {
+      copyEdges = ''
+      return only ? clipboardSlice(slice, v.state.selection, only.box.font ?? DEFAULT_FONT) : slice
+    },
+    clipboardSerializer,
+    clipboardTextSerializer: copiedText,
+  })
+  try {
+    const blocks: PMNode[] = []
+    if (!only) for (const r of read) withShownFonts(r.doc.content, r.box.font ?? DEFAULT_FONT).forEach((n) => blocks.push(n))
+    const { dom, text } = view.serializeForClipboard(only ? view.state.selection.content() : new Slice(Fragment.fromArray(blocks), 0, 0))
+    return { html: dom.innerHTML, text }
+  } finally {
+    view.destroy()
+  }
+}
+
 export function copiedSlice(slice: Slice): Slice {
   const map = (frag: Fragment): Fragment => {
     const out: PMNode[] = []
     frag.forEach((n) => {
-      if (n.isText) out.push(n.mark(marks.font.removeFromSet(n.marks)))
+      if (n.isText) out.push(n.mark(marks.link.removeFromSet(marks.font.removeFromSet(n.marks))))
       else if (n.type === nodes.heading) {
         const children: PMNode[] = []
-        n.forEach((c) => children.push(c.mark(marks.bold.create().addToSet(marks.font.removeFromSet(c.marks)))))
+        n.forEach((c) => children.push(c.mark(marks.bold.create().addToSet(marks.link.removeFromSet(marks.font.removeFromSet(c.marks))))))
         out.push(nodes.paragraph.create(null, children))
       } else out.push(n.copy(map(n.content)))
     })
@@ -416,6 +465,8 @@ export class EditSession {
   private conversions = new Map<number, Pending | null>()
   /** The content last reported to `onChange` (the stored record's before any). */
   private reported: string
+  /** The press in progress, or the last one, had Ctrl or Cmd held without Shift: its click places a caret (`handleClick`). Set by every press. */
+  private modPress = false
   /** What ProseMirror is pasting or dropping right now (set by its clipboard hooks, read by `transformPasted`). */
   private incoming: 'text' | 'html' | null = null
   /**
@@ -811,6 +862,7 @@ export class EditSession {
     const claimed = resolveEditingShortcut(e, ctx)
     if (!claimed) return false
     if (claimed === 'revert-shortcut') this.revertShortcut()
+    else if (claimed === 'link') this.hooks.onLinkKey?.(this)
     else if (claimed !== 'ignore') {
       if (this.hooks.onFormatKey) this.hooks.onFormatKey(claimed, this)
       else this.toggleMark(claimed)
@@ -931,9 +983,7 @@ export class EditSession {
     let composedMarks: readonly PMMark[]
     if (from === to) composedMarks = applyPending(state.doc.resolve(from).marks(), pendingOf(state), this.baseFont)
     else {
-      const $from = state.doc.resolve(from)
-      const first = $from.parent.isTextblock && $from.parentOffset < $from.parent.content.size ? $from.parent.childAfter($from.parentOffset).node : null
-      composedMarks = first?.isText ? first.marks : [] // a selection starting at a line break: no marks, like the break
+      composedMarks = marksOverSelection(state.doc, from, to) // a selection starting at a line break: no marks, like the break
       if (this.editable) {
         if (state.selection.from !== from || state.selection.to !== to) {
           this.dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to)))
@@ -1179,6 +1229,20 @@ export class EditSession {
     return true
   }
 
+  /**
+   * Links the selected characters outside code blocks to a frame, or with only a caret the whole
+   * link the caret is inside (null: removes those links), as an in-edit undo step of its own.
+   * True when anything changed.
+   */
+  setLink(frame: string | null): boolean {
+    return this.unlessComposing(() => this.runStep(linkCommand(frame)))
+  }
+
+  /** What the Link controls show for the selection or the caret (`selectionLinks`). */
+  links(): LinkReadout {
+    return selectionLinks(this.current)
+  }
+
   /** The font of the selected range, or with only a caret the font of what is typed next. */
   setFont(font: FontId): boolean {
     return this.unlessComposing(() => this.setFontNow(font))
@@ -1390,9 +1454,9 @@ export class EditSession {
 
   /** The marks plain text pasted at the selection of `state` takes: those of its first selected character, or the caret's, with the pending choices. */
   private placeMarks(state: EditorState): readonly PMMark[] {
-    const { $from, empty } = state.selection
+    const { $from, empty, from, to } = state.selection
     const first = !empty && $from.parent.isTextblock && $from.parentOffset < $from.parent.content.size ? $from.parent.childAfter($from.parentOffset).node : null
-    return applyPending(first?.isText ? first.marks : $from.marks(), pendingOf(state), this.baseFont)
+    return applyPending(first?.isText ? marksOverSelection(state.doc, from, to) : $from.marks(), pendingOf(state), this.baseFont)
   }
 
   /**
@@ -1429,7 +1493,10 @@ export class EditSession {
       read.own &&
       data.html !== undefined &&
       (state.selection.empty ? cut !== null && cut.doc.eq(state.doc) && cut.caret === state.selection.from && cut.copy === copyKey(read) : this.copiedKey(state) === copyKey(read))
-    const target = this.pastedBlocks(this.current, read.blocks, read.inline, read.fromHeading, read.own, { openStart: read.openStart, openEnd: read.openEnd, own: read.own, ...(backInPlace ? { backInPlace } : {}) })
+    // A link Yuriful's own copy brings stays only when its frame is on the board now: the one rule for links
+    // to frames that are not there (`keepLinks`, as a load and a board paste apply it).
+    const blocks = keepLinks({ text: '', blocks: read.blocks }, (frame) => this.hooks.hasFrame?.(frame) ?? true).blocks ?? read.blocks
+    const target = this.pastedBlocks(this.current, blocks, read.inline, read.fromHeading, read.own, { openStart: read.openStart, openEnd: read.openEnd, own: read.own, ...(backInPlace ? { backInPlace } : {}) })
     if (!target) {
       // It does not fit: the clipboard's plain text, literally (never converted again), arriving as HTML's
       // characters do; when that does not fit either, nothing changes.
@@ -1626,7 +1693,7 @@ export class EditSession {
     const sel = oldState.selection
     const $at = sel.empty ? oldState.doc.resolve(Math.min(step.from, oldState.doc.content.size)) : sel.$from
     const first = !sel.empty && $at.parent.isTextblock && $at.parentOffset < $at.parent.content.size ? $at.parent.childAfter($at.parentOffset).node : null
-    const set = applyPending(first?.isText ? first.marks : $at.marks(), pending, this.baseFont)
+    const set = applyPending(first?.isText ? marksOverSelection(oldState.doc, sel.from, sel.to) : $at.marks(), pending, this.baseFont)
     const tr = newState.tr
     // Over a selection the settled replacement names the pasted characters (a rebuild replaces whole lines, whose other text keeps its formatting).
     const input = root.getMeta(META.inputRange) as { from: number; to: number } | undefined
@@ -1722,7 +1789,22 @@ export class EditSession {
         editable: () => this.editable,
         handleKeyDown: (_view, e) => this.handleKeyDown(e),
         handleTextInput: (view, from, to, text) => this.handleTextInput(from, to, text, view.composing),
+        // A click whose press had Ctrl or Cmd held is a click: it puts the caret where it lands. ProseMirror's
+        // own rule for it selects the whole block around the click (a node selection), so that the next key
+        // typed replaced the paragraph. Nothing in Yuriful asks for that (a divider is selected by a plain
+        // click on it), and a Ctrl/Cmd+click is how a link is followed, so it must be harmless when it
+        // follows nothing. ProseMirror decides at the press, so the press's modifiers count, whatever is
+        // held when the button comes up (`modPress`, set by every press).
+        handleClick: (view, pos) => {
+          if (!this.modPress) return false
+          this.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(pos))))
+          return true
+        },
         handleDOMEvents: {
+          mousedown: (_view, e) => {
+            this.modPress = e.button === 0 && (e.ctrlKey || e.metaKey) && !e.shiftKey
+            return false
+          },
           keydown: (_view, e) => {
             this.keepMoveToStart()
             this.caretKeyAt = CARET_KEYS.has(e.key) ? performance.now() : -Infinity
@@ -1826,7 +1908,7 @@ export class EditSession {
           return this.draggingOut ? slice : clipboardSlice(slice, view.state.selection, this.baseFont)
         },
         clipboardSerializer,
-        clipboardTextSerializer: (slice) => slice.content.textBetween(0, slice.content.size, '\n'),
+        clipboardTextSerializer: copiedText,
       },
     })
   }

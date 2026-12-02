@@ -1,4 +1,4 @@
-import { DEFAULT_FONT, FONT_IDS, MARKS, canonicalHeadings, canonicalSpans, canonicalTextFormatting, isHeadingLevel, paragraphsOf } from './richText.ts'
+import { DEFAULT_FONT, FONT_IDS, MARKS, canonicalHeadings, canonicalSpans, canonicalTextFormatting, isHeadingLevel, isLinkTarget, paragraphsOf } from './richText.ts'
 import type { TextFormatting } from './richText.ts'
 import type { BlockNode, FontId, InlineRun, ListItemNode, ObjectRecord, TaskItemNode, TextMark, TextRecord, TextSpan } from './types.ts'
 
@@ -70,14 +70,15 @@ function spend(budget: Budget, nodes: number, chars = 0): boolean {
   return budget.nodes <= MAX_NODES && budget.chars <= MAX_TEXT_LENGTH
 }
 
-const sameFormat = (a: InlineRun, b: InlineRun) => RUN_MARKS.every((m) => a[m] === b[m]) && a.font === b.font
+const sameFormat = (a: InlineRun, b: InlineRun) => RUN_MARKS.every((m) => a[m] === b[m]) && a.font === b.font && a.link === b.link
 
 /** One run in canonical key order, or undefined when it is empty. */
-function canonicalRun(text: string, raw: Partial<Record<TextMark, unknown>> & { font?: unknown }, inHeading: boolean, baseFont: FontId): InlineRun | undefined {
+function canonicalRun(text: string, raw: Partial<Record<TextMark, unknown>> & { font?: unknown; link?: unknown }, inHeading: boolean, baseFont: FontId): InlineRun | undefined {
   if (text === '') return undefined
   const run: InlineRun = { text }
   for (const m of RUN_MARKS) if (raw[m] === true && !(m === 'bold' && inHeading)) run[m] = true
   if (isFont(raw.font) && raw.font !== baseFont) run.font = raw.font
+  if (isLinkTarget(raw.link)) run.link = raw.link
   return run
 }
 
@@ -304,7 +305,8 @@ export function blocksToLegacy(blocks: readonly BlockNode[], baseFont: FontId = 
       text += run.text
       for (const m of MARKS) if (run[m]) span[m] = true
       if (run.font) span.font = run.font
-      if (MARKS.some((m) => span[m]) || span.font) rawSpans.push(span)
+      if (run.link) span.link = run.link
+      if (MARKS.some((m) => span[m]) || span.font || span.link) rawSpans.push(span)
     }
   })
   const headings = canonicalHeadings(text, levels)
@@ -356,6 +358,61 @@ export function canonicalTextContent(raw: Record<string, unknown>): TextContent 
   const compact = blocksToLegacy(blocks, baseFont)
   if (compact) return { text: compact.text, ...canonicalTextFormatting(compact.text, { ...box, spans: compact.spans, headings: compact.headings }) }
   return { text: plainTextOf(blocks), ...box, blocks }
+}
+
+// ---- links ---------------------------------------------------------------------------------------
+
+/** Every run of `blocks` mapped by `fn` (paragraphs and headings; code blocks hold no runs), merged again where they became alike. */
+function mapRuns(blocks: readonly BlockNode[], fn: (run: InlineRun) => InlineRun): BlockNode[] {
+  return blocks.map((b): BlockNode => {
+    switch (b.type) {
+      case 'paragraph':
+      case 'heading': {
+        const content: InlineRun[] = []
+        for (const run of b.content ?? []) pushRun(content, fn({ ...run }))
+        return { ...b, ...withContent(content) }
+      }
+      case 'blockquote':
+        return { ...b, blocks: mapRuns(b.blocks, fn) }
+      case 'bulletList':
+      case 'orderedList':
+        return { ...b, items: b.items.map((i) => ({ blocks: mapRuns(i.blocks, fn) })) }
+      case 'taskList':
+        return { ...b, items: b.items.map((i) => ({ checked: i.checked, blocks: mapRuns(i.blocks, fn) })) }
+      default:
+        return b
+    }
+  })
+}
+
+/**
+ * The text with only the links `keep` accepts, in canonical form; the same object when it keeps
+ * them all. The one rule for links to frames that are not there: a load drops links to frames the
+ * board lacks, removing a frame drops the links to it, a paste drops links to frames not on the
+ * board it lands on.
+ */
+export function keepLinks<T extends Pick<TextRecord, 'text' | 'font' | 'spans' | 'headings' | 'blocks'>>(rec: T, keep: (frame: string) => boolean): T {
+  if (!linkTargets(rec).some((id) => !keep(id))) return rec
+  if (rec.blocks) return { ...rec, blocks: mapRuns(rec.blocks, (run) => (run.link !== undefined && !keep(run.link) ? (delete run.link, run) : run)) }
+  const spans = canonicalSpans(rec.text, (rec.spans ?? []).map((s) => (s.link !== undefined && !keep(s.link) ? { ...s, link: undefined } : s)), rec.headings, rec.font ?? DEFAULT_FONT)
+  const out = { ...rec, spans }
+  if (!spans) delete out.spans
+  return out
+}
+
+/** The frames a text links to, in reading order, each once. */
+export function linkTargets(rec: Pick<TextRecord, 'spans' | 'blocks'>): string[] {
+  const out = new Set<string>()
+  const walk = (blocks: readonly BlockNode[]) => {
+    for (const b of blocks) {
+      if (b.type === 'paragraph' || b.type === 'heading') for (const r of b.content ?? []) if (r.link) out.add(r.link)
+      if (b.type === 'blockquote') walk(b.blocks)
+      if (b.type === 'bulletList' || b.type === 'orderedList' || b.type === 'taskList') for (const i of b.items) walk(i.blocks)
+    }
+  }
+  if (rec.blocks) walk(rec.blocks)
+  else for (const s of rec.spans ?? []) if (s.link) out.add(s.link)
+  return [...out]
 }
 
 /** The least fixed height of a text (see `paper.ts`, where it sits beside the paper padding it adds). */

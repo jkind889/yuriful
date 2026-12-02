@@ -2,10 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
 import type { BlockKind, Editor, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
 import { FONT_STACKS } from '../editor/fonts.ts'
-import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../model/doc.ts'
 import type { Align } from '../model/layout.ts'
 import { FONT_IDS, FONT_LABELS, TEXT_PALETTE } from '../model/richText.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
+import type { FrameDestination } from '../model/frameDestinations.ts'
+import { FontSizeField } from './FontSizeField.tsx'
+import { LinkRow } from './LinkRow.tsx'
 import { IconButton } from './IconButton.tsx'
 import {
   AlignCenterIcon,
@@ -115,6 +117,9 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
       >
         <SelectContentsIcon />
         <span>Select with contents</span>
+      </button>
+      <button type="button" className="secondary-btn inspector-btn" title="A new frame of this size, without its contents" onClick={() => editor.duplicateFrameEmpty()}>
+        Duplicate empty
       </button>
       <p className="inspector-note">
         Something belongs to a frame once you move it into the frame. Moving or resizing the frame itself never picks things up.
@@ -233,7 +238,7 @@ const CODE_PLAIN = 'Code blocks are plain text'
  * edit, its caret and its selected range, and typing carries on in the text. Only the size
  * field takes focus, as before.
  */
-function TextPanel({ editor, selection, text, blocks, locked }: { editor: Editor; selection: SelectionInfo; text: TextFormatInfo; blocks: TextBlockInfo; locked: boolean }) {
+function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor: Editor; selection: SelectionInfo; text: TextFormatInfo; blocks: TextBlockInfo; locked: boolean; frames: readonly FrameDestination[] }) {
   const id = useId()
   // Every line concerned is a code block: it holds plain text in Mono, so the marks and fonts do not apply there.
   const inCode = blocks.blocks.codeBlock === 'on'
@@ -267,21 +272,7 @@ function TextPanel({ editor, selection, text, blocks, locked }: { editor: Editor
       {selection.fontSize !== null && (
         <div className="inspector-row">
           <label htmlFor={`${id}-size`}>Font size</label>
-          <input
-            id={`${id}-size`}
-            className="number-input"
-            type="number"
-            inputMode="numeric"
-            min={MIN_FONT_SIZE}
-            max={MAX_FONT_SIZE}
-            step={1}
-            disabled={selection.locked}
-            value={Math.round(selection.fontSize)}
-            onChange={(e) => {
-              const n = e.currentTarget.valueAsNumber
-              if (Number.isFinite(n) && n >= MIN_FONT_SIZE && n <= MAX_FONT_SIZE) editor.setFontSize(n)
-            }}
-          />
+          <FontSizeField editor={editor} id={`${id}-size`} size={selection.fontSize} disabled={selection.locked} />
         </div>
       )}
 
@@ -371,6 +362,9 @@ function TextPanel({ editor, selection, text, blocks, locked }: { editor: Editor
           <DividerIcon />
         </IconButton>
       </div>
+
+      {/* With the controls that act on words, above the whole-box ones, so that it is in view on a short window. */}
+      {selection.textLinks && <LinkRow editor={editor} links={selection.textLinks.links} canLink={selection.textLinks.canLink} frames={frames} locked={locked} />}
 
       <div className="inspector-row">
         <span id={`${id}-align`}>Align</span>
@@ -467,10 +461,12 @@ function LayoutPanel({ editor, layout }: { editor: Editor; layout: NonNullable<S
   )
 }
 
-export function Inspector({ editor, selection, cropping, onReplace }: {
+export function Inspector({ editor, selection, cropping, onReplace, frames }: {
   editor: Editor
   selection: SelectionInfo
   cropping: boolean
+  /** Every frame of the board (the link picker lists them; a link's button shows its frame's name). */
+  frames: readonly FrameDestination[]
   /** The parent owns the file input, which stays mounted while the file dialog is open. */
   onReplace: () => void
 }) {
@@ -548,7 +544,7 @@ export function Inspector({ editor, selection, cropping, onReplace }: {
       )}
 
       {selection.kind === 'text' && selection.text && selection.textBlocks && (
-        <TextPanel editor={editor} selection={selection} text={selection.text} blocks={selection.textBlocks} locked={selection.locked} />
+        <TextPanel editor={editor} selection={selection} text={selection.text} blocks={selection.textBlocks} locked={selection.locked} frames={frames} />
       )}
 
       {selection.layout && <LayoutPanel editor={editor} layout={selection.layout} />}

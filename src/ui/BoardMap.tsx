@@ -60,7 +60,7 @@ export function BoardMap({ editor, state }: { editor: Editor; state: EditorState
   const view = projection && mapViewportRect(state.viewport, state.canvasSize, projection)
   const blocked = state.editingText || state.cropping
   return (
-    <div className="board-map" onKeyDown={(e) => {
+    <div className="board-map" data-clipboard={open ? 'own' : undefined} onKeyDown={(e) => {
       if (!open || !editor.canNavigateFrames()) return
       e.stopPropagation()
       if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.metaKey) return

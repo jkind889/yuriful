@@ -1,6 +1,6 @@
 import { DOMSerializer, Schema } from 'prosemirror-model'
 import type { Mark as PMMark, Node as PMNode, NodeType } from 'prosemirror-model'
-import { DEFAULT_FONT, FONT_IDS, MARKS, canonicalTextFormatting, isHeadingLevel } from '../model/richText.ts'
+import { DEFAULT_FONT, FONT_IDS, MARKS, canonicalTextFormatting, isHeadingLevel, isLinkTarget } from '../model/richText.ts'
 import type { HeadingLevel, Mark, TextFormatting } from '../model/richText.ts'
 import { blocksToLegacy, canonicalTextContent, isListStart, legacyToBlocks, parseBlocks, plainTextOf } from '../model/textDoc.ts'
 import type { TextContent } from '../model/textDoc.ts'
@@ -141,6 +141,22 @@ export const textSchema = new Schema({
       parseDOM: [{ tag: 'span[data-font]', getAttrs: (el) => (isFont(el.getAttribute('data-font')) ? { font: el.getAttribute('data-font') } : false) }],
       toDOM: (mark) => ['span', { 'data-font': mark.attrs.font as string }, 0],
     },
+    // A link to a frame of the board (its id). Not inclusive: what is typed at either end of it is not
+    // linked, what is typed inside it is. Outside the underline mark, so that words also underlined
+    // show one line, the link's (`.yp-link u`). Pasted HTML never carries it: the paste allowlist
+    // (`htmlToBlocks`) and a drop (`copiedSlice`) leave it out.
+    link: {
+      inclusive: false,
+      attrs: {
+        frame: {
+          validate: (v: unknown) => {
+            if (!isLinkTarget(v)) throw new RangeError(`link ${String(v)} is not a frame id`)
+          },
+        },
+      },
+      parseDOM: [{ tag: 'span[data-link]', getAttrs: (el) => (isLinkTarget(el.getAttribute('data-link')) ? { frame: el.getAttribute('data-link') } : false) }],
+      toDOM: (mark) => ['span', { 'data-link': mark.attrs.frame as string, class: 'yp-link' }, 0],
+    },
     bold: { parseDOM: [{ tag: 'strong' }], toDOM: () => ['strong', 0] },
     italic: { parseDOM: [{ tag: 'em' }], toDOM: () => ['em', 0] },
     underline: { parseDOM: [{ tag: 'u' }], toDOM: () => ['u', 0] },
@@ -179,6 +195,7 @@ export const nodes = {
 }
 export const marks = {
   font: textSchema.marks.font!,
+  link: textSchema.marks.link!,
   bold: textSchema.marks.bold!,
   italic: textSchema.marks.italic!,
   underline: textSchema.marks.underline!,
@@ -206,10 +223,16 @@ export function fontOf(set: readonly PMMark[]): FontId | undefined {
   return set.find((m) => m.type === marks.font)?.attrs.font as FontId | undefined
 }
 
+/** The frame a mark set links to, if any. */
+export function linkOf(set: readonly PMMark[]): string | undefined {
+  return set.find((m) => m.type === marks.link)?.attrs.frame as string | undefined
+}
+
 /** The marks of a run, as a ProseMirror mark set. */
-export function marksOfRun(run: Partial<Record<TextMark, true | undefined>> & { font?: FontId }): readonly PMMark[] {
+export function marksOfRun(run: Partial<Record<TextMark, true | undefined>> & { font?: FontId; link?: string }): readonly PMMark[] {
   let set: readonly PMMark[] = []
   if (run.font) set = marks.font.create({ font: run.font }).addToSet(set)
+  if (run.link) set = marks.link.create({ frame: run.link }).addToSet(set)
   for (const m of RUN_MARKS) if (run[m]) set = marks[m].create().addToSet(set)
   return set
 }
@@ -220,6 +243,8 @@ function runOf(node: PMNode): InlineRun {
   for (const m of RUN_MARKS) if (marks[m].isInSet(node.marks)) run[m] = true
   const font = fontOf(node.marks)
   if (font) run.font = font
+  const link = linkOf(node.marks)
+  if (link) run.link = link
   return run
 }
 
@@ -455,6 +480,6 @@ export function renderStaticInto(el: HTMLElement, doc: PMNode) {
 }
 
 /** The record's run marks as a mark readout key (for comparing runs). */
-export function runKey(run: Partial<Record<Mark | 'code', true | undefined>> & { font?: FontId }): string {
-  return `${RUN_MARKS.map((m) => (run[m] ? 1 : 0)).join('')}|${run.font ?? ''}`
+export function runKey(run: Partial<Record<Mark | 'code', true | undefined>> & { font?: FontId; link?: string }): string {
+  return `${RUN_MARKS.map((m) => (run[m] ? 1 : 0)).join('')}|${run.font ?? ''}|${run.link ?? ''}`
 }

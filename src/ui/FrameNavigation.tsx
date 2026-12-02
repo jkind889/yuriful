@@ -8,7 +8,8 @@ import './frameNavigation.css'
 const searchKey = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').trim().toLowerCase().replace(/\s+/g, ' ')
 const coordinate = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 
-function FrameSearch({ id, frames, onJump }: {
+/** Search and pick a frame: the Jump panel's list, also the text panel's link picker. */
+export function FrameSearch({ id, frames, onJump }: {
   id: string
   frames: readonly FrameDestination[]
   onJump: (id: string) => void
@@ -159,6 +160,7 @@ export function FrameNavigator({ editor, state }: { editor: Editor; state: Edito
   return (
     <div
       className="frame-nav"
+      data-clipboard={expanded ? 'own' : undefined}
       ref={wrapper}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
       onKeyDown={(e) => {
@@ -240,6 +242,7 @@ function TourDialog({ session, onClose }: { session: FrameTourSession; onClose: 
     <dialog
       ref={dialog}
       className="frame-tour-dialog"
+      data-clipboard="own"
       aria-label="Frame tour"
       onCancel={(e) => { e.preventDefault(); close() }}
       onPaste={(e) => { e.preventDefault(); e.stopPropagation() }}

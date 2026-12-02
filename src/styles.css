@@ -1269,6 +1269,18 @@ button:disabled {
 .yuriful-prose span[data-font] {
   line-height: 0;
 }
+/* A link to a frame: a thin underline in the accent colour (ACCENT), drawn without changing the
+   layout; words also underlined show only the link's line */
+.yuriful-prose .yp-link {
+  text-decoration-line: underline;
+  text-decoration-color: #6c7bf2;
+  text-decoration-thickness: max(1px, 0.05em);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.1em;
+}
+.yuriful-prose .yp-link u {
+  text-decoration-line: none;
+}
 .yuriful-prose .yp-nowrap {
   white-space: nowrap;
 }
@@ -1418,4 +1430,45 @@ button:disabled {
 .scene-text.has-paper.is-editing {
   outline: 1.5px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* ---- the text panel's Link row and its picker ---- */
+.link-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* Link to frame… and Remove link side by side; each linked frame's button on a row of its own */
+.link-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.link-actions .inspector-btn {
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.link-follow {
+  grid-column: 1 / -1;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+/* The picker floats beside the right column, level with its top: always in view, and opening it
+   changes the height of nothing (the panel scrolls inside itself and would hide it). */
+.side-stack > .link-picker {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  z-index: 20;
+  pointer-events: auto;
+}
+.link-picker .frame-nav-panel {
+  position: static;
+  width: 300px;
+}
+.link-picker .frame-nav-results {
+  max-height: min(288px, calc(100vh - 200px));
 }

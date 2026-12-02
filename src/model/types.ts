@@ -67,6 +67,8 @@ export interface TextSpan {
   underline?: true
   strike?: true
   font?: FontId
+  /** A link to a frame of the same board: its id (1 to 64 characters). A character has at most one. */
+  link?: string
 }
 
 /** An inline mark of a rich text run. `code` exists only in the rich (`blocks`) form. */
@@ -83,6 +85,8 @@ export interface InlineRun {
   code?: true
   /** Present only when different from the box's base font. */
   font?: FontId
+  /** A link to a frame of the same board (see `TextSpan.link`). */
+  link?: string
 }
 
 export interface ListItemNode {

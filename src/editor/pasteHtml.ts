@@ -1,4 +1,4 @@
-import { FONT_IDS } from '../model/richText.ts'
+import { FONT_IDS, isLinkTarget } from '../model/richText.ts'
 import { MAX_BLOCK_DEPTH, isListStart } from '../model/textDoc.ts'
 import type { BlockNode, FontId, InlineRun } from '../model/types.ts'
 
@@ -18,8 +18,9 @@ import type { BlockNode, FontId, InlineRun } from '../model/types.ts'
  *   table cells...) as a line; comments are nothing;
  * - inline: bold, italic, underline and strikethrough (also from inline `style`, on any element
  *   around the text, a list included), `code` (inline code; `kbd`, `samp` and the like are only
- *   text), `br` (a line break), links unwrapped to their text, and `data-font` on a `span` when it
- *   names one of `FONT_IDS`, only in Yuriful's own copy (`YURIFUL_COPY`): outside text never brings a font.
+ *   text), `br` (a line break), web links unwrapped to their text, and, only in Yuriful's own copy
+ *   (`YURIFUL_COPY`), `data-font` on a `span` when it names one of `FONT_IDS` and `data-link` on a
+ *   `span` (a link to a frame): outside text never brings a font or a link.
  * Lists and quotes nested deeper than storage keeps (`MAX_BLOCK_DEPTH`) stay at the deepest level
  * they can. A heading's text never stores bold. Whitespace: runs of spaces are kept; whitespace
  * that runs across a line break of the HTML source becomes one space; inside `pre` line breaks are
@@ -56,7 +57,7 @@ export interface PastedHtml {
    * line holding `**x**` comes back as `**x**`.
    */
   plain: boolean
-  /** It is Yuriful's own copy (`YURIFUL_COPY`): its fonts are read, each character's as it was shown. */
+  /** It is Yuriful's own copy (`YURIFUL_COPY`): its fonts and links are read, each character's as it was shown. */
   own: boolean
   /** Yuriful's own copy across lines whose first (last) edge fell inside a line: that partial line joins the line it is pasted into. */
   openStart: boolean
@@ -92,6 +93,10 @@ function marksOf(el: Element, inherited: Marks, fonts: boolean): Marks {
   }
   const font = fonts && el.localName === 'span' ? el.getAttribute('data-font') : null
   if (font && (FONT_IDS as readonly string[]).includes(font)) m.font = font as FontId
+  // A link's frame, read like a font: only from Yuriful's own copy. The session keeps it only when that
+  // frame is on the board (`keepLinks`), so a forged marker gains no more than a link to a frame there.
+  const link = fonts && el.localName === 'span' ? el.getAttribute('data-link') : null
+  if (isLinkTarget(link)) m.link = link
   return m
 }
 

@@ -692,7 +692,7 @@ function generating<T>(mode: (typeof MODES)[number], body: () => T): T {
   }
 }
 
-/** A short line of text, sometimes with marks (bold, italic, inline code) and fonts. */
+/** A short line of text, sometimes with marks (bold, italic, inline code), fonts and links to frames. */
 function line(r: Rand, kind: 'paragraph' | 'heading'): BlockNode {
   const words = ['a', 'bc', 'def', 'gh', 'ij k']
   const runs: InlineRun[] = []
@@ -704,6 +704,7 @@ function line(r: Rand, kind: 'paragraph' | 'heading'): BlockNode {
     if (m === 2) run.italic = true
     if (m === 3) run.code = true
     if (m === 4) run.font = r.pick(['serif', 'mono'] as const)
+    if (m === 5) run.link = r.pick(['F1', 'F2'])
     runs.push(run)
   }
   const merged = runs.length > 0 ? { content: runs } : {}
@@ -817,7 +818,7 @@ function compactText(r: Rand): TextSource | null {
   const lines = Array.from({ length: n }, () => r.pick(GEN === 'ordinary' ? ['a', 'bc d', 'ef', '', 'gh'] : ['a', 'bc d', 'e\rf', '', 'gh']))
   let text = lines[0]!
   for (let i = 1; i < n; i++) text += r.pick(['\r\n', '\r\n', '\n']) + lines[i]
-  const spans = text.length > 1 && r.int(2) === 0 ? [{ start: 0, end: 1 + r.int(text.length - 1), ...(r.int(2) ? { bold: true } : { font: 'serif' as const }) }] : undefined
+  const spans = text.length > 1 && r.int(2) === 0 ? [{ start: 0, end: 1 + r.int(text.length - 1), ...r.pick([{ bold: true }, { font: 'serif' as const }, { link: 'F1' }]) }] : undefined
   const headings = r.int(3) === 0 ? Array.from({ length: n }, () => r.pick([0, 0, 1, 2])) : undefined
   const record = canonicalTextContent({ text, spans, headings } as unknown as Record<string, unknown>)
   return record as TextSource | null
@@ -1123,7 +1124,7 @@ function charMarks(doc: PMNode): Array<{ marks: string; code: boolean; heading: 
   textblocksOf(doc).forEach(({ node }, i) => {
     if (i > 0) out.push(null)
     node.forEach((child) => {
-      const marks = child.marks.map((m) => (m.type.name === 'font' ? `font:${m.attrs.font as string}` : m.type.name)).sort().join(',')
+      const marks = child.marks.map((m) => (m.type.name === 'font' ? `font:${m.attrs.font as string}` : m.type.name === 'link' ? `link:${m.attrs.frame as string}` : m.type.name)).sort().join(',')
       for (let k = 0; k < (child.text ?? '').length; k++) {
         if (node.type.spec.code && child.text![k] === '\n') out.push(null)
         else out.push({ marks, code: node.type.spec.code === true, heading: node.type === nodes.heading })
@@ -1480,7 +1481,7 @@ describe('paste, seeded and randomised', () => {
                       for (const b of list) {
                         if (b.type === 'paragraph' || b.type === 'heading') {
                           if (b.type === 'heading') own.add('bold') // a heading's text arrives bold where it is not a heading
-                          for (const r of b.content ?? []) for (const k of Object.keys(r)) if (k !== 'text' && k !== 'font') own.add(k)
+                          for (const r of b.content ?? []) for (const k of Object.keys(r)) if (k !== 'text' && k !== 'font') own.add(k === 'link' ? `link:${r.link}` : k)
                         } else if (b.type === 'blockquote') collect(b.blocks)
                         else if (b.type === 'bulletList' || b.type === 'orderedList' || b.type === 'taskList') for (const it of b.items) collect(it.blocks)
                       }

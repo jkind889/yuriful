@@ -31,6 +31,11 @@ export const FONT_LABELS: Readonly<Record<FontId, string>> = {
 export const DEFAULT_FONT: FontId = 'sans'
 const isFont = (value: unknown): value is FontId => FONT_IDS.includes(value as FontId)
 
+/** The longest frame id a link may name. */
+export const MAX_LINK_LENGTH = 64
+/** A link's stored value: the id of a frame, a non-empty string of at most `MAX_LINK_LENGTH` characters. Anything else is dropped. */
+export const isLinkTarget = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= MAX_LINK_LENGTH
+
 /** The default ink of a text. Never stored: a text in this colour has no `color`. */
 export const DEFAULT_TEXT_COLOR = '#1d2230'
 
@@ -129,6 +134,19 @@ export function canonicalSpans(text: string, raw: unknown, headings?: readonly n
   // How many valid spans cover each code unit, per mark (a difference array, summed below).
   const cover = MARKS.map(() => new Int32Array(text.length + 1))
   const fontCover = new Map<FontId, Int32Array>()
+  // A link on each code unit: the first valid span (in list order) that names one wins.
+  const unitLink: Array<string | undefined> = []
+  const free = new Int32Array(text.length + 1).map((_, i) => i)
+  const nextFree = (k: number): number => {
+    let r = k
+    while (free[r] !== r) r = free[r]!
+    for (let c = k; c !== r; ) {
+      const n = free[c]!
+      free[c] = r
+      c = n
+    }
+    return r
+  }
   let any = false
   for (let i = 0; i < raw.length; i++) {
     const s: unknown = raw[i]
@@ -148,6 +166,14 @@ export function canonicalSpans(text: string, raw: unknown, headings?: readonly n
       if (!counts) fontCover.set(s.font, (counts = new Int32Array(text.length + 1)))
       counts[a] = (counts[a] ?? 0) + 1
       counts[b] = (counts[b] ?? 0) - 1
+      any = true
+    }
+    if (isLinkTarget(s.link)) {
+      // Each unit is filled once: `nextFree` skips the units already filled (near-linear on any list).
+      for (let k = nextFree(a); k < b; k = nextFree(k + 1)) {
+        unitLink[k] = s.link
+        free[k] = k + 1
+      }
       any = true
     }
   }
@@ -175,11 +201,13 @@ export function canonicalSpans(text: string, raw: unknown, headings?: readonly n
   return spansFromCharStyles(text, headings, (a, b) => {
     let mask = 0
     let font: FontId | undefined
+    let link: string | undefined
     for (let k = a; k < b; k++) {
       mask |= unitMask[k] ?? 0
       font ??= unitFont[k]
+      link ??= unitLink[k]
     }
-    return { mask, font: font === baseFont ? undefined : font }
+    return { mask, font: font === baseFont ? undefined : font, link }
   })
 }
 
@@ -187,6 +215,8 @@ export interface CharStyle {
   mask: number
   /** An override of the box font. */
   font?: FontId
+  /** The frame this character links to. */
+  link?: string
 }
 
 /**
@@ -206,7 +236,7 @@ export function spansFromCharStyles(text: string, headings: readonly number[] | 
     p.chars.forEach((a, k) => {
       const b = p.chars[k + 1] ?? p.end
       const style = styleOf(a, b)
-      units.push({ start: a, end: b, mask: (style?.mask ?? 0) & keep & 15, font: style?.font, isBreak: false })
+      units.push({ start: a, end: b, mask: (style?.mask ?? 0) & keep & 15, font: style?.font, link: style?.link, isBreak: false })
     })
     const next = paras[pi + 1]
     if (next) units.push({ start: p.end, end: next.start, mask: 0, isBreak: true })
@@ -224,21 +254,23 @@ export function spansFromCharStyles(text: string, headings: readonly number[] | 
     if (u.isBreak) {
       u.mask = (before?.mask ?? 0) & (after[i]?.mask ?? 0)
       u.font = before?.font === after[i]?.font ? before?.font : undefined
+      u.link = before?.link === after[i]?.link ? before?.link : undefined
     } else before = u
   })
 
   const out: TextSpan[] = []
   let lastMask = 0
   for (const u of units) {
-    if (u.mask === 0 && !u.font) continue
+    if (u.mask === 0 && !u.font && !u.link) continue
     const last = out[out.length - 1]
-    if (last && last.end === u.start && lastMask === u.mask && last.font === u.font) {
+    if (last && last.end === u.start && lastMask === u.mask && last.font === u.font && last.link === u.link) {
       last.end = u.end
       continue
     }
     const span: TextSpan = { start: u.start, end: u.end }
     for (const m of MARKS) if (u.mask & BIT[m]) span[m] = true
     if (u.font) span.font = u.font
+    if (u.link) span.link = u.link
     out.push(span)
     lastMask = u.mask
   }
@@ -469,7 +501,7 @@ function styledCharacters(text: string, spans: readonly TextSpan[] | undefined):
       while (si < list.length && list[si]!.end <= a) si++
       const span = list[si]
       const style = span && span.start < b ? span : undefined
-      out.push({ start: a, end: b, line, mask: style ? markMask(style) : 0, font: style?.font })
+      out.push({ start: a, end: b, line, mask: style ? markMask(style) : 0, font: style?.font, link: style?.link })
     })
   })
   return out

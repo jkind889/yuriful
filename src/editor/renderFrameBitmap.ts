@@ -269,6 +269,18 @@ export const PROSE_CSS = `
 .yuriful-prose span[data-font] {
   line-height: 0;
 }
+/* A link to a frame: a thin underline in the accent colour (ACCENT), drawn without changing the
+   layout; words also underlined show only the link's line */
+.yuriful-prose .yp-link {
+  text-decoration-line: underline;
+  text-decoration-color: #6c7bf2;
+  text-decoration-thickness: max(1px, 0.05em);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.1em;
+}
+.yuriful-prose .yp-link u {
+  text-decoration-line: none;
+}
 .yuriful-prose .yp-nowrap {
   white-space: nowrap;
 }
