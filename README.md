@@ -235,7 +235,7 @@ Select items and press `Ctrl/Cmd+C` to copy them or `Ctrl/Cmd+X` to cut them (th
 
 A cut removes what it copied, as one undo step, so cut then paste moves things. A locked item is never cut: one owned by a cut frame stays on the board, loose. A locked selection copies and cuts nothing.
 
-Copied texts also go on the clipboard as words. Paste a copied card into a text you are editing and its headings, lists, quotes, marks and fonts come with it; `Ctrl/Cmd+Shift+V` there gives the plain words, and so does pasting into another app. The same copy pastes again after you delete the originals or reload the page, as long as their pictures are still on the board; a picture that is not is left out with a message, and its caption arrives as an ordinary text. A picture you cut is one of these once the page has been reloaded: paste it before you reload. Words or pictures copied from elsewhere are not added to the board.
+Copied texts also go on the clipboard as words. Paste a copied card into a text you are editing and its headings, lists, quotes, marks and fonts come with it; `Ctrl/Cmd+Shift+V` there gives the plain words, and so does pasting into another app. The same copy pastes again after you delete the originals or reload the page, as long as their pictures are still on the board; a picture that is not is left out with a message, and its caption arrives as an ordinary text. A picture you cut is one of these once the page has been reloaded: paste it before you reload. Plain text copied from elsewhere pastes onto the board as a new, selected text box (keeping its line breaks and Unicode as plain text, with no HTML or Markdown parsing, and without opening it for editing), centred on the pointer or view and belonging to any frame it lands in; an image URL copied as text pastes as text. Pictures copied from elsewhere are not added to the board yet.
 
 While you are editing a text or typing in a field, `Ctrl/Cmd+C`, `X` and `V` act on that text or field, as before.
 
@@ -431,7 +431,7 @@ Shortcuts never fire while you are typing in a field or editing text (copy, cut 
 | `Delete` / `Backspace`      | Delete selection               |
 | `Ctrl/Cmd+A`                | Select all                     |
 | `Ctrl/Cmd+D`                | Duplicate the selection        |
-| `Ctrl/Cmd+C` / `X` / `V`    | Copy / cut / paste the selected items (in a text or field you are typing in: its own copy, cut and paste) |
+| `Ctrl/Cmd+C` / `X` / `V`    | Copy / cut / paste the selected items, or paste external plain text onto the board (in a text or field you are typing in: its own copy, cut and paste) |
 | `[` / `]`                   | Send backward / bring forward (frames stay behind content) |
 | `Ctrl/Cmd+[` / `]`          | Send to back / bring to front  |
 | `Ctrl/Cmd+Shift+L`          | Lock the selection; unlock a locked one |

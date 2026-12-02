@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyDoc } from '../model/doc.ts'
+import { MAX_TEXT_LENGTH } from '../model/textDoc.ts'
 import type { BlockNode, BoardDoc, FrameRecord, ImageRecord, ObjectRecord, StoredAsset, TextRecord } from '../model/types.ts'
 import { resolveShortcut } from '../input/shortcuts.ts'
 import { BOARD_CLIPBOARD_TYPE, decodeBoardClipboard, encodeBoardClipboard } from './boardClipboard.ts'
-import { Editor } from './Editor.ts'
+import { BARE_NEW_TEXT_KEY, Editor } from './Editor.ts'
 import { idOf } from './objects.ts'
 import { canvasOf, press, release, tick } from './testing/drive.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
@@ -214,13 +215,14 @@ describe('who owns a clipboard event (C1)', () => {
     const count = () => b.canvas.objects.length
     const n = count()
 
-    // a text being edited: copy, cut and paste are the text's
+    // a text being edited: copy, cut and paste (internal or external plain text) are the text's
     b.select('n')
     startEditing(b.editor, b.obj('n'))
     expect(b.editor.getState().editingText).toBe(true)
     expect(copy()).toMatchObject({ prevented: false })
     expect(cut()).toMatchObject({ prevented: false })
     expect(paste(new Map(payload))).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/plain', 'External text']]))).toMatchObject({ prevented: false })
     expect(count()).toBe(n)
     b.editor.setTool('select')
 
@@ -230,7 +232,8 @@ describe('who owns a clipboard event (C1)', () => {
     document.body.appendChild(input)
     expect(copy(input)).toMatchObject({ prevented: false })
     expect(paste(new Map(payload), input)).toMatchObject({ prevented: false })
-    // a panel that keeps its own clipboard (the Frame tour, an open Jump or Board map panel)
+    expect(paste(new Map([['text/plain', 'External text']]), input)).toMatchObject({ prevented: false })
+    // a panel that keeps its own clipboard (the Frame tour, an open Jump, Board map or inline frame link picker)
     const panel = document.createElement('div')
     panel.setAttribute('data-clipboard', 'own')
     const button = document.createElement('button')
@@ -238,6 +241,7 @@ describe('who owns a clipboard event (C1)', () => {
     document.body.appendChild(panel)
     expect(copy(button)).toMatchObject({ prevented: false })
     expect(paste(new Map(payload), button)).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/plain', 'External text']]), button)).toMatchObject({ prevented: false })
     expect(count()).toBe(n)
 
     // mid-gesture
@@ -245,6 +249,7 @@ describe('who owns a clipboard event (C1)', () => {
     expect(copy()).toMatchObject({ prevented: false })
     expect(cut()).toMatchObject({ prevented: false })
     expect(paste(new Map(payload))).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/plain', 'External text']]))).toMatchObject({ prevented: false })
     release(b.canvas, transform)
     await tick()
     expect(count()).toBe(n)
@@ -255,6 +260,7 @@ describe('who owns a clipboard event (C1)', () => {
     expect(b.editor.getState().cropping).toBe(true)
     expect(copy()).toMatchObject({ prevented: false })
     expect(paste(new Map(payload))).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/plain', 'External text']]))).toMatchObject({ prevented: false })
     expect(b.editor.getState().cropping).toBe(true)
     b.editor.cancelCrop()
     expect(count()).toBe(n)
@@ -265,6 +271,7 @@ describe('who owns a clipboard event (C1)', () => {
     const made = make(FRAMES, OBJECTS)
     const init = made.editor.init()
     expect(paste(payload())).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/plain', 'Before load']]))).toMatchObject({ prevented: false })
     made.store.releaseLoad()
     await init
     expect(made.canvas.objects).toHaveLength(FRAMES.length + OBJECTS.length)
@@ -274,6 +281,7 @@ describe('who owns a clipboard event (C1)', () => {
     expect(ro.editor.getState().readOnly).not.toBeNull()
     const shown = ro.canvas.objects.length
     expect(paste(payload())).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/plain', 'Read only']]))).toMatchObject({ prevented: false })
     expect(ro.canvas.objects).toHaveLength(shown)
     await flush()
     expect(ro.store.attempts).toHaveLength(0)
@@ -442,10 +450,11 @@ describe('paste (C5 to C7, C9 to C12)', () => {
     expect(b.editor.getState().canUndo).toBe(false)
   })
 
-  it('does nothing at all with unreadable, malformed or oversized data, and never throws (C9)', async () => {
+  it('does nothing at all with unreadable, malformed or oversized internal data, even with text/plain beside it, and never throws (C9)', async () => {
     const b = await board()
     const tooDeep = (n: number): BlockNode => (n === 0 ? { type: 'paragraph', content: [{ text: 'x' }] } : { type: 'blockquote', blocks: [tooDeep(n - 1)] })
     const bad = [
+      '',
       '{',
       'null',
       '[]',
@@ -456,20 +465,110 @@ describe('paste (C5 to C7, C9 to C12)', () => {
       encodeBoardClipboard({ frames: [], objects: [txt('a', 0, 0, 'x'), txt('a', 0, 0, 'y')] }, ['a']),
     ]
     for (const raw of bad) {
-      expect(() => paste(new Map([[BOARD_CLIPBOARD_TYPE, raw]]))).not.toThrow()
+      expect(() => paste(new Map([[BOARD_CLIPBOARD_TYPE, raw], ['text/plain', 'Should not fall back']]))).not.toThrow()
     }
     expect(b.canvas.objects).toHaveLength(FRAMES.length + OBJECTS.length)
     expect(b.editor.getState().canUndo).toBe(false)
   })
 
-  it('does nothing with a clipboard that holds no Yuriful records (C10)', async () => {
+  it('pastes external text/plain as one ordinary selected text box without autoediting, preserving newlines and Unicode with no HTML or Markdown parsing', async () => {
     const b = await board()
-    b.select('n')
-    expect(paste(new Map([['text/plain', 'Butterfly (나비)'], ['text/html', '<p>Butterfly</p>']]))).toMatchObject({ prevented: false })
-    expect(b.canvas.objects).toHaveLength(FRAMES.length + OBJECTS.length)
+    const before = b.doc()
+    b.pointAt(1200, 150) // inside UNFORGIVEN
+    const raw = '# Heading\r\n- **Butterfly** (나비) 🎶\rhttps://example.com/cover.png'
+    expect(paste(new Map([['text/plain', raw], ['text/html', '<h1>Ignored</h1><p><b>HTML</b></p>']]))).toMatchObject({ prevented: true })
+    const after = b.doc()
+    expect(after.objects).toHaveLength(OBJECTS.length + 1)
+    const added = after.objects.at(-1) as TextRecord
+    expect(added).toMatchObject({
+      type: 'text',
+      text: '# Heading\n- **Butterfly** (나비) 🎶\nhttps://example.com/cover.png',
+      fontSize: 24,
+      angle: 0,
+      frameId: 'U',
+    })
+    expect(added.blocks).toBeUndefined()
+    expect(added.spans).toBeUndefined()
+    expect(added.headings).toBeUndefined()
+    expect(added.locked).toBeUndefined()
+    expect(b.selected()).toEqual([added.id])
+    expect(b.editor.getState().editingText).toBe(false)
+    expect(boxOf(b, [added.id]).cx).toBeCloseTo(1200, 1)
+    expect(boxOf(b, [added.id]).cy).toBeCloseTo(150, 1)
+
+    await flush()
+    expect(b.store.attempts.length).toBeGreaterThan(0)
+    b.editor.undo()
+    expect(b.doc()).toEqual(before)
+    expect(b.editor.getState().canUndo).toBe(false)
+    b.editor.redo()
+    expect(b.doc()).toEqual(after)
   })
 
-  it('pastes once per press: an auto-repeating Ctrl/Cmd+V adds nothing more (C11)', async () => {
+  it('centres external text on the view when the pointer is outside the board, staggers repeats, keeps image URLs as text, and uses paper when enabled', async () => {
+    const prevBare = localStorage.getItem(BARE_NEW_TEXT_KEY)
+    localStorage.removeItem(BARE_NEW_TEXT_KEY)
+    try {
+      const b = await board()
+      const panel = document.createElement('div')
+      document.body.appendChild(panel)
+      b.pointAt(10, 10, panel)
+      const url = 'https://example.com/images/album-cover.png'
+      expect(paste(new Map([['text/plain', url]]))).toMatchObject({ prevented: true })
+      const first = b.doc().objects.at(-1) as TextRecord
+      expect(first).toMatchObject({ type: 'text', text: url, surface: 'card' })
+      const vp = b.editor.getViewport()
+      const canvas = b.canvas as unknown as { getWidth(): number; getHeight(): number }
+      const box = boxOf(b, [first.id])
+      expect(box.cx).toBeCloseTo((canvas.getWidth() / 2 - vp.panX) / vp.zoom, 1)
+      expect(box.cy).toBeCloseTo((canvas.getHeight() / 2 - vp.panY) / vp.zoom, 1)
+
+      expect(paste(new Map([['text/plain', url]]))).toMatchObject({ prevented: true })
+      const second = b.doc().objects.at(-1) as TextRecord
+      expect(second.left - first.left).toBeCloseTo(24, 2)
+      expect(second.top - first.top).toBeCloseTo(24, 2)
+
+      // Over empty canvas: loose (no frameId).
+      b.pointAt(800, 900)
+      expect(paste(new Map([['text/plain', 'Loose external']]))).toMatchObject({ prevented: true })
+      expect((b.doc().objects.at(-1) as TextRecord).frameId).toBeUndefined()
+    } finally {
+      if (prevBare !== null) localStorage.setItem(BARE_NEW_TEXT_KEY, prevBare)
+    }
+  })
+
+  it('ignores blank, HTML-only, image-only, and oversized external clipboard payloads', async () => {
+    const b = await board()
+    expect(paste(new Map([['text/plain', '']]))).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/plain', '   \n\t\r\n  ']]))).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/html', '<p>Only HTML</p>']]))).toMatchObject({ prevented: false })
+    expect(paste(new Map([['image/png', 'binary']]))).toMatchObject({ prevented: false })
+    expect(paste(new Map([['text/plain', 'x'.repeat(MAX_TEXT_LENGTH + 1)]]))).toMatchObject({ prevented: true })
+    expect(b.canvas.objects).toHaveLength(FRAMES.length + OBJECTS.length)
+    expect(b.editor.getState().canUndo).toBe(false)
+    await flush()
+    expect(b.store.attempts).toHaveLength(0)
+
+    // Exactly at MAX_TEXT_LENGTH is accepted.
+    expect(paste(new Map([['text/plain', 'x'.repeat(MAX_TEXT_LENGTH)]]))).toMatchObject({ prevented: true })
+    expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
+    expect((b.doc().objects.at(-1) as TextRecord).text).toHaveLength(MAX_TEXT_LENGTH)
+  })
+
+  it('preserves internal object paste precedence over text/plain on the same clipboard', async () => {
+    const b = await board()
+    b.select('r')
+    const { data } = copy()
+    expect(data.has(BOARD_CLIPBOARD_TYPE)).toBe(true)
+    expect(data.has('text/plain')).toBe(true)
+    b.pointAt(800, 900)
+    expect(paste(new Map(data))).toMatchObject({ prevented: true })
+    const added = b.doc().objects.at(-1) as TextRecord
+    expect(added.blocks).toEqual(REVIEW)
+    expect(added.fontSize).toBe(24)
+  })
+
+  it('pastes once per press: an auto-repeating Ctrl/Cmd+V adds nothing more for internal or external paste (C11)', async () => {
     const b = await board()
     b.select('n')
     const { data } = copy()
@@ -477,11 +576,11 @@ describe('paste (C5 to C7, C9 to C12)', () => {
     paste(new Map(data))
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', ctrlKey: true, repeat: true }))
     paste(new Map(data))
-    paste(new Map(data))
+    paste(new Map([['text/plain', 'Repeated external']]))
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'v', code: 'KeyV' }))
     expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', ctrlKey: true }))
-    paste(new Map(data))
+    paste(new Map([['text/plain', 'Single external']]))
     expect(b.doc().objects).toHaveLength(OBJECTS.length + 2)
   })
 })

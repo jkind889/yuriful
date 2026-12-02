@@ -54,7 +54,7 @@ import type { Layout } from '../model/layout.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
 import type { BlockKind } from './textRules.ts'
 export type { BlockKind } from './textRules.ts'
-import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
+import { isBlankTextDoc, keepLinks, MAX_TEXT_LENGTH } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
 import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
@@ -3862,23 +3862,65 @@ export class Editor {
     if (cut) this.removeSelection(true)
   }
 
+  private pasteTargetPoint(): Point {
+    const rect = this.host.getBoundingClientRect()
+    return this.pointer ? screenToScene(this.getViewport(), { x: this.pointer.x - rect.left, y: this.pointer.y - rect.top }) : this.viewCenterScene()
+  }
+
   /**
-   * Paste outside an edit (rules C5 to C12): the board's own records on the clipboard are added as
-   * copies (`addCopies`), centred on the pointer when it is over the board, else on the centre of the
-   * view. Anything else on the clipboard, data that would not load as a board, or a held key's
-   * repeat, adds nothing.
+   * External plain text pasted onto the board outside an edit: creates one ordinary, selected
+   * text box without entering edit mode, preserving newlines and Unicode with no HTML or Markdown
+   * parsing, and reusing the pointer/view-centre placement, staggering, frame ownership, undo and
+   * persistence of `addCopies`.
+   */
+  private pasteExternalText(text: string, at: Point): boolean {
+    if (isBlankTextDoc({ text }) || text.length > MAX_TEXT_LENGTH) return false
+    const fontSize = this.newTextFontSize()
+    const surface = newTextSurface()
+    const pad = paperPad({ fontSize, surface })
+    const rec: TextRecord = {
+      id: newId(),
+      type: 'text',
+      text,
+      fontSize,
+      width: roundPositive(fontSize * 10 + 2 * pad.x),
+      angle: 0,
+      left: 0,
+      top: 0,
+      ...(surface && { surface }),
+    }
+    return this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at })
+  }
+
+  /**
+   * Paste outside an edit (rules C5 to C12): the board's own records on the clipboard take
+   * precedence and are added as copies (`addCopies`), centred on the pointer when it is over the
+   * board, else on the centre of the view; an invalid internal payload stays a no-op. Otherwise,
+   * external `text/plain` creates one ordinary selected text box with the same placement, frame
+   * ownership, limits, undo and persistence. Image-only or blank data, or a held key's repeat,
+   * adds nothing.
    */
   private pasteFromClipboard(e: ClipboardEvent) {
-    if (!e.clipboardData || !this.ownsClipboardEvent(e)) return
-    const raw = e.clipboardData.getData(BOARD_CLIPBOARD_TYPE)
-    if (!raw) return
+    const data = e.clipboardData
+    if (!data || !this.ownsClipboardEvent(e)) return
+    const raw = data.getData(BOARD_CLIPBOARD_TYPE)
+    if (raw || data.types.includes(BOARD_CLIPBOARD_TYPE)) {
+      if (!raw) return
+      e.preventDefault()
+      if (this.keyRepeating) return
+      const read = decodeBoardClipboard(raw)
+      if (!read) return
+      this.addCopies(read, { at: this.pasteTargetPoint() })
+      return
+    }
+    const plain = data.getData('text/plain')
+    if (!plain) return
+    const text = plain.replace(/\r\n?/g, '\n')
+    if (isBlankTextDoc({ text })) return
     e.preventDefault()
     if (this.keyRepeating) return
-    const read = decodeBoardClipboard(raw)
-    if (!read) return
-    const rect = this.host.getBoundingClientRect()
-    const at = this.pointer ? screenToScene(this.getViewport(), { x: this.pointer.x - rect.left, y: this.pointer.y - rect.top }) : this.viewCenterScene()
-    this.addCopies(read, { at })
+    if (text.length > MAX_TEXT_LENGTH) return
+    this.pasteExternalText(text, this.pasteTargetPoint())
   }
 
   private layoutBounds(objects: readonly FabricObject[]) {

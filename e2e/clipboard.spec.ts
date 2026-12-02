@@ -200,7 +200,7 @@ test('Ctrl+C and Ctrl+V in the frame name and Font size fields act on the field'
   await expect.poll(async () => (await objects(page)).find((o) => o.id === 'r')?.fontSize).toBe(30)
 })
 
-test('a locked selection copies and cuts nothing; a foreign clipboard pasted on the board adds nothing', async ({ page }) => {
+test('a locked selection copies and cuts nothing; a blank or image-only external clipboard adds nothing', async ({ page }) => {
   await row(page, 'u').click()
   await page.keyboard.press('Control+Shift+L')
   await expect(page.locator('.inspector-title')).toHaveText('Text · Locked')
@@ -211,15 +211,107 @@ test('a locked selection copies and cuts nothing; a foreign clipboard pasted on 
   expect(await readClipboard(page)).toBe('sentinel')
   expect(await count(page)).toBe(5)
 
-  await writeClipboard(page, 'Butterfly (나비)')
+  await writeClipboard(page, '   \n\t  ')
   await pointAt(page, 800, 560)
   await page.mouse.click((await at(page, 800, 560)).x, (await at(page, 800, 560)).y)
   await page.keyboard.press('Control+v')
-  await page.waitForTimeout(300)
+  await page.waitForTimeout(200)
+  expect(await count(page)).toBe(5)
+
+  // Image-only clipboard data is left to the next slice.
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 4
+    canvas.height = 4
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'))
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+  })
+  await page.keyboard.press('Control+v')
+  await page.waitForTimeout(200)
   expect(await count(page)).toBe(5)
   await expect(undoButton(page)).toBeEnabled() // (the lock)
   await undoButton(page).click()
   await expect(undoButton(page)).toBeDisabled() // only the lock was recorded
+})
+
+test('external plain text pasted outside an edit creates a selected text box at pointer or view centre, joins a frame, preserves newlines/Unicode/URLs literally, undoes/redoes and survives reload', async ({ page }) => {
+  const host = (await page.locator('.canvas-host').boundingBox())!
+  const centreOf = (id: string) => page.evaluate((id) => {
+    const r = document.querySelector('.scene-layer [data-id="' + id + '"]')!.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, id)
+  const sample = '# Heading\n- **Butterfly** (나비) 🎶\nhttps://example.com/cover.png'
+
+  // Write both text/plain and text/html: canvas paste must ignore HTML and Markdown and paste plain text literally.
+  await page.evaluate(async (text) => {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        'text/plain': new Blob([text], { type: 'text/plain' }),
+        'text/html': new Blob(['<h1>Ignored HTML</h1><p><strong>Bold</strong></p>'], { type: 'text/html' }),
+      }),
+    ])
+  }, sample)
+
+  // Pointer inside UNFORGIVEN: joins frame U, centred on pointer, selected, not autoediting.
+  const inFrame = await at(page, 800, 220)
+  await page.mouse.move(inFrame.x, inFrame.y)
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const pasted = (await objects(page))[3]!
+  expect(pasted).toMatchObject({ type: 'text', text: sample, frameId: 'U', fontSize: 24, angle: 0 })
+  expect(pasted.blocks).toBeUndefined()
+  expect((pasted as { spans?: unknown }).spans).toBeUndefined()
+  expect((pasted as { headings?: unknown }).headings).toBeUndefined()
+  await expect(row(page, pasted.id)).toHaveAttribute('aria-selected', 'true')
+  expect(await editedText(page)).toBeNull()
+  const c1 = await centreOf(pasted.id)
+  expect(Math.abs(c1.x - inFrame.x)).toBeLessThan(2)
+  expect(Math.abs(c1.y - inFrame.y)).toBeLessThan(2)
+
+  // Pointer over inspector panel: lands at the centre of the view.
+  const panel = (await page.locator('.inspector').boundingBox())!
+  await page.mouse.move(panel.x + 20, panel.y + 10)
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await objects(page)).length).toBe(5)
+  const atView = (await objects(page))[4]!
+  expect(atView).toMatchObject({ type: 'text', text: sample })
+  const c2 = await centreOf(atView.id)
+  expect(Math.abs(c2.x - (host.x + host.width / 2))).toBeLessThan(2)
+  expect(Math.abs(c2.y - (host.y + host.height / 2))).toBeLessThan(2)
+
+  // Undo, redo, save and reload.
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  await redoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(5)
+  await waitSaved(page)
+  await page.reload()
+  await expect(row(page, atView.id)).toBeVisible()
+  expect((await objects(page))[3]).toEqual(pasted)
+  expect((await objects(page))[4]).toEqual(atView)
+})
+
+test('external text pasted while inline frame link picker is focused stays in the picker, and malformed internal payload never falls back to external text', async ({ page }) => {
+  await row(page, 'u').click()
+  await page.keyboard.press('Control+k')
+  const search = page.locator('.link-picker input')
+  await expect(search).toBeFocused()
+  await writeClipboard(page, 'LOONA')
+  await page.keyboard.press('Control+v')
+  await expect(search).toHaveValue('LOONA')
+  expect(await count(page)).toBe(5)
+  await page.keyboard.press('Escape')
+
+  // Malformed internal payload alongside valid text/plain must remain a no-op.
+  await page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.setData('application/x-yuriful-objects', '{malformed')
+    dt.setData('text/plain', 'Must not fall back')
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
+  expect(await count(page)).toBe(5)
+  await expect(undoButton(page)).toBeDisabled()
 })
 
 test('cut a frame and paste it: it keeps its name, its contents move with it, a locked member stays behind loose', async ({ page }) => {
