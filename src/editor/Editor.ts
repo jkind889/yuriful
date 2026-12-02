@@ -54,7 +54,7 @@ import type { Layout } from '../model/layout.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
 import type { BlockKind } from './textRules.ts'
 export type { BlockKind } from './textRules.ts'
-import { isBlankTextDoc, keepLinks, MAX_TEXT_LENGTH } from '../model/textDoc.ts'
+import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
 import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
@@ -367,6 +367,16 @@ function newTextSurface(): 'card' | undefined {
     }
   }
   return 'card'
+}
+
+/** Bounds for direct external plain-text paste onto the canvas (single card). */
+export const MAX_EXTERNAL_PASTE_CHARS = 50_000
+export const MAX_EXTERNAL_PASTE_LINES = 2_000
+
+function countLines(text: string): number {
+  let lines = 1
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) lines++
+  return lines
 }
 
 /** A Frame- or Text-tool press that moves less than this many screen pixels is a click (default-sized frame or text). */
@@ -3760,39 +3770,52 @@ export class Editor {
     }
     if (frames.length === 0 && content.length === 0) return false
 
+    const prevSelection = this.canvas.getActiveObjects()
+    const prevWireCount = this.wires.length
     const frameObjects = frames.map((rec) => this.buildFrame(rec))
-    this.canvas.discardActiveObject()
-    if (frameObjects.length) this.canvas.insertAt(board.frames.length, ...frameObjects)
-    // A text proxy has its card's size only once it is on the canvas (the scene layer sizes it when
-    // it is added), so the paste's box and every owner are decided after adding, from that size.
-    if (content.length) this.canvas.add(...content)
     const added = [...frameObjects, ...content]
-    const { dx, dy } = pasting ? this.pasteOffset(added, place.at, board) : place
-    for (const obj of added) this.placeObject(obj, round(obj.left + dx), round(obj.top + dy))
-    for (const { obj, source: rec, copiedOwner } of owners) {
-      if (captionOf(obj)) continue // a caption takes its image's owner
-      setOwner(obj, copiedOwner ?? ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), board.frames, NO_FRAMES))
-    }
-    if (scene.wires?.length) {
-      for (const w of scene.wires) {
-        const fromFrameId = copiedOwners.get(w.fromFrameId)
-        const toFrameId = copiedOwners.get(w.toFrameId)
-        if (!fromFrameId || !toFrameId || fromFrameId === toFrameId) continue
-        const copied: FrameWireRecord = {
-          id: newId(),
-          fromFrameId,
-          fromEdge: w.fromEdge,
-          toFrameId,
-          toEdge: w.toEdge,
-          ...(w.arrow && { arrow: true as const }),
-        }
-        if (!this.wires.some((existing) => sameWireEndpoints(existing, copied))) this.wires.push(copied)
+    try {
+      this.canvas.discardActiveObject()
+      if (frameObjects.length) this.canvas.insertAt(board.frames.length, ...frameObjects)
+      // A text proxy has its card's size only once it is on the canvas (the scene layer sizes it when
+      // it is added), so the paste's box and every owner are decided after adding, from that size.
+      if (content.length) this.canvas.add(...content)
+      const { dx, dy } = pasting ? this.pasteOffset(added, place.at, board) : place
+      for (const obj of added) this.placeObject(obj, round(obj.left + dx), round(obj.top + dy))
+      for (const { obj, source: rec, copiedOwner } of owners) {
+        if (captionOf(obj)) continue // a caption takes its image's owner
+        setOwner(obj, copiedOwner ?? ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), board.frames, NO_FRAMES))
       }
+      if (scene.wires?.length) {
+        for (const w of scene.wires) {
+          const fromFrameId = copiedOwners.get(w.fromFrameId)
+          const toFrameId = copiedOwners.get(w.toFrameId)
+          if (!fromFrameId || !toFrameId || fromFrameId === toFrameId) continue
+          const copied: FrameWireRecord = {
+            id: newId(),
+            fromFrameId,
+            fromEdge: w.fromEdge,
+            toFrameId,
+            toEdge: w.toEdge,
+            ...(w.arrow && { arrow: true as const }),
+          }
+          if (!this.wires.some((existing) => sameWireEndpoints(existing, copied))) this.wires.push(copied)
+        }
+      }
+      this.selectByIds([...frameObjects, ...selection])
+      this.canvas.requestRenderAll()
+      this.commit()
+      return true
+    } catch {
+      const present = new Set(this.canvas.getObjects())
+      const stray = added.filter((obj) => present.has(obj))
+      if (stray.length) this.canvas.remove(...stray)
+      if (this.wires.length > prevWireCount) this.wires.length = prevWireCount
+      this.selectByIds(prevSelection)
+      this.canvas.requestRenderAll()
+      this.syncState()
+      return false
     }
-    this.selectByIds([...frameObjects, ...selection])
-    this.canvas.requestRenderAll()
-    this.commit()
-    return true
   }
 
   /**
@@ -3871,10 +3894,15 @@ export class Editor {
    * External plain text pasted onto the board outside an edit: creates one ordinary, selected
    * text box without entering edit mode, preserving newlines and Unicode with no HTML or Markdown
    * parsing, and reusing the pointer/view-centre placement, staggering, frame ownership, undo and
-   * persistence of `addCopies`.
+   * persistence of `addCopies`. Oversized or unmeasurable text is refused before mutating the
+   * scene with a clear notice and never truncated.
    */
   private pasteExternalText(text: string, at: Point): boolean {
-    if (isBlankTextDoc({ text }) || text.length > MAX_TEXT_LENGTH) return false
+    if (isBlankTextDoc({ text })) return false
+    if (text.length > MAX_EXTERNAL_PASTE_CHARS || countLines(text) > MAX_EXTERNAL_PASTE_LINES) {
+      this.notify('error', 'Text was not pasted: it is too long for a single card.')
+      return false
+    }
     const fontSize = this.newTextFontSize()
     const surface = newTextSurface()
     const pad = paperPad({ fontSize, surface })
@@ -3889,7 +3917,19 @@ export class Editor {
       top: 0,
       ...(surface && { surface }),
     }
-    return this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at })
+    try {
+      const size = this.scene.measureRecord(rec)
+      if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width <= 0 || size.height <= 0) {
+        this.notify('error', 'Text was not pasted: it could not be added to the board.')
+        return false
+      }
+    } catch {
+      this.notify('error', 'Text was not pasted: it could not be added to the board.')
+      return false
+    }
+    const added = this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at })
+    if (!added) this.notify('error', 'Text was not pasted: it could not be added to the board.')
+    return added
   }
 
   /**
@@ -3914,12 +3954,14 @@ export class Editor {
       return
     }
     const plain = data.getData('text/plain')
-    if (!plain) return
-    const text = plain.replace(/\r\n?/g, '\n')
-    if (isBlankTextDoc({ text })) return
+    if (!plain || plain.trim() === '') return
     e.preventDefault()
     if (this.keyRepeating) return
-    if (text.length > MAX_TEXT_LENGTH) return
+    if (plain.length > MAX_EXTERNAL_PASTE_CHARS * 2) {
+      this.notify('error', 'Text was not pasted: it is too long for a single card.')
+      return
+    }
+    const text = plain.replace(/\r\n?/g, '\n')
     this.pasteExternalText(text, this.pasteTargetPoint())
   }
 

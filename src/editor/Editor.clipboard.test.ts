@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyDoc } from '../model/doc.ts'
-import { MAX_TEXT_LENGTH } from '../model/textDoc.ts'
 import type { BlockNode, BoardDoc, FrameRecord, ImageRecord, ObjectRecord, StoredAsset, TextRecord } from '../model/types.ts'
 import { resolveShortcut } from '../input/shortcuts.ts'
 import { BOARD_CLIPBOARD_TYPE, decodeBoardClipboard, encodeBoardClipboard } from './boardClipboard.ts'
-import { BARE_NEW_TEXT_KEY, Editor } from './Editor.ts'
+import { BARE_NEW_TEXT_KEY, Editor, MAX_EXTERNAL_PASTE_CHARS, MAX_EXTERNAL_PASTE_LINES } from './Editor.ts'
 import { idOf } from './objects.ts'
 import { canvasOf, press, release, tick } from './testing/drive.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
@@ -537,22 +536,67 @@ describe('paste (C5 to C7, C9 to C12)', () => {
     }
   })
 
-  it('ignores blank, HTML-only, image-only, and oversized external clipboard payloads', async () => {
+  it('ignores blank, HTML-only, and image-only clipboards, and refuses oversized external text with a notice before scene mutation', async () => {
     const b = await board()
+    b.select('n')
+    const before = b.doc()
     expect(paste(new Map([['text/plain', '']]))).toMatchObject({ prevented: false })
     expect(paste(new Map([['text/plain', '   \n\t\r\n  ']]))).toMatchObject({ prevented: false })
     expect(paste(new Map([['text/html', '<p>Only HTML</p>']]))).toMatchObject({ prevented: false })
     expect(paste(new Map([['image/png', 'binary']]))).toMatchObject({ prevented: false })
-    expect(paste(new Map([['text/plain', 'x'.repeat(MAX_TEXT_LENGTH + 1)]]))).toMatchObject({ prevented: true })
+    expect(b.editor.getState().notice).toBeNull()
+
+    // Stress payload below board-wide 500k limit, char bound + 1, and line bound + 1 are all refused with a notice.
+    for (const oversized of ['x '.repeat(150_000), 'x'.repeat(MAX_EXTERNAL_PASTE_CHARS + 1), 'a\n'.repeat(MAX_EXTERNAL_PASTE_LINES) + 'a']) {
+      expect(paste(new Map([['text/plain', oversized]]))).toMatchObject({ prevented: true })
+      expect(b.editor.getState().notice?.message).toBe('Text was not pasted: it is too long for a single card.')
+      expect(b.doc()).toEqual(before)
+      expect(b.selected()).toEqual(['n'])
+      expect(b.canvas.objects).toHaveLength(FRAMES.length + OBJECTS.length)
+      expect(b.editor.getState().canUndo).toBe(false)
+    }
+    await flush()
+    expect(b.store.attempts).toHaveLength(0)
+
+    // Exactly at MAX_EXTERNAL_PASTE_CHARS and MAX_EXTERNAL_PASTE_LINES is accepted.
+    expect(paste(new Map([['text/plain', 'x'.repeat(MAX_EXTERNAL_PASTE_CHARS)]]))).toMatchObject({ prevented: true })
+    expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
+    expect((b.doc().objects.at(-1) as TextRecord).text).toHaveLength(MAX_EXTERNAL_PASTE_CHARS)
+    const exactLines = Array(MAX_EXTERNAL_PASTE_LINES).fill('a').join('\n')
+    expect(paste(new Map([['text/plain', exactLines]]))).toMatchObject({ prevented: true })
+    expect(b.doc().objects).toHaveLength(OBJECTS.length + 2)
+  })
+
+  it('rolls back cleanly without leaving a partial card, undo step, or save if placement throws during paste', async () => {
+    const b = await board()
+    b.select('n')
+    const before = b.doc()
+    const origAdd = b.canvas.add.bind(b.canvas)
+    let failOnce = true
+    b.canvas.add = (...objs: FakeObject[]) => {
+      origAdd(...objs)
+      if (failOnce) {
+        failOnce = false
+        throw new RangeError('Maximum call stack size exceeded')
+      }
+      return b.canvas.objects.length
+    }
+    expect(() => paste(new Map([['text/plain', 'Will fail to add']]))).not.toThrow()
+    expect(b.editor.getState().notice?.message).toBe('Text was not pasted: it could not be added to the board.')
     expect(b.canvas.objects).toHaveLength(FRAMES.length + OBJECTS.length)
+    expect(b.doc()).toEqual(before)
+    expect(b.selected()).toEqual(['n'])
     expect(b.editor.getState().canUndo).toBe(false)
     await flush()
     expect(b.store.attempts).toHaveLength(0)
 
-    // Exactly at MAX_TEXT_LENGTH is accepted.
-    expect(paste(new Map([['text/plain', 'x'.repeat(MAX_TEXT_LENGTH)]]))).toMatchObject({ prevented: true })
+    // A subsequent short paste succeeds and saves only the good board plus the short note.
+    expect(paste(new Map([['text/plain', 'Short note']]))).toMatchObject({ prevented: true })
     expect(b.doc().objects).toHaveLength(OBJECTS.length + 1)
-    expect((b.doc().objects.at(-1) as TextRecord).text).toHaveLength(MAX_TEXT_LENGTH)
+    expect((b.doc().objects.at(-1) as TextRecord).text).toBe('Short note')
+    await flush()
+    expect(b.store.attempts.length).toBeGreaterThan(0)
+    expect(b.store.attempts.at(-1)?.doc.objects).toHaveLength(OBJECTS.length + 1)
   })
 
   it('preserves internal object paste precedence over text/plain on the same clipboard', async () => {

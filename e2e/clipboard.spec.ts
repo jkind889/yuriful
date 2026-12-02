@@ -314,6 +314,30 @@ test('external text pasted while inline frame link picker is focused stays in th
   await expect(undoButton(page)).toBeDisabled()
 })
 
+test('oversized external stress text is rejected with a notice before mutating the board, and a subsequent short paste saves and reloads cleanly', async ({ page }) => {
+  await pointAt(page, 800, 560)
+  await writeClipboard(page, 'x '.repeat(150_000))
+  await page.keyboard.press('Control+v')
+  await expect(page.getByText('Text was not pasted: it is too long for a single card.')).toBeVisible()
+  expect(await count(page)).toBe(5)
+  expect(await objects(page)).toHaveLength(3)
+  await expect(undoButton(page)).toBeDisabled()
+
+  // Pasting a short note afterwards must save only the existing board + short note and reload cleanly.
+  await writeClipboard(page, 'Short follow-up note')
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const note = (await objects(page))[3]!
+  expect(note).toMatchObject({ type: 'text', text: 'Short follow-up note' })
+  await waitSaved(page)
+
+  await page.reload()
+  await expect(page.locator('.toolbar')).toBeVisible()
+  await expect(row(page, note.id)).toBeVisible()
+  expect(await count(page)).toBe(6)
+  expect((await objects(page)).map((o) => o.id)).toEqual(['r', 'cover', 'u', note.id])
+})
+
 test('cut a frame and paste it: it keeps its name, its contents move with it, a locked member stays behind loose', async ({ page }) => {
   await row(page, 'cover').click()
   await page.keyboard.press('Control+Shift+L')
