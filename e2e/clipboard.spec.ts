@@ -200,7 +200,7 @@ test('Ctrl+C and Ctrl+V in the frame name and Font size fields act on the field'
   await expect.poll(async () => (await objects(page)).find((o) => o.id === 'r')?.fontSize).toBe(30)
 })
 
-test('a locked selection copies and cuts nothing; a foreign clipboard pasted on the board adds nothing', async ({ page }) => {
+test('a locked selection copies and cuts nothing; a blank or non-image external clipboard adds nothing', async ({ page }) => {
   await row(page, 'u').click()
   await page.keyboard.press('Control+Shift+L')
   await expect(page.locator('.inspector-title')).toHaveText('Text · Locked')
@@ -211,15 +211,478 @@ test('a locked selection copies and cuts nothing; a foreign clipboard pasted on 
   expect(await readClipboard(page)).toBe('sentinel')
   expect(await count(page)).toBe(5)
 
-  await writeClipboard(page, 'Butterfly (나비)')
+  await writeClipboard(page, '   \n\t  ')
   await pointAt(page, 800, 560)
   await page.mouse.click((await at(page, 800, 560)).x, (await at(page, 800, 560)).y)
   await page.keyboard.press('Control+v')
-  await page.waitForTimeout(300)
+  await page.waitForTimeout(200)
+  expect(await count(page)).toBe(5)
+
+  // Non-image file alone adds nothing (in-memory DataTransfer; never touches OS clipboard).
+  await page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.items.add(new File([new Uint8Array([37, 80, 68, 70])], 'notes.pdf', { type: 'application/pdf' }))
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
   expect(await count(page)).toBe(5)
   await expect(undoButton(page)).toBeEnabled() // (the lock)
   await undoButton(page).click()
   await expect(undoButton(page)).toBeDisabled() // only the lock was recorded
+})
+
+test('external plain text pasted outside an edit creates a selected text box at pointer or view centre, joins a frame, preserves newlines/Unicode/URLs literally, undoes/redoes and survives reload', async ({ page }) => {
+  const host = (await page.locator('.canvas-host').boundingBox())!
+  const centreOf = (id: string) => page.evaluate((id) => {
+    const r = document.querySelector('.scene-layer [data-id="' + id + '"]')!.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, id)
+  const sample = '# Heading\n- **Butterfly** (나비) 🎶\nhttps://example.com/cover.png'
+
+  // Write both text/plain and text/html: canvas paste must ignore HTML and Markdown and paste plain text literally.
+  await page.evaluate(async (text) => {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        'text/plain': new Blob([text], { type: 'text/plain' }),
+        'text/html': new Blob(['<h1>Ignored HTML</h1><p><strong>Bold</strong></p>'], { type: 'text/html' }),
+      }),
+    ])
+  }, sample)
+
+  // Pointer inside UNFORGIVEN: joins frame U, centred on pointer, selected, not autoediting.
+  const inFrame = await at(page, 800, 220)
+  await page.mouse.move(inFrame.x, inFrame.y)
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const pasted = (await objects(page))[3]!
+  expect(pasted).toMatchObject({ type: 'text', text: sample, frameId: 'U', fontSize: 24, angle: 0 })
+  expect(pasted.blocks).toBeUndefined()
+  expect((pasted as { spans?: unknown }).spans).toBeUndefined()
+  expect((pasted as { headings?: unknown }).headings).toBeUndefined()
+  await expect(row(page, pasted.id)).toHaveAttribute('aria-selected', 'true')
+  expect(await editedText(page)).toBeNull()
+  const c1 = await centreOf(pasted.id)
+  expect(Math.abs(c1.x - inFrame.x)).toBeLessThan(2)
+  expect(Math.abs(c1.y - inFrame.y)).toBeLessThan(2)
+
+  // Pointer over inspector panel: lands at the centre of the view.
+  const panel = (await page.locator('.inspector').boundingBox())!
+  await page.mouse.move(panel.x + 20, panel.y + 10)
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await objects(page)).length).toBe(5)
+  const atView = (await objects(page))[4]!
+  expect(atView).toMatchObject({ type: 'text', text: sample })
+  const c2 = await centreOf(atView.id)
+  expect(Math.abs(c2.x - (host.x + host.width / 2))).toBeLessThan(2)
+  expect(Math.abs(c2.y - (host.y + host.height / 2))).toBeLessThan(2)
+
+  // Undo, redo, save and reload.
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  await redoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(5)
+  await waitSaved(page)
+  await page.reload()
+  await expect(row(page, atView.id)).toBeVisible()
+  expect((await objects(page))[3]).toEqual(pasted)
+  expect((await objects(page))[4]).toEqual(atView)
+})
+
+test('external text pasted while inline frame link picker is focused stays in the picker, and malformed internal payload never falls back to external text', async ({ page }) => {
+  await row(page, 'u').click()
+  await page.keyboard.press('Control+k')
+  const search = page.locator('.link-picker input')
+  await expect(search).toBeFocused()
+  await writeClipboard(page, 'LOONA')
+  await page.keyboard.press('Control+v')
+  await expect(search).toHaveValue('LOONA')
+  expect(await count(page)).toBe(5)
+  await page.keyboard.press('Escape')
+
+  // Malformed internal payload alongside valid text/plain must remain a no-op.
+  await page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.setData('application/x-yuriful-objects', '{malformed')
+    dt.setData('text/plain', 'Must not fall back')
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
+  expect(await count(page)).toBe(5)
+  await expect(undoButton(page)).toBeDisabled()
+})
+
+test('oversized external stress text is rejected with a notice before mutating the board, and a subsequent short paste saves and reloads cleanly', async ({ page }) => {
+  await pointAt(page, 800, 560)
+  await writeClipboard(page, 'x '.repeat(150_000))
+  await page.keyboard.press('Control+v')
+  await expect(page.getByText('Text was not pasted: it is too long for a single card.')).toBeVisible()
+  expect(await count(page)).toBe(5)
+  expect(await objects(page)).toHaveLength(3)
+  await expect(undoButton(page)).toBeDisabled()
+
+  // Pasting a short note afterwards must save only the existing board + short note and reload cleanly.
+  await writeClipboard(page, 'Short follow-up note')
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const note = (await objects(page))[3]!
+  expect(note).toMatchObject({ type: 'text', text: 'Short follow-up note' })
+  await waitSaved(page)
+
+  await page.reload()
+  await expect(page.locator('.toolbar')).toBeVisible()
+  await expect(row(page, note.id)).toBeVisible()
+  expect(await count(page)).toBe(6)
+  expect((await objects(page)).map((o) => o.id)).toEqual(['r', 'cover', 'u', note.id])
+})
+
+type InMemoryPasteOpts = {
+  images?: Array<{ name: string; width: number; height: number; color: string }>
+  corruptImages?: string[]
+  plain?: string
+  html?: string
+  internal?: string
+  targetSelector?: string
+}
+
+/** Dispatches a native in-memory ClipboardEvent with real PNG blobs without touching the OS clipboard. */
+async function pasteInMemory(page: Page, opts: InMemoryPasteOpts) {
+  await page.evaluate(async (o) => {
+    const dt = new DataTransfer()
+    if (o.internal !== undefined) dt.setData('application/x-yuriful-objects', o.internal)
+    if (o.plain !== undefined) dt.setData('text/plain', o.plain)
+    if (o.html !== undefined) dt.setData('text/html', o.html)
+    for (const img of o.images ?? []) {
+      const c = document.createElement('canvas')
+      c.width = img.width
+      c.height = img.height
+      const ctx = c.getContext('2d')!
+      ctx.fillStyle = img.color
+      ctx.fillRect(0, 0, img.width, img.height)
+      const blob = await new Promise<Blob>((resolve) => c.toBlob((b) => resolve(b!), 'image/png'))
+      dt.items.add(new File([blob], img.name, { type: 'image/png' }))
+    }
+    for (const name of o.corruptImages ?? []) {
+      dt.items.add(new File([new Uint8Array([0, 1, 2, 3])], name, { type: 'image/png' }))
+    }
+    const target = o.targetSelector ? document.querySelector(o.targetSelector)! : document.body
+    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  }, opts)
+}
+
+test('external image paste: screenshot PNG, image+URL precedence, URL-only literal text, two sequential reference images, batch undo, next text paste, and reload', async ({ page }) => {
+  const host = (await page.locator('.canvas-host').boundingBox())!
+  const centreOf = (id: string) => page.evaluate((id) => {
+    const r = document.querySelector('.scene-layer [data-id="' + id + '"]')!.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, id)
+
+  // 1. Screenshot-style PNG with pointer inside UNFORGIVEN: exactly 1 image (no files/items duplication), frame-owned, centred on pointer.
+  const inFrame = await at(page, 800, 220)
+  await page.mouse.move(inFrame.x, inFrame.y)
+  await pasteInMemory(page, { images: [{ name: 'screenshot.png', width: 160, height: 100, color: '#4f46e5' }] })
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const shot = (await objects(page))[3]!
+  expect(shot).toMatchObject({ type: 'image', frameId: 'U', angle: 0 })
+  await expect(row(page, shot.id)).toHaveAttribute('aria-selected', 'true')
+  const cShot = await centreOf(shot.id)
+  expect(Math.abs(cShot.x - inFrame.x)).toBeLessThan(2)
+  expect(Math.abs(cShot.y - inFrame.y)).toBeLessThan(2)
+
+  // 2. Image + URL + HTML both offered: pastes the image ONLY (ignores URL/HTML).
+  const panel = (await page.locator('.inspector').boundingBox())!
+  await page.mouse.move(panel.x + 20, panel.y + 10)
+  await pasteInMemory(page, {
+    images: [{ name: 'reference-1.png', width: 120, height: 90, color: '#059669' }],
+    plain: 'https://example.com/reference-1.png',
+    html: '<img src="https://example.com/reference-1.png">',
+  })
+  await expect.poll(async () => (await objects(page)).length).toBe(5)
+  const ref1 = (await objects(page))[4]!
+  expect(ref1.type).toBe('image')
+  const cRef1 = await centreOf(ref1.id)
+  expect(Math.abs(cRef1.x - (host.x + host.width / 2))).toBeLessThan(2)
+  expect(Math.abs(cRef1.y - (host.y + host.height / 2))).toBeLessThan(2)
+
+  // 3. Second sequential reference image at a different board point.
+  const openSpot = await at(page, 800, 520)
+  await page.mouse.move(openSpot.x, openSpot.y)
+  await pasteInMemory(page, { images: [{ name: 'reference-2.png', width: 140, height: 100, color: '#d97706' }] })
+  await expect.poll(async () => (await objects(page)).length).toBe(6)
+  const ref2 = (await objects(page))[5]!
+  expect(ref2.type).toBe('image')
+  expect(ref2.frameId).toBeUndefined()
+
+  // 4. URL-only paste: pastes as literal text box (no fetch, no HTML parsing).
+  await pasteInMemory(page, { plain: 'https://example.com/url-only.png', html: '<a href="https://example.com/url-only.png">link</a>' })
+  await expect.poll(async () => (await objects(page)).length).toBe(7)
+  const urlCard = (await objects(page))[6]!
+  expect(urlCard).toMatchObject({ type: 'text', text: 'https://example.com/url-only.png' })
+
+  // 5. Batch of two images in one paste event is ONE undo step.
+  await pasteInMemory(page, {
+    images: [
+      { name: 'pair-a.png', width: 80, height: 80, color: '#dc2626' },
+      { name: 'pair-b.png', width: 80, height: 80, color: '#2563eb' },
+    ],
+  })
+  await expect.poll(async () => (await objects(page)).length).toBe(9)
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(7)
+
+  // Undo/redo across text + sequential image, then save and reload with assets intact.
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(6)
+  await redoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(7)
+  await waitSaved(page)
+
+  await page.reload()
+  await expect(page.locator('.toolbar')).toBeVisible()
+  await expect(row(page, shot.id)).toBeVisible()
+  await expect(row(page, ref1.id)).toBeVisible()
+  await expect(row(page, ref2.id)).toBeVisible()
+  await expect(row(page, urlCard.id)).toBeVisible()
+  expect((await objects(page)).map((o) => o.id)).toEqual(['r', 'cover', 'u', shot.id, ref1.id, ref2.id, urlCard.id])
+  // Verify pasted image bytes decoded and rendered after reload.
+  const loadedWidths = await page.evaluate((ids) =>
+    ids.map((id) => (document.querySelector(`.scene-layer [data-id="${id}"] img`) as HTMLImageElement | null)?.naturalWidth ?? 0),
+    [shot.id, ref1.id, ref2.id],
+  )
+  expect(loadedWidths).toEqual([160, 120, 140])
+})
+
+test('external image paste respects focus guards, malformed internal payload no-op, and surfaces corrupt image errors without mutating the board', async ({ page }) => {
+  // Corrupt image reports importer error and adds nothing.
+  await pointAt(page, 800, 520)
+  await pasteInMemory(page, { corruptImages: ['corrupt.png'], plain: 'https://example.com/corrupt.png' })
+  await expect(page.getByText('Could not read corrupt.png.')).toBeVisible()
+  expect(await count(page)).toBe(5)
+  await expect(undoButton(page)).toBeDisabled()
+
+  // Malformed internal payload with a valid PNG beside it stays a no-op.
+  await pasteInMemory(page, {
+    internal: '{malformed',
+    images: [{ name: 'ignored.png', width: 40, height: 40, color: '#000' }],
+  })
+  await page.waitForTimeout(200)
+  expect(await count(page)).toBe(5)
+  await expect(undoButton(page)).toBeDisabled()
+
+  // Inline frame link picker focused: image paste is ignored by the canvas.
+  await row(page, 'u').click()
+  await page.keyboard.press('Control+k')
+  await expect(page.locator('.link-picker input')).toBeFocused()
+  await pasteInMemory(page, {
+    images: [{ name: 'picker.png', width: 40, height: 40, color: '#000' }],
+    targetSelector: '.link-picker input',
+  })
+  await page.waitForTimeout(200)
+  expect(await count(page)).toBe(5)
+  await page.keyboard.press('Escape')
+
+  // Editing an existing text box: image paste is ignored by the canvas.
+  const card = await at(page, 640, 112)
+  await page.mouse.dblclick(card.x, card.y)
+  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+  await pasteInMemory(page, {
+    images: [{ name: 'editing.png', width: 40, height: 40, color: '#000' }],
+    targetSelector: '.scene-layer .ProseMirror',
+  })
+  await page.waitForTimeout(200)
+  expect(await count(page)).toBe(5)
+})
+
+test('delayed clipboard image paste never steals focus from a newer text edit, never hijacks a newer selection, and never commits or breaks undo of a newer crop', async ({ page }) => {
+  // Helper: dispatch an in-memory paste whose File.arrayBuffer() waits on a page-level gate.
+  const startDelayedPaste = async (name: string, color: string) => {
+    await page.evaluate(async ({ name, color }) => {
+      const c = document.createElement('canvas')
+      c.width = 100
+      c.height = 80
+      const ctx = c.getContext('2d')!
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 100, 80)
+      const blob = await new Promise<Blob>((resolve) => c.toBlob((b) => resolve(b!), 'image/png'))
+      const buf = await blob.arrayBuffer()
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      ;(window as unknown as { __releaseDelayedPaste?: () => void }).__releaseDelayedPaste = release
+      const file = new File([buf], name, { type: 'image/png' })
+      Object.defineProperty(file, 'arrayBuffer', {
+        value: async () => {
+          await gate
+          return buf.slice(0)
+        },
+      })
+      const dt = new DataTransfer()
+      // Add via a custom clipboardData proxy exposing the gated File without touching OS clipboard.
+      const ev = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(ev, 'clipboardData', {
+        value: {
+          files: [file],
+          items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+          types: ['Files'],
+          getData: (t: string) => dt.getData(t),
+        },
+      })
+      document.body.dispatchEvent(ev)
+    }, { name, color })
+  }
+  const releaseDelayedPaste = () =>
+    page.evaluate(() => {
+      ;(window as unknown as { __releaseDelayedPaste?: () => void }).__releaseDelayedPaste?.()
+    })
+
+  // 1. Delayed paste + user starts typing in an existing text box: edit keeps focus; paste lands after Esc as its own undo step.
+  await pointAt(page, 800, 220) // inside UNFORGIVEN
+  await startDelayedPaste('delayed-text.png', '#4f46e5')
+  const card = await at(page, 640, 112)
+  await page.mouse.dblclick(card.x, card.y)
+  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' alpha')
+  await releaseDelayedPaste()
+  await page.waitForTimeout(200)
+  expect(await editedText(page)).toMatchObject({ focused: true, value: 'Fearless 정리 alpha' })
+  expect(await objects(page)).toHaveLength(3) // queued while editing
+  await page.keyboard.type(' beta')
+  await page.keyboard.press('Escape')
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const img1 = (await objects(page))[3]!
+  expect(img1).toMatchObject({ type: 'image', frameId: 'U' })
+  expect((await objects(page)).find((o) => o.id === 'u')?.text).toBe('Fearless 정리 alpha beta')
+  await expect(row(page, 'u')).toHaveAttribute('aria-selected', 'true')
+  // Undo #1 removes only the pasted image; Undo #2 reverts the text edit.
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+  expect((await objects(page)).find((o) => o.id === 'u')?.text).toBe('Fearless 정리 alpha beta')
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).find((o) => o.id === 'u')?.text).toBe('Fearless 정리')
+
+  // 2. Delayed paste + user selects a different item (r): selection stays on r, so Delete removes r (not the pasted image).
+  await pointAt(page, 800, 520)
+  await startDelayedPaste('delayed-sel.png', '#059669')
+  await row(page, 'r').click()
+  await expect(row(page, 'r')).toHaveAttribute('aria-selected', 'true')
+  await releaseDelayedPaste()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const img2 = (await objects(page))[3]!
+  await expect(row(page, 'r')).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Delete')
+  await expect.poll(async () => (await objects(page)).some((o) => o.id === 'r')).toBe(false)
+  expect((await objects(page)).some((o) => o.id === img2.id)).toBe(true)
+  // Restore r for step 3.
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).some((o) => o.id === 'r')).toBe(true)
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+
+  // 3. Delayed paste + user starts and adjusts a crop: crop stays open; applying crop and undoing undoes paste then crop independently.
+  await pointAt(page, 800, 520)
+  await startDelayedPaste('delayed-crop.png', '#d97706')
+  await row(page, 'cover').click()
+  await page.getByRole('button', { name: 'Crop image', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
+  // Drag the right crop edge inward by 30px (cover is at 90, 440, 120x80).
+  const rightEdge = await at(page, 210, 480)
+  await page.mouse.move(rightEdge.x, rightEdge.y)
+  await page.mouse.down()
+  await page.mouse.move(rightEdge.x - 30, rightEdge.y, { steps: 4 })
+  await page.mouse.up()
+  await releaseDelayedPaste()
+  await page.waitForTimeout(200)
+  await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
+  expect(await objects(page)).toHaveLength(3) // still queued during crop
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  const croppedCover = (await objects(page)).find((o) => o.id === 'cover') as Rec & { crop?: { width: number } }
+  expect(croppedCover.crop?.width).toBeLessThan(120)
+  // Undo #1 removes the pasted image; Undo #2 undoes the crop!
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+  expect(((await objects(page)).find((o) => o.id === 'cover') as Rec & { crop?: unknown }).crop).toBeDefined()
+  await undoButton(page).click()
+  await expect.poll(async () => ((await objects(page)).find((o) => o.id === 'cover') as Rec & { crop?: unknown }).crop).toBeUndefined()
+
+  // 4. Delayed paste while typing in Font size field (text u already selected): field stays mounted/focused, draft commits or cancels cleanly, separate undo from paste.
+  await row(page, 'u').click()
+  await expect(row(page, 'u')).toHaveAttribute('aria-selected', 'true')
+  await pointAt(page, 800, 520)
+  await startDelayedPaste('delayed-fontsize.png', '#0ea5e9')
+  const sizeField = page.getByLabel('Font size')
+  await sizeField.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('31')
+  await releaseDelayedPaste()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  await expect(sizeField).toBeFocused()
+  await expect(sizeField).toHaveValue('31')
+  await expect(row(page, 'u')).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  await expect.poll(async () => (await objects(page)).find((o) => o.id === 'u')?.fontSize).toBe(31)
+  // Undo #1 reverts font size (31 -> 20), Undo #2 removes the pasted image.
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).find((o) => o.id === 'u')?.fontSize).toBe(20)
+  expect(await objects(page)).toHaveLength(4)
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+
+  // Font size cancel (Esc) after delayed paste arrival keeps the pasted image and discards only the draft.
+  await pointAt(page, 800, 520)
+  await startDelayedPaste('delayed-fontsize-esc.png', '#14b8a6')
+  await sizeField.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('44')
+  await releaseDelayedPaste()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  await expect(sizeField).toBeFocused()
+  await expect(sizeField).toHaveValue('44')
+  await page.keyboard.press('Escape')
+  await expect(sizeField).toHaveValue('20')
+  expect((await objects(page)).find((o) => o.id === 'u')?.fontSize).toBe(20)
+  expect(await objects(page)).toHaveLength(4)
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+
+  // 5. Delayed paste while typing in Frame Name field (frame U already selected): commit & cancel preserve draft and separate undo.
+  await row(page, 'U').click()
+  await expect(row(page, 'U')).toHaveAttribute('aria-selected', 'true')
+  await pointAt(page, 800, 520)
+  await startDelayedPaste('delayed-framename.png', '#a855f7')
+  const nameField = page.getByLabel('Name', { exact: true })
+  await nameField.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('New Spread')
+  await releaseDelayedPaste()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  await expect(nameField).toBeFocused()
+  await expect(nameField).toHaveValue('New Spread')
+  await expect(row(page, 'U')).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  await expect.poll(async () => (await storedDoc(page)).frames?.find((f) => f.id === 'U')?.name).toBe('New Spread')
+  // Undo #1 reverts frame rename, Undo #2 removes the pasted image.
+  await undoButton(page).click()
+  await expect.poll(async () => (await storedDoc(page)).frames?.find((f) => f.id === 'U')?.name).toBe('UNFORGIVEN')
+  expect(await objects(page)).toHaveLength(4)
+  await undoButton(page).click()
+  await expect.poll(async () => (await objects(page)).length).toBe(3)
+
+  // Frame Name cancel (Esc) after delayed paste arrival keeps the pasted image and discards only the name draft.
+  await pointAt(page, 800, 520)
+  await startDelayedPaste('delayed-framename-esc.png', '#ec4899')
+  await nameField.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('Discarded Name')
+  await releaseDelayedPaste()
+  await expect.poll(async () => (await objects(page)).length).toBe(4)
+  await expect(nameField).toBeFocused()
+  await expect(nameField).toHaveValue('Discarded Name')
+  await page.keyboard.press('Escape')
+  await expect(nameField).toHaveValue('UNFORGIVEN')
+  expect((await storedDoc(page)).frames?.find((f) => f.id === 'U')?.name).toBe('UNFORGIVEN')
+  expect(await objects(page)).toHaveLength(4)
 })
 
 test('cut a frame and paste it: it keeps its name, its contents move with it, a locked member stays behind loose', async ({ page }) => {

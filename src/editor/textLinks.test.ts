@@ -71,6 +71,51 @@ describe('the link mark (L4)', () => {
     s.paste({ text: 'Q', plain: true })
     expect(stored(s)).toEqual({ text: '리뷰 track-Pby-track notesQ 끝', spans: [{ start: 3, end: 24, link: 'F1' }] })
   })
+
+  it('literal plain words pasted with unformatted HTML inherit an enclosing link, stay unlinked outside/at edges, and formatted HTML or converted Markdown never take the place link', () => {
+    // Plain text copied from a browser/editor/app (text/plain + unformatted text/html) strictly inside a link.
+    const s = open({ text: REVIEW, spans: linked('F1') }, { caret: 9 })
+    s.paste({ text: 'mid ', html: '<span>mid </span>' })
+    expect(stored(s)).toEqual({ text: '리뷰 track-mid by-track notes 끝', spans: [{ start: 3, end: 27, link: 'F1' }] })
+    s.undo()
+    expect(stored(s)).toEqual({ text: REVIEW, spans: linked('F1') })
+
+    // Replacing a selection strictly inside a link also keeps the link continuous.
+    s.select(9, 11) // "by"
+    s.paste({ text: 'BY', html: '<p>BY</p>' })
+    expect(stored(s)).toEqual({ text: '리뷰 track-BY-track notes 끝', spans: [{ start: 3, end: 23, link: 'F1' }] })
+    s.undo()
+
+    // Negative: genuine formatted external HTML and converted Markdown keep their own formatting and take no link from around the caret.
+    s.select(9)
+    s.paste({ text: 'bold', html: '<strong>bold</strong>' })
+    expect(stored(s)).toEqual({
+      text: '리뷰 track-boldby-track notes 끝',
+      spans: [
+        { start: 3, end: 9, link: 'F1' },
+        { start: 9, end: 13, bold: true },
+        { start: 13, end: 27, link: 'F1' },
+      ],
+    })
+    s.undo()
+    s.paste({ text: '**md**' })
+    expect(stored(s)).toEqual({
+      text: '리뷰 track-mdby-track notes 끝',
+      spans: [
+        { start: 3, end: 9, link: 'F1' },
+        { start: 9, end: 11, bold: true },
+        { start: 11, end: 25, link: 'F1' },
+      ],
+    })
+
+    // Outside the link (and at its edges): stays unlinked, existing link untouched.
+    const out = open({ text: REVIEW, spans: linked('F1') }, { caret: 0 })
+    out.paste({ text: 'Pre ', html: '<span>Pre </span>' })
+    expect(stored(out)).toEqual({ text: 'Pre 리뷰 track-by-track notes 끝', spans: [{ start: 7, end: 27, link: 'F1' }] })
+    out.select(27) // end edge of link
+    out.paste({ text: ' Post', html: '<span> Post</span>' })
+    expect(stored(out)).toEqual({ text: 'Pre 리뷰 track-by-track notes Post 끝', spans: [{ start: 7, end: 27, link: 'F1' }] })
+  })
 })
 
 describe('links through copy and paste of words (P1 to P4)', () => {

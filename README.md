@@ -22,7 +22,7 @@ npm run dev        # http://localhost:5173
 ## What it does
 
 - Pan and zoom (hand tool, Space+drag, middle mouse, wheel pans (or scrolls a fixed-height text box it starts over), Ctrl/Cmd+wheel zooms, +/- and Fit buttons).
-- Add images by file picker or by dropping files onto the board.
+- Add images by file picker, by dropping files onto the board, or by pasting copied images or screenshots.
 - Add text with the Text tool (`T`): click for a default box, or drag out a box to set its wrap width and minimum height. Double-click to edit; the text you are editing has a thin outline in the accent colour. New boxes sit on a sheet of paper; the **Paper** button in the panel turns it on or off for any text. Side handles change the wrap width, the bottom handle fixes the height (longer text then scrolls inside the box), and corner handles scale the text and box together.
 - Formatted text: font, bold, italic, underline, strikethrough and inline code on ranges of characters, headings (2, 1.5 or 1.25 times the box's font size, always bold) on whole lines, and alignment and colour for the whole box. Use the panel or `Ctrl/Cmd+B`, `I`, `U` for the corresponding marks.
 - Writing blocks: bullet lists, numbered lists, checklists you tick with a click, quotes, dividers and code blocks, typed with Markdown-style shortcuts or made with the panel (see Writing blocks).
@@ -131,7 +131,7 @@ Words in a text can link to a frame of the board, for a contents list or a "see 
 - Typing inside a link is linked; typing just before or just after it is not. Enter inside a link leaves two links. A line made a code block loses its links.
 - Making or removing a link is a step of Undo of its own while you edit, part of the one step made when you leave; on a selected text it is one Undo step.
 - Deleting or cutting a frame turns every link to it back into plain words, in the same Undo step: Undo brings back the frame and its links. Duplicate and copying items keep the links pointing to the same frames; a pasted card loses links to frames that are not on the board.
-- Linked words you copy or cut, and the words of a linked card you copy on the board, stay linked when you paste them into a text, as long as the frame is still on the board; otherwise they arrive as plain words. A cut pasted straight back is exactly as it was, the link whole. Words copied in Yuriful bring their own links and take none from where you paste them: pasted inside a link they split it, unless they carry the same link. Plain text (from a text editor, or pasted with `Ctrl/Cmd+Shift+V`) never brings a link of its own and arrives as if you had typed it there: inside a link it is linked, anywhere else it is not. Words from a web page or another app never make a link.
+- Linked words you copy or cut, and the words of a linked card you copy on the board, stay linked when you paste them into a text, as long as the frame is still on the board; otherwise they arrive as plain words. A cut pasted straight back is exactly as it was, the link whole. Words copied in Yuriful bring their own links and take none from where you paste them: pasted inside a link they split it, unless they carry the same link. Plain text (from a text editor, pasted with `Ctrl/Cmd+Shift+V`, or copied with unformatted HTML from a browser or app) never brings a link of its own and arrives linked when pasted inside an existing link, and plain anywhere else. Formatted words from a web page or another app never make or inherit a link.
 
 ### Typing shortcuts
 
@@ -235,7 +235,7 @@ Select items and press `Ctrl/Cmd+C` to copy them or `Ctrl/Cmd+X` to cut them (th
 
 A cut removes what it copied, as one undo step, so cut then paste moves things. A locked item is never cut: one owned by a cut frame stays on the board, loose. A locked selection copies and cuts nothing.
 
-Copied texts also go on the clipboard as words. Paste a copied card into a text you are editing and its headings, lists, quotes, marks and fonts come with it; `Ctrl/Cmd+Shift+V` there gives the plain words, and so does pasting into another app. The same copy pastes again after you delete the originals or reload the page, as long as their pictures are still on the board; a picture that is not is left out with a message, and its caption arrives as an ordinary text. A picture you cut is one of these once the page has been reloaded: paste it before you reload. Words or pictures copied from elsewhere are not added to the board.
+Copied texts also go on the clipboard as words. Paste a copied card into a text you are editing and its headings, lists, quotes, marks and fonts come with it; `Ctrl/Cmd+Shift+V` there gives the plain words, and so does pasting into another app. The same copy pastes again after you delete the originals or reload the page, as long as their pictures are still on the board; a picture that is not is left out with a message, and its caption arrives as an ordinary text. A picture you cut is one of these once the page has been reloaded: paste it before you reload. Pictures copied from elsewhere (such as a screenshot or a copied image file) paste onto the board at the pointer or view centre and join any frame they land in, as one undo step per paste; when the clipboard carries both image bytes and a URL or text, only the image is pasted. Otherwise, plain text copied from elsewhere pastes onto the board as a new, selected text box (keeping its line breaks and Unicode as plain text, with no HTML or Markdown parsing, and without opening it for editing), centred on the pointer or view and belonging to any frame it lands in; an image URL copied as text alone pastes as text without fetching it. Very long plain text (over 50,000 characters or 2,000 lines) is refused with a message instead of being cut short.
 
 While you are editing a text or typing in a field, `Ctrl/Cmd+C`, `X` and `V` act on that text or field, as before.
 
@@ -330,7 +330,7 @@ Everything is stored in this browser's IndexedDB, for this origin (`http://local
 - Words dragged within their text arrive without their links (a drop pastes plain words). A frame you cut and paste is a new frame, so links to the old one go.
 - A build from before links shows linked words as plain words, and drops the links if it saves the board.
 - Inside a text being edited, linked words can sit a hundredth of a pixel from where they were before the link; wraps and line heights do not change.
-- Copied items travel only between Yuriful pages in the same browser. Pasted into another app or another browser, a copy brings only the words of its texts, and a copy of pictures or frames alone brings nothing. Tested in Chromium.
+- Copied items travel only between Yuriful pages in the same browser. Pasted into another app or another browser, a copy brings only the words of its texts, and a copy of pictures or frames alone brings nothing. External image paste works only when the browser and OS put actual image file bytes on the paste event (such as screenshots or copied image files in Chromium); copying an image from an app or browser (for example some Safari or OS/web-app copies) that supplies only HTML or a link never fetches the URL and either pastes the link as text or does nothing. Tested in Chromium.
 - A cut frame takes all its unlocked contents, including an unlocked caption of a locked picture: the picture stays, and the caption pastes back as an ordinary text.
 - A number pasted into the Font size field from the right-click menu, or dropped on it, applies at once, as the arrows do.
 - Something sitting inside a frame without belonging to it looks the same as something that does. The item count and "Select with contents" tell you which is which.
@@ -431,7 +431,7 @@ Shortcuts never fire while you are typing in a field or editing text (copy, cut 
 | `Delete` / `Backspace`      | Delete selection               |
 | `Ctrl/Cmd+A`                | Select all                     |
 | `Ctrl/Cmd+D`                | Duplicate the selection        |
-| `Ctrl/Cmd+C` / `X` / `V`    | Copy / cut / paste the selected items (in a text or field you are typing in: its own copy, cut and paste) |
+| `Ctrl/Cmd+C` / `X` / `V`    | Copy / cut / paste the selected items, or paste external images or plain text onto the board (in a text or field you are typing in: its own copy, cut and paste) |
 | `[` / `]`                   | Send backward / bring forward (frames stay behind content) |
 | `Ctrl/Cmd+[` / `]`          | Send to back / bring to front  |
 | `Ctrl/Cmd+Shift+L`          | Lock the selection; unlock a locked one |

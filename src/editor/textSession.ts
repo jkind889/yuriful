@@ -1332,12 +1332,21 @@ export class EditSession {
     return fontOf(sel.empty ? sel.$from.marks() : (sel.$from.marksAcross(sel.$to) ?? []))
   }
 
+  /** The link of the place text arrives at (when strictly inside one link, never at its edges, outside, or in a code block). */
+  private destinationLink(state: EditorState): PMMark | undefined {
+    const sel = state.selection
+    if (sel.$from.parent.type.spec.code) return undefined
+    if (sel.empty) return marks.link.isInSet(sel.$from.marks())
+    return marks.link.isInSet(marksOverSelection(state.doc, sel.from, sel.to))
+  }
+
   /**
    * Pasted HTML or dropped text arriving: it keeps its own bold, italic, underline and
    * strikethrough (a heading's text arrives bold), takes the font of the place it arrives at
-   * and never its own, and gets the pending choices.
+   * and never its own, inherits the destination link when `destLink` is provided (external paste
+   * inside an existing link), and gets the pending choices.
    */
-  arriving(slice: Slice, destFont: FontId | undefined): Slice {
+  arriving(slice: Slice, destFont: FontId | undefined, destLink?: PMMark): Slice {
     const pending = this.pending
     const base = this.baseFont
     const font: readonly PMMark[] = destFont && destFont !== base ? [marks.font.create({ font: destFont })] : []
@@ -1345,9 +1354,11 @@ export class EditSession {
     const map = (frag: Fragment): Fragment => {
       const out: PMNode[] = []
       frag.forEach((n) => {
+        if (n.type.spec.code) return out.push(n)
         if (!n.isText) return out.push(n.copy(map(n.content)))
         let set = n.marks
         for (const m of font) set = m.addToSet(set)
+        if (destLink && !marks.link.isInSet(set)) set = destLink.addToSet(set)
         out.push(n.mark(applyPending(set, pending, base)))
       })
       return Fragment.fromArray(out)
@@ -1410,7 +1421,7 @@ export class EditSession {
       const structural = read.blocks.some((b) => b.type !== 'paragraph' || (b.content ?? []).some((r) => r.font !== undefined || r.code === true))
       // (Yuriful's own copy always follows the copy-and-paste rule, even lines with no marks at all.)
       if (structural || read.own) return this.pasteHtmlBlocks(read, data)
-      // Only lines with bold, italic, underline or strikethrough: as before.
+      // Only lines with bold, italic, underline or strikethrough: as before (never takes the place's link).
       const body = new DOMParser().parseFromString(sanitizePastedHTML(data.html), 'text/html').body
       const slice = this.arriving(pasteParser.parseSlice(body, { context: sel.$from }), this.destinationFont(this.current))
       if (slice.size === 0 && !data.text) return false // nothing to paste: the selection stays
@@ -1424,10 +1435,15 @@ export class EditSession {
 
   /**
    * `text` pasted literally as the plain text of a clipboard that carried HTML: its characters arrive as
-   * HTML's do (`arriving`: no mark from the place, its font, the pending choices).
+   * HTML's do (`arriving`: no mark from the place, its font, the pending choices, and the destination link
+   * only when `inheritLink` is true — literal plain words from unformatted HTML pasted inside a link).
    */
-  private pasteArriving(text: string): boolean {
-    const slice = this.arriving(this.plainTextSlice(text, this.current.selection.$from), this.destinationFont(this.current))
+  private pasteArriving(text: string, inheritLink = false): boolean {
+    const slice = this.arriving(
+      this.plainTextSlice(text, this.current.selection.$from),
+      this.destinationFont(this.current),
+      inheritLink ? this.destinationLink(this.current) : undefined,
+    )
     this.pastedSlice = slice
     this.dispatch(this.current.tr.replaceSelection(slice).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'))
     return true
@@ -1471,7 +1487,7 @@ export class EditSession {
   private pastePlainText(text: string, fromHtml = false): boolean {
     const before = this.current
     const blocks = this.codeAtPaste(before) ? null : markdownToBlocks(normalBreaks(text))
-    if (fromHtml) this.pasteArriving(text)
+    if (fromHtml) this.pasteArriving(text, blocks === null)
     else this.pasteLiteral(text)
     if (!blocks || this.current === before) return true
     const target = this.pastedBlocks(before, blocks, false, false)
