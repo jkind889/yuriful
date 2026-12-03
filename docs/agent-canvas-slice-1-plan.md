@@ -165,7 +165,47 @@ export function invertOps(ops: readonly Op[]): Op[]
 - A `set` on fields: `was.set` holds the old value of every field that had one, `was.unset` names every field that was absent. Applying `was` as a set restores the record.
 - `appearance: null` means the board has no stored appearance.
 - A record keeps its stack. An item that changes between image and text under one id is the one case where a record is removed and added again; rule 12 covers every other.
+- Known limit: an id that is a frame on one board and an item on the other is a remove and an add, though rule 12 names only the image-and-text case. The app never reuses an id across stacks, and both directions replay.
+- Known limit: when two neighbours swap places, either one may be the record named in the restack. A later "who touched this item" must not read that as a fact about which of the two the person moved.
+- Known limit: "never throws for a bad list" holds for every value that can come out of `JSON.parse`, which is how a list arrives from a file or an agent. A list built in code from values JSON cannot hold (a property that throws when read, a proxy) can still throw.
 - The entry of rule 17 is not defined here. It names a revision, which belongs to `src/persistence/`, and comes with Slice 1b.
+
+## The interface of the save path (Slice 1b)
+
+```ts
+// src/persistence/boardStore.ts
+import type { Op } from '../model/ops.ts'
+
+/** What one successful save changed: rule 17. */
+export interface OpEntry {
+  /** From the board at `base` to the board this save stores. Never empty: a save that changed nothing but the view carries no entry. */
+  ops: Op[]
+  /** Who made the change. Only the person at this device for now; Slice 2 names devices and Slice 7 agents. */
+  author: { kind: 'person' }
+  /** When the save started, in milliseconds since the epoch. */
+  at: number
+  /** The revision of the board the list starts from. */
+  base: RevisionToken
+}
+
+export interface BoardStore {
+  save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken>
+  // load and pruneAssets unchanged
+}
+```
+
+```ts
+// src/persistence/autosave.ts
+/** `board` is what `token` holds: the loaded board, or nothing for `ABSENT`. */
+markLoaded(token: RevisionToken, board?: BoardState): void
+```
+
+- **The board the next entry starts from.** The saver keeps one pair: a board and the revision that holds it. It starts as what `markLoaded` was given. For `ABSENT` it is the empty board with the default title, `{ title: DEFAULT_TITLE, frames: [], objects: [] }`, so the first save's entry adds everything on the board, and names the title only if it was changed.
+- **Each save.** `run` takes one board from `getDoc()`, works out `diffBoards(pair.board, thatBoard)`, and saves that same board. If the list is not empty it passes `{ ops, author, at, base: pair.revision }` with the save. When the save succeeds the pair becomes that board and the revision the store returned. When it fails or is refused, the pair does not move (rules 19 and 20).
+- **When the list cannot be worked out** (rule 26), the save goes ahead with no entry, and the pair does not move either. The next entry then starts from the same board and names the same `base`: it covers both saves' changes, and no change is missing from the entries. Rule 17's "the revision it was made against" therefore means the revision of the board the list starts from. That is the revision just before the save in every case but this one.
+- **Boards are compared as the editor holds them**, not as they would read back from storage. The two are the same for every board the editor produces, and the fake store's check (test 3 below) is what proves it on every editor test. Slice 1b measures what it would cost to compare the read-back form instead and reports the numbers; it does not build that.
+- **`Editor.init`** gives `markLoaded` the loaded board. Its save that promotes an old stored board to the newest format before the board is shown changes nothing on the board, so it carries no entry.
+- **The IndexedDB store** accepts the fourth argument and ignores it (rule 27).
 
 ## Tests of the rules, built first
 
