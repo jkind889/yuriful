@@ -115,7 +115,8 @@ New surfaces: none.
 Fixed here so that the implementation and the tests of the rules can be written apart. A change to it comes back to the coordinator first.
 
 ```ts
-import type { BoardAppearance, BoardDoc, FrameRecord, FrameWireRecord, ObjectRecord } from './types.ts'
+import type { BoardAppearance } from './appearance.ts'
+import type { BoardDoc, FrameRecord, FrameWireRecord, ObjectRecord } from './types.ts'
 
 /** What operations act on: everything on the board except the view. A `BoardDoc` is one. */
 export type BoardState = Pick<BoardDoc, 'frames' | 'objects' | 'wires' | 'title' | 'appearance'>
