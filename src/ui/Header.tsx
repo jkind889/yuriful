@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { Editor } from '../editor/Editor.ts'
+import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import type { SaveState } from '../model/types.ts'
 import { AppearanceMenu } from './AppearanceMenu.tsx'
 import { CanvasOptionsMenu } from './CanvasOptionsMenu.tsx'
@@ -74,6 +75,7 @@ export function Header({ editor }: { editor: Editor | null }) {
         onBlur={(e) => commitTitle(e.currentTarget)}
         onKeyDown={onTitleKey}
         onFocus={(e) => e.currentTarget.select()}
+        {...{ [SETTLE_ON_LEAVE]: '' }}
       />
       <div className="save-area">
         {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={state.readOnly !== null} />}

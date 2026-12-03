@@ -28,6 +28,24 @@ export interface VaultInfo {
   board: { file: string; rev: string; id: string | null; state: 'ok' | 'newer' | 'unreadable' } | { file: string; rev: null; id: null; state: 'busy' } | null
 }
 
+/**
+ * The answer to `GET /api/vault` (rule 28a): what the vault is, and `vault`, the key of this folder
+ * on this computer. The tab keeps the key it was given as it started and sends it with every other
+ * request as `VAULT_HEADER`, so a tab left open never saves into another folder.
+ */
+export type VaultAnswer = VaultInfo & { vault: string }
+
+/** The header that carries the tab's vault key (rule 28c). */
+export const VAULT_HEADER = 'X-Yuriful-Vault'
+
+/** Rule 28d: the request's key is not this folder's. Nothing was read or written; `folder` is the folder Yuriful runs on now. */
+export interface OtherVaultAnswer {
+  ok: false
+  error: 'other-vault'
+  folder: string
+  detail: string
+}
+
 export type LoadAnswer =
   | { state: 'empty'; device: string }
   | { state: 'newer' | 'unreadable'; device: string; detail: string }
@@ -93,3 +111,10 @@ export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok:
 
 /** The cookie that carries the access token (rule 28). */
 export const TOKEN_COOKIE = 'yuriful_token'
+
+/**
+ * The same token in a cookie named after the vault's key (rule 28e). Cookies are kept per computer
+ * name, not per port, so the page of another folder at this address replaces `TOKEN_COOKIE`; this
+ * one stays, and a tab left open reaches its own folder again when Yuriful runs on it.
+ */
+export const vaultTokenCookieName = (key: string) => `${TOKEN_COOKIE}_${key}`

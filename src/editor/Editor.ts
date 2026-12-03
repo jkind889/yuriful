@@ -66,6 +66,7 @@ import { fitImageScale, fitViewport, screenToScene, zoomAround } from '../model/
 import type { Point, Rect, Size } from '../model/viewport.ts'
 import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
+import { settleFocusedField } from './settleOnLeave.ts'
 import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
@@ -2099,10 +2100,12 @@ export class Editor {
     }
     const onHide = () => {
       if (document.visibilityState !== 'hidden') return
+      settleFocusedField() // rule L1: a title or name being typed is taken first, so the save below carries it
       this.feedback.edgePan.pause()
       this.autosaver.hide() // rule 36: a vault's closing save leaves from here, at once
     }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      settleFocusedField() // rule L2: before deciding whether anything is unsaved
       if (this.autosaver.hasUnsavedChanges) {
         e.preventDefault()
         e.returnValue = ''

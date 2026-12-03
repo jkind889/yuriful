@@ -27,7 +27,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { createLogger, createServer as createViteServer } from 'vite'
 import type { ViteDevServer } from 'vite'
-import { addressedToSelf, createVaultHandler, tokenCookie } from './handler.ts'
+import { addressedToSelf, createVaultHandler, tokenCookie, vaultKey, vaultTokenCookie } from './handler.ts'
 import { deviceName, findRunning, rememberDevice, rememberedDevice, VaultError } from './local.ts'
 import { QUIET_CLIENT, VITE_CLIENT_PATH } from './quietClient.ts'
 import { Vault, vaultRefusal } from './vault.ts'
@@ -190,9 +190,11 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
   }
 
   const handler = createVaultHandler(vault)
+  // Rule 28e: the token also goes in a cookie named after this folder's key, which another folder's page does not replace.
+  const cookies = [tokenCookie(vault.token), vaultTokenCookie(vaultKey(vault.folder, vault.token), vault.token)]
   app = (req, res) =>
     handler(req, res, () => {
-      if (isPage(req) && addressedToSelf(req)) res.setHeader('Set-Cookie', tokenCookie(vault.token))
+      if (isPage(req) && addressedToSelf(req)) res.setHeader('Set-Cookie', cookies)
       if (!HOT_RELOAD && (req.url ?? '').split('?')[0] === VITE_CLIENT_PATH) {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' })
         res.end(req.method === 'HEAD' ? undefined : QUIET_CLIENT)

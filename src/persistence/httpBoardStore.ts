@@ -8,6 +8,9 @@
  * sends the change in the small form and that revision (rule 14a); the whole board goes only when
  * there is no change to send or the server asks for it. Images the vault lacks are sent before the
  * save that names them, once the server has said which (rule 15). Clean-up does nothing (rule 13).
+ *
+ * Rules 28a to 28e: given the key of the folder the tab opened, it sends it with every request, and
+ * a server on another folder (which refuses it) is to the tab a Yuriful that is not running.
  */
 import { readBoardFile, writeBoardFile } from '../model/boardFile.ts'
 import { referencedAssetIds } from '../model/doc.ts'
@@ -25,12 +28,14 @@ import {
   StorageBusyError,
   UnreadableBoardError,
   UnstorableBoardError,
+  VaultElsewhereError,
   VaultUnreachableError,
   tokensMatch,
 } from './boardStore.ts'
 import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from './boardStore.ts'
 import { textRevision } from './sha256.ts'
-import type { ImageAnswer, ImageUpload, LoadAnswer, SaveAnswer, SaveRequest, VaultInfo } from './vaultApi.ts'
+import type { ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
+import { VAULT_HEADER } from './vaultApi.ts'
 import { createViewStore, viewFor } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
 
@@ -46,7 +51,15 @@ export interface HttpBoardStoreOptions {
   token?: string
   /** Where this browser keeps its own view of each board (rule 26); the page's local storage when absent. */
   views?: ViewStore
+  /**
+   * Rule 28a: the key of the folder the tab opened, from `GET /api/vault` as the tab started, and
+   * `folder`, that folder's own name. Every other request carries the key; absent, none does.
+   */
+  vault?: { key: string; folder: string }
 }
+
+const isOtherVault = (v: unknown): v is OtherVaultAnswer =>
+  typeof v === 'object' && v !== null && (v as Record<string, unknown>).error === 'other-vault' && typeof (v as Record<string, unknown>).folder === 'string'
 
 /** A board nobody has touched (rule 18 and the grid's first row): a new vault writes nothing until the first edit. */
 const untouched = (board: BoardState): boolean =>
@@ -69,7 +82,8 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
     case 'missing':
       return new MissingAssetError()
     case 'unstorable':
-      return new UnstorableBoardError()
+      // The folder's own reason (two files holding an image's id, say) is what the person reads.
+      return answer.detail ? new UnstorableBoardError(answer.detail) : new UnstorableBoardError()
     case 'busy':
       return new StorageBusyError(`${answer.file} is open in another program. Close it there, then Retry.`)
     case 'need-board':
@@ -103,19 +117,32 @@ export class HttpBoardStore implements BoardStore {
   /** The revision of the last closing save sent, so that one hide heard twice sends it once. */
   private closing: string | null = null
   private readonly views: ViewStore
+  private readonly vault: { key: string; folder: string } | null
 
   constructor(opts: HttpBoardStoreOptions = {}) {
     this.base = (opts.baseUrl ?? '').replace(/\/+$/, '')
-    this.headers = opts.token ? { Authorization: `Bearer ${opts.token}` } : {}
+    this.vault = opts.vault ?? null
+    this.headers = { ...(opts.token && { Authorization: `Bearer ${opts.token}` }), ...(this.vault && { [VAULT_HEADER]: this.vault.key }) }
     this.views = opts.views ?? createViewStore()
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
+    let res: Response
     try {
-      return await globalThis.fetch(`${this.base}${path}`, { ...init, headers: { ...this.headers, ...(init.headers as Record<string, string> | undefined) } })
+      res = await globalThis.fetch(`${this.base}${path}`, { ...init, headers: { ...this.headers, ...(init.headers as Record<string, string> | undefined) } })
     } catch {
       throw new VaultUnreachableError()
     }
+    if (this.vault) {
+      // Rule 28e: Yuriful on another folder. It refused this request (rule 28d), or, when this tab
+      // has never had that folder's page open, refused the token of this tab's own folder.
+      if (res.status === 409) {
+        const answer: unknown = await res.clone().json().catch(() => null)
+        if (isOtherVault(answer)) throw new VaultElsewhereError(answer.folder, this.vault.folder)
+      }
+      if (res.status === 401) throw new VaultUnreachableError()
+    }
+    return res
   }
 
   private async getJson<T>(path: string): Promise<T> {
@@ -125,7 +152,9 @@ export class HttpBoardStore implements BoardStore {
   }
 
   private async fetchInfo(): Promise<void> {
-    const info = await this.getJson<VaultInfo>('/api/vault')
+    const info = await this.getJson<VaultAnswer>('/api/vault')
+    // Rule 28a: the only request without the key's check; its answer must be this tab's own folder.
+    if (this.vault && info.vault !== this.vault.key) throw new VaultElsewhereError(info.folder, this.vault.folder)
     this.device = info.device
     this.boardId ??= info.board?.id ?? null
   }
@@ -305,7 +334,7 @@ export class HttpBoardStore implements BoardStore {
     try {
       res = await this.request('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) })
     } catch (e) {
-      lostIt()
+      if (!(e instanceof VaultElsewhereError)) lostIt() // another folder refused it before reading it
       throw e
     }
     if (res.status === 401 || res.status === 403) throw new Error(`Yuriful refused this tab (${res.status}).`)

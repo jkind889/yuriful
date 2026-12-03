@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
 import type { BlockKind, Editor, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
 import { FONT_STACKS } from '../editor/fonts.ts'
+import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import type { Align } from '../model/layout.ts'
 import { FONT_IDS, FONT_LABELS, TEXT_PALETTE } from '../model/richText.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
@@ -101,6 +102,7 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
           spellCheck={false}
           onBlur={(e) => commit(e.currentTarget)}
           onKeyDown={onKey}
+          {...{ [SETTLE_ON_LEAVE]: '' }}
         />
       </div>
       <div className="inspector-row">

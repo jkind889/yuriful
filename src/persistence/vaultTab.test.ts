@@ -10,7 +10,7 @@ import { createEmptyDoc } from '../model/doc.ts'
 import type { BoardDoc, SaveState, Viewport } from '../model/types.ts'
 import { describeSave } from '../ui/Header.tsx'
 import { Autosaver, CONFLICT_MESSAGE, OUTSIDE_CHANGE_MESSAGE, UNREACHABLE_RETRY_MS } from './autosave.ts'
-import { ABSENT, BoardConflictError, StorageBusyError, UnreadableBoardError, VaultUnreachableError } from './boardStore.ts'
+import { ABSENT, BoardConflictError, StorageBusyError, UnreadableBoardError, UnstorableBoardError, VaultUnreachableError } from './boardStore.ts'
 import type { BoardStore, RevisionToken } from './boardStore.ts'
 import { chooseStore, unreachableStore } from './chooseStore.ts'
 import { HttpBoardStore } from './httpBoardStore.ts'
@@ -384,6 +384,83 @@ describe('chooseStore (points 6 to 8)', () => {
     expect(refused.kind).toBe('unreachable')
     await expect(unreachableStore.load()).rejects.toBeInstanceOf(VaultUnreachableError)
     expect(describeLoadFailure(new VaultUnreachableError())).toBe(STARTUP_UNREACHABLE_MESSAGE)
+  })
+})
+
+describe('a save the folder cannot store says the folder’s own reason (R1)', () => {
+  const ODD_IMAGE = 'The image cover.png has an id with no letter or digit, so it cannot have a file name.'
+  const TWO_FILES = 'Two files in assets hold the id of the image cover.png.'
+  const DEFAULT = new UnstorableBoardError().message
+
+  /** The save route answers `unstorable` with `detail`; every other request reaches the vault. */
+  function refuseSaves(detail: string) {
+    const real = globalThis.fetch
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
+      String(input).endsWith('/api/save')
+        ? new Response(JSON.stringify({ ok: false, error: 'unstorable', detail }), { status: 422, headers: { 'Content-Type': 'application/json' } })
+        : real(input, init),
+    )
+  }
+
+  it('the store: the image upload’s and the save’s refusals carry exactly the folder’s sentence, and the board file is untouched', async () => {
+    await withVault('yuriful-tab-unstorable-', undefined, async (harness) => {
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      await store.load()
+      const t1 = await store.save(plainDoc('Before'), ABSENT, none)
+      const file = firstBoardFilePath(harness.folder)!
+      const before = fs.readFileSync(file)
+
+      // The image upload: an id with no letter or digit cannot be told apart in a file name.
+      const odd = makeAsset('---', 'cover.png', 'image/png', 7)
+      const imageRefused: unknown = await store.save(plainDoc('With an odd image', ['---']), t1, having(odd)).catch((e: unknown) => e)
+      expect(imageRefused).toBeInstanceOf(UnstorableBoardError)
+      expect((imageRefused as Error).message).toBe(ODD_IMAGE)
+
+      // The save itself (as a folder with two files holding one image's id answers it).
+      const spy = refuseSaves(TWO_FILES)
+      const saveRefused: unknown = await store.save(plainDoc('Renamed'), t1, none).catch((e: unknown) => e)
+      expect(saveRefused).toBeInstanceOf(UnstorableBoardError)
+      expect((saveRefused as Error).message).toBe(TWO_FILES)
+      // An answer with no sentence keeps the sentence it always had.
+      spy.mockRestore()
+      refuseSaves('')
+      const noDetail: unknown = await store.save(plainDoc('Renamed again'), t1, none).catch((e: unknown) => e)
+      expect((noDetail as Error).message).toBe(DEFAULT)
+      vi.restoreAllMocks()
+
+      expect(fs.readFileSync(file).equals(before)).toBe(true)
+      // Once the cause is gone, the same store saves.
+      expect((await store.save(plainDoc('Renamed'), t1, none)).kind).toBe('rev')
+    })
+  })
+
+  it('the person reads the folder’s sentence in the header, the edits stay, and Retry saves once the cause is gone', async () => {
+    await withVault('yuriful-tab-unstorable-words-', undefined, async (harness) => {
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      await store.load()
+      const t1 = await store.save(plainDoc('Before'), ABSENT, none)
+      const file = firstBoardFilePath(harness.folder)!
+      const before = fs.readFileSync(file)
+      const odd = makeAsset('---', 'cover.png', 'image/png', 7)
+      let doc: BoardDoc = plainDoc('With an odd image', ['---'])
+      const saver = new Autosaver({ store, getDoc: () => doc, bytes: having(odd), onStatus: () => {} })
+      try {
+        saver.markLoaded(t1)
+        saver.markDirty()
+        await saver.flush()
+        expect(saver.state).toEqual({ kind: 'error', message: ODD_IMAGE })
+        expect(saver.hasUnsavedChanges).toBe(true)
+        expect(describeSave(saver.state, 'Studio')).toEqual({ label: 'Couldn’t save', tone: 'bad', detail: ODD_IMAGE })
+        expect(fs.readFileSync(file).equals(before)).toBe(true)
+
+        doc = plainDoc('Without it')
+        await saver.retry()
+        expect(saver.state.kind).toBe('saved')
+        expect(fs.readFileSync(file, 'utf8')).toContain('Without it')
+      } finally {
+        saver.dispose()
+      }
+    })
   })
 })
 

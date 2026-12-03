@@ -534,7 +534,7 @@ What the command and the tab do where the rules left room. Each line says what i
 
 - **The app asks once, as it starts.** A vault that answers but refuses the tab (the token cookie is missing) counts as no answer: the tab shows "Can’t reach Yuriful. Reload to try again.", and the reload sets the cookie again. The browser's own board is never opened in its place.
 - **The view** is kept by the vault's store, in the browser's own storage under `yuriful.view.v1.<board id>`. The editor is not changed for it. With the browser's storage the view stays inside the board, as today.
-- **A new vault writes nothing until the first edit, panning included.** The header keeps saying "Not saved yet" on a board nobody has touched.
+- **A new vault writes nothing until the first edit, panning included.** The header says "Not saved yet" on a board nobody has touched; panning or zooming it shows "Unsaved changes" for a moment and then "Not saved yet" again, with nothing written (corrected after the review of 2c, which found the earlier wording untrue).
 
 **Yuriful not running (rule 29)**
 
@@ -578,6 +578,53 @@ The whole id is in an image’s file name and decides whose file it is. Built by
 *Known limit.* An id whose letters are not in Unicode form NFC would never find its own file, because a name is written in NFC. Yuriful’s own ids are hexadecimal.
 
 *Not verified:* macOS, and so ids that differ only in upper and lower case being refused where the file system sees one name.
+
+### Review of 2c
+
+GPT-6.2 Sol (xhigh) used `02e36a37` in its own copy as a person would: Yuriful started on new and filled folders, boards edited, reloaded, closed and reopened, Yuriful stopped and started under an open tab, a board file held by another program, a large board. Lint, typecheck, unit tests and build passed there; the browser tests showed the one known failure.
+
+**Fixed** (by Opus; the rules are stated here because the fix adds them)
+
+- **A tab left open could save into another folder.** Yuriful was started on `Morning references`, its tab left open, Yuriful stopped and started on `Afternoon references` at the same address, and that address opened in a second tab. An edit in the first tab said "Saved to Morning references" and was written into `Afternoon references`.
+  - **28a. A tab saves only into the folder it opened.** The answer to `GET /api/vault` carries a key for this folder on this computer, in a field named `vault`. The tab keeps the key it was given as it started for as long as the page lives. A reload asks again.
+  - **28b. The key.** Two folders on one computer never have the same key, also when one is a copy of the other with its `.yuriful` folder. The same folder has the same key every time Yuriful starts on it, however its path was typed. The key is not the token and the token cannot be worked out from it. (`vaultKey` in `server/handler.ts`: made from the token and the folder’s real path, in lower case on Windows and macOS.)
+  - **28c. Every request the tab’s store makes carries the key** in the header `X-Yuriful-Vault`: load, save, the closing save, an image read or upload. `GET /api/vault` is the one exception.
+  - **28d. A request whose key is not this folder’s is refused before anything is read from the folder or written to it,** and before its body is read: status 409, `{ ok: false, error: 'other-vault', folder, detail }`. It is checked after the guard of rule 28. A request with no key header is answered as before (a script holding the token read it out of this folder).
+  - **28e. To the tab, "another folder" is "Yuriful is not running" (rule 29).** Its edits are kept, the header says "Can’t reach Yuriful", it tries again by itself on the same schedule and saves by itself once Yuriful runs on its own folder again, with no reload. It never goes read-only for this. The header’s detail and the first notice say where Yuriful is: "Yuriful is running on `<other folder>` now. This tab’s changes will save when it runs on `<this folder>` again."
+  - **28f. Nothing else changes:** with the browser’s own storage no key exists and no string differs.
+  - *Found while building it:* browsers keep cookies per computer name, not per port, so the page of another folder replaced the first folder’s token cookie, and the first tab could never save again even with Yuriful back on its folder. **The token is therefore also set in a cookie named after the folder’s key** (`yuriful_token_<key>`), which another folder’s page does not replace; `yuriful_token` is set as before. One small cookie per folder opened in a browser profile.
+  - **A refused token (401) in a vault tab counts as Yuriful not running** and is tried again: a tab whose folder is not the one running, and which never had the other folder’s page open, is refused that way. On its own folder this can only happen when the token file was replaced; the tab then says "Can’t reach Yuriful" until it is reloaded, where it said "Couldn’t save" with "Yuriful refused this tab (401)."
+- **Closing the tab with a title typed but not confirmed lost the rename without a warning** (8 times of 8).
+  - **L1. Leaving the page does to a focused field what leaving the field does.** The board title, a frame’s name and the font size each take or drop what was typed when the field loses focus. As the page is closed, reloaded or hidden, the focused one of them is blurred first, so its own blur code settles it (`src/editor/settleOnLeave.ts`; the fields carry the attribute `data-settle-on-leave`).
+  - **L2. That happens before the page decides whether anything is unsaved,** so a typed title brings the leave warning and the saves made as the page hides carry it.
+  - **L3. If the person stays,** what they typed is in the field and in the board, once. The field loses focus (the title and frame name fields are rebuilt when their value changes).
+  - This holds with the browser’s own storage and with a vault. *Reported to the owner as theirs to change:* switching to another browser tab while typing in one of these fields now takes what was typed, as clicking elsewhere does; before, it stayed half typed and Esc could still drop it. A canvas text being edited is not part of this.
+
+**Recorded, not fixed**
+
+- *Asked of the owner.* Panning or zooming alone shows "Unsaved changes" for a moment and can bring the leave warning, in a vault as with the browser’s storage. Nothing is written to the vault and the view comes back. The alternative (in a vault the view is remembered as it changes and never counts as unsaved) touches the editor, the autosaver and the store. The sentence under "Settled while 2c was built" that said the header keeps "Not saved yet" was wrong about this and is corrected there.
+- *Already settled* (point 5 of "Settled while 2b’s tests were written"): an image sent before a save that is then refused because another program holds the board file stays in `assets/`; the next save uses it.
+
+**The tests of the fix.** `server/vaultKey.test.ts` (9), `server/otherVault.test.ts` (7), `e2e/vaultFolders.spec.ts` (the reported sequence on two real folders at one address), `e2e/leaveSettles.spec.ts` (9). Broken on purpose by the coordinator on the merged tree, each caught: the server not checking the key (5 unit tests); the store sending no key (5); no cookie named after the folder (the browser test stays on "Can’t reach Yuriful"); nothing settled on leave (all 9 browser tests). The implementer also broke: settling only on `beforeunload`, the marker off the frame name field, the key ignoring how the path is typed, a 401 not treated as not running, the store not reading the `other-vault` answer; each caught.
+
+*Not verified:* macOS (the key’s handling of case, the cookies); a person closing a real Chrome window; two vaults running at once on two ports in one browser.
+
+### Review of 2c-2
+
+GPT-6.2 Sol (xhigh) reviewed `5bf78c59` in its own copy, first by using it: three dropped images (two with the same name) and one pasted each got a file with a 32-character id and kept picture and place through dragging, a reload and a restart. A file renamed with its id kept still showed; a file renamed so the id was lost, moved out, or copied so two files held one id made that one picture missing and the board read-only until the change was undone; a file holding only the first eight characters was never taken for the image. All eight rules were found held by code and tests. No fault in ordinary use.
+
+**Fixed** (in the same round as the fixes of 2c)
+
+- **A save the folder refuses because an image cannot have a file showed the wrong reason** (the sentence about a text that is too long). The person now reads the folder’s own sentence, in the header’s detail and in the notice; everything else about such a save is as before.
+- **A test added, no code changed:** a board naming two images whose ids have the same letters and digits (`a-1`, `a1`) with one file `leaf-a1.png` loads neither (`server/vaultLoadTogether.test.ts`). Sol showed that looking each image up on its own passed every other test.
+
+**Recorded, not fixed**
+
+- *Known limit.* A file renamed to start with a dot (`.hidden-<id>.png`) counts as missing although its id is kept: files starting with a dot are not served. Yuriful never writes such a name, and renaming it back restores the picture. Older than this commit.
+- *Known limit.* An image file removed from `assets/` while its tab is open is written again at the next edit, from the tab; the new name holds the id twice (`cover-<id>-<id>.png`) because the tab knows the image by its file name. It is found by its id as before.
+- *Known limit, confirmed:* an id made by hand whose letters are not in Unicode form NFC (see "Settled while 2c-2 was built").
+
+Sol’s full browser run showed nine caption tests failing beside the known one while two other agents ran tests on the machine; all nine passed when run again alone (34 of 34).
 
 ### The test harness (fixed here so tests can be written from this document)
 
@@ -628,8 +675,8 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2-0: the measurements and the recorded grid** (test 1 against today's store). No app change. *Done.*
 - **2a: the pure parts** (`boardFile.ts`, `opsCompact.ts`, `vaultNames.ts`; test 2, the name tables, and the small form of operations turned back exactly). Nothing calls them yet. *Done* (`c8309115`, `84f5c64e`; review under "Review of 2a").
 - **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built. *Done* (`1c1dea2d`, `7e026e24`; review under "Review of 2b").
-- **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled.
-- **2c-2: the whole id in an image’s name** *(built; see "Settled while 2c-2 was built")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
+- **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Built* (`02e36a37`; first review and its fixes under "Review of 2c").
+- **2c-2: the whole id in an image’s name** *(`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
 - **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.

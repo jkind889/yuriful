@@ -2,7 +2,8 @@
  * Where the app saves, chosen once as it starts (agent canvas, Slice 2 plan, "The tab and the
  * command (2c)", points 6 to 8): one question to its own address, `GET /api/vault`.
  *
- * - A vault's answer: the board is kept in that vault (`HttpBoardStore`).
+ * - A vault's answer: the board is kept in that vault (`HttpBoardStore`), and only in that folder:
+ *   the store keeps the folder's key from this answer for as long as the page lives (rule 28a).
  * - An answer that is not a vault's (the plain development server of `npm run dev`): the browser's
  *   own storage, exactly as before.
  * - No answer, or a vault that refused or failed to answer: nothing is opened from anywhere, so a
@@ -11,7 +12,7 @@
 import type { BoardStore } from './boardStore.ts'
 import { IndexedDbBoardStore, VaultUnreachableError } from './boardStore.ts'
 import { HttpBoardStore } from './httpBoardStore.ts'
-import type { VaultInfo } from './vaultApi.ts'
+import type { VaultAnswer, VaultInfo } from './vaultApi.ts'
 
 export type StoreChoice =
   | { kind: 'vault'; store: BoardStore; folder: string }
@@ -38,8 +39,12 @@ export interface ChooseStoreOptions {
   fetch?: typeof globalThis.fetch
   /** The browser's own store, made only when it is the one chosen. */
   browserStore?: () => BoardStore
-  vaultStore?: () => BoardStore
+  vaultStore?: (info: VaultInfo & { vault?: string }) => BoardStore
 }
+
+/** The store for a vault's answer: with its key and folder when the answer has a key (rule 28a). */
+const httpStoreFor = (info: VaultInfo & { vault?: string }): BoardStore =>
+  new HttpBoardStore(typeof info.vault === 'string' ? { vault: { key: info.vault, folder: info.folder } } : {})
 
 export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreChoice> {
   const fetchFn = opts.fetch ?? ((input, init) => globalThis.fetch(input, init))
@@ -57,7 +62,7 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
       return { kind: 'unreachable', store: unreachableStore } // cut off part way: the server went away
     }
   }
-  if (res.ok && isVaultInfo(body)) return { kind: 'vault', store: (opts.vaultStore ?? (() => new HttpBoardStore()))(), folder: body.folder }
+  if (res.ok && isVaultInfo(body)) return { kind: 'vault', store: (opts.vaultStore ?? httpStoreFor)(body as VaultInfo & Partial<Pick<VaultAnswer, 'vault'>>), folder: body.folder }
   if (isVaultRefusal(body)) return { kind: 'unreachable', store: unreachableStore }
   return { kind: 'browser', store: (opts.browserStore ?? (() => new IndexedDbBoardStore()))() }
 }

@@ -6,19 +6,28 @@
  *
  * Rule 28, on every route: the request is addressed to this server by its own name and port; one
  * that carries an `Origin` carries this server's own; and it carries the vault's token, as the
- * cookie `yuriful_token` or `Authorization: Bearer`. Anything else is refused before anything is
- * read or written.
+ * cookie `yuriful_token` (or the cookie named after this folder's key) or `Authorization: Bearer`.
+ * Anything else is refused before anything is read or written.
+ *
+ * Rules 28a to 28d, after that: `GET /api/vault` gives this folder's key, and any other request that
+ * carries a key in `X-Yuriful-Vault` which is not this folder's is refused (409, `other-vault`)
+ * before its body is read or the folder is looked at. A request with no key is answered as before.
  */
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
-import type { ImageUpload, SaveAnswer, SaveRequest } from '../src/persistence/vaultApi.ts'
-import { TOKEN_COOKIE } from '../src/persistence/vaultApi.ts'
+import type { ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
+import { TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import type { Vault } from './vault.ts'
 
 /** A whole board, with long texts, stays far below this; an image may be large. */
 const SAVE_LIMIT = 64 * 1024 * 1024
 const IMAGE_LIMIT = 512 * 1024 * 1024
+
+/** `VAULT_HEADER` as Node names it. */
+const VAULT_KEY_HEADER = VAULT_HEADER.toLowerCase()
 
 const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i
 const LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i
@@ -65,8 +74,25 @@ export function addressedToSelf(req: IncomingMessage): boolean {
   return m !== null && Number(m[1] ?? 80) === req.socket.localPort
 }
 
-/** Rule 28: why this request is refused, or null when it may be answered. */
-export function refusal(req: IncomingMessage, token: string): { status: number; error: string } | null {
+/**
+ * Rule 28b: the key of this folder on this computer. The same folder gives the same key however its
+ * path was typed (its real path, in one case where names ignore case); another folder, a copy of
+ * this one included, gives another, because the path is part of it. Made from the token, which it
+ * does not give away.
+ */
+export function vaultKey(folder: string, token: string): string {
+  let where = path.resolve(folder)
+  try {
+    where = fs.realpathSync.native(where)
+  } catch {
+    /* not there: as typed, made whole */
+  }
+  if (process.platform === 'win32' || process.platform === 'darwin') where = where.toLowerCase()
+  return createHmac('sha256', token).update(`yuriful vault key\0${where}`).digest('hex').slice(0, 32)
+}
+
+/** Rule 28: why this request is refused, or null when it may be answered. `key`: this folder's, whose own cookie also carries the token. */
+export function refusal(req: IncomingMessage, token: string, key?: string): { status: number; error: string } | null {
   const port = req.socket.localPort
   const own = (m: RegExpExecArray | null) => m !== null && Number(m[1] ?? 80) === port
   if (!addressedToSelf(req)) return { status: 403, error: 'This server answers only to its own address.' }
@@ -77,7 +103,8 @@ export function refusal(req: IncomingMessage, token: string): { status: number; 
   const site = req.headers['sec-fetch-site']
   if (site !== undefined && site !== 'same-origin' && site !== 'none') return { status: 403, error: 'This server answers only its own page.' }
   const bearer = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '')?.[1]
-  const given = [bearer, cookie(req.headers.cookie, TOKEN_COOKIE)].filter((t): t is string => t !== undefined)
+  const named = key === undefined ? undefined : cookie(req.headers.cookie, vaultTokenCookieName(key))
+  const given = [bearer, cookie(req.headers.cookie, TOKEN_COOKIE), named].filter((t): t is string => t !== undefined)
   // Every candidate is compared, so the time taken does not say which one was wrong.
   if (!given.map((t) => sameToken(t, token)).includes(true)) return { status: 401, error: 'This request does not carry the vault’s token.' }
   return null
@@ -86,6 +113,11 @@ export function refusal(req: IncomingMessage, token: string): { status: number; 
 /** The cookie that hands the token to the app's page (rule 28): scripts cannot read it and other sites cannot send it. */
 export function tokenCookie(token: string): string {
   return `${TOKEN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict`
+}
+
+/** The token again, in the cookie named after this folder's key, which the page of another folder does not replace (rule 28e). */
+export function vaultTokenCookie(key: string, token: string): string {
+  return `${vaultTokenCookieName(key)}=${token}; Path=/; HttpOnly; SameSite=Strict`
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -124,7 +156,7 @@ function tooLarge(res: ServerResponse, detail: string): void {
 
 const sendAnswer = (res: ServerResponse, answer: SaveAnswer | { ok: true; file: string }) => send(res, answer.ok ? 200 : STATUS[answer.error], answer)
 
-async function route(vault: Vault, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits): Promise<void> {
+async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
   const method = req.method ?? 'GET'
   const only = (allowed: string) => {
@@ -134,7 +166,7 @@ async function route(vault: Vault, req: IncomingMessage, res: ServerResponse, ur
     return false
   }
   if (parts.length === 1 && parts[0] === 'vault') {
-    if (only('GET')) send(res, 200, await vault.info())
+    if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
   } else if (parts.length === 1 && parts[0] === 'board') {
     if (only('GET')) send(res, 200, await vault.load())
   } else if (parts.length === 1 && parts[0] === 'save') {
@@ -201,13 +233,14 @@ export interface Limits {
 }
 
 export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }): VaultHandler {
+  const key = vaultKey(vault.folder, vault.token)
   return (req, res, next) => {
     let url: URL
     try {
       url = new URL(req.url ?? '/', 'http://localhost')
     } catch {
       // A target that cannot be read as a path: refused like any other request first, otherwise a bad request.
-      const refused = refusal(req, vault.token)
+      const refused = refusal(req, vault.token, key)
       res.setHeader('Connection', 'close')
       req.resume()
       send(res, refused?.status ?? 400, { ok: false, error: refused ? 'refused' : 'bad-request', detail: refused?.error ?? 'This address cannot be read.' })
@@ -218,14 +251,22 @@ export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_L
       else send(res, 404, { ok: false, error: 'bad-request', detail: 'No such route.' })
       return
     }
-    const refused = refusal(req, vault.token)
+    const refused = refusal(req, vault.token, key)
     if (refused) {
       res.setHeader('Connection', 'close')
       req.resume()
       send(res, refused.status, { ok: false, error: 'refused', detail: refused.error })
       return
     }
-    route(vault, req, res, url, limits).catch((e: unknown) => {
+    // Rule 28d: a tab that opened another folder is told so, and nothing here is read or written.
+    const sentKey = req.headers[VAULT_KEY_HEADER]
+    if (sentKey !== undefined && url.pathname !== '/api/vault' && sentKey !== key) {
+      res.setHeader('Connection', 'close')
+      req.resume()
+      send(res, 409, { ok: false, error: 'other-vault', folder: vault.name, detail: `Yuriful is running on ${vault.name}, not on the folder this tab opened.` } satisfies OtherVaultAnswer)
+      return
+    }
+    route(vault, key, req, res, url, limits).catch((e: unknown) => {
       if (res.headersSent) res.destroy()
       else send(res, 500, { ok: false, error: 'internal', detail: e instanceof Error ? e.message : String(e) })
     })

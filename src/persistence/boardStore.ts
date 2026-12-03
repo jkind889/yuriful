@@ -79,6 +79,21 @@ export class VaultUnreachableError extends Error {
   }
 }
 
+/**
+ * Rule 28e: Yuriful now runs on another folder than the one this tab opened, `folder`. To the tab
+ * that is Yuriful not running: nothing was written, it tries again by itself, and it saves once
+ * Yuriful runs on its own folder, `own`, again.
+ */
+export class VaultElsewhereError extends VaultUnreachableError {
+  constructor(
+    readonly folder: string,
+    own: string,
+  ) {
+    super(`Yuriful is running on ${folder} now. This tab’s changes will save when it runs on ${own} again.`)
+    this.name = 'VaultElsewhereError'
+  }
+}
+
 /** The document references an image whose bytes are neither stored nor available. Nothing was written. */
 export class MissingAssetError extends Error {
   constructor(message = 'An image on this board has no stored data, so the board was not saved.') {
