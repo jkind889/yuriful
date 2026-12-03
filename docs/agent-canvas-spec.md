@@ -241,6 +241,10 @@ Each slice is a safe checkpoint: the app works and whatever it stores is valid. 
 - S6. An agent in T3, in Claude Code and in Codex connects to a local server by MCP, lists tools, and receives an image.
 - S7. A note saved after a one-line edit differs from its original in that line only, on ten real Markdown files including ones with tables and front matter (rule 66).
 
+- S8. The server notices a note file changed outside it (overwritten, saved by rename, created, deleted, renamed) within a second, on Windows, with nothing missed or doubled.
+
+The brief the spike runs from, with each claim's pass line, is [Spike 0](agent-canvas-spike-0.md).
+
 **New dependencies.** The server needs an MCP server library and a WebSocket library. Each slice plan names any package it adds and why, as [AGENTS.md](../AGENTS.md) requires.
 
 ## 15. Open owner decisions
