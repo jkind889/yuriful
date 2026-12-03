@@ -462,6 +462,33 @@ GPT-6.2 Sol (xhigh) reviewed `1c1dea2d` in its own copy. Found sound: a stop at 
 
 **In a real browser.** The tests start the command themselves on a temporary folder and a free port, wait for the line of point 1, and open the address it gives. They never use port 5173, the port of the other browser tests, or a folder of the owner's.
 
+### Settled while 2c's tests were written
+
+Answers to what the tests had to assume. The first two are met only by someone starting or stopping Yuriful from a program; the rest fix names.
+
+- **A refusal changes nothing in the folder.** Each of the four refusals of point 2 leaves the folder exactly as it was: no `boards/`, `assets/` or `.yuriful/` is made, and a folder that did not exist is not created. The port is looked at before the folder is touched.
+- **Stopping Yuriful from a program (point 4).** On Windows a program that started Yuriful cannot send it Ctrl+C. So when Yuriful's input is not a terminal, the Ctrl+C character (byte 3) arriving on that input stops it as Ctrl+C does, and the running mark is removed. Closing its terminal window stops it the same way. **The end of its input does not stop it:** started with no input at all, by a launcher or at sign-in, Yuriful keeps running. (The development server of `npm run dev` does stop when its input ends; the `vault` command must not.)
+- **Where the header's words are.** The header's short label ("Saved to `<folder>`", "Can’t reach Yuriful", "Couldn’t save", "Not saving") is its visible text, and the sentence of "Words on screen" is its detail, where the header keeps a detail today.
+- **Words that would be untrue with a vault.** A message that exists today and names "this device" or the browser's storage as the place of a save is worded for the vault the way the table does it (`<folder>` in place of "this device"). Each one changed is listed in the review record of 2c.
+- **Closing straight after an edit (rule 36), as tested.** With the leave warning accepted, the edit is in the board file within two seconds, on a small board and on one of 400 items whose file is over 64 KB.
+- **The file that remembers a device name (point 5)** is tested as: some file directly under `.yuriful/local/`, beside `.gitignore` and outside the device's own folder, and a later start without `--device` uses the remembered name.
+
+**A new image’s id (rule 12b), fixed so its tests can be written.**
+
+```ts
+// src/model/vaultNames.ts
+export function imageIdStart(id: string): string                 // the first eight letters and digits of an id, in lower case
+export function imageFileStart(fileName: string): string | null  // the same for a file in assets/, from its id part; null when the name has none
+export function newImageId(taken: ReadonlySet<string>, make?: () => string): string
+                                                                 // makes an id (`newId` unless `make` is given) until `imageIdStart` of it is not in `taken`; changes nothing
+// src/persistence/boardStore.ts
+interface LoadedBoard { imageStarts?: readonly string[] }        // beginnings taken where the board is kept, beyond the board's own images
+// src/persistence/vaultApi.ts: the `ok` answer of GET /api/board gains
+starts: string[]                                                 // `imageFileStart` of every file in assets/ that has one, used by the board or not
+```
+
+The editor keeps one set for as long as the tab is open: `imageStarts` from the load, the beginning of every image the loaded board holds, and every image added since. The id of each new image is made with `newImageId` against that set and then added to it, wherever an image's id is made. Beginnings are compared without regard to upper and lower case, because Windows and macOS take two file names that differ only by case for one file. The browser's own store gives no `imageStarts`; the images on the board are the whole check there. A vault with no board yet does not report its files: an image file left in an otherwise empty vault is covered only by the net of rule 12.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
