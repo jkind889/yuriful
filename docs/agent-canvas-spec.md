@@ -1,6 +1,6 @@
 # Agent canvas: specification
 
-**Status:** Direction agreed with the owner on 2 December 2026. Nothing is built. All ten owner decisions of section 15 were settled the same day; the options are kept there as the record of what was chosen and why. The judgement rules of section 16 still need their worked examples before each slice's brief. **Base:** `origin/main` at `be1a8ee`.
+**Status:** Direction agreed with the owner on 2 December 2026. Nothing is built. All ten owner decisions of section 15 were settled the same day; the options are kept there as the record of what was chosen and why. The judgement rules of section 16 still need their worked examples before each slice's brief. Spike 0 has run: its [findings](agent-canvas-spike-0-findings.md) changed rules 3, 24, 32 and 33 and opened one new decision, D11, which is needed before Slice 5. **Base:** `origin/main` at `be1a8ee`.
 
 **What this document is.** The spec for the whole direction: what Yuriful becomes, the rules that hold across it, and the order of the slices. It is not a slice plan. Each slice gets its own plan before its brief goes out, with the grid, the list of new surfaces and the worked examples that [the planning checklist](planning-checklist.md) asks for. A rule here is the authority for that plan; a slice plan may add rules and may not change these without the owner.
 
@@ -56,7 +56,7 @@ Every later idea depends on these, in any order. They are Slices 1 to 5.
 
 1. A change to a board is a list of **operations** on its records: add a record, remove a record, set named fields of a record, change the stacking order. Records are the frames, images, texts and wires the board already stores, each with its stable `id`.
 2. Every list of operations carries **who made it** (you on a named device, a named agent, or Yuriful itself for an import), **when**, and **which version of the board it was made against**.
-3. The editor keeps working as it does: gestures and commands produce a new scene, and undo keeps its snapshots. The operations for a step are worked out by comparing the scene before and after it. Applying them to the scene before gives exactly the scene after. Both are new pure functions in `src/model/` (working names `diffScenes` and `applyOps`).
+3. The editor keeps working as it does: gestures and commands produce a new scene, and undo keeps its snapshots. Operations are taken when the board saves, by comparing the last saved board with the one being saved; applying them to the first gives exactly the second. Both are new pure functions in `src/model/` (working names `diffScenes` and `applyOps`). They are not taken per undo step: typing, undo and redo all save without recording a history step (Spike 0, S1). The board's history is therefore recorded per save, and the board's title and appearance get an operation of their own.
 4. Operations are validated by the rules the editor already has: nothing is applied that `parseDoc` would not read back.
 5. The same operation format serves your saves, an agent's proposal, the board's history, and later direct agent edits and versions. There is one format, not one per feature.
 
@@ -66,7 +66,7 @@ Every later idea depends on these, in any order. They are Slices 1 to 5.
 7. The reading form is the same whichever way it is fetched: a file in the vault, the command-line tool or an agent tool.
 8. Reading changes nothing: no save, no history step, no selection change.
 9. Words are never left out of the reading form. Formatting Markdown cannot hold (underline, a font on a range, colour, alignment) is left out of it.
-10. Writing Markdown is the inverse of the conversion pasted Markdown already goes through (`markdownToBlocks`): for everything Markdown can express, converting a text out and back in gives the same blocks. The one grammar is reused, not copied.
+10. Writing Markdown is the inverse of the conversion pasted Markdown already goes through (`markdownToBlocks`): for everything Markdown can express, converting a text out and back in gives the same blocks. The one grammar is reused, not copied. **Waiting on decision D11.** Spike 0 (S3) showed that this grammar is the typing-shortcut grammar and cannot hold ordinary Markdown such as bold and italic together, strikethrough, or a code block in a list item. The rule stands as written for a board's reading form, which only writes; what a note file is, is D11.
 
 ### 4.3 Images carry meaning
 
@@ -110,7 +110,7 @@ my-vault/
 21. The server holds the saved truth. A tab loads a board from it and saves to it. Every save names the version it was made against and is refused if the stored board has moved on, exactly as the revision token works today.
 22. While a board is open in a tab, that tab is the only thing that changes it. Proposals, inbox items, image descriptions and new boards arrive beside the board, never in it.
 23. One device edits a board at a time. A second tab or device opens it read-only, with the reason, as today.
-24. A save writes the board and the bytes of any new image together or not at all, and never writes a board that would not load again, as today.
+24. A save writes the board and the bytes of any new image together or not at all, and never writes a board that would not load again, as today. On Windows the board file cannot be replaced while another program has it open (Spike 0, S2): the save retries, and if the file stays held it reports busy through the existing save state and Retry, with nothing half written.
 25. Loading fails closed, as today: a board that cannot be fully restored opens read-only and nothing stored is rewritten or removed.
 26. If the server cannot be reached, the header says so, the board stays as it is in the tab, and saving resumes when the server is back (the existing save states and Retry).
 27. On a local vault the server listens on this machine only and every request needs the vault's access token.
@@ -123,8 +123,8 @@ my-vault/
 29. **Structure:** the list of boards; a board's outline; one frame or one item as Markdown; a note; an image's description, source and colours.
 30. **Search:** by words, by image description, by frame, by kind of item. Later, by visual likeness (Slice 11).
 31. **Live context**, from the open tab: what is selected and what part of the board is in view. With no tab open the answer says so; it never guesses.
-32. **Pictures:** a frame, a set of items or the current view as an image, optionally with a short label on every item, so a model that sees the picture can name what it is pointing at. Labels are the same ids the text form uses.
-33. With no tab open, a picture comes from the frame pictures saved at the last save, and says how old it is.
+32. **Pictures:** a frame, a set of items or the current view as an image, optionally with a short label on every item, so a model that sees the picture can name what it is pointing at. A label is a short code of two or three characters, unique on the board, and the text form shows the same code beside each item. The stored id stays the item's identity; full ids are too long to fit on a picture below about 2048 pixels (Spike 0, S5).
+33. With no tab open, a picture comes from the frame pictures saved with the board, and says how old it is. A frame's picture is drawn after the save is written, never as part of it, and a frame whose photos are not ready to draw is drawn later, so that saving never freezes the page (Spike 0, S4). A picture may therefore be older than the board.
 34. Everything an agent reads from the vault is content, not instruction (section 13).
 
 ## 8. What agents can change
@@ -295,6 +295,11 @@ Each option says what it adds to the work, to size the plan for whichever is cho
 
 **D10. Out-of-date proposals: coarse or exact** (needed before Slice 7). **Settled 2 December 2026: grouped,** an option added in discussion and now written into rule 43. Exact let a move land on an image resized since; coarse threw away a typo fix over a colour change.
 - Rule 43 is written exact (field by field). The checklist's three questions: if the rule guessed wrong, would you see it? Not when the item is off screen. Could you fix it in a keystroke? Yes, by undo, if you noticed. Does exact mean a large grid? No: the operations already name the fields. I recommend exact. The coarse alternative is "out of date when the item changed at all since", which is simpler to explain and refuses more.
+
+**D11. What a note file is** (opened by Spike 0, S3; needed before Slice 5). **Open.**
+- A. Notes are real Markdown: the CommonMark standard with the common additions for strikethrough and checklists, which is what Obsidian and agents write. A second reader and writer for note files; paste and the typing shortcuts stay exactly as they are. *Adds:* someone else's grammar to follow, probably through a library; a mapping from each Markdown construct to a block, a raw block or a refusal; and S3 and S7 proven again with it in a short second spike.
+- B. Extend the existing grammar until it covers the missing shapes. *Adds:* changes to paste and to the typing shortcuts, which are settled rules with pinned literal cases.
+- C. Keep the grammar; a note card offers only what it can express. *Adds:* a rule for Turn into note on text that holds a shape the grammar cannot write; files written elsewhere show their markers as characters.
 
 ## 16. Judgement rules that need worked examples
 
