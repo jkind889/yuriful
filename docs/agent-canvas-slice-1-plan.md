@@ -165,6 +165,8 @@ export function invertOps(ops: readonly Op[]): Op[]
 - A `set` on fields: `was.set` holds the old value of every field that had one, `was.unset` names every field that was absent. Applying `was` as a set restores the record.
 - `appearance: null` means the board has no stored appearance.
 - A record keeps its stack. An item that changes between image and text under one id is the one case where a record is removed and added again; rule 12 covers every other.
+- Known limit: an id that is a frame on one board and an item on the other is a remove and an add, though rule 12 names only the image-and-text case. The app never reuses an id across stacks, and both directions replay.
+- Known limit: when two neighbours swap places, either one may be the record named in the restack. A later "who touched this item" must not read that as a fact about which of the two the person moved.
 - The entry of rule 17 is not defined here. It names a revision, which belongs to `src/persistence/`, and comes with Slice 1b.
 
 ## Tests of the rules, built first
