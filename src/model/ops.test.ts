@@ -514,6 +514,61 @@ describe('applyOps and applyOpsChecked', () => {
     refusedWithoutThrowing(a, [{ ...okMove, stack: hostile }], 0, /^operation: it holds a value that cannot be read/)
   })
 
+  // `JSON.parse` makes `__proto__` an ordinary own key, as a list sent from elsewhere would hold it.
+  const bare: BoardState = { title: 'Board', frames: [], objects: [] }
+  const PROTO_REASON = /^operation: it holds a field named "__proto__", which no record has$/
+
+  it('refuses an add whose record holds a key named __proto__, at its index', () => {
+    const ops: unknown = JSON.parse('[{"op":"add","stack":"object","after":null,"record":{"id":"example","type":"image","assetId":"asset","left":0,"top":0,"angle":0,"scaleX":1,"scaleY":1,"__proto__":{"frameId":"missing"}}}]')
+    refusedWithoutThrowing(bare, ops, 0, PROTO_REASON)
+  })
+
+  it('refuses a set that gives a field named __proto__, at its index', () => {
+    const ops: unknown = JSON.parse('[{"op":"set","stack":"object","id":"i2","set":{"left":1},"was":{"set":{"left":900}}},{"op":"set","stack":"object","id":"i2","set":{"__proto__":{"frameId":"missing"}},"was":{"unset":["__proto__"]}}]')
+    refusedWithoutThrowing(a, ops, 1, PROTO_REASON)
+  })
+
+  it('refuses a value that holds a key named __proto__ one level down, at its index', () => {
+    const ops: unknown = JSON.parse('[{"op":"set","stack":"object","id":"i2","set":{"crop":{"x":0,"y":0,"width":5,"height":5,"__proto__":{"frameId":"missing"}}},"was":{"set":{"crop":{"x":0,"y":0,"width":50,"height":40}}}}]')
+    refusedWithoutThrowing(a, ops, 0, PROTO_REASON)
+  })
+
+  it('refuses a board operation whose appearance holds a key named __proto__, at its index', () => {
+    const ops: unknown = JSON.parse('[{"op":"board","title":{"to":"New","was":"Moodboard"}},{"op":"board","appearance":{"to":{"style":{"background":"#222222","pattern":"grid","patternColor":"#444444"},"__proto__":{"presets":[]}},"was":null}}]')
+    refusedWithoutThrowing(a, ops, 1, PROTO_REASON)
+  })
+
+  it('gives every record of an accepted board, and every value in it, the plain object prototype', () => {
+    const plain = (v: unknown): boolean => (Array.isArray(v) ? v.every(plain) : v && typeof v === 'object' ? Object.getPrototypeOf(v) === Object.prototype && Object.values(v).every(plain) : true)
+    const ops: unknown = JSON.parse('[{"op":"add","stack":"object","after":null,"record":{"id":"example","type":"image","assetId":"asset","left":0,"top":0,"angle":0,"scaleX":1,"scaleY":1,"crop":{"x":0,"y":0,"width":5,"height":5}}},{"op":"set","stack":"object","id":"example","set":{"left":4},"was":{"set":{"left":0}}}]')
+    const result = applyOpsChecked(bare, ops as Op[])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    for (const record of result.board.objects) expect(Object.getPrototypeOf(record)).toBe(Object.prototype)
+    expect(plain(result.board)).toBe(true)
+  })
+
+  it('copies a key named __proto__ as a key, never as a prototype, in diffBoards and invertOps', () => {
+    // No board the app loads holds such a key (the loader builds every record from named fields); this checks the copy itself.
+    const odd = JSON.parse('{"id":"example","type":"image","assetId":"asset","left":0,"top":0,"angle":0,"scaleX":1,"scaleY":1,"__proto__":{"frameId":"missing"}}') as ImageRecord
+    const changed = JSON.parse('{"id":"example","type":"image","assetId":"asset","left":0,"top":0,"angle":0,"scaleX":1,"scaleY":1,"__proto__":{"frameId":"other"}}') as ImageRecord
+    const added = diffBoards(bare, { ...bare, objects: [odd] })
+    const set = diffBoards({ ...bare, objects: [odd] }, { ...bare, objects: [changed] })
+    const record = (added[0] as unknown as { record: Record<string, unknown> }).record
+    expect(Object.getPrototypeOf(record)).toBe(Object.prototype)
+    expect(Object.keys(record)).toContain('__proto__')
+    expect(record.frameId).toBeUndefined()
+    const fieldsOf = set[0] as { set: object; was: { set: object } }
+    expect(Object.getPrototypeOf(fieldsOf.set)).toBe(Object.prototype)
+    expect(Object.getPrototypeOf(fieldsOf.was.set)).toBe(Object.prototype)
+    expect(Object.keys(fieldsOf.set)).toEqual(['__proto__'])
+    const back = invertOps(added)[0] as unknown as { was: { record: Record<string, unknown> } }
+    expect(Object.getPrototypeOf(back.was.record)).toBe(Object.prototype)
+    expect(Object.keys(back.was.record)).toContain('__proto__')
+    // Such a list is then refused, like any other that holds the key.
+    expect(applyOpsChecked(bare, added)).toMatchObject({ ok: false, index: 0 })
+  })
+
   it('refuses a board that holds an id twice instead of throwing', () => {
     const twice = edit(a, (x) => x.objects.push({ ...item(x, 't1') }))
     expect(applyOpsChecked(twice, [])).toEqual({ ok: false, index: null, recordId: 't1', reason: 'the id "t1" is used twice on the board' })

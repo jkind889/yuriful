@@ -45,15 +45,33 @@ const isObj = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !
 const listOf = (board: BoardState, stack: OpStack): readonly OpRecord[] =>
   stack === 'frame' ? board.frames : stack === 'object' ? board.objects : (board.wires ?? [])
 
-/** A deep copy without object keys whose value is `undefined` (records never store one). */
+/**
+ * Gives `obj` the field `k`. Defined, never assigned: assigning a field named `__proto__` would
+ * change the object's prototype instead of giving it a field.
+ */
+function put(obj: Rec, k: string, value: unknown): void {
+  Object.defineProperty(obj, k, { value, enumerable: true, writable: true, configurable: true })
+}
+
+/** A deep copy without object keys whose value is `undefined` (records never store one). Every copied object is a plain one. */
 function copy<T>(value: T): T {
   if (Array.isArray(value)) return value.map(copy) as T
   if (isObj(value)) {
     const out: Rec = {}
-    for (const k of Object.keys(value)) if (value[k] !== undefined) out[k] = copy(value[k])
+    for (const k of Object.keys(value)) if (value[k] !== undefined) put(out, k, copy(value[k]))
     return out as T
   }
   return value
+}
+
+/** The field name no record has, and which an object cannot be given by assignment. */
+const PROTO = '__proto__'
+
+/** True when `value` holds a key named `__proto__` at any depth. */
+function holdsProtoKey(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsProtoKey)
+  if (isObj(value)) return Object.keys(value).some((k) => k === PROTO || holdsProtoKey(value[k]))
+  return false
 }
 
 /**
@@ -233,9 +251,9 @@ export function diffBoards(a: BoardState, b: BoardState): Op[] {
       for (const k of [...new Set([...Object.keys(o), ...Object.keys(n)])].sort()) {
         if (valuesEqual(o[k], n[k])) continue
         if (n[k] === undefined) unset.push(k)
-        else set[k] = copy(n[k])
+        else put(set, k, copy(n[k]))
         if (o[k] === undefined) wasUnset.push(k)
-        else wasSet[k] = copy(o[k])
+        else put(wasSet, k, copy(o[k]))
       }
       if (unset.length > 0 || Object.keys(set).length > 0) ops.push({ op: 'set', stack, id: r.id, ...fields(set, unset), was: fields(wasSet, wasUnset) })
     }
@@ -328,6 +346,7 @@ function fieldsFault(fs: unknown, what: string): string | null {
   if (fs.unset !== undefined && !isFieldNames(fs.unset)) return `${what} takes away fields that are not named`
   const set = (fs.set ?? {}) as Rec
   const unset = (fs.unset ?? []) as string[]
+  if (unset.includes(PROTO)) return `${what} takes away a field named "${PROTO}", which no record has`
   for (const k of Object.keys(set)) {
     if (set[k] === undefined) return `${what} gives the field "${k}" no value (take it away instead)`
     if (unset.includes(k)) return `${what} both gives and takes away the field "${k}"`
@@ -338,6 +357,7 @@ function fieldsFault(fs: unknown, what: string): string | null {
 /** What is wrong with the shape of an operation, or null. Only shape: whether it fits the board is checked as it applies. */
 function shapeFault(op: unknown): string | null {
   if (!isObj(op)) return 'it is not an operation'
+  if (holdsProtoKey(op)) return `it holds a field named "${PROTO}", which no record has`
   if (op.op === 'board') {
     const { title, appearance } = op
     if (title !== undefined && (!isObj(title) || typeof title.to !== 'string' || typeof title.was !== 'string')) return 'its title is not a change from one title to another'
@@ -432,7 +452,7 @@ function applyOne(op: Op, chains: Record<OpStack, Chain>, board: { title: string
     }
   }
   const next: Rec = { ...r }
-  for (const [k, v] of Object.entries(op.set ?? {})) next[k] = copy(v)
+  for (const [k, v] of Object.entries(op.set ?? {})) put(next, k, copy(v))
   for (const k of op.unset ?? []) delete next[k]
   chain.replace(op.id, next as unknown as OpRecord)
   return null

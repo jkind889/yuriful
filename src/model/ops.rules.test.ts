@@ -363,6 +363,33 @@ describe('rule 11: a change costs what it changes', () => {
   })
 })
 
+/** What holds for any list from `diffBoards`, whatever the edits: nothing in it does nothing, and no record is set or restacked twice. */
+function expectNoWastedOps(ops: readonly Op[], ctx: string): void {
+  const setIds = new Set<string>(), restackIds = new Set<string>()
+  for (const op of ops) {
+    if (op.op === 'restack') {
+      expect(op.after, `${ctx}: restack of ${op.id} moves it`).not.toBe(op.was.after)
+      const key = `${op.stack}:${op.id}`
+      expect(restackIds.has(key), `${ctx}: ${op.id} restacked once`).toBe(false)
+      restackIds.add(key)
+    } else if (op.op === 'set') {
+      expect(Object.keys(op.set ?? {}).length + (op.unset ?? []).length, `${ctx}: set of ${op.id} changes a field`).toBeGreaterThan(0)
+      const key = `${op.stack}:${op.id}`
+      expect(setIds.has(key), `${ctx}: ${op.id} set once`).toBe(false)
+      setIds.add(key)
+    } else if (op.op === 'board') {
+      expect(op.title !== undefined || op.appearance !== undefined, `${ctx}: board operation changes something`).toBe(true)
+    }
+  }
+}
+
+describe('rule 11: no list holds an operation that does nothing, on any step', () => {
+  it(`holds for every seeded step across ${SEED_COUNT} seeds, several edits included, and every frozen reference pair`, async () => {
+    forEachSeedStep((before, after, _kind, ctx) => expectNoWastedOps(diffBoards(before, after), ctx))
+    for (const p of await getFrozenPairs()) expectNoWastedOps(diffBoards(p.a, p.b), `ref=${p.label}`)
+  })
+})
+
 describe('rule 12: a record whose id is in both boards is never removed and added again', () => {
   it(`never removes or re-adds surviving ids across ${SEED_COUNT} seeds and frozen references`, async () => {
     const check = (a: BoardState, b: BoardState, label: string) => {
