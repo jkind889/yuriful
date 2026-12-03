@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boardFileName, findImageFile, findImageFiles, idPartOf, imageFileName, imageTypeOfFileName, pastedImageName } from './vaultNames.ts'
+import { boardFileName, findImageFile, findImageFiles, idPartOf, imageFileName, imageNameOfFile, imageTypeOfFileName, pastedImageName } from './vaultNames.ts'
 
 /** A UUID whose first eight characters are `first8`, as the app's ids are. */
 const uuid = (first8: string) => `${first8}-1a2b-4c3d-8e9f-0a1b2c3d4e5f`
@@ -339,5 +339,88 @@ describe('an animated PNG keeps its type (review of 2a)', () => {
     expect(file).toBe('motion-3f2a9c1e600040008000000000000000.apng')
     expect(imageTypeOfFileName(file)).toBe('image/apng')
     expect(imageTypeOfFileName('motion-3f2a9c1e600040008000000000000000.APNG')).toBe('image/apng')
+  })
+})
+
+describe('an image loaded from a folder is named after its file, without the id (rules N1 to N6)', () => {
+  const ID = '3f2a9c1e-e1c9-a2f3-3f2a-9c1ee1c9a2f3'
+  const R = '3f2a9c1ee1c9a2f33f2a9c1ee1c9a2f3'
+  /** The name the image comes back with after a reload: its file, as Yuriful writes it, read back. */
+  const roundTrip = (name: string, type = 'image/png') => imageNameOfFile(imageFileName({ id: ID, name, type }))
+
+  it('N1: the id and the hyphen before it come off; the extension stays as the file has it', () => {
+    expect(imageNameOfFile(`Train window-${R}.png`)).toBe('Train window.png')
+    expect(imageNameOfFile(`hero-ref-${R}.png`)).toBe('hero-ref.png')
+    expect(imageNameOfFile(`IMG_2041-${R}.jpg`)).toBe('IMG_2041.jpg')
+    expect(imageNameOfFile(`cover-${R}.PNG`)).toBe('cover.PNG')
+    expect(imageNameOfFile(`My Photo v1.2-${R}.png`)).toBe('My Photo v1.2.png')
+    expect(imageNameOfFile(`ジャケット写真-${R}.webp`)).toBe('ジャケット写真.webp')
+    expect(imageNameOfFile(`pic-${R}.tiff`)).toBe('pic.tiff')
+    expect(imageNameOfFile(`pic-${R}`)).toBe('pic')
+  })
+
+  it('N1: "the id" is the id part rule 12 reads: whatever follows the last hyphen before the extension', () => {
+    const cases: Array<[file: string, name: string]> = [
+      [`Train window-${R}.png`, 'Train window.png'],
+      [`a-b-c-${R}.png`, 'a-b-c.png'],
+      ['x-i1.png', 'x.png'],
+      [`my cover-${R}.png`, 'my cover.png'],
+    ]
+    for (const [file, name] of cases) {
+      expect(imageNameOfFile(file)).toBe(name)
+      const dot = name.lastIndexOf('.')
+      expect(`${name.slice(0, dot)}-${idPartOf(file)}${name.slice(dot)}`).toBe(file)
+    }
+  })
+
+  it('N2: a name a file name can hold in full comes back as it was given', () => {
+    for (const name of ['Train window.png', 'hero-ref.png', 'IMG_2041.jpg', 'Screenshot 2026-11-30 141233.png', 'ジャケット写真.webp', 'My Photo v1.2.png', 'moodboard-hero.png', 'image.png']) {
+      expect(roundTrip(name, name.endsWith('.jpg') ? 'image/jpeg' : name.endsWith('.webp') ? 'image/webp' : 'image/png')).toBe(name)
+    }
+  })
+
+  it('N3: a name a file name cannot hold in full comes back in the file\'s form, without the id', () => {
+    expect(roundTrip('光:影?*.png')).toBe('光影.png')
+    expect(roundTrip('moodboard: final?.png')).toBe('moodboard final.png')
+    const long = 'abcdefghij'.repeat(18)
+    expect(roundTrip(`${long}.png`)).toBe(`${long.slice(0, 60)}.png`)
+    expect(roundTrip('cover.png', 'image/jpeg')).toBe('cover.jpg')
+    expect(roundTrip('CON.png')).toBe('image.png')
+    expect(roundTrip('')).toBe('image.png')
+  })
+
+  it('N4: a file with nothing before the id gives image.<ext>', () => {
+    expect(imageNameOfFile(`-${R}.png`)).toBe('image.png')
+    expect(imageNameOfFile(`-${R}.JPG`)).toBe('image.JPG')
+  })
+
+  it('N5: a file renamed by hand that keeps its id gives the new name', () => {
+    expect(imageNameOfFile(`my cover-${R}.png`)).toBe('my cover.png')
+    expect(findImageFile(ID, [`my cover-${R}.png`])).toBe(`my cover-${R}.png`)
+  })
+
+  it('N6: for a file Yuriful wrote, writing the loaded image again gives that same file name, never a second id', () => {
+    const names = [
+      'Train window.png', 'hero-ref.png', 'IMG_2041.JPG', 'moodboard: final?.png', '光:影?*.png', 'ジャケット写真.webp', 'cover.png',
+      `${'abcdefghij'.repeat(18)}.png`, '', 'CON.png', 'My Photo v1.2.PNG', 'cover', 'a-b-c.gif', 'pic.TIFF', ' spaced .png',
+    ]
+    const types = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/apng', 'image/tiff', '']
+    for (const name of names) {
+      for (const type of types) {
+        const file = imageFileName({ id: ID, name, type })
+        const loaded = { id: ID, name: imageNameOfFile(file), type: imageTypeOfFileName(file) }
+        expect(imageFileName(loaded), `${name} as ${type}`).toBe(file)
+        expect(imageNameOfFile(imageFileName(loaded)), `${name} as ${type}, twice`).toBe(loaded.name)
+        expect(loaded.name).not.toContain(R)
+      }
+    }
+  })
+
+  it('N6: the names of N3, N4 and N5 never take a second id', () => {
+    for (const file of [`-${R}.png`, `my cover-${R}.png`, `光影-${R}.png`]) {
+      const again = imageFileName({ id: ID, name: imageNameOfFile(file), type: imageTypeOfFileName(file) })
+      expect(again.split(R).length - 1).toBe(1)
+      expect(findImageFile(ID, [file])).toBe(file)
+    }
   })
 })

@@ -3,7 +3,7 @@ import type { TestContext } from 'vitest'
 import { createEmptyDoc, DEFAULT_VIEWPORT, referencedAssetIds, serializeDoc } from '../model/doc.ts'
 import { diffBoards } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
-import { imageFileName } from '../model/vaultNames.ts'
+import { imageFileName, imageNameOfFile } from '../model/vaultNames.ts'
 import {
   ABSENT,
   BoardConflictError,
@@ -164,8 +164,8 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
   const expectedDoc = (doc: BoardDoc): BoardDoc => (differs.viewNotStored ? { ...doc, viewport: { ...DEFAULT_VIEWPORT } } : doc)
 
   function expectAssetEqual(actual: StoredAsset | undefined, expected: StoredAsset) {
-    // Rule 12: in a vault, an image's name comes back as its file name in `assets/`, id included.
-    const expectedName = differs.namesBecomeFileNames ? imageFileName(expected) : expected.name
+    // Rule 12: in a vault, an image's name comes back as its file name in `assets/`, with the id taken off.
+    const expectedName = differs.namesBecomeFileNames ? imageNameOfFile(imageFileName(expected)) : expected.name
     expect(actual).toMatchObject({ id: expected.id, name: expectedName, type: expected.type })
     const got = new Uint8Array(actual!.bytes)
     const want = new Uint8Array(expected.bytes)

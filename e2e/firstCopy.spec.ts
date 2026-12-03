@@ -275,6 +275,44 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     })
   })
 
+  test('rule N7: after the copy and after the reload that follows, Layers lists an image under the name it had in the browser (a name a file can hold in full)', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withVaultContext(browser, { folderName: 'Names Copy Vault' }, async ({ vault, page, errors }) => {
+      const { doc, assets } = completeBoard()
+      const [front, back] = assets as [(typeof assets)[number], (typeof assets)[number]]
+      expect(front.name).toBe('Front cover.png')
+      expect(back.name).toBe('Back: detail?.png')
+      await openBlankAt(page, vault.url)
+      await seedRaw(page, 4, doc, assets)
+
+      const label = (id: string) => page.getByRole('listbox', { name: 'Layers', exact: true }).locator(`[data-layer-id="${id}"] .layer-label`)
+      const expectLabels = async (back: string) => {
+        await expect(label('img-front')).toHaveText('Front cover.png')
+        await expect(label('img-back')).toHaveText(back)
+        for (const a of assets) await expect(page.locator('.layers-list')).not.toContainText(a.id.replace(/[^\p{L}\p{N}]/gu, ''))
+      }
+
+      await page.goto(vault.url)
+      await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+      await waitVaultSaved(page, vault.folderName)
+      // N7: what the copy writes is unchanged.
+      expect(listVaultAssets(vault.folder)).toEqual(
+        assets.map((a) => imageFileName({ id: a.id, name: a.name, type: 'image/png' })).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      )
+      // Right after the copy the tab still holds the browser's name for an image whose name a file cannot hold in full.
+      await expectLabels(back.name)
+      const folderAfterCopy = snapshotVaultTree(vault.folder)
+
+      await page.reload()
+      await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+      await waitVaultSaved(page, vault.folderName)
+      // Rule 12 unchanged (N3): after the reload, that name is in the file's form, without the id.
+      await expectLabels('Back detail.png')
+      expect(snapshotVaultTree(vault.folder)).toBe(folderAfterCopy)
+      expect(errors).toEqual([])
+    })
+  })
+
   test('milestone 1 browser board, empty vault (rule 31, point 4): copies in the newest vault shape while keeping the browser database at version 1', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultContext(browser, { folderName: 'Milestone One Vault' }, async ({ vault, page, errors }) => {

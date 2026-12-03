@@ -179,7 +179,7 @@ Recorded in step 2-0 as `src/persistence/boardStoreContract.testkit.ts`: 39 test
 
 In a vault: "held by something else" is the board file open in another program; "newer build" is a higher format number. A milestone 1 row exists only in the browser and matters only to the copy of rule 30.
 
-**Where the vault differs from the recording on purpose.** Each is a rule of this plan, and the server store's subject names it instead of the test being quietly dropped: clean-up removes nothing and refuses nothing (rule 13), so the cells that expect bytes to go expect them to stay, and the cell that expects a clean-up to be refused on a newer board expects it to do nothing; an image's name comes back as its file name (rule 12), which differs from the name saved when that name held a character a file name cannot; the view is not stored (rule 8).
+**Where the vault differs from the recording on purpose.** Each is a rule of this plan, and the server store's subject names it instead of the test being quietly dropped: clean-up removes nothing and refuses nothing (rule 13), so the cells that expect bytes to go expect them to stay, and the cell that expects a clean-up to be refused on a newer board expects it to do nothing; an image's name comes back as its file's name without the id (rule 12; with the id until the review of 2d), which differs from the name saved when that name held a character a file name cannot; the view is not stored (rule 8).
 
 The recording runs in Node, not in the simulated browser the other tests use: there a test can reach a real server on `127.0.0.1` and send image bytes, which the server store's run needs (checked by the coordinator with a 400 KB upload).
 
@@ -356,7 +356,7 @@ Five places where the rules above left room. The tests of 2b hold the server to 
 4. **Clean-up of unused images does nothing in a vault and asks the server nothing** (rule 13). Today's store refuses a clean-up on a board from a newer build; the vault store has nothing to refuse. The editor ignores the outcome of a clean-up either way.
 5. **A save that fails as "busy" may leave its new image behind** (rules 13, 15 and 17). Images are written first, so when the board file then cannot be replaced, the new image is already in `assets/`, used by no board. That is the first row of "A save cut short". "Nothing written" in rule 17 means the board file and the history; the retry finds the image there and does not write it again.
 
-An image's name comes back as its file name, id included (`cover-3f2a9c1e.png`), as "Where the vault differs" says. The app shows that name only when an image will not decode, where it is the name to look for in `assets/`. *For a later slice:* anything that writes a loaded image into another vault must take the id off first, or the name gains a second one.
+An image's name comes back as its file name, id included (`cover-3f2a9c1e.png`), as "Where the vault differs" says. The app shows that name only when an image will not decode, where it is the name to look for in `assets/`. *For a later slice:* anything that writes a loaded image into another vault must take the id off first, or the name gains a second one. *Corrected by the review of 2d:* the Layers panel shows the name always, so a loaded image's name is now its file's name without the id (rules N1 to N9 under "Review of 2d").
 
 ### Settled while 2b was built
 
@@ -723,6 +723,34 @@ Built by Opus from the tests Neon wrote, which it did not change. `src/persisten
 
 *Not verified:* macOS; a real person's Chrome profile holding their real board. The owner's board at `http://127.0.0.1:5173` is first copied when the owner starts Yuriful on a folder at that address.
 
+### Review of 2d
+
+GPT-6.2 Sol (xhigh) reviewed `31b1d649` in its own copy, first as a person who has used `npm run dev` for a while and now wants the board in a folder. It built a board through the editor (two named frames, a wire, three images including a real clipboard paste, a crop and a rotation, a caption, a heading, a list, a changed appearance, a panned view at 80%) and compared the folder's copy with it item by item. Found sound: the copy and its view; the board file's and the images' names for a title and names with characters Windows refuses and with non-Latin letters; the images byte for byte; one history line by Yuriful; edits surviving a reload and a restart without a second notice; the browser's board read-only afterwards under `npm run dev`, unchanged by typing, pasting, dragging, deleting and undo; every cell of the grid "The first copy", the two tabs held at their save requests (one `200`, one `409`, one board, one history line, one notice); 22 images of 63.7 MB copied in 4.1 seconds, and a close, a reload or a stop in the middle followed by a clean second try. Lint, typecheck, unit tests and build passed there; the browser tests showed the one known failure and one timeout that passed alone.
+
+**Fixed** (by Opus, in a fresh checkout)
+
+- **An image's name on the board is its file's name without the id.** In a folder, `Train window.png` was listed in Layers under that name until the first reload, and as `Train window-3f2a9c1ee1c9a2f33f2a9c1ee1c9a2f3.png` from then on: the store gave a loaded image its file name, id included, and "Settled while 2b's tests were written" was wrong to say that name shows only when an image will not decode. Now (`imageNameOfFile` in `src/model/vaultNames.ts`, used by the store's `load`):
+  - **N1.** The name is the file's name without the last `-` before the extension and what follows it; the extension stays as the file has it.
+  - **N2.** A name a file name can hold in full is the same before and after a reload and a restart.
+  - **N3.** A name a file name cannot hold in full comes back in the file's form: `光:影?*.png` as `光影.png`, a name over 60 characters cut. Rule 12 is unchanged.
+  - **N4.** A file with nothing before the id gives `image.<ext>`. **N5.** A file renamed by hand that keeps its id gives its new name.
+  - **N6.** Saving a loaded image again writes nothing new and never adds a second id: for a file Yuriful wrote, `imageFileName` of the loaded name is that file's name. This also settles the note "for a later slice" under 2b.
+  - **N7.** What the first copy writes is unchanged. **N8.** Nothing changes with the browser's own storage. **N9.** Sentences that name an image for the person use this name.
+  - Tests: `src/model/vaultNames.test.ts` (8), `src/persistence/vaultLoadedNames.test.ts` (5, on the real server, with two files renamed by hand), one browser test each in `e2e/vault.spec.ts` and `e2e/firstCopy.spec.ts`; the one existing expectation that had the id in a loaded name (`boardStoreContract.testkit.ts`) follows N1. Broken on purpose by the coordinator on the merged tree, each caught: the store giving the file name, id included (25 tests fail); no stand-in for an empty name (5); the first `-` ending the name instead of the last (14).
+- **The README told a person moving a board to open the wrong address.** `npm run dev` prints `http://localhost:5173`, Yuriful on a folder prints `http://127.0.0.1:5173`, and the browser keeps a board for each; opening the printed one gave an empty board with no hint. The app follows rule 30; the README now says to open the address used before, and what to do after opening the other one.
+- **Documents.** The README said the header changes when Yuriful stops; it changes at the tab's next save (rule 29). Expected behaviour said a database newer than version 3 opens read-only; it is version 4 since wires. Expected behaviour now names the case where looking creates a database.
+
+**Recorded, not fixed**
+
+- *Known limit* (labelled A by the reviewer, dismissed by the coordinator and reported to the owner). A copy is interrupted after an image was written, that file is damaged by hand without changing its name, and the copy is tried again: the server keeps a file that holds the id (settled in 2b: image files are never rewritten) and the tab shows the image it had already decoded, so the tab says "Saved to `<folder>`" and writes the mark; after a reload the board opens read-only with one image that could not be loaded, until the file is replaced. The browser's copy still holds the original. Stopping Yuriful cannot leave such a file: an image is written under another name and then renamed.
+- *Known limit.* With the browser's local storage full, an acknowledged copy cannot write its mark; `npm run dev` later opens the browser's board editable.
+- *Known limit.* The browser's storage cleared between listing its databases and opening one: an empty Yuriful database is created.
+- *Known limit.* A name a file name cannot hold in full is shown as typed until the first reload and in the file's form afterwards (N3); after a first copy every image keeps its browser name until the first reload. A name without an extension gains one, and a `cover.png` that is really a JPEG comes back as `cover.jpg` (rule 12's extension). Keeping the name as typed would need it stored in the board file; left to the owner.
+- *Left as it is.* "Yuriful could not send the image `<file>` (`<status>`)." names the file, id included: it is the file to look for in `assets/`.
+- *By the rules, not a finding:* a folder that already has a board gives no hint about the board in the browser (rule 33).
+
+*Offered to the owner:* a line printed by the command for people moving a board from `localhost`; the name as typed kept in the board file.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
@@ -774,7 +802,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built. *Done* (`1c1dea2d`, `7e026e24`; review under "Review of 2b").
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Done* (`02e36a37`, fixes `990ab9a0` and `c407228e`; reviews under "Review of 2c" and "Second review of 2c").
 - **2c-2: the whole id in an image’s name** *Done (`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
-- **2d: the first copy** *(built; see "Settled while 2d was built")* (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
+- **2d: the first copy** *(built and reviewed once; the fix under "Review of 2d" is in re-review)* (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
 

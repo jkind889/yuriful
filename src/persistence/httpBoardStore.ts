@@ -20,7 +20,7 @@ import type { BoardState } from '../model/ops.ts'
 import { compactOps } from '../model/opsCompact.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
-import { imageTypeOfFileName } from '../model/vaultNames.ts'
+import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
   BoardConflictError,
   MissingAssetError,
@@ -190,6 +190,7 @@ export class HttpBoardStore implements BoardStore {
     this.lastBoard = read.board
 
     // An image whose file is missing is left out; the editor then opens the board read-only (rule 24).
+    // An image is named after its file without the id, so saving it again writes the same file name.
     const assets = new Map<string, StoredAsset>()
     await Promise.all(
       answer.images.map(async ([id, file]) => {
@@ -197,7 +198,7 @@ export class HttpBoardStore implements BoardStore {
         const res = await this.request(`/api/assets/${encodeURIComponent(file)}`)
         if (res.status === 404) return
         if (!res.ok) throw new Error(`Yuriful could not send the image ${file} (${res.status}).`)
-        assets.set(id, { id, name: file, type: imageTypeOfFileName(file), bytes: await res.arrayBuffer() })
+        assets.set(id, { id, name: imageNameOfFile(file), type: imageTypeOfFileName(file), bytes: await res.arrayBuffer() })
         this.held.add(id)
       }),
     )

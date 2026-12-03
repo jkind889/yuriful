@@ -817,6 +817,33 @@ test.describe('vault in a real browser (Slice 2c)', () => {
       },
     )
   })
+
+  test('rule N2: a dropped "Train window.png" is listed in Layers under that name before and after a reload, never with its id', async ({ browser }) => {
+    test.setTimeout(60_000)
+    await withVaultBrowser(browser, { folderName: 'Names Vault' }, async ({ vault, page, errors }) => {
+      await openVaultPage(page, vault.url)
+      const at = await sceneToPage(page, UNIT)
+      const bytes = pngBuffer(120, 80, 4)
+      await dropImage(page, 'Train window.png', bytes.toString('base64'), at(400, 300))
+      await expect
+        .poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.filter((o) => o.type === 'image').length ?? 0, { timeout: 15_000 })
+        .toBe(1)
+      await waitVaultSaved(page, vault.folderName)
+      const image = readVaultBoard(vault.folder)!.parsed.board.objects.find((o): o is ImageRecord => o.type === 'image')!
+      const file = expectStoredAssetFile(vault.folder, 'Train window', 'png', image.assetId, bytes)
+      const label = page.getByRole('listbox', { name: 'Layers', exact: true }).locator(`[data-layer-id="${image.id}"] .layer-label`)
+      await expect(label).toHaveText('Train window.png')
+
+      await page.reload()
+      await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+      await waitVaultSaved(page, vault.folderName)
+      await expect(label).toHaveText('Train window.png')
+      await expect(page.locator('.layers-list')).not.toContainText(reducedId(image.assetId))
+      // Nothing was written again for it.
+      expect(listVaultAssets(vault.folder)).toEqual([file])
+      expect(errors).toEqual([])
+    })
+  })
 })
 
 test.describe('started the old way (point 7)', () => {

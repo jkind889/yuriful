@@ -63,12 +63,32 @@ function extensionOf(type: string, ownExt: string): string {
 /** An id as it is written into a file name: its letters and digits only. */
 export const reducedId = (id: string): string => String(id).replace(/[^\p{L}\p{N}]/gu, '')
 
-/** The id part of a file name: whatever follows the last `-` before the extension, or null when it has no `-`. */
-export function idPartOf(fileName: string): string | null {
+/**
+ * A file name as rule 12 reads it: the name part before the last `-` before the extension, the id
+ * part after it, and the extension with its dot ('' when there is none). Null when it has no `-`.
+ */
+function partsOf(fileName: string): { name: string; id: string; ext: string } | null {
   const dot = fileName.lastIndexOf('.')
   const stem = dot > 0 ? fileName.slice(0, dot) : fileName
   const dash = stem.lastIndexOf('-')
-  return dash < 0 ? null : stem.slice(dash + 1)
+  return dash < 0 ? null : { name: stem.slice(0, dash), id: stem.slice(dash + 1), ext: dot > 0 ? fileName.slice(dot) : '' }
+}
+
+/** The id part of a file name: whatever follows the last `-` before the extension, or null when it has no `-`. */
+export function idPartOf(fileName: string): string | null {
+  return partsOf(fileName)?.id ?? null
+}
+
+/**
+ * The name an image loaded from a folder has: its file's name with the id part and the `-` before
+ * it taken off, the extension as the file has it (`Train window-3f2a….png` gives `Train window.png`).
+ * `image` stands in for an empty name part, as for a file dropped with no name. A file Yuriful wrote
+ * gives a name that `imageFileName` turns back into that same file name, so saving it again never
+ * adds a second id. A file with no `-` (never one found by its id) keeps its whole name.
+ */
+export function imageNameOfFile(fileName: string): string {
+  const parts = partsOf(fileName)
+  return parts === null ? fileName : `${parts.name || 'image'}${parts.ext}`
 }
 
 /**
