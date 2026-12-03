@@ -102,8 +102,15 @@ export class HttpBoardStore implements BoardStore {
   private newBoardId: string | null = null
   /** The revision last loaded or saved, and the revision this build would write for that same board (rule 18). */
   private last: { rev: string; canonical: string } | null = null
-  /** Rule 19: revisions sent in saves whose answer never came, by the revision they were made against ('' for none). */
-  private readonly lost = new Map<string, Set<string>>()
+  /**
+   * Rule 19: every revision the folder may hold because of this tab, with the order it was sent in:
+   * each ordinary save whose answer never came, and each closing save (rule 36). Every save names all
+   * of them, whichever revision each was made against and in whatever order their answers were lost.
+   * A save that is answered forgets those sent before it: Yuriful took them first, and holds its board now.
+   */
+  private readonly lost = new Map<string, number>()
+  /** How many saves this tab has sent, the closing ones included: the order `lost` keeps. */
+  private sent = 0
   /**
    * Rule 15: the images the vault holds in files of their own, as far as this tab knows: loaded from
    * them, or sent and taken. Any other image is sent before the save that first names it; the server
@@ -114,7 +121,10 @@ export class HttpBoardStore implements BoardStore {
   private lastBoard: BoardState | null = null
   /** The ordinary save on its way, from the moment its request is made until its answer: a closing save is made against it. */
   private pending: { board: BoardState; rev: string } | null = null
-  /** The revision of the last closing save sent, so that one hide heard twice sends it once. */
+  /**
+   * The revision of the last closing save sent, so that one hide heard twice (`pagehide` and
+   * `visibilitychange`) sends it once. Forgotten once a save succeeds or a save of another board is made.
+   */
   private closing: string | null = null
   private readonly views: ViewStore
   private readonly vault: { key: string; folder: string } | null
@@ -208,17 +218,21 @@ export class HttpBoardStore implements BoardStore {
     const id = expected.kind === 'absent' ? (this.newBoardId ??= newId()) : (this.boardId ?? newId())
     // Rule 26: the view is kept in this browser, whatever happens to the save.
     this.views.set(id, doc.viewport)
-    // Rule 18 for a new vault: nothing is written until the first edit.
-    if (expected.kind === 'absent' && untouched(board)) return expected
     const text = writeBoardFile(board, { id, savedBy: this.device ?? '' })
     if (text === null) throw new UnstorableBoardError()
     const rev = textRevision(text)
     const base = expected.kind === 'rev' ? expected.rev : null
+    // A save of another board: a closing save of this one is due again at the next hide (rule 36).
+    if (rev !== this.closing) this.closing = null
+    const mine = [...this.lost.keys()]
 
-    // Rule 18: the same board as the one stored (only the view changed) sends nothing.
-    if (base !== null && this.last?.rev === base && (rev === base || rev === this.last.canonical)) return expected
-
-    const mine = [...(this.lost.get(base ?? '') ?? [])]
+    // Rule 18: nothing is written for a new vault until the first edit, and nothing is sent for the
+    // same board as the one stored (only the view changed). Rules 14 and 19: neither is answered from
+    // memory while a save this tab sent may have been written; the save goes, so the file holds this board.
+    if (mine.length === 0) {
+      if (expected.kind === 'absent' && untouched(board)) return expected
+      if (base !== null && this.last?.rev === base && (rev === base || rev === this.last.canonical)) return expected
+    }
     const withOps = entry !== undefined && entry.ops.length > 0 && tokensMatch(entry.base, expected)
     const request: SaveRequest = {
       base,
@@ -247,7 +261,7 @@ export class HttpBoardStore implements BoardStore {
       for (const { assetId, asset } of fresh) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, ...(mine.length > 0 && { mine }), ids })
     }
 
-    let answer = await this.post(request)
+    let { answer, order } = await this.post(request)
     for (let round = 0; round < 3 && !answer.ok; round++) {
       if (answer.error === 'need-board' && request.text === undefined) {
         request.text = text
@@ -257,11 +271,13 @@ export class HttpBoardStore implements BoardStore {
         if (supplied.some((s) => !s.asset)) throw new MissingAssetError()
         for (const { assetId, asset } of supplied) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, ...(mine.length > 0 && { mine }), ids })
       } else break
-      answer = await this.post(request)
+      ;({ answer, order } = await this.post(request))
     }
     if (!answer.ok) throw errorOf(answer)
-    // A closing save made against this one (rule 36) may still arrive: the next save names it, as rule 19 does.
-    for (const key of [...this.lost.keys()]) if (key !== answer.rev) this.lost.delete(key)
+    // Saves sent before this one were taken first, so the folder holds none of them now. A closing save
+    // sent since, made against this one (rule 36), may still arrive: the next save names it, as rule 19 does.
+    for (const [lostRev, sentAt] of [...this.lost]) if (sentAt < order) this.lost.delete(lostRev)
+    this.closing = null
     this.boardId = id
     this.newBoardId = null
     this.last = { rev: answer.rev, canonical: answer.rev }
@@ -319,17 +335,15 @@ export class HttpBoardStore implements BoardStore {
       return false
     }
     this.closing = rev
-    const key = from.rev ?? ''
-    this.lost.set(key, (this.lost.get(key) ?? new Set()).add(rev))
+    this.lost.set(rev, ++this.sent)
     return true
   }
 
-  private async post(request: SaveRequest): Promise<SaveAnswer> {
+  /** One save request, and its place in the order this tab sent saves in. */
+  private async post(request: SaveRequest): Promise<{ answer: SaveAnswer; order: number }> {
+    const order = ++this.sent
     // Rule 19: a save whose answer never comes may have been written; the next save may then find it.
-    const lostIt = () => {
-      const key = request.base ?? ''
-      this.lost.set(key, (this.lost.get(key) ?? new Set()).add(request.rev))
-    }
+    const lostIt = () => this.lost.set(request.rev, Math.max(order, this.lost.get(request.rev) ?? 0))
     let res: Response
     try {
       res = await this.request('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) })
@@ -341,7 +355,7 @@ export class HttpBoardStore implements BoardStore {
     try {
       const answer = (await res.json()) as SaveAnswer
       if (res.status >= 500 && !(res.status === 503 && !answer.ok && answer.error === 'busy')) throw new Error('internal')
-      return answer
+      return { answer, order }
     } catch {
       lostIt()
       throw new VaultUnreachableError()

@@ -388,7 +388,8 @@ export class Vault {
     const rev = cur.kind === 'file' ? cur.rev : null
     if (base === rev || (rev !== null && mine.includes(rev))) return null
     const ours = rev !== null && rev === this.hist?.last && this.hist.lastAuthor?.kind !== 'unrecorded' && !(this.hist.lastAuthor?.kind === 'person' && this.hist.lastAuthor.device !== this.device)
-    return { ok: false, error: 'conflict', outside: rev !== null && !ours }
+    // A board file that is gone where the save expects one was moved or removed outside Yuriful (rules 34 and 35).
+    return { ok: false, error: 'conflict', outside: !ours }
   }
 
   /**

@@ -237,7 +237,9 @@ export class Autosaver {
         this.setStatus({ kind: 'error', message, unreachable: true })
         const wait = UNREACHABLE_RETRY_MS[Math.min(this.unreachable, UNREACHABLE_RETRY_MS.length - 1)]!
         this.unreachable++
-        if (this.changedWhileSaving || this.timer !== null) return // an edit since has its own save coming
+        // An edit whose half second has not passed yet has its own save coming. Any other edit made
+        // while this save was on its way (its timer has fired and found this save) is in the next try.
+        if (this.timer !== null) return
         this.timer = this.setTimer(() => {
           this.timer = null
           void this.save(true)

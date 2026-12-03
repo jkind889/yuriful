@@ -48,7 +48,7 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 15. New images are written first, then the board. A board is never written that refers to an image the vault does not hold.
 16. The board is written to a temporary file beside it, flushed to disk, and moved over the old file in one step. The board file is always either the old board or the new one, never part of each.
 17. On Windows that step is refused while another program has the board file open (Spike 0, S2). The save retries for up to two seconds, then fails as "busy" with nothing written: the header shows "Couldn’t save" with the reason and Retry, as it does today when another tab holds the storage.
-18. A save in which only the view changed sends nothing and writes nothing to the vault.
+18. A save in which only the view changed sends nothing and writes nothing to the vault. (One exception, added by the second review of 2c, rule S1: while a save this tab sent may have been written without its answer arriving, the save is sent, so that "Saved" is never said of a board the folder does not hold.)
 19. **A lost answer is not someone else's change.** If a save reaches the folder but its answer never reaches the tab, the tab's next save finds its own board there and carries on. It does not go read-only.
 20. **History.** Each save that changed the board appends one line to this computer's history of the board (a `.jsonl` file under the folder of rule 22b): the operations of Slice 1, who made the change, when, the revision it started from and the revision it produced. The line is written after the board is in place.
 21. **The history never disagrees with the board.** Applying a board's history lines in order, from an empty board, gives exactly the board in the file. To keep that true:
@@ -534,7 +534,7 @@ What the command and the tab do where the rules left room. Each line says what i
 
 - **The app asks once, as it starts.** A vault that answers but refuses the tab (the token cookie is missing) counts as no answer: the tab shows "Can’t reach Yuriful. Reload to try again.", and the reload sets the cookie again. The browser's own board is never opened in its place.
 - **The view** is kept by the vault's store, in the browser's own storage under `yuriful.view.v1.<board id>`. The editor is not changed for it. With the browser's storage the view stays inside the board, as today.
-- **A new vault writes nothing until the first edit, panning included.** The header says "Not saved yet" on a board nobody has touched; panning or zooming it shows "Unsaved changes" for a moment and then "Not saved yet" again, with nothing written (corrected after the review of 2c, which found the earlier wording untrue).
+- **A new vault writes nothing until the first edit, panning included** (but see rule S1 under "Second review of 2c" for the one exception, after a lost answer). The header says "Not saved yet" on a board nobody has touched; panning or zooming it shows "Unsaved changes" for a moment and then "Not saved yet" again, with nothing written (corrected after the review of 2c, which found the earlier wording untrue).
 
 **Yuriful not running (rule 29)**
 
@@ -625,6 +625,29 @@ GPT-6.2 Sol (xhigh) reviewed `5bf78c59` in its own copy, first by using it: thre
 - *Known limit, confirmed:* an id made by hand whose letters are not in Unicode form NFC (see "Settled while 2c-2 was built").
 
 Sol’s full browser run showed nine caption tests failing beside the known one while two other agents ran tests on the machine; all nine passed when run again alone (34 of 34).
+
+### Second review of 2c
+
+GPT-6.2 Sol (xhigh) reviewed `990ab9a0` in its own copy: the fixes of the first review again by hand, then the harder look. Found sound: the tab left open and another folder in eight variations (the other folder's page never opened, an image added meanwhile, close and reload in that state, two filled folders, two folders at once on two ports, the path typed differently, a copy with `.yuriful`); title, frame name and font size on close, reload and navigation in a vault, and settling a field while a drag, a crop or a text edit is open; a save interrupted after its temporary file and after its image; an outside edit and a sync-style replacement, never written over; two tabs on one folder; small and large closing saves; every refusal to start; the order of the checks in `server/handler.ts`, with no route reading or writing before them. Lint, typecheck, unit tests and build passed there; the browser tests showed the one known failure.
+
+**Fixed** (by Opus, in a fresh checkout)
+
+- **S1. "Saved" is only said of a board the folder holds (rules 14 and 19).** A title changed to B was written but its answer lost; the title was changed back; the tab said "Saved" showing the old title while the file held B. While a save this tab sent may have been written, the store no longer answers a save from memory: neither "only the view changed, send nothing" (rule 18) nor "a new vault writes nothing until the first edit". The save goes, with every such revision named and the whole board.
+  - *What follows from it.* A new vault whose very first save was lost, with the board then taken back to untouched, gets a board file holding the empty board and says "Saved to `<folder>`": the tab cannot tell this from the case where the lost save was written. A board last saved by another computer, a lost save and a return to the loaded board writes the same board again in this build's form. Neither adds a history line.
+- **S2. A tab never goes read-only because of its own saves, the closing save included (rules 19 and 36).** An ordinary save was written and its answer lost while the closing save made on top of it was written too; coming back, the tab said another tab had changed the board. The store now keeps one list of every revision the folder may hold because of this tab, ordinary and closing saves alike, in the order they were sent, and every save names all of them. An answered save forgets the ones sent before it.
+- **S3. A save that fails because Yuriful cannot be reached is always tried again while anything is unsaved (rule 29).** An edit made during a slow save, whose own half second had already passed, left no try scheduled when that save failed. A retry is now skipped only while an edit's own timer is still waiting.
+- **S4. A closing save is sent whenever rule 36 calls for one.** The memory of "already sent" (so that one hide heard twice sends once) is forgotten when a save succeeds or a save of another board is made.
+- **S5. A board file that is gone is "changed outside Yuriful" (rules 34 and 35),** where the tab said "changed in another tab".
+
+Tests: `src/persistence/vaultOwnSaves.test.ts` (S1, S2, S4, and S5 in the tab), `src/persistence/autosaveUnreachable.test.ts` (S3), `server/boardGone.test.ts` (S5), 28 in all, against the real server with answers dropped or held. Broken on purpose by the coordinator on the merged tree, each caught: S1 answered from memory (5 tests fail), a closing save not remembered (5), the old retry check (2), the closing memory never forgotten (3), a missing file not an outside change (3).
+
+**Recorded, not fixed**
+
+- *Known limit* (labelled A by the reviewer, dismissed by the coordinator and reported to the owner). With the browser's own storage, a title, frame name or font size typed and then left by accepting the browser's warning on a reload or a navigation may not be saved. The warning shows, which rule L2 added; whether the save made as the page goes finishes is, with the browser's storage, as it is for any other change made in the last moment. In a vault all three were saved.
+- *Known limit* (labelled A by the reviewer, dismissed and reported likewise). A folder started again under another `--device` name: a tab left open from before cannot save until it is reloaded, because the token, and with it the folder's key, belongs to the device. Its message names the same folder twice. Its edits stay behind the leave warning. It takes a deliberate rename while a tab holds unsaved edits.
+- *Known limit.* Two starts on one folder at the same instant, on two ports and under two device names, both succeed (see also "Review of 2b").
+- *Known limit.* A copy of a folder made while Yuriful runs on it, `.yuriful` included, is refused as already running until the first one stops.
+- *Known limit.* A closing save does not name the saves whose answers this tab lost, so after a lost answer it can be refused and write nothing; the ordinary save made as the page hides carries the board and the leave warning has been shown.
 
 ### The first copy (2d), fixed here so tests can be written from this document
 
@@ -717,7 +740,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2-0: the measurements and the recorded grid** (test 1 against today's store). No app change. *Done.*
 - **2a: the pure parts** (`boardFile.ts`, `opsCompact.ts`, `vaultNames.ts`; test 2, the name tables, and the small form of operations turned back exactly). Nothing calls them yet. *Done* (`c8309115`, `84f5c64e`; review under "Review of 2a").
 - **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built. *Done* (`1c1dea2d`, `7e026e24`; review under "Review of 2b").
-- **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Built* (`02e36a37`; first review and its fixes under "Review of 2c").
+- **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Built* (`02e36a37`; first review and its fixes under "Review of 2c", second under "Second review of 2c").
 - **2c-2: the whole id in an image’s name** *(`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
 - **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 
