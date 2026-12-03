@@ -83,7 +83,7 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 
 28. The app and its interface are served from one address. A request is answered only when all three hold: it is addressed to this server by its own name (`localhost`, `127.0.0.1` or `[::1]` and its port); it comes from the app's own page or from no page at all; and it carries the vault's access token. Anything else is refused and nothing is read or written. The token is made the first time Yuriful starts on the folder on this computer, kept in this computer's own folder (rule 22b), and handed to the app's page as a cookie that scripts cannot read and other sites cannot send.
 29. **Yuriful not running.** A save that cannot reach the server shows "Can’t reach Yuriful" in the header. The board stays editable in the tab. The save is tried again by itself (after 2 seconds, then at growing intervals up to 30), and at once on Retry. When the server is back and the board there is still the one this tab last saved, the save goes through. Leaving the tab meanwhile raises the browser's own "changes may not be saved" warning, as an unsaved board does today.
-30. **The first copy.** When a vault with no board is opened in a browser that holds a board at this address, that board and its images are copied into the vault before the canvas becomes editable, and a notice says: "Your board was copied to Yuriful. The copy in this browser is unchanged." Its history starts with one line whose author is Yuriful.
+30. **The first copy.** When a vault with no board is opened in a browser that holds a board at this address, that board and its images are copied into the vault before the canvas becomes editable, and a notice says: "Your board was copied to `<folder>`. The copy in this browser is unchanged." Its history starts with one line whose author is Yuriful.
 31. The browser's storage is only read by the copy: nothing in it is written, upgraded or cleaned up.
 32. A browser board that today would open read-only (unreadable, from a newer build, an image that will not load) is not copied. The tab shows it read-only with today's reason, and the vault stays empty. A broken board in the browser never becomes a broken board in the vault.
 33. A vault that already has a board never copies one from the browser, whatever the browser holds.
@@ -655,6 +655,18 @@ export function readCopiedMark(storage: Pick<Storage, 'getItem'>): CopiedMark | 
 *Open, asked of the owner on 3 December 2026: a second empty folder.* By rule 30 as written, every empty folder opened at this address in a browser that still holds its old board gets a copy of that board, the second folder as well as the first. Until the owner answers, no test is written for a browser that has already copied its board and then opens another empty folder.
 
 **In a real browser.** The tests start the command on a temporary folder and a free port as in 2c. To put a board into the browser's storage at the vault's address they open a document there that is not the app (any address under it that does not serve the page, such as the answer of `/api/vault`), and seed from that page with the helpers of `e2e/helpers.ts`. For rule 33a a test stops Yuriful and starts the plain development server on the same port.
+
+### Settled while 2d's tests were written
+
+Neon wrote the tests of the first copy from this document (17 browser tests in `e2e/firstCopy.spec.ts` with `e2e/firstCopyHelpers.ts`, and unit tests of the mark in `src/persistence/firstCopy.rules.test.ts`); they are held uncommitted for the implementer, who may not change them. On the code before 2d, 7 browser tests pass (the new empty board, the four cells where the vault already has a board, and the plain development server without a mark or with an unreadable one) and 10 fail, as they should. What they had to assume, settled here:
+
+- **The notice names the folder.** Rule 30 said "copied to Yuriful"; the words table and point 4 say "Your board was copied to `<folder>`. The copy in this browser is unchanged." The table is right, and rule 30 now reads the same.
+- **The reason inside the copy-failed sentence** is given without its own full stop, so the sentence never shows two in a row. The tests check its fixed beginning and end and that a reason stands between them.
+- **A mark is unreadable** also when `at` is missing or is not a finite number, and when the browser's storage cannot be read at all; each counts as no mark and nothing is thrown.
+- **The notice of the copy** is shown in the existing notice area, like every other notice.
+- **The copy-failed banner** is not required to carry a Reload button; the person reloads the page.
+- **Storage held by another tab** is found out within the time today's store takes to say so (15 seconds by default); the test waits up to 30.
+- **An image the browser stores but the board no longer uses** is not copied into the vault, and is not removed from the browser, also when the board later opens read-only under rule 33a.
 
 ### The test harness (fixed here so tests can be written from this document)
 
