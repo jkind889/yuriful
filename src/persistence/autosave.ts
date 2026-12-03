@@ -1,6 +1,9 @@
+import { diffBoards } from '../model/ops.ts'
+import type { BoardState, Op } from '../model/ops.ts'
+import { DEFAULT_TITLE } from '../model/types.ts'
 import type { BoardDoc, SaveState } from '../model/types.ts'
 import { ABSENT, BoardConflictError, NewerBoardError } from './boardStore.ts'
-import type { AssetBytes, BoardStore, RevisionToken } from './boardStore.ts'
+import type { AssetBytes, BoardStore, OpEntry, RevisionToken } from './boardStore.ts'
 
 export interface AutosaverOptions {
   store: BoardStore
@@ -26,6 +29,12 @@ export const NEWER_BUILD_MESSAGE =
 export const CONFLICT_MESSAGE =
   'This board was changed in another tab, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved.'
 
+/** A board and the revision that holds it: what the next save's entry starts from. */
+interface Base {
+  board: BoardState
+  revision: RevisionToken
+}
+
 /**
  * Debounced saver with an honest status machine:
  * new/saved -> dirty -> saving -> saved | error. It holds the revision token of the
@@ -48,6 +57,12 @@ export class Autosaver {
   private armed = false
   /** Disposed for good: nothing is ever scheduled, saved or reported again (see `dispose`). */
   private disposed = false
+  /**
+   * What the next entry starts from: given by `markLoaded`, then the board and revision of each
+   * save that succeeded with a list worked out. Null when a stored board was marked loaded
+   * without the board itself: no entry is produced then, rather than a wrong one.
+   */
+  private base: Base | null = null
 
   private readonly debounceMs: number
   private readonly now: () => number
@@ -71,11 +86,16 @@ export class Autosaver {
     return k === 'dirty' || k === 'saving' || k === 'error'
   }
 
-  /** Board finished loading from storage. `token` is what was found there (`ABSENT` for nothing). */
-  markLoaded(token: RevisionToken) {
+  /**
+   * Board finished loading from storage. `token` is what was found there (`ABSENT` for nothing);
+   * `board` is what `token` holds: the loaded board, or nothing for `ABSENT`.
+   */
+  markLoaded(token: RevisionToken, board?: BoardState) {
     if (this.disabled || this.disposed) return
     this.armed = true
     this.token = token
+    if (board) this.base = { board, revision: token }
+    else this.base = token.kind === 'absent' ? { board: { title: DEFAULT_TITLE, frames: [], objects: [] }, revision: token } : null
     this.setStatus(token.kind === 'absent' ? { kind: 'new' } : { kind: 'saved', at: this.now() })
   }
 
@@ -144,11 +164,34 @@ export class Autosaver {
     return this.inFlight
   }
 
+  /**
+   * The operations from `base` to `doc`, or null when they cannot be worked out (rule 26: the
+   * save then goes ahead without an entry). Never throws.
+   */
+  private listFor(base: Base | null, doc: BoardDoc): Op[] | null {
+    if (!base) return null
+    try {
+      return diffBoards(base.board, doc)
+    } catch {
+      return null
+    }
+  }
+
   private async run(): Promise<void> {
     this.changedWhileSaving = false
     this.setStatus({ kind: 'saving' })
     try {
-      this.token = await this.opts.store.save(this.opts.getDoc(), this.token, this.opts.bytes)
+      // One board is both compared and saved: a change made after this line belongs to the next save.
+      const doc = this.opts.getDoc()
+      const base = this.base
+      const ops = this.listFor(base, doc)
+      const entry: OpEntry | undefined = base && ops && ops.length > 0 ? { ops, author: { kind: 'person' }, at: this.now(), base: base.revision } : undefined
+      const { store, bytes } = this.opts
+      const token = entry ? await store.save(doc, this.token, bytes, entry) : await store.save(doc, this.token, bytes)
+      this.token = token
+      // Only a save that succeeded with its list worked out moves what the next entry starts from.
+      // A failure, a refusal or a list that could not be worked out leaves it, so the next entry covers this change too.
+      if (ops) this.base = { board: doc, revision: token }
     } catch (e) {
       if (this.disabled || this.disposed) return // switched off while the save was in flight; its reason stays visible
       if (e instanceof BoardConflictError || e instanceof NewerBoardError) {

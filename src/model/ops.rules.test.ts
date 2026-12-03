@@ -374,11 +374,16 @@ function expectNoWastedOps(ops: readonly Op[], ctx: string): void {
       restackIds.add(key)
     } else if (op.op === 'set') {
       expect(Object.keys(op.set ?? {}).length + (op.unset ?? []).length, `${ctx}: set of ${op.id} changes a field`).toBeGreaterThan(0)
+      // Every field it names really changes: no value written that the field already had, no absent field taken away.
+      for (const [k, v] of Object.entries(op.set ?? {})) expect(valuesEqual(op.was.set?.[k], v), `${ctx}: set of ${op.id}.${k} writes a new value`).toBe(false)
+      for (const k of op.unset ?? []) expect(op.was.unset?.includes(k) ?? false, `${ctx}: set of ${op.id} takes away ${k}, which was there`).toBe(false)
       const key = `${op.stack}:${op.id}`
       expect(setIds.has(key), `${ctx}: ${op.id} set once`).toBe(false)
       setIds.add(key)
     } else if (op.op === 'board') {
       expect(op.title !== undefined || op.appearance !== undefined, `${ctx}: board operation changes something`).toBe(true)
+      if (op.title) expect(op.title.to, `${ctx}: board operation changes the title`).not.toBe(op.title.was)
+      if (op.appearance) expect(valuesEqual(op.appearance.to, op.appearance.was), `${ctx}: board operation changes the appearance`).toBe(false)
     }
   }
 }
