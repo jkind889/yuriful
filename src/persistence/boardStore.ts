@@ -89,12 +89,18 @@ export class UnstorableBoardError extends Error {
   }
 }
 
+/** Who made a recorded change to the board (agent canvas Slice 2 plan, rule 22). */
+export type EntryAuthor =
+  | { kind: 'person'; device: string }
+  | { kind: 'yuriful'; why: 'import' }
+  | { kind: 'unrecorded' }
+
 /** What one successful save changed (agent canvas plan, rule 17). */
 export interface OpEntry {
   /** From the board at `base` to the board this save stores. Never empty: a save that changed nothing but the view carries no entry. */
   ops: Op[]
-  /** Who made the change. Only the person at this device for now; Slice 2 names devices and Slice 7 agents. */
-  author: { kind: 'person' }
+  /** Who made the change. */
+  author: EntryAuthor
   /** When the save started, in milliseconds since the epoch. */
   at: number
   /** The revision of the board the list starts from. */

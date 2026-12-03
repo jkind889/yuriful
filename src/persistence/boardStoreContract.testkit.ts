@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { TestContext } from 'vitest'
-import { createEmptyDoc, referencedAssetIds, serializeDoc } from '../model/doc.ts'
+import { createEmptyDoc, DEFAULT_VIEWPORT, referencedAssetIds, serializeDoc } from '../model/doc.ts'
 import { diffBoards } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
+import { imageFileName } from '../model/vaultNames.ts'
 import {
   ABSENT,
   BoardConflictError,
@@ -20,6 +21,13 @@ export interface StoreSubject {
   name: string
   /** A new, empty place that holds one board. Every test gets its own. */
   create(): Promise<StorePlace>
+  /** Where this store differs from today's on purpose; each is a rule of the Slice 2 plan. Absent means "as today". */
+  differs?: {
+    keepsUnusedImages?: true        // rule 13: clean-up removes nothing, so bytes the board no longer uses are still there
+    namesBecomeFileNames?: true     // rule 12: an image's name comes back as its file name's own name part
+    holdBlocksOnlyWrites?: true     // rule 17: while storage is held, load still works; only a save fails as busy
+    viewNotStored?: true            // rule 8: the view saved is not the view loaded
+  }
 }
 
 export interface StorePlace {
@@ -37,8 +45,12 @@ export interface StorePlace {
     hold?(): Promise<() => Promise<void>> // storage is held by something else until the returned function is called
     legacyRow?(doc: unknown, updatedAt: number | null): Promise<void> // a row as milestone 1 wrote it
   }
-  /** Everything stored, as a string that is equal exactly when nothing stored has changed. Used to prove "nothing written". */
-  fingerprint(): Promise<string>
+  /**
+   * Everything stored, as a string that is equal exactly when nothing stored has changed. Used to prove "nothing written".
+   * When `allowNewAssets` is given (for a busy save on a store that writes images first and never removes them), files
+   * belonging to those asset ids are omitted so only those newly uploaded image files may appear.
+   */
+  fingerprint(opts?: { allowNewAssets?: ReadonlySet<string> }): Promise<string>
   /**
    * Stops and starts whatever holds the stored board, as closing and reopening the app would.
    * Stores opened before it are not used afterwards. A subject that cannot do this leaves it out,
@@ -87,7 +99,7 @@ const framedDoc = (title = 'Framed board', assetIds: readonly string[] = []): Bo
   }
 }
 
-/** Covers the newest shapes: frames, images (cropped + locked), attached caption, rich text (blocks/height/card), wire, and non-default appearance. */
+/** Covers the newest shapes: frames, images (cropped + locked), attached caption, rich text (blocks/height/card), wire, non-default appearance, and non-default viewport. */
 const fullDoc = (title = 'Full board', assetIds: readonly [string, string] = ['a1', 'a2']): BoardDoc => ({
   ...createEmptyDoc(),
   title,
@@ -108,32 +120,12 @@ const fullDoc = (title = 'Full board', assetIds: readonly [string, string] = ['a
     },
   ],
   wires: [{ id: 'w1', fromFrameId: 'f1', fromEdge: 'right', toFrameId: 'f2', toEdge: 'left', arrow: true }],
+  viewport: { zoom: 1.5, panX: -120, panY: 80 },
   appearance: {
     style: { background: '#f3e9d6', pattern: 'grid', patternColor: '#cdbda0' },
     presets: [{ name: 'Studio warm', style: { background: '#efe4cf', pattern: 'none', patternColor: '#c4b397' } }],
   },
 })
-
-function expectAssetEqual(actual: StoredAsset | undefined, expected: StoredAsset) {
-  expect(actual).toMatchObject({ id: expected.id, name: expected.name, type: expected.type })
-  const got = new Uint8Array(actual!.bytes)
-  const want = new Uint8Array(expected.bytes)
-  expect(got.byteLength).toBe(want.byteLength)
-  let mismatch = -1
-  for (let i = 0; i < want.byteLength; i++) {
-    if (got[i] !== want[i]) {
-      mismatch = i
-      break
-    }
-  }
-  expect(mismatch).toBe(-1)
-}
-
-function expectLoadedEqual(loaded: LoadedBoard | null, expectedDoc: BoardDoc, expectedAssets: readonly StoredAsset[]) {
-  expect(loaded).not.toBeNull()
-  expect(loaded!.doc).toEqual(expectedDoc)
-  for (const a of expectedAssets) expectAssetEqual(loaded!.assets.get(a.id), a)
-}
 
 async function expectUnchanged(place: StorePlace, work: () => Promise<void>) {
   const before = await place.fingerprint()
@@ -143,7 +135,7 @@ async function expectUnchanged(place: StorePlace, work: () => Promise<void>) {
 
 const makeEntry = (before: BoardDoc, after: BoardDoc, base: RevisionToken): OpEntry => ({
   ops: diffBoards(before, after),
-  author: { kind: 'person' },
+  author: { kind: 'person', device: 'test' },
   at: 1_700_000_000_000,
   base,
 })
@@ -168,15 +160,45 @@ function unstorableDocs(): BoardDoc[] {
 }
 
 export function describeBoardStoreContract(subject: StoreSubject): void {
-  const cell = (title: string, run: (place: StorePlace, ctx: TestContext) => Promise<void>) =>
-    it(title, async (ctx) => {
-      const place = await subject.create()
-      try {
-        await run(place, ctx)
-      } finally {
-        await place.dispose()
+  const differs = subject.differs ?? {}
+  const expectedDoc = (doc: BoardDoc): BoardDoc => (differs.viewNotStored ? { ...doc, viewport: { ...DEFAULT_VIEWPORT } } : doc)
+
+  function expectAssetEqual(actual: StoredAsset | undefined, expected: StoredAsset) {
+    // Rule 12: in a vault, an image's name comes back as its file name in `assets/`, id included.
+    const expectedName = differs.namesBecomeFileNames ? imageFileName(expected) : expected.name
+    expect(actual).toMatchObject({ id: expected.id, name: expectedName, type: expected.type })
+    const got = new Uint8Array(actual!.bytes)
+    const want = new Uint8Array(expected.bytes)
+    expect(got.byteLength).toBe(want.byteLength)
+    let mismatch = -1
+    for (let i = 0; i < want.byteLength; i++) {
+      if (got[i] !== want[i]) {
+        mismatch = i
+        break
       }
-    })
+    }
+    expect(mismatch).toBe(-1)
+  }
+
+  function expectLoadedEqual(loaded: LoadedBoard | null, doc: BoardDoc, expectedAssets: readonly StoredAsset[]) {
+    expect(loaded).not.toBeNull()
+    expect(loaded!.doc).toEqual(expectedDoc(doc))
+    for (const a of expectedAssets) expectAssetEqual(loaded!.assets.get(a.id), a)
+  }
+
+  const cell = (title: string, run: (place: StorePlace, ctx: TestContext) => Promise<void>, timeout?: number) =>
+    it(
+      title,
+      async (ctx) => {
+        const place = await subject.create()
+        try {
+          await run(place, ctx)
+        } finally {
+          await place.dispose()
+        }
+      },
+      timeout,
+    )
 
   const requireArrange = <K extends keyof StorePlace['arrange']>(place: StorePlace, key: K, ctx: TestContext): NonNullable<StorePlace['arrange'][K]> => {
     const fn = place.arrange[key]
@@ -313,9 +335,24 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
           await expect(tab.save(fullDoc('Stale', ['a1', 'a4']), t1, having(a4))).rejects.toBeInstanceOf(BoardConflictError)
         })
 
-        const t3 = await tab.save(fullDoc('Third', ['a1', 'a3']), t2, none)
+        const third = fullDoc('Third', ['a1', 'a3'])
+        const t3 = await tab.save(third, t2, none)
         expect(tokensMatch(t3, t2)).toBe(false)
         expect((await tab.load())?.doc.title).toBe('Third')
+
+        const panned: BoardDoc = { ...third, viewport: { zoom: 2.25, panX: 310, panY: -95 } }
+        if (differs.viewNotStored) {
+          // Rule 18: a save in which only the view changed writes nothing and keeps the revision.
+          await expectUnchanged(place, async () => {
+            const tView = await tab.save(panned, t3, none)
+            expect(tokensMatch(tView, t3)).toBe(true)
+          })
+          expect((await tab.load())?.doc.viewport).toEqual(DEFAULT_VIEWPORT)
+        } else {
+          const tView = await tab.save(panned, t3, none)
+          expect(tokensMatch(tView, t3)).toBe(false)
+          expect((await tab.load())?.doc.viewport).toEqual(panned.viewport)
+        }
       })
 
       cell('the board this tab knows / save: keeps existing image bytes intact when the same id is supplied again', async (place) => {
@@ -359,18 +396,24 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         const tab = place.open()
         const t1 = await tab.save(plainDoc('Two images', ['a1', 'a2']), ABSENT, having(a1, a2))
         const t2 = await tab.save(plainDoc('One image', ['a1']), t1, none)
-        expect((await tab.load())?.assets.has('a2')).toBe(true)
 
-        await tab.pruneAssets(new Set(['a1']), t2)
-        const loaded = await tab.load()
-        expectAssetEqual(loaded?.assets.get('a1'), a1)
-        expect(loaded?.assets.has('a2')).toBe(false)
+        if (differs.keepsUnusedImages) {
+          await expectUnchanged(place, async () => {
+            await tab.pruneAssets(new Set(['a1']), t2)
+          })
+          expectAssetEqual((await tab.load())?.assets.get('a1'), a1)
+          await tab.save(plainDoc('Bring back a2', ['a1', 'a2']), t2, none)
+          expectAssetEqual((await tab.load())?.assets.get('a2'), a2)
+        } else {
+          await tab.pruneAssets(new Set(['a1']), t2)
+          expectAssetEqual((await tab.load())?.assets.get('a1'), a1)
 
-        await expectUnchanged(place, async () => {
-          await expect(tab.save(plainDoc('Bring back a2', ['a1', 'a2']), t2, none)).rejects.toBeInstanceOf(MissingAssetError)
-        })
-        await tab.save(plainDoc('Restored a2', ['a1', 'a2']), t2, having(a2))
-        expectAssetEqual((await tab.load())?.assets.get('a2'), a2)
+          await expectUnchanged(place, async () => {
+            await expect(tab.save(plainDoc('Bring back a2', ['a1', 'a2']), t2, none)).rejects.toBeInstanceOf(MissingAssetError)
+          })
+          await tab.save(plainDoc('Restored a2', ['a1', 'a2']), t2, having(a2))
+          expectAssetEqual((await tab.load())?.assets.get('a2'), a2)
+        }
       })
     })
 
@@ -447,11 +490,13 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         const tabB = place.open()
         const t1 = await tabA.save(plainDoc('V1', ['a1']), ABSENT, having(a1))
         const seenByB = await tabB.load()
-        await tabA.save(plainDoc('V2', ['a2']), t1, having(a2))
+        const t2 = await tabA.save(plainDoc('V2', ['a2']), t1, having(a2))
 
         await expectUnchanged(place, async () => {
           await tabB.pruneAssets(new Set(['a1']), seenByB!.token)
         })
+        expectAssetEqual((await tabA.load())?.assets.get('a2'), a2)
+        await tabA.save(plainDoc('V3', ['a1', 'a2']), t2, none)
         const loaded = await tabA.load()
         expectAssetEqual(loaded?.assets.get('a1'), a1)
         expectAssetEqual(loaded?.assets.get('a2'), a2)
@@ -477,7 +522,11 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
       cell('a board from a newer build / clean up unused images: refused with NewerBoardError and writes nothing', async (place, ctx) => {
         await requireArrange(place, 'newerBuild', ctx)()
         await expectUnchanged(place, async () => {
-          await expect(place.open().pruneAssets(new Set(), ABSENT)).rejects.toBeInstanceOf(NewerBoardError)
+          if (differs.keepsUnusedImages) {
+            await place.open().pruneAssets(new Set(), ABSENT)
+          } else {
+            await expect(place.open().pruneAssets(new Set(), ABSENT)).rejects.toBeInstanceOf(NewerBoardError)
+          }
         })
       })
     })
@@ -523,7 +572,7 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         await expectUnchanged(place, async () => {
           const loaded = await tab.load()
           expect(loaded).not.toBeNull()
-          expect(loaded!.doc).toEqual(doc)
+          expect(loaded!.doc).toEqual(expectedDoc(doc))
           expect(tokensMatch(loaded!.token, t1)).toBe(true)
           expect(loaded!.assets.has('a1')).toBe(false)
           expectAssetEqual(loaded!.assets.get('a2'), a2)
@@ -576,10 +625,20 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         const t2 = await tab.save(plainDoc('Only a1', ['a1']), t1, none)
         await dropImageBytes('a1')
 
-        await tab.pruneAssets(new Set(['a1']), t2)
-        const loaded = await tab.load()
-        expect(loaded?.assets.has('a1')).toBe(false)
-        expect(loaded?.assets.has('a2')).toBe(false)
+        if (differs.keepsUnusedImages) {
+          await expectUnchanged(place, async () => {
+            await tab.pruneAssets(new Set(['a1']), t2)
+          })
+          expect((await tab.load())?.assets.has('a1')).toBe(false)
+          await tab.save(plainDoc('Use a2 again', ['a2']), t2, none)
+          expectAssetEqual((await tab.load())?.assets.get('a2'), a2)
+        } else {
+          await tab.pruneAssets(new Set(['a1']), t2)
+          expect((await tab.load())?.assets.has('a1')).toBe(false)
+          await expectUnchanged(place, async () => {
+            await expect(tab.save(plainDoc('Use a2 again', ['a2']), t2, none)).rejects.toBeInstanceOf(MissingAssetError)
+          })
+        }
       })
     })
 
@@ -590,7 +649,11 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         await expectUnchanged(place, async () => {
           const release = await hold()
           try {
-            await expect(place.open().load()).rejects.toBeInstanceOf(StorageBusyError)
+            if (differs.holdBlocksOnlyWrites) {
+              expect((await place.open().load())?.doc.title).toBe('Held')
+            } else {
+              await expect(place.open().load()).rejects.toBeInstanceOf(StorageBusyError)
+            }
           } finally {
             await release()
           }
@@ -598,22 +661,40 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         expect((await place.open().load())?.doc.title).toBe('Held')
       })
 
-      cell('storage held by something else / save: fails with StorageBusyError, writes nothing, and succeeds after release', async (place, ctx) => {
-        const hold = requireArrange(place, 'hold', ctx)
-        const tab = place.open()
-        const t1 = await tab.save(plainDoc('Before hold', ['a1']), ABSENT, having(a1))
-        await expectUnchanged(place, async () => {
-          const release = await hold()
-          try {
-            await expect(tab.save(fullDoc('During hold', ['a1', 'a2']), t1, having(a2))).rejects.toBeInstanceOf(StorageBusyError)
-          } finally {
-            await release()
+      cell(
+        'storage held by something else / save: fails with StorageBusyError, writes nothing, and succeeds after release',
+        async (place, ctx) => {
+          const hold = requireArrange(place, 'hold', ctx)
+          const tab = place.open()
+          const t1 = await tab.save(plainDoc('Before hold', ['a1']), ABSENT, having(a1))
+          if (differs.keepsUnusedImages) {
+            // Rules 13 & 15: images are written first and never removed, so the busy save may leave only `a2` in
+            // `assets/`, while the board file, history, and all previously stored image files stay byte-identical.
+            const opts = { allowNewAssets: new Set(['a2']) }
+            const before = await place.fingerprint(opts)
+            const release = await hold()
+            try {
+              await expect(tab.save(fullDoc('During hold', ['a1', 'a2']), t1, having(a2))).rejects.toBeInstanceOf(StorageBusyError)
+            } finally {
+              await release()
+            }
+            expect(await place.fingerprint(opts)).toBe(before)
+          } else {
+            await expectUnchanged(place, async () => {
+              const release = await hold()
+              try {
+                await expect(tab.save(fullDoc('During hold', ['a1', 'a2']), t1, having(a2))).rejects.toBeInstanceOf(StorageBusyError)
+              } finally {
+                await release()
+              }
+            })
           }
-        })
-        const t2 = await tab.save(fullDoc('After hold', ['a1', 'a2']), t1, having(a2))
-        expect(tokensMatch(t2, t1)).toBe(false)
-        expectLoadedEqual(await tab.load(), fullDoc('After hold', ['a1', 'a2']), [a1, a2])
-      })
+          const t2 = await tab.save(fullDoc('After hold', ['a1', 'a2']), t1, having(a2))
+          expect(tokensMatch(t2, t1)).toBe(false)
+          expectLoadedEqual(await tab.load(), fullDoc('After hold', ['a1', 'a2']), [a1, a2])
+        },
+        15_000,
+      )
 
       cell('storage held by something else / clean up unused images: fails with StorageBusyError and writes nothing', async (place, ctx) => {
         const hold = requireArrange(place, 'hold', ctx)
@@ -623,12 +704,17 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         await expectUnchanged(place, async () => {
           const release = await hold()
           try {
-            await expect(tab.pruneAssets(new Set(['a1']), t2)).rejects.toBeInstanceOf(StorageBusyError)
+            if (differs.holdBlocksOnlyWrites || differs.keepsUnusedImages) {
+              await tab.pruneAssets(new Set(['a1']), t2)
+            } else {
+              await expect(tab.pruneAssets(new Set(['a1']), t2)).rejects.toBeInstanceOf(StorageBusyError)
+            }
           } finally {
             await release()
           }
         })
-        expect((await tab.load())?.assets.has('a2')).toBe(true)
+        await tab.save(plainDoc('Still has a2', ['a1', 'a2']), t2, none)
+        expectAssetEqual((await tab.load())?.assets.get('a2'), a2)
       })
     })
 
@@ -662,7 +748,7 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
           await legacyRow(serializeDoc(doc), updatedAt)
           await expectUnchanged(place, async () => {
             const loaded = await place.open().load()
-            expect(loaded?.doc).toEqual(doc)
+            expect(loaded?.doc).toEqual(expectedDoc(doc))
             expect(loaded?.token.kind).toBe('legacy')
             if (loaded?.token.kind === 'legacy') expect(loaded.token.updatedAt).toBe(updatedAt)
           })
@@ -714,10 +800,20 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
           await tab.pruneAssets(new Set(['a1']), { kind: 'rev', rev: 'wrong' })
         })
 
-        await tab.pruneAssets(new Set(['a1']), loaded!.token)
-        const after = await tab.load()
-        expectAssetEqual(after?.assets.get('a1'), a1)
-        expect(after?.assets.has('a2')).toBe(false)
+        if (differs.keepsUnusedImages) {
+          await expectUnchanged(place, async () => {
+            await tab.pruneAssets(new Set(['a1']), loaded!.token)
+          })
+          expectAssetEqual((await tab.load())?.assets.get('a1'), a1)
+          await tab.save(plainDoc('Legacy brings back a2', ['a1', 'a2']), loaded!.token, none)
+          expectAssetEqual((await tab.load())?.assets.get('a2'), a2)
+        } else {
+          await tab.pruneAssets(new Set(['a1']), loaded!.token)
+          expectAssetEqual((await tab.load())?.assets.get('a1'), a1)
+          await expectUnchanged(place, async () => {
+            await expect(tab.save(plainDoc('Legacy brings back a2', ['a1', 'a2']), loaded!.token, none)).rejects.toBeInstanceOf(MissingAssetError)
+          })
+        }
       })
     })
   })

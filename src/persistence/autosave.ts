@@ -185,7 +185,7 @@ export class Autosaver {
       const doc = this.opts.getDoc()
       const base = this.base
       const ops = this.listFor(base, doc)
-      const entry: OpEntry | undefined = base && ops && ops.length > 0 ? { ops, author: { kind: 'person' }, at: this.now(), base: base.revision } : undefined
+      const entry: OpEntry | undefined = base && ops && ops.length > 0 ? { ops, author: { kind: 'person', device: '' }, at: this.now(), base: base.revision } : undefined
       const { store, bytes } = this.opts
       const token = entry ? await store.save(doc, this.token, bytes, entry) : await store.save(doc, this.token, bytes)
       this.token = token

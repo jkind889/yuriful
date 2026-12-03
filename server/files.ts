@@ -1,0 +1,135 @@
+/// <reference types="node" />
+/**
+ * Writing files so that a stop at any moment leaves either the old file or the new one (agent
+ * canvas, Slice 2 plan, rules 15 to 17). Node only. Written for Windows and macOS: `rename` over an
+ * existing file is one step on both; a directory is flushed where the system allows it.
+ */
+import { randomBytes } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+/** Temporary files start with this, so a sync tool skips them and the next start can find its own. */
+const TEMP_PREFIX = '.yuriful-tmp-'
+const TEMP_SUFFIX = '.tmp'
+
+/** What another program holding a file looks like to `rename` on Windows (Spike 0, S2). */
+const HELD = new Set(['EPERM', 'EACCES', 'EBUSY'])
+/** Where hard links are not to be had (FAT and exFAT drives, some network shares). */
+const NO_LINKS = new Set(['EPERM', 'ENOTSUP', 'EXDEV', 'ENOSYS', 'EINVAL', 'EMLINK'])
+
+export const errorCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | null)?.code
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A temporary file's path in `dir`, named for `owner` so that only that owner's next start removes it. */
+export function tempPath(dir: string, owner: string): string {
+  return path.join(dir, `${TEMP_PREFIX}${owner}-${randomBytes(6).toString('hex')}${TEMP_SUFFIX}`)
+}
+
+/** Removes the temporary files `owner` left in `dir` when it stopped part way through a write. */
+export function removeStrayTemps(dir: string, owner: string): void {
+  let names: string[]
+  try {
+    names = fs.readdirSync(dir)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    if (name.startsWith(`${TEMP_PREFIX}${owner}-`) && name.endsWith(TEMP_SUFFIX)) fs.rmSync(path.join(dir, name), { force: true })
+  }
+}
+
+/** Writes `data` to `file` and flushes it to disk before returning. */
+export function writeFlushed(file: string, data: string | Uint8Array, mode?: number): void {
+  const fd = fs.openSync(file, 'w', mode)
+  try {
+    fs.writeFileSync(fd, data)
+    fs.fsyncSync(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/** Appends `text` to `file` and flushes it. */
+export function appendFlushed(file: string, text: string): void {
+  const fd = fs.openSync(file, 'a')
+  try {
+    fs.writeFileSync(fd, text)
+    fs.fsyncSync(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/** Flushes a directory's entries where the system allows it (not on Windows, where renames are already durable). */
+export function flushDir(dir: string): void {
+  let fd: number | undefined
+  try {
+    fd = fs.openSync(dir, 'r')
+    fs.fsyncSync(fd)
+  } catch {
+    /* Windows refuses to open a directory this way */
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+}
+
+/**
+ * Moves `temp` over `target` in one step. While another program holds `target` the move is refused
+ * on Windows; it is tried again for up to `waitMs`, then gives up: false, with `temp` still there.
+ */
+export async function replaceWithRetry(temp: string, target: string, waitMs: number): Promise<boolean> {
+  const deadline = Date.now() + waitMs
+  for (;;) {
+    try {
+      fs.renameSync(temp, target)
+      return true
+    } catch (e) {
+      if (!HELD.has(errorCode(e) ?? '') || Date.now() >= deadline) {
+        if (HELD.has(errorCode(e) ?? '')) return false
+        throw e
+      }
+    }
+    await sleep(50)
+  }
+}
+
+/**
+ * Puts `temp` at `target` only where no file is: false when one already is, and `temp` is then
+ * left as it was. A hard link does it in one step; where links are not to be had, it checks first
+ * and moves (a file appearing in between is the one gap left).
+ */
+export function placeNew(temp: string, target: string): boolean {
+  try {
+    fs.linkSync(temp, target)
+  } catch (e) {
+    const code = errorCode(e)
+    if (code === 'EEXIST') return false
+    if (!NO_LINKS.has(code ?? '')) throw e
+    if (fs.existsSync(target)) return false
+    fs.renameSync(temp, target)
+    return true
+  }
+  fs.rmSync(temp, { force: true })
+  return true
+}
+
+/** The names in `dir`, or none when it does not exist. */
+export function listNames(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir)
+  } catch (e) {
+    if (errorCode(e) === 'ENOENT') return []
+    throw e
+  }
+}
+
+/** The bytes of `file`, or null when there is none. */
+export function readOrNull(file: string): Buffer | null {
+  try {
+    return fs.readFileSync(file)
+  } catch (e) {
+    if (errorCode(e) === 'ENOENT') return null
+    throw e
+  }
+}

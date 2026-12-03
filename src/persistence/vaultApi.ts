@@ -1,0 +1,93 @@
+/**
+ * What the tab and the vault server say to each other (agent canvas, Slice 2 plan, rules 14 to 19
+ * and 28). Types and names only: the server (`server/`) and the tab's store (`httpBoardStore.ts`)
+ * both import them, so neither can drift from the other.
+ *
+ * Every route is under `/api/` and answers only a request rule 28 allows:
+ *
+ * - `GET  /api/vault`            what this vault is (`VaultInfo`).
+ * - `GET  /api/board`            the board, for a load (`LoadAnswer`).
+ * - `GET  /api/assets/<file>`    one image file's bytes, exactly as stored.
+ * - `PUT  /api/assets/<id>`       a new image, before the save that names it: an `ImageUpload` as one
+ *                                 line of JSON, a line feed, then the image's bytes exactly as they are.
+ * - `POST /api/save`             a save (`SaveRequest`), answered with `SaveAnswer`.
+ */
+import type { EntryAuthor } from './boardStore.ts'
+import type { Op } from '../model/ops.ts'
+import type { CompactOp } from '../model/opsCompact.ts'
+
+export const VAULT_API_FORMAT = 1
+
+export interface VaultInfo {
+  format: number
+  /** The vault folder's own name, as the header shows it. */
+  folder: string
+  /** The device this server runs as (rule 22). */
+  device: string
+  /** The board this vault opens (the first board file in name order), or null when there is none. */
+  board: { file: string; rev: string; id: string | null; state: 'ok' | 'newer' | 'unreadable' } | null
+}
+
+export type LoadAnswer =
+  | { state: 'empty'; device: string }
+  | { state: 'newer' | 'unreadable'; device: string; detail: string }
+  /** `text` is the board file as it is on disk; `images` pairs each image the board names with its file in `assets/`, or null when it has none. */
+  | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]> }
+
+/** One line of this computer's history of a board (rules 20 to 23), with its operations in full. On disk they are in the small form. */
+export interface HistoryLine {
+  v: 1
+  /** Milliseconds since the epoch. */
+  at: number
+  author: EntryAuthor
+  /** The revision it starts from: the line before's `rev`, null on the first line. */
+  base: string | null
+  /** The revision it produced. */
+  rev: string
+  ops: Op[]
+}
+
+/**
+ * A save. `base` is the revision the tab saved against (null: nothing stored); `mine` are revisions
+ * this tab sent in saves whose answer never came (rule 19): finding one of them stored is not a
+ * conflict. `rev` is the revision the board file must have afterwards (rule 14a). Exactly one of
+ * `ops` (the small form of the change from `base`) or `text` (the whole board file) gives the board;
+ * `ops` may come with `text` for the history line.
+ */
+export interface SaveRequest {
+  base: string | null
+  mine?: string[]
+  rev: string
+  ops?: CompactOp[]
+  text?: string
+  author?: EntryAuthor
+  at?: number
+}
+
+export type SaveAnswer =
+  | { ok: true; rev: string; file: string }
+  /** The board stored is not `base` (nor one of `mine`). `outside` is true when the board there was not written by Yuriful on this computer. */
+  | { ok: false; error: 'conflict'; outside: boolean }
+  | { ok: false; error: 'newer'; detail: string }
+  /** The operations did not give exactly `rev`: send the whole board (rule 14a). */
+  | { ok: false; error: 'need-board' }
+  /** The board names images the vault does not hold; nothing was written. */
+  | { ok: false; error: 'missing'; ids: string[] }
+  | { ok: false; error: 'unstorable'; detail: string }
+  /** The board file is held by another program (rule 17); the board was not written. */
+  | { ok: false; error: 'busy'; file: string }
+  | { ok: false; error: 'bad-request'; detail: string }
+
+/** What comes with a new image. `ids` are every image the board being saved names, so the image is matched to files with them all (rule 15, "Review of 2a"). */
+export interface ImageUpload {
+  name: string
+  type: string
+  base: string | null
+  mine?: string[]
+  ids: string[]
+}
+
+export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+
+/** The cookie that carries the access token (rule 28). */
+export const TOKEN_COOKIE = 'yuriful_token'

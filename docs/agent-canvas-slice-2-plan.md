@@ -357,6 +357,48 @@ Five places where the rules above left room. The tests of 2b hold the server to 
 
 An image's name comes back as its file name, id included (`cover-3f2a9c1e.png`), as "Where the vault differs" says. The app shows that name only when an image will not decode, where it is the name to look for in `assets/`. *For a later slice:* anything that writes a loaded image into another vault must take the id off first, or the name gains a second one.
 
+### Settled while 2b was built
+
+What the server and the store agreed on, so that 2c can build on it. None of it is seen on the canvas.
+
+**In the folder.** Beside `boards/` and `assets/`, each computer keeps under `.yuriful/local/<device name>/`:
+
+- `state.json`: the format number of this local state and the device name. A newer format is refused.
+- `token`: the access token of rule 28, kept across starts.
+- `running.json`: the mark of rule 5 (process, host, port, when it started). It counts only when it was written on this host and its process is still alive and answering on its port; a mark left by a Yuriful that died does not block the next start, and another computer's mark never does.
+- `history/<board name>.jsonl`: one line per change (rule 20), in the small form.
+- `boards/<board file>`: this computer's own copy of the board as its history ends (rule 21). Only a shortcut: its hash is checked before it is used, and the history is replayed when it does not match.
+
+`.yuriful/local/.gitignore` holds `*` (rule 6a). The temporary board file of rule 16 is written inside `boards/`, with a name that starts with a dot and names the device, and a stray one is removed at the next start on that device.
+
+The folder under `.yuriful/local/` is named by the device name. Where a name given with `--device` is remembered (rule 22) is settled in 2c, with the command.
+
+**Routes**, all under `/api/` and all behind rule 28:
+
+| Route | Carries | Answers |
+| --- | --- | --- |
+| `GET /api/vault` | | the folder's name, this device, and the board's file, revision and state, or that there is none |
+| `GET /api/board` | | empty; newer or unreadable, with the reason; or the file's text, its revision, and the file of each image the board names (none for an image that is missing) |
+| `PUT /api/assets/<id>` | the image's name and type, the revision the save is made against, the ids of the images of the board being saved; then the bytes | the file it was stored as; conflict; or that it cannot be stored |
+| `POST /api/save` | the revision it was made against, the revision it expects afterwards, and the operations in the small form or the whole file's text | saved; conflict; newer; "send the whole board" (rule 14a); missing images, by id; cannot be stored; busy (rule 17) |
+| `GET /api/assets/<file>` | | the bytes, typed by extension and marked so that the browser never runs an image file as a page |
+
+**A save, step by step:** the base is checked (rule 14); the board is built from the operations or the text and checked by its revision (rule 14a); every image it names must already have a file (rule 15); the temporary file is written and flushed; it is moved over the board, with the wait of rule 17; the history line is appended; this computer's copy is refreshed; the answer is sent. The rows of "A save cut short" are the stops between those steps.
+
+**Choices where the rules left room,** each on the side of never losing work:
+
+- **A lost answer (rule 19).** The tab keeps the revisions of saves it never heard back about and names them with its next save, which then carries the whole board. The server takes a save made against any of them.
+- **A conflict says whether the board was changed outside Yuriful** or by another tab of this computer, so that 2c can word rules 34 and 35.
+- **A history that cannot be read** is renamed beside itself (`.unreadable-<time>`) and a new one starts from an empty board; it is never deleted. A last line cut short by a stop is removed, and the save it belonged to is then recorded as rule 21 says.
+- **A history line's author** for a save from the tab is this server's device, whatever the tab sent; the copy of rule 30 is recorded as Yuriful's own. Its time is the tab's when the tab gives one.
+- **An image that cannot be given a file name of its own** (`imageIdPart` gives none, or the name is taken) is refused with a reason, and nothing is written.
+- **Sizes.** A save of more than 64 MB and an image of more than 512 MB are refused with a plain answer.
+- **The revision is worked out in the tab without waiting** (a small SHA-256 of its own, checked against Node's), which is what lets the closing save of 2c leave in time.
+- **The guard of rule 28** also refuses a request the browser itself marks as coming from another site.
+- **Code under `src/` may not reach for Node or for `server/`:** the linter refuses it, tests and test harnesses aside.
+
+*Not verified:* macOS. Flushing a folder to disk and placing a new file only where none exists ran on Windows only.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
