@@ -236,6 +236,18 @@ describe('diffBoards', () => {
     expect(gone.map((op) => (op.op === 'remove' ? [op.id, op.was.after] : null))).toEqual([['n4', 'n3'], ['n5', 'n3']])
   })
 
+  it('a restack in the same list as a remove carries the neighbour it has once the remove is done (rule 5)', () => {
+    const img = (id: string): ImageRecord => ({ id, type: 'image', assetId: id, left: 0, top: 0, angle: 0, scaleX: 1, scaleY: 1 })
+    const a: BoardState = { title: 'Mixed', frames: [], objects: [img('a'), img('b'), img('c')] }
+    const b: BoardState = { title: 'Mixed', frames: [], objects: [img('c'), img('a')] }
+    const ops = roundTrip(a, b)
+    expect(ops).toEqual([
+      { op: 'remove', stack: 'object', id: 'b', was: { record: img('b'), after: 'a' } },
+      { op: 'restack', stack: 'object', id: 'c', after: null, was: { after: 'a' } },
+    ])
+    expect(applyOpsChecked(b, invertOps(ops))).toEqual({ ok: true, board: a })
+  })
+
   it('deleting a frame removes it and its wires, and takes the owner and the link away from what pointed at it (grid: delete a frame)', () => {
     const a = fixture()
     const b = edit(a, (x) => {
@@ -455,6 +467,51 @@ describe('applyOps and applyOpsChecked', () => {
     const result = applyOpsChecked(a, ops)
     expect(result.ok).toBe(true)
     expect(result.ok && item(result.board, 't2').frameId).toBe('f3')
+  })
+
+  /** Never throws for a bad list: refused at `index` with a readable reason, the board unchanged. Neither list nor board is cloned or frozen (some of these lists cannot be). */
+  function refusedWithoutThrowing(board: BoardState, ops: unknown, index: number | null, words: RegExp) {
+    const before = structuredClone(board)
+    const result = applyOpsChecked(board, ops as Op[])
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.index).toBe(index)
+    expect(result.reason).toMatch(words)
+    expect(valuesEqual(board, before)).toBe(true)
+    if (index !== null) {
+      let thrown: unknown
+      try {
+        applyOps(board, ops as Op[])
+      } catch (e) {
+        thrown = e
+      }
+      expect(thrown).toBeInstanceOf(OpError)
+      expect((thrown as OpError).index).toBe(index)
+    }
+  }
+
+  it('refuses a list that is not a list, without throwing', () => {
+    refusedWithoutThrowing(a, null, null, /is not a list/)
+    refusedWithoutThrowing(a, { 0: okMove, length: 1 }, null, /is not a list/)
+  })
+
+  it('refuses a value nested 20,000 deep at the operation that holds it, without throwing', () => {
+    const deep: unknown = JSON.parse(`${'['.repeat(20_000)}${']'.repeat(20_000)}`)
+    const ops = [okMove, { op: 'set', stack: 'object', id: 't2', set: { blocks: deep }, was: { set: { blocks: item(a, 't2').blocks } } }]
+    refusedWithoutThrowing(a, ops, 1, /^operation: it holds a value nested too deep, or one that contains itself$/)
+  })
+
+  it('refuses a value that contains itself at the operation that holds it, without throwing', () => {
+    const cycle: Record<string, unknown> = { x: 0, y: 0, width: 10, height: 10 }
+    cycle.self = cycle
+    const ops = [okMove, { op: 'set', stack: 'object', id: 'i2', set: { crop: cycle }, was: { set: { crop: item<ImageRecord>(a, 'i2').crop } } }]
+    refusedWithoutThrowing(a, ops, 1, /^operation: it holds a value nested too deep, or one that contains itself$/)
+  })
+
+  it('refuses an operation whose kind or stack cannot be turned into words, without throwing', () => {
+    const hostile = { toString: () => { throw new Error('no words here') } }
+    refusedWithoutThrowing(a, [okMove, { op: hostile }], 1, /^operation: it holds a value that cannot be read \(no words here\)$/)
+    refusedWithoutThrowing(a, [{ ...okMove, stack: hostile }], 0, /^operation: it holds a value that cannot be read/)
   })
 
   it('refuses a board that holds an id twice instead of throwing', () => {

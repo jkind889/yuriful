@@ -20,11 +20,12 @@ const getSeededSequences = (): SeededSequence[] => (cachedSequences ??= Array.fr
 let cachedFrozenPairs: Promise<FrozenPair[]> | undefined
 const getFrozenPairs = (): Promise<FrozenPair[]> => (cachedFrozenPairs ??= loadFrozenReferencePairs())
 
-function forEachSeedStep(fn: (before: BoardState, after: BoardState, kind: EditKind, ctx: string) => void): void {
+/** Every seeded step; `edits` is how many edits it made (one for most steps, two to four for the rest). */
+function forEachSeedStep(fn: (before: BoardState, after: BoardState, kind: EditKind, ctx: string, edits: number) => void): void {
   for (const seq of getSeededSequences()) {
     for (let step = 0; step < seq.steps.length; step++) {
       const s = seq.steps[step]!
-      fn(s.before, s.after, s.kind, `seed=${seq.seed} step=${step} (${s.kind})`)
+      fn(s.before, s.after, s.kind, `seed=${seq.seed} step=${step} (${s.kinds.join(', ')})`, s.kinds.length)
     }
   }
 }
@@ -98,6 +99,24 @@ describe('testkit: builders, seeded generator, and frozen references', () => {
     expect(seqs.length).toBe(SEED_COUNT)
     for (const seq of seqs) { expect(seq.steps.length).toBe(STEPS_PER_SEED); for (const s of seq.steps) seen.add(s.kind) }
     for (const kind of ALL_EDIT_KINDS) expect(seen.has(kind), `missing edit kind: ${kind}`).toBe(true)
+    // Some steps make several edits, and some of those lists mix a restack with an add or a remove.
+    const steps = seqs.flatMap((s) => s.steps), multi = steps.filter((s) => s.kinds.length > 1)
+    expect(multi.length).toBeGreaterThan(steps.length / 5)
+    expect(multi.length).toBeLessThan(steps.length / 2)
+    expect(multi.every((s) => s.kinds.length >= 2 && s.kinds.length <= 4 && s.kind === s.kinds[0])).toBe(true)
+    const mixed = multi.filter((s) => { const kinds = new Set(diffBoards(s.before, s.after).map((o) => o.op)); return kinds.has('restack') && (kinds.has('add') || kinds.has('remove')) })
+    expect(mixed.length).toBeGreaterThan(20)
+    // Some pastes copy a group: a frame with a member, an image with its caption, and a wire between two copied frames, all new.
+    const groupPastes = steps.filter((s) => {
+      const adds = diffBoards(s.before, s.after).flatMap((o) => (o.op === 'add' ? [o] : []))
+      const newIds = new Set(adds.map((o) => o.record.id))
+      const has = (stack: OpStack, test: (r: Record<string, unknown>) => boolean) => adds.some((o) => o.stack === stack && test(o.record as unknown as Record<string, unknown>))
+      return s.kinds.includes('duplicateOrPaste') &&
+        has('object', (r) => typeof r.frameId === 'string' && newIds.has(r.frameId)) &&
+        has('object', (r) => typeof r.captionOf === 'string' && newIds.has(r.captionOf)) &&
+        has('wire', (r) => newIds.has(r.fromFrameId as string) && newIds.has(r.toFrameId as string))
+    })
+    expect(groupPastes.length).toBeGreaterThan(10)
   })
   it('loads consecutive valid scene pairs from the frozen references', async () => {
     const pairs = await getFrozenPairs()
@@ -322,7 +341,7 @@ describe('rule 11: a change costs what it changes', () => {
     expect(diffBoards(big, wireMid)).toEqual([{ op: 'restack', stack: 'wire', id: 'w12', after: 'w2', was: { after: 'w11' } }])
   })
   it(`touches only changed records and changed fields across ${SEED_COUNT} seeds`, () => {
-    forEachSeedStep((before, after, kind, ctx) => {
+    forEachSeedStep((before, after, kind, ctx, edits) => {
       const ops = diffBoards(before, after)
       for (const op of ops) {
         if (op.op !== 'set') continue
@@ -338,7 +357,8 @@ describe('rule 11: a change costs what it changes', () => {
           expect(recB?.[k], `${ctx}: unset ${op.id}.${k} now absent`).toBeUndefined()
         }
       }
-      if (kind === 'restack' && !boardStateEqual(before, after)) { expect(ops.length, `${ctx}: 1 restack`).toBe(1); expect(ops[0]?.op, `${ctx}: restack`).toBe('restack') }
+      // One edit per step only: a step of several edits may restack and change other records too.
+      if (edits === 1 && kind === 'restack' && !boardStateEqual(before, after)) { expect(ops.length, `${ctx}: 1 restack`).toBe(1); expect(ops[0]?.op, `${ctx}: restack`).toBe('restack') }
     })
   })
 })

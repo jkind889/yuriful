@@ -22,7 +22,8 @@ export const ALL_EDIT_KINDS = [
 ] as const
 
 export type EditKind = (typeof ALL_EDIT_KINDS)[number]
-export interface SeededStep { kind: EditKind; before: BoardState; after: BoardState }
+/** `kind` is the first edit of the step; `kinds` lists every edit, one for most steps and two to four for the rest. */
+export interface SeededStep { kind: EditKind; kinds: EditKind[]; before: BoardState; after: BoardState }
 export interface SeededSequence { seed: number; steps: SeededStep[] }
 export interface FrozenPair { label: string; a: BoardState; b: BoardState }
 
@@ -176,6 +177,38 @@ export function generateSequence(seed: number, stepCount = 25): SeededSequence {
   }
   assertValidBoard(current, `seed=${seed} initial`)
 
+  /**
+   * Pastes a group under new ids throughout: one frame, or the two frames at the ends of a wire,
+   * with their members and the wires between them, plus a captioned image with its caption. A
+   * copied image brings its caption; a copied caption whose image stays behind is detached.
+   */
+  const pasteGroup = (board: BoardState): void => {
+    const wires = board.wires ?? []
+    const wire = wires.length > 0 && rng.chance(0.7) ? rng.pick(wires) : undefined
+    const sourceFrames = new Set(wire ? [wire.fromFrameId, wire.toFrameId] : [rng.pick(board.frames).id])
+    const ids = new Map<string, string>()
+    for (const f of board.frames) if (sourceFrames.has(f.id)) ids.set(f.id, uid('f'))
+    const captionedImages = board.objects.flatMap((o) => (o.type === 'text' && o.captionOf ? [o.captionOf] : []))
+    const extraImage = captionedImages.length > 0 ? rng.pick(captionedImages) : undefined
+    const picked = new Set(board.objects.filter((o) => (o.frameId !== undefined && sourceFrames.has(o.frameId)) || o.id === extraImage).map((o) => o.id))
+    for (const o of board.objects) if (o.type === 'text' && o.captionOf && picked.has(o.captionOf)) picked.add(o.id)
+    for (const o of board.objects) if (picked.has(o.id)) ids.set(o.id, uid(o.type === 'image' ? 'i' : o.captionOf ? 'c' : 't'))
+    const newId = (id: string) => ids.get(id)!
+    const frames = board.frames.filter((f) => ids.has(f.id)).map((f) => ({ ...clone(f), id: newId(f.id), left: round(f.left + 30), top: round(f.top + 30) }))
+    const objects = board.objects.filter((o) => picked.has(o.id)).map((o) => {
+      const copy = clone(o)
+      copy.id = newId(o.id); copy.left = round(o.left + 30); copy.top = round(o.top + 30)
+      if (copy.frameId !== undefined && ids.has(copy.frameId)) copy.frameId = newId(copy.frameId)
+      if (copy.type === 'text' && copy.captionOf) {
+        if (ids.has(copy.captionOf)) copy.captionOf = newId(copy.captionOf)
+        else { delete copy.captionOf; delete copy.captionSide; delete copy.captionPosition }
+      }
+      return copy
+    })
+    const copiedWires = wires.filter((w) => ids.has(w.fromFrameId) && ids.has(w.toFrameId)).map((w) => ({ ...clone(w), id: uid('w'), fromFrameId: newId(w.fromFrameId), toFrameId: newId(w.toFrameId) }))
+    board.frames.push(...frames); board.objects.push(...objects); syncWires(board, [...wires, ...copiedWires])
+  }
+
   const applyEdit = (board: BoardState, kind: EditKind): boolean => {
     const frameIds = board.frames.map((f) => f.id), wires = board.wires ?? []
     const texts = board.objects.filter((o): o is TextRecord => o.type === 'text')
@@ -306,6 +339,7 @@ export function generateSequence(seed: number, stepCount = 25): SeededSequence {
       }
       case 'duplicateOrPaste': {
         if (board.frames.length === 0 && board.objects.length === 0) return false
+        if (board.frames.length > 0 && rng.chance(0.4)) { pasteGroup(board); return true }
         for (let k = 0; k < rng.int(1, 2); k++) {
           if (board.frames.length > 0 && (board.objects.length === 0 || rng.chance(0.35))) {
             const src = clone(rng.pick(board.frames)); src.id = uid('f'); src.left = round(src.left + 24); src.top = round(src.top + 24); board.frames.push(src)
@@ -333,11 +367,20 @@ export function generateSequence(seed: number, stepCount = 25): SeededSequence {
   const steps: SeededStep[] = []
   for (let step = 0; step < stepCount; step++) {
     const before = clone(current)
-    let chosen: EditKind = ALL_EDIT_KINDS[(seed + step) % ALL_EDIT_KINDS.length]!, next = clone(current), ok = applyEdit(next, chosen)
-    for (let tries = 0; tries < 8 && !ok; tries++) { chosen = rng.pick(ALL_EDIT_KINDS); next = clone(current); ok = applyEdit(next, chosen) }
-    if (!ok) { chosen = 'boardMeta'; next = clone(current); applyEdit(next, chosen) }
-    assertValidBoard(next, `seed=${seed} step=${step} (${chosen})`)
-    steps.push({ kind: chosen, before, after: next }); current = next
+    // About a third of the steps make two to four edits, so that one list mixes restacks with adds, removes and sets.
+    const editCount = rng.chance(0.35) ? rng.int(2, 4) : 1
+    const kinds: EditKind[] = []
+    let board = clone(current)
+    for (let e = 0; e < editCount; e++) {
+      let chosen: EditKind = e === 0 ? ALL_EDIT_KINDS[(seed + step) % ALL_EDIT_KINDS.length]! : rng.pick(ALL_EDIT_KINDS)
+      let next = clone(board), ok = applyEdit(next, chosen)
+      for (let tries = 0; tries < 8 && !ok; tries++) { chosen = rng.pick(ALL_EDIT_KINDS); next = clone(board); ok = applyEdit(next, chosen) }
+      if (!ok) { chosen = 'boardMeta'; next = clone(board); applyEdit(next, chosen) }
+      kinds.push(chosen)
+      assertValidBoard(next, `seed=${seed} step=${step} edit=${e} (${kinds.join(', ')})`)
+      board = next
+    }
+    steps.push({ kind: kinds[0]!, kinds, before, after: board }); current = board
   }
   return { seed, steps }
 }

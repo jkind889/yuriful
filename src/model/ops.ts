@@ -267,6 +267,25 @@ export function diffBoards(a: BoardState, b: BoardState): Op[] {
   return ops
 }
 
+/** Thrown by `applyOps` when what it is given in place of a list of operations is not a list. */
+class NotAListError extends TypeError {
+  constructor() {
+    super('what was given as a list of operations is not a list')
+  }
+}
+
+/** Why a value could not be read, in words, from what reading it threw (which may itself be unreadable). */
+function unreadable(e: unknown): string {
+  if (e instanceof RangeError) return 'it holds a value nested too deep, or one that contains itself'
+  let detail: string
+  try {
+    detail = e instanceof Error ? e.message : String(e)
+  } catch {
+    detail = ''
+  }
+  return detail ? `it holds a value that cannot be read (${detail})` : 'it holds a value that cannot be read'
+}
+
 /** Thrown by `applyOps`: `index` is the operation at fault, `message` says why. */
 export class OpError extends Error {
   readonly index: number
@@ -421,13 +440,23 @@ function applyOne(op: Op, chains: Record<OpStack, Chain>, board: { title: string
 
 /** Rules 13 and 14. Returns a new board; never changes `board`. Throws `OpError`. */
 export function applyOps(board: BoardState, ops: readonly Op[]): BoardState {
+  if (!Array.isArray(ops)) throw new NotAListError()
   const chains = chainsOf(board)
   const meta = { title: board.title, appearance: board.appearance ?? null }
-  ops.forEach((op, index) => {
-    const shape = shapeFault(op)
-    const fault = shape ?? applyOne(op, chains, meta)
-    if (fault) throw new OpError(index, `${shape ? 'operation' : labelOf(op as unknown as Rec)}: ${fault}`)
-  })
+  for (let index = 0; index < ops.length; index++) {
+    const op: unknown = ops[index]
+    let fault: string | null
+    try {
+      const shape = shapeFault(op)
+      fault = shape ? `operation: ${shape}` : applyOne(op as Op, chains, meta)
+      if (fault && !shape) fault = `${labelOf(op as Rec)}: ${fault}`
+    } catch (e) {
+      // Whatever the operation holds that cannot be read or copied (a value that contains itself,
+      // one nested too deep, one that throws when it is read) refuses it, never escapes as a crash.
+      fault = `operation: ${unreadable(e)}`
+    }
+    if (fault) throw new OpError(index, fault)
+  }
   const wires = chains.wire.toArray() as FrameWireRecord[]
   return {
     frames: chains.frame.toArray() as FrameRecord[],
@@ -513,9 +542,15 @@ export function applyOpsChecked(board: BoardState, ops: readonly Op[]): ApplyRes
   } catch (e) {
     if (e instanceof OpError) return { ok: false, index: e.index, reason: e.message }
     if (e instanceof DuplicateIdError) return { ok: false, index: null, recordId: e.id, reason: e.message }
+    if (e instanceof NotAListError) return { ok: false, index: null, reason: e.message }
     throw e
   }
-  const fault = readBackFault(out)
+  let fault: { recordId?: string; reason: string } | null
+  try {
+    fault = readBackFault(out)
+  } catch (e) {
+    fault = { reason: `the board it would give could not be checked: ${unreadable(e)}` }
+  }
   return fault ? { ok: false, index: null, ...fault } : { ok: true, board: out }
 }
 
