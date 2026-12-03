@@ -621,7 +621,7 @@ GPT-6.2 Sol (xhigh) reviewed `5bf78c59` in its own copy, first by using it: thre
 **Recorded, not fixed**
 
 - *Known limit.* A file renamed to start with a dot (`.hidden-<id>.png`) counts as missing although its id is kept: files starting with a dot are not served. Yuriful never writes such a name, and renaming it back restores the picture. Older than this commit.
-- *Known limit.* An image file removed from `assets/` while its tab is open is written again at the next edit, from the tab; the new name holds the id twice (`cover-<id>-<id>.png`) because the tab knows the image by its file name. It is found by its id as before.
+- *Known limit.* An image file removed from `assets/` while its tab is open is written again at the next edit, from the tab; the new name holds the id twice (`cover-<id>-<id>.png`) because the tab knows the image by its file name. It is found by its id as before. *No longer so since the review of 2d (N6):* the file is written again under its own name.
 - *Known limit, confirmed:* an id made by hand whose letters are not in Unicode form NFC (see "Settled while 2c-2 was built").
 
 Sol’s full browser run showed nine caption tests failing beside the known one while two other agents ran tests on the machine; all nine passed when run again alone (34 of 34).
@@ -749,6 +749,13 @@ GPT-6.2 Sol (xhigh) reviewed `31b1d649` in its own copy, first as a person who h
 - *Left as it is.* "Yuriful could not send the image `<file>` (`<status>`)." names the file, id included: it is the file to look for in `assets/`.
 - *By the rules, not a finding:* a folder that already has a board gives no hint about the board in the browser (rule 33).
 
+**Re-review of the fix.** GPT-6.2 Sol (xhigh) reviewed `600c1347` in its own copy and found no fault of the first kind. By hand: images dropped, picked, replaced and pasted from the clipboard (a hyphenated name, Japanese letters, a screenshot pasted into the frame "Hero" as `moodboard-hero.png`) kept their names and tooltips across a reload and a restart; a long name took the file's cut form at the reload (N3); files renamed by hand gave `my cover.png` and `image.png`, and the next save left both alone; moving, cropping, deleting and undo after a reload; a duplicate and a paste gave three layers of one name on one file; a save under a second device name kept every image's name, bytes and time; the plain app kept the names in the browser's storage; the first copy at `localhost` and its reload left the folder as it was. `idPartOf` gave the parent commit's answer for 37,449 generated names. Lint, typecheck, unit tests and build passed there; the browser tests showed the known failure and three failures to start its copy's server that passed when run again.
+
+Three statements in the documents were untrue and are corrected in the commit that closes 2d: the README still said an image file removed while its tab is open comes back with its id twice (it comes back under its own name, by N6; the known limit under "Review of 2c-2" is marked); the README tied "Can’t reach Yuriful" to the next edit (it is the next save that fails, which may already be on its way, rule 29); the README and Expected behaviour said no message shows the id (one sentence names the file, as recorded above).
+
+- *Not fixed.* A file named `cover-.png`, with nothing after the `-`: no unit test tells `''` from `null` for its id part. An empty id part matches no image either way.
+- *Not fixed.* "N saved images could not be loaded" gives a count and not the names (rule 24, as before this slice).
+
 *Offered to the owner:* a line printed by the command for people moving a board from `localhost`; the name as typed kept in the board file.
 
 ### The test harness (fixed here so tests can be written from this document)
@@ -802,7 +809,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built. *Done* (`1c1dea2d`, `7e026e24`; review under "Review of 2b").
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Done* (`02e36a37`, fixes `990ab9a0` and `c407228e`; reviews under "Review of 2c" and "Second review of 2c").
 - **2c-2: the whole id in an image’s name** *Done (`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
-- **2d: the first copy** *(built and reviewed once; the fix under "Review of 2d" is in re-review)* (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
+- **2d: the first copy** *Done* (`31b1d649`, `600c1347`; review under "Review of 2d") (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
 
