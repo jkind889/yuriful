@@ -36,7 +36,7 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 9. The file is read by the loader the app already has (`parseDoc`), and a board is never written that this loader would refuse (`isLoadableDoc`, before anything is written). There is one newest shape; the four older shapes the browser store writes for older builds are not written into a vault.
 10. A board file with a higher format number than this build knows opens read-only with today's "saved by a newer yuriful" message and is left exactly as found.
 11. The board file's name comes from the board's title when the file is first written (examples below). It is not renamed in this slice when the title changes; Slice 3, which adds the board list, decides that.
-12. **An image** is `assets/<name>-<id>.<ext>`: the name the image came in with, eight characters of its id, and an extension that follows its type (examples below). The bytes are written exactly as they arrived and are never changed.
+12. **An image** is `assets/<name>-<id>.<ext>`: the name the image came in with, its whole id written as letters and digits, and an extension that follows its type (examples below; the owner chose the whole id over eight characters of it on 3 December 2026, see "The whole id in an image’s name"). The bytes are written exactly as they arrived and are never changed.
 12a. **A pasted image has no name of its own** (the browser calls every one `image.png`). It is named after where it was pasted, tidied: the board, then the frame it landed in, in lower case with hyphens, then the id. The name is given once, when the image is pasted, and does not change when the board or frame is renamed or the image is moved. This follows the owner's liking for the Obsidian plugin Paste image rename, which names a pasted image after the note it is pasted into. The owner confirmed the examples below on 3 December 2026.
 13. An image file, once written, is not removed or rewritten by Yuriful in this slice. An image deleted from the board stays in `assets/` (the owner's answer to question 2); a command to tidy unused images can come later.
 
@@ -117,34 +117,34 @@ No new package: the server uses what Node has.
 
 ## Worked examples: file names
 
-These are judgements about what you expect to see in a file browser. The owner chose names as written for a file that has a name, and tidied names for pasted images (3 December). The id is the first eight letters and digits of the image's stored id.
+These are judgements about what you expect to see in a file browser. The owner chose names as written for a file that has a name, and tidied names for pasted images (3 December). The id is the image's whole stored id, written as its 32 letters and digits.
 
 A file that arrives with a name keeps it:
 
 | The image arrives as | File in `assets/` |
 | --- | --- |
-| `hero-ref.png`, dropped | `hero-ref-3f2a9c1e.png` |
-| `Screenshot 2026-11-30 141233.png` | `Screenshot 2026-11-30 141233-51c09e7f.png` |
-| `IMG_2041.JPG` | `IMG_2041-8b07d2aa.jpg` |
-| `IMG_2041.JPG` copied in a file browser and pasted (it arrives with its name) | `IMG_2041-c05a18e2.jpg` |
-| the same `hero-ref.png` dropped a second time | a second file, `hero-ref-a71b3350.png` |
-| `moodboard: final?.png` | `moodboard final-9c44e0b3.png` (Windows refuses `:` and `?`) |
-| `ジャケット写真.webp` | `ジャケット写真-e2f08a15.webp` |
-| `cover.png` that is really a JPEG | `cover-77d1c2f4.jpg` (the extension follows the type) |
-| a name 180 characters long | its first 60 characters, then `-4a90b6de.png` |
-| no usable name (empty, or a name Windows reserves such as `CON`) | `image-b3e7719a.png` |
+| `hero-ref.png`, dropped | `hero-ref-3f2a9c1ee1c9a2f33f2a9c1ee1c9a2f3.png` |
+| `Screenshot 2026-11-30 141233.png` | `Screenshot 2026-11-30 141233-51c09e7ff7e90c1551c09e7ff7e90c15.png` |
+| `IMG_2041.JPG` | `IMG_2041-8b07d2aaaa2d70b88b07d2aaaa2d70b8.jpg` |
+| `IMG_2041.JPG` copied in a file browser and pasted (it arrives with its name) | `IMG_2041-c05a18e22e81a50cc05a18e22e81a50c.jpg` |
+| the same `hero-ref.png` dropped a second time | a second file, `hero-ref-a71b33500533b17aa71b33500533b17a.png` |
+| `moodboard: final?.png` | `moodboard final-9c44e0b33b0e44c99c44e0b33b0e44c9.png` (Windows refuses `:` and `?`) |
+| `ジャケット写真.webp` | `ジャケット写真-e2f08a1551a80f2ee2f08a1551a80f2e.webp` |
+| `cover.png` that is really a JPEG | `cover-77d1c2f44f2c1d7777d1c2f44f2c1d77.jpg` (the extension follows the type) |
+| a name 180 characters long | its first 60 characters, then `-4a90b6deed6b09a44a90b6deed6b09a4.png` |
+| no usable name (empty, or a name Windows reserves such as `CON`) | `image-b3e7719aa9177e3bb3e7719aa9177e3b.png` |
 
 A pasted image is named after where it lands (rule 12a; these examples are with the owner):
 
 | Pasted | File in `assets/` |
 | --- | --- |
-| a screenshot, onto the board "Moodboard", in no frame | `moodboard-0d4e6a12.png` |
-| a second one in the same place | `moodboard-7be3f190.png` |
-| into the frame "Hero" on "Moodboard" | `moodboard-hero-51c09e7f.png` |
-| into the frame "Type & colour" on "Album review: Blonde" | `album-review-blonde-type-colour-9c44e0b3.png` |
-| onto a board still called "Untitled board" | `untitled-board-e2f08a15.png` |
-| into a frame still called "Frame 3" | `moodboard-frame-3-77d1c2f4.png` |
-| onto the board "ジャケット案" | `ジャケット案-4a90b6de.png` (letters of any script are kept) |
+| a screenshot, onto the board "Moodboard", in no frame | `moodboard-0d4e6a1221a6e4d00d4e6a1221a6e4d0.png` |
+| a second one in the same place | `moodboard-7be3f190091f3eb77be3f190091f3eb7.png` |
+| into the frame "Hero" on "Moodboard" | `moodboard-hero-51c09e7ff7e90c1551c09e7ff7e90c15.png` |
+| into the frame "Type & colour" on "Album review: Blonde" | `album-review-blonde-type-colour-9c44e0b33b0e44c99c44e0b33b0e44c9.png` |
+| onto a board still called "Untitled board" | `untitled-board-e2f08a1551a80f2ee2f08a1551a80f2e.png` |
+| into a frame still called "Frame 3" | `moodboard-frame-3-77d1c2f44f2c1d7777d1c2f44f2c1d77.png` |
+| onto the board "ジャケット案" | `ジャケット案-4a90b6deed6b09a44a90b6deed6b09a4.png` (letters of any script are kept) |
 | "Copy image" in a web browser, then pasted | the same rule: it arrives as `image.png` |
 | then the frame is renamed, or the image dragged to another frame | the file keeps the name it was given |
 | a board and frame whose names together pass 60 characters | cut at 60, then the id |
@@ -157,7 +157,7 @@ A pasted image is named after where it lands (rule 12a; these examples are with 
 | a title that is only characters a file name cannot hold | `Board.board.jsonl` |
 | a name already taken in `boards/` | `Moodboard 2.board.jsonl` |
 
-The alternative the owner did not take for named files and boards is a tidied name throughout: lower case, hyphens for spaces (`screenshot-2026-11-30-141233-51c09e7f.png`, `album-review-blonde.board.jsonl`).
+The alternative the owner did not take for named files and boards is a tidied name throughout: lower case, hyphens for spaces (`screenshot-2026-11-30-141233-51c09e7ff7e90c1551c09e7ff7e90c15.png`, `album-review-blonde.board.jsonl`).
 
 ## The grids
 
@@ -293,7 +293,7 @@ export function findImageFiles(ids: Iterable<string>, fileNames: readonly string
 
 The first line of a board file is `{"yuriful":"board","format":1,"id":…,"savedBy":…,"title":…}` with `appearance` after `title` when the board has one. Every later line starts with `"kind"`, one of `"frame"`, `"object"`, `"wire"`, then the record's own keys: `id`, `type`, `name`, `frameId`, `assetId`, `captionOf`, `left`, `top`, `width`, `height`, `angle`, `scaleX`, `scaleY`, then the rest in alphabetical order. Keys inside a nested value are in alphabetical order; lists keep their order. The file ends with a line feed.
 
-An image is found by the id in its file name: whatever follows the last `-` before the extension. The id is written there as its letters and digits only, so the hyphens of the app's own ids are never taken for that last `-`, and a file's id part is compared with an id reduced the same way. The app's own ids are long random ones, and eight characters of one are enough to tell images apart; where two images in one vault would share those eight, the later file takes more of its id (`cover-3f2a9c1e.png`, then `detail-3f2a9c1e7.png` or longer). An id of fewer than eight letters and digits is written whole and matches only itself.
+*Changed on 3 December 2026: the name carries the whole id and a file fits only that exact id (see "The whole id in an image’s name"). The paragraph is kept as the record of what 2a built.* An image is found by the id in its file name: whatever follows the last `-` before the extension. The id is written there as its letters and digits only, so the hyphens of the app's own ids are never taken for that last `-`, and a file's id part is compared with an id reduced the same way. The app's own ids are long random ones, and eight characters of one are enough to tell images apart; where two images in one vault would share those eight, the later file takes more of its id (`cover-3f2a9c1e.png`, then `detail-3f2a9c1e7.png` or longer). An id of fewer than eight letters and digits is written whole and matches only itself.
 
 ### Settled while 2a was built
 
@@ -428,7 +428,7 @@ GPT-6.2 Sol (xhigh) reviewed `1c1dea2d` in its own copy. Found sound: a stop at 
 
 **What is done about the image sequences: the collision is stopped where it starts (new rule 12b, built in 2c).** Patching one sequence at a time does not end: a file name holds part of an id, and whenever two ids share that part, some order of adding, removing and arriving can confuse them. And the chance does not stay small: images are never removed (rule 13), so at 1,000 kept files it is about 1 in 10,000 that some two share eight characters, at 5,000 about 1 in 300, at 20,000 about 1 in 20.
 
-12b. **No image made in a vault starts with eight characters another image there already uses.** When the board is loaded the server tells the tab which eight-character beginnings are taken by the files in `assets/`, used or not. When the tab makes the id of a new image it makes another until its first eight letters and digits are free of those and of every image the tab has added since. So in a vault filled by Yuriful, two files never share their eight characters, and none of the sequences above can start. The longer id part of rule 12 and the matching of "Review of 2a" stay as the net for ids made without that knowledge: an image added on another computer or in another tab at the same moment, and the first copy of a browser's board (rule 30), whose ids already exist.
+*Withdrawn on 3 December 2026: the owner chose the whole id in the file name instead (see "The whole id in an image’s name").* 12b. **No image made in a vault starts with eight characters another image there already uses.** When the board is loaded the server tells the tab which eight-character beginnings are taken by the files in `assets/`, used or not. When the tab makes the id of a new image it makes another until its first eight letters and digits are free of those and of every image the tab has added since. So in a vault filled by Yuriful, two files never share their eight characters, and none of the sequences above can start. The longer id part of rule 12 and the matching of "Review of 2a" stay as the net for ids made without that knowledge: an image added on another computer or in another tab at the same moment, and the first copy of a browser's board (rule 30), whose ids already exist.
 
 - *Known limit.* For ids made without that knowledge and sharing eight characters, the three sequences above can still show one image as another. Two computers each adding such an image while apart end with two files of the same eight characters, which the matching gives to neither: both show as missing, never as each other.
 - *Known limit.* A second board file that sorts before the open one and appears during a save: the save completes on the board it was made against, and the next load opens the other (rule 22g opens the first in name order until Slice 3 brings the board list).
@@ -456,7 +456,7 @@ GPT-6.2 Sol (xhigh) reviewed `1c1dea2d` in its own copy. Found sound: a stop at 
 
 **The view (rules 26 and 27).** `src/persistence/viewStore.ts` keeps zoom and pan in the browser's own storage, one entry for each board id. In a vault, a save in which only the view changed sends nothing to the server (rule 18).
 
-**A new image’s id (rule 12b).** `GET /api/board` also carries the eight-character beginnings taken by the files in `assets/`. The tab makes a new image’s id again until its first eight letters and digits are not among them, nor among the images it has added since it loaded. With the browser’s storage the same check runs against the images on the board.
+*Withdrawn (see "The whole id in an image’s name").* **A new image’s id (rule 12b).** `GET /api/board` also carries the eight-character beginnings taken by the files in `assets/`. The tab makes a new image’s id again until its first eight letters and digits are not among them, nor among the images it has added since it loaded. With the browser’s storage the same check runs against the images on the board.
 
 **A pasted image's name (rule 12a).** An image that is pasted and arrives named exactly `image.png` has no name of its own: it is named `pastedImageName(board title, frame name or null)` plus `.png` at the moment it is pasted, wherever the board is saved. A pasted file that arrives with any other name, and every dropped or chosen file, keeps its name.
 
@@ -473,7 +473,7 @@ Answers to what the tests had to assume. The first two are met only by someone s
 - **Closing straight after an edit (rule 36), as tested.** With the leave warning accepted, the edit is in the board file within two seconds, on a small board and on one of 400 items whose file is over 64 KB.
 - **The file that remembers a device name (point 5)** is tested as: some file directly under `.yuriful/local/`, beside `.gitignore` and outside the device's own folder, and a later start without `--device` uses the remembered name.
 
-**A new image’s id (rule 12b), fixed so its tests can be written.**
+*Withdrawn (see "The whole id in an image’s name").* **A new image’s id (rule 12b), fixed so its tests can be written.**
 
 ```ts
 // src/model/vaultNames.ts
@@ -488,6 +488,33 @@ starts: string[]                                                 // `imageFileSt
 ```
 
 The editor keeps one set for as long as the tab is open: `imageStarts` from the load, the beginning of every image the loaded board holds, and every image added since. The id of each new image is made with `newImageId` against that set and then added to it, wherever an image's id is made. Beginnings are compared without regard to upper and lower case, because Windows and macOS take two file names that differ only by case for one file. The browser's own store gives no `imageStarts`; the images on the board are the whole check there. A vault with no board yet does not report its files: an image file left in an otherwise empty vault is covered only by the net of rule 12.
+
+### The whole id in an image’s name (the owner, 3 December 2026)
+
+Briefed on rule 12b and on the alternatives, the owner chose the whole id in the file name: it makes two images sharing a beginning impossible instead of unlikely, for every way an image can arrive, and the length of the name does not matter to them. What they value in a name is the part before the id (rule 12a), which does not change. This replaces the eight characters of rule 12 and everything built on telling two beginnings apart. It is built as its own step, 2c-2, before the first copy (2d) writes the first real image file, so no vault ever holds a file in the older form.
+
+**Rule 12, as it now reads.** An image is `assets/<name>-<id>.<ext>`: the name the image came in with, its whole id written as its letters and digits (32 of them for an id Yuriful makes), and an extension that follows its type.
+
+1. **The whole id is in the name.** `imageFileName(asset)` writes every letter and digit of the id, in the order and the case they have in the id. Nothing else about a name changes: the name part, its cut at 60, the characters taken out, the extension, and the pasted names of rule 12a.
+2. **A file is an image’s file only when its id part is exactly that id’s letters and digits.** The id part is still whatever follows the last `-` before the extension. A shorter or a longer id part fits nothing: `hero-ref-3f2a9c1e.png` is the file of an image whose whole id is `3f2a9c1e` and of no other. Upper and lower case must be as written.
+3. **Renaming a file still works:** a file whose name was changed or deleted and whose id part was kept (`-3f2a9c1e4b7d4c2a9e1f0a6b5c8d7e2f.png`) is still found.
+4. **Never a guess, as before.** Two files in `assets/` with the same id part give that image no file, and it counts as missing. Two images of one board whose ids have the same letters and digits are neither of them given the file. An id with no letter or digit has no file.
+5. **An image whose file is already there is not written again** (rule 13), and its picture is the one the vault already holds. The server no longer compares bytes or weighs the board’s other images to decide whether an existing file may be taken: the whole id decides.
+6. **An image that cannot have a file of its own is refused with a reason and nothing is written,** as in 2b: an id with no letter or digit; an id whose letters and digits are those of another image of the board being saved; a name the file system will not take (ids that differ only in upper and lower case on Windows and macOS, or an id made by hand that is too long for a file name).
+7. **Nothing is read in the eight-character form.** No vault has been filled by a person yet, so there is no older form to keep reading.
+8. **Rule 12b is withdrawn,** with everything fixed for it: `imageIdStart`, `imageFileStart`, `newImageId`, `LoadedBoard.imageStarts` and `starts` in the answer of `GET /api/board` are not part of Yuriful, and the editor makes an image’s id as it does today. `imageIdPart` goes too.
+
+```ts
+// src/model/vaultNames.ts, as it is after 2c-2
+export function imageFileName(asset: { id: string; name: string; type: string }): string   // no second argument
+export function idPartOf(fileName: string): string | null                                    // unchanged
+export function findImageFile(id: string, fileNames: readonly string[]): string | null       // same signature, rule 2 above
+export function findImageFiles(ids: Iterable<string>, fileNames: readonly string[]): Map<string, string | null>   // same signature, rules 2 and 4
+```
+
+**What this ends.** These no longer apply, and their tests are rewritten to the rules above: the paragraph on eight characters and longer id parts under "The pure parts (2a)"; "A file is found by its id part alone" as far as it speaks of a beginning; the known limit of "Review of 2a" about a deleted image’s file being taken for a later image; the fix of "Review of 2b" that weighed bytes and other images before taking an existing file; the three sequences of its re-review and both known limits written under rule 12b.
+
+**What stays a known limit.** Ids made by hand that differ only in punctuation or only in upper and lower case cannot both have a file (rules 4 and 6). The app never makes such ids.
 
 ### The test harness (fixed here so tests can be written from this document)
 
@@ -539,7 +566,8 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2a: the pure parts** (`boardFile.ts`, `opsCompact.ts`, `vaultNames.ts`; test 2, the name tables, and the small form of operations turned back exactly). Nothing calls them yet. *Done* (`c8309115`, `84f5c64e`; review under "Review of 2a").
 - **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built. *Done* (`1c1dea2d`, `7e026e24`; review under "Review of 2b").
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled.
-- **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when 2c's review is settled.
+- **2c-2: the whole id in an image’s name** (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
+- **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
 
@@ -572,6 +600,10 @@ Made while 2a was built (the details are under "Settled while 2a was built"):
 - **An image's id is written into its file name as letters and digits only.** Nothing looks different for almost every image: the eight characters in the name are the same as before. It matters when two images happen to start with the same eight (about 1 chance in 10,000 in a vault of 1,000 images): the second file's name carries a few more characters of its id, and both pictures are still found.
 - **A picture whose file you rename is still found, as long as the id at the end of the name is kept,** even if you delete the whole name before it.
 - **A file name never starts with a dot.** An image that arrives as `.hidden.png` is stored as `hidden-` and its id, because sync tools skip files whose names start with a dot.
+
+Made by the owner on 3 December 2026, after the review of 2b:
+
+- **An image’s file name carries its whole id,** not eight characters of it. `hero-ref.png` is stored as `hero-ref-3f2a9c1e4b7d4c2a9e1f0a6b5c8d7e2f.png`. Two images can then never be taken for each other, on one computer or across three, and rule 12b, which only made that unlikely on one computer, is withdrawn. The two decisions above about eight characters and about more characters for a second image no longer apply; a renamed file is still found by the id at the end of its name.
 
 ## Questions for the owner, as answered
 
