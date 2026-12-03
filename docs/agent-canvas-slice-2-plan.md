@@ -626,6 +626,36 @@ GPT-6.2 Sol (xhigh) reviewed `5bf78c59` in its own copy, first by using it: thre
 
 Sol’s full browser run showed nine caption tests failing beside the known one while two other agents ran tests on the machine; all nine passed when run again alone (34 of 34).
 
+### The first copy (2d), fixed here so tests can be written from this document
+
+Rules 30 to 33a and the grid "The first copy" say what happens. This fixes the parts a test has to know. "The browser's board" is the board the browser's own storage holds at the address the vault is opened at; `http://127.0.0.1:5173` and `http://localhost:5173` are two addresses with two boards.
+
+1. **When the tab looks.** The app has asked `GET /api/vault` and a vault has answered. Only when that answer says the vault has no board (`board: null`) does the tab look at the browser's storage, and it does so before it opens anything. When the vault has a board, in whatever state (readable, from a newer build, unreadable, held by another program), the browser's storage is not opened at all (rule 33).
+2. **Looking changes nothing (rule 31).** The database keeps its version, its stores and every record, byte for byte. Where the browser holds no Yuriful database, none is made (in a browser that can list its databases). Nothing is upgraded, promoted or pruned.
+3. **The browser holds no board:** a new, empty board, exactly as in a new vault opened in a new browser: nothing is written until the first edit, there is no notice and no mark.
+4. **A complete board is copied.** Title, frames, texts and images with everything they carry, wires, appearance, and each image with its bytes, name and type. A milestone 1 board is written in the newest shape. Afterwards:
+   - the vault holds one board file, named after the board's title (rule 11), and one file for each image the board uses, named by rule 12 from the image's stored name and id;
+   - loading the vault gives a board equal to the browser's in everything but the view;
+   - the history has exactly one line, with `author` `{ "kind": "yuriful", "why": "import" }` and `base` `null`;
+   - the view the browser's board had (zoom and pan) is kept for this browser, so the person sees the board where they left it;
+   - the tab is editable, the header says "Saved to `<folder>`", and the notice "Your board was copied to `<folder>`. The copy in this browser is unchanged." shows once. A reload shows no notice and copies nothing: the vault has a board now.
+5. **A board that today opens read-only is not copied (rule 32).** Unreadable, from a newer build, with an image that is missing or will not decode, or storage held by another tab: the tab shows what it shows today for that board, read-only, with today's sentence for it (the ones the browser's storage gives, not the vault's). The vault's folder gets no board file, no image and no history, and no mark is written. A reload tries again.
+6. **A copy that cannot be saved** (Yuriful stopped after answering, a file held by another program, an image the folder refuses): the browser's board is shown read-only with "Your board could not be copied to `<folder>`: `<reason>`. Nothing was changed. Reload to try again." No board file is written and no mark. An image that was already sent may stay in `assets/`; the next try uses it (point 5 of "Settled while 2b's tests were written").
+7. **Two tabs open the empty vault at once.** One copy lands. The other is refused, and that tab then opens the vault's board, editable, by itself and without the notice. The vault holds one board, one history line and each image once.
+8. **The mark (rule 33a).** The tab whose copy was acknowledged writes `yuriful.copied.v1` in the browser's local storage: `{ "folder": "<the vault folder's name>", "at": <milliseconds> }`. Nothing else writes it. When the app starts without a vault (`npm run dev`) at an address whose browser holds the mark and a board, the board opens read-only with "This board now lives in your vault `<folder>`. Start Yuriful on that folder to work on it.", and nothing is saved or pruned. A mark that cannot be read (not JSON, no folder name) counts as no mark. Without a mark the app works as today.
+9. **Not copied:** the canvas preferences kept in the browser's local storage. They belong to the browser and apply at the same address as before.
+
+```ts
+// src/persistence/firstCopy.ts
+export const COPIED_MARK_KEY = 'yuriful.copied.v1'
+export interface CopiedMark { folder: string; at: number }
+export function readCopiedMark(storage: Pick<Storage, 'getItem'>): CopiedMark | null   // null for anything unreadable
+```
+
+*Open, asked of the owner on 3 December 2026: a second empty folder.* By rule 30 as written, every empty folder opened at this address in a browser that still holds its old board gets a copy of that board, the second folder as well as the first. Until the owner answers, no test is written for a browser that has already copied its board and then opens another empty folder.
+
+**In a real browser.** The tests start the command on a temporary folder and a free port as in 2c. To put a board into the browser's storage at the vault's address they open a document there that is not the app (any address under it that does not serve the page, such as the answer of `/api/vault`), and seed from that page with the helpers of `e2e/helpers.ts`. For rule 33a a test stops Yuriful and starts the plain development server on the same port.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
