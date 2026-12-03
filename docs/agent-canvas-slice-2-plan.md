@@ -152,20 +152,25 @@ The alternative the owner did not take for named files and boards is a tidied na
 
 ### What today's store does (the target for the new one)
 
-Read from `boardStore.ts`. Step 2-0 turns every cell into a test that passes against today's store before the server store exists; the same tests then run against the server store.
+Recorded in step 2-0 as `src/persistence/boardStoreContract.testkit.ts`: 30 tests written against the `BoardStore` interface alone, passing against today's store. The same tests then run against the server store. Three cells of the first draft of this table, written from reading the code, were wrong; the recording follows the code and the table below is corrected (marked †).
 
 | What is stored | Load | Save | Clean up unused images |
 | --- | --- | --- | --- |
 | Nothing | answers "nothing yet" | writes; gives a new revision | nothing to remove |
 | The board this tab knows | board, every image's bytes, its revision | writes board and new images together; new revision | removes bytes the board does not use |
 | A board changed since this tab loaded | (a load gives the new one) | refused as a conflict; nothing written | does nothing |
-| A board from a newer build | refused: "newer" | refused: "newer" | does nothing |
+| A board from a newer build | refused: "newer" | refused: "newer" | refused: "newer" † |
 | Something unreadable | refused: "unreadable" | refused as a conflict | does nothing |
-| A board naming an image with no bytes | loads without that image (the editor then opens read-only) | refused: "missing image" when the tab cannot supply the bytes | n/a |
-| Storage held by something else | fails as "busy" | fails as "busy"; nothing written | fails quietly |
+| A board naming an image with no bytes | loads without that image (the editor then opens read-only) | refused: "missing image" when the tab cannot supply the bytes | removes the other unused bytes † |
+| Storage held by something else | fails as "busy" | fails as "busy"; nothing written | fails as "busy" (the editor ignores it) † |
 | A board that would not load again | n/a | refused: "cannot be stored"; nothing opened or written | n/a |
+| A milestone 1 row | loads, with a revision made of its date and content | writes over it only when it is unchanged | removes unused bytes only when it is unchanged |
 
-In a vault: "held by something else" is the board file open in another program; "newer build" is a higher format number; clean-up removes nothing (rule 13). A milestone 1 row exists only in the browser and matters only to the copy of rule 30.
+In a vault: "held by something else" is the board file open in another program; "newer build" is a higher format number. A milestone 1 row exists only in the browser and matters only to the copy of rule 30.
+
+**Where the vault differs from the recording on purpose.** Each is a rule of this plan, and the server store's subject names it instead of the test being quietly dropped: clean-up removes nothing (rule 13), so the cells that expect bytes to go expect them to stay; an image's name comes back as its file name (rule 12), which differs from the name saved when that name held a character a file name cannot; the view is not stored (rule 8).
+
+The recording runs in Node, not in the simulated browser the other tests use: there a test can reach a real server on `127.0.0.1` and send image bytes, which the server store's run needs (checked by the coordinator with a 400 KB upload).
 
 ### The first copy (rules 30 to 33)
 
