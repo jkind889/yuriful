@@ -4,19 +4,29 @@
  *
  * - A vault's answer: the board is kept in that vault (`HttpBoardStore`), and only in that folder:
  *   the store keeps the folder's key from this answer for as long as the page lives (rule 28a).
+ *   When the vault has no board, the browser's own board is copied into it first (rules 30 to 32).
  * - An answer that is not a vault's (the plain development server of `npm run dev`): the browser's
- *   own storage, exactly as before.
+ *   own storage, exactly as before; read-only when this browser's board was copied (rule 33a).
  * - No answer, or a vault that refused or failed to answer: nothing is opened from anywhere, so a
  *   browser's own older board never opens, editable, in place of the vault's.
  */
+import type { StoredAsset } from '../model/types.ts'
 import type { BoardStore } from './boardStore.ts'
-import { IndexedDbBoardStore, VaultUnreachableError } from './boardStore.ts'
+import { browserHoldsDatabase, IndexedDbBoardStore, VaultUnreachableError } from './boardStore.ts'
+import { firstCopy, openingOf, openMovedBoard, readCopiedMark } from './firstCopy.ts'
+import type { BoardOpening } from './firstCopy.ts'
 import { HttpBoardStore } from './httpBoardStore.ts'
 import type { VaultAnswer, VaultInfo } from './vaultApi.ts'
 
+/**
+ * How the board opens, when it is not simply loaded from the chosen store: given the editor's own
+ * image decoder, it works out what the editor shows (the first copy, or the board of rule 33a).
+ */
+export type Opening = (decode: (asset: StoredAsset) => Promise<unknown>) => Promise<BoardOpening>
+
 export type StoreChoice =
-  | { kind: 'vault'; store: BoardStore; folder: string }
-  | { kind: 'browser'; store: BoardStore }
+  | { kind: 'vault'; store: BoardStore; folder: string; opening?: Opening }
+  | { kind: 'browser'; store: BoardStore; opening?: Opening }
   | { kind: 'unreachable'; store: BoardStore }
 
 /** Stands in for the board when Yuriful could not be reached: loading fails, so the tab opens read-only and saves nothing. */
@@ -40,11 +50,32 @@ export interface ChooseStoreOptions {
   /** The browser's own store, made only when it is the one chosen. */
   browserStore?: () => BoardStore
   vaultStore?: (info: VaultInfo & { vault?: string }) => BoardStore
+  /**
+   * The browser's own store for the first copy to look at, or null when the browser holds no Yuriful
+   * storage. Asked for only when a vault answered that it has no board (point 1).
+   */
+  browserBoard?: () => Promise<BoardStore | null>
+  /** The browser's local storage, where the mark of rule 33a is kept. */
+  storage?: () => Storage | undefined
+  now?: () => number
 }
 
 /** The store for a vault's answer: with its key and folder when the answer has a key (rule 28a). */
 const httpStoreFor = (info: VaultInfo & { vault?: string }): BoardStore =>
   new HttpBoardStore(typeof info.vault === 'string' ? { vault: { key: info.vault, folder: info.folder } } : {})
+
+/** Point 2: a browser that holds no Yuriful database (and can say so) gets none made by looking. */
+async function existingBrowserStore(): Promise<BoardStore | null> {
+  return (await browserHoldsDatabase()) === false ? null : new IndexedDbBoardStore()
+}
+
+const pageStorage = (): Storage | undefined => {
+  try {
+    return globalThis.localStorage
+  } catch {
+    return undefined
+  }
+}
 
 export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreChoice> {
   const fetchFn = opts.fetch ?? ((input, init) => globalThis.fetch(input, init))
@@ -62,7 +93,26 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
       return { kind: 'unreachable', store: unreachableStore } // cut off part way: the server went away
     }
   }
-  if (res.ok && isVaultInfo(body)) return { kind: 'vault', store: (opts.vaultStore ?? httpStoreFor)(body as VaultInfo & Partial<Pick<VaultAnswer, 'vault'>>), folder: body.folder }
+  const storage = (): Storage | null => {
+    try {
+      return (opts.storage ?? pageStorage)() ?? null
+    } catch {
+      return null
+    }
+  }
+  if (res.ok && isVaultInfo(body)) {
+    const info = body as VaultInfo & Partial<Pick<VaultAnswer, 'vault'>>
+    const store = (opts.vaultStore ?? httpStoreFor)(info)
+    // Point 1: only a vault that answered it has no board looks at the browser's storage; one with a board, in any state, never does.
+    if (info.board !== null) return { kind: 'vault', store, folder: info.folder }
+    const opening: Opening = async (decode) =>
+      openingOf(await firstCopy({ folder: info.folder, vault: store, browser: opts.browserBoard ?? existingBrowserStore, decode, marks: storage(), now: opts.now }))
+    return { kind: 'vault', store, folder: info.folder, opening }
+  }
   if (isVaultRefusal(body)) return { kind: 'unreachable', store: unreachableStore }
-  return { kind: 'browser', store: (opts.browserStore ?? (() => new IndexedDbBoardStore()))() }
+  const store = (opts.browserStore ?? (() => new IndexedDbBoardStore()))()
+  const marks = storage()
+  const mark = marks ? readCopiedMark(marks) : null
+  if (!mark) return { kind: 'browser', store }
+  return { kind: 'browser', store, opening: (decode) => openMovedBoard(store, mark, decode) }
 }

@@ -70,6 +70,7 @@ import { settleFocusedField } from './settleOnLeave.ts'
 import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
+import type { BoardOpening } from '../persistence/firstCopy.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
 import { isConfirmKey, isEditableTarget, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { ShortcutAction } from '../input/shortcuts.ts'
@@ -666,8 +667,22 @@ export class Editor {
     return this.gesture !== null
   }
 
-  async init(): Promise<void> {
-    const outcome = await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields, this.place)
+  /**
+   * Opens the board: loaded from the store, or as `opening` decided before anything was opened (the
+   * first copy and rule 33a of the agent canvas Slice 2 plan): read-only with its sentence, or loaded
+   * from the store with a notice once it is open.
+   */
+  async init(opening?: Promise<BoardOpening>): Promise<void> {
+    let open: BoardOpening = { kind: 'load' }
+    if (opening) {
+      try {
+        open = await opening
+      } catch (e) {
+        open = { kind: 'blocked', partial: null, message: describeLoadFailure(e, this.place) } // not expected: fail closed all the same
+      }
+      if (this.disposed) return
+    }
+    const outcome = open.kind === 'blocked' ? open : await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields, this.place)
     if (this.disposed) return
 
     switch (outcome.kind) {
@@ -709,6 +724,7 @@ export class Editor {
     this.setState({ ready: true })
     this.applyToolState()
     this.syncState()
+    if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
   }
 
   /**

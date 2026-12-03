@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
+import { AssetCache } from './editor/assets.ts'
 import { Editor } from './editor/Editor.ts'
 import { DEFAULT_BOARD_STYLE } from './model/appearance.ts'
 import { chooseStore } from './persistence/chooseStore.ts'
@@ -20,9 +21,11 @@ export default function App() {
     // Where the board is kept is asked once, before anything is opened (a vault, or this browser).
     void chooseStore().then((choice) => {
       if (gone) return
-      ed = new Editor(el, choice.store, undefined, undefined, { place: choice.kind === 'vault' ? choice.folder : undefined })
+      // One image cache: the first copy decodes the browser's images in it, and the editor shows them from it.
+      const assets = new AssetCache()
+      ed = new Editor(el, choice.store, assets, undefined, { place: choice.kind === 'vault' ? choice.folder : undefined })
       setEditor(ed)
-      void ed.init()
+      void ed.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined)
     })
     return () => {
       gone = true

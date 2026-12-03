@@ -280,6 +280,20 @@ async function writeBoard(tx: IDBTransaction, doc: BoardDoc, wire: StoredDoc, ex
 
 const isDomainError = (e: unknown) => e instanceof BoardConflictError || e instanceof MissingAssetError || e instanceof StorageBusyError || e instanceof UnstorableBoardError
 
+/**
+ * Whether this browser holds Yuriful's database, found out without opening it (opening creates it).
+ * Null when the browser cannot list its databases.
+ */
+export async function browserHoldsDatabase(factory: IDBFactory | undefined = globalThis.indexedDB): Promise<boolean | null> {
+  if (!factory) return false
+  if (typeof factory.databases !== 'function') return null
+  try {
+    return (await factory.databases()).some((d) => d.name === DB_NAME)
+  } catch {
+    return null
+  }
+}
+
 export interface IndexedDbBoardStoreOptions {
   /** How long a save that upgrades the database (a first frame, a first rich text) may wait for other tabs to let go before failing with a retryable error. */
   deadlineMs?: number

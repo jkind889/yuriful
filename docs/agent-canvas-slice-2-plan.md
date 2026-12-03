@@ -699,6 +699,30 @@ Neon wrote the tests of the first copy from this document (17 browser tests in `
 - **Storage held by another tab** is found out within the time today's store takes to say so (15 seconds by default); the test waits up to 30.
 - **An image the browser stores but the board no longer uses** is not copied into the vault, and is not removed from the browser, also when the board later opens read-only under rule 33a.
 
+### Settled while 2d was built
+
+Built by Opus from the tests Neon wrote, which it did not change. `src/persistence/firstCopy.ts` holds the copy and the mark; `chooseStore` stays the one place where the store is chosen and now also says how the board opens; `server/` was not touched. The README, Expected behaviour, `AGENTS.md` and the engineering reference were brought up to the whole slice in the same commit (written by Neon from this document).
+
+- **How it runs.** The browser's board is read the way the editor opens any board (`hydrateBoard`), through a view of the store that can neither save nor prune. A complete board goes into the vault as one save against an empty vault, with an entry from the empty board whose author is Yuriful. Then the mark is written, and the tab loads the board from the vault, so what is edited is exactly what the folder holds.
+- **An untitled board with nothing on it in the browser counts as no board:** the vault opens new, with no notice and no mark.
+- **The reasons inside the copy-failed sentence** are short forms without advice the sentence does not follow: "Can’t reach Yuriful", "Yuriful is running on `<folder>` now", "`<file>` is open in another program", otherwise the failure's own sentence without its full stop.
+- **A copy refused because the vault holds a board by then** (another tab's copy, or a board from a newer build) opens the vault's board with whatever that board shows, and no notice.
+- **Rule 33a, the cases the rule did not name.** With the mark and a board that today opens read-only (unreadable, an image missing), today's sentence stays, because it says why the board cannot be shown in full. With the mark and no board in the browser, the app works as today.
+- **While the copy runs** the canvas shows its usual loading state; when another tab holds the browser's storage the wait is today's 15 seconds.
+- **A failed copy leaves one unused view entry** (`yuriful.view.v1.<id>`) in the browser's local storage for each try.
+- **A folder that holds only `assets/`** (neither `boards/` nor `.yuriful/`) needs `--init`, as any folder of other files does.
+- **Broken on purpose by the coordinator on the merged tree, each caught:** a read-only board copied anyway (2 tests fail); the history line written as a person's (3); no mark written (4); the browser looked at although the vault has a board (6); the board of rule 33a left editable (1). The implementer also broke: the mark written before the save is acknowledged; a database created in a browser that had none; each caught, by unit and by browser tests.
+
+*Known limit.* A copy that is written while its answer is lost (Yuriful stopped at that instant): the tab says the copy failed; a reload opens the vault's board without the notice, and the browser never gets the mark, so `npm run dev` later opens the browser's board editable as before.
+
+*Known limit.* A browser that holds the mark, whose board storage was cleared while its settings were kept, and in which a new board is then made with `npm run dev`: that board opens read-only with the sentence of rule 33a at the next start, though it was never copied.
+
+*Known limit.* In a browser that cannot list its databases, looking for a board creates an empty Yuriful database.
+
+*Weak spot in a test.* The browser test of two tabs at once may be released by the first tab's own second request (in development the app mounts twice), so it does not always produce a real refusal; the race itself is pinned by a unit test with two stores on the real server.
+
+*Not verified:* macOS; a real person's Chrome profile holding their real board. The owner's board at `http://127.0.0.1:5173` is first copied when the owner starts Yuriful on a folder at that address.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
@@ -750,7 +774,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built. *Done* (`1c1dea2d`, `7e026e24`; review under "Review of 2b").
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Done* (`02e36a37`, fixes `990ab9a0` and `c407228e`; reviews under "Review of 2c" and "Second review of 2c").
 - **2c-2: the whole id in an image’s name** *Done (`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
-- **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
+- **2d: the first copy** *(built; see "Settled while 2d was built")* (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
 

@@ -2,7 +2,7 @@
 
 ## The project
 
-Mars wanted a creative tool he'd keep using: a personal-first visual workspace for turning inspiration into creative work. Yuriful is a desktop-first freeform reference canvas. The person using it can arrange images and text on an infinite, pannable, zoomable board, cluster references into optional named spreads, and add notes about what stands out or why it inspires them. It is local-only: no account, server or cloud storage. The board lives in the browser's IndexedDB.
+Mars wanted a creative tool he'd keep using: a personal-first visual workspace for turning inspiration into creative work. Yuriful is a desktop-first freeform reference canvas. The person using it can arrange images and text on an infinite, pannable, zoomable board, cluster references into optional named spreads, and add notes about what stands out or why it inspires them. It is local-only: no account, remote server or cloud storage. Started on a folder, a small local server answering on this computer only keeps the board in that folder; otherwise the board lives in the browser's IndexedDB.
 
 Future ideas, not shipped features or commitments: longer music writeups with the feel of a magazine, blog or zine; styling whole pages or individual frames as part of the work; and linking back to ratings on ReScened. Keep these distinct from current behaviour, approved plans and open design questions.
 
@@ -20,7 +20,7 @@ Explain changes through the experience of using the canvas. Use plain, direct la
 - **You** means the working agent in repository guidance.
 - **The user** means Jova (Mars), the owner and requester, when discussing the work. In product descriptions it means the person using Yuriful, whether that's Mars or someone else. Use **Mars** or **the owner** when the distinction matters.
 - **We** means Mars and the agent working together.
-- **Canvas** is the freeform editing surface for a board; pan and zoom move the view, not its content. The **board** is the saved document, including objects, frames, title and viewport. This build stores one board per browser profile and origin. Use **canvases** for multiple surfaces in a concept, not to imply this build manages multiple boards.
+- **Canvas** is the freeform editing surface for a board; pan and zoom move the view, not its content. The **board** is the saved document, including objects, frames and title (plus the viewport when stored in the browser's IndexedDB; in a folder, each browser keeps its own view). This build stores one board per folder when started on one, or one per browser profile and origin otherwise. Use **canvases** for multiple surfaces in a concept, not to imply this build manages multiple boards.
 - **Frame** is an optional named, unrotated rectangle behind canvas content. It clips nothing. A frame can own images and text; ownership is stored and is not the same as visual overlap. A **spread** is a composition arranged together, often in a frame; it is not a separate document type.
 - **Transform** is a change to an item or selection's position, size, scale or angle, not to the viewport. A frame can't rotate; resizing a frame alone does not stretch or move its contents; a multi-selection can move and scale proportionally and can rotate only if it contains no frame.
 
@@ -81,6 +81,7 @@ Explain changes through the experience of using the canvas. Use plain, direct la
 ## Dev server and ports
 
 - `npm run dev` serves the working tree, by default on port 5173. The owner often has one running: every saved file hot-reloads into their open tab, on their real board.
+- `npm run vault -- <folder>` serves the working tree on `127.0.0.1:5173` by default unless `--port` is given. Never start it without `--port` and never on a folder of the owner's. Vault browser tests start their own on temporary folders and free ports (`e2e/vaultProcess.ts`).
 - Do not start, stop, restart or kill a dev server or preview you do not own. Identify the process that owns a port before touching it; never use a broad kill.
 - `npm run test:e2e` starts its own dev server on `127.0.0.1:5199` (override with `E2E_PORT`) and reuses one already listening there. It needs a dev server rather than a build, because the tests load `legacyStoreV1.ts` from it. Tests run in isolated browser contexts and must never use the owner's board. Concurrent runs need different ports.
 - IndexedDB is per origin: `http://localhost:5173` and `http://127.0.0.1:5173` hold different boards.

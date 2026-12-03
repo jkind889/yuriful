@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   build: {
-    // Fabric.js alone is ~half of the bundle; a single chunk is fine for a desktop editor. The
+    // Fabric.js alone is about a quarter of the bundle; a single chunk is fine for a desktop editor. The
     // editor also imports ProseMirror and the whole text engine (the scene layer, live editing),
     // and the saver imports the board operations (about 4 kB), which took the chunk just past 1100.
     chunkSizeWarningLimit: 1200,
