@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boardFileName, findImageFile, idPartOf, imageFileName, imageIdPart, imageTypeOfFileName, pastedImageName } from './vaultNames.ts'
+import { boardFileName, findImageFile, findImageFiles, idPartOf, imageFileName, imageIdPart, imageTypeOfFileName, pastedImageName } from './vaultNames.ts'
 
 /** A UUID whose first eight characters are `first8`, as the app's ids are. */
 const uuid = (first8: string) => `${first8}-1a2b-4c3d-8e9f-0a1b2c3d4e5f`
@@ -288,6 +288,87 @@ describe('the id is written as its letters and digits only (rule 12)', () => {
       fileOf.set(id, file)
     }
     expect(Math.max(...files.map((f) => idPartOf(f)!.length))).toBeGreaterThan(8)
-    for (const list of [files, [...files].reverse(), [...files].sort()]) for (const id of ids) expect(findImageFile(id, list), id).toBe(fileOf.get(id))
+    for (const list of [files, [...files].reverse(), [...files].sort()]) {
+      for (const id of ids) expect(findImageFile(id, list), id).toBe(fileOf.get(id))
+      expect(findImageFiles(ids, list)).toEqual(fileOf)
+    }
+  })
+})
+
+describe("a board's images are matched to files all together (review of 2a)", () => {
+  const A = '3f2a9c1e-6000-4000-8000-000000000000'
+  const B = '3f2a9c1e-7000-4000-8000-000000000000'
+  const cover = 'cover-3f2a9c1e.png'
+  const detail = 'detail-3f2a9c1e7.png'
+
+  it('the pair is named as the plan says', () => {
+    expect(imageFileName({ id: A, name: 'cover.png', type: 'image/png' })).toBe(cover)
+    expect(imageFileName({ id: B, name: 'detail.png', type: 'image/png' }, imageIdPart(B, [cover], [A])!)).toBe(detail)
+  })
+
+  it('one entry per distinct id, in the order given', () => {
+    const found = findImageFiles([B, A, B, 'zz-9'], [cover, detail])
+    expect([...found.keys()]).toEqual([B, A, 'zz-9'])
+    expect([...found.values()]).toEqual([detail, cover, null])
+  })
+
+  it('with every file present, each id gets what findImageFile gives it, in any file order', () => {
+    for (const list of [[cover, detail], [detail, cover]]) {
+      expect(findImageFiles([A, B], list)).toEqual(new Map([[A, findImageFile(A, list)], [B, findImageFile(B, list)]]))
+      expect(findImageFiles([A, B], list)).toEqual(new Map([[A, cover], [B, detail]]))
+    }
+  })
+
+  it('the later file missing: findImageFile alone would show the wrong picture; together both ids are missing', () => {
+    expect(findImageFile(B, [cover])).toBe(cover)
+    expect(findImageFiles([A, B], [cover])).toEqual(new Map([[A, null], [B, null]]))
+  })
+
+  it('the earlier file missing: the earlier id is missing and the later one finds its own', () => {
+    expect(findImageFiles([A, B], [detail])).toEqual(new Map([[A, null], [B, detail]]))
+  })
+
+  it('a tie and no fit give null, as findImageFile does; an id alone keeps its file', () => {
+    expect(findImageFiles([A], [cover, 'copy-3f2a9c1e.jpg', 'x-51c09e7f.png'])).toEqual(new Map([[A, null]]))
+    expect(findImageFiles(['51c09e7f-0000-4000-8000-000000000000'], [cover])).toEqual(new Map([['51c09e7f-0000-4000-8000-000000000000', null]]))
+    expect(findImageFiles([A], [cover])).toEqual(new Map([[A, cover]]))
+    expect(findImageFiles([], [cover]).size).toBe(0)
+  })
+
+  it('ids that reduce to the same text share their file, so both are null', () => {
+    expect(findImageFiles(['i-1', 'i1', 'x2'], ['a-i1.png', 'b-x2.png'])).toEqual(new Map([['i-1', null], ['i1', null], ['x2', 'b-x2.png']]))
+  })
+
+  it('stays fast for 2,000 images over a folder of 5,000 files', () => {
+    const hex = (n: number) => n.toString(16).padStart(8, '0')
+    const ids = Array.from({ length: 2000 }, (_, i) => `${hex(i * 7919 + 1)}-0000-4000-8000-${hex(i).padStart(12, '0')}`)
+    const files = [...ids.map((id, i) => `ref ${i}-${id.slice(0, 8)}.png`), ...Array.from({ length: 3000 }, (_, i) => `other ${i}-${hex(1e9 + i)}.jpg`)]
+    findImageFiles(ids, files)
+    const t = performance.now()
+    const found = findImageFiles(ids, files)
+    expect(performance.now() - t).toBeLessThan(50)
+    expect([...found.values()].every((f, i) => f === files[i])).toBe(true)
+  })
+})
+
+describe('board names Windows and macOS treat as one file (review of 2a)', () => {
+  it('a final sigma: ΟΣ1 is taken, so οσ1 becomes οσ1 2', () => {
+    expect(boardFileName('οσ1', new Set(['ΟΣ1.board.jsonl']))).toBe('οσ1 2.board.jsonl')
+    expect(boardFileName('ΟΣ1', new Set(['οσ1.board.jsonl']))).toBe('ΟΣ1 2.board.jsonl')
+  })
+
+  it('ordinary case collisions still work, and different names stay different', () => {
+    expect(boardFileName('Moodboard', new Set(['MOODBOARD.board.jsonl']))).toBe('Moodboard 2.board.jsonl')
+    expect(boardFileName('Straße', new Set(['STRASSE.board.jsonl']))).toBe('Straße 2.board.jsonl')
+    expect(boardFileName('Moodboard', new Set(['Moodboards.board.jsonl']))).toBe('Moodboard.board.jsonl')
+  })
+})
+
+describe('an animated PNG keeps its type (review of 2a)', () => {
+  it('image/apng is written .apng and read back as image/apng', () => {
+    const file = imageFileName({ id: '3f2a9c1e-6000-4000-8000-000000000000', name: 'motion.webp', type: 'image/apng' })
+    expect(file).toBe('motion-3f2a9c1e.apng')
+    expect(imageTypeOfFileName(file)).toBe('image/apng')
+    expect(imageTypeOfFileName('motion-3f2a9c1e.APNG')).toBe('image/apng')
   })
 })

@@ -286,6 +286,8 @@ export function pastedImageName(boardTitle: string, frameName: string | null): s
 export function boardFileName(title: string, taken: ReadonlySet<string>): string
 /** Which of `fileNames` holds the image with this id, or null when none does or the names cannot tell (then it counts as missing; never a guess). */
 export function findImageFile(id: string, fileNames: readonly string[]): string | null
+/** The file of every image a board names, matched all together (see "Review of 2a"). A board is loaded with this, never with `findImageFile` one image at a time. */
+export function findImageFiles(ids: Iterable<string>, fileNames: readonly string[]): Map<string, string | null>
 ```
 
 The first line of a board file is `{"yuriful":"board","format":1,"id":…,"savedBy":…,"title":…}` with `appearance` after `title` when the board has one. Every later line starts with `"kind"`, one of `"frame"`, `"object"`, `"wire"`, then the record's own keys: `id`, `type`, `name`, `frameId`, `assetId`, `captionOf`, `left`, `top`, `width`, `height`, `angle`, `scaleX`, `scaleY`, then the rest in alphabetical order. Keys inside a nested value are in alphabetical order; lists keep their order. The file ends with a line feed.
@@ -306,6 +308,25 @@ Nothing here changes what a person sees; each was a place where this document le
 - **Two rows of the name tables belong to 2c,** not to the pure parts: "Copy image arrives as `image.png`" and "the file keeps the name it was given".
 - **"Letters and digits" means those of any script, and their case is kept as written.** An id with no letter or digit in it has no file.
 - *Known limit.* Ids made by hand that differ only in punctuation (`a-1` and `a1`), or where one is the beginning of another, cannot both have a file: `imageIdPart` gives null and the server refuses the second image. Ids that differ only in upper and lower case would get file names that Windows and macOS treat as one file. The app never makes such ids: its own are 32 lower-case letters and digits once reduced.
+
+### Review of 2a
+
+GPT-6.2 Sol (xhigh) reviewed `c8309115` in its own copy: lint, typecheck and 2,202 tests passed there; eight boards with long text, rich formatting, captions, wires and appearance were rewritten byte for byte; 45,150 lookups over 300 colliding ids each found the right file; writing a 500-item board took 0.77 ms. One finding to fix, three small ones fixed alongside it, and the rest recorded.
+
+**Fixed**
+
+- **A picture that has not arrived must never show as another picture (A).** Two images whose ids share their first eight characters are stored as `cover-3f2a9c1e.png` and `detail-3f2a9c1e7.png`. If the board and `cover` reach another computer before `detail` does, looking for `detail` alone found `cover`, since `cover`'s eight characters fit both. Rule: **a board's images are matched to files all together.** Each image takes the file with the longest id part that fits it. A file that two of the board's images would both take is given to neither, and both count as missing, so the board opens read-only until the other file arrives (rule 22g). `findImageFiles` does this; the server loads a board with it.
+- **Board names that Windows and macOS treat as one file** are treated as one name here too, erring towards calling two names the same: names are compared after NFC, upper-casing and lower-casing, which catches the Greek capital sigma that lower-casing alone missed. The server also creates a board file only where none exists and takes the next number if one does (2b).
+- **An animated PNG keeps its type:** `image/apng` is written as `.apng` and read back as `image/apng`.
+
+**Recorded, not fixed**
+
+- *Known limit.* After an image is deleted from a board its file stays (rule 13). If a later image shares its first eight characters and that later image's own file is missing, the older file is taken for it. This needs the 1-in-10,000 coincidence and a missing file together.
+- *Known limit.* An image of a type Yuriful does not name by extension (anything but PNG, JPEG, GIF, WebP, AVIF, SVG, BMP and APNG) keeps its own extension and comes back without its type; the browser still shows it by its content.
+- A damaged small form can pass `expandOps` when the damage is to the inserted text itself, or is built to match the short hash. Dismissed: the hash is there to catch a change applied to the wrong text, and the revision check of rule 14a and each history line's own revisions catch a wrong result.
+- A taken title of 60 characters becomes 62 with ` 2`. Dismissed: the cut is on the title, and the number is added after it.
+- A hand-made id with a two-unit letter at the eighth place is cut in half and then not found. Dismissed: the app's ids hold no such letter, and the image shows as missing, not as another.
+- A board file from a newer format whose first line also holds a key named `constructor` is refused as unreadable where rule 10 says newer. Dismissed: both open read-only and leave the file as found, and no Yuriful writes such a key.
 
 **The small form of operations (rule 23).** A JSON list with one entry per operation, in order. An entry is the operation of Slice 1 unchanged, except a `set` that changes a long value: a field whose old and new values are both text, or both lists or objects, and whose change is shorter than the two values, leaves `set` and `was.set` and is given in `d`:
 

@@ -23,6 +23,7 @@ const ID_LENGTH = 8
 /** The type each extension Yuriful writes stands for, and back. */
 const TYPES: ReadonlyArray<[type: string, ext: string]> = [
   ['image/png', 'png'],
+  ['image/apng', 'apng'],
   ['image/jpeg', 'jpg'],
   ['image/gif', 'gif'],
   ['image/webp', 'webp'],
@@ -109,12 +110,13 @@ export function pastedImageName(boardTitle: string, frameName: string | null): s
   return name === '' || isReserved(name) ? 'image' : name
 }
 
-const fold = (name: string): string => name.normalize('NFC').toLowerCase()
+/** A name as Windows and macOS compare it, erring towards calling two names the same (`ΟΣ1` and `οσ1`, `ß` and `SS`). */
+const fold = (name: string): string => name.normalize('NFC').toUpperCase().toLowerCase()
 
 /**
  * Rule 11: the title as written, made safe, then `.board.jsonl`; `Board` when nothing usable is
  * left. When that name is taken, ` 2`, ` 3` and so on before `.board.jsonl`. `taken` holds the file
- * names already in `boards/`, compared in NFC without regard to case.
+ * names already in `boards/`, compared in NFC without regard to case (see `fold`).
  */
 export function boardFileName(title: string, taken: ReadonlySet<string>): string {
   const base = safeName(title) || 'Board'
@@ -125,32 +127,59 @@ export function boardFileName(title: string, taken: ReadonlySet<string>): string
   }
 }
 
-/** True when a file whose id part is `part` can hold the image whose reduced id is `id`. */
-const fits = (part: string, id: string): boolean => (part.length >= ID_LENGTH ? id.startsWith(part) : part === id)
-
-/**
- * Which of `fileNames` holds the image with this id, or null when none does or the names cannot
- * tell (then it counts as missing; never a guess). Each file's id part is compared with the reduced
- * id: a part of eight or more characters matches when the reduced id begins with it, and the
- * longest such part wins; a shorter part matches only the whole reduced id. Two files with the
- * longest part give null, and so does an id with no letter or digit.
- */
-export function findImageFile(id: string, fileNames: readonly string[]): string | null {
-  const reduced = typeof id === 'string' ? reducedId(id) : ''
-  if (reduced === '') return null
-  let best: string | null = null
-  let bestLength = -1
-  let tie = false
+/** The files of a folder by id part, each file once. Read once and shared by every id looked up. */
+function filesByPart(fileNames: readonly string[]): Map<string, string[]> {
+  const index = new Map<string, string[]>()
   for (const file of new Set(fileNames)) {
     const part = idPartOf(file)
-    if (part === null || !fits(part, reduced)) continue
-    if (part.length > bestLength) {
-      best = file
-      bestLength = part.length
-      tie = false
-    } else if (part.length === bestLength) tie = true
+    if (part === null) continue
+    const files = index.get(part)
+    if (files) files.push(file)
+    else index.set(part, [file])
   }
-  return tie ? null : best
+  return index
+}
+
+/**
+ * The one matching rule. A part of eight or more characters fits a reduced id that begins with it,
+ * and the longest fitting part wins; a shorter part fits only the whole reduced id. Two files with
+ * the winning part, or none, give null.
+ */
+function candidate(id: string, index: Map<string, string[]>): string | null {
+  const reduced = typeof id === 'string' ? reducedId(id) : ''
+  if (reduced === '') return null
+  let files = reduced.length < ID_LENGTH ? index.get(reduced) : undefined
+  for (let n = reduced.length; n >= ID_LENGTH && !files; n--) files = index.get(reduced.slice(0, n))
+  return files?.length === 1 ? (files[0] as string) : null
+}
+
+/**
+ * Which of `fileNames` holds the image with this id, answered for this one id on its own, or null
+ * when none does or the names cannot tell (then it counts as missing; never a guess). Each file's id
+ * part is compared with the reduced id: a part of eight or more characters matches when the reduced
+ * id begins with it, and the longest such part wins; a shorter part matches only the whole reduced
+ * id. Two files with the longest part give null, and so does an id with no letter or digit.
+ *
+ * A board is loaded with `findImageFiles`, never with this one image at a time: with a file not yet
+ * arrived, one id alone can fit another image's file.
+ */
+export function findImageFile(id: string, fileNames: readonly string[]): string | null {
+  return candidate(id, filesByPart(fileNames))
+}
+
+/**
+ * A board's images matched to files all together: one entry per distinct id, in the order given.
+ * Each id's candidate is what `findImageFile` gives; a file that is the candidate of two or more
+ * ids is given to none of them, so a picture that has not arrived never shows as another picture.
+ */
+export function findImageFiles(ids: Iterable<string>, fileNames: readonly string[]): Map<string, string | null> {
+  const index = filesByPart(fileNames)
+  const found = new Map<string, string | null>()
+  for (const id of ids) found.set(id, candidate(id, index)) // a repeated id keeps its first place
+  const claims = new Map<string, number>()
+  for (const file of found.values()) if (file !== null) claims.set(file, (claims.get(file) ?? 0) + 1)
+  for (const [id, file] of found) if (file !== null && (claims.get(file) ?? 0) > 1) found.set(id, null)
+  return found
 }
 
 /**

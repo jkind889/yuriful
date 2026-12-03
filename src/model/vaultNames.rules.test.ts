@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createRng } from './opsRules.testkit.ts'
 import {
-  boardFileName, findImageFile, imageFileName, imageIdPart, imageTypeOfFileName, pastedImageName,
+  boardFileName, findImageFile, findImageFiles, imageFileName, imageIdPart, imageTypeOfFileName, pastedImageName,
 } from './vaultNames.ts'
 
 const FORBIDDEN_WIN_CHARS = /[<>:"/\\|?*]/
@@ -9,6 +9,7 @@ const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
 const RESERVED_SAMPLES = ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM9', 'LPT1', 'LPT9', 'con', 'Nul', 'Com3', 'lpt7'] as const
 const SUPPORTED_IMAGE_TYPES = [
   'image/png',
+  'image/apng',
   'image/jpeg',
   'image/gif',
   'image/webp',
@@ -186,9 +187,17 @@ describe('rule 11: worked examples table 3 (board file names) and collisions', (
     expect(boardFileName('Caf\u00e9', new Set(['Cafe\u0301.board.jsonl']))).toBe('Caf\u00e9 2.board.jsonl')
     expect(boardFileName('Cafe\u0301', new Set(['CAF\u00c9.board.jsonl']))).toBe('Caf\u00e9 2.board.jsonl')
   })
+  it('rule B: treats board names that collide after NFC + upper/lower case folding as taken (Greek final sigma, Cyrillic, German sharp s)', () => {
+    expect(boardFileName('οσ1', new Set(['ΟΣ1.board.jsonl']))).toBe('οσ1 2.board.jsonl')
+    expect(boardFileName('οσ1', new Set(['ΟΣ1.board.jsonl', 'ος1 2.board.jsonl']))).toBe('οσ1 3.board.jsonl')
+    expect(boardFileName('οσ', new Set(['ΟΣ.board.jsonl']))).toBe('οσ 2.board.jsonl')
+    expect(boardFileName('ΟΣ', new Set(['οσ.board.jsonl']))).toBe('ΟΣ 2.board.jsonl')
+    expect(boardFileName('эскиз', new Set(['ЭСКИЗ.board.jsonl']))).toBe('эскиз 2.board.jsonl')
+    expect(boardFileName('straße', new Set(['STRASSE.board.jsonl']))).toBe('straße 2.board.jsonl')
+  })
 })
 
-describe('rule 12: imageTypeOfFileName round-trip over all seven types', () => {
+describe('rule 12 & rule C: imageTypeOfFileName round-trip over all eight types (including apng)', () => {
   it('maps every extension written by imageFileName back to its MIME type, and returns "" for non-images', () => {
     for (const type of SUPPORTED_IMAGE_TYPES) {
       const file = imageFileName({ id: idWithPrefix('3f2a9c1e'), name: 'sample.bin', type })
@@ -199,6 +208,13 @@ describe('rule 12: imageTypeOfFileName round-trip over all seven types', () => {
     expect(imageTypeOfFileName('board.board.jsonl')).toBe('')
     expect(imageTypeOfFileName('no-extension')).toBe('')
     expect(imageTypeOfFileName('')).toBe('')
+  })
+
+  it('rule C: animated PNG keeps .apng extension and image/apng type', () => {
+    const file = imageFileName({ id: idWithPrefix('3f2a9c1e'), name: 'motion.webp', type: 'image/apng' })
+    expect(file).toBe('motion-3f2a9c1e.apng')
+    expect(imageTypeOfFileName('motion-3f2a9c1e.apng')).toBe('image/apng')
+    expect(imageTypeOfFileName('MOTION-3F2A9C1E.APNG')).toBe('image/apng')
   })
 })
 
@@ -323,11 +339,7 @@ describe('rule 12: findImageFile matching, short ids, ambiguity, and disambiguat
 })
 
 describe('rule 12 (settled): reduced ids (letters and digits only) and imageIdPart', () => {
-  // PLAN QUESTION: The reduced-id rules do not specify whether letters in reduced ids preserve case
-  // or are folded (e.g. `A1` vs `a1`), whether "letter or digit" is ASCII-only (`[A-Za-z0-9]`) or
-  // Unicode, or what happens for an id with zero letters or digits (e.g. `---`). These tests use
-  // lowercase ASCII letters/digits and UUID hex so they do not depend on those choices.
-  const reducedOf = (id: string): string => id.replace(/[^a-z0-9]/gi, '')
+  const reducedOf = (id: string): string => id.replace(/[^\p{L}\p{N}]/gu, '')
 
   it('rules 1 & 2: imageFileName strips non-alphanumeric chars before taking 8 (or writes all when shorter) and accepts explicit idPart', () => {
     expect(imageFileName({ id: '12-34-56-78-90-ab', name: 'photo.png', type: 'image/png' })).toBe('photo-12345678.png')
@@ -461,5 +473,167 @@ describe('rule 12 (settled): reduced ids (letters and digits only) and imageIdPa
     expect(imageIdPart('1234-5678', [], [])).toBe('12345678')
     expect(imageIdPart('a1', ['other-b2.png'], ['b2'])).toBe('a1')
     expect(imageIdPart('a1', ['other-a10.png'], ['a10'])).toBe('a1')
+  })
+
+  it('settled reduced-id details: keeps any-script letters/digits, preserves case as written, and gives null for punctuation-only ids', () => {
+    // PLAN QUESTION: For non-ASCII ids containing combining marks (NFD vs NFC, e.g. `cafe\u0301` vs
+    // `café`), the plan does not state whether ids are normalized to NFC before stripping non-\p{L}\p{N}
+    // characters (combining marks are \p{Mn}, not \p{L}). This test uses NFC characters.
+    expect(imageIdPart('案-1_写真', [], [])).toBe('案1写真')
+    const jpFile = imageFileName({ id: '案-1_写真', name: 'ref.png', type: 'image/png' })
+    expect(jpFile).toBe('ref-案1写真.png')
+    expect(findImageFile('案-1_写真', [jpFile])).toBe(jpFile)
+
+    expect(imageIdPart('Ab-12_Cd', [], [])).toBe('Ab12Cd')
+    const mixedCaseFile = imageFileName({ id: 'Ab-12_Cd', name: 'ref.png', type: 'image/png' })
+    expect(mixedCaseFile).toBe('ref-Ab12Cd.png')
+    expect(findImageFile('Ab-12_Cd', [mixedCaseFile])).toBe(mixedCaseFile)
+
+    expect(imageIdPart('---', [], [])).toBeNull()
+    expect(imageIdPart('___!', ['cover-3f2a9c1e.png'], [])).toBeNull()
+    expect(findImageFile('---', ['cover-3f2a9c1e.png', 'cover-.png'])).toBeNull()
+    expect(findImageFile('', ['cover-3f2a9c1e.png'])).toBeNull()
+  })
+})
+
+describe('rule A: findImageFiles matches a board’s images all together', () => {
+  const reducedOf = (id: string): string => id.replace(/[^\p{L}\p{N}]/gu, '')
+
+  it('handles all three states of a colliding pair (both present, later missing, earlier missing) without affecting unrelated ids', () => {
+    const id1 = '3f2a9c1e-6000-4000-8000-000000000000'
+    const id2 = '3f2a9c1e-7000-4000-8000-000000000000'
+    const idOther = '99aa88bb-1000-4000-8000-000000000000'
+
+    const p1 = imageIdPart(id1, [], [])
+    expect(p1).not.toBeNull()
+    const cover = imageFileName({ id: id1, name: 'cover.png', type: 'image/png' }, p1!)
+    const p2 = imageIdPart(id2, [cover], [id1])
+    expect(p2).not.toBeNull()
+    const detail = imageFileName({ id: id2, name: 'detail.png', type: 'image/png' }, p2!)
+    const pOther = imageIdPart(idOther, [cover, detail], [id1, id2])
+    expect(pOther).not.toBeNull()
+    const other = imageFileName({ id: idOther, name: 'other.png', type: 'image/png' }, pOther!)
+
+    // Both colliding files present
+    for (const files of [[cover, detail, other], [other, detail, cover]]) {
+      const m = findImageFiles([id1, id2, idOther], files)
+      expect([...m.entries()]).toEqual([[id1, cover], [id2, detail], [idOther, other]])
+    }
+
+    // Later file (`detail`) missing -> both colliding ids map to null; unrelated id unaffected
+    for (const files of [[cover, other], [other, cover]]) {
+      const m = findImageFiles([id1, id2, idOther], files)
+      expect([...m.entries()]).toEqual([[id1, null], [id2, null], [idOther, other]])
+    }
+
+    // Earlier file (`cover`) missing -> earlier id maps to null, later id maps to its own file
+    for (const files of [[detail, other], [other, detail]]) {
+      const m = findImageFiles([id1, id2, idOther], files)
+      expect([...m.entries()]).toEqual([[id1, null], [id2, detail], [idOther, other]])
+    }
+  })
+
+  it('preserves first-seen order, deduplicates repeated ids, accepts any Iterable, and nulls ties or same-reduced-id collisions', () => {
+    const id1 = '3f2a9c1e-6000-4000-8000-000000000000'
+    const id2 = '99aa88bb-1000-4000-8000-000000000000'
+    const f1 = imageFileName({ id: id1, name: 'a.png', type: 'image/png' })
+    const f2 = imageFileName({ id: id2, name: 'b.png', type: 'image/png' })
+
+    const dedup = findImageFiles([id2, id1, id2, id1], [f1, f2])
+    expect([...dedup.entries()]).toEqual([[id2, f2], [id1, f1]])
+
+    function* genIds(): Iterable<string> {
+      yield id1
+      yield id2
+      yield id1
+    }
+    expect([...findImageFiles(genIds(), [f2, f1]).entries()]).toEqual([[id1, f1], [id2, f2]])
+    expect([...findImageFiles([], [f1, f2]).entries()]).toEqual([])
+    expect([...findImageFiles([id1, id2], []).entries()]).toEqual([[id1, null], [id2, null]])
+
+    // Two distinct ids that reduce to the same text share the same candidate -> both null
+    const fA1 = imageFileName({ id: 'a1', name: 'ref.png', type: 'image/png' })
+    expect([...findImageFiles(['a1', 'a-1', id2], [fA1, f2]).entries()]).toEqual([
+      ['a1', null],
+      ['a-1', null],
+      [id2, f2],
+    ])
+
+    // Tie between two files for one id gives null without affecting others; punctuation-only id gives null
+    const tiedFiles = ['x-3f2a9c1e.png', 'y-3f2a9c1e.jpg', f2]
+    expect([...findImageFiles([id1, '---', id2], tiedFiles).entries()]).toEqual([
+      [id1, null],
+      ['---', null],
+      [id2, f2],
+    ])
+  })
+
+  it('sweep: under 40 seeded partial-file removals, no id ever maps to another id’s file, removed ids map to null, and unaffected prefixes keep their files', () => {
+    const rng = createRng(9090)
+    const hexChars = '0123456789abcdef'
+    const randHex = (n: number): string => Array.from({ length: n }, () => hexChars[rng.int(0, 15)]!).join('')
+    const prefixes = [
+      '3f2a9c1e', '51c09e7f', '8b07d2aa', '9c44e0b3', 'e2f08a15',
+      '11223344', '55667788', '99aabbcc', 'ddeeff00', '778899aa',
+    ] as const
+    const deepSub = ['aaaa', 'aaab', 'bbbb'] as const
+
+    const storedIds: string[] = []
+    const files: string[] = []
+    const seenIds = new Set<string>()
+
+    for (let i = 0; i < 120; i++) {
+      let id: string
+      do {
+        const p8 = prefixes[i % prefixes.length]!
+        const g2 = i % 3 === 0 ? rng.pick(deepSub) : randHex(4)
+        id = `${p8}-${g2}-4${randHex(3)}-8${randHex(3)}-${randHex(12)}`
+      } while (seenIds.has(id))
+      seenIds.add(id)
+      const part = imageIdPart(id, files, storedIds)
+      expect(part, `setup id ${i}`).not.toBeNull()
+      const file = imageFileName({ id, name: `img-${i}.png`, type: 'image/png' }, part!)
+      files.push(file)
+      storedIds.push(id)
+    }
+
+    const ownFile = new Map<string, string>(storedIds.map((id, i) => [id, files[i]!]))
+    const prefixOf = (id: string): string => reducedOf(id).slice(0, 8)
+
+    for (let trial = 0; trial < 40; trial++) {
+      // Keep at least 2 prefixes untouched in every trial (except the final all-removed trial)
+      const untouchedCount = trial === 39 ? 0 : rng.int(2, 4)
+      const shuffledPrefixes = [...prefixes].sort(() => rng.next() - 0.5)
+      const untouched = new Set<string>(shuffledPrefixes.slice(0, untouchedCount))
+      const dropRate = trial === 39 ? 1 : 0.1 + rng.next() * 0.6
+
+      const removedFiles = new Set<string>()
+      const removedPrefixes = new Set<string>()
+      for (let i = 0; i < storedIds.length; i++) {
+        const p8 = prefixOf(storedIds[i]!)
+        if (untouched.has(p8)) continue
+        if (rng.chance(dropRate)) {
+          removedFiles.add(files[i]!)
+          removedPrefixes.add(p8)
+        }
+      }
+
+      const remaining = files.filter((f) => !removedFiles.has(f))
+      const forward = findImageFiles(storedIds, remaining)
+      const reverse = findImageFiles(storedIds, [...remaining].reverse())
+      expect([...forward.keys()], `trial ${trial}: key order`).toEqual(storedIds)
+      expect([...reverse.entries()], `trial ${trial}: file order independence`).toEqual([...forward.entries()])
+
+      for (const id of storedIds) {
+        const got = forward.get(id)
+        const mine = ownFile.get(id)!
+        expect(got === null || got === mine, `trial ${trial} id=${id}: never maps to another id's file (got ${String(got)}, mine ${mine})`).toBe(true)
+        if (removedFiles.has(mine)) {
+          expect(got, `trial ${trial} id=${id}: removed file maps to null`).toBeNull()
+        } else if (!removedPrefixes.has(prefixOf(id))) {
+          expect(got, `trial ${trial} id=${id}: prefix with no removals keeps own file`).toBe(mine)
+        }
+      }
+    }
   })
 })
