@@ -102,6 +102,7 @@ Every string below is new or changed; the implementer checks them against the `c
 | Header, saved | Saved on this device | Saved to `<folder>` |
 | Header, empty board | Nothing on this board yet. Changes save automatically on this device. | Nothing on this board yet. Changes save automatically to `<folder>`. |
 | Header, server gone | | Can’t reach Yuriful. Changes stay in this tab and save when it is back. |
+| Read-only, no answer when the tab starts | | Can’t reach Yuriful. Reload to try again. |
 | Save failed, file held | | `<file>` is open in another program. Close it there, then Retry. |
 | Read-only, outside change | | This board was changed outside Yuriful, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved. |
 | Notice, first copy | | Your board was copied to `<folder>`. The copy in this browser is unchanged. |
@@ -371,7 +372,7 @@ What the server and the store agreed on, so that 2c can build on it. None of it 
 
 `.yuriful/local/.gitignore` holds `*` (rule 6a). The temporary board file of rule 16 is written inside `boards/`, with a name that starts with a dot and names the device, and a stray one is removed at the next start on that device.
 
-The folder under `.yuriful/local/` is named by the device name. Where a name given with `--device` is remembered (rule 22) is settled in 2c, with the command.
+The folder under `.yuriful/local/` is named by the device name. Where a name given with `--device` is remembered (rule 22) is in the section on the command, below.
 
 **Routes**, all under `/api/` and all behind rule 28:
 
@@ -398,6 +399,28 @@ The folder under `.yuriful/local/` is named by the device name. Where a name giv
 - **Code under `src/` may not reach for Node or for `server/`:** the linter refuses it, tests and test harnesses aside.
 
 *Not verified:* macOS. Flushing a folder to disk and placing a new file only where none exists ran on Windows only.
+
+### The tab and the command (2c), fixed here so tests can be written from this document
+
+**The command.** `npm run vault -- <folder> [--port <n>] [--device <name>] [--init]`.
+
+1. When it is ready it prints one line to standard output that contains the address, `http://127.0.0.1:<port>`, and the folder's name. Nothing is printed before that line that contains `http://`. The port is 5173 unless `--port` gives another.
+2. It refuses, starts nothing, prints the reason to standard error and exits with a code other than 0 when: no folder is given (it prints how to use it); the folder holds files and is not a vault (the line names `--init`, rule 2); the port is taken (the line names the port, rule 3); a Yuriful is already running on this folder on this computer (the line gives its address, rule 5).
+3. It serves the app and the routes of 2b from that one address (rule 28), and gives the app's page the token as the cookie of rule 28 when the page itself is fetched.
+4. Stopping it (Ctrl+C, or the process being ended) removes the running mark. A Yuriful that was killed leaves the mark, which does not block the next start (rule 5).
+5. **The device name (rule 22).** Without `--device`, the name is the one remembered on this computer for this folder, or else the computer's own name in lower case without a trailing `.local`. `--device <name>` sets it and it is remembered: in `.yuriful/local/<computer's own name>.device`, a file named by the computer and not by the device, so two computers never write the same one.
+
+**The app choosing where to save.** When it starts, the app asks its own address `GET /api/vault`.
+
+6. An answer that says a vault is there: the app uses the vault (`HttpBoardStore`), and everything in rules 14 to 36 applies.
+7. An answer that is not a vault's (the plain development server of `npm run dev` answers "not found"): the app uses the browser's storage, exactly as today.
+8. No answer at all (the server stopped between the page and the question): the board is not opened from anywhere. The tab shows the read-only banner with "Can’t reach Yuriful. Reload to try again." This keeps a browser's own older board from opening, editable, in place of the vault's.
+
+**The view (rules 26 and 27).** `src/persistence/viewStore.ts` keeps zoom and pan in the browser's own storage, one entry for each board id. In a vault, a save in which only the view changed sends nothing to the server (rule 18).
+
+**A pasted image's name (rule 12a).** An image that is pasted and arrives named exactly `image.png` has no name of its own: it is named `pastedImageName(board title, frame name or null)` plus `.png` at the moment it is pasted, wherever the board is saved. A pasted file that arrives with any other name, and every dropped or chosen file, keeps its name.
+
+**In a real browser.** The tests start the command themselves on a temporary folder and a free port, wait for the line of point 1, and open the address it gives. They never use port 5173, the port of the other browser tests, or a folder of the owner's.
 
 ### The test harness (fixed here so tests can be written from this document)
 
