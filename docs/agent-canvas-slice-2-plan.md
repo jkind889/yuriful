@@ -328,6 +328,13 @@ GPT-6.2 Sol (xhigh) reviewed `c8309115` in its own copy: lint, typecheck and 2,2
 - A hand-made id with a two-unit letter at the eighth place is cut in half and then not found. Dismissed: the app's ids hold no such letter, and the image shows as missing, not as another.
 - A board file from a newer format whose first line also holds a key named `constructor` is refused as unreadable where rule 10 says newer. Dismissed: both open read-only and leave the file as found, and no Yuriful writes such a key.
 
+**Re-review of the fix** (`84f5c64e`, GPT-6.2 Sol, xhigh, in its own copy): the finding is closed and nothing in ordinary use was found. Over every order of storing six colliding ids and every subset of their files, 552,960 mappings each gave the image's own file or nothing; `findImageFile` agreed with the commit before in 553,080 comparisons; 2,000 ids against 5,000 file names took 3.5 ms; lint, typecheck and 2,219 tests passed there. Two smaller points:
+
+- *Known limit.* With `STRAẞE.board.jsonl` taken (the capital sharp s), a board titled `Straße` gets `Straße.board.jsonl`. Windows keeps those as two files; macOS may treat them as one. Not fixed in the name rule: the server creates a board file only where none exists and takes the next number when one does (2b), which holds on every file system, and this slice has one board to a vault.
+- Three images sharing eight characters, one file missing: the code is right (the first and the missing one count as missing, the third keeps its file), and no test would have noticed if it withheld the third too. A test is added.
+
+2a is settled by the stopping rule.
+
 **The small form of operations (rule 23).** A JSON list with one entry per operation, in order. An entry is the operation of Slice 1 unchanged, except a `set` that changes a long value: a field whose old and new values are both text, or both lists or objects, and whose change is shorter than the two values, leaves `set` and `was.set` and is given in `d`:
 
 ```json
@@ -397,12 +404,12 @@ Every new test is shown to fail once, by breaking the code it covers.
 ## Slices and review
 
 - **2-0: the measurements and the recorded grid** (test 1 against today's store). No app change. *Done.*
-- **2a: the pure parts** (`boardFile.ts`, `opsCompact.ts`, `vaultNames.ts`; test 2, the name tables, and the small form of operations turned back exactly). Nothing calls them yet.
+- **2a: the pure parts** (`boardFile.ts`, `opsCompact.ts`, `vaultNames.ts`; test 2, the name tables, and the small form of operations turned back exactly). Nothing calls them yet. *Done* (`c8309115`, `84f5c64e`; review under "Review of 2a").
 - **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built.
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled.
 - **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when 2c's review is settled.
 
-Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit.
+Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
 
 **Review:** GPT-6.2 Sol on xhigh, in its own copy, after each commit. From 2b on, the first review uses Yuriful as a person would: start it on a folder, copy a real board with photos, work on it, close the tab mid-edit, stop and restart Yuriful, open the board file in another program while saving. The adversarial review comes after that.
 
