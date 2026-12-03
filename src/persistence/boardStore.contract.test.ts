@@ -43,6 +43,15 @@ async function rwTx(factory: IDBFactory, store: string, work: (os: IDBObjectStor
   }
 }
 
+function bytesToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf)
+  const parts: string[] = []
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)))
+  }
+  return btoa(parts.join(''))
+}
+
 async function fingerprintDb(factory: IDBFactory): Promise<string> {
   const dbs = await factory.databases()
   if (!dbs.some((d) => d.name === DB_NAME)) return JSON.stringify({ version: 1, row: null, assets: [] })
@@ -58,7 +67,7 @@ async function fingerprintDb(factory: IDBFactory): Promise<string> {
       const assetsReq = hasAssets ? tx.objectStore(ASSETS).getAll() : null
       tx.oncomplete = () => {
         const assets = ((assetsReq?.result ?? []) as StoredAsset[])
-          .map((a) => ({ id: a.id, name: a.name, type: a.type, bytes: [...new Uint8Array(a.bytes)] }))
+          .map((a) => ({ id: a.id, name: a.name, type: a.type, bytes: bytesToBase64(a.bytes) }))
           .sort((a, b) => a.id.localeCompare(b.id))
         resolve(JSON.stringify({ version: db.version, row: rowReq?.result ?? null, assets }))
       }
@@ -118,13 +127,39 @@ async function holdDb(factory: IDBFactory): Promise<() => Promise<void>> {
   }
 }
 
+function trackConnections(factory: IDBFactory) {
+  const openDbs = new Set<IDBDatabase>()
+  const tracked = {
+    open: (name: string, version?: number) => {
+      const req = version === undefined ? factory.open(name) : factory.open(name, version)
+      req.addEventListener('success', () => {
+        const db = req.result
+        openDbs.add(db)
+        db.addEventListener('close', () => openDbs.delete(db))
+      })
+      return req
+    },
+    deleteDatabase: (name: string) => factory.deleteDatabase(name),
+    cmp: (a: unknown, b: unknown) => factory.cmp(a, b),
+    databases: () => factory.databases(),
+  } as unknown as IDBFactory
+  const closeAll = () => {
+    for (const db of [...openDbs]) {
+      openDbs.delete(db)
+      db.close()
+    }
+  }
+  return { tracked, closeAll }
+}
+
 const indexedDbSubject: StoreSubject = {
   name: 'IndexedDbBoardStore',
   async create(): Promise<StorePlace> {
     const factory = new IDBFactory()
+    const { tracked, closeAll } = trackConnections(factory)
     const cleanups: Array<() => Promise<void>> = []
     return {
-      open: () => new IndexedDbBoardStore(factory, { deadlineMs: 40, openDeadlineMs: 80 }),
+      open: () => new IndexedDbBoardStore(tracked, { deadlineMs: 40, openDeadlineMs: 80 }),
       arrange: {
         newerBuild: () => rwTx(factory, BOARDS, (s) => s.put({ id: CURRENT_BOARD, doc: serializeDoc(createEmptyDoc()), rev: 'future-rev', updatedAt: 1 }), FUTURE_DB_VERSION),
         unreadable: () => rwTx(factory, BOARDS, (s) => s.put({ id: CURRENT_BOARD, doc: { version: 99, junk: true }, updatedAt: 0 })),
@@ -137,8 +172,13 @@ const indexedDbSubject: StoreSubject = {
         legacyRow: (doc, updatedAt) => rwTx(factory, BOARDS, (s) => s.put(updatedAt === null ? { id: CURRENT_BOARD, doc } : { id: CURRENT_BOARD, doc, updatedAt })),
       },
       fingerprint: () => fingerprintDb(factory),
+      restart: async () => {
+        closeAll()
+        await tick(0)
+      },
       dispose: async () => {
         for (const release of cleanups.splice(0)) await release()
+        closeAll()
       },
     }
   },

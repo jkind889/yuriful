@@ -152,7 +152,7 @@ The alternative the owner did not take for named files and boards is a tidied na
 
 ### What today's store does (the target for the new one)
 
-Recorded in step 2-0 as `src/persistence/boardStoreContract.testkit.ts`: 30 tests written against the `BoardStore` interface alone, passing against today's store. The same tests then run against the server store. Three cells of the first draft of this table, written from reading the code, were wrong; the recording follows the code and the table below is corrected (marked †).
+Recorded in step 2-0 as `src/persistence/boardStoreContract.testkit.ts`: 39 tests written against the `BoardStore` interface alone, passing against today's store. Beyond the cells below they pin down five things an independent review (GPT-6.2 Sol, xhigh, on `234740ff`) found unrecorded: two saves started at the same moment, of which exactly one wins; a tab that has fallen behind and sends content that happens to match, which is still refused; a save that cannot complete because one of two images is missing, which writes nothing; a save that resolved and is still there after a restart; and an image of 320,000 bytes, a board appearance and an attached caption coming back exactly. The review's smaller points about how the vault differs (an unused image kept on disk, a held file that blocks only the write, a save that changes only the view) are settled when the vault store's own tests are written in 2a. The same tests then run against the server store. Three cells of the first draft of this table, written from reading the code, were wrong; the recording follows the code and the table below is corrected (marked †).
 
 | What is stored | Load | Save | Clean up unused images |
 | --- | --- | --- | --- |
@@ -160,7 +160,7 @@ Recorded in step 2-0 as `src/persistence/boardStoreContract.testkit.ts`: 30 test
 | The board this tab knows | board, every image's bytes, its revision | writes board and new images together; new revision | removes bytes the board does not use |
 | A board changed since this tab loaded | (a load gives the new one) | refused as a conflict; nothing written | does nothing |
 | A board from a newer build | refused: "newer" | refused: "newer" | refused: "newer" † |
-| Something unreadable | refused: "unreadable" | refused as a conflict | does nothing |
+| Something unreadable, put there since this tab loaded | refused: "unreadable" | refused as a conflict | does nothing |
 | A board naming an image with no bytes | loads without that image (the editor then opens read-only) | refused: "missing image" when the tab cannot supply the bytes | removes the other unused bytes † |
 | Storage held by something else | fails as "busy" | fails as "busy"; nothing written | fails as "busy" (the editor ignores it) † |
 | A board that would not load again | n/a | refused: "cannot be stored"; nothing opened or written | n/a |

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TestContext } from 'vitest'
-import { createEmptyDoc, serializeDoc } from '../model/doc.ts'
+import { createEmptyDoc, referencedAssetIds, serializeDoc } from '../model/doc.ts'
 import { diffBoards } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import {
@@ -39,17 +39,30 @@ export interface StorePlace {
   }
   /** Everything stored, as a string that is equal exactly when nothing stored has changed. Used to prove "nothing written". */
   fingerprint(): Promise<string>
+  /**
+   * Stops and starts whatever holds the stored board, as closing and reopening the app would.
+   * Stores opened before it are not used afterwards. A subject that cannot do this leaves it out,
+   * and the cell that needs it is skipped by name.
+   */
+  restart?(): Promise<void>
   dispose(): Promise<void>
 }
 
 const makeBytes = (seed: number, length = 32): ArrayBuffer => {
   const buf = new Uint8Array(length)
   const header = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
-  for (let i = 0; i < length; i++) buf[i] = i < header.length ? header[i]! : (seed * 37 + i * 13) & 0xff
+  for (let i = 0; i < length; i++) {
+    buf[i] = i < header.length ? header[i]! : (seed * 37 + i * 13 + (i >>> 8) * 7 + (i >>> 16) * 19) & 0xff
+  }
   return buf.buffer
 }
 
-const makeAsset = (id: string, name: string, type: string, seed: number): StoredAsset => ({ id, name, type, bytes: makeBytes(seed) })
+const makeAsset = (id: string, name: string, type: string, seed: number, length = 32): StoredAsset => ({
+  id,
+  name,
+  type,
+  bytes: makeBytes(seed, length),
+})
 const having =
   (...assets: StoredAsset[]): AssetBytes =>
   (id) =>
@@ -65,7 +78,16 @@ const plainDoc = (title = 'Plain board', assetIds: readonly string[] = []): Boar
   ],
 })
 
-/** Covers the newest shapes: frames, images (cropped + locked), rich text (blocks/height/card), and a wire. */
+const framedDoc = (title = 'Framed board', assetIds: readonly string[] = []): BoardDoc => {
+  const base = plainDoc(title, assetIds)
+  return {
+    ...base,
+    frames: [{ id: 'f1', name: 'Spread 1', left: 0, top: 0, width: 640, height: 480 }],
+    objects: base.objects.map((o) => ({ ...o, frameId: 'f1' })),
+  }
+}
+
+/** Covers the newest shapes: frames, images (cropped + locked), attached caption, rich text (blocks/height/card), wire, and non-default appearance. */
 const fullDoc = (title = 'Full board', assetIds: readonly [string, string] = ['a1', 'a2']): BoardDoc => ({
   ...createEmptyDoc(),
   title,
@@ -75,6 +97,10 @@ const fullDoc = (title = 'Full board', assetIds: readonly [string, string] = ['a
   ],
   objects: [
     { type: 'image', id: 'o-img-1', frameId: 'f1', left: 24, top: 24, angle: 0, assetId: assetIds[0], scaleX: 1, scaleY: 1, crop: { x: 2, y: 4, width: 20, height: 16 } },
+    {
+      type: 'text', id: 'o-cap-1', frameId: 'f1', left: 50, top: 24, angle: 0, text: 'Cover study', fontSize: 14, width: 140,
+      captionOf: 'o-img-1', captionSide: 'right', captionPosition: 0.25, captionBackground: '#fff7e6',
+    },
     { type: 'image', id: 'o-img-2', frameId: 'f2', left: 744, top: 32, angle: 15, assetId: assetIds[1], scaleX: 0.75, scaleY: 0.75, locked: true },
     {
       type: 'text', id: 'o-rich', frameId: 'f1', left: 24, top: 200, angle: 0, text: 'Check 2012 remaster', fontSize: 18, width: 360, height: 180, surface: 'card',
@@ -82,11 +108,25 @@ const fullDoc = (title = 'Full board', assetIds: readonly [string, string] = ['a
     },
   ],
   wires: [{ id: 'w1', fromFrameId: 'f1', fromEdge: 'right', toFrameId: 'f2', toEdge: 'left', arrow: true }],
+  appearance: {
+    style: { background: '#f3e9d6', pattern: 'grid', patternColor: '#cdbda0' },
+    presets: [{ name: 'Studio warm', style: { background: '#efe4cf', pattern: 'none', patternColor: '#c4b397' } }],
+  },
 })
 
 function expectAssetEqual(actual: StoredAsset | undefined, expected: StoredAsset) {
   expect(actual).toMatchObject({ id: expected.id, name: expected.name, type: expected.type })
-  expect([...new Uint8Array(actual!.bytes)]).toEqual([...new Uint8Array(expected.bytes)])
+  const got = new Uint8Array(actual!.bytes)
+  const want = new Uint8Array(expected.bytes)
+  expect(got.byteLength).toBe(want.byteLength)
+  let mismatch = -1
+  for (let i = 0; i < want.byteLength; i++) {
+    if (got[i] !== want[i]) {
+      mismatch = i
+      break
+    }
+  }
+  expect(mismatch).toBe(-1)
 }
 
 function expectLoadedEqual(loaded: LoadedBoard | null, expectedDoc: BoardDoc, expectedAssets: readonly StoredAsset[]) {
@@ -150,6 +190,37 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
     const a3 = makeAsset('a3', 'poster.jpg', 'image/jpeg', 3)
     const a4 = makeAsset('a4', 'sketch.png', 'image/png', 4)
 
+    async function assertConcurrentSaves(
+      place: StorePlace,
+      tabA: BoardStore,
+      tabB: BoardStore,
+      token: RevisionToken,
+      candA: { doc: BoardDoc; asset: StoredAsset; kept: readonly StoredAsset[] },
+      candB: { doc: BoardDoc; asset: StoredAsset; kept: readonly StoredAsset[] },
+    ) {
+      const [resA, resB] = await Promise.allSettled([
+        tabA.save(candA.doc, token, having(candA.asset)),
+        tabB.save(candB.doc, token, having(candB.asset)),
+      ])
+      const pairs = [
+        { res: resA, cand: candA, other: candB },
+        { res: resB, cand: candB, other: candA },
+      ]
+      const won = pairs.filter((p) => p.res.status === 'fulfilled')
+      const lost = pairs.filter((p) => p.res.status === 'rejected')
+      expect(won).toHaveLength(1)
+      expect(lost).toHaveLength(1)
+      expect((lost[0]!.res as PromiseRejectedResult).reason).toBeInstanceOf(BoardConflictError)
+
+      const winnerToken = (won[0]!.res as PromiseFulfilledResult<RevisionToken>).value
+      const winner = won[0]!.cand
+      const loser = won[0]!.other
+      const loaded = await place.open().load()
+      expectLoadedEqual(loaded, winner.doc, [...winner.kept, winner.asset])
+      expect(tokensMatch(loaded!.token, winnerToken)).toBe(true)
+      expect(referencedAssetIds(loaded!.doc.objects).has(loser.asset.id)).toBe(false)
+    }
+
     describe('nothing stored', () => {
       cell('nothing stored / load: returns null and writes nothing', async (place) => {
         await expectUnchanged(place, async () => {
@@ -177,6 +248,35 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         })
         expect(await place.open().load()).toBeNull()
       })
+
+      cell('nothing stored / save (first save missing first of two images): refused with MissingAssetError, writes nothing, and ABSENT still saves', async (place) => {
+        const tab = place.open()
+        const doc = plainDoc('Two images', ['a1', 'a2'])
+        await expectUnchanged(place, async () => {
+          await expect(tab.save(doc, ABSENT, having(a2))).rejects.toBeInstanceOf(MissingAssetError)
+        })
+        expect(await place.open().load()).toBeNull()
+
+        const t1 = await tab.save(doc, ABSENT, having(a1, a2))
+        expectLoadedEqual(await place.open().load(), doc, [a1, a2])
+        expect(tokensMatch(t1, ABSENT)).toBe(false)
+      })
+
+      for (const [label, makeDoc] of [
+        ['no upgrade', plainDoc],
+        ['framed upgrade', framedDoc],
+      ] as const) {
+        cell(`nothing stored / save (concurrent from ABSENT, ${label}): one wins, one conflicts, winner loads intact`, async (place) => {
+          await assertConcurrentSaves(
+            place,
+            place.open(),
+            place.open(),
+            ABSENT,
+            { doc: makeDoc('A from empty', ['a1']), asset: a1, kept: [] },
+            { doc: makeDoc('B from empty', ['a2']), asset: a2, kept: [] },
+          )
+        })
+      }
 
       cell('nothing stored / clean up unused images: succeeds with nothing to remove', async (place) => {
         await expectUnchanged(place, async () => {
@@ -223,6 +323,36 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         const t1 = await tab.save(plainDoc('One', ['a1']), ABSENT, having(a1))
         await tab.save(plainDoc('Two', ['a1']), t1, having(makeAsset('a1', 'other.png', 'image/png', 99)))
         expectAssetEqual((await tab.load())?.assets.get('a1'), a1)
+      })
+
+      cell('the board this tab knows / save + restart + load: resolved save survives restart with board, image bytes, and working token', async (place, ctx) => {
+        const restart = place.restart
+        if (!restart) return ctx.skip(`${subject.name} cannot restart`)
+        const doc = fullDoc('Survives restart', ['a1', 'a2'])
+        const t1 = await place.open().save(doc, ABSENT, having(a1, a2))
+
+        await restart()
+        const freshTab = place.open()
+        const loaded = await freshTab.load()
+        expectLoadedEqual(loaded, doc, [a1, a2])
+        expect(tokensMatch(loaded!.token, t1)).toBe(true)
+
+        const t2 = await freshTab.save(fullDoc('After restart', ['a1', 'a2']), t1, none)
+        expect(tokensMatch(t2, t1)).toBe(false)
+        expect((await freshTab.load())?.doc.title).toBe('After restart')
+      })
+
+      cell('the board this tab knows / save + load (real-sized 320 KB image, non-default appearance, and attached caption): round-trips byte for byte', async (place) => {
+        const large = makeAsset('big', 'photo.jpg', 'image/jpeg', 7, 320_000)
+        const bytes = new Uint8Array(large.bytes)
+        expect(bytes[16]).not.toBe(bytes[160_000])
+        expect(bytes[160_000]).not.toBe(bytes[319_980])
+
+        const doc = fullDoc('Real-sized image', ['big', 'a2'])
+        const t1 = await place.open().save(doc, ABSENT, having(large, a2))
+        const loaded = await place.open().load()
+        expectLoadedEqual(loaded, doc, [large, a2])
+        expect(tokensMatch(loaded!.token, t1)).toBe(true)
       })
 
       cell('the board this tab knows / clean up unused images: removes unreferenced bytes and keeps referenced ones', async (place) => {
@@ -273,6 +403,44 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         await tabA.save(plainDoc('V3 from A', ['a1', 'a2']), t2, none)
         expect((await tabA.load())?.doc.title).toBe('V3 from A')
       })
+
+      cell('a board changed since this tab loaded / save (stale tab submits identical content): refused as a conflict and writes nothing', async (place) => {
+        const tabA = place.open()
+        const tabB = place.open()
+        await tabA.save(plainDoc('Rev 1', ['a1']), ABSENT, having(a1))
+        const seenA = await tabA.load()
+        const seenB = await tabB.load()
+        const sameEdit = fullDoc('Rev 2 identical', ['a1', 'a2'])
+        const t2 = await tabA.save(sameEdit, seenA!.token, having(a2))
+
+        await expectUnchanged(place, async () => {
+          await expect(tabB.save(sameEdit, seenB!.token, having(a2))).rejects.toBeInstanceOf(BoardConflictError)
+        })
+        await tabA.save(fullDoc('Rev 3 from A', ['a1', 'a2']), t2, none)
+        expect((await tabA.load())?.doc.title).toBe('Rev 3 from A')
+      })
+
+      for (const [label, makeDoc] of [
+        ['no upgrade', plainDoc],
+        ['framed upgrade', framedDoc],
+      ] as const) {
+        cell(`a board changed since this tab loaded / save (concurrent from saved revision, ${label}): one wins, one conflicts, winner loads intact`, async (place) => {
+          const tabA = place.open()
+          const tabB = place.open()
+          const t1 = await tabA.save(plainDoc('Base', ['a1']), ABSENT, having(a1))
+          const seenB = await tabB.load()
+          expect(tokensMatch(seenB!.token, t1)).toBe(true)
+
+          await assertConcurrentSaves(
+            place,
+            tabA,
+            tabB,
+            t1,
+            { doc: makeDoc('A won', ['a1', 'a2']), asset: a2, kept: [a1] },
+            { doc: makeDoc('B won', ['a1', 'a3']), asset: a3, kept: [a1] },
+          )
+        })
+      }
 
       cell('a board changed since this tab loaded / clean up unused images: does nothing', async (place) => {
         const tabA = place.open()
@@ -382,6 +550,23 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         await expectUnchanged(place, async () => {
           await expect(tab.save(fullDoc('Ghost image', ['ghost', 'a2']), t1, having(a2))).rejects.toBeInstanceOf(MissingAssetError)
         })
+      })
+
+      cell('a board naming an image with no bytes / save (second of two new images missing): refused with MissingAssetError, writes nothing, and old token still saves', async (place) => {
+        const tab = place.open()
+        const base = plainDoc('Saved base', ['a1'])
+        const t1 = await tab.save(base, ABSENT, having(a1))
+
+        await expectUnchanged(place, async () => {
+          await expect(tab.save(plainDoc('Adds a2 and missing a3', ['a1', 'a2', 'a3']), t1, having(a2))).rejects.toBeInstanceOf(MissingAssetError)
+        })
+        const loaded = await place.open().load()
+        expectLoadedEqual(loaded, base, [a1])
+        expect(tokensMatch(loaded!.token, t1)).toBe(true)
+
+        const t2 = await tab.save(plainDoc('Still saves with old token', ['a1']), t1, none)
+        expect(tokensMatch(t2, t1)).toBe(false)
+        expect((await tab.load())?.doc.title).toBe('Still saves with old token')
       })
 
       cell('a board naming an image with no bytes / clean up unused images: removes other unused bytes without failing', async (place, ctx) => {
