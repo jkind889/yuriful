@@ -419,6 +419,23 @@ GPT-6.2 Sol (xhigh) reviewed `1c1dea2d` in its own copy. Found sound: a stop at 
 - `assets/` being a link to another folder is followed. Dismissed: that is the owner's own layout, and the request carries the token.
 - A hand-sent whole-board save can name another device in its first line. Dismissed: only a holder of the token can send it, and the store always names its own.
 
+**Re-review of the fixes** (`7e026e24`, GPT-6.2 Sol, xhigh, in its own copy; lint, typecheck, build and 2,356 tests passed there).
+
+- **The save that looks again before replacing the file: closed.** A change before the temporary file, after it, and during the wait of rule 17 was refused each time; the arriving bytes stayed, the temporary file went, and the history recorded the arrival and no line for the refused save. All five stops of "A save cut short" still behave as the grid says.
+- **The held file: closed.** Load, vault information, save and image upload answer busy; a start succeeds while the file is held and settles the history at the first request that can read it; a hold released during a request lets it finish without the tab retrying.
+- **What sending images first costs:** moving an item on a loaded board of 64 images sent one request and no image, also after a server restart and after a reload. A refused save left only its unused image and the retry sent none. A lost answer after an upload recovered on the next save.
+- **The image fix: closed for adding an image beside one that shares its eight characters, in either order and across a restart. Not closed for three longer sequences,** each of which also needs two ids that share their first eight or nine characters: restoring a removed image by undo after the server was restarted and a colliding image was added and removed meanwhile; two tabs each uploading a different colliding image before either saves; and a store that saves without having loaded, beside a file no board uses any more. In each the save succeeded and one image loaded as the other.
+
+**What is done about the image sequences: the collision is stopped where it starts (new rule 12b, built in 2c).** Patching one sequence at a time does not end: a file name holds part of an id, and whenever two ids share that part, some order of adding, removing and arriving can confuse them. And the chance does not stay small: images are never removed (rule 13), so at 1,000 kept files it is about 1 in 10,000 that some two share eight characters, at 5,000 about 1 in 300, at 20,000 about 1 in 20.
+
+12b. **No image made in a vault starts with eight characters another image there already uses.** When the board is loaded the server tells the tab which eight-character beginnings are taken by the files in `assets/`, used or not. When the tab makes the id of a new image it makes another until its first eight letters and digits are free of those and of every image the tab has added since. So in a vault filled by Yuriful, two files never share their eight characters, and none of the sequences above can start. The longer id part of rule 12 and the matching of "Review of 2a" stay as the net for ids made without that knowledge: an image added on another computer or in another tab at the same moment, and the first copy of a browser's board (rule 30), whose ids already exist.
+
+- *Known limit.* For ids made without that knowledge and sharing eight characters, the three sequences above can still show one image as another. Two computers each adding such an image while apart end with two files of the same eight characters, which the matching gives to neither: both show as missing, never as each other.
+- *Known limit.* A second board file that sorts before the open one and appears during a save: the save completes on the board it was made against, and the next load opens the other (rule 22g opens the first in name order until Slice 3 brings the board list).
+- A held board file that is removed while a load waits for it answers "nothing here" for that one load. Dismissed: it needs a file deleted during the two seconds of a hold; the next load is right.
+
+2b is settled by the stopping rule, with rule 12b carried into 2c.
+
 **What changed for 2c:** `GET /api/vault` and `GET /api/board` can answer that the board is busy; the first save of a board with images sends each new image and then the save.
 
 ### The tab and the command (2c), fixed here so tests can be written from this document
@@ -438,6 +455,8 @@ GPT-6.2 Sol (xhigh) reviewed `1c1dea2d` in its own copy. Found sound: a stop at 
 8. No answer at all (the server stopped between the page and the question): the board is not opened from anywhere. The tab shows the read-only banner with "Can’t reach Yuriful. Reload to try again." This keeps a browser's own older board from opening, editable, in place of the vault's.
 
 **The view (rules 26 and 27).** `src/persistence/viewStore.ts` keeps zoom and pan in the browser's own storage, one entry for each board id. In a vault, a save in which only the view changed sends nothing to the server (rule 18).
+
+**A new image’s id (rule 12b).** `GET /api/board` also carries the eight-character beginnings taken by the files in `assets/`. The tab makes a new image’s id again until its first eight letters and digits are not among them, nor among the images it has added since it loaded. With the browser’s storage the same check runs against the images on the board.
 
 **A pasted image's name (rule 12a).** An image that is pasted and arrives named exactly `image.png` has no name of its own: it is named `pastedImageName(board title, frame name or null)` plus `.png` at the moment it is pasted, wherever the board is saved. A pasted file that arrives with any other name, and every dropped or chosen file, keeps its name.
 
@@ -491,7 +510,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 
 - **2-0: the measurements and the recorded grid** (test 1 against today's store). No app change. *Done.*
 - **2a: the pure parts** (`boardFile.ts`, `opsCompact.ts`, `vaultNames.ts`; test 2, the name tables, and the small form of operations turned back exactly). Nothing calls them yet. *Done* (`c8309115`, `84f5c64e`; review under "Review of 2a").
-- **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built.
+- **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built. *Done* (`1c1dea2d`, `7e026e24`; review under "Review of 2b").
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled.
 - **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when 2c's review is settled.
 
