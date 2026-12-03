@@ -1,6 +1,6 @@
 # Agent canvas, Slice 2: vault and server
 
-**Status:** draft, 3 December 2026. Nothing is built. The rules wait for the owner, and five questions at the end need an answer before any brief goes out. **Base:** `feat/agent-canvas-slice-2`, cut from Slice 1 at `7a56347e`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 3, 5, 6 and 13), [the Spike 0 findings](agent-canvas-spike-0-findings.md) (S2) and [the Slice 1 plan](agent-canvas-slice-1-plan.md) (the entry handed over with each save).
+**Status:** rules approved by the owner on 3 December 2026, with the five questions answered (recorded at the end). Two points are still open and are marked where they apply: the names of pasted images (rule 12a, examples sent to the owner) and how the folder travels between the owner's three computers (rule 22a). Step 2-0 depends on neither and has started; 2a waits for the second. **Base:** `feat/agent-canvas-slice-2`, cut from Slice 1 at `7a56347e`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 3, 5, 6 and 13), [the Spike 0 findings](agent-canvas-spike-0-findings.md) (S2) and [the Slice 1 plan](agent-canvas-slice-1-plan.md) (the entry handed over with each save).
 
 "Spec rule 24" below means a rule of the specification. A bare "rule 24" is a rule of this plan.
 
@@ -15,13 +15,13 @@ This is the first slice you can see.
 - **If Yuriful is not running, the header says so.** What you do stays in the tab and is saved when it is back.
 - **Every save is also written into the board's history**, with what changed and when. Nothing shows it yet; proposals and versions are built on it.
 
-Everything on the canvas works as before. `npm run dev` without a folder keeps working on the browser's own board, as today (question 1 asks what it should do once your board has been copied).
+Everything on the canvas works as before. `npm run dev` without a folder keeps working on the browser's own board, as today, until that board has been copied into a vault; after that it opens the browser's copy read-only and says where the board now lives (rule 33a).
 
 ## Rules
 
 ### Starting Yuriful on a folder
 
-1. `npm run vault -- <folder>` starts Yuriful on that folder at `http://localhost:5173`, the address `npm run dev` uses, and prints that address. With no folder it prints how to use it and starts nothing.
+1. `npm run vault -- <folder>` starts Yuriful on that folder at `http://127.0.0.1:5173`, the address the owner opens today, and prints that address. With no folder it prints how to use it and starts nothing. The command runs on Windows and on macOS.
 2. A folder that does not exist is created. An empty folder becomes a vault. A folder that already holds files and is not a vault is refused, with a line saying to add `--init` if this is the folder you meant. This stops a mistyped path from scattering Yuriful's folders through your documents, and still lets you start on an existing folder of notes.
 3. If the port is taken, the command says so and stops. It never picks another port by itself: a different address is a different place in the browser, so the copy of rule 30 would not find your board and your view would not be remembered. `--port` chooses another on purpose.
 4. It listens on this machine only.
@@ -29,14 +29,16 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 
 ### What is in the folder
 
-6. This slice creates `boards/`, `assets/` and `.yuriful/` (holding the history, the access token and the vault's format number). It creates no guide file, no reading form, no previews and no inbox; those belong to later slices.
+6. This slice creates `boards/`, `assets/` and `.yuriful/` (holding the history and the vault's format number). It creates no guide file, no reading form, no previews and no inbox; those belong to later slices.
+6a. What belongs to one computer and not to the vault is kept apart, in `.yuriful/local/`: the access token, the mark that a Yuriful is running on this folder, and this computer's device name. Yuriful writes a `.gitignore` there so that it is never committed. Nothing under `.yuriful/local/` is needed to open the vault on another computer.
 7. **The board file** is `boards/<name>.board.jsonl`. Its first line is the board itself (format number, the board's own id, title, appearance). Then comes one line per frame, per image or text, and per wire, in stacking order, back to front. Keys come in a fixed order. Moving one item changes one line. Reading the file and writing it again gives the same bytes.
 8. The view is not in the file (rule 26).
 9. The file is read by the loader the app already has (`parseDoc`), and a board is never written that this loader would refuse (`isLoadableDoc`, before anything is written). There is one newest shape; the four older shapes the browser store writes for older builds are not written into a vault.
 10. A board file with a higher format number than this build knows opens read-only with today's "saved by a newer yuriful" message and is left exactly as found.
 11. The board file's name comes from the board's title when the file is first written (examples below). It is not renamed in this slice when the title changes; Slice 3, which adds the board list, decides that.
 12. **An image** is `assets/<name>-<id>.<ext>`: the name the image came in with, eight characters of its id, and an extension that follows its type (examples below). The bytes are written exactly as they arrived and are never changed.
-13. An image file, once written, is not removed or rewritten by Yuriful in this slice (question 2).
+12a. **A pasted image has no name of its own** (the browser calls every one `image.png`). It is named after where it was pasted, tidied: the board, then the frame it landed in, in lower case with hyphens, then the id. The name is given once, when the image is pasted, and does not change when the board or frame is renamed or the image is moved. This follows the owner's liking for the Obsidian plugin Paste image rename, which names a pasted image after the note it is pasted into. *Open: the examples below are with the owner.*
+13. An image file, once written, is not removed or rewritten by Yuriful in this slice. An image deleted from the board stays in `assets/` (the owner's answer to question 2); a command to tidy unused images can come later.
 
 ### Saving
 
@@ -50,7 +52,8 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 21. **The history never disagrees with the board.** Applying a board's history lines in order, from an empty board, gives exactly the board in the file. To keep that true:
     - the server checks the operations it is given against the board it is storing, and when they are missing or do not produce that board, it records its own comparison in their place. A save is never refused over its history line;
     - when the server finds a board file that is not the one its history ends on (it was edited outside Yuriful, or Yuriful was stopped halfway through a save), it records the difference as one line whose author is "not recorded". For this it keeps its own copy of the board as it last wrote it, under `.yuriful/`.
-22. A history line names its author as one of: you on a named device, Yuriful itself (the copy of rule 30), or "not recorded". The device's name is this computer's name. Agents are added in Slice 7.
+22. A history line names its author as one of: you on a named device, Yuriful itself (the copy of rule 30), or "not recorded". Agents are added in Slice 7. The device's name is this computer's own name the first time Yuriful starts there, in lower case and without a trailing `.local`; `--device <name>` sets another, and the name is remembered on that computer. The owner's three are `naky` (the Windows PC), `yoru` and `seoyeon` (MacBooks).
+22a. *Open: how the folder travels between those three computers before hosting.* If it stays on one computer, nothing more is needed. If it is shared by Git or a sync tool, this slice also needs: history kept in one file per device, so that two computers never write the same file; line endings fixed so that Git on Windows does not rewrite a board file; names that are safe on Windows and macOS alike; and a rule for the copy a sync tool makes when two computers changed one board. 2a does not start until this is answered, because it decides where the history is written.
 23. History is never trimmed in this slice. How fast it grows is measured before the build (M2).
 
 ### Loading
@@ -65,13 +68,14 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 
 ### The tab and the server
 
-28. The app and its interface are served from one address. A request is answered only when all three hold: it is addressed to this server by its own name (`localhost`, `127.0.0.1` or `[::1]` and its port); it comes from the app's own page or from no page at all; and it carries the vault's access token. Anything else is refused and nothing is read or written. The token is made when the vault is created, kept in `.yuriful/`, and handed to the app's page as a cookie that scripts cannot read and other sites cannot send.
+28. The app and its interface are served from one address. A request is answered only when all three hold: it is addressed to this server by its own name (`localhost`, `127.0.0.1` or `[::1]` and its port); it comes from the app's own page or from no page at all; and it carries the vault's access token. Anything else is refused and nothing is read or written. The token is made the first time Yuriful starts on the folder on this computer, kept in `.yuriful/local/` (rule 6a), and handed to the app's page as a cookie that scripts cannot read and other sites cannot send.
 29. **Yuriful not running.** A save that cannot reach the server shows "Can’t reach Yuriful" in the header. The board stays editable in the tab. The save is tried again by itself (after 2 seconds, then at growing intervals up to 30), and at once on Retry. When the server is back and the board there is still the one this tab last saved, the save goes through. Leaving the tab meanwhile raises the browser's own "changes may not be saved" warning, as an unsaved board does today.
 30. **The first copy.** When a vault with no board is opened in a browser that holds a board at this address, that board and its images are copied into the vault before the canvas becomes editable, and a notice says: "Your board was copied to Yuriful. The copy in this browser is unchanged." Its history starts with one line whose author is Yuriful.
 31. The browser's storage is only read by the copy: nothing in it is written, upgraded or cleaned up.
 32. A browser board that today would open read-only (unreadable, from a newer build, an image that will not load) is not copied. The tab shows it read-only with today's reason, and the vault stays empty. A broken board in the browser never becomes a broken board in the vault.
 33. A vault that already has a board never copies one from the browser, whatever the browser holds.
-34. **Two tabs** behave as today: a tab never overwrites a board changed since it loaded or last saved. It goes read-only with Reload, and what it had not saved is not saved (question 3). The message says "changed in another tab" when Yuriful wrote the change and "changed outside Yuriful" when something else did.
+33a. **The old way of starting, after the copy.** A browser whose board has been copied into a vault remembers that. Started without a folder (`npm run dev`), it opens its own copy read-only and says: "This board now lives in your vault `<folder>`. Start Yuriful on that folder to work on it." A browser that never copied a board works as today. The mark is kept beside the browser's settings, not in the board's storage, so rule 31 still holds.
+34. **Two tabs** behave as today: a tab never overwrites a board changed since it loaded or last saved. It goes read-only with Reload, and what it had not saved is not saved. Opening the second tab read-only at once, with a way to take over, was priced and left for the slice that brings the held connection (Slice 6). The message says "changed in another tab" when Yuriful wrote the change and "changed outside Yuriful" when something else did.
 35. **A board file changed outside Yuriful while it is open** is noticed at the tab's next save or reload, not at the moment it happens. The tab's save is refused and the tab goes read-only as in rule 34. On reload a valid file is the board; an invalid one opens read-only with the reason and is left exactly as found (spec rule 20). Noticing at the moment it happens comes with the file watcher of Slice 5.
 36. **Closing the tab straight after an edit** never loses the edit silently: either it reached the vault, or the browser's leave warning was shown. Whether a save sent as the tab closes arrives is measured before the build (M1).
 
@@ -88,6 +92,7 @@ Every string below is new or changed; the implementer checks them against the `c
 | Read-only, outside change | | This board was changed outside Yuriful, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved. |
 | Notice, first copy | | Your board was copied to `<folder>`. The copy in this browser is unchanged. |
 | Read-only, copy failed | | Your board could not be copied to `<folder>`: `<reason>`. Nothing was changed. Reload to try again. |
+| Read-only, started without a folder after the copy | | This board now lives in your vault `<folder>`. Start Yuriful on that folder to work on it. |
 
 ## Not in this slice
 
@@ -97,20 +102,37 @@ No new package: the server uses what Node has.
 
 ## Worked examples: file names
 
-These are judgements about what you expect to see in a file browser, so they come to you before the build (question 4). The id is the first eight characters of the image's stored id.
+These are judgements about what you expect to see in a file browser. The owner chose names as written for a file that has a name, and tidied names for pasted images (3 December). The id is the first eight characters of the image's stored id.
+
+A file that arrives with a name keeps it:
 
 | The image arrives as | File in `assets/` |
 | --- | --- |
 | `hero-ref.png`, dropped | `hero-ref-3f2a9c1e.png` |
 | `Screenshot 2026-11-30 141233.png` | `Screenshot 2026-11-30 141233-51c09e7f.png` |
 | `IMG_2041.JPG` | `IMG_2041-8b07d2aa.jpg` |
-| pasted from the clipboard (the browser calls it `image.png`) | `image-0d4e6a12.png` |
+| `IMG_2041.JPG` copied in a file browser and pasted (it arrives with its name) | `IMG_2041-c05a18e2.jpg` |
 | the same `hero-ref.png` dropped a second time | a second file, `hero-ref-a71b3350.png` |
 | `moodboard: final?.png` | `moodboard final-9c44e0b3.png` (Windows refuses `:` and `?`) |
 | `ジャケット写真.webp` | `ジャケット写真-e2f08a15.webp` |
 | `cover.png` that is really a JPEG | `cover-77d1c2f4.jpg` (the extension follows the type) |
 | a name 180 characters long | its first 60 characters, then `-4a90b6de.png` |
 | no usable name (empty, or a name Windows reserves such as `CON`) | `image-b3e7719a.png` |
+
+A pasted image is named after where it lands (rule 12a; these examples are with the owner):
+
+| Pasted | File in `assets/` |
+| --- | --- |
+| a screenshot, onto the board "Moodboard", in no frame | `moodboard-0d4e6a12.png` |
+| a second one in the same place | `moodboard-7be3f190.png` |
+| into the frame "Hero" on "Moodboard" | `moodboard-hero-51c09e7f.png` |
+| into the frame "Type & colour" on "Album review: Blonde" | `album-review-blonde-type-colour-9c44e0b3.png` |
+| onto a board still called "Untitled board" | `untitled-board-e2f08a15.png` |
+| into a frame still called "Frame 3" | `moodboard-frame-3-77d1c2f4.png` |
+| onto the board "ジャケット案" | `ジャケット案-4a90b6de.png` (letters of any script are kept) |
+| "Copy image" in a web browser, then pasted | the same rule: it arrives as `image.png` |
+| then the frame is renamed, or the image dragged to another frame | the file keeps the name it was given |
+| a board and frame whose names together pass 60 characters | cut at 60, then the id |
 
 | Board title when first saved | File in `boards/` |
 | --- | --- |
@@ -120,7 +142,7 @@ These are judgements about what you expect to see in a file browser, so they com
 | a title that is only characters a file name cannot hold | `Board.board.jsonl` |
 | a name already taken in `boards/` | `Moodboard 2.board.jsonl` |
 
-The alternative for both is a tidied name: lower case, hyphens for spaces (`screenshot-2026-11-30-141233-51c09e7f.png`, `album-review-blonde.board.jsonl`). It is easier to type in a terminal and loses the name as you wrote it.
+The alternative the owner did not take for named files and boards is a tidied name throughout: lower case, hyphens for spaces (`screenshot-2026-11-30-141233-51c09e7f.png`, `album-review-blonde.board.jsonl`).
 
 ## The grids
 
@@ -262,7 +284,9 @@ Each can be changed by a word from the owner before the briefs go out.
 - **Yuriful starts through the same development server as today.** A packaged server that needs no build tools comes with hosting.
 - **History keeps a second copy of each board** under `.yuriful/` (rule 21), so that a change made outside Yuriful can still be written into the history.
 
-## Questions for the owner
+## Questions for the owner, as answered
+
+Answered 3 December 2026: **1 B, 2 A, 3 A, 4 as written, with pasted images tidied and named after where they land, 5 `127.0.0.1:5173`.** The owner also named three computers (rule 22), which opened rule 22a. The options are kept as the record of what was chosen.
 
 1. **Once your board has been copied into a vault, what should the old way of starting (`npm run dev`, no folder) do?**
    - A. Keep working on the browser's copy, as today. *Adds:* nothing. The two copies drift apart and nothing tells you which one you are on.
