@@ -476,9 +476,6 @@ describe('rule 12 (settled): reduced ids (letters and digits only) and imageIdPa
   })
 
   it('settled reduced-id details: keeps any-script letters/digits, preserves case as written, and gives null for punctuation-only ids', () => {
-    // PLAN QUESTION: For non-ASCII ids containing combining marks (NFD vs NFC, e.g. `cafe\u0301` vs
-    // `café`), the plan does not state whether ids are normalized to NFC before stripping non-\p{L}\p{N}
-    // characters (combining marks are \p{Mn}, not \p{L}). This test uses NFC characters.
     expect(imageIdPart('案-1_写真', [], [])).toBe('案1写真')
     const jpFile = imageFileName({ id: '案-1_写真', name: 'ref.png', type: 'image/png' })
     expect(jpFile).toBe('ref-案1写真.png')
@@ -530,6 +527,58 @@ describe('rule A: findImageFiles matches a board’s images all together', () =>
     for (const files of [[detail, other], [other, detail]]) {
       const m = findImageFiles([id1, id2, idOther], files)
       expect([...m.entries()]).toEqual([[id1, null], [id2, detail], [idOther, other]])
+    }
+  })
+
+  it('three images sharing eight characters: missing one never withholds an unaffected sibling', () => {
+    const id1 = '3f2a9c1e-6000-4000-8000-000000000000'
+    const id2 = '3f2a9c1e-7000-4000-8000-000000000000'
+    const id3 = '3f2a9c1e-8000-4000-8000-000000000000'
+
+    const p1 = imageIdPart(id1, [], [])
+    expect(p1).not.toBeNull()
+    const f1 = imageFileName({ id: id1, name: 'first.png', type: 'image/png' }, p1!)
+    const p2 = imageIdPart(id2, [f1], [id1])
+    expect(p2).not.toBeNull()
+    const f2 = imageFileName({ id: id2, name: 'second.png', type: 'image/png' }, p2!)
+    const p3 = imageIdPart(id3, [f1, f2], [id1, id2])
+    expect(p3).not.toBeNull()
+    const f3 = imageFileName({ id: id3, name: 'third.png', type: 'image/png' }, p3!)
+
+    // All three present -> each maps to its own file
+    for (const files of [[f1, f2, f3], [f3, f2, f1]]) {
+      expect([...findImageFiles([id1, id2, id3], files).entries()]).toEqual([
+        [id1, f1],
+        [id2, f2],
+        [id3, f3],
+      ])
+    }
+
+    // Second missing -> first and second null (both claim f1); third still maps to f3
+    for (const files of [[f1, f3], [f3, f1]]) {
+      expect([...findImageFiles([id1, id2, id3], files).entries()]).toEqual([
+        [id1, null],
+        [id2, null],
+        [id3, f3],
+      ])
+    }
+
+    // Third missing -> first and third null (both claim f1); second still maps to f2
+    for (const files of [[f1, f2], [f2, f1]]) {
+      expect([...findImageFiles([id1, id2, id3], files).entries()]).toEqual([
+        [id1, null],
+        [id2, f2],
+        [id3, null],
+      ])
+    }
+
+    // First missing -> first null; second and third keep their own files
+    for (const files of [[f2, f3], [f3, f2]]) {
+      expect([...findImageFiles([id1, id2, id3], files).entries()]).toEqual([
+        [id1, null],
+        [id2, f2],
+        [id3, f3],
+      ])
     }
   })
 
