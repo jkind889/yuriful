@@ -1,6 +1,6 @@
 # Agent canvas, Slice 2: vault and server
 
-**Status:** rules approved by the owner on 3 December 2026, with the five questions answered (recorded at the end). The names of pasted images (rule 12a) were confirmed the same day. One point is still open: how the folder travels between the owner's three computers (rule 22a). Step 2-0 does not depend on it and has started; 2a waits for it. **Base:** `feat/agent-canvas-slice-2`, cut from Slice 1 at `7a56347e`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 3, 5, 6 and 13), [the Spike 0 findings](agent-canvas-spike-0-findings.md) (S2) and [the Slice 1 plan](agent-canvas-slice-1-plan.md) (the entry handed over with each save).
+**Status:** rules approved by the owner on 3 December 2026, with the five questions answered (recorded at the end). The names of pasted images (rule 12a) were confirmed the same day. One point is still open: how the folder travels between the owner's three computers (rule 22a); 2a waits for it. Step 2-0 is complete: today's store is recorded as 39 tests, reviewed, and the four measurements are in ("Measured before the build: results"). **Base:** `feat/agent-canvas-slice-2`, cut from Slice 1 at `7a56347e`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 3, 5, 6 and 13), [the Spike 0 findings](agent-canvas-spike-0-findings.md) (S2) and [the Slice 1 plan](agent-canvas-slice-1-plan.md) (the entry handed over with each save).
 
 "Spec rule 24" below means a rule of the specification. A bare "rule 24" is a rule of this plan.
 
@@ -43,6 +43,8 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 ### Saving
 
 14. Every save names the revision of the board it was made against, and is refused, with nothing written, when the file is no longer that revision. The revision is a hash of the file's bytes, so a change made by anything at all shows up as a new revision.
+14a. **An ordinary save sends what changed, not the whole board** (measurement M1). The tab sends the operations of Slice 1 and the revision it expects the board to have afterwards. The server applies them to the board it holds, and writes only when the result is exactly the board the tab expected, checked by that revision. When it is not, or when the tab has no operations to send (the very first save, the first copy of rule 30, a list that could not be worked out), the tab sends the whole board. So what the server stores is always a board the tab has named exactly, whichever way it arrived.
+14b. Two saves that reach the server at the same moment are taken one after the other: exactly one of two made against the same revision succeeds (the recorded tests of step 2-0 hold the new store to this).
 15. New images are written first, then the board. A board is never written that refers to an image the vault does not hold.
 16. The board is written to a temporary file beside it, flushed to disk, and moved over the old file in one step. The board file is always either the old board or the new one, never part of each.
 17. On Windows that step is refused while another program has the board file open (Spike 0, S2). The save retries for up to two seconds, then fails as "busy" with nothing written: the header shows "Couldn’t save" with the reason and Retry, as it does today when another tab holds the storage.
@@ -58,7 +60,8 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
     - **iCloud Drive** works on Windows through Apple's iCloud for Windows and syncs by itself once signed in. A file may be kept online only until it is opened, unless the folder is set to "Always keep on this device". Apple says nothing official about folders that start with a dot; people report them being damaged.
     - Either way a dot-folder cannot be relied on to travel. The proposal with the owner: **each computer keeps its own history, under `.yuriful/`, and the board file's first line says which device saved it last.** A change that arrives from another computer is then written into this computer's history as one line naming that device. Nothing but the board file and the images is written by more than one computer. The bolder alternative keeps the history in a folder without a dot, one file per device, so that all three computers see the whole history; it adds joining those files into one order, what to do when two computers changed a board while apart, and a history file that stops travelling once it passes the sync tool's size limit.
     - 2a does not start until this is answered, because it decides where the history is written.
-23. History is never trimmed in this slice. How fast it grows is measured before the build (M2).
+23. **History is written small** (measurement M2). A change to a long text is stored as the part that changed, with the part it replaced, not as the whole text twice. Nothing is lost by this: every line can still be applied forward and taken back. The same small form is what the tab sends in rule 14a. Pass lines, tested: five words added to a 5,000-word card cost under 1 KB in the history, plain or rich; an hour of writing at the rate M2 used stays under 2 MB.
+23a. History is never trimmed in this slice.
 
 ### Loading
 
@@ -81,7 +84,8 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 33a. **The old way of starting, after the copy.** A browser whose board has been copied into a vault remembers that. Started without a folder (`npm run dev`), it opens its own copy read-only and says: "This board now lives in your vault `<folder>`. Start Yuriful on that folder to work on it." A browser that never copied a board works as today. The mark is kept beside the browser's settings, not in the board's storage, so rule 31 still holds.
 34. **Two tabs** behave as today: a tab never overwrites a board changed since it loaded or last saved. It goes read-only with Reload, and what it had not saved is not saved. Opening the second tab read-only at once, with a way to take over, was priced and left for the slice that brings the held connection (Slice 6). The message says "changed in another tab" when Yuriful wrote the change and "changed outside Yuriful" when something else did.
 35. **A board file changed outside Yuriful while it is open** is noticed at the tab's next save or reload, not at the moment it happens. The tab's save is refused and the tab goes read-only as in rule 34. On reload a valid file is the board; an invalid one opens read-only with the reason and is left exactly as found (spec rule 20). Noticing at the moment it happens comes with the file watcher of Slice 5.
-36. **Closing the tab straight after an edit** never loses the edit silently: either it reached the vault, or the browser's leave warning was shown. Whether a save sent as the tab closes arrives is measured before the build (M1).
+36. **Closing the tab straight after an edit** never loses the edit silently: either it reached the vault, or the browser's leave warning was shown. As today, closing inside the half second before a save shows that warning. The save itself is sent the moment the page is hidden, as the small request of rule 14a, marked for the browser to deliver after the page has gone. It leaves at once: it does not wait for a save already on its way, and it does not wait for anything else. M1 measured this form arriving in 480 of 480 closes; the whole board, at 500 items, arrived in none.
+36a. *Known limit.* An image added in the half second before the tab closes is too large to send that way. The leave warning is its only protection, as rule 36 says.
 
 ### Words on screen
 
@@ -208,9 +212,20 @@ The recording runs in Node, not in the simulated browser the other tests use: th
 
 No new surface on the canvas. Outside it: the command's own output (rules 1 to 5), the header's save label and its detail (existing control, new words), one notice (existing notice area), and the read-only banner with two new reasons (existing banner).
 
-## Measured before the build
+## Measured before the build: results
 
-Step 2-0 measures these on this machine and reports the numbers; a rule that depends on one is fixed afterwards.
+Measured on 3 December 2026 by Claude Opus 5.5 on high, on this machine (Windows 11, Node 24.19, Playwright's Chromium, headless). The scripts, raw results and full report are on the throwaway branch `t3/measure-vault-save-history` under `spike/slice-2/`. The coordinator reran M2 and M3 and got the same numbers.
+
+| | Question | Result | What it changed |
+| --- | --- | --- | --- |
+| M1 | Does a save sent as the tab closes arrive? | The browser lets a closing page send 65,536 bytes in all. A 500-item board is 124,880, so the whole board arrived in 0 of 20 closes. The operations alone (0.3 to 1.6 KB) arrived in 480 of 480. | Rules 14a, 36 and 36a |
+| M2 | How fast does history grow? | 22 MB an hour of writing in a 500-word card, 42 MB at 2,000 words, 90 MB for a 2,000-word card with lists and headings. Each save restated the whole text twice. Arranging is 0.3 to 2.4 MB an hour. | Rule 23 |
+| M3 | What does checking each save cost the server? | Applying the operations to a 500-item board takes 2 ms and comparing 0.2 ms. The slow part (5 to 9 ms, with single saves up to 80) was reading whole boards back three times, which rule 14a's check by revision does not do. At 2,000 items applying takes 10 ms. | Rule 14a |
+| M4 | How long do other programs hold a file just written? | 1 rename refused in 12,000, and it went through 51 ms later. | Confirms the two seconds of rule 17 |
+
+Not measured, and said so in the report: a person closing a real Chrome window (the closes were made by the test tool), a tab that is only hidden, and which program held the file in M4. Closing the whole browser the way a crash would sent nothing at all, by any method; that is what the leave warning and the half-second save are for.
+
+The questions as they were put:
 
 - **M1. A save sent as the tab closes.** Edit, then close the tab inside the half-second before the save would have gone, twenty times each on boards of 10, 500 and 2,000 items. Does the edit reach the vault? The browser limits what a closing page may send to about 64 KB, and a 500-item board is about 132 KB. If the whole board cannot be sent, the closing save sends only the operations (under 1 KB for ordinary edits) and the server applies them to the board it holds, which Slice 1 proved exact. If neither holds, this comes back to the owner.
 - **M2. History growth.** Bytes added per save and per hour of real writing in a 2,000-word card, and for an hour of arranging images. Slice 1 chose to keep what was there before in every operation, which doubles a text change. If an hour of writing passes 20 MB, a rule for folding together consecutive saves of the same text is proposed to the owner before 2a's review.
@@ -222,7 +237,8 @@ Step 2-0 measures these on this machine and reports the numbers; a rule that dep
 - **Reused, not rewritten:** `parseDoc`, `serializeDoc`, `isLoadableDoc`, `referencedAssetIds`; the `BoardStore` interface, `RevisionToken`, `tokensMatch` and the error classes; `hydrateBoard`; the autosaver and its states; `diffBoards`, `applyOpsChecked` and the entry of Slice 1. The editor is given a different store and is otherwise untouched apart from the first copy and the new words.
 - **New:** `src/model/boardFile.ts` (pure: a board to the lines of rule 7 and back, used by the tab and the server); `server/` (the vault on disk, the history, the request handler; Node only); `src/persistence/httpBoardStore.ts` (the `BoardStore` the tab uses with a vault); `src/persistence/viewStore.ts` (rule 26); the `vault` command.
 - **The app chooses its store when it starts:** it asks its own address whether a vault is there. With one, it uses the server store; without, the browser store, exactly as today. So `npm run dev` and all 747 existing browser tests are unchanged, and the new browser tests start their own Yuriful on a temporary folder and their own port.
-- **One mechanism for a save:** the tab builds the file's text, so it knows the new revision before the server answers; rules 14, 18 and 19 all read that one hash.
+- **One mechanism for a save:** the tab builds the file's text, so it knows the new revision before the server answers; rules 14, 14a, 18 and 19 all read that one hash. The ordinary save and the save sent as the tab closes are the same request. The hash is worked out without waiting, so that the closing save can leave inside the handler that hears the page being hidden.
+- **One small form for operations:** `src/model/opsCompact.ts` (pure) turns a list of operations into the small form of rule 23 and back, given the board they start from. The tab's requests and the history file both use it. Turning a list into the small form and back gives the same list, swept over the 200 seeds of Slice 1 before any reviewer starts.
 - **Changed interface:** an entry's author becomes `{ kind: 'person'; device: string } | { kind: 'yuriful'; why: 'import' } | { kind: 'unrecorded' }`. Nothing stores the old form, so nothing migrates.
 - **For every agent that works on this slice:** never start the `vault` command on port 5173 or on a folder of the owner's. Tests use a temporary folder and a port of their own.
 
@@ -238,6 +254,7 @@ export interface VaultHarness {
   stop(): Promise<void>                        // stop the server; the folder stays
   start(): Promise<void>                       // start it again on the same folder and port
   stopAfter(step: 'image' | 'temp' | 'move' | 'history' | 'answer'): void   // the next save stops the server after this step
+  history(board?: string): Promise<HistoryLine[]>   // the board's history, with every line's operations in full
 }
 export function startVault(folder?: string): Promise<VaultHarness>
 ```
@@ -292,6 +309,12 @@ Each can be changed by a word from the owner before the briefs go out.
 - **The device's name is the computer's name** (rule 22). A way to rename it comes with hosting.
 - **Yuriful starts through the same development server as today.** A packaged server that needs no build tools comes with hosting.
 - **History keeps a second copy of each board** under `.yuriful/` (rule 21), so that a change made outside Yuriful can still be written into the history.
+
+Made after the measurements of step 2-0:
+
+- **A save sends what changed, not the whole board** (rule 14a). Nothing looks different. It is what lets an edit made just before you close the tab reach the folder: the whole board is too large for the browser to send from a closing page, and the changes are not.
+- **History stores a text change as the part that changed** (rule 23). The plan had said that if an hour of writing passed 20 MB, a rule for folding saves together would come to the owner. It passed 20 MB in every card measured. Storing only the changed part brings an hour to under 2 MB and loses no step of the history, so no saves are folded together and there was no trade to put to the owner.
+- **The leave warning stays as it is today:** closing within half a second of an edit asks whether to leave. The measurements showed the save would usually have arrived anyway; removing the warning would be a change to what a person sees, and is not made here.
 
 ## Questions for the owner, as answered
 
