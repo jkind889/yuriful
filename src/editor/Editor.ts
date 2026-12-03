@@ -64,6 +64,7 @@ import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRe
 import type { CanvasPrefs } from '../model/prefs.ts'
 import { fitImageScale, fitViewport, screenToScene, zoomAround } from '../model/viewport.ts'
 import type { Point, Rect, Size } from '../model/viewport.ts'
+import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
 import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
@@ -348,6 +349,11 @@ export interface EditorOptions {
    * smaller set to stand for a build that does not know a field yet: a board using it opens read-only.
    */
   editableRichFields?: ReadonlySet<RichField>
+  /**
+   * The vault folder's own name when the board is kept in a vault (agent canvas, Slice 2), for the
+   * words that say where a save goes. Absent with the browser's own store.
+   */
+  place?: string
 }
 
 /**
@@ -485,6 +491,10 @@ export class Editor {
   private pan: { button: number; end: () => void } | null = null
   private crop: CropSession | null = null
   private readonly editableRichFields: ReadonlySet<RichField> | undefined
+  /** Where the board is kept, for the words on screen: the vault folder's name, or undefined for this browser. */
+  readonly place: string | undefined
+  /** Rule 12a: images pasted as `image.png`, named after where they land when they are added. */
+  private readonly unnamedPastes = new Set<string>()
   /** Who the wheel gesture in progress belongs to: the board, or the fixed-height text it started on (plan Section 4). */
   private readonly wheel = new WheelLatch()
   /** The last press on the canvas applied a crop (so the double-click it may begin does not reopen one). */
@@ -522,6 +532,7 @@ export class Editor {
     options: EditorOptions = {},
   ) {
     this.editableRichFields = options.editableRichFields
+    this.place = options.place
     this.canvasEl = document.createElement('canvas')
     host.appendChild(this.canvasEl)
     const { width, height } = host.getBoundingClientRect()
@@ -604,7 +615,7 @@ export class Editor {
       onStatus: (save) => {
         const failedNow = save.kind === 'error' && this.state.save.kind !== 'error'
         this.setState({ save })
-        if (failedNow) this.notify('error', `Couldn’t save to this device: ${save.message}`)
+        if (failedNow) this.notify('error', `Couldn’t save to ${this.place ?? 'this device'}: ${save.message}`)
       },
     })
 
@@ -655,7 +666,7 @@ export class Editor {
   }
 
   async init(): Promise<void> {
-    const outcome = await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields)
+    const outcome = await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields, this.place)
     if (this.disposed) return
 
     switch (outcome.kind) {
@@ -673,7 +684,7 @@ export class Editor {
           } catch (e) {
             if (this.disposed) return
             this.showStoredBoard(outcome.doc)
-            this.enterReadOnly(describeLoadFailure(e), e instanceof BoardConflictError)
+            this.enterReadOnly(describeLoadFailure(e, this.place), e instanceof BoardConflictError)
             break
           }
           if (this.disposed) return
@@ -2089,7 +2100,7 @@ export class Editor {
     const onHide = () => {
       if (document.visibilityState !== 'hidden') return
       this.feedback.edgePan.pause()
-      void this.autosaver.flush()
+      this.autosaver.hide() // rule 36: a vault's closing save leaves from here, at once
     }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (this.autosaver.hasUnsavedChanges) {
@@ -2921,6 +2932,8 @@ export class Editor {
       try {
         const { asset, el } = await this.decodeImageFile(file)
         if (this.disposed) return
+        // Rule 12a: a pasted image the browser calls `image.png` has no name of its own; it is named where it lands.
+        if (fromPaste && file.name === 'image.png') this.unnamedPastes.add(asset.id)
         const scale = fitImageScale(el.naturalWidth, el.naturalHeight, maxSide)
         const offset = prepared.length * (24 / zoom)
         prepared.push({
@@ -2974,6 +2987,18 @@ export class Editor {
     }
   }
 
+  /**
+   * Rule 12a: a pasted `image.png` is named after the board and the frame it landed in, once, as
+   * it is added; renaming either or moving the image later leaves the name as it is.
+   */
+  private namePastedImage(assetId: string, owner: string | undefined) {
+    if (!this.unnamedPastes.delete(assetId)) return
+    const asset = this.assets.bytes(assetId)
+    if (!asset) return
+    const frame = owner === undefined ? undefined : this.frameRecords().find((f) => f.id === owner)
+    asset.name = `${pastedImageName(this.state.title, frame ? frame.name : null)}.png`
+  }
+
   /** Adds one imported batch as its own history step. Never called from a Fabric callback. */
   private applyImport(records: readonly ImageRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean } = {}) {
     if (!this.editable || this.busy) return
@@ -2987,7 +3012,9 @@ export class Editor {
       const obj = this.build(rec, (id) => this.assets.get(id))
       if (!obj) continue
       this.canvas.add(obj)
-      setOwner(obj, this.ownerForNew(obj)) // same synchronous step as the add and the commit
+      const owner = this.ownerForNew(obj)
+      setOwner(obj, owner) // same synchronous step as the add and the commit
+      this.namePastedImage(rec.assetId, owner)
       added.push(obj)
     }
     if (added.length === 0) return

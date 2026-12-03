@@ -10,11 +10,12 @@
  * save that names them, once the server has said which (rule 15). Clean-up does nothing (rule 13).
  */
 import { readBoardFile, writeBoardFile } from '../model/boardFile.ts'
-import { DEFAULT_VIEWPORT, referencedAssetIds } from '../model/doc.ts'
+import { referencedAssetIds } from '../model/doc.ts'
 import { newId } from '../model/id.ts'
+import { diffBoards } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
 import { compactOps } from '../model/opsCompact.ts'
-import { DOC_VERSION } from '../model/types.ts'
+import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import { imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
@@ -24,26 +25,32 @@ import {
   StorageBusyError,
   UnreadableBoardError,
   UnstorableBoardError,
+  VaultUnreachableError,
   tokensMatch,
 } from './boardStore.ts'
 import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from './boardStore.ts'
 import { textRevision } from './sha256.ts'
 import type { ImageAnswer, ImageUpload, LoadAnswer, SaveAnswer, SaveRequest, VaultInfo } from './vaultApi.ts'
+import { createViewStore, viewFor } from './viewStore.ts'
+import type { ViewStore } from './viewStore.ts'
 
-/** The server did not answer, or answered in a way that leaves open whether the save was written (rule 29). */
-export class VaultUnreachableError extends Error {
-  constructor(message = 'Can’t reach Yuriful. Changes stay in this tab and save when it is back.') {
-    super(message)
-    this.name = 'VaultUnreachableError'
-  }
-}
+export { VaultUnreachableError } from './boardStore.ts'
+
+/** What a closing page may send, with room to spare under the browser's 64 KB for all such requests (measurement M1). */
+const CLOSING_LIMIT = 60_000
 
 export interface HttpBoardStoreOptions {
   /** The server's address, such as `http://127.0.0.1:5173`; the page's own when absent. */
   baseUrl?: string
   /** Sent as `Authorization: Bearer`. The tab leaves it out: its cookie carries the token. */
   token?: string
+  /** Where this browser keeps its own view of each board (rule 26); the page's local storage when absent. */
+  views?: ViewStore
 }
+
+/** A board nobody has touched (rule 18 and the grid's first row): a new vault writes nothing until the first edit. */
+const untouched = (board: BoardState): boolean =>
+  board.title === DEFAULT_TITLE && board.frames.length === 0 && board.objects.length === 0 && !board.wires?.length && !board.appearance
 
 const stateOf = (doc: BoardDoc): BoardState => ({
   title: doc.title,
@@ -56,7 +63,7 @@ const stateOf = (doc: BoardDoc): BoardState => ({
 function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error {
   switch (answer.error) {
     case 'conflict':
-      return answer.outside ? new BoardConflictError('This board was changed outside Yuriful.') : new BoardConflictError()
+      return answer.outside ? new BoardConflictError('This board was changed outside Yuriful.', true) : new BoardConflictError()
     case 'newer':
       return new NewerBoardError()
     case 'missing':
@@ -90,10 +97,18 @@ export class HttpBoardStore implements BoardStore {
    * file which fits a new image is another image's.
    */
   private readonly held = new Set<string>()
+  /** The board at `last.rev`: what a closing save is worked out from (rule 36). */
+  private lastBoard: BoardState | null = null
+  /** The ordinary save on its way, from the moment its request is made until its answer: a closing save is made against it. */
+  private pending: { board: BoardState; rev: string } | null = null
+  /** The revision of the last closing save sent, so that one hide heard twice sends it once. */
+  private closing: string | null = null
+  private readonly views: ViewStore
 
   constructor(opts: HttpBoardStoreOptions = {}) {
     this.base = (opts.baseUrl ?? '').replace(/\/+$/, '')
     this.headers = opts.token ? { Authorization: `Bearer ${opts.token}` } : {}
+    this.views = opts.views ?? createViewStore()
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -124,6 +139,7 @@ export class HttpBoardStore implements BoardStore {
     this.held.clear()
     if (answer.state === 'empty') {
       this.last = null
+      this.lastBoard = null
       this.boardId = null
       return null
     }
@@ -133,6 +149,7 @@ export class HttpBoardStore implements BoardStore {
     this.boardId = read.meta.id
     const canonical = writeBoardFile(read.board, { id: read.meta.id, savedBy: answer.device })
     this.last = { rev: answer.rev, canonical: canonical === null ? answer.rev : textRevision(canonical) }
+    this.lastBoard = read.board
 
     // An image whose file is missing is left out; the editor then opens the board read-only (rule 24).
     const assets = new Map<string, StoredAsset>()
@@ -146,7 +163,8 @@ export class HttpBoardStore implements BoardStore {
         this.held.add(id)
       }),
     )
-    const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: { ...DEFAULT_VIEWPORT } }
+    // Rules 26 and 27: the view is this browser's own for this board, or the default.
+    const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
     return { doc, assets, token: { kind: 'rev', rev: answer.rev } }
   }
 
@@ -160,6 +178,10 @@ export class HttpBoardStore implements BoardStore {
     }
     if (expected.kind === 'rev' && this.boardId === null) await this.fetchInfo()
     const id = expected.kind === 'absent' ? (this.newBoardId ??= newId()) : (this.boardId ?? newId())
+    // Rule 26: the view is kept in this browser, whatever happens to the save.
+    this.views.set(id, doc.viewport)
+    // Rule 18 for a new vault: nothing is written until the first edit.
+    if (expected.kind === 'absent' && untouched(board)) return expected
     const text = writeBoardFile(board, { id, savedBy: this.device ?? '' })
     if (text === null) throw new UnstorableBoardError()
     const rev = textRevision(text)
@@ -180,6 +202,16 @@ export class HttpBoardStore implements BoardStore {
       ...(entry && { author: entry.author, at: entry.at }),
     }
 
+    this.pending = { board, rev }
+    try {
+      return await this.send(request, text, board, id, bytes, base, mine)
+    } finally {
+      if (this.pending?.rev === rev) this.pending = null
+    }
+  }
+
+  /** The images the vault lacks, then the save itself (rules 14a and 15). */
+  private async send(request: SaveRequest, text: string, board: BoardState, id: string, bytes: AssetBytes, base: string | null, mine: string[]): Promise<RevisionToken> {
     // Rule 15: images new to this tab go first, all of them or none (a refusal below then writes nothing).
     const ids = [...referencedAssetIds(board.objects)]
     const fresh = ids.filter((assetId) => !this.held.has(assetId)).map((assetId) => ({ assetId, asset: bytes(assetId) }))
@@ -200,11 +232,68 @@ export class HttpBoardStore implements BoardStore {
       answer = await this.post(request)
     }
     if (!answer.ok) throw errorOf(answer)
-    this.lost.clear()
+    // A closing save made against this one (rule 36) may still arrive: the next save names it, as rule 19 does.
+    for (const key of [...this.lost.keys()]) if (key !== answer.rev) this.lost.delete(key)
     this.boardId = id
     this.newBoardId = null
     this.last = { rev: answer.rev, canonical: answer.rev }
+    this.lastBoard = board
     return { kind: 'rev', rev: answer.rev }
+  }
+
+  /**
+   * Rule 36: the closing save. Sent at once, marked for the browser to deliver after the page has
+   * gone, as the small request of rule 14a: what changed since the board the server will hold when it
+   * arrives. That is the board of the save already on its way when there is one (requests are taken
+   * one at a time, and that one was sent first), otherwise the board last loaded or saved. A new
+   * vault's first board is small and goes whole. It is never awaited; if the page stays, its revision
+   * is kept as one whose answer did not come, so the next save carries on from it either way (rule 19).
+   * Nothing is sent for a board naming an image the vault does not hold yet (rule 36a).
+   */
+  sendClosing(doc: BoardDoc, expected: RevisionToken): boolean {
+    if (expected.kind === 'legacy' || this.device === null) return false
+    const from: { board: BoardState | null; rev: string | null } | null =
+      this.pending ??
+      (expected.kind === 'rev' && this.last?.rev === expected.rev && this.lastBoard ? { board: this.lastBoard, rev: expected.rev }
+      : expected.kind === 'absent' && this.last === null ? { board: null, rev: null }
+      : null)
+    if (!from) return false
+    const id = from.rev === null ? (this.newBoardId ??= newId()) : this.boardId
+    if (id === null) return false
+    this.views.set(id, doc.viewport)
+    const board = stateOf(doc)
+    if ([...referencedAssetIds(board.objects)].some((assetId) => !this.held.has(assetId))) return false
+    const text = writeBoardFile(board, { id, savedBy: this.device })
+    if (text === null) return false
+    const rev = textRevision(text)
+    if (rev === from.rev || rev === this.closing) return false
+    let request: SaveRequest
+    if (from.board) {
+      let ops
+      try {
+        ops = diffBoards(from.board, board)
+      } catch {
+        return false
+      }
+      if (ops.length === 0) return false
+      request = { base: from.rev, rev, ops: compactOps(ops), at: Date.now() }
+    } else {
+      if (untouched(board)) return false
+      request = { base: null, rev, text, at: Date.now() }
+    }
+    const body = JSON.stringify(request)
+    if (new TextEncoder().encode(body).length > CLOSING_LIMIT) return false
+    try {
+      void globalThis
+        .fetch(`${this.base}/api/save`, { method: 'POST', keepalive: true, headers: { ...this.headers, 'Content-Type': 'application/json' }, body })
+        .catch(() => {})
+    } catch {
+      return false
+    }
+    this.closing = rev
+    const key = from.rev ?? ''
+    this.lost.set(key, (this.lost.get(key) ?? new Set()).add(rev))
+    return true
   }
 
   private async post(request: SaveRequest): Promise<SaveAnswer> {

@@ -155,6 +155,18 @@ export function readHistory(folder: string, device: string, boardFile?: string):
   return file ? replay(historyPathOf(path.join(folder, '.yuriful', 'local', deviceName(device)), file)).lines : []
 }
 
+/** Rule 2, looked at without touching anything: why this folder cannot be opened as a vault, or null. */
+export function vaultRefusal(folder: string, init = false): VaultError | null {
+  const root = path.resolve(folder)
+  if (!fs.existsSync(root)) return null // created when opened
+  if (!fs.statSync(root).isDirectory()) return new VaultError('not-a-folder', `${root} is a file, not a folder.`)
+  const names = fs.readdirSync(root).map((n) => n.toLowerCase())
+  if (names.length > 0 && !names.includes('boards') && !names.includes('.yuriful') && !init) {
+    return new VaultError('not-a-vault', `${path.basename(root)} already holds files and is not a Yuriful folder. Add --init if this is the folder you meant.`)
+  }
+  return null
+}
+
 export class Vault {
   readonly name: string
   private readonly boards: string
@@ -183,12 +195,9 @@ export class Vault {
    */
   static async open(folder: string, opts: VaultOptions = {}): Promise<Vault> {
     const root = path.resolve(folder)
-    if (fs.existsSync(root) && !fs.statSync(root).isDirectory()) throw new VaultError('not-a-folder', `${root} is a file, not a folder.`)
+    const refused = vaultRefusal(root, opts.init)
+    if (refused) throw refused
     fs.mkdirSync(root, { recursive: true }) // rule 2: a folder that does not exist is created
-    const names = fs.readdirSync(root).map((n) => n.toLowerCase())
-    if (names.length > 0 && !names.includes('boards') && !names.includes('.yuriful') && !opts.init) {
-      throw new VaultError('not-a-vault', `${path.basename(root)} already holds files and is not a Yuriful folder. Add --init if this is the folder you meant.`)
-    }
     const device = deviceName(opts.device)
     fs.mkdirSync(path.join(root, 'boards'), { recursive: true })
     fs.mkdirSync(path.join(root, 'assets'), { recursive: true })

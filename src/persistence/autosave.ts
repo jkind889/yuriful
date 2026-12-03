@@ -2,7 +2,7 @@ import { diffBoards } from '../model/ops.ts'
 import type { BoardState, Op } from '../model/ops.ts'
 import { DEFAULT_TITLE } from '../model/types.ts'
 import type { BoardDoc, SaveState } from '../model/types.ts'
-import { ABSENT, BoardConflictError, NewerBoardError } from './boardStore.ts'
+import { ABSENT, BoardConflictError, NewerBoardError, VaultUnreachableError } from './boardStore.ts'
 import type { AssetBytes, BoardStore, OpEntry, RevisionToken } from './boardStore.ts'
 
 export interface AutosaverOptions {
@@ -28,6 +28,13 @@ export const NEWER_BUILD_MESSAGE =
 
 export const CONFLICT_MESSAGE =
   'This board was changed in another tab, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved.'
+
+/** Rules 34 and 35: a vault's board file changed by something other than Yuriful. */
+export const OUTSIDE_CHANGE_MESSAGE =
+  'This board was changed outside Yuriful, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved.'
+
+/** Rule 29: how long to wait before trying again a save that could not reach Yuriful, by attempt; the last repeats. */
+export const UNREACHABLE_RETRY_MS: readonly number[] = [2000, 4000, 8000, 16000, 30000]
 
 /** A board and the revision that holds it: what the next save's entry starts from. */
 interface Base {
@@ -63,6 +70,8 @@ export class Autosaver {
    * without the board itself: no entry is produced then, rather than a wrong one.
    */
   private base: Base | null = null
+  /** Rule 29: saves in a row that could not reach Yuriful; the next try waits longer each time. */
+  private unreachable = 0
 
   private readonly debounceMs: number
   private readonly now: () => number
@@ -134,6 +143,24 @@ export class Autosaver {
   }
 
   /**
+   * The page is being hidden, perhaps for good (rule 36). A store that can sends the closing save at
+   * once, from this handler, without waiting for a save already on its way; then the board is saved
+   * as it always was on page hide. With the browser's own store this is `flush` and nothing more.
+   */
+  hide(): void {
+    if (this.disabled || !this.armed || this.disposed) return
+    const { store } = this.opts
+    if (store.sendClosing && this.hasUnsavedChanges) {
+      try {
+        store.sendClosing(this.opts.getDoc(), this.token)
+      } catch {
+        /* the save below still runs */
+      }
+    }
+    void this.flush()
+  }
+
+  /**
    * Disarms the saver for good (the editor is going away and its canvas will be cleared, so
    * `getDoc` would describe an empty board). No timer is scheduled again; marking dirty,
    * flushing, retrying and saving do nothing; and a save already in flight is left to finish
@@ -155,10 +182,10 @@ export class Autosaver {
     this.opts.onStatus(s)
   }
 
-  private save(): Promise<void> {
+  private save(automatic = false): Promise<void> {
     if (!this.armed || this.disabled) return Promise.resolve()
     if (this.inFlight) return this.inFlight
-    this.inFlight = this.run().finally(() => {
+    this.inFlight = this.run(automatic).finally(() => {
       this.inFlight = null
     })
     return this.inFlight
@@ -177,9 +204,10 @@ export class Autosaver {
     }
   }
 
-  private async run(): Promise<void> {
+  /** `automatic`: a try of rule 29 made by itself, which keeps "Can’t reach Yuriful" showing while it runs. */
+  private async run(automatic = false): Promise<void> {
     this.changedWhileSaving = false
-    this.setStatus({ kind: 'saving' })
+    if (!(automatic && this.status.kind === 'error')) this.setStatus({ kind: 'saving' })
     try {
       // One board is both compared and saved: a change made after this line belongs to the next save.
       const doc = this.opts.getDoc()
@@ -196,7 +224,7 @@ export class Autosaver {
       if (this.disabled || this.disposed) return // switched off while the save was in flight; its reason stays visible
       if (e instanceof BoardConflictError || e instanceof NewerBoardError) {
         // Never overwrite, never retry: what is stored now is the truth, and it is not ours.
-        const message = e instanceof NewerBoardError ? NEWER_BUILD_MESSAGE : CONFLICT_MESSAGE
+        const message = e instanceof NewerBoardError ? NEWER_BUILD_MESSAGE : e.outside ? OUTSIDE_CHANGE_MESSAGE : CONFLICT_MESSAGE
         this.disable(message)
         this.opts.onConflict?.(message)
         return
@@ -204,14 +232,29 @@ export class Autosaver {
       // Everything else (quota, missing image bytes, storage held by another tab) wrote
       // nothing and can be retried.
       const message = e instanceof Error && e.message ? e.message : 'Unknown storage error.'
+      if (e instanceof VaultUnreachableError) {
+        // Rule 29: tried again by itself, after 2 seconds and then at growing intervals up to 30.
+        this.setStatus({ kind: 'error', message, unreachable: true })
+        const wait = UNREACHABLE_RETRY_MS[Math.min(this.unreachable, UNREACHABLE_RETRY_MS.length - 1)]!
+        this.unreachable++
+        if (this.changedWhileSaving || this.timer !== null) return // an edit since has its own save coming
+        this.timer = this.setTimer(() => {
+          this.timer = null
+          void this.save(true)
+        }, wait)
+        return
+      }
+      this.unreachable = 0
       this.setStatus({ kind: 'error', message })
       return
     }
+    this.unreachable = 0
     if (this.disabled || this.disposed) return // disposed: never reschedule (the next getDoc would be an emptied canvas)
     if (this.changedWhileSaving) {
       this.markDirty()
     } else {
-      this.setStatus({ kind: 'saved', at: this.now() })
+      // A store that wrote nothing for an untouched new board (a vault, rule 18) leaves the board new.
+      this.setStatus(this.token.kind === 'absent' ? { kind: 'new' } : { kind: 'saved', at: this.now() })
     }
   }
 }

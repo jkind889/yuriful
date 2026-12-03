@@ -516,6 +516,53 @@ export function findImageFiles(ids: Iterable<string>, fileNames: readonly string
 
 **What stays a known limit.** Ids made by hand that differ only in punctuation or only in upper and lower case cannot both have a file (rules 4 and 6). The app never makes such ids.
 
+### Settled while 2c was built
+
+What the command and the tab do where the rules left room. Each line says what it means for the person using Yuriful.
+
+**Starting and stopping**
+
+- **The order of a start:** the arguments are read; the folder is looked at without being touched; the port is taken; only then is the vault opened and anything created; the app is attached; the one ready line is printed (`Yuriful is running on <folder> at http://127.0.0.1:<port>`). So every refusal leaves the folder as it was.
+- **The port counts as taken when anything answers on it over IPv4 or IPv6.** `npm run dev` may listen on either, and without this a vault could start beside it on the same port number.
+- **It needs Node 20.19, 22.12 or newer** (what the development server needs) and says so in one line on an older Node. The command is TypeScript loaded through the development server's own loader, started by a small plain-JavaScript file, `server/vault.mjs`.
+- **It keeps its own cache of the app's dependencies** (`node_modules/.vite-vault`), so starting a vault never disturbs a running `npm run dev`.
+- **Hot reload is off in a vault** (one switch, `HOT_RELOAD` in `server/command.ts`; *the owner has been asked and may turn it on*). With it on, the page reloads by itself when Yuriful comes back after a stop; with unsaved edits the browser then asks whether to reload, and answering Reload loses an image added while Yuriful was stopped. Off, the tab stays as it is and saves by itself, as rule 29 says. The cost: a change to Yuriful's own code reaches an open vault tab only after a reload by hand. `npm run dev` keeps hot reload.
+- *Trap for whoever upgrades the development server:* with hot reload off the command serves its own small stand-in for the server's browser client (`server/quietClient.ts`), because the real one reconnects and reloads the page even when told not to. If an upgrade makes the app's modules ask that client for something the stand-in lacks, the page will not load in a vault; every vault browser test fails at once when that happens.
+- *Trap:* code the command loads cannot load another module later, while it runs (the loader is closed once the command has started). Nothing does.
+
+**Where the board is kept**
+
+- **The app asks once, as it starts.** A vault that answers but refuses the tab (the token cookie is missing) counts as no answer: the tab shows "Can’t reach Yuriful. Reload to try again.", and the reload sets the cookie again. The browser's own board is never opened in its place.
+- **The view** is kept by the vault's store, in the browser's own storage under `yuriful.view.v1.<board id>`. The editor is not changed for it. With the browser's storage the view stays inside the board, as today.
+- **A new vault writes nothing until the first edit, panning included.** The header keeps saying "Not saved yet" on a board nobody has touched.
+
+**Yuriful not running (rule 29)**
+
+- The save is tried again by itself after 2, 4, 8, 16 and 30 seconds, then every 30. While those tries run the header stays on "Can’t reach Yuriful" and does not flicker to "Saving…".
+
+**The closing save (rule 36)**
+
+- It is made against the board the server will hold when it arrives: the board of the save already on its way when there is one (the server takes requests one at a time, and that one was sent first), otherwise the board last loaded or saved. If it arrives first it is refused and writes nothing; the leave warning was already shown, since a save on its way counts as unsaved.
+- If the page stays open after all (a switch to another tab), the tab treats the closing save as one whose answer never came, so its next save finds it there and carries on (rule 19). The tab never goes read-only because of its own closing save.
+- It is not sent for a board naming an image the vault does not hold yet (rule 36a), nor when it would be over 60,000 bytes.
+- The ordinary save is still made as the page hides, as today. In the test browser that one also arrives, so the browser tests show that an edit made just before closing reaches the file, and a unit test holds the closing save to being marked for delivery after the page has gone.
+
+**Words changed for a vault** (with the browser's storage every string is as before)
+
+- "Saved to `<folder>`" and "Nothing on this board yet. Changes save automatically to `<folder>`."
+- The notice "Couldn’t save to `<folder>`: …" where it said "to this device".
+- A board file held by another program when the tab opens: "`<file>` is open in another program. Close it there, then Reload."
+- Any other failure to open: "`<folder>` is unavailable (…). The board is read-only because changes could not be saved." where it said "Local storage is unavailable".
+- "This board was changed outside Yuriful, so this tab stopped saving. …" and "Can’t reach Yuriful. Reload to try again."
+
+**The tests**
+
+- One existing browser test needed a wait: `e2e/links.spec.ts` read the page straight after a reload, having waited only for the browser's storage. The app now asks its one question before it opens a board, so the test's read came first eight times in ten. Nothing differs for a person; the test now waits for the card. Every other reload and visit in the existing tests (about 80) already waited on the app.
+- The tests inside each vault browser file run one after another, so at most two Yuriful servers start at once in a full run.
+- Broken on purpose by the coordinator, each caught: the fallback to the browser's board when there is no answer; the wording of an outside change; the end of input stopping Yuriful; the folder touched before the port is looked at; nothing sent as the page hides. Two breaks pass the rule tests and are caught by the implementer's own: only the closing save removed (the ordinary save on hide arrives in the test browser), and hot reload switched on (the rule test looks before the reload comes; the implementer's waits three seconds more).
+
+*Not verified:* macOS; a real person closing a real Chrome window.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts

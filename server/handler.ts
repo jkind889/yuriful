@@ -59,11 +59,17 @@ function originOf(referer: string): string {
   }
 }
 
+/** Rule 28, first part: the request is addressed to this server by its own name and port. */
+export function addressedToSelf(req: IncomingMessage): boolean {
+  const m = LOOPBACK_HOST.exec(req.headers.host ?? '')
+  return m !== null && Number(m[1] ?? 80) === req.socket.localPort
+}
+
 /** Rule 28: why this request is refused, or null when it may be answered. */
 export function refusal(req: IncomingMessage, token: string): { status: number; error: string } | null {
   const port = req.socket.localPort
   const own = (m: RegExpExecArray | null) => m !== null && Number(m[1] ?? 80) === port
-  if (!own(LOOPBACK_HOST.exec(req.headers.host ?? ''))) return { status: 403, error: 'This server answers only to its own address.' }
+  if (!addressedToSelf(req)) return { status: 403, error: 'This server answers only to its own address.' }
   const origin = req.headers.origin
   if (origin !== undefined && !own(LOOPBACK_ORIGIN.exec(origin))) return { status: 403, error: 'This server answers only its own page.' }
   // Without an Origin, a Referer that names another site still says where the request came from.

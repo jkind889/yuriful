@@ -54,11 +54,28 @@ export class NewerBoardError extends Error {
   }
 }
 
-/** The stored board is not the one this tab loaded or last saved. Nothing was written. */
+/**
+ * The stored board is not the one this tab loaded or last saved. Nothing was written. `outside` is
+ * true when something other than Yuriful changed it (a vault's board file edited in another
+ * program; rules 34 and 35), false when another tab did.
+ */
 export class BoardConflictError extends Error {
-  constructor(message = 'This board was changed in another tab.') {
+  readonly outside: boolean
+  constructor(message = 'This board was changed in another tab.', outside = false) {
     super(message)
     this.name = 'BoardConflictError'
+    this.outside = outside
+  }
+}
+
+/**
+ * Yuriful's server could not be reached, or answered in a way that leaves open whether the save was
+ * written (rule 29). Retry later.
+ */
+export class VaultUnreachableError extends Error {
+  constructor(message = 'Can’t reach Yuriful. Changes stay in this tab and save when it is back.') {
+    super(message)
+    this.name = 'VaultUnreachableError'
   }
 }
 
@@ -121,6 +138,13 @@ export interface BoardStore {
   save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken>
   /** Best-effort cleanup of asset bytes the document no longer references. Does nothing when `expected` is stale. */
   pruneAssets(keep: ReadonlySet<string>, expected: RevisionToken): Promise<void>
+  /**
+   * Rule 36: the closing save, sent at once from the handler that hears the page being hidden,
+   * small enough for the browser to deliver after the page has gone, and not waiting for a save
+   * already on its way. Its answer is never awaited. A store without it (the browser's own) saves
+   * on page hide as it always has. False when nothing was sent.
+   */
+  sendClosing?(doc: BoardDoc, expected: RevisionToken): boolean
 }
 
 const DB_NAME = 'yuriful'

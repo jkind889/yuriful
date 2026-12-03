@@ -13,20 +13,21 @@ interface StatusView {
   detail?: string
 }
 
-export function describeSave(s: SaveState): StatusView {
+/** `place` is the vault folder's own name when the board is kept in a vault; absent for this browser's storage. */
+export function describeSave(s: SaveState, place?: string): StatusView {
   switch (s.kind) {
     case 'loading':
       return { label: 'Loading…', tone: 'idle' }
     case 'new':
-      return { label: 'Not saved yet', tone: 'idle', detail: 'Nothing on this board yet. Changes save automatically on this device.' }
+      return { label: 'Not saved yet', tone: 'idle', detail: `Nothing on this board yet. Changes save automatically ${place === undefined ? 'on this device' : `to ${place}`}.` }
     case 'dirty':
       return { label: 'Unsaved changes', tone: 'pending' }
     case 'saving':
       return { label: 'Saving…', tone: 'pending' }
     case 'saved':
-      return { label: 'Saved on this device', tone: 'ok' }
+      return { label: place === undefined ? 'Saved on this device' : `Saved to ${place}`, tone: 'ok' }
     case 'error':
-      return { label: 'Couldn’t save', tone: 'bad', detail: s.message }
+      return { label: s.unreachable ? 'Can’t reach Yuriful' : 'Couldn’t save', tone: 'bad', detail: s.message }
     case 'unavailable':
       return { label: 'Not saving', tone: 'bad', detail: s.message }
   }
@@ -52,7 +53,7 @@ export function Header({ editor }: { editor: Editor | null }) {
     }
   }
 
-  const status = state ? describeSave(state.save) : describeSave({ kind: 'loading' })
+  const status = state ? describeSave(state.save, editor?.place) : describeSave({ kind: 'loading' })
 
   return (
     <header className="header">

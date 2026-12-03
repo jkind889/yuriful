@@ -117,6 +117,49 @@ async function markIsLive(mark: RunningMark): Promise<boolean> {
   return typeof mark.port === 'number' && mark.port > 0 ? answersOn(mark.port) : true
 }
 
+/**
+ * Rule 5, looked at without touching anything: a live Yuriful on this folder on this computer,
+ * whatever device name it runs as, or null.
+ */
+export async function findRunning(folder: string): Promise<VaultError | null> {
+  const localRoot = path.join(folder, '.yuriful', 'local')
+  let dirs: string[]
+  try {
+    dirs = fs.readdirSync(localRoot, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
+  } catch {
+    return null
+  }
+  for (const dir of dirs) {
+    const found = readJson(path.join(localRoot, dir, 'running.json'))
+    if (found && (await markIsLive(found))) return runningError(found, path.basename(folder))
+  }
+  return null
+}
+
+const runningError = (found: RunningMark, folderName: string): VaultError => {
+  const where = typeof found.port === 'number' ? ` at http://127.0.0.1:${found.port}` : ''
+  return new VaultError('running', `Yuriful is already running on ${folderName}${where} (process ${String(found.pid)}).`)
+}
+
+/**
+ * Point 5 of the 2c section: a device name given with `--device` is remembered on this computer, in
+ * a file named by the computer's own name (`.yuriful/local/<computer>.device`), so two computers
+ * sharing the folder never write the same file.
+ */
+const rememberedDeviceFile = (folder: string): string => path.join(folder, '.yuriful', 'local', `${deviceName()}.device`)
+
+/** The device name remembered on this computer for this folder, or null. */
+export function rememberedDevice(folder: string): string | null {
+  const name = readOrNull(rememberedDeviceFile(folder))?.toString('utf8').trim() ?? ''
+  return name === '' ? null : deviceName(name)
+}
+
+export function rememberDevice(folder: string, device: string): void {
+  if (rememberedDevice(folder) === device) return
+  fs.writeFileSync(rememberedDeviceFile(folder), `${device}
+`)
+}
+
 export interface Running {
   /** Writes the port into the mark once the server listens, so the next start can tell a live one. */
   announce(port: number): void
@@ -130,10 +173,7 @@ export interface Running {
 export async function markRunning(dir: string, folderName: string): Promise<Running> {
   const file = path.join(dir, 'running.json')
   const found = readJson(file)
-  if (found && (await markIsLive(found))) {
-    const where = typeof found.port === 'number' ? ` at http://127.0.0.1:${found.port}` : ''
-    throw new VaultError('running', `Yuriful is already running on ${folderName}${where} (process ${String(found.pid)}).`)
-  }
+  if (found && (await markIsLive(found))) throw runningError(found, folderName)
   const instance = randomUUID()
   const write = (port?: number) =>
     fs.writeFileSync(file, `${JSON.stringify({ pid: process.pid, host: os.hostname(), instance, ...(port !== undefined && { port }), startedAt: Date.now() })}\n`)
