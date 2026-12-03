@@ -92,9 +92,8 @@ export class HttpBoardStore implements BoardStore {
   private readonly lost = new Map<string, Set<string>>()
   /**
    * Rule 15: the images the vault holds in files of their own, as far as this tab knows: loaded from
-   * them, or sent and taken. Any other image is sent before the save that first names it, because a
-   * file name holds only the beginning of an id and the server cannot tell from names alone that a
-   * file which fits a new image is another image's.
+   * them, or sent and taken. Any other image is sent before the save that first names it; the server
+   * writes it only when no file in assets/ holds its whole id already (rules 12 and 13).
    */
   private readonly held = new Set<string>()
   /** The board at `last.rev`: what a closing save is worked out from (rule 36). */

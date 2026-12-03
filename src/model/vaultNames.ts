@@ -10,15 +10,14 @@
  *
  * An image is found by the id in its file name: whatever follows the last `-` before the extension.
  * The id is written there as its letters and digits only (`reducedId`), so the hyphens of the
- * app's UUIDs are never taken for that last `-`, and a file's id part is compared with an id
- * reduced the same way. Eight characters of the reduced id, or more where eight would be shared;
- * a reduced id shorter than eight is written whole and matches only itself.
+ * app's UUIDs are never taken for that last `-`. The whole reduced id is written, and a file is an
+ * image's only when its id part is exactly that image's reduced id, case included (the owner's
+ * choice of 3 December 2026: "The whole id in an image's name").
  */
 
 const REFUSED = /[<>:"/\\|?*\p{Cc}]/gu
 const RESERVED = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i
 const NAME_MAX = 60
-const ID_LENGTH = 8
 
 /** The type each extension Yuriful writes stands for, and back. */
 const TYPES: ReadonlyArray<[type: string, ext: string]> = [
@@ -62,7 +61,7 @@ function extensionOf(type: string, ownExt: string): string {
 }
 
 /** An id as it is written into a file name: its letters and digits only. */
-const reducedId = (id: string): string => String(id).replace(/[^\p{L}\p{N}]/gu, '')
+export const reducedId = (id: string): string => String(id).replace(/[^\p{L}\p{N}]/gu, '')
 
 /** The id part of a file name: whatever follows the last `-` before the extension, or null when it has no `-`. */
 export function idPartOf(fileName: string): string | null {
@@ -74,16 +73,15 @@ export function idPartOf(fileName: string): string | null {
 
 /**
  * Rule 12: `<name>-<id>.<ext>`. The image's own name without its extension, as written but made
- * safe (`image` when nothing usable is left); eight characters of its reduced id, or all of a shorter one;
- * an extension that follows its type. `idPart` is for the server, from `imageIdPart`, when eight
- * characters are already taken by another image.
+ * safe (`image` when nothing usable is left); every letter and digit of its id, in order and case;
+ * an extension that follows its type.
  */
-export function imageFileName(asset: { id: string; name: string; type: string }, idPart?: string): string {
+export function imageFileName(asset: { id: string; name: string; type: string }): string {
   const name = String(asset.name ?? '')
   const dot = name.lastIndexOf('.')
   const stem = dot >= 0 ? name.slice(0, dot) : name
   const ext = extensionOf(asset.type, dot >= 0 ? name.slice(dot + 1) : '')
-  return `${safeName(stem) || 'image'}-${reducedId(idPart ?? reducedId(asset.id).slice(0, ID_LENGTH))}.${ext}`.normalize('NFC')
+  return `${safeName(stem) || 'image'}-${reducedId(asset.id)}.${ext}`.normalize('NFC')
 }
 
 /** The image type a file name stands for; '' when its extension is not an image type Yuriful writes. */
@@ -140,28 +138,21 @@ function filesByPart(fileNames: readonly string[]): Map<string, string[]> {
   return index
 }
 
-/**
- * The one matching rule. A part of eight or more characters fits a reduced id that begins with it,
- * and the longest fitting part wins; a shorter part fits only the whole reduced id. Two files with
- * the winning part, or none, give null.
- */
+/** The one file whose id part is exactly this id's letters and digits, or null when none is, two are, or the id has none. */
 function candidate(id: string, index: Map<string, string[]>): string | null {
   const reduced = typeof id === 'string' ? reducedId(id) : ''
-  if (reduced === '') return null
-  let files = reduced.length < ID_LENGTH ? index.get(reduced) : undefined
-  for (let n = reduced.length; n >= ID_LENGTH && !files; n--) files = index.get(reduced.slice(0, n))
+  const files = reduced === '' ? undefined : index.get(reduced)
   return files?.length === 1 ? (files[0] as string) : null
 }
 
 /**
  * Which of `fileNames` holds the image with this id, answered for this one id on its own, or null
- * when none does or the names cannot tell (then it counts as missing; never a guess). Each file's id
- * part is compared with the reduced id: a part of eight or more characters matches when the reduced
- * id begins with it, and the longest such part wins; a shorter part matches only the whole reduced
- * id. Two files with the longest part give null, and so does an id with no letter or digit.
+ * when none does or the names cannot tell (then it counts as missing; never a guess). A file holds
+ * the image when its id part is exactly the reduced id, upper and lower case as written. Two files
+ * with that id part give null, and so does an id with no letter or digit.
  *
- * A board is loaded with `findImageFiles`, never with this one image at a time: with a file not yet
- * arrived, one id alone can fit another image's file.
+ * A board is loaded with `findImageFiles`, which also gives no file to two of its images whose ids
+ * have the same letters and digits.
  */
 export function findImageFile(id: string, fileNames: readonly string[]): string | null {
   return candidate(id, filesByPart(fileNames))
@@ -170,7 +161,7 @@ export function findImageFile(id: string, fileNames: readonly string[]): string 
 /**
  * A board's images matched to files all together: one entry per distinct id, in the order given.
  * Each id's candidate is what `findImageFile` gives; a file that is the candidate of two or more
- * ids is given to none of them, so a picture that has not arrived never shows as another picture.
+ * ids (ids with the same letters and digits, such as `a-1` and `a1`) is given to none of them.
  */
 export function findImageFiles(ids: Iterable<string>, fileNames: readonly string[]): Map<string, string | null> {
   const index = filesByPart(fileNames)
@@ -182,31 +173,3 @@ export function findImageFiles(ids: Iterable<string>, fileNames: readonly string
   return found
 }
 
-/**
- * For the server: the id part a new image file needs so that `findImageFile` finds it, and finds
- * every other image where it did before. Works on reduced ids throughout, so it never holds a `-`.
- * It is the shortest beginning of the reduced id, eight characters or more, longer than any part in
- * `fileNames` that the reduced id begins with (a file no board uses any more counts too), and the
- * beginning of no other id in `otherIds` (the other images the vault knows). A reduced id shorter
- * than eight is its own part.
- *
- * Null when no part can tell this id from another: an id with no letter or digit, two ids that
- * reduce to the same text, or a reduced id that is the beginning of another's. The app never makes
- * such ids (a known limit).
- */
-export function imageIdPart(id: string, fileNames: readonly string[], otherIds: Iterable<string>): string | null {
-  const reduced = reducedId(id)
-  const others = [...otherIds].filter((o) => o !== id).map(reducedId)
-  if (reduced === '' || others.includes(reduced)) return null
-  if (reduced.length < ID_LENGTH) return reduced
-  let shortest = ID_LENGTH
-  for (const file of fileNames) {
-    const part = idPartOf(file)
-    if (part !== null && part.length >= ID_LENGTH && reduced.startsWith(part)) shortest = Math.max(shortest, part.length + 1)
-  }
-  for (let n = shortest; n <= reduced.length; n++) {
-    const part = reduced.slice(0, n)
-    if (!others.some((o) => o.startsWith(part))) return part
-  }
-  return null
-}

@@ -178,7 +178,7 @@ describe('a save cut short, at the vault (the grid, row by row)', () => {
     const { vault, died } = await dyingVault(dir, 'image')
     void vault.putImage({ id: 'imageid1234', name: 'cover.png', type: 'image/png', bytes: new Uint8Array([1, 2, 3]) }, { base: rev, ids: [] })
     await died
-    expect(fs.readdirSync(path.join(dir, 'assets'))).toEqual(['cover-imageid1.png'])
+    expect(fs.readdirSync(path.join(dir, 'assets'))).toEqual(['cover-imageid1234.png'])
     const before = boardText(dir)
     const next = await openVault(dir)
     expect(boardText(dir)).toBe(before)
@@ -355,41 +355,61 @@ describe('saving (rules 14 to 22)', () => {
     expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual([])
   })
 
-  it('rule 15: a new image keeps bytes already held under its id, and two ids that share eight characters get two files', async () => {
+  it('rule 15 and rule 12 (rule 5): an image whose file is already there is not written again, and two ids that share their first eight characters get two files', async () => {
     const dir = folder()
     const v = await openVault(dir)
-    const one = { id: 'imgsync01', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }
-    const two = { id: 'imgsync02', name: 'b.png', type: 'image/png', bytes: new Uint8Array([2]) }
+    const one = { id: '3f2a9c1e-6000', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }
+    const two = { id: '3f2a9c1e-7000', name: 'b.png', type: 'image/png', bytes: new Uint8Array([2]) }
     const ids = [one.id, two.id]
-    expect(await v.putImage(one, { base: null, ids })).toEqual({ ok: true, file: 'a-imgsync01.png' })
-    expect(await v.putImage(two, { base: null, ids })).toEqual({ ok: true, file: 'b-imgsync02.png' })
-    expect(await v.putImage({ ...one, bytes: new Uint8Array([9]) }, { base: null, ids })).toEqual({ ok: true, file: 'a-imgsync01.png' })
-    expect([...fs.readFileSync(path.join(dir, 'assets', 'a-imgsync01.png'))]).toEqual([1])
-    expect(await v.putImage({ ...one, id: '---' }, { base: null, ids: [] })).toMatchObject({ ok: false, error: 'unstorable' })
+    expect(await v.putImage(one, { base: null, ids })).toEqual({ ok: true, file: 'a-3f2a9c1e6000.png' })
+    expect(await v.putImage(two, { base: null, ids })).toEqual({ ok: true, file: 'b-3f2a9c1e7000.png' })
+    expect(await v.putImage({ ...one, name: 'other.png', bytes: new Uint8Array([9]) }, { base: null, ids })).toEqual({ ok: true, file: 'a-3f2a9c1e6000.png' })
+    expect([...fs.readFileSync(path.join(dir, 'assets', 'a-3f2a9c1e6000.png'))]).toEqual([1])
+    // A file renamed by hand, its whole id kept, is still the image's file.
+    fs.renameSync(path.join(dir, 'assets', 'b-3f2a9c1e7000.png'), path.join(dir, 'assets', 'renamed-3f2a9c1e7000.png'))
+    expect(await v.putImage(two, { base: null, ids })).toEqual({ ok: true, file: 'renamed-3f2a9c1e7000.png' })
+    expect(fs.readdirSync(path.join(dir, 'assets')).sort()).toEqual(['a-3f2a9c1e6000.png', 'renamed-3f2a9c1e7000.png'])
     expect(await v.save(wholeSave(board('A', [picture('p1', one.id), picture('p2', two.id)]), null, 'naky'))).toMatchObject({ ok: true })
     const loaded = await v.load()
     expect(loaded.state === 'ok' && loaded.images).toEqual([
-      ['imgsync01', 'a-imgsync01.png'],
-      ['imgsync02', 'b-imgsync02.png'],
+      [one.id, 'a-3f2a9c1e6000.png'],
+      [two.id, 'renamed-3f2a9c1e7000.png'],
     ])
   })
 
-  it('"Review of 2a": a picture that has not arrived never loads as another picture whose id begins the same', async () => {
+  it('rule 12 (rule 7): a file holding only the beginning of an id is never taken for that image; a file of its own is written beside it', async () => {
     const dir = folder()
     const v = await openVault(dir)
-    const cover = { id: '3f2a9c1e00aa', name: 'cover.png', type: 'image/png', bytes: new Uint8Array([1]) }
-    const detail = { id: '3f2a9c1e77bb', name: 'detail.png', type: 'image/png', bytes: new Uint8Array([2]) }
-    expect(await v.putImage(cover, { base: null, ids: [cover.id] })).toEqual({ ok: true, file: 'cover-3f2a9c1e.png' })
-    const first = wholeSave(board('A', [picture('p1', cover.id)]), null, 'naky')
-    await v.save(first)
-    expect(await v.putImage(detail, { base: first.rev, ids: [cover.id, detail.id] })).toEqual({ ok: true, file: 'detail-3f2a9c1e7.png' })
-    await v.save(wholeSave(board('A', [picture('p1', cover.id), picture('p2', detail.id)]), first.rev, 'naky'))
-    fs.rmSync(path.join(dir, 'assets', 'detail-3f2a9c1e7.png')) // not arrived yet on this computer
+    fs.writeFileSync(path.join(dir, 'assets', 'cover-3f2a9c1e.png'), new Uint8Array([7]))
+    const detail = { id: '3f2a9c1e-77bb', name: 'detail.png', type: 'image/png', bytes: new Uint8Array([2]) }
+    expect(await v.putImage(detail, { base: null, ids: [detail.id] })).toEqual({ ok: true, file: 'detail-3f2a9c1e77bb.png' })
+    expect([...fs.readFileSync(path.join(dir, 'assets', 'detail-3f2a9c1e77bb.png'))]).toEqual([2])
+    await v.save(wholeSave(board('A', [picture('p2', detail.id)]), null, 'naky'))
+    fs.rmSync(path.join(dir, 'assets', 'detail-3f2a9c1e77bb.png')) // not arrived yet on this computer
     const loaded = await v.load()
-    expect(loaded.state === 'ok' && loaded.images).toEqual([
-      [cover.id, null],
-      [detail.id, null],
-    ])
+    expect(loaded.state === 'ok' && loaded.images).toEqual([[detail.id, null]])
+  })
+
+  it('rule 12 (rule 6): an image that cannot have a file of its own is refused with a reason and nothing is written', async () => {
+    const dir = folder()
+    const v = await openVault(dir)
+    const assets = () => fs.readdirSync(path.join(dir, 'assets')).sort()
+    const image = (id: string, name = 'a.png') => ({ id, name, type: 'image/png', bytes: new Uint8Array([1]) })
+    const refused = { ok: false, error: 'unstorable', detail: expect.any(String) }
+    // An id with no letter or digit.
+    expect(await v.putImage(image('---'), { base: null, ids: ['---'] })).toEqual(refused)
+    // An id with the letters and digits of another image of the board being saved, whichever comes first.
+    expect(await v.putImage(image('a-1'), { base: null, ids: ['a-1', 'a1'] })).toEqual(refused)
+    expect(await v.putImage(image('a1'), { base: null, ids: ['a-1', 'a1'] })).toEqual(refused)
+    expect(assets()).toEqual([])
+    // An id two files already hold: neither is the image's file, and no third is written.
+    fs.writeFileSync(path.join(dir, 'assets', 'x-b2.png'), new Uint8Array([3]))
+    fs.writeFileSync(path.join(dir, 'assets', 'y-b2.png'), new Uint8Array([4]))
+    expect(await v.putImage(image('b2', 'z.png'), { base: null, ids: ['b2'] })).toEqual(refused)
+    expect(assets()).toEqual(['x-b2.png', 'y-b2.png'])
+    // An id made by hand too long for a file name.
+    expect(await v.putImage(image('c'.repeat(300)), { base: null, ids: ['c'.repeat(300)] })).toEqual(refused)
+    expect(assets()).toEqual(['x-b2.png', 'y-b2.png'])
   })
 
   it('rule 15: an image sent against a board that has changed is refused and not written', async () => {

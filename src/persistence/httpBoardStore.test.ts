@@ -122,7 +122,7 @@ describe('HttpBoardStore: what it sends', () => {
       } finally {
         await release()
       }
-      expect(fs.readdirSync(path.join(harness.folder, 'assets'))).toEqual(['photo-imageone.jpg'])
+      expect(fs.readdirSync(path.join(harness.folder, 'assets'))).toEqual(['photo-imageone1.jpg'])
     })
   }, 10_000)
 })

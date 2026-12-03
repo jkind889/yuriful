@@ -16,7 +16,7 @@
  *
  * Reused, not rewritten: `writeBoardFile` and `readBoardFile` (every byte of a board file),
  * `compactOps` and `expandOps` (the small form), `diffBoards` and `applyOps` (Slice 1),
- * `boardFileName`, `imageFileName`, `imageIdPart` and `findImageFiles` (every file name).
+ * `boardFileName`, `imageFileName`, `findImageFile` and `findImageFiles` (every file name).
  */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -29,11 +29,11 @@ import type { BoardState, Op } from '../src/model/ops.ts'
 import { compactOps, expandOps } from '../src/model/opsCompact.ts'
 import type { CompactOp } from '../src/model/opsCompact.ts'
 import { DEFAULT_TITLE } from '../src/model/types.ts'
-import { boardFileName, findImageFile, findImageFiles, idPartOf, imageFileName, imageIdPart } from '../src/model/vaultNames.ts'
+import { boardFileName, findImageFile, findImageFiles, idPartOf, imageFileName, reducedId } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
 import type { HistoryLine, ImageAnswer, ImageUpload, LoadAnswer, SaveAnswer, SaveRequest, VaultInfo } from '../src/persistence/vaultApi.ts'
 import { VAULT_API_FORMAT } from '../src/persistence/vaultApi.ts'
-import { appendFlushed, flushDir, isHeld, listNames, placeNew, readOrNull, readWaiting, removeStrayTemps, replaceWithRetry, tempPath, writeFlushed } from './files.ts'
+import { appendFlushed, errorCode, flushDir, isHeld, listNames, placeNew, readOrNull, readWaiting, removeStrayTemps, replaceWithRetry, tempPath, writeFlushed } from './files.ts'
 import { deviceName, markRunning, openLocal, VaultError } from './local.ts'
 import type { Running } from './local.ts'
 
@@ -392,12 +392,12 @@ export class Vault {
   }
 
   /**
-   * Rule 15: a new image, written before the save that names it. Rule 13: an image already held
-   * is never written again. A file name holds only the beginning of an id, so a file that fits this
-   * id may be another image's; it is taken as this image's only when no image of the board stored
-   * owns it, no other image being saved fits it, and its name holds the whole id or its bytes are
-   * the ones sent. Otherwise the
-   * image gets a file of its own whose name tells it from every other.
+   * Rule 15: a new image, written before the save that names it. The whole id in a file's name
+   * decides whose file it is (rule 12). Rule 13: an image whose file is already there is not written
+   * again, and the picture the vault holds stands. An image that cannot have a file of its own is
+   * refused with a reason and nothing is written: an id with no letter or digit, an id with the
+   * letters and digits of another image of the board being saved, an id two files already hold, or
+   * a name the file system will not take.
    */
   putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids'>): Promise<ImageAnswer> {
     return this.serial(async (): Promise<ImageAnswer> => {
@@ -405,32 +405,31 @@ export class Vault {
       if (cur.kind === 'busy') return { ok: false, error: 'busy', file: cur.file }
       const refused = this.mismatch(cur, upload.base, upload.mine ?? [])
       if (refused) return refused as ImageAnswer
+      const unstorable = (detail: string): ImageAnswer => ({ ok: false, error: 'unstorable', detail })
+      const reduced = reducedId(asset.id)
+      if (reduced === '') return unstorable(`The image ${asset.name} has an id with no letter or digit, so it cannot have a file name.`)
+      if (upload.ids.some((id) => typeof id === 'string' && id !== asset.id && reducedId(id) === reduced)) {
+        return unstorable(`The image ${asset.name} has the same letters and digits in its id as another image on the board.`)
+      }
       const names = listNames(this.assets)
-      // The files the board stored loads its images from belong to those images.
-      const storedIds = cur.kind === 'file' && cur.read.ok ? [...referencedAssetIds(cur.read.board.objects)] : []
-      const owned = findImageFiles(storedIds, names)
-      const own = owned.get(asset.id)
-      if (own) return { ok: true, file: own }
-      const boardIds = [...new Set([...upload.ids, ...storedIds])].filter((id) => typeof id === 'string' && id !== asset.id)
-      const fits = findImageFile(asset.id, names)
-      const ownedByOther = new Set([...owned].filter(([id, file]) => id !== asset.id && file !== null).map(([, file]) => file))
-      // A name that holds the whole id is this image's for certain; one that holds its beginning is when its bytes are these.
-      const whole = fits !== null && idPartOf(fits) === asset.id.replace(/[^\p{L}\p{N}]/gu, '')
-      if (fits && !ownedByOther.has(fits) && !boardIds.some((id) => findImageFile(id, names) === fits) && (whole || readOrNull(path.join(this.assets, fits))?.equals(asset.bytes))) {
-        return { ok: true, file: fits } // sent before, by a save that did not finish or from another computer
-      }
-      const idPart = imageIdPart(asset.id, names, boardIds)
-      const file = idPart === null ? null : imageFileName(asset, idPart)
-      const before = findImageFiles(boardIds, names)
-      const after = file === null ? null : findImageFiles([asset.id, ...boardIds], [...names, file])
-      if (!file || !after || after.get(asset.id) !== file || boardIds.some((id) => after.get(id) !== before.get(id))) {
-        return { ok: false, error: 'unstorable', detail: `The image ${asset.name} cannot be given a file name that tells it from the others.` }
-      }
+      const held = findImageFile(asset.id, names)
+      if (held) return { ok: true, file: held } // sent before: by a save that did not finish, or from another computer
+      if (names.some((name) => idPartOf(name) === reduced)) return unstorable(`Two files in assets hold the id of the image ${asset.name}.`)
+      const file = imageFileName(asset)
       const temp = tempPath(this.assets, this.device)
       writeFlushed(temp, asset.bytes)
-      if (!placeNew(temp, path.join(this.assets, file))) {
+      let placed: boolean
+      try {
+        placed = placeNew(temp, path.join(this.assets, file))
+      } catch (e) {
         fs.rmSync(temp, { force: true })
-        return { ok: false, error: 'unstorable', detail: `${file} is already taken in assets.` }
+        // Windows reports a name too long for it as ENOENT; the folder itself is there.
+        if (['ENAMETOOLONG', 'EINVAL', 'ENOENT'].includes(errorCode(e) ?? '')) return unstorable(`${file} is not a name the file system will take.`)
+        throw e
+      }
+      if (!placed) {
+        fs.rmSync(temp, { force: true })
+        return unstorable(`${file} is already taken in assets.`)
       }
       flushDir(this.assets)
       await this.step('image')

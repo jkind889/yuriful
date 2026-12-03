@@ -80,7 +80,7 @@ export type SaveAnswer =
   | { ok: false; error: 'busy'; file: string }
   | { ok: false; error: 'bad-request'; detail: string }
 
-/** What comes with a new image. `ids` are every image the board being saved names, so the image is matched to files with them all (rule 15, "Review of 2a"). */
+/** What comes with a new image. `ids` are every image the board being saved names, so an image whose id has the same letters and digits as another of them is refused (rule 12). */
 export interface ImageUpload {
   name: string
   type: string

@@ -563,6 +563,22 @@ What the command and the tab do where the rules left room. Each line says what i
 
 *Not verified:* macOS; a real person closing a real Chrome window.
 
+### Settled while 2c-2 was built
+
+The whole id is in an image’s file name and decides whose file it is. Built by Opus from the rule tests Neon rewrote (86, unchanged by the implementer).
+
+- **What a save of an image does now.** An id with no letter or digit is refused, and so is an id with the letters and digits of another image of the board being saved. If one file in `assets/` holds the whole id, that file is the image’s: nothing is written and the picture the vault holds stands. If two files hold it, the image is refused. Otherwise the file is written under `imageFileName(asset)`; a name the file system will not take is refused with a reason and nothing is left behind. The comparison of bytes and the weighing of the board’s other images are gone.
+- **A load** matches whole ids only, so a deleted file makes its own image missing and no other.
+- **"The same letters and digits as another image"** looks at the board being saved, as rule 6 says, not also at the board stored before it. Only ids made by hand can meet it.
+- **A name the file system will not take** is recognised by the errors `ENAMETOOLONG`, `EINVAL` and `ENOENT` (Windows reports a name too long for it as the last). The person sees "Couldn’t save" with the reason instead of a server error.
+- **The tab still sends every image new to it before the save that names it.** The server answers without writing when the file is already there.
+- **`reducedId` is exported** from `src/model/vaultNames.ts` so that the server uses the same rule instead of a copy of it: one export more than the interface block above lists.
+- **Broken on purpose by the coordinator, each caught:** only eight characters written (71 tests fail); a file taken for an id that merely begins with its id part (13); an image whose file is there written again (2). The implementer switched off each refusal of rule 6 in turn and each was caught.
+
+*Known limit.* An id whose letters are not in Unicode form NFC would never find its own file, because a name is written in NFC. Yuriful’s own ids are hexadecimal.
+
+*Not verified:* macOS, and so ids that differ only in upper and lower case being refused where the file system sees one name.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
@@ -613,7 +629,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2a: the pure parts** (`boardFile.ts`, `opsCompact.ts`, `vaultNames.ts`; test 2, the name tables, and the small form of operations turned back exactly). Nothing calls them yet. *Done* (`c8309115`, `84f5c64e`; review under "Review of 2a").
 - **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built. *Done* (`1c1dea2d`, `7e026e24`; review under "Review of 2b").
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled.
-- **2c-2: the whole id in an image’s name** (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
+- **2c-2: the whole id in an image’s name** *(built; see "Settled while 2c-2 was built")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
 - **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.

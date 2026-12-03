@@ -2,12 +2,19 @@
 /// <reference types="node" />
 import fs from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { readBoardFile } from '../model/boardFile.ts'
 import { boardStateEqual } from '../model/opsRules.testkit.ts'
 import type { StoredAsset } from '../model/types.ts'
-import { findImageFile, imageFileName } from '../model/vaultNames.ts'
-import { ABSENT, StorageBusyError, tokensMatch } from './boardStore.ts'
+import { findImageFile, idPartOf, imageFileName } from '../model/vaultNames.ts'
+import {
+  ABSENT,
+  BoardConflictError,
+  MissingAssetError,
+  StorageBusyError,
+  UnstorableBoardError,
+  tokensMatch,
+} from './boardStore.ts'
 import type { LoadedBoard } from './boardStore.ts'
 import { describeBoardStoreContract } from './boardStoreContract.testkit.ts'
 import type { StorePlace, StoreSubject } from './boardStoreContract.testkit.ts'
@@ -15,6 +22,7 @@ import { startVault } from './testing/vaultHarness.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import {
   createTempVaultDir,
+  delay,
   fingerprintVault,
   firstBoardFilePath,
   having,
@@ -170,7 +178,7 @@ describe('VaultBoardStore: rule 15, 16, 17 (atomic writes and held board file)',
     }
   }, 15_000)
 
-  it('rules 12, 15, 16: a normal save stores exact image bytes in assets/, writes the board file cleanly, and leaves no stray temporary file', async () => {
+  it('rules 12, 15, 16: a normal save stores exact image bytes in assets/ under its whole-id name, writes the board file cleanly, and leaves no stray temporary file', async () => {
     await withVault('yuriful-rule15-16-', undefined, async (harness) => {
       const store = harness.store()
       const a1 = makeAsset('img00001abc', 'moodboard: final?.png', 'image/png', 11, 256)
@@ -187,7 +195,8 @@ describe('VaultBoardStore: rule 15, 16, 17 (atomic writes and held board file)',
       if (parsed.ok) expect(boardStateEqual(parsed.board, doc)).toBe(true)
 
       const assetEntries = listDirEntries(path.join(harness.folder, 'assets'))
-      const expectedFile = imageFileName(a1)
+      const expectedFile = 'moodboard final-img00001abc.png'
+      expect(imageFileName(a1)).toBe(expectedFile)
       expect(assetEntries).toContain(expectedFile)
       expect(findImageFile(a1.id, assetEntries)).toBe(expectedFile)
       const onDisk = fs.readFileSync(path.join(harness.folder, 'assets', expectedFile))
@@ -195,6 +204,8 @@ describe('VaultBoardStore: rule 15, 16, 17 (atomic writes and held board file)',
     })
   })
 })
+
+const reducedId = (id: string): string => id.replace(/[^\p{L}\p{N}]/gu, '')
 
 function readAssetsOnDisk(folder: string): Map<string, Buffer> {
   return new Map(walkFiles(path.join(folder, 'assets')))
@@ -209,162 +220,339 @@ function expectLoadedAssetBytes(loaded: LoadedBoard | null, expected: readonly S
   }
 }
 
-function expectExactAssetFiles(disk: Map<string, Buffer>, expected: readonly StoredAsset[]): void {
+function expectWholeIdAssetFiles(disk: Map<string, Buffer>, expected: readonly StoredAsset[]): void {
   expect(disk.size).toBe(expected.length)
-  const remaining = [...disk.values()]
   for (const asset of expected) {
-    const want = Buffer.from(asset.bytes)
-    const idx = remaining.findIndex((buf) => buf.equals(want))
-    expect(idx, `assets/ holds a file with exact bytes of "${asset.id}"`).toBeGreaterThanOrEqual(0)
-    remaining.splice(idx, 1)
+    const wantFile = imageFileName(asset)
+    expect(idPartOf(wantFile), `whole id part for "${asset.id}"`).toBe(reducedId(asset.id))
+    const actual = disk.get(wantFile)
+    expect(actual, `assets/ holds whole-id file "${wantFile}"`).toBeDefined()
+    expect(actual!.equals(Buffer.from(asset.bytes)), `exact bytes in "${wantFile}"`).toBe(true)
   }
 }
 
-describe('VaultBoardStore: rules 13, 15, 22g (distinct image bytes across shared 8-char id prefixes)', () => {
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+describe('VaultBoardStore: rule 12 (whole id in image names, rules 1 to 7)', () => {
   const red = makeAsset('3f2a9c1e-6000-4000-8000-000000000000', 'red.png', 'image/png', 11, 4_096)
   const blue = makeAsset('3f2a9c1e-7000-4000-8000-000000000000', 'blue.png', 'image/png', 29, 4_352)
-  const green = makeAsset('3f2a9c1e-8000-4000-8000-000000000000', 'green.png', 'image/png', 47, 4_608)
-  const ctrlA = makeAsset('11111111-aaaa-4000-8000-000000000001', 'alpha.png', 'image/png', 61, 4_096)
-  const ctrlB = makeAsset('99999999-bbbb-4000-8000-000000000002', 'beta.png', 'image/png', 83, 4_352)
+  // Shares the first nine characters (`3f2a9c1e6`) with `red`.
+  const blue9 = makeAsset('3f2a9c1e-6100-4000-8000-000000000000', 'blue9.png', 'image/png', 47, 4_608)
+  // Share their first 31 characters.
+  const twin1 = makeAsset('3f2a9c1e-4b7d-4c2a-9e1f-0a6b5c8d7e21', 'twin1.png', 'image/png', 61, 4_096)
+  const twin2 = makeAsset('3f2a9c1e-4b7d-4c2a-9e1f-0a6b5c8d7e22', 'twin2.png', 'image/png', 73, 4_352)
+  const kept = makeAsset('11111111-aaaa-4000-8000-000000000001', 'kept.png', 'image/png', 83, 4_096)
 
-  it('rules 13, 15, 22g: shared 8-char id prefix (red then blue) loads each image as itself and leaves the red file untouched', async () => {
-    await withVault('yuriful-prefix-red-blue-', undefined, async (harness) => {
+  it('rule 12 (rules 1, 2): two images sharing their first eight characters (red then blue), across a server restart, each load with exact bytes and carry whole ids in assets/', async () => {
+    await withVault('yuriful-wholeid-red-blue-', undefined, async (harness) => {
       const store = harness.store()
       const t1 = await store.save(plainDoc('Red only', [red.id]), ABSENT, having(red))
-
-      const afterRed = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterRed, [red])
-      const [redFile, redBytes] = [...afterRed.entries()][0]!
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [red])
 
       await store.save(plainDoc('Red and blue', [red.id, blue.id]), t1, having(red, blue))
-
-      const loaded = await harness.store().load()
-      expectLoadedAssetBytes(loaded, [red, blue])
-
-      const afterBoth = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterBoth, [red, blue])
-      expect(afterBoth.get(redFile)?.equals(redBytes)).toBe(true)
-    })
-  })
-
-  it('rules 13, 15, 22g: shared 8-char id prefix in reverse order (blue then red) loads each image as itself and leaves the blue file untouched', async () => {
-    await withVault('yuriful-prefix-blue-red-', undefined, async (harness) => {
-      const store = harness.store()
-      const t1 = await store.save(plainDoc('Blue only', [blue.id]), ABSENT, having(blue))
-
-      const afterBlue = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterBlue, [blue])
-      const [blueFile, blueBytes] = [...afterBlue.entries()][0]!
-
-      await store.save(plainDoc('Blue and red', [blue.id, red.id]), t1, having(blue, red))
-
-      const loaded = await harness.store().load()
-      expectLoadedAssetBytes(loaded, [blue, red])
-
-      const afterBoth = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterBoth, [blue, red])
-      expect(afterBoth.get(blueFile)?.equals(blueBytes)).toBe(true)
-    })
-  })
-
-  it('rules 13, 15, 22g: shared 8-char id prefix (red and blue) added in one save on a new vault loads both as themselves', async () => {
-    await withVault('yuriful-prefix-one-save-', undefined, async (harness) => {
-      await harness.store().save(plainDoc('Both at once', [red.id, blue.id]), ABSENT, having(red, blue))
-
-      const loaded = await harness.store().load()
-      expectLoadedAssetBytes(loaded, [red, blue])
-
-      const onDisk = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(onDisk, [red, blue])
-    })
-  })
-
-  it('rules 13, 15, 22g: three images sharing an 8-char id prefix added one save at a time each load as themselves with three files', async () => {
-    await withVault('yuriful-prefix-three-', undefined, async (harness) => {
-      const store = harness.store()
-      const t1 = await store.save(plainDoc('One', [red.id]), ABSENT, having(red))
-      const afterOne = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterOne, [red])
-      const [redFile, redBytes] = [...afterOne.entries()][0]!
-
-      const t2 = await store.save(plainDoc('Two', [red.id, blue.id]), t1, having(red, blue))
-      const afterTwo = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterTwo, [red, blue])
-      expect(afterTwo.get(redFile)?.equals(redBytes)).toBe(true)
-      const [blueFile, blueBytes] = [...afterTwo.entries()].find(([name]) => name !== redFile)!
-
-      await store.save(plainDoc('Three', [red.id, blue.id, green.id]), t2, having(red, blue, green))
-
-      const loaded = await harness.store().load()
-      expectLoadedAssetBytes(loaded, [red, blue, green])
-
-      const afterThree = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterThree, [red, blue, green])
-      expect(afterThree.get(redFile)?.equals(redBytes)).toBe(true)
-      expect(afterThree.get(blueFile)?.equals(blueBytes)).toBe(true)
-    })
-  })
-
-  it('rules 13, 15, 22g: deleted red stays on disk and adding blue with a shared 8-char prefix loads blue intact with no third file', async () => {
-    await withVault('yuriful-prefix-delete-then-add-', undefined, async (harness) => {
-      const store = harness.store()
-      const t1 = await store.save(plainDoc('Red only', [red.id]), ABSENT, having(red))
-      const afterRed = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterRed, [red])
-      const [redFile, redBytes] = [...afterRed.entries()][0]!
-
-      const t2 = await store.save(plainDoc('Empty', []), t1, none)
-      const afterDelete = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterDelete, [red])
-      expect(afterDelete.get(redFile)?.equals(redBytes)).toBe(true)
-
-      await store.save(plainDoc('Blue only', [blue.id]), t2, having(blue))
-
-      const loaded = await harness.store().load()
-      expectLoadedAssetBytes(loaded, [blue])
-
-      const afterBlue = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterBlue, [red, blue])
-      expect(afterBlue.get(redFile)?.equals(redBytes)).toBe(true)
-      const redCopies = [...afterBlue.values()].filter((buf) => buf.equals(redBytes))
-      expect(redCopies).toHaveLength(1)
-    })
-  })
-
-  it('rules 13, 15, 22g: red and blue sharing an 8-char id prefix both still load as themselves after server stop and start', async () => {
-    await withVault('yuriful-prefix-restart-', undefined, async (harness) => {
-      const store = harness.store()
-      const t1 = await store.save(plainDoc('Red only', [red.id]), ABSENT, having(red))
-      await store.save(plainDoc('Red and blue', [red.id, blue.id]), t1, having(red, blue))
+      expectLoadedAssetBytes(await harness.store().load(), [red, blue])
 
       await harness.stop()
       await harness.start()
 
-      const loaded = await harness.store().load()
-      expectLoadedAssetBytes(loaded, [red, blue])
-
-      const onDisk = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(onDisk, [red, blue])
+      const afterRestart = await harness.store().load()
+      expectLoadedAssetBytes(afterRestart, [red, blue])
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [red, blue])
     })
   })
 
-  it('rules 13, 15, 22g: control with unrelated image ids loads each image as itself and leaves the first file untouched', async () => {
-    await withVault('yuriful-prefix-control-', undefined, async (harness) => {
+  it('rule 12 (rules 1, 2): two images sharing their first eight characters in reverse order (blue then red), across a server restart, each load with exact bytes and carry whole ids in assets/', async () => {
+    await withVault('yuriful-wholeid-blue-red-', undefined, async (harness) => {
       const store = harness.store()
-      const t1 = await store.save(plainDoc('First only', [ctrlA.id]), ABSENT, having(ctrlA))
+      const t1 = await store.save(plainDoc('Blue only', [blue.id]), ABSENT, having(blue))
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [blue])
 
-      const afterFirst = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterFirst, [ctrlA])
-      const [firstFile, firstBytes] = [...afterFirst.entries()][0]!
+      await store.save(plainDoc('Blue and red', [blue.id, red.id]), t1, having(blue, red))
+      expectLoadedAssetBytes(await harness.store().load(), [blue, red])
 
-      await store.save(plainDoc('First and second', [ctrlA.id, ctrlB.id]), t1, having(ctrlA, ctrlB))
+      await harness.stop()
+      await harness.start()
+
+      const afterRestart = await harness.store().load()
+      expectLoadedAssetBytes(afterRestart, [blue, red])
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [blue, red])
+    })
+  })
+
+  it('rule 12 (rules 1, 2, 5, re-review sequence a): an image removed, server restarted, a colliding image added and removed, and the first restored loads the first with its own bytes', async () => {
+    await withVault('yuriful-wholeid-seq-a-', undefined, async (harness) => {
+      const store1 = harness.store()
+      const t1 = await store1.save(plainDoc('Red only', [red.id]), ABSENT, having(red))
+      const t2 = await store1.save(plainDoc('Red removed', []), t1, none)
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [red])
+
+      await harness.stop()
+      await harness.start()
+
+      const store2 = harness.store()
+      const loadedEmpty = await store2.load()
+      expect(loadedEmpty).not.toBeNull()
+      expect(tokensMatch(loadedEmpty!.token, t2)).toBe(true)
+
+      const t3 = await store2.save(plainDoc('Colliding added', [blue9.id]), loadedEmpty!.token, having(blue9))
+      const t4 = await store2.save(plainDoc('Colliding removed', []), t3, none)
+
+      // Restore the first image (as undo does): its file is still in assets/ (rule 13).
+      await store2.save(plainDoc('Red restored', [red.id]), t4, none)
 
       const loaded = await harness.store().load()
-      expectLoadedAssetBytes(loaded, [ctrlA, ctrlB])
+      expectLoadedAssetBytes(loaded, [red])
+      expect(loaded!.assets.has(blue9.id)).toBe(false)
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [red, blue9])
+    })
+  })
 
-      const afterBoth = readAssetsOnDisk(harness.folder)
-      expectExactAssetFiles(afterBoth, [ctrlA, ctrlB])
-      expect(afterBoth.get(firstFile)?.equals(firstBytes)).toBe(true)
+  it('rule 12 (rules 1, 2, re-review sequence b): two stores each uploading a different colliding image before either saves end with every image loading as itself', async () => {
+    await withVault('yuriful-wholeid-seq-b-', undefined, async (harness) => {
+      const t1 = await harness.store().save(plainDoc('Base', []), ABSENT, none)
+      const storeA = harness.store()
+      const storeB = harness.store()
+      await storeA.load()
+      await storeB.load()
+
+      const realFetch = globalThis.fetch
+      const redUploaded = deferred()
+      const blueUploaded = deferred()
+      const redCommitted = deferred()
+      let redPutDone = false
+      let bluePutDone = false
+      const redPath = `/api/assets/${encodeURIComponent(red.id)}`
+      const bluePath = `/api/assets/${encodeURIComponent(blue9.id)}`
+
+      const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
+        const bodyText = typeof init?.body === 'string' ? init.body : ''
+
+        if (method === 'PUT' && url.includes(redPath)) {
+          try {
+            const res = await realFetch(input, init)
+            redPutDone = true
+            return res
+          } finally {
+            redUploaded.resolve()
+          }
+        }
+        if (method === 'PUT' && url.includes(bluePath)) {
+          await Promise.race([redUploaded.promise, delay(2_000)])
+          try {
+            const res = await realFetch(input, init)
+            bluePutDone = true
+            return res
+          } finally {
+            blueUploaded.resolve()
+          }
+        }
+        // Hold each store's committing POST /api/save until both colliding PUTs have finished.
+        if (method === 'POST' && url.includes('/api/save') && bodyText.includes(red.id) && redPutDone) {
+          await Promise.race([blueUploaded.promise, delay(2_000)])
+          try {
+            return await realFetch(input, init)
+          } finally {
+            redCommitted.resolve()
+          }
+        }
+        if (method === 'POST' && url.includes('/api/save') && bodyText.includes(blue9.id) && bluePutDone) {
+          await Promise.race([redCommitted.promise, delay(2_000)])
+          return realFetch(input, init)
+        }
+        return realFetch(input, init)
+      })
+
+      let resA: PromiseSettledResult<unknown>
+      let resB: PromiseSettledResult<unknown>
+      try {
+        ;[resA, resB] = await Promise.allSettled([
+          storeA.save(plainDoc('Store A red', [red.id]), t1, having(red)),
+          storeB.save(plainDoc('Store B blue', [blue9.id]), t1, having(blue9)),
+        ])
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(redPutDone, 'storeA uploaded red before committing').toBe(true)
+      expect(bluePutDone, 'storeB uploaded blue9 before committing').toBe(true)
+      expect(resA.status).toBe('fulfilled')
+      expect(resB.status).toBe('rejected')
+      if (resB.status === 'rejected') expect(resB.reason).toBeInstanceOf(BoardConflictError)
+
+      const loaded = await harness.store().load()
+      expectLoadedAssetBytes(loaded, [red])
+      expect(loaded!.assets.has(blue9.id)).toBe(false)
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [red, blue9])
+
+      // Both uploaded files remain intact and load as themselves when referenced together.
+      await harness.store().save(plainDoc('Both together', [red.id, blue9.id]), loaded!.token, none)
+      expectLoadedAssetBytes(await harness.store().load(), [red, blue9])
+    })
+  })
+
+  it('rule 12 (rules 1, 2, re-review sequence c): a store saving without having loaded, beside an unused file sharing eight characters, never takes that file and loads the new image as itself', async () => {
+    await withVault('yuriful-wholeid-seq-c-', undefined, async (harness) => {
+      const store1 = harness.store()
+      const t1 = await store1.save(plainDoc('Kept and red', [kept.id, red.id]), ABSENT, having(kept, red))
+      const t2 = await store1.save(plainDoc('Kept only', [kept.id]), t1, none)
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [kept, red])
+
+      // Without bytes for `blue`, a fresh store that has not loaded is refused (never takes unused `red`).
+      const beforeRefusal = fingerprintVault(harness.folder)
+      await expect(harness.store().save(plainDoc('Missing blue', [kept.id, blue.id]), t2, none)).rejects.toBeInstanceOf(MissingAssetError)
+      expect(fingerprintVault(harness.folder)).toBe(beforeRefusal)
+
+      // Supplying only the new image `blue` (not already-stored `kept`) from a store that has not loaded
+      // writes `blue`'s whole-id file and loads both `kept` and `blue` as themselves.
+      await harness.store().save(plainDoc('Kept and blue', [kept.id, blue.id]), t2, having(blue))
+
+      const loaded = await harness.store().load()
+      expectLoadedAssetBytes(loaded, [kept, blue])
+      expect(loaded!.assets.has(red.id)).toBe(false)
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [kept, red, blue])
+    })
+  })
+
+  it('rule 12 (rules 2, 22g, 24): deleting one colliding image file from assets/ makes only that image missing on load while leaving the other untouched', async () => {
+    await withVault('yuriful-wholeid-missing-', undefined, async (harness) => {
+      const doc = plainDoc('Thirty-one shared chars', [twin1.id, twin2.id])
+      await harness.store().save(doc, ABSENT, having(twin1, twin2))
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [twin1, twin2])
+
+      const assetsDir = path.join(harness.folder, 'assets')
+      const file1 = imageFileName(twin1)
+      const file2 = imageFileName(twin2)
+      const path1 = path.join(assetsDir, file1)
+      const path2 = path.join(assetsDir, file2)
+      const bytes1 = fs.readFileSync(path1)
+      const bytes2 = fs.readFileSync(path2)
+
+      // Delete the second image's file: second is missing, first stays intact, load writes nothing.
+      fs.unlinkSync(path2)
+      const beforeFirstLoad = fingerprintVault(harness.folder)
+      const loadedWithout2 = await harness.store().load()
+      expect(loadedWithout2).not.toBeNull()
+      expect(boardStateEqual(loadedWithout2!.doc, doc)).toBe(true)
+      expect(loadedWithout2!.assets.has(twin2.id)).toBe(false)
+      expectLoadedAssetBytes(loadedWithout2, [twin1])
+      expect(fingerprintVault(harness.folder)).toBe(beforeFirstLoad)
+
+      // Restore second, delete first: first is missing, second stays intact.
+      fs.writeFileSync(path2, bytes2)
+      fs.unlinkSync(path1)
+      const beforeSecondLoad = fingerprintVault(harness.folder)
+      const loadedWithout1 = await harness.store().load()
+      expect(loadedWithout1).not.toBeNull()
+      expect(boardStateEqual(loadedWithout1!.doc, doc)).toBe(true)
+      expect(loadedWithout1!.assets.has(twin1.id)).toBe(false)
+      expectLoadedAssetBytes(loadedWithout1, [twin2])
+      expect(fingerprintVault(harness.folder)).toBe(beforeSecondLoad)
+
+      // Restore first: both load with their own bytes again.
+      fs.writeFileSync(path1, bytes1)
+      expectLoadedAssetBytes(await harness.store().load(), [twin1, twin2])
+    })
+  })
+
+  it('rule 12 (rule 5): saving a board that names an image whose file is already there writes no second file and leaves that file’s bytes as they were', async () => {
+    await withVault('yuriful-wholeid-rule5-', undefined, async (harness) => {
+      const store = harness.store()
+      const t1 = await store.save(plainDoc('Original red', [red.id]), ABSENT, having(red))
+      const originalFile = imageFileName(red)
+      const originalBytes = Buffer.from(red.bytes)
+      expectWholeIdAssetFiles(readAssetsOnDisk(harness.folder), [red])
+
+      // Still on the board: a fresh store supplying different bytes and name writes no second file and keeps original bytes.
+      const replacement1 = makeAsset(red.id, 'different-name.png', 'image/png', 99, 2_048)
+      const t2 = await harness.store().save(plainDoc('Still red', [red.id]), t1, having(replacement1))
+      const afterStillOn = readAssetsOnDisk(harness.folder)
+      expect(afterStillOn.size).toBe(1)
+      expect(afterStillOn.get(originalFile)?.equals(originalBytes)).toBe(true)
+      expectLoadedAssetBytes(await harness.store().load(), [red])
+
+      // Removed from the board and renamed on disk (keeping its whole id): saving a board naming `red.id`
+      // with different bytes still writes no second file and leaves that file's bytes untouched.
+      const t3 = await harness.store().save(plainDoc('Removed red', []), t2, none)
+      const assetsDir = path.join(harness.folder, 'assets')
+      const renamedFile = `custom-title-${reducedId(red.id)}.png`
+      fs.renameSync(path.join(assetsDir, originalFile), path.join(assetsDir, renamedFile))
+
+      const replacement2 = makeAsset(red.id, 'second-copy.png', 'image/png', 105, 1_024)
+      await harness.store().save(plainDoc('Back to red', [red.id]), t3, having(replacement2))
+
+      const afterRestore = readAssetsOnDisk(harness.folder)
+      expect(afterRestore.size).toBe(1)
+      expect(afterRestore.get(renamedFile)?.equals(originalBytes)).toBe(true)
+      expectLoadedAssetBytes(await harness.store().load(), [red])
+    })
+  })
+
+  it('rule 12 (rule 6): a board naming two images whose ids have the same letters and digits, or an image whose id has no letter or digit, is refused with nothing written', async () => {
+    await withVault('yuriful-wholeid-rule6-', undefined, async (harness) => {
+      const a1 = makeAsset('a1', 'one.png', 'image/png', 1, 128)
+      const aDash1 = makeAsset('a-1', 'two.png', 'image/png', 2, 128)
+      const uuidHyphen = makeAsset('3f2a9c1e-4b7d-4c2a-9e1f-0a6b5c8d7e2f', 'u1.png', 'image/png', 3, 128)
+      const uuidUnderscore = makeAsset('3f2a9c1e_4b7d_4c2a_9e1f_0a6b5c8d7e2f', 'u2.png', 'image/png', 4, 128)
+      const noAlnum = makeAsset('---', 'punct.png', 'image/png', 5, 128)
+
+      const store = harness.store()
+      const beforeEmpty = fingerprintVault(harness.folder)
+
+      // Empty vault: two ids with the same letters and digits are refused with nothing written.
+      await expect(store.save(plainDoc('Same reduced short', ['a-1', 'a1']), ABSENT, having(aDash1, a1))).rejects.toBeInstanceOf(UnstorableBoardError)
+      expect(fingerprintVault(harness.folder)).toBe(beforeEmpty)
+
+      await expect(
+        store.save(plainDoc('Same reduced UUID', [uuidHyphen.id, uuidUnderscore.id]), ABSENT, having(uuidHyphen, uuidUnderscore)),
+      ).rejects.toBeInstanceOf(UnstorableBoardError)
+      expect(fingerprintVault(harness.folder)).toBe(beforeEmpty)
+
+      // Empty vault: an id with no letter or digit is refused with nothing written.
+      await expect(store.save(plainDoc('No alnum', ['---']), ABSENT, having(noAlnum))).rejects.toBeInstanceOf(UnstorableBoardError)
+      expect(fingerprintVault(harness.folder)).toBe(beforeEmpty)
+      expect(await harness.store().load()).toBeNull()
+
+      // Existing board: adding either a colliding reduced id or a punctuation-only id is refused with nothing written.
+      const t1 = await store.save(plainDoc('Valid board', [a1.id]), ABSENT, having(a1))
+      const beforeExisting = fingerprintVault(harness.folder)
+
+      await expect(store.save(plainDoc('Add colliding', [a1.id, aDash1.id]), t1, having(a1, aDash1))).rejects.toBeInstanceOf(UnstorableBoardError)
+      expect(fingerprintVault(harness.folder)).toBe(beforeExisting)
+
+      await expect(store.save(plainDoc('Add no alnum', [a1.id, noAlnum.id]), t1, having(a1, noAlnum))).rejects.toBeInstanceOf(UnstorableBoardError)
+      expect(fingerprintVault(harness.folder)).toBe(beforeExisting)
+
+      expectLoadedAssetBytes(await harness.store().load(), [a1])
+    })
+  })
+
+  it('rule 12 (rule 7): an eight-character file in assets/ is never read for an image whose whole id begins with those eight characters', async () => {
+    await withVault('yuriful-wholeid-rule7-', undefined, async (harness) => {
+      const store = harness.store()
+      const t1 = await store.save(plainDoc('Red board', [red.id]), ABSENT, having(red))
+      const assetsDir = path.join(harness.folder, 'assets')
+      fs.unlinkSync(path.join(assetsDir, imageFileName(red)))
+
+      // Place an eight-character file matching only the start of `red.id`.
+      const legacyFile = 'hero-ref-3f2a9c1e.png'
+      fs.writeFileSync(path.join(assetsDir, legacyFile), Buffer.from(blue.bytes))
+
+      const loaded = await harness.store().load()
+      expect(loaded).not.toBeNull()
+      expect(loaded!.assets.has(red.id)).toBe(false)
+
+      // Saving without bytes for `red` must fail as missing rather than adopting the eight-character file.
+      const before = fingerprintVault(harness.folder)
+      await expect(harness.store().save(plainDoc('Still missing', [red.id]), t1, none)).rejects.toBeInstanceOf(MissingAssetError)
+      expect(fingerprintVault(harness.folder)).toBe(before)
     })
   })
 })
