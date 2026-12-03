@@ -1,0 +1,293 @@
+import { describe, expect, it } from 'vitest'
+import { boardFileName, findImageFile, idPartOf, imageFileName, imageIdPart, imageTypeOfFileName, pastedImageName } from './vaultNames.ts'
+
+/** A UUID whose first eight characters are `first8`, as the app's ids are. */
+const uuid = (first8: string) => `${first8}-1a2b-4c3d-8e9f-0a1b2c3d4e5f`
+const image = (name: string, first8: string, type = 'image/png') => imageFileName({ id: uuid(first8), name, type })
+
+describe('a file that arrives with a name keeps it (worked examples)', () => {
+  it.each([
+    ['hero-ref.png, dropped', 'hero-ref.png', '3f2a9c1e', 'image/png', 'hero-ref-3f2a9c1e.png'],
+    ['a screenshot', 'Screenshot 2026-11-30 141233.png', '51c09e7f', 'image/png', 'Screenshot 2026-11-30 141233-51c09e7f.png'],
+    ['IMG_2041.JPG', 'IMG_2041.JPG', '8b07d2aa', 'image/jpeg', 'IMG_2041-8b07d2aa.jpg'],
+    ['IMG_2041.JPG copied in a file browser and pasted', 'IMG_2041.JPG', 'c05a18e2', 'image/jpeg', 'IMG_2041-c05a18e2.jpg'],
+    ['the same hero-ref.png dropped a second time', 'hero-ref.png', 'a71b3350', 'image/png', 'hero-ref-a71b3350.png'],
+    ['a name with characters Windows refuses', 'moodboard: final?.png', '9c44e0b3', 'image/png', 'moodboard final-9c44e0b3.png'],
+    ['a Japanese name', 'ジャケット写真.webp', 'e2f08a15', 'image/webp', 'ジャケット写真-e2f08a15.webp'],
+    ['cover.png that is really a JPEG', 'cover.png', '77d1c2f4', 'image/jpeg', 'cover-77d1c2f4.jpg'],
+    ['no name', '', 'b3e7719a', 'image/png', 'image-b3e7719a.png'],
+    ['a name Windows reserves', 'CON.png', 'b3e7719a', 'image/png', 'image-b3e7719a.png'],
+  ])('%s', (_, name, first8, type, file) => {
+    expect(image(name, first8, type)).toBe(file)
+  })
+
+  it('a name 180 characters long: its first 60 characters, then the id', () => {
+    const name = 'abcdefghij'.repeat(18)
+    expect(image(`${name}.png`, '4a90b6de')).toBe(`${name.slice(0, 60)}-4a90b6de.png`)
+  })
+
+  it('more names Windows reserves, with or without an extension, in any case', () => {
+    for (const n of ['con', 'PRN.png', 'Aux.jpg', 'nul', 'COM1.png', 'com9', 'LPT1.png', 'lpt9.gif', 'con.final.png', 'NUL .png']) expect(image(n, 'b3e7719a')).toBe('image-b3e7719a.png')
+    expect(image('COM10.png', 'b3e7719a')).toBe('COM10-b3e7719a.png')
+    expect(image('console.png', 'b3e7719a')).toBe('console-b3e7719a.png')
+  })
+
+  it('the extension follows the type, then the name, then bin', () => {
+    const ext = (type: string, name = 'pic.TIFF') => imageFileName({ id: 'abcdefgh', name, type }).split('.').pop()
+    expect(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/svg+xml', 'image/bmp'].map((t) => ext(t))).toEqual(['png', 'jpg', 'gif', 'webp', 'avif', 'svg', 'bmp'])
+    expect(ext('image/tiff')).toBe('tiff')
+    expect(ext('', 'pic')).toBe('bin')
+    expect(ext('image/x-icon', 'pic.')).toBe('bin')
+    expect(ext('IMAGE/PNG')).toBe('png')
+  })
+
+  it('an id shorter than eight characters is written whole', () => {
+    expect(imageFileName({ id: 'i1', name: 'a.png', type: 'image/png' })).toBe('a-i1.png')
+  })
+
+  it('keeps a name as written: case, spaces and inner dots', () => {
+    expect(image('My Photo v1.2.PNG', '12345678')).toBe('My Photo v1.2-12345678.png')
+  })
+})
+
+describe('a pasted image is named after where it lands (rule 12a, worked examples)', () => {
+  it.each([
+    ['onto the board "Moodboard", in no frame', 'Moodboard', null, '0d4e6a12', 'moodboard-0d4e6a12.png'],
+    ['a second one in the same place', 'Moodboard', null, '7be3f190', 'moodboard-7be3f190.png'],
+    ['into the frame "Hero" on "Moodboard"', 'Moodboard', 'Hero', '51c09e7f', 'moodboard-hero-51c09e7f.png'],
+    ['into "Type & colour" on "Album review: Blonde"', 'Album review: Blonde', 'Type & colour', '9c44e0b3', 'album-review-blonde-type-colour-9c44e0b3.png'],
+    ['onto a board still called "Untitled board"', 'Untitled board', null, 'e2f08a15', 'untitled-board-e2f08a15.png'],
+    ['into a frame still called "Frame 3"', 'Moodboard', 'Frame 3', '77d1c2f4', 'moodboard-frame-3-77d1c2f4.png'],
+    ['onto the board "ジャケット案"', 'ジャケット案', null, '4a90b6de', 'ジャケット案-4a90b6de.png'],
+  ])('%s', (_, board, frame, first8, file) => {
+    expect(image(pastedImageName(board, frame), first8)).toBe(file)
+  })
+
+  it('names longer than 60 characters together are cut at 60, then the id', () => {
+    const name = pastedImageName('A very long board title about the record sleeves of 1970s', 'And a frame with a long name too')
+    expect(name).toBe('a-very-long-board-title-about-the-record-sleeves-of-1970s-an')
+    expect(name.length).toBeLessThanOrEqual(60)
+    expect(image(name, '0d4e6a12')).toBe(`${name}-0d4e6a12.png`)
+  })
+
+  it('keeps letters of any script with their marks; image when nothing is left', () => {
+    expect(pastedImageName('Café — notes', null)).toBe('café-notes')
+    expect(pastedImageName('हिन्दी', 'Ünïcode')).toBe('हिन्दी-ünïcode')
+    expect(pastedImageName('!!!', null)).toBe('image')
+    expect(pastedImageName('', '')).toBe('image')
+    expect(pastedImageName('   ', '???')).toBe('image')
+    expect(pastedImageName('---', 'Hero')).toBe('hero')
+    expect(pastedImageName('CON', null)).toBe('image')
+  })
+})
+
+describe('the board file name (rule 11, worked examples)', () => {
+  it.each([
+    ['Moodboard', 'Moodboard.board.jsonl'],
+    ['Untitled board', 'Untitled board.board.jsonl'],
+    ['Album review: Blonde', 'Album review Blonde.board.jsonl'],
+    ['a title only of characters a file name cannot hold', '<>:"/\\|?*', 'Board.board.jsonl'],
+  ].map((r) => (r.length === 2 ? [r[0]!, r[0]!, r[1]!] : r)))('%s', (_, title, file) => {
+    expect(boardFileName(title!, new Set())).toBe(file)
+  })
+
+  it('a name already taken in boards/, compared without regard to case or Unicode form', () => {
+    expect(boardFileName('Moodboard', new Set(['Moodboard.board.jsonl']))).toBe('Moodboard 2.board.jsonl')
+    expect(boardFileName('Moodboard', new Set(['moodboard.board.jsonl', 'MOODBOARD 2.BOARD.JSONL']))).toBe('Moodboard 3.board.jsonl')
+    expect(boardFileName('Café', new Set(['Cafe\u0301.board.jsonl']))).toBe('Café 2.board.jsonl')
+    expect(boardFileName('Moodboard', new Set(['Moodboard.txt', 'Other.board.jsonl']))).toBe('Moodboard.board.jsonl')
+    expect(boardFileName('???', new Set(['Board.board.jsonl']))).toBe('Board 2.board.jsonl')
+  })
+
+  it('a reserved title, and a title ending in dots or spaces', () => {
+    expect(boardFileName('NUL', new Set())).toBe('Board.board.jsonl')
+    expect(boardFileName('Notes...  ', new Set())).toBe('Notes.board.jsonl')
+    expect(boardFileName('.hidden', new Set())).toBe('hidden.board.jsonl')
+  })
+})
+
+describe('every name that comes out is safe on Windows and macOS', () => {
+  const nasty = [
+    '', ' ', '.', '..', '...png', 'a.', 'a ', ' a', 'CON', 'con.txt', 'Lpt3', 'COM¹', 'a<b>c:d"e/f\\g|h?i*j', 'tab\there', 'nul\u0000l', 'bell\u0007', 'del\u007f',
+    'e\u0301', 'Cafe\u0301 notes', '😀'.repeat(40), `${'x'.repeat(59)}😀tail`, 'ジャケット写真'.repeat(12), '\u3000wide space\u3000', 'trailing dot.', 'mixed. . .',
+  ]
+  const refused = /[<>:"/\\|?*\p{Cc}]/u
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+  const reserved = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i
+  const check = (name: string, label: string) => {
+    expect(refused.test(name), `${label}: ${JSON.stringify(name)} refused character`).toBe(false)
+    expect(/[. ]$/.test(name), `${label}: ends in a dot or space`).toBe(false)
+    expect(name.startsWith('.'), `${label}: starts with a dot`).toBe(false)
+    expect(reserved.test(name.split('.')[0]!.trimEnd()), `${label}: reserved`).toBe(false)
+    expect(name, `${label}: NFC`).toBe(name.normalize('NFC'))
+    expect(lone.test(name), `${label}: split surrogate pair`).toBe(false)
+    expect(name.length).toBeGreaterThan(0)
+  }
+
+  it('image file names, pasted names and board file names', () => {
+    for (const n of nasty) {
+      for (const ext of ['', '.png', '.JPG', '.we?bp', '. ']) {
+        const file = imageFileName({ id: uuid('3f2a9c1e'), name: n + ext, type: ext === '.png' ? 'image/png' : 'application/x-thing' })
+        check(file, `image ${n}${ext}`)
+        expect(file.slice(0, file.lastIndexOf('-')).length, 'name part').toBeLessThanOrEqual(60)
+        expect(findImageFile(uuid('3f2a9c1e'), [file]), 'found again').toBe(file)
+      }
+      for (const m of nasty) {
+        const pasted = pastedImageName(n, m)
+        check(pasted, `pasted ${n} / ${m}`)
+        expect(pasted.length).toBeLessThanOrEqual(60)
+        expect(pasted).toBe(pasted.toLowerCase())
+      }
+      const board = boardFileName(n, new Set())
+      check(board, `board ${n}`)
+      expect(board.length - '.board.jsonl'.length).toBeLessThanOrEqual(60)
+    }
+  })
+
+  it('a name of emoji is cut at 60 without splitting a pair', () => {
+    const file = image(`${'x'.repeat(59)}😀tail.png`, '3f2a9c1e')
+    expect(file).toBe(`${'x'.repeat(59)}-3f2a9c1e.png`)
+  })
+})
+
+describe('the image type a file name stands for', () => {
+  it('is the inverse of the extension for the seven types Yuriful writes, and empty otherwise', () => {
+    expect(['a.png', 'a.jpg', 'a.gif', 'a.webp', 'a.avif', 'a.svg', 'a.bmp'].map(imageTypeOfFileName)).toEqual(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/svg+xml', 'image/bmp'])
+    for (const f of ['a.bin', 'a.tiff', 'a.jpeg', 'a', 'png', 'a.png.txt', '']) expect(imageTypeOfFileName(f), f).toBe('')
+    expect(imageTypeOfFileName('IMG_2041-8b07d2aa.JPG')).toBe('image/jpeg')
+    for (const [type] of [['image/png'], ['image/jpeg'], ['image/svg+xml']]) expect(imageTypeOfFileName(imageFileName({ id: 'abcdefgh', name: 'x.dat', type: type! }))).toBe(type)
+  })
+})
+
+describe('finding an image by the id in its file name', () => {
+  const A = uuid('3f2a9c1e')
+
+  it('finds the file whose id part begins its id, whatever the name or extension', () => {
+    expect(findImageFile(A, ['notes.md', 'hero-ref-3f2a9c1e.png', 'other-51c09e7f.png'])).toBe('hero-ref-3f2a9c1e.png')
+    expect(findImageFile(A, ['Screenshot 2026-11-30 141233-3f2a9c1e.png'])).toBe('Screenshot 2026-11-30 141233-3f2a9c1e.png')
+  })
+
+  it('the id part is whatever follows the last hyphen before the extension', () => {
+    expect(idPartOf('hero-ref-3f2a9c1e.png')).toBe('3f2a9c1e')
+    expect(idPartOf('a-b')).toBe('b')
+    expect(idPartOf('noid.png')).toBeNull()
+    expect(idPartOf('.hidden-3f2a9c1e')).toBe('3f2a9c1e')
+  })
+
+  it('the longest matching part wins', () => {
+    const B = '3f2a9c1e9zzzzz'
+    expect(findImageFile(B, ['hero-3f2a9c1e.png', 'hero-3f2a9c1e9.png'])).toBe('hero-3f2a9c1e9.png')
+    expect(findImageFile('3f2a9c1e0yyyy', ['hero-3f2a9c1e.png', 'hero-3f2a9c1e9.png'])).toBe('hero-3f2a9c1e.png')
+  })
+
+  it('two files with the longest part, or none, give null: it never guesses', () => {
+    expect(findImageFile(A, ['hero-3f2a9c1e.png', 'copy-3f2a9c1e.jpg'])).toBeNull()
+    expect(findImageFile(A, ['hero-51c09e7f.png'])).toBeNull()
+    expect(findImageFile(A, [])).toBeNull()
+    expect(findImageFile(A, ['hero-3f2a9c1e 2.png', 'hero-3f2a9c1e (conflicted copy).png'])).toBeNull()
+    expect(findImageFile(A, ['hero-3f2a9c.png'])).toBeNull()
+    expect(findImageFile('', ['x-.png'])).toBeNull()
+  })
+
+  it('the same name listed twice is one file', () => {
+    expect(findImageFile(A, ['hero-3f2a9c1e.png', 'hero-3f2a9c1e.png'])).toBe('hero-3f2a9c1e.png')
+  })
+
+  it('a part shorter than eight characters matches only an id equal to it', () => {
+    expect(findImageFile('i1', ['a-i1.png'])).toBe('a-i1.png')
+    expect(findImageFile('i10', ['a-i1.png'])).toBeNull()
+    expect(findImageFile('i1', ['a-i10.png'])).toBeNull()
+    expect(findImageFile('abcdefg', ['a-abcdefg.png', 'b-abcdefgh.png'])).toBe('a-abcdefg.png')
+  })
+})
+
+describe('the id is written as its letters and digits only (rule 12)', () => {
+  const A = '3f2a9c1e-7d41-4b2a-9e3f-0a1b2c3d4e5f'
+  const B = '3f2a9c1e-90ab-4cde-8f01-23456789abcd'
+
+  it('a UUID gives the same file name as its first eight characters', () => {
+    expect(imageFileName({ id: A, name: 'cover.png', type: 'image/png' })).toBe('cover-3f2a9c1e.png')
+  })
+
+  it('a longer part leaves out the hyphens, and is found again', () => {
+    expect(imageFileName({ id: B, name: 'detail.png', type: 'image/png' }, '3f2a9c1e9')).toBe('detail-3f2a9c1e9.png')
+    expect(imageFileName({ id: B, name: 'detail.png', type: 'image/png' }, '3f2a9c1e-9')).toBe('detail-3f2a9c1e9.png')
+    expect(findImageFile(B, ['detail-3f2a9c1e90ab.png'])).toBe('detail-3f2a9c1e90ab.png')
+  })
+
+  it('two UUIDs sharing eight characters: the later file takes more of its id, and each finds its own in either order', () => {
+    const files = [imageFileName({ id: A, name: 'cover.png', type: 'image/png' })]
+    const part = imageIdPart(B, files, [A])
+    expect(part).toBe('3f2a9c1e9')
+    expect(part).not.toContain('-')
+    files.push(imageFileName({ id: B, name: 'detail.png', type: 'image/png' }, part!))
+    expect(files).toEqual(['cover-3f2a9c1e.png', 'detail-3f2a9c1e9.png'])
+    for (const list of [files, [...files].reverse()]) {
+      expect(findImageFile(A, list)).toBe('cover-3f2a9c1e.png')
+      expect(findImageFile(B, list)).toBe('detail-3f2a9c1e9.png')
+    }
+    // A file no board uses any more still counts: the new part must be longer than it.
+    expect(imageIdPart(B, ['cover-3f2a9c1e.png'], [])).toBe('3f2a9c1e9')
+  })
+
+  it('a part of more than eight that the other id does not begin with is chosen past the shared characters', () => {
+    const C = '3f2a9c1e-9000-4000-8000-000000000000'
+    const files = ['cover-3f2a9c1e.png', 'detail-3f2a9c1e9.png']
+    expect(imageIdPart(C, files, [A, B])).toBe('3f2a9c1e900')
+    files.push('note-3f2a9c1e900.png')
+    expect([A, B, C].map((id) => findImageFile(id, files))).toEqual(files)
+  })
+
+  it('gives eight characters when nothing shares them', () => {
+    expect(imageIdPart(A, ['x-51c09e7f.png'], ['51c09e7f-0000-4000-8000-000000000000'])).toBe('3f2a9c1e')
+  })
+
+  it('an id shorter than eight letters and digits, with punctuation, is written whole without it and matches only itself', () => {
+    const id = 'i-1_x'
+    expect(imageFileName({ id, name: 'a.png', type: 'image/png' })).toBe('a-i1x.png')
+    expect(imageIdPart(id, [], [])).toBe('i1x')
+    expect(findImageFile(id, ['a-i1x.png'])).toBe('a-i1x.png')
+    expect(findImageFile('i1x', ['a-i1x.png'])).toBe('a-i1x.png') // reduces to the same text
+    expect(findImageFile('i-1', ['a-i1x.png'])).toBeNull()
+    expect(findImageFile(id, ['a-i1.png', 'b-i1x9.png'])).toBeNull()
+  })
+
+  it('ids that reduce to the same text, or to nothing, give null', () => {
+    expect(imageIdPart('3f2a9c1e-00aa', [], ['3f2a9c1e00aa'])).toBeNull()
+    expect(imageIdPart('ab-cd', [], ['a-b-c-d'])).toBeNull()
+    expect(imageIdPart('---', [], [])).toBeNull()
+    expect(findImageFile('---', ['x-.png', '-.png', 'y-abc.png'])).toBeNull()
+    // A reduced id that is the beginning of another's cannot be told apart from it.
+    expect(imageIdPart('3f2a9c1e00', ['c-3f2a9c1e.png'], ['3f2a9c1e00ff'])).toBeNull()
+  })
+
+  it('a file is found by its id part alone; a file with an empty id part or no hyphen holds no image', () => {
+    expect(findImageFile(A, ['-3f2a9c1e.png'])).toBe('-3f2a9c1e.png')
+    expect(findImageFile(A, ['hero-.png', '3f2a9c1e.png'])).toBeNull()
+  })
+
+  it('a few hundred UUIDs in a handful of shared beginnings, named one after another, each find exactly their own file', () => {
+    let s = 11
+    const hex = (n: number) => Array.from({ length: n }, () => ((s = (s * 1103515245 + 12345) >>> 0) >>> 16) % 16).map((d) => d.toString(16)).join('')
+    const heads = ['3f2a9c1e', '00000000', 'abcdef12', '77777777', '51c09e7f']
+    const ids: string[] = []
+    for (let i = 0; i < 300; i++) {
+      const tail = hex(24)
+      ids.push(`${heads[i % heads.length]}-${tail.slice(0, 4)}-4${tail.slice(4, 7)}-8${tail.slice(7, 10)}-${tail.slice(10, 22)}`)
+    }
+    const files: string[] = []
+    const fileOf = new Map<string, string>()
+    for (const [i, id] of ids.entries()) {
+      const part = imageIdPart(id, files, ids.slice(0, i))
+      expect(part, id).not.toBeNull()
+      expect(part).not.toContain('-')
+      expect(part!.length).toBeGreaterThanOrEqual(8)
+      const file = imageFileName({ id, name: i % 3 === 0 ? `ref ${i}.png` : 'image', type: 'image/png' }, part!)
+      expect(fileOf.has(file)).toBe(false)
+      files.push(file)
+      fileOf.set(id, file)
+    }
+    expect(Math.max(...files.map((f) => idPartOf(f)!.length))).toBeGreaterThan(8)
+    for (const list of [files, [...files].reverse(), [...files].sort()]) for (const id of ids) expect(findImageFile(id, list), id).toBe(fileOf.get(id))
+  })
+})

@@ -29,7 +29,7 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 
 ### What is in the folder
 
-6. This slice creates `boards/`, `assets/` and `.yuriful/` (holding the history and the vault's format number). It creates no guide file, no reading form, no previews and no inbox; those belong to later slices.
+6. This slice creates `boards/`, `assets/` and `.yuriful/` (holding what one computer keeps for itself, the history included; rule 22b). It creates no guide file, no reading form, no previews and no inbox; those belong to later slices.
 6a. What belongs to one computer and not to the vault is kept apart under `.yuriful/local/` (rule 22b says exactly what and where). Yuriful writes a `.gitignore` there so that it is never committed. Nothing under `.yuriful/local/` is needed to open the vault on another computer.
 7. **The board file** is `boards/<name>.board.jsonl`. Its first line is the board itself (format number, the board's own id, title, appearance). Then comes one line per frame, per image or text, and per wire, in stacking order, back to front. Keys come in a fixed order. Moving one item changes one line. Reading the file and writing it again gives the same bytes.
 8. The view is not in the file (rule 26).
@@ -116,7 +116,7 @@ No new package: the server uses what Node has.
 
 ## Worked examples: file names
 
-These are judgements about what you expect to see in a file browser. The owner chose names as written for a file that has a name, and tidied names for pasted images (3 December). The id is the first eight characters of the image's stored id.
+These are judgements about what you expect to see in a file browser. The owner chose names as written for a file that has a name, and tidied names for pasted images (3 December). The id is the first eight letters and digits of the image's stored id.
 
 A file that arrives with a name keeps it:
 
@@ -178,7 +178,7 @@ Recorded in step 2-0 as `src/persistence/boardStoreContract.testkit.ts`: 39 test
 
 In a vault: "held by something else" is the board file open in another program; "newer build" is a higher format number. A milestone 1 row exists only in the browser and matters only to the copy of rule 30.
 
-**Where the vault differs from the recording on purpose.** Each is a rule of this plan, and the server store's subject names it instead of the test being quietly dropped: clean-up removes nothing (rule 13), so the cells that expect bytes to go expect them to stay; an image's name comes back as its file name (rule 12), which differs from the name saved when that name held a character a file name cannot; the view is not stored (rule 8).
+**Where the vault differs from the recording on purpose.** Each is a rule of this plan, and the server store's subject names it instead of the test being quietly dropped: clean-up removes nothing and refuses nothing (rule 13), so the cells that expect bytes to go expect them to stay, and the cell that expects a clean-up to be refused on a newer board expects it to do nothing; an image's name comes back as its file name (rule 12), which differs from the name saved when that name held a character a file name cannot; the view is not stored (rule 8).
 
 The recording runs in Node, not in the simulated browser the other tests use: there a test can reach a real server on `127.0.0.1` and send image bytes, which the server store's run needs (checked by the coordinator with a 400 KB upload).
 
@@ -267,15 +267,17 @@ export type ReadBoardFile =
 export function readBoardFile(text: string): ReadBoardFile
 
 // src/model/opsCompact.ts
-export type CompactOp = unknown   // the small form of rule 23; its exact shape is the implementer's, documented in the file and in this plan once built
+export type CompactOp = unknown   // the small form of rule 23; its shape is given under "Settled while 2a was built"
 /** Needs nothing but the operations: each already carries what was there before. */
 export function compactOps(ops: readonly Op[]): CompactOp[]
-/** `board` is the board the list starts from. Throws when the small form does not fit that board. */
+/** `board` is the board the list starts from. Throws an `OpError` naming the operation at fault when the small form does not fit that board. */
 export function expandOps(compact: readonly CompactOp[], board: BoardState): Op[]
 
 // src/model/vaultNames.ts
-/** Rule 12: `<name>-<id>.<ext>`. */
-export function imageFileName(asset: { id: string; name: string; type: string }): string
+/** Rule 12: `<name>-<id>.<ext>`. `idPart` is given by the server when eight characters are already taken (`imageIdPart`). */
+export function imageFileName(asset: { id: string; name: string; type: string }, idPart?: string): string
+/** For the server: the id part a new image file needs so that every image is still found by its own name. `otherIds` are the other images the vault holds. Null when the names could not tell this image from another. */
+export function imageIdPart(id: string, fileNames: readonly string[], otherIds: Iterable<string>): string | null
 /** The image type a file name stands for; '' when its extension is not an image type Yuriful writes. */
 export function imageTypeOfFileName(fileName: string): string
 /** Rule 12a: the name given to a pasted image, without id or extension. `frameName` is null outside a frame. */
@@ -288,7 +290,44 @@ export function findImageFile(id: string, fileNames: readonly string[]): string 
 
 The first line of a board file is `{"yuriful":"board","format":1,"id":…,"savedBy":…,"title":…}` with `appearance` after `title` when the board has one. Every later line starts with `"kind"`, one of `"frame"`, `"object"`, `"wire"`, then the record's own keys: `id`, `type`, `name`, `frameId`, `assetId`, `captionOf`, `left`, `top`, `width`, `height`, `angle`, `scaleX`, `scaleY`, then the rest in alphabetical order. Keys inside a nested value are in alphabetical order; lists keep their order. The file ends with a line feed.
 
-An image is found by the id in its file name. The app's own ids are long random ones, and eight characters of one are enough to tell images apart; where two images in one vault would share those eight, the later file takes more of its id. An id shorter than eight characters is written whole and matches only itself.
+An image is found by the id in its file name: whatever follows the last `-` before the extension. The id is written there as its letters and digits only, so the hyphens of the app's own ids are never taken for that last `-`, and a file's id part is compared with an id reduced the same way. The app's own ids are long random ones, and eight characters of one are enough to tell images apart; where two images in one vault would share those eight, the later file takes more of its id (`cover-3f2a9c1e.png`, then `detail-3f2a9c1e7.png` or longer). An id of fewer than eight letters and digits is written whole and matches only itself.
+
+### Settled while 2a was built
+
+Nothing here changes what a person sees; each was a place where this document left room.
+
+- **A file is found by its id part alone.** A file renamed to `-3f2a9c1e.png` (its name deleted, its id kept) is still the image whose id begins `3f2a9c1e`. A file with nothing after its last `-`, or with no `-`, holds no image.
+- **A name Windows reserves** is judged on the part before the first dot, so `CON.extra` is reserved too. A reserved or empty name becomes `image` (or `Board`) wherever the file name is built, so a pasted name can never produce one either.
+- **A name never starts with a dot.** `.hidden.png` is stored as `hidden-` and its id: sync tools skip files that start with a dot, and the picture would not reach the other computers.
+- **The cut at 60** counts the way file systems do (UTF-16 units) and never splits an emoji or any other character made of two units.
+- **Letters keep their marks in a pasted name,** so names in scripts such as Hindi and Thai stay whole.
+- **A board file with no `savedBy`** reads as saved by no named device (rule 22d). A byte order mark at the start is accepted. Lines of frames, items and wires may come mixed; each kind keeps its own order.
+- **What is written is what a load would give back.** A board holding something the loader drops (a caption whose image is gone) is written without it, so reading a file and writing it again always gives the same text.
+- **Two rows of the name tables belong to 2c,** not to the pure parts: "Copy image arrives as `image.png`" and "the file keeps the name it was given".
+- **"Letters and digits" means those of any script, and their case is kept as written.** An id with no letter or digit in it has no file.
+- *Known limit.* Ids made by hand that differ only in punctuation (`a-1` and `a1`), or where one is the beginning of another, cannot both have a file: `imageIdPart` gives null and the server refuses the second image. Ids that differ only in upper and lower case would get file names that Windows and macOS treat as one file. The app never makes such ids: its own are 32 lower-case letters and digits once reduced.
+
+**The small form of operations (rule 23).** A JSON list with one entry per operation, in order. An entry is the operation of Slice 1 unchanged, except a `set` that changes a long value: a field whose old and new values are both text, or both lists or objects, and whose change is shorter than the two values, leaves `set` and `was.set` and is given in `d`:
+
+```json
+{"op":"set","stack":"object","id":"t1","was":{},"d":{"text":["s",29999,29999,"o2r4vb",""," and five more words here"]}}
+```
+
+`d[field]` is `[kind, at, length, check, removed, inserted]`. `kind` is `"s"` for text; `"j"` for a list or object, cut as its JSON text with keys in alphabetical order; `"o"` for a list of ranges such as a text's `spans`, cut the same way with each `start` counted from the one before it and each `end` from its own `start` (so words typed in the middle of a long card change one range, not every range after it). `at` is where the change starts, never inside a two-unit character. `length` and `check` are the old text's length and a short hash of it, so a change is never applied to a value other than the one it was made on. `removed` is what was replaced and `inserted` what replaced it. `was` is always present. A removed record is kept whole, so any line can be taken back from the board after it alone. The small form is never larger than the list it stands for.
+
+Measured: five words added to a 5,000-word card is 121 bytes (55,920 as a full operation), and 189 with headings, a list and bold runs (123,873). An hour of writing in a 2,000-word card, 1,200 saves, comes to about 0.4 MB of history.
+
+### Settled while 2b's tests were written
+
+Five places where the rules above left room. The tests of 2b hold the server to these.
+
+1. **What makes a folder a vault (rule 2).** A folder that holds `boards/` or `.yuriful/` is a vault. So a vault that arrives on a second computer through a sync tool, with its boards and images and nothing else, starts without `--init`.
+2. **Where the format number lives (rules 6 and 22b).** There is no file for the vault as a whole. Each board file carries its own format number (rule 7), and that is what travels. What one computer keeps under `.yuriful/local/<its name>/` carries a format number of its own there. Nothing is written in the vault outside `boards/`, `assets/`, `.yuriful/local/<computer>/` and the `.gitignore` of rule 6a.
+3. **History lines chain (rules 20 and 22f).** A line's starting revision is always the finishing revision of the line before it, and the first line starts from nothing. So a gap in the chain always means a missing line. After a tool has changed only the line endings of a board file, the file's revision differs from the last line's and no line is written (rule 22f); the next save's line still starts from the last line's revision, since the board it started from is the same board.
+4. **Clean-up of unused images does nothing in a vault and asks the server nothing** (rule 13). Today's store refuses a clean-up on a board from a newer build; the vault store has nothing to refuse. The editor ignores the outcome of a clean-up either way.
+5. **A save that fails as "busy" may leave its new image behind** (rules 13, 15 and 17). Images are written first, so when the board file then cannot be replaced, the new image is already in `assets/`, used by no board. That is the first row of "A save cut short". "Nothing written" in rule 17 means the board file and the history; the retry finds the image there and does not write it again.
+
+An image's name comes back as its file name, id included (`cover-3f2a9c1e.png`), as "Where the vault differs" says. The app shows that name only when an image will not decode, where it is the name to look for in `assets/`. *For a later slice:* anything that writes a loaded image into another vault must take the id off first, or the name gains a second one.
 
 ### The test harness (fixed here so tests can be written from this document)
 
@@ -367,6 +406,12 @@ Made after the measurements of step 2-0:
 - **A save sends what changed, not the whole board** (rule 14a). Nothing looks different. It is what lets an edit made just before you close the tab reach the folder: the whole board is too large for the browser to send from a closing page, and the changes are not.
 - **History stores a text change as the part that changed** (rule 23). The plan had said that if an hour of writing passed 20 MB, a rule for folding saves together would come to the owner. It passed 20 MB in every card measured. Storing only the changed part brings an hour to under 2 MB and loses no step of the history, so no saves are folded together and there was no trade to put to the owner.
 - **The leave warning stays as it is today:** closing within half a second of an edit asks whether to leave. The measurements showed the save would usually have arrived anyway; removing the warning would be a change to what a person sees, and is not made here.
+
+Made while 2a was built (the details are under "Settled while 2a was built"):
+
+- **An image's id is written into its file name as letters and digits only.** Nothing looks different for almost every image: the eight characters in the name are the same as before. It matters when two images happen to start with the same eight (about 1 chance in 10,000 in a vault of 1,000 images): the second file's name carries a few more characters of its id, and both pictures are still found.
+- **A picture whose file you rename is still found, as long as the id at the end of the name is kept,** even if you delete the whole name before it.
+- **A file name never starts with a dot.** An image that arrives as `.hidden.png` is stored as `hidden-` and its id, because sync tools skip files whose names start with a dot.
 
 ## Questions for the owner, as answered
 
