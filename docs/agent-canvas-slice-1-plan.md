@@ -1,6 +1,6 @@
 # Agent canvas, Slice 1: operations
 
-**Status:** rules sent to the owner 2 December 2026. The owner settled rule 5 the same day: operations carry what was there before. Slice 1a is being built. **Base:** `docs/agent-canvas-spec`. **Reads with:** [the specification](agent-canvas-spec.md) (section 4.1 and rule 3) and [the Spike 0 findings](agent-canvas-spike-0-findings.md) (S1).
+**Status:** built and reviewed, 3 December 2026, on branch `t3/canvas-ops-slice-1a`; not pushed or merged. The owner saw the rules on 2 December and settled rule 5 the same day: operations carry what was there before. The record of the reviews and the known limits are at the end. **Base:** `docs/agent-canvas-spec`. **Reads with:** [the specification](agent-canvas-spec.md) (section 4.1 and rule 3) and [the Spike 0 findings](agent-canvas-spike-0-findings.md) (S1).
 
 ## What changes for the person using the canvas
 
@@ -231,3 +231,25 @@ Each is one commit, under about 1,500 lines. In 1a the implementation is written
 ## Decisions for the owner in this slice
 
 None that changes what a person sees. One choice is recorded here because it is costly to change once Slice 2 stores entries: rule 5, that every operation carries what was there before. It roughly doubles the size of an entry for a text change. It is what lets history step backward and an agent's run be taken back without replaying the board from its beginning.
+
+## How it was built and reviewed
+
+Implementation by Claude Opus 5.5 (high). The tests of the rules for each half were written by Gemini 4 Neon (high) from this document alone, without sight of the implementation, and passed on the first merge both times. Reviews by GPT-6.2 Sol (xhigh), each in its own copy of the commit.
+
+| Commit | What | Review |
+| --- | --- | --- |
+| `4e21db35` | 1a: the operations | One A: a bad list could throw instead of being refused. Two B test gaps. One B dismissed (an id reused across stacks). |
+| `be24096d` | 1a fix | One A: a list naming a field `__proto__` was accepted. One B test gap. Two B dismissed (values JSON cannot hold). |
+| `da7d06b0` | 1a second fix | No A. One B test gap, closed in `7a6fb80e`. |
+| `7a6fb80e` | 1b: the save path | No A. Six B, all dismissed below. |
+
+Checks on `7a6fb80e`, run by the coordinator: lint and typecheck clean; `npm test` 74 files, 1,974 tests passed; build passed; browser tests 746 passed and 1 failed. The failure, `e2e/interleaving.spec.ts:833`, fails the same way on `origin/main`: the wire tool's button, added to the toolbar in `9fe1aa3c`, covers the handle the test drags.
+
+## Known limits of the save path
+
+- Working out a list compares every record. For a board the editor holds, unchanged formatting is the same object and costs nothing. Measured in Chromium by the reviewer: one move on 500 items, 0.4 ms; fifty texts of 2,500 formatted runs each whose formatting all changes in one save, 34 ms before the write. Nothing limits that today.
+- An entry's time is read after the board is read and compared, not before. The difference is the comparison's own time.
+- The test store (`SpyStore`) checks each entry against the board at the entry's own `base`, so it would accept an entry that repeats an earlier change from an older base. The saver's own tests pin the right base. A save still held open when its test ends can report its fault under the next test, or not at all.
+- The test store keeps a seeded board as the test wrote it. A seeded board the loader would tidy (a title of spaces only) is compared untidied.
+- `markLoaded` given a stored revision and no board produces no entries, rather than wrong ones. The editor always gives the board.
+- In the reviewer's own full browser run, on four workers through a linked `node_modules`, three more tests failed (`interleaving.spec.ts:538` and `:854`, `text.spec.ts:543`). Each passed alone on this commit and on its parent, passed 15 of 15 when the coordinator repeated them, and passed in the coordinator's full run. Read as load on that run, not as this change; not otherwise explained.
