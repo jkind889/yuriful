@@ -1,6 +1,6 @@
 # Agent canvas, Slice 2: vault and server
 
-**Status:** rules approved by the owner on 3 December 2026, with the five questions answered (recorded at the end). The names of pasted images (rule 12a) were confirmed the same day. One point is still open: how the folder travels between the owner's three computers (rule 22a); 2a waits for it. Step 2-0 is complete: today's store is recorded as 39 tests, reviewed, and the four measurements are in ("Measured before the build: results"). **Base:** `feat/agent-canvas-slice-2`, cut from Slice 1 at `7a56347e`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 3, 5, 6 and 13), [the Spike 0 findings](agent-canvas-spike-0-findings.md) (S2) and [the Slice 1 plan](agent-canvas-slice-1-plan.md) (the entry handed over with each save).
+**Status:** rules approved by the owner on 3 December 2026, with the five questions answered (recorded at the end). The names of pasted images (rule 12a) were confirmed the same day. How the folder travels between the owner's three computers was settled the same day (rules 22a to 22h): each computer keeps its own history. Nothing is open; 2a has started. Step 2-0 is complete: today's store is recorded as 39 tests, reviewed, and the four measurements are in ("Measured before the build: results"). **Base:** `feat/agent-canvas-slice-2`, cut from Slice 1 at `7a56347e`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 3, 5, 6 and 13), [the Spike 0 findings](agent-canvas-spike-0-findings.md) (S2) and [the Slice 1 plan](agent-canvas-slice-1-plan.md) (the entry handed over with each save).
 
 "Spec rule 24" below means a rule of the specification. A bare "rule 24" is a rule of this plan.
 
@@ -30,7 +30,7 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 ### What is in the folder
 
 6. This slice creates `boards/`, `assets/` and `.yuriful/` (holding the history and the vault's format number). It creates no guide file, no reading form, no previews and no inbox; those belong to later slices.
-6a. What belongs to one computer and not to the vault is kept apart, in `.yuriful/local/`: the access token, the mark that a Yuriful is running on this folder, and this computer's device name. Yuriful writes a `.gitignore` there so that it is never committed. Nothing under `.yuriful/local/` is needed to open the vault on another computer.
+6a. What belongs to one computer and not to the vault is kept apart under `.yuriful/local/` (rule 22b says exactly what and where). Yuriful writes a `.gitignore` there so that it is never committed. Nothing under `.yuriful/local/` is needed to open the vault on another computer.
 7. **The board file** is `boards/<name>.board.jsonl`. Its first line is the board itself (format number, the board's own id, title, appearance). Then comes one line per frame, per image or text, and per wire, in stacking order, back to front. Keys come in a fixed order. Moving one item changes one line. Reading the file and writing it again gives the same bytes.
 8. The view is not in the file (rule 26).
 9. The file is read by the loader the app already has (`parseDoc`), and a board is never written that this loader would refuse (`isLoadableDoc`, before anything is written). There is one newest shape; the four older shapes the browser store writes for older builds are not written into a vault.
@@ -50,16 +50,22 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 17. On Windows that step is refused while another program has the board file open (Spike 0, S2). The save retries for up to two seconds, then fails as "busy" with nothing written: the header shows "Couldn’t save" with the reason and Retry, as it does today when another tab holds the storage.
 18. A save in which only the view changed sends nothing and writes nothing to the vault.
 19. **A lost answer is not someone else's change.** If a save reaches the folder but its answer never reaches the tab, the tab's next save finds its own board there and carries on. It does not go read-only.
-20. **History.** Each save that changed the board appends one line to `.yuriful/history/<board id>.jsonl`: the operations of Slice 1, who made the change, when, the revision it started from and the revision it produced. The line is written after the board is in place.
+20. **History.** Each save that changed the board appends one line to this computer's history of the board (a `.jsonl` file under the folder of rule 22b): the operations of Slice 1, who made the change, when, the revision it started from and the revision it produced. The line is written after the board is in place.
 21. **The history never disagrees with the board.** Applying a board's history lines in order, from an empty board, gives exactly the board in the file. To keep that true:
     - the server checks the operations it is given against the board it is storing, and when they are missing or do not produce that board, it records its own comparison in their place. A save is never refused over its history line;
     - when the server finds a board file that is not the one its history ends on (it was edited outside Yuriful, or Yuriful was stopped halfway through a save), it records the difference as one line whose author is "not recorded". For this it keeps its own copy of the board as it last wrote it, under `.yuriful/`.
 22. A history line names its author as one of: you on a named device, Yuriful itself (the copy of rule 30), or "not recorded". Agents are added in Slice 7. The device's name is this computer's own name the first time Yuriful starts there, in lower case and without a trailing `.local`; `--device <name>` sets another, and the name is remembered on that computer. The owner's three are `naky` (the Windows PC), `yoru` and `seoyeon` (MacBooks).
-22a. *Open: how the folder travels between those three computers before hosting.* The owner has Obsidian Sync and iCloud (3 December). What is known about each, from their own help pages:
+22a. **How the folder travels between those three computers before hosting.** The owner has Obsidian Sync and iCloud (3 December). What is known about each, from their own help pages:
     - **Obsidian Sync** carries only what is inside an Obsidian vault, while Obsidian is open. Notes always; images by default; any other kind of file, the board file included, only with "Sync all other types" switched on. It skips every file and folder whose name starts with a dot, except its own settings folder, so nothing under `.yuriful/` would travel. A file over 5 MB (Standard plan) or 200 MB (Plus) is not carried.
     - **iCloud Drive** works on Windows through Apple's iCloud for Windows and syncs by itself once signed in. A file may be kept online only until it is opened, unless the folder is set to "Always keep on this device". Apple says nothing official about folders that start with a dot; people report them being damaged.
-    - Either way a dot-folder cannot be relied on to travel. The proposal with the owner: **each computer keeps its own history, under `.yuriful/`, and the board file's first line says which device saved it last.** A change that arrives from another computer is then written into this computer's history as one line naming that device. Nothing but the board file and the images is written by more than one computer. The bolder alternative keeps the history in a folder without a dot, one file per device, so that all three computers see the whole history; it adds joining those files into one order, what to do when two computers changed a board while apart, and a history file that stops travelling once it passes the sync tool's size limit.
-    - 2a does not start until this is answered, because it decides where the history is written.
+    - Either way a dot-folder cannot be relied on to travel. **The owner chose on 3 December 2026: each computer keeps its own history, and the board file's first line says which device saved it last.** The alternative, not taken, kept the history in a folder without a dot, one file per device, so that all three computers saw every save; it added joining those files into one order, a rule for two computers changing a board while apart, and a history file that stops travelling once it passes the sync tool's size limit. Rules 22b to 22g follow from the choice.
+22b. **Only the board file and the images are shared.** Everything else Yuriful writes belongs to one computer and lives under `.yuriful/local/<this computer's own name>/`: the history, its own copy of each board as it last wrote it (rule 21), the access token, the mark that Yuriful is running, and the device name. Because the folder carries the computer's name, a sync tool that does carry `.yuriful/` still cannot make two computers write one file. This replaces the flat `.yuriful/local/` of rule 6a and the `.yuriful/history/` of rule 20.
+22c. The first line of a board file names the device that saved it last. It does not carry a time, so while one computer keeps saving, that line does not change and moving one item still changes one line.
+22d. **A change that arrives from another computer** is found the same way as any change made outside (rule 21): the board file is not the one this computer's history ends on. It is written into this computer's history as one line. Its author is you on the device the file names, when that is another device; it is "not recorded" when the file names this device or none. The individual saves made on the other computer are not known here until hosting gives all computers one history.
+22e. If two computers change one board while apart and the sync tool keeps one, the other computer's changes are still in its own history. Nothing in this slice brings them back by itself; that is what Versions (Slice 15) is for.
+22f. Files are safe on both systems: names are stored in one Unicode form (NFC), hold no character Windows refuses, and never differ only by upper and lower case. A board file is written with plain line feeds and read with either kind of line ending, so a tool that changes line endings changes the revision and nothing else; no history line is written for a change that leaves the board the same.
+22g. A board whose images have not all arrived yet opens read-only with today's "could not be loaded" message (rule 24) and opens normally on a reload once they have. A second board file in `boards/`, such as the copy a sync tool makes when two computers disagree, is left alone: this slice opens the first board file in name order, and the board list of Slice 3 is where the others appear.
+22h. *Not verified:* nobody can run Yuriful on macOS from here. The command and the server are written for both systems, and the owner's first start on `yoru` is the first real test.
 23. **History is written small** (measurement M2). A change to a long text is stored as the part that changed, with the part it replaced, not as the whole text twice. Nothing is lost by this: every line can still be applied forward and taken back. The same small form is what the tab sends in rule 14a. Pass lines, tested: five words added to a 5,000-word card cost under 1 KB in the history, plain or rich; an hour of writing at the rate M2 used stays under 2 MB.
 23a. History is never trimmed in this slice.
 
@@ -75,7 +81,7 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 
 ### The tab and the server
 
-28. The app and its interface are served from one address. A request is answered only when all three hold: it is addressed to this server by its own name (`localhost`, `127.0.0.1` or `[::1]` and its port); it comes from the app's own page or from no page at all; and it carries the vault's access token. Anything else is refused and nothing is read or written. The token is made the first time Yuriful starts on the folder on this computer, kept in `.yuriful/local/` (rule 6a), and handed to the app's page as a cookie that scripts cannot read and other sites cannot send.
+28. The app and its interface are served from one address. A request is answered only when all three hold: it is addressed to this server by its own name (`localhost`, `127.0.0.1` or `[::1]` and its port); it comes from the app's own page or from no page at all; and it carries the vault's access token. Anything else is refused and nothing is read or written. The token is made the first time Yuriful starts on the folder on this computer, kept in this computer's own folder (rule 22b), and handed to the app's page as a cookie that scripts cannot read and other sites cannot send.
 29. **Yuriful not running.** A save that cannot reach the server shows "Can’t reach Yuriful" in the header. The board stays editable in the tab. The save is tried again by itself (after 2 seconds, then at growing intervals up to 30), and at once on Retry. When the server is back and the board there is still the one this tab last saved, the save goes through. Leaving the tab meanwhile raises the browser's own "changes may not be saved" warning, as an unsaved board does today.
 30. **The first copy.** When a vault with no board is opened in a browser that holds a board at this address, that board and its images are copied into the vault before the canvas becomes editable, and a notice says: "Your board was copied to Yuriful. The copy in this browser is unchanged." Its history starts with one line whose author is Yuriful.
 31. The browser's storage is only read by the copy: nothing in it is written, upgraded or cleaned up.
@@ -242,6 +248,48 @@ The questions as they were put:
 - **Changed interface:** an entry's author becomes `{ kind: 'person'; device: string } | { kind: 'yuriful'; why: 'import' } | { kind: 'unrecorded' }`. Nothing stores the old form, so nothing migrates.
 - **For every agent that works on this slice:** never start the `vault` command on port 5173 or on a folder of the owner's. Tests use a temporary folder and a port of their own.
 
+### The pure parts (2a), fixed here so tests can be written from this document
+
+No Node and no browser: these run in the tab and in the server alike.
+
+```ts
+// src/model/boardFile.ts
+export const BOARD_FILE_FORMAT = 1
+export interface BoardFileMeta {
+  id: string        // the board's own id, made when the file is first written
+  savedBy: string   // the device that saved it last (rule 22c)
+}
+/** The text of a board file (rule 7), or null when this board would not load again (rule 9). The view is not written. */
+export function writeBoardFile(board: BoardState, meta: BoardFileMeta): string | null
+export type ReadBoardFile =
+  | { ok: true; board: BoardState; meta: BoardFileMeta }   // the board as `parseDoc` gives it, without the view
+  | { ok: false; reason: 'unreadable' | 'newer'; detail: string }
+export function readBoardFile(text: string): ReadBoardFile
+
+// src/model/opsCompact.ts
+export type CompactOp = unknown   // the small form of rule 23; its exact shape is the implementer's, documented in the file and in this plan once built
+/** Needs nothing but the operations: each already carries what was there before. */
+export function compactOps(ops: readonly Op[]): CompactOp[]
+/** `board` is the board the list starts from. Throws when the small form does not fit that board. */
+export function expandOps(compact: readonly CompactOp[], board: BoardState): Op[]
+
+// src/model/vaultNames.ts
+/** Rule 12: `<name>-<id>.<ext>`. */
+export function imageFileName(asset: { id: string; name: string; type: string }): string
+/** The image type a file name stands for; '' when its extension is not an image type Yuriful writes. */
+export function imageTypeOfFileName(fileName: string): string
+/** Rule 12a: the name given to a pasted image, without id or extension. `frameName` is null outside a frame. */
+export function pastedImageName(boardTitle: string, frameName: string | null): string
+/** Rule 11. `taken` holds the names already in `boards/`, compared without regard to case. */
+export function boardFileName(title: string, taken: ReadonlySet<string>): string
+/** Which of `fileNames` holds the image with this id, or null when none does or the names cannot tell (then it counts as missing; never a guess). */
+export function findImageFile(id: string, fileNames: readonly string[]): string | null
+```
+
+The first line of a board file is `{"yuriful":"board","format":1,"id":…,"savedBy":…,"title":…}` with `appearance` after `title` when the board has one. Every later line starts with `"kind"`, one of `"frame"`, `"object"`, `"wire"`, then the record's own keys: `id`, `type`, `name`, `frameId`, `assetId`, `captionOf`, `left`, `top`, `width`, `height`, `angle`, `scaleX`, `scaleY`, then the rest in alphabetical order. Keys inside a nested value are in alphabetical order; lists keep their order. The file ends with a line feed.
+
+An image is found by the id in its file name. The app's own ids are long random ones, and eight characters of one are enough to tell images apart; where two images in one vault would share those eight, the later file takes more of its id. An id shorter than eight characters is written whole and matches only itself.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
@@ -254,10 +302,13 @@ export interface VaultHarness {
   stop(): Promise<void>                        // stop the server; the folder stays
   start(): Promise<void>                       // start it again on the same folder and port
   stopAfter(step: 'image' | 'temp' | 'move' | 'history' | 'answer'): void   // the next save stops the server after this step
-  history(board?: string): Promise<HistoryLine[]>   // the board's history, with every line's operations in full
+  history(board?: string): Promise<HistoryLine[]>   // this computer's history of the board, with every line's operations in full
+  device: string                               // the device name this server runs as
 }
-export function startVault(folder?: string): Promise<VaultHarness>
+export function startVault(folder?: string, opts?: { device?: string }): Promise<VaultHarness>
 ```
+
+`startVault` twice on one folder with two device names stands for two computers sharing a folder: stop one, start the other. Every route of the server is under `/api/`; `GET /api/vault` answers 200 with a JSON body to a request that rule 28 allows. The token travels as the cookie `yuriful_token` or as `Authorization: Bearer <token>`.
 
 The history file's lines, for tests that read it:
 
@@ -285,12 +336,13 @@ Every new test is shown to fail once, by breaking the code it covers.
 
 ## Slices and review
 
-- **2-0: the measurements and the recorded grid** (test 1 against today's store). No app change.
-- **2a: the vault on disk and the server** (tests 2, 3 and 5). The app does not use it yet.
-- **2b: the tab saves to it** (the server store, the `vault` command, the view, the words, "can’t reach"; test 6 without the copy). Starts when 2a's review is settled.
-- **2c: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when 2b's review is settled.
+- **2-0: the measurements and the recorded grid** (test 1 against today's store). No app change. *Done.*
+- **2a: the pure parts** (`boardFile.ts`, `opsCompact.ts`, `vaultNames.ts`; test 2, the name tables, and the small form of operations turned back exactly). Nothing calls them yet.
+- **2b: the vault on disk, the server and the store that talks to it** (`server/`, `httpBoardStore.ts`, the harness; tests 1, 3 and 5 against the new store, and two computers sharing a folder). The app does not use it yet. Starts when 2a's review is settled; its tests are written from this document while 2a is built.
+- **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled.
+- **2d: the first copy** (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when 2c's review is settled.
 
-Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. A second Neon agent records the grid of 2-0 while the first writes the tests for 2a.
+Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit.
 
 **Review:** GPT-6.2 Sol on xhigh, in its own copy, after each commit. From 2b on, the first review uses Yuriful as a person would: start it on a folder, copy a real board with photos, work on it, close the tab mid-edit, stop and restart Yuriful, open the board file in another program while saving. The adversarial review comes after that.
 
