@@ -167,6 +167,7 @@ export function invertOps(ops: readonly Op[]): Op[]
 - A record keeps its stack. An item that changes between image and text under one id is the one case where a record is removed and added again; rule 12 covers every other.
 - Known limit: an id that is a frame on one board and an item on the other is a remove and an add, though rule 12 names only the image-and-text case. The app never reuses an id across stacks, and both directions replay.
 - Known limit: when two neighbours swap places, either one may be the record named in the restack. A later "who touched this item" must not read that as a fact about which of the two the person moved.
+- Known limit: "never throws for a bad list" holds for every value that can come out of `JSON.parse`, which is how a list arrives from a file or an agent. A list built in code from values JSON cannot hold (a property that throws when read, a proxy) can still throw.
 - The entry of rule 17 is not defined here. It names a revision, which belongs to `src/persistence/`, and comes with Slice 1b.
 
 ## Tests of the rules, built first
