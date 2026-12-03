@@ -83,6 +83,13 @@ export class HttpBoardStore implements BoardStore {
   private last: { rev: string; canonical: string } | null = null
   /** Rule 19: revisions sent in saves whose answer never came, by the revision they were made against ('' for none). */
   private readonly lost = new Map<string, Set<string>>()
+  /**
+   * Rule 15: the images the vault holds in files of their own, as far as this tab knows: loaded from
+   * them, or sent and taken. Any other image is sent before the save that first names it, because a
+   * file name holds only the beginning of an id and the server cannot tell from names alone that a
+   * file which fits a new image is another image's.
+   */
+  private readonly held = new Set<string>()
 
   constructor(opts: HttpBoardStoreOptions = {}) {
     this.base = (opts.baseUrl ?? '').replace(/\/+$/, '')
@@ -112,7 +119,9 @@ export class HttpBoardStore implements BoardStore {
   async load(): Promise<LoadedBoard | null> {
     const answer = await this.getJson<LoadAnswer>('/api/board')
     this.device = answer.device
+    if (answer.state === 'busy') throw new StorageBusyError(`${answer.file} is open in another program. Close it there, then Reload.`)
     this.lost.clear()
+    this.held.clear()
     if (answer.state === 'empty') {
       this.last = null
       this.boardId = null
@@ -134,6 +143,7 @@ export class HttpBoardStore implements BoardStore {
         if (res.status === 404) return
         if (!res.ok) throw new Error(`Yuriful could not send the image ${file} (${res.status}).`)
         assets.set(id, { id, name: file, type: imageTypeOfFileName(file), bytes: await res.arrayBuffer() })
+        this.held.add(id)
       }),
     )
     const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: { ...DEFAULT_VIEWPORT } }
@@ -170,6 +180,13 @@ export class HttpBoardStore implements BoardStore {
       ...(entry && { author: entry.author, at: entry.at }),
     }
 
+    // Rule 15: images new to this tab go first, all of them or none (a refusal below then writes nothing).
+    const ids = [...referencedAssetIds(board.objects)]
+    const fresh = ids.filter((assetId) => !this.held.has(assetId)).map((assetId) => ({ assetId, asset: bytes(assetId) }))
+    if (fresh.every((f) => f.asset)) {
+      for (const { assetId, asset } of fresh) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, ...(mine.length > 0 && { mine }), ids })
+    }
+
     let answer = await this.post(request)
     for (let round = 0; round < 3 && !answer.ok; round++) {
       if (answer.error === 'need-board' && request.text === undefined) {
@@ -178,8 +195,7 @@ export class HttpBoardStore implements BoardStore {
         // Nothing is sent unless every missing image can be, so a refusal writes nothing.
         const supplied = answer.ids.map((assetId) => ({ assetId, asset: bytes(assetId) }))
         if (supplied.some((s) => !s.asset)) throw new MissingAssetError()
-        const ids = [...referencedAssetIds(board.objects)]
-        for (const { assetId, asset } of supplied) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, mine, ids })
+        for (const { assetId, asset } of supplied) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, ...(mine.length > 0 && { mine }), ids })
       } else break
       answer = await this.post(request)
     }
@@ -229,6 +245,7 @@ export class HttpBoardStore implements BoardStore {
       throw new VaultUnreachableError()
     }
     if (!answer.ok) throw errorOf(answer)
+    this.held.add(id)
   }
 
   /** Rule 13: an image stays in `assets/` when the board stops using it. Nothing is sent. */

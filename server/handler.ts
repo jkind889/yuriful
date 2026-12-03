@@ -50,6 +50,15 @@ function cookie(header: string | undefined, name: string): string | undefined {
   return undefined
 }
 
+/** The origin a Referer names, or '' when it cannot be read as an address. */
+function originOf(referer: string): string {
+  try {
+    return new URL(referer).origin
+  } catch {
+    return ''
+  }
+}
+
 /** Rule 28: why this request is refused, or null when it may be answered. */
 export function refusal(req: IncomingMessage, token: string): { status: number; error: string } | null {
   const port = req.socket.localPort
@@ -57,6 +66,8 @@ export function refusal(req: IncomingMessage, token: string): { status: number; 
   if (!own(LOOPBACK_HOST.exec(req.headers.host ?? ''))) return { status: 403, error: 'This server answers only to its own address.' }
   const origin = req.headers.origin
   if (origin !== undefined && !own(LOOPBACK_ORIGIN.exec(origin))) return { status: 403, error: 'This server answers only its own page.' }
+  // Without an Origin, a Referer that names another site still says where the request came from.
+  if (origin === undefined && req.headers.referer !== undefined && !own(LOOPBACK_ORIGIN.exec(originOf(req.headers.referer)))) return { status: 403, error: 'This server answers only its own page.' }
   const site = req.headers['sec-fetch-site']
   if (site !== undefined && site !== 'same-origin' && site !== 'none') return { status: 403, error: 'This server answers only its own page.' }
   const bearer = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '')?.[1]
@@ -185,7 +196,17 @@ export interface Limits {
 
 export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }): VaultHandler {
   return (req, res, next) => {
-    const url = new URL(req.url ?? '/', 'http://localhost')
+    let url: URL
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost')
+    } catch {
+      // A target that cannot be read as a path: refused like any other request first, otherwise a bad request.
+      const refused = refusal(req, vault.token)
+      res.setHeader('Connection', 'close')
+      req.resume()
+      send(res, refused?.status ?? 400, { ok: false, error: refused ? 'refused' : 'bad-request', detail: refused?.error ?? 'This address cannot be read.' })
+      return
+    }
     if (!url.pathname.startsWith('/api/')) {
       if (next) next()
       else send(res, 404, { ok: false, error: 'bad-request', detail: 'No such route.' })

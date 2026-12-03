@@ -400,6 +400,27 @@ The folder under `.yuriful/local/` is named by the device name. Where a name giv
 
 *Not verified:* macOS. Flushing a folder to disk and placing a new file only where none exists ran on Windows only.
 
+### Review of 2b
+
+GPT-6.2 Sol (xhigh) reviewed `1c1dea2d` in its own copy. Found sound: a stop at each of the five steps of a save and the restart after it; the 200 seeded history sequences; a partly written temporary file; a load and a stale image upload queued behind a save; hand-sent saves with wrong operations, wrong text and a base in `mine`; the 35 recorded cells that apply to a vault; lint, typecheck and 2,335 tests. Seven findings were reported as A and three as B.
+
+**Fixed**
+
+- **Adding an image could save another image's picture.** With a red image stored and a blue one added whose id shares its first eight characters, the save succeeded and both loaded as red; the blue bytes were dropped. The same happened when red had been taken off the board first. Rule: after a save that succeeds, every image the board names loads with exactly the bytes the tab supplied for that id; an image already held is never written twice; a new image's bytes are never dropped in favour of a file that belongs to another. The tab now sends each image new to it before the save, and the server takes an existing file for a new image only when no stored image owns it, no other image being saved fits it, and its name holds the whole id or its bytes are the bytes sent.
+- **A save could replace a board that arrived after its revision check,** most likely when a sync tool held the board file while writing an arriving version and the save waited for it (rule 17). The revision is now checked again immediately before the move and before every retry; a file that changed refuses the save as a conflict, with the arriving bytes left as they are and written into the history.
+- **A board file held so that it cannot even be read** failed a load with a server error and stopped Yuriful from starting. Reading now waits as the move does (two seconds); after that a load, a save and an image upload answer "busy" with nothing written, and a start succeeds and settles what a stop left behind at the first request that can read the file. New words for a load: "`<file>` is open in another program. Close it there, then Reload."
+- Three small ones: a request whose `Referer` names another site is refused; a request whose target cannot be read is answered plainly and never thrown out of the handler; stray temporary files are matched to this device's exact name, so `naky` never removes `naky-laptop`'s.
+
+**Recorded, not fixed**
+
+- *Known limit.* A history line that could not be written while the board was (a full disk for that one write): the board is saved and acknowledged, and the next line covers both steps. A step of history is merged; no work is lost.
+- *Known limit.* Two starts at the same instant can both take over the mark left by a Yuriful that was killed. The command's fixed port refuses the second in practice.
+- *Known limit.* Every image read lists `assets/`, which is felt from about 20,000 kept files (500 images then take about four seconds to read). For the slice that tidies unused images.
+- `assets/` being a link to another folder is followed. Dismissed: that is the owner's own layout, and the request carries the token.
+- A hand-sent whole-board save can name another device in its first line. Dismissed: only a holder of the token can send it, and the store always names its own.
+
+**What changed for 2c:** `GET /api/vault` and `GET /api/board` can answer that the board is busy; the first save of a board with images sends each new image and then the save.
+
 ### The tab and the command (2c), fixed here so tests can be written from this document
 
 **The command.** `npm run vault -- <folder> [--port <n>] [--device <name>] [--init]`.

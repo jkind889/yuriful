@@ -2,6 +2,7 @@
 /// <reference types="node" />
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -95,6 +96,9 @@ describe('rule 28 on every route', () => {
         [403, { ...auth(), Origin: `http://localhost:${port + 1}` }],
         [403, { ...auth(), Origin: `https://127.0.0.1:${port}` }],
         [403, { ...auth(), 'Sec-Fetch-Site': 'cross-site' }],
+        [403, { ...auth(), Referer: 'https://evil.example/page' }],
+        [403, { ...auth(), Referer: `http://localhost:${port + 1}/` }],
+        [403, { ...auth(), Referer: 'not an address' }],
       ]
       for (const [status, headers] of cases) {
         const res = await send(method, route, headers, body)
@@ -110,12 +114,39 @@ describe('rule 28 on every route', () => {
       { ...auth(), Origin: `http://localhost:${port}` },
       { ...auth(), Host: `localhost:${port}`, 'Sec-Fetch-Site': 'same-origin' },
       { ...auth(), Host: `[::1]:${port}`, Origin: `http://[::1]:${port}` },
+      { ...auth(), Referer: `http://127.0.0.1:${port}/index.html?x=1` },
+      { ...auth(), Origin: `http://localhost:${port}`, Referer: `http://localhost:${port}/` },
     ]
     for (const headers of accepted) {
       const res = await send('GET', '/api/vault', headers)
       expect(res.status, JSON.stringify(headers)).toBe(200)
       expect(res.json).toMatchObject({ format: 1, folder: path.basename(dir), device: 'naky', board: null })
     }
+  })
+
+  it('a target that cannot be read as a path is refused like any other without the token, and otherwise answered 400, never thrown', async () => {
+    const CRLF = '\r\n'
+    const raw = (target: string, headers: string[]) =>
+      new Promise<string>((resolve, reject) => {
+        const head = [`GET ${target} HTTP/1.1`, `Host: 127.0.0.1:${port}`, ...headers, 'Connection: close', '', ''].join(CRLF)
+        const socket = net.createConnection({ host: '127.0.0.1', port }, () => socket.write(head))
+        let text = ''
+        socket.on('data', (d: Buffer) => (text += d.toString('utf8')))
+        socket.on('end', () => resolve(text))
+        socket.on('error', reject)
+      })
+    const status = async (target: string, headers: string[]) => (await raw(target, headers)).split(CRLF)[0]
+    const bearer = `Authorization: Bearer ${vault.token}`
+    for (const target of ['http://[bad', '//[']) {
+      expect(await status(target, []), target).toBe('HTTP/1.1 401 Unauthorized')
+      expect(await status(target, ['Origin: https://evil.example']), target).toBe('HTTP/1.1 403 Forbidden')
+      expect(await status(target, [bearer, 'Referer: https://evil.example/']), target).toBe('HTTP/1.1 403 Forbidden')
+      const answered = await raw(target, [bearer])
+      expect(answered.split(CRLF)[0], target).toBe('HTTP/1.1 400 Bad Request')
+      expect(answered).toContain('"error":"bad-request"')
+    }
+    expect(passedOn).toEqual([])
+    expect((await send('GET', '/api/vault', auth())).status).toBe(200)
   })
 
   it('passes anything outside /api/ to the page server untouched, and hands the token as a cookie scripts cannot read', async () => {

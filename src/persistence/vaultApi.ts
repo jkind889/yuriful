@@ -24,13 +24,15 @@ export interface VaultInfo {
   folder: string
   /** The device this server runs as (rule 22). */
   device: string
-  /** The board this vault opens (the first board file in name order), or null when there is none. */
-  board: { file: string; rev: string; id: string | null; state: 'ok' | 'newer' | 'unreadable' } | null
+  /** The board this vault opens (the first board file in name order), or null when there is none. `busy`: another program holds it, so it could not be read (rule 24). */
+  board: { file: string; rev: string; id: string | null; state: 'ok' | 'newer' | 'unreadable' } | { file: string; rev: null; id: null; state: 'busy' } | null
 }
 
 export type LoadAnswer =
   | { state: 'empty'; device: string }
   | { state: 'newer' | 'unreadable'; device: string; detail: string }
+  /** Another program held the board file for the whole wait, so it could not be read (rule 24). */
+  | { state: 'busy'; device: string; file: string }
   /** `text` is the board file as it is on disk; `images` pairs each image the board names with its file in `assets/`, or null when it has none. */
   | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]> }
 

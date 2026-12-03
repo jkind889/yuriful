@@ -26,6 +26,12 @@ export function tempPath(dir: string, owner: string): string {
   return path.join(dir, `${TEMP_PREFIX}${owner}-${randomBytes(6).toString('hex')}${TEMP_SUFFIX}`)
 }
 
+/** Whether `name` is a temporary file of exactly `owner` (`naky` is not `naky-laptop`): the owner, a dash, 12 hex digits. */
+const isTempOf = (name: string, owner: string): boolean => {
+  if (!name.startsWith(`${TEMP_PREFIX}${owner}-`) || !name.endsWith(TEMP_SUFFIX)) return false
+  return /^[0-9a-f]{12}$/.test(name.slice(TEMP_PREFIX.length + owner.length + 1, -TEMP_SUFFIX.length))
+}
+
 /** Removes the temporary files `owner` left in `dir` when it stopped part way through a write. */
 export function removeStrayTemps(dir: string, owner: string): void {
   let names: string[]
@@ -35,7 +41,7 @@ export function removeStrayTemps(dir: string, owner: string): void {
     return
   }
   for (const name of names) {
-    if (name.startsWith(`${TEMP_PREFIX}${owner}-`) && name.endsWith(TEMP_SUFFIX)) fs.rmSync(path.join(dir, name), { force: true })
+    if (isTempOf(name, owner)) fs.rmSync(path.join(dir, name), { force: true })
   }
 }
 
@@ -74,22 +80,46 @@ export function flushDir(dir: string): void {
   }
 }
 
+/** Whether an error is another program holding the file (Spike 0, S2). */
+export const isHeld = (e: unknown): boolean => HELD.has(errorCode(e) ?? '')
+
 /**
- * Moves `temp` over `target` in one step. While another program holds `target` the move is refused
- * on Windows; it is tried again for up to `waitMs`, then gives up: false, with `temp` still there.
+ * The bytes of `file`, null when there is none, or 'busy' when another program has held it for
+ * all of `waitMs` (rule 24, the grid's "held by something else"): tried again every 50 ms meanwhile.
  */
-export async function replaceWithRetry(temp: string, target: string, waitMs: number): Promise<boolean> {
+export async function readWaiting(file: string, waitMs: number): Promise<Buffer | null | 'busy'> {
   const deadline = Date.now() + waitMs
   for (;;) {
     try {
-      fs.renameSync(temp, target)
-      return true
+      return readOrNull(file)
     } catch (e) {
-      if (!HELD.has(errorCode(e) ?? '') || Date.now() >= deadline) {
-        if (HELD.has(errorCode(e) ?? '')) return false
-        throw e
+      if (!isHeld(e)) throw e
+      if (Date.now() >= deadline) return 'busy'
+    }
+    await sleep(50)
+  }
+}
+
+/**
+ * Moves `temp` over `target` in one step, only while `unchanged()` says the file there is still the
+ * one the move was decided on (rule 14): asked before the first try and before every retry; null
+ * means it cannot be read just now. While another program holds `target` the move is refused on
+ * Windows; it is tried again for up to `waitMs`. 'busy' or 'changed' leave `temp` where it is.
+ */
+export async function replaceWithRetry(temp: string, target: string, waitMs: number, unchanged: () => boolean | null = () => true): Promise<'moved' | 'busy' | 'changed'> {
+  const deadline = Date.now() + waitMs
+  for (;;) {
+    const same = unchanged()
+    if (same === false) return 'changed'
+    if (same === true) {
+      try {
+        fs.renameSync(temp, target)
+        return 'moved'
+      } catch (e) {
+        if (!isHeld(e)) throw e
       }
     }
+    if (Date.now() >= deadline) return 'busy'
     await sleep(50)
   }
 }

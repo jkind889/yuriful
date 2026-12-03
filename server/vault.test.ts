@@ -11,7 +11,7 @@ import { applyOps, diffBoards } from '../src/model/ops.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import { compactOps } from '../src/model/opsCompact.ts'
 import { deviceName, VaultError } from './local.ts'
-import { EMPTY, board, note, picture, removeDir, sha, tempDir, wholeSave } from './testing.ts'
+import { EMPTY, board, holdExclusively, note, picture, removeDir, sha, tempDir, wholeSave } from './testing.ts'
 import { readHistory, Vault } from './vault.ts'
 import type { SaveStep } from './vault.ts'
 
@@ -457,4 +457,120 @@ describe('saving (rules 14 to 22)', () => {
     expect(lines[1]).toMatchObject({ author: { kind: 'person', device: 'yoru' }, base: first.rev, rev: yoru.rev })
     expect(diffBoards(applyOps(applyOps(EMPTY, lines[0]!.ops), lines[1]!.ops), readBoardFile(yoru.text).ok ? board('A', [note('n', 'from yoru')]) : EMPTY)).toEqual([])
   })
+})
+
+describe('a board that arrives while a save is under way (rule 14, checked again before the move)', () => {
+  /** A vault whose next save runs `arrive` once its temporary file is written. */
+  async function arrivingVault(dir: string, arrive: () => void | Promise<void>, busyWaitMs = 2000) {
+    let armed = false
+    const v = await openVault(dir, {
+      busyWaitMs,
+      onStep: async (s) => {
+        if (s !== 'temp' || !armed) return
+        armed = false
+        await arrive()
+      },
+    })
+    return { v, arm: () => (armed = true) }
+  }
+  const temps = (dir: string) => fs.readdirSync(path.join(dir, 'boards')).filter((n) => n.startsWith('.yuriful-tmp-'))
+  const fromYoru = (state: BoardState) => writeBoardFile(state, { id: 'board-1', savedBy: 'yoru' })!
+
+  it('a board written by another computer after the check is kept byte for byte; the save is a conflict and the arrival is recorded', async () => {
+    const dir = folder()
+    const arriving = fromYoru(board('A', [note('n1', 'from yoru')]))
+    const { v, arm } = await arrivingVault(dir, () => fs.writeFileSync(path.join(dir, 'boards', 'A.board.jsonl'), arriving))
+    const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
+    await v.save(first)
+    arm()
+    expect(await v.save(wholeSave(board('A', [note('n1', 'mine')]), first.rev, 'naky'))).toEqual({ ok: false, error: 'conflict', outside: true })
+    expect(fs.readFileSync(path.join(dir, 'boards', 'A.board.jsonl'), 'utf8')).toBe(arriving)
+    expect(temps(dir)).toEqual([])
+    expect(await v.load()).toMatchObject({ state: 'ok', rev: sha(arriving) })
+    const lines = historyOf(dir)
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toMatchObject({ base: first.rev, rev: sha(arriving), author: { kind: 'person', device: 'yoru' } })
+  })
+
+  it('a new board is not placed when a board file appeared after the check', async () => {
+    const dir = folder()
+    const arriving = fromYoru(board('Theirs'))
+    const { v, arm } = await arrivingVault(dir, () => fs.writeFileSync(path.join(dir, 'boards', 'Theirs.board.jsonl'), arriving))
+    arm()
+    expect(await v.save(wholeSave(board('Mine'), null, 'naky'))).toMatchObject({ ok: false, error: 'conflict' })
+    expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual(['Theirs.board.jsonl'])
+    expect(fs.readFileSync(path.join(dir, 'boards', 'Theirs.board.jsonl'), 'utf8')).toBe(arriving)
+    expect(await v.load()).toMatchObject({ state: 'ok', rev: sha(arriving) })
+    expect(historyOf(dir).map((l) => l.author)).toEqual([{ kind: 'person', device: 'yoru' }])
+  })
+
+  it('a board file held, changed and let go during the wait is kept: a conflict, not a move over it', async ({ skip }) => {
+    if (process.platform !== 'win32') skip('only Windows refuses to replace a file another program holds open')
+    const dir = folder()
+    const arriving = fromYoru(board('A', [note('n1', 'synced in')]))
+    const target = path.join(dir, 'boards', 'A.board.jsonl')
+    const { v, arm } = await arrivingVault(dir, () => {
+      // A sync tool holds the file, writes the version that arrived through its handle, then lets go.
+      const fd = fs.openSync(target, 'r+')
+      setTimeout(() => {
+        fs.ftruncateSync(fd, 0)
+        fs.writeSync(fd, arriving, 0)
+        fs.closeSync(fd)
+      }, 300)
+    })
+    const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
+    await v.save(first)
+    arm()
+    expect(await v.save(wholeSave(board('A', [note('n1', 'mine')]), first.rev, 'naky'))).toMatchObject({ ok: false, error: 'conflict' })
+    expect(fs.readFileSync(target, 'utf8')).toBe(arriving)
+    expect(temps(dir)).toEqual([])
+    await v.load()
+    expect(historyOf(dir).at(-1)).toMatchObject({ rev: sha(arriving), author: { kind: 'person', device: 'yoru' } })
+  })
+})
+
+describe('a board file another program holds so that it cannot even be read (rule 24)', () => {
+  it('a load and an info answer busy, a save answers busy writing nothing, and all go on once it is let go', async ({ skip }) => {
+    if (process.platform !== 'win32') skip('only Windows lets a program hold a file so that nothing else can read it')
+    const dir = folder()
+    const v = await openVault(dir, { busyWaitMs: 300 })
+    const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
+    await v.save(first)
+    const release = await holdExclusively(path.join(dir, 'boards', 'A.board.jsonl'))
+    try {
+      expect(await v.load()).toEqual({ state: 'busy', device: 'naky', file: 'A.board.jsonl' })
+      expect((await v.info()).board).toEqual({ file: 'A.board.jsonl', rev: null, id: null, state: 'busy' })
+      expect(await v.save(wholeSave(board('A', [note('n1', 'y')]), first.rev, 'naky'))).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
+      expect(await v.putImage({ id: 'imageone1', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }, { base: first.rev, ids: [] })).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
+    } finally {
+      await release()
+    }
+    expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual(['A.board.jsonl'])
+    expect(fs.readdirSync(path.join(dir, 'assets'))).toEqual([])
+    expect(sha(boardText(dir))).toBe(first.rev)
+    expect(await v.load()).toMatchObject({ state: 'ok', rev: first.rev })
+    expect(historyOf(dir)).toHaveLength(1)
+  }, 15_000)
+
+  it('starting on the folder succeeds while it is held, and what changed is settled at the first request that can read it', async ({ skip }) => {
+    if (process.platform !== 'win32') skip('only Windows lets a program hold a file so that nothing else can read it')
+    const dir = folder()
+    const v = await openVault(dir, { busyWaitMs: 300 })
+    const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
+    await v.save(first)
+    v.close()
+    open.splice(open.indexOf(v), 1)
+    const arriving = writeBoardFile(board('A', [note('n1', 'while stopped')]), { id: 'board-1', savedBy: 'yoru' })!
+    fs.writeFileSync(path.join(dir, 'boards', 'A.board.jsonl'), arriving)
+    const release = await holdExclusively(path.join(dir, 'boards', 'A.board.jsonl'))
+    let again: Vault
+    try {
+      again = await openVault(dir, { busyWaitMs: 300 })
+      expect(historyOf(dir)).toHaveLength(1)
+    } finally {
+      await release()
+    }
+    expect(await again.load()).toMatchObject({ state: 'ok', rev: sha(arriving) })
+    expect(historyOf(dir).at(-1)).toMatchObject({ rev: sha(arriving), author: { kind: 'person', device: 'yoru' } })
+  }, 15_000)
 })

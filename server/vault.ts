@@ -29,11 +29,11 @@ import type { BoardState, Op } from '../src/model/ops.ts'
 import { compactOps, expandOps } from '../src/model/opsCompact.ts'
 import type { CompactOp } from '../src/model/opsCompact.ts'
 import { DEFAULT_TITLE } from '../src/model/types.ts'
-import { boardFileName, findImageFiles, imageFileName, imageIdPart } from '../src/model/vaultNames.ts'
+import { boardFileName, findImageFile, findImageFiles, idPartOf, imageFileName, imageIdPart } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
 import type { HistoryLine, ImageAnswer, ImageUpload, LoadAnswer, SaveAnswer, SaveRequest, VaultInfo } from '../src/persistence/vaultApi.ts'
 import { VAULT_API_FORMAT } from '../src/persistence/vaultApi.ts'
-import { appendFlushed, flushDir, listNames, placeNew, readOrNull, removeStrayTemps, replaceWithRetry, tempPath, writeFlushed } from './files.ts'
+import { appendFlushed, flushDir, isHeld, listNames, placeNew, readOrNull, readWaiting, removeStrayTemps, replaceWithRetry, tempPath, writeFlushed } from './files.ts'
 import { deviceName, markRunning, openLocal, VaultError } from './local.ts'
 import type { Running } from './local.ts'
 
@@ -45,7 +45,7 @@ export interface VaultOptions {
   device?: string
   /** Rule 2: open a folder that holds other files. */
   init?: boolean
-  /** Rule 17: how long a held board file is waited for. */
+  /** Rules 17 and 24: how long a held board file is waited for, to write it or to read it. */
   busyWaitMs?: number
   /** Awaited after each step of a save. The test harness stops the server here, as if it died. */
   onStep?: (step: SaveStep) => void | Promise<void>
@@ -58,6 +58,8 @@ const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).
 const isRev = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
 
 type Current = { kind: 'none' } | { kind: 'file'; file: string; rev: string; text: string; read: ReadBoardFile }
+/** The board file could not be read: another program held it for the whole wait (rule 24). */
+type Held = { kind: 'busy'; file: string }
 
 /** This computer's history of one board file. `end` is the board it ends on, worked out when first needed. */
 interface History {
@@ -195,7 +197,7 @@ export class Vault {
     try {
       for (const d of [path.join(root, 'boards'), path.join(root, 'assets'), path.join(dir, 'boards')]) removeStrayTemps(d, device)
       const vault = new Vault(root, device, token, dir, running, opts)
-      await vault.serial(async () => vault.refresh())
+      await vault.serial(async () => vault.refresh()) // a held board file is settled at the first request that can read it
       return vault
     } catch (e) {
       running.release()
@@ -235,10 +237,15 @@ export class Vault {
 
   // ----- reading the board ----------------------------------------------------------------------
 
+  private get waitMs(): number {
+    return this.opts.busyWaitMs ?? 2000
+  }
+
   /** The board file as it is now. Parsed, and checked against the history, only when its bytes changed. */
-  private refresh(): Current {
+  private async refresh(): Promise<Current | Held> {
     const file = firstBoardFile(this.boards)
-    const bytes = file ? readOrNull(path.join(this.boards, file)) : null
+    const bytes = file ? await readWaiting(path.join(this.boards, file), this.waitMs) : null
+    if (bytes === 'busy') return { kind: 'busy', file: file! }
     if (!file || !bytes) return (this.cur = { kind: 'none' })
     const rev = sha256(bytes)
     if (this.cur.kind === 'file' && this.cur.file === file && this.cur.rev === rev) return this.cur
@@ -328,12 +335,15 @@ export class Vault {
 
   info(): Promise<VaultInfo> {
     return this.serial(async () => {
-      const cur = this.refresh()
+      const cur = await this.refresh()
       return {
         format: VAULT_API_FORMAT,
         folder: this.name,
         device: this.device,
-        board: cur.kind === 'none' ? null : { file: cur.file, rev: cur.rev, id: cur.read.ok ? cur.read.meta.id : null, state: cur.read.ok ? 'ok' : cur.read.reason },
+        board:
+          cur.kind === 'none' ? null
+          : cur.kind === 'busy' ? { file: cur.file, rev: null, id: null, state: 'busy' }
+          : { file: cur.file, rev: cur.rev, id: cur.read.ok ? cur.read.meta.id : null, state: cur.read.ok ? 'ok' : cur.read.reason },
       }
     })
   }
@@ -341,8 +351,9 @@ export class Vault {
   /** Rules 24 and 25: the board and where its images are. Writes nothing but the history line of rule 21. */
   load(): Promise<LoadAnswer> {
     return this.serial(async () => {
-      const cur = this.refresh()
+      const cur = await this.refresh()
       if (cur.kind === 'none') return { state: 'empty', device: this.device }
+      if (cur.kind === 'busy') return { state: 'busy', device: this.device, file: cur.file }
       if (!cur.read.ok) return { state: cur.read.reason, device: this.device, detail: cur.read.detail }
       const found = findImageFiles(referencedAssetIds(cur.read.board.objects), listNames(this.assets))
       return { state: 'ok', device: this.device, file: cur.file, rev: cur.rev, text: cur.text, images: [...found] }
@@ -371,18 +382,34 @@ export class Vault {
     return { ok: false, error: 'conflict', outside: rev !== null && !ours }
   }
 
-  /** Rule 15: a new image, written before the save that names it. Bytes already held under this id are kept as they are. */
+  /**
+   * Rule 15: a new image, written before the save that names it. Rule 13: an image already held
+   * is never written again. A file name holds only the beginning of an id, so a file that fits this
+   * id may be another image's; it is taken as this image's only when no image of the board stored
+   * owns it, no other image being saved fits it, and its name holds the whole id or its bytes are
+   * the ones sent. Otherwise the
+   * image gets a file of its own whose name tells it from every other.
+   */
   putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids'>): Promise<ImageAnswer> {
     return this.serial(async (): Promise<ImageAnswer> => {
-      const cur = this.refresh()
+      const cur = await this.refresh()
+      if (cur.kind === 'busy') return { ok: false, error: 'busy', file: cur.file }
       const refused = this.mismatch(cur, upload.base, upload.mine ?? [])
       if (refused) return refused as ImageAnswer
-      // The images of the board being saved and of the board stored, matched all together as the save will match them.
-      const stored = cur.kind === 'file' && cur.read.ok ? referencedAssetIds(cur.read.board.objects) : []
-      const boardIds = [...new Set([...upload.ids, ...stored])].filter((id) => typeof id === 'string' && id !== asset.id)
       const names = listNames(this.assets)
-      const held = findImageFiles([asset.id, ...boardIds], names).get(asset.id)
-      if (held) return { ok: true, file: held }
+      // The files the board stored loads its images from belong to those images.
+      const storedIds = cur.kind === 'file' && cur.read.ok ? [...referencedAssetIds(cur.read.board.objects)] : []
+      const owned = findImageFiles(storedIds, names)
+      const own = owned.get(asset.id)
+      if (own) return { ok: true, file: own }
+      const boardIds = [...new Set([...upload.ids, ...storedIds])].filter((id) => typeof id === 'string' && id !== asset.id)
+      const fits = findImageFile(asset.id, names)
+      const ownedByOther = new Set([...owned].filter(([id, file]) => id !== asset.id && file !== null).map(([, file]) => file))
+      // A name that holds the whole id is this image's for certain; one that holds its beginning is when its bytes are these.
+      const whole = fits !== null && idPartOf(fits) === asset.id.replace(/[^\p{L}\p{N}]/gu, '')
+      if (fits && !ownedByOther.has(fits) && !boardIds.some((id) => findImageFile(id, names) === fits) && (whole || readOrNull(path.join(this.assets, fits))?.equals(asset.bytes))) {
+        return { ok: true, file: fits } // sent before, by a save that did not finish or from another computer
+      }
       const idPart = imageIdPart(asset.id, names, boardIds)
       const file = idPart === null ? null : imageFileName(asset, idPart)
       const before = findImageFiles(boardIds, names)
@@ -415,7 +442,8 @@ export class Vault {
     if ((req.text !== undefined && typeof req.text !== 'string') || (req.ops !== undefined && !Array.isArray(req.ops))) return bad('A save is not in the form Yuriful sends.')
 
     // Rule 14: refused, with nothing written, unless the board stored is the one the save was made against.
-    const cur = this.refresh()
+    const cur = await this.refresh()
+    if (cur.kind === 'busy') return { ok: false, error: 'busy', file: cur.file }
     const refused = this.mismatch(cur, req.base, mine)
     if (refused) return refused
     if (cur.kind === 'file' && cur.rev === req.rev) return { ok: true, rev: cur.rev, file: cur.file } // already there (rule 19)
@@ -461,16 +489,37 @@ export class Vault {
     writeFlushed(temp, text)
     await this.step('temp')
     let file: string
+    // Rule 14 again, just before the move and before every retry of it: a board that arrived since
+    // the check (a sync tool holding the file while it writes another computer's version) is never
+    // replaced. The save is refused as a conflict and the board that arrived is recorded.
+    const changed = async (): Promise<SaveAnswer> => {
+      fs.rmSync(temp, { force: true })
+      const now = await this.refresh()
+      return (now.kind === 'busy' ? null : this.mismatch(now, req.base, mine)) ?? { ok: false, error: 'conflict', outside: true }
+    }
     if (cur.kind === 'file') {
       file = cur.file
-      if (!(await replaceWithRetry(temp, path.join(this.boards, file), this.opts.busyWaitMs ?? 2000))) {
+      const target = path.join(this.boards, file)
+      const unchanged = (): boolean | null => {
+        try {
+          const bytes = readOrNull(target)
+          return bytes !== null && sha256(bytes) === cur.rev
+        } catch (e) {
+          if (isHeld(e)) return null
+          throw e
+        }
+      }
+      const moved = await replaceWithRetry(temp, target, this.waitMs, unchanged)
+      if (moved === 'changed') return changed()
+      if (moved === 'busy') {
         fs.rmSync(temp, { force: true })
         return { ok: false, error: 'busy', file }
       }
     } else {
-      // A board file is created only where none is; a name taken meanwhile takes the next number.
-      const taken = new Set(listNames(this.boards))
-      for (file = boardFileName(board.title, taken); !placeNew(temp, path.join(this.boards, file)); file = boardFileName(board.title, taken)) taken.add(file)
+      // A board file is created only where none is: one that appeared since the check is not passed over.
+      if (firstBoardFile(this.boards) !== undefined) return changed()
+      file = boardFileName(board.title, new Set(listNames(this.boards)))
+      if (!placeNew(temp, path.join(this.boards, file))) return changed()
     }
     flushDir(this.boards)
     const hist = this.hist?.file === file ? this.hist : (this.hist = this.openHistory(file))

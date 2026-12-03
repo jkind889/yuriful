@@ -7,9 +7,11 @@ import { diffBoards } from '../model/ops.ts'
 import { clone, makeCompactText } from '../model/opsRules.testkit.ts'
 import { ABSENT, StorageBusyError, tokensMatch } from './boardStore.ts'
 import type { OpEntry, RevisionToken } from './boardStore.ts'
-import type { BoardDoc } from '../model/types.ts'
+import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import { VaultUnreachableError } from './httpBoardStore.ts'
+import type { VaultHarness } from './testing/vaultHarness.ts'
 import type { SaveRequest } from './vaultApi.ts'
+import { holdExclusively } from '../../server/testing.ts'
 import { firstBoardFilePath, holdFile, makeAsset, having, none, plainDoc, withVault } from './vaultRules.testkit.ts'
 
 afterEach(() => {
@@ -123,4 +125,129 @@ describe('HttpBoardStore: what it sends', () => {
       expect(fs.readdirSync(path.join(harness.folder, 'assets'))).toEqual(['photo-imageone.jpg'])
     })
   }, 10_000)
+})
+
+describe('HttpBoardStore: images whose ids begin alike (rules 13 and 15)', () => {
+  // Three ids that share their first eight letters and digits, as the reviewer's pair.
+  const RED = '3f2a9c1e-6000-4000-8000-000000000000'
+  const BLUE = '3f2a9c1e-7000-4000-8000-000000000000'
+  const GREEN = '3f2a9c1e-8000-4000-8000-000000000000'
+  const red = makeAsset(RED, 'red.png', 'image/png', 11)
+  const blue = makeAsset(BLUE, 'blue.png', 'image/png', 22)
+  const green = makeAsset(GREEN, 'green.png', 'image/png', 33)
+  const all = having(red, blue, green)
+
+  const files = (folder: string) => fs.readdirSync(path.join(folder, 'assets')).sort()
+  const bytesOf = (a: StoredAsset) => Buffer.from(new Uint8Array(a.bytes))
+
+  /** A fresh tab's load gives every one of `expected` with exactly its own bytes. */
+  async function loadsExactly(harness: VaultHarness, expected: StoredAsset[]): Promise<void> {
+    const loaded = await harness.store().load()
+    expect(loaded).not.toBeNull()
+    for (const a of expected) {
+      const got = loaded!.assets.get(a.id)
+      expect(got, `${a.name} loads`).toBeDefined()
+      expect(Buffer.from(new Uint8Array(got!.bytes)).equals(bytesOf(a)), `${a.name} loads with its own bytes`).toBe(true)
+    }
+  }
+
+  for (const [first, second] of [
+    [red, blue],
+    [blue, red],
+  ] as const) {
+    it(`adding ${second.name} beside ${first.name}: each loads with its own bytes, and ${first.name} is written once`, async () => {
+      await withVault('yuriful-http-pair-', undefined, async (harness) => {
+        const store = harness.store()
+        const t1 = await store.save(plainDoc('Pair', [first.id]), ABSENT, all)
+        expect(files(harness.folder)).toHaveLength(1)
+        const firstFile = files(harness.folder)[0]!
+        await store.save(plainDoc('Pair', [first.id, second.id]), t1, all)
+        expect(files(harness.folder)).toHaveLength(2)
+        expect(fs.readFileSync(path.join(harness.folder, 'assets', firstFile)).equals(bytesOf(first))).toBe(true)
+        await loadsExactly(harness, [first, second])
+      })
+    })
+  }
+
+  it('a tab that knows none of the images sends them all, in either order, and none is written twice or taken for another', async () => {
+    for (const order of [
+      [RED, BLUE],
+      [BLUE, RED],
+    ]) {
+      await withVault('yuriful-http-order-', undefined, async (harness) => {
+        const t1 = await harness.store().save(plainDoc('Order', [RED]), ABSENT, all)
+        const fresh = harness.store() // has loaded nothing, so it sends every image of the board
+        const seen = watchRequests()
+        await fresh.save(plainDoc('Order', order), t1, all)
+        expect(seen.filter((r) => r.method === 'PUT').map((r) => decodeURIComponent(r.url.split('/').pop()!))).toEqual(order)
+        expect(files(harness.folder)).toHaveLength(2)
+        await loadsExactly(harness, [red, blue])
+      })
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('three images sharing eight characters, added one at a time and two at once, each load with their own bytes', async () => {
+    await withVault('yuriful-http-three-', undefined, async (harness) => {
+      const store = harness.store()
+      const t1 = await store.save(plainDoc('Three', [RED]), ABSENT, all)
+      await store.save(plainDoc('Three', [RED, BLUE, GREEN]), t1, all)
+      expect(files(harness.folder)).toHaveLength(3)
+      await loadsExactly(harness, [red, blue, green])
+    })
+    await withVault('yuriful-http-three-', undefined, async (harness) => {
+      const store = harness.store()
+      let t = await store.save(plainDoc('Three', [GREEN]), ABSENT, all)
+      t = await store.save(plainDoc('Three', [GREEN, RED]), t, all)
+      await store.save(plainDoc('Three', [GREEN, RED, BLUE]), t, all)
+      expect(files(harness.folder)).toHaveLength(3)
+      await loadsExactly(harness, [red, blue, green])
+    })
+  })
+
+  it('the first of the pair taken off the board before the second is added: its file stays (rule 13) and the second loads with its own bytes', async () => {
+    await withVault('yuriful-http-gone-', undefined, async (harness) => {
+      const store = harness.store()
+      let t = await store.save(plainDoc('Gone', [RED]), ABSENT, all)
+      const redFile = files(harness.folder)[0]!
+      t = await store.save(plainDoc('Gone', []), t, all)
+      await store.save(plainDoc('Gone', [BLUE]), t, all)
+      expect(files(harness.folder)).toHaveLength(2)
+      expect(fs.readFileSync(path.join(harness.folder, 'assets', redFile)).equals(bytesOf(red))).toBe(true)
+      await loadsExactly(harness, [blue])
+    })
+  })
+
+  it('the same picture added twice under two ids gets a file for each, and the save goes through', async () => {
+    await withVault('yuriful-http-twice-', undefined, async (harness) => {
+      const store = harness.store()
+      const again = { ...blue, bytes: red.bytes }
+      await store.save(plainDoc('Twice', [RED, BLUE]), ABSENT, having(red, again))
+      expect(files(harness.folder)).toHaveLength(2)
+      await loadsExactly(harness, [red, again])
+    })
+  })
+})
+
+describe('HttpBoardStore: a board file another program holds so that it cannot be read (rule 24)', () => {
+  it('a load raises the busy reason, a restart on the folder succeeds while it is held, and the board loads once it is let go', async ({ skip }) => {
+    if (process.platform !== 'win32') skip('only Windows lets a program hold a file so that nothing else can read it')
+    await withVault('yuriful-http-held-', undefined, async (harness) => {
+      const t1 = await harness.store().save(plainDoc('Held'), ABSENT, none)
+      const release = await holdExclusively(firstBoardFilePath(harness.folder)!)
+      try {
+        const seen = watchRequests()
+        const err = await harness.store().load().catch((e: unknown) => e)
+        expect(err).toBeInstanceOf(StorageBusyError)
+        expect((err as Error).message).toBe('Held.board.jsonl is open in another program. Close it there, then Reload.')
+        expect(seen.some((r) => r.url.endsWith('/api/board'))).toBe(true)
+        await harness.stop()
+        await harness.start()
+      } finally {
+        await release()
+      }
+      const loaded = await harness.store().load()
+      expect(tokensMatch(loaded!.token, t1)).toBe(true)
+    })
+  }, 20_000)
 })
