@@ -865,7 +865,7 @@ export type BoardOpening = { kind: 'load'; notice?: string; offer?: CopyOffer } 
 
 #### Settled while the tests of 2e and 2f were written
 
-Written by Neon from this document, in two checkouts, before any code: for 2e `src/persistence/vaultSaveView.rules.test.ts` (12), `src/editor/Editor.viewNotAChange.rules.test.ts` (17) and `e2e/vaultViewNotAChange.spec.ts` (9); for 2f `src/persistence/copyOffer.rules.test.ts` (43) and `e2e/copyOffer.spec.ts` (14). Neither found an existing test whose expectation the rules contradict. What they had to assume is settled as they assumed it:
+Written by Neon from this document, in two checkouts, before any code: for 2e `src/persistence/vaultSaveView.rules.test.ts` (12), `src/editor/Editor.viewNotAChange.rules.test.ts` (17) and `e2e/vaultViewNotAChange.spec.ts` (9); for 2f `src/persistence/copyOffer.rules.test.ts` (42) and `e2e/copyOffer.spec.ts` (14). Run by the coordinator on the code before 2f: 28 of the 42 and 12 of the 14 fail, as they should; the ones that pass are the first copy without a mark, the folder that has a board, and the browser that holds none. Neither found an existing test whose expectation the rules contradict. What they had to assume is settled as they assumed it:
 
 - **2e. A save still records the view it is given** (as rule 26 has it), so a save after `saveView` keeps the view of the board being saved, which is the editor's current one. `HttpBoardStore` always has `saveView`; on `BoardStore` it is optional.
 - **2e. The frame tour does not change the canvas's view** (it shows its frames in a panel of its own), so V1 for it means: the header's words stay, nothing is saved, no leave warning. `saveView` need not be called.
@@ -885,6 +885,18 @@ Opus built 2e from Neon's tests in its own checkout; the coordinator merged it a
   - The "Saved" time in the header's detail no longer moves on a pan, since a pan is no longer a save.
 
 **Checks on the merged tree:** lint, typecheck and build clean; `npm test` 106 files, 2,541 passed, 4 skipped; browser tests 801, of which 800 passed and the one known failure at `e2e/interleaving.spec.ts:833`. The new tests: `src/persistence/vaultSaveView.rules.test.ts` (12), `src/editor/Editor.viewNotAChange.rules.test.ts` (17), `e2e/vaultViewNotAChange.spec.ts` (9). Broken on purpose by the coordinator on the merged tree, each caught: a view change also marking the board unsaved (10 unit tests and 7 browser tests fail); `saveView` remembering nothing (5 and 3); a read-only tab remembering its view (3 and 1).
+
+#### Review of 2e
+
+Sol (GPT-6.2 Sol, through the Codex CLI) reviewed `82d999ec` by using the app in a real Chromium on Windows, from its own copy, with Yuriful started by hand on temporary folders. It did not rerun the suites.
+
+What it tried and found as the rules say: on a saved board, dragging the canvas with the space bar and with the middle button, zooming with the wheel and both buttons, zoom to fit, jumping to a frame and back, and the frame tour, each leaving the header at "Saved to…", sending no save, leaving the board and history files byte for byte, and bringing no leave warning; a reload straight after a pan; Duplicate empty panning to its new frame and saving it as one step; an edit's save going out after about half a second with or without a pan in between (516 and 511 milliseconds); a drag to the edge panning the canvas, then one save of the move; panning while Yuriful was stopped (retries after about 2, 4 and 8 seconds, the edit and the view both there after the restart); panning under "Couldn’t save" with the board file held open; a tab made read-only by another tab's save; a new folder panned before and during its first save; the first copy carrying the browser's view; and `npm run dev` unchanged. It found no edit that had depended on a pan to be saved.
+
+One finding, labelled A, in the documents only:
+
+1. **The README promised more than rule V5 gives.** It said a tab closed right after a pan opens where you left it, with no exception. A new folder panned and closed before its first edit opens at the default view, as V5 says. *Fixed in the documents:* the README and Expected behaviour now say that the view is remembered once the board has been saved to the folder, and that a new folder reopened before its first edit opens at the default view. No app change.
+
+Not tried: other browser engines; a person closing a real window by hand.
 
 ### The test harness (fixed here so tests can be written from this document)
 
@@ -938,7 +950,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Done* (`02e36a37`, fixes `990ab9a0` and `c407228e`; reviews under "Review of 2c" and "Second review of 2c").
 - **2c-2: the whole id in an image’s name** *Done (`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
 - **2d: the first copy** *Done* (`31b1d649`, `600c1347`; review under "Review of 2d") (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
-- **2e: in a folder, the view is not a change to save** *Built (see "Settled while 2e was built"); its review comes next.* (rules V1 to V7 under "After the slice"). Tests of the rules first.
+- **2e: in a folder, the view is not a change to save** *Done* (`82d999ec`; see "Settled while 2e was built" and "Review of 2e") (rules V1 to V7 under "After the slice"). Tests of the rules first.
 - **2f: the copy is offered after the first time** (rules O1 to O10 there). Tests of the rules first; built after 2e, since both touch the editor.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
