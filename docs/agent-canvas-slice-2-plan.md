@@ -898,6 +898,12 @@ One finding, labelled A, in the documents only:
 
 Not tried: other browser engines; a person closing a real window by hand.
 
+**The check of the corrected sentences.** Sol read `371f0fd4` against the code, without running anything. The README's sentence matches V5. Three findings, in the documents only, settled in one further documents-only commit that is not reviewed again:
+
+1. (A) Expected behaviour said a new vault opens at the default view when reloaded "before its first save". V5 says before any edit: pan, add a frame and reload within the half second, and the closing save makes the board, which then opens at the panned view. *Corrected to "before any edit".*
+2. (B) The same sentence suggested the view written for a new vault disappears with the tab. It stays in the browser's storage, unread, as "Settled while 2e was built" already records. *Corrected.*
+3. (B) A browser whose local storage is blocked or full does not remember the view, and nothing says so. This was so before 2e. *Recorded under Known limits in the README and in Expected behaviour; no change to the app.*
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
