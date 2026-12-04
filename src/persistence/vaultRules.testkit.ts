@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createEmptyDoc } from '../model/doc.ts'
 import { diffBoards } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
@@ -107,6 +108,56 @@ export function holdFile(filePath: string): () => Promise<void> {
     if (closed) return
     closed = true
     fs.closeSync(fd)
+  }
+}
+
+/** Resolved paths the fake hold refuses as a rename target, with how many fake holds are on each. */
+const fakeHeldTargets = new Map<string, number>()
+/** `fs.renameSync` as it was before the first fake hold went on; put back when the last one comes off. */
+let renameSyncBeforeFakeHold: typeof fs.renameSync | null = null
+
+const pathText = (p: fs.PathLike): string => (typeof p === 'string' ? p : p instanceof URL ? fileURLToPath(p) : p.toString())
+
+/**
+ * NOT a second program: a stand-in for one, so the busy path runs on every system. Until released,
+ * `fs.renameSync` (on the default `node:fs` export, which the in-process vault server calls) throws
+ * the error Windows gives for a held file (code `EBUSY`) whenever its target is `filePath`; every
+ * other call goes to the real `fs.renameSync` untouched, and reads of the file keep working. The
+ * last release puts the real `fs.renameSync` back. Release in a `finally` so a failing test does too.
+ * Use `holdFile` for the real thing, which only Windows refuses.
+ */
+export function fakeHoldByRefusingRename(filePath: string): () => Promise<void> {
+  const target = path.resolve(filePath)
+  if (fakeHeldTargets.size === 0) {
+    const real = fs.renameSync
+    renameSyncBeforeFakeHold = real
+    fs.renameSync = function renameSyncRefusingFakeHeldFile(oldPath: fs.PathLike, newPath: fs.PathLike): void {
+      if (fakeHeldTargets.has(path.resolve(pathText(newPath)))) {
+        const from = pathText(oldPath)
+        const to = pathText(newPath)
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, rename '${from}' -> '${to}'`), {
+          errno: -4082, // libuv's EBUSY on Windows
+          code: 'EBUSY',
+          syscall: 'rename',
+          path: from,
+          dest: to,
+        })
+      }
+      return real(oldPath, newPath)
+    }
+  }
+  fakeHeldTargets.set(target, (fakeHeldTargets.get(target) ?? 0) + 1)
+  let released = false
+  return async () => {
+    if (released) return
+    released = true
+    const left = (fakeHeldTargets.get(target) ?? 1) - 1
+    if (left > 0) fakeHeldTargets.set(target, left)
+    else fakeHeldTargets.delete(target)
+    if (fakeHeldTargets.size === 0 && renameSyncBeforeFakeHold) {
+      fs.renameSync = renameSyncBeforeFakeHold
+      renameSyncBeforeFakeHold = null
+    }
   }
 }
 

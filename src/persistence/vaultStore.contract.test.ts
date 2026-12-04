@@ -23,6 +23,7 @@ import type { VaultHarness } from './testing/vaultHarness.ts'
 import {
   createTempVaultDir,
   delay,
+  fakeHoldByRefusingRename,
   fingerprintVault,
   firstBoardFilePath,
   having,
@@ -90,7 +91,7 @@ const vaultSubject: StoreSubject = {
         hold: async () => {
           const boardPath = firstBoardFilePath(harness.folder)
           if (!boardPath) throw new Error(`Expected a board file to hold in ${harness.folder}`)
-          const release = holdFile(boardPath)
+          const release = fakeHoldByRefusingRename(boardPath)
           cleanups.push(release)
           return release
         },
@@ -114,68 +115,88 @@ const vaultSubject: StoreSubject = {
 
 describeBoardStoreContract(vaultSubject)
 
+async function saveFailsBusyWithinThreeSecondsWritingNothing(hold: (boardPath: string) => () => Promise<void>): Promise<void> {
+  let release: (() => Promise<void>) | undefined
+  try {
+    await withVault('yuriful-rule17-busy-', undefined, async (harness) => {
+      const store = harness.store()
+      const a1 = makeAsset('a1', 'cover.png', 'image/png', 1)
+      const initial = plainDoc('Initial', ['a1'])
+      const t1 = await store.save(initial, ABSENT, having(a1))
+
+      const boardPath = firstBoardFilePath(harness.folder)
+      expect(boardPath).not.toBeNull()
+      const before = fingerprintVault(harness.folder)
+
+      release = hold(boardPath!)
+      const started = Date.now()
+      await expect(store.save(plainDoc('Blocked save', ['a1']), t1, none)).rejects.toBeInstanceOf(StorageBusyError)
+      const elapsed = Date.now() - started
+
+      await release()
+      release = undefined
+
+      expect(elapsed).toBeLessThanOrEqual(3500)
+      expect(fingerprintVault(harness.folder)).toBe(before)
+      const loaded = await store.load()
+      expect(loaded?.doc.title).toBe('Initial')
+      expect(tokensMatch(loaded!.token, t1)).toBe(true)
+    })
+  } finally {
+    if (release) await release()
+  }
+}
+
+async function saveSucceedsAfterHalfSecondHoldWithoutRetrying(hold: (boardPath: string) => () => Promise<void>): Promise<void> {
+  let release: (() => Promise<void>) | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await withVault('yuriful-rule17-retry-', undefined, async (harness) => {
+      const store = harness.store()
+      const a1 = makeAsset('a1', 'cover.png', 'image/png', 1)
+      const t1 = await store.save(plainDoc('Initial', ['a1']), ABSENT, having(a1))
+
+      const boardPath = firstBoardFilePath(harness.folder)
+      expect(boardPath).not.toBeNull()
+      release = hold(boardPath!)
+      const releaseHandle = release
+      timer = setTimeout(() => {
+        void releaseHandle()
+      }, 500)
+
+      const updated = plainDoc('Saved after brief hold', ['a1'])
+      const t2 = await store.save(updated, t1, none)
+      expect(tokensMatch(t2, t1)).toBe(false)
+
+      const loaded = await store.load()
+      expect(loaded?.doc.title).toBe('Saved after brief hold')
+      expect(tokensMatch(loaded!.token, t2)).toBe(true)
+    })
+  } finally {
+    if (timer) clearTimeout(timer)
+    if (release) await release()
+  }
+}
+
 describe('VaultBoardStore: rule 15, 16, 17 (atomic writes and held board file)', () => {
-  it('rule 17: with the board file held, a save fails as StorageBusyError after no more than about three seconds and writes nothing', async () => {
-    let release: (() => Promise<void>) | undefined
-    try {
-      await withVault('yuriful-rule17-busy-', undefined, async (harness) => {
-        const store = harness.store()
-        const a1 = makeAsset('a1', 'cover.png', 'image/png', 1)
-        const initial = plainDoc('Initial', ['a1'])
-        const t1 = await store.save(initial, ABSENT, having(a1))
-
-        const boardPath = firstBoardFilePath(harness.folder)
-        expect(boardPath).not.toBeNull()
-        const before = fingerprintVault(harness.folder)
-
-        release = holdFile(boardPath!)
-        const started = Date.now()
-        await expect(store.save(plainDoc('Blocked save', ['a1']), t1, none)).rejects.toBeInstanceOf(StorageBusyError)
-        const elapsed = Date.now() - started
-
-        await release()
-        release = undefined
-
-        expect(elapsed).toBeLessThanOrEqual(3500)
-        expect(fingerprintVault(harness.folder)).toBe(before)
-        const loaded = await store.load()
-        expect(loaded?.doc.title).toBe('Initial')
-        expect(tokensMatch(loaded!.token, t1)).toBe(true)
-      })
-    } finally {
-      if (release) await release()
-    }
+  // The stand-in refuses replacing the board file as Windows does for a held file, so these run on every system.
+  it('rule 17: with the board file held, a save fails as StorageBusyError after no more than about three seconds and writes nothing (stand-in for a held file, every system)', async () => {
+    await saveFailsBusyWithinThreeSecondsWritingNothing(fakeHoldByRefusingRename)
   }, 15_000)
 
-  it('rule 17: with the board file held for half a second and then released, the same save succeeds without the caller retrying', async () => {
-    let release: (() => Promise<void>) | undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      await withVault('yuriful-rule17-retry-', undefined, async (harness) => {
-        const store = harness.store()
-        const a1 = makeAsset('a1', 'cover.png', 'image/png', 1)
-        const t1 = await store.save(plainDoc('Initial', ['a1']), ABSENT, having(a1))
+  it('rule 17: with the board file held for half a second and then released, the same save succeeds without the caller retrying (stand-in for a held file, every system)', async () => {
+    await saveSucceedsAfterHalfSecondHoldWithoutRetrying(fakeHoldByRefusingRename)
+  }, 15_000)
 
-        const boardPath = firstBoardFilePath(harness.folder)
-        expect(boardPath).not.toBeNull()
-        release = holdFile(boardPath!)
-        const releaseHandle = release
-        timer = setTimeout(() => {
-          void releaseHandle()
-        }, 500)
+  // A real second handle on the board file: only Windows refuses the replacement while it is open.
+  it('rule 17: with the board file held, a save fails as StorageBusyError after no more than about three seconds and writes nothing', async ({ skip }) => {
+    if (process.platform !== 'win32') skip('only Windows refuses to replace a file another program holds open')
+    await saveFailsBusyWithinThreeSecondsWritingNothing(holdFile)
+  }, 15_000)
 
-        const updated = plainDoc('Saved after brief hold', ['a1'])
-        const t2 = await store.save(updated, t1, none)
-        expect(tokensMatch(t2, t1)).toBe(false)
-
-        const loaded = await store.load()
-        expect(loaded?.doc.title).toBe('Saved after brief hold')
-        expect(tokensMatch(loaded!.token, t2)).toBe(true)
-      })
-    } finally {
-      if (timer) clearTimeout(timer)
-      if (release) await release()
-    }
+  it('rule 17: with the board file held for half a second and then released, the same save succeeds without the caller retrying', async ({ skip }) => {
+    if (process.platform !== 'win32') skip('only Windows refuses to replace a file another program holds open')
+    await saveSucceedsAfterHalfSecondHoldWithoutRetrying(holdFile)
   }, 15_000)
 
   it('rules 12, 15, 16: a normal save stores exact image bytes in assets/ under its whole-id name, writes the board file cleanly, and leaves no stray temporary file', async () => {
@@ -203,6 +224,64 @@ describe('VaultBoardStore: rule 15, 16, 17 (atomic writes and held board file)',
       expect(onDisk.equals(Buffer.from(a1.bytes))).toBe(true)
     })
   })
+})
+
+describe('fakeHoldByRefusingRename: the stand-in for a held file that the tests above use on every system', () => {
+  const inTempDir = (run: (dir: string) => Promise<void>) => async () => {
+    const dir = createTempVaultDir('yuriful-fake-hold-')
+    try {
+      await run(dir)
+    } finally {
+      removeDirQuietly(dir)
+    }
+  }
+
+  it('refuses replacing that one file with EBUSY as Windows does, keeps it readable, and lets every other rename through', inTempDir(async (dir) => {
+    const held = path.join(dir, 'board')
+    const other = path.join(dir, 'other')
+    fs.writeFileSync(held, 'old')
+    fs.writeFileSync(path.join(dir, 'temp'), 'new')
+    fs.writeFileSync(path.join(dir, 'temp2'), 'new2')
+    const release = fakeHoldByRefusingRename(held)
+    try {
+      let thrown: unknown
+      try {
+        fs.renameSync(path.join(dir, 'temp'), held)
+      } catch (e) {
+        thrown = e
+      }
+      expect(thrown).toBeInstanceOf(Error)
+      expect(thrown).toMatchObject({ code: 'EBUSY', syscall: 'rename' })
+      expect(fs.readFileSync(held, 'utf8')).toBe('old')
+      expect(fs.readFileSync(path.join(dir, 'temp'), 'utf8')).toBe('new')
+
+      fs.renameSync(path.join(dir, 'temp2'), other)
+      expect(fs.readFileSync(other, 'utf8')).toBe('new2')
+    } finally {
+      await release()
+    }
+  }))
+
+  it('puts the real fs.renameSync back on release, only once every fake hold on the file is released, and a second release is harmless', inTempDir(async (dir) => {
+    const real = fs.renameSync
+    const held = path.join(dir, 'board')
+    fs.writeFileSync(held, 'old')
+    fs.writeFileSync(path.join(dir, 'temp'), 'new')
+    const first = fakeHoldByRefusingRename(held)
+    const second = fakeHoldByRefusingRename(held)
+    try {
+      expect(fs.renameSync).not.toBe(real)
+      await first()
+      await first()
+      expect(() => fs.renameSync(path.join(dir, 'temp'), held)).toThrow(expect.objectContaining({ code: 'EBUSY' }))
+    } finally {
+      await first()
+      await second()
+    }
+    expect(fs.renameSync).toBe(real)
+    fs.renameSync(path.join(dir, 'temp'), held)
+    expect(fs.readFileSync(held, 'utf8')).toBe('new')
+  }))
 })
 
 const reducedId = (id: string): string => id.replace(/[^\p{L}\p{N}]/gu, '')

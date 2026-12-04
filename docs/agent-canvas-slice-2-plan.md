@@ -65,7 +65,7 @@ Everything on the canvas works as before. `npm run dev` without a folder keeps w
 22e. If two computers change one board while apart and the sync tool keeps one, the other computer's changes are still in its own history. Nothing in this slice brings them back by itself; that is what Versions (Slice 15) is for.
 22f. Files are safe on both systems: names are stored in one Unicode form (NFC), hold no character Windows refuses, and never differ only by upper and lower case. A board file is written with plain line feeds and read with either kind of line ending, so a tool that changes line endings changes the revision and nothing else; no history line is written for a change that leaves the board the same.
 22g. A board whose images have not all arrived yet opens read-only with today's "could not be loaded" message (rule 24) and opens normally on a reload once they have. A second board file in `boards/`, such as the copy a sync tool makes when two computers disagree, is left alone: this slice opens the first board file in name order, and the board list of Slice 3 is where the others appear.
-22h. *Not verified:* nobody can run Yuriful on macOS from here. The command and the server are written for both systems, and the owner's first start on `yoru` is the first real test.
+22h. *Not verified:* nobody can run Yuriful on macOS from here. The command and the server are written for both systems, and the owner's first start on `yoru` is the first real test. *Since run on `seoyeon`: see "First run on macOS".*
 23. **History is written small** (measurement M2). A change to a long text is stored as the part that changed, with the part it replaced, not as the whole text twice. Nothing is lost by this: every line can still be applied forward and taken back. The same small form is what the tab sends in rule 14a. Pass lines, tested: five words added to a 5,000-word card cost under 1 KB in the history, plain or rich; an hour of writing at the rate M2 used stays under 2 MB.
 23a. History is never trimmed in this slice.
 
@@ -757,6 +757,20 @@ Three statements in the documents were untrue and are corrected in the commit th
 - *Not fixed.* "N saved images could not be loaded" gives a count and not the names (rule 24, as before this slice).
 
 *Offered to the owner:* a line printed by the command for people moving a board from `localhost`; the name as typed kept in the board file.
+
+### First run on macOS (`seoyeon`)
+
+`e4db923c` was run on `seoyeon` (macOS 27.2.1, Node 22.23.5, npm 10.9.9, Git 2.39.5) in a scratch checkout with its own folder and browser profile, on ports 5180 to 5182, and reported to the owner, who passed the report on. No board of the owner's was touched.
+
+**Worked, driven through a browser there:** a board kept in a folder, with a title, a text, two dropped images and one pasted through a browser paste event, saved and reloaded; images listed by name without the id; the files on disk and the per-device state under `.yuriful/local/` as expected; Yuriful stopped, the open board edited, Yuriful started again, and the edit saved by itself; a second start on the same folder refused with "Yuriful is already running"; a board kept in the browser copied into an empty folder at the same address, with the browser's board read-only afterwards.
+
+**Checks there:** the vault and first-copy browser tests, 32 passed and 1 skipped (Windows only); `npm test`, 2,497 passed, 13 skipped, 2 failed. The 13 skipped are the 4 skipped everywhere and 9 that say "only Windows refuses to replace a file another program holds open" or the like.
+
+**The two failures were the tests', not the app's.** Both in `src/persistence/vaultStore.contract.test.ts`: the contract's "storage held by something else / save" and the first rule 17 test. They held the board file with a second handle and expected the save to fail as busy. macOS lets a file be replaced while another program has it open, so the save went through and returned a revision, which is what rule 17 means by "on Windows": on macOS a save is never "busy" because of an open file, and the other program keeps the file it opened. Changed, tests only (by Opus): a stand-in for a held file (`fakeHoldByRefusingRename` in `src/persistence/vaultRules.testkit.ts`: replacing that one file fails with `EBUSY`, as Windows reports it, until released) now drives the contract's three "storage held by something else" cells and a copy of each rule 17 test on every system; the two rule 17 tests with a real second handle stay and run on Windows only. `npm test` on Windows: 104 files, 2,512 passed, 4 skipped. Broken on purpose, each caught: `isHeld` answering false (5 tests fail), the stand-in doing nothing (the two macOS failures return, word for word), `EBUSY` no longer counted as held (3). Not yet run again on macOS.
+
+- *Left as they are.* `src/persistence/httpBoardStore.test.ts`, "rule 17: a held board file fails as busy, naming the file": off Windows it checks only that the image was written first. `server/vaultKey.test.ts` assumes a macOS volume that ignores case, which is the default.
+
+*Still not verified:* a folder carried between computers by a real sync tool; the physical clipboard on a Mac (the paste was a browser paste event); Safari; `yoru`; a real person closing a real Chrome window.
 
 ### The test harness (fixed here so tests can be written from this document)
 
