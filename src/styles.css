@@ -975,6 +975,11 @@ button:disabled {
   flex: none;
   color: #8a5a00;
 }
+/* A folder name with no space still wraps, so the buttons stay inside the banner. */
+.readonly-banner > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .banner-btn {
   flex: none;
   align-self: center;

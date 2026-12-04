@@ -739,8 +739,9 @@ export class Editor {
         break
     }
     this.history.reset(this.snapshot())
-    // Rule O3: the strip, over a board that stays editable. Not over one that opened read-only.
-    this.offer = open.kind === 'load' && open.offer && this.state.readOnly === null ? open.offer : null
+    // Rule O3: the strip, over the new empty board the folder's own load gave. Not over one that
+    // opened read-only, nor (O10) over a board the load brought back: another tab copied first.
+    this.offer = open.kind === 'load' && open.offer && outcome.kind === 'empty' && this.state.readOnly === null ? open.offer : null
     this.setState({ ready: true, copyOffer: this.offer ? { message: this.offer.message, copying: false } : null })
     this.applyToolState()
     this.syncState()

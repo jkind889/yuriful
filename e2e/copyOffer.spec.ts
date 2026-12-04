@@ -858,4 +858,106 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
       }
     }
   })
+
+  test('rule O10: a second tab whose board load is held while the first tab copies opens the copied board with no strip', async ({ browser }) => {
+    test.setTimeout(90_000)
+    const vault = await startVaultProcess({ folderName: 'Album-review' })
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    let releaseLoad!: () => void
+    const loadHeld = new Promise<void>((resolve) => {
+      releaseLoad = resolve
+    })
+    try {
+      const seeder = await context.newPage()
+      await seedMoodboardWithMark(seeder, vault.url)
+      await seeder.close()
+
+      const [tabA, tabB] = await Promise.all([context.newPage(), context.newPage()])
+      const errors: string[] = []
+      tabA.on('pageerror', (e) => errors.push(e.message))
+      tabB.on('pageerror', (e) => errors.push(e.message))
+
+      // Hold the second tab's board load: it has already heard that the folder has no board.
+      let held = false
+      let reachedLoad!: () => void
+      const loadReached = new Promise<void>((resolve) => {
+        reachedLoad = resolve
+      })
+      await tabB.route('**/api/board', async (route: Route) => {
+        if (!held && route.request().method() === 'GET') {
+          held = true
+          reachedLoad()
+          await loadHeld
+        }
+        await route.continue()
+      })
+      await tabB.goto(vault.url)
+      await loadReached
+
+      await tabA.goto(vault.url)
+      await expectOfferStripVisible(tabA)
+      await copyButton(tabA).click()
+      await waitVaultSaved(tabA, 'Album-review', 20_000)
+      await expect(titleInput(tabA)).toHaveValue('Moodboard', { timeout: APP_READY_MS })
+
+      releaseLoad()
+      await expect(tabB.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+      await waitVaultSaved(tabB, 'Album-review', 20_000)
+      await expect(titleInput(tabB)).toHaveValue('Moodboard')
+      await expect(titleInput(tabB)).toBeEnabled()
+      await expect(tabB.locator('.scene-layer')).toContainText('Front sleeve study')
+      await expect(strip(tabB)).toHaveCount(0)
+      await expect(banner(tabB)).toHaveCount(0)
+      expect(errors).toEqual([])
+    } finally {
+      releaseLoad()
+      try {
+        await context.close()
+      } finally {
+        await vault.cleanup()
+      }
+    }
+  })
+
+  test('rule O3: with a folder name of 160 characters and no space, the sentence wraps and both buttons stay inside the strip and the window at 1320 and 720 px', async ({ browser }) => {
+    test.setTimeout(60_000)
+    await withVaultContext(browser, { folderName: 'Album-review' }, async ({ vault, page, errors }) => {
+      await seedMoodboardWithMark(page, vault.url)
+      const longFolder = 'Moodboards_for_the_album_review_'.repeat(5) // 160 characters, no space or other break
+      await writeRawCopiedMark(page, JSON.stringify({ folder: longFolder, at: DEC_3_THIS_YEAR }))
+
+      await page.goto(vault.url)
+      await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+      await expect(strip(page)).toContainText(longFolder)
+
+      type Box = { x: number; y: number; width: number; height: number }
+      for (const width of [1320, 720]) {
+        await page.setViewportSize({ width, height: 800 })
+        const boxOf = async (name: string, locator: ReturnType<typeof strip>): Promise<Box> => {
+          const box = await locator.boundingBox()
+          if (!box) throw new Error(`no box for ${name} at ${width} px`)
+          return box
+        }
+        const inside = (name: string, box: Box, outer: Box) => {
+          expect(box.x, `${name} starts inside at ${width} px`).toBeGreaterThanOrEqual(outer.x - 0.5)
+          expect(box.y, `${name} starts inside at ${width} px`).toBeGreaterThanOrEqual(outer.y - 0.5)
+          expect(box.x + box.width, `${name} ends inside at ${width} px`).toBeLessThanOrEqual(outer.x + outer.width + 0.5)
+          expect(box.y + box.height, `${name} ends inside at ${width} px`).toBeLessThanOrEqual(outer.y + outer.height + 0.5)
+        }
+        const windowBox: Box = { x: 0, y: 0, width, height: 800 }
+        const stripBox = await boxOf('the strip', strip(page))
+        inside('the strip', stripBox, windowBox)
+        for (const [name, locator] of [
+          ['the sentence', strip(page).locator('span')],
+          ['"Copy it here too"', copyButton(page)],
+          ['"Close"', closeButton(page)],
+        ] as const) {
+          const box = await boxOf(name, locator)
+          inside(`${name} (in the strip)`, box, stripBox)
+          inside(`${name} (in the window)`, box, windowBox)
+        }
+      }
+      expect(errors).toEqual([])
+    })
+  })
 })

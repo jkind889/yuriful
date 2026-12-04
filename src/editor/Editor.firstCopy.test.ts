@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyDoc } from '../model/doc.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import { copiedNotice, movedToVaultMessage } from '../persistence/firstCopy.ts'
-import type { BoardOpening } from '../persistence/firstCopy.ts'
+import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
 import { Editor } from './Editor.ts'
 import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
 
@@ -147,5 +147,38 @@ describe('Editor.init with an opening (Slice 2d)', () => {
     open({ kind: 'load', notice: copiedNotice('Studio') })
     await init
     expect(load).not.toHaveBeenCalled()
+  })
+})
+
+describe('Editor.init with the copy offered (2f, rule O10)', () => {
+  const offer = (): CopyOffer => ({ message: 'Your board in this browser can be copied to Studio.', copy: async () => ({ kind: 'new' }) })
+
+  it('the folder’s own load comes back empty: the strip shows over the new empty board', async () => {
+    const store = new SpyStore(null)
+    store.holdLoad = false
+    const editor = make(store)
+    const offered = offer()
+    await editor.init(Promise.resolve({ kind: 'load', offer: offered }))
+    expect(editor.getState().readOnly).toBeNull()
+    expect(editor.getState().copyOffer).toEqual({ message: offered.message, copying: false })
+  })
+
+  it('the folder’s own load brings back a board (another tab copied first): the board opens and the strip is dropped, silently', async () => {
+    const store = new SpyStore({ doc: browserDoc(), assets: new Map([['a1', asset('a1')]]) })
+    store.holdLoad = false
+    const editor = make(store)
+    await editor.init(Promise.resolve({ kind: 'load', offer: offer() }))
+    const state = editor.getState()
+    expect(state.ready).toBe(true)
+    expect(state.readOnly).toBeNull()
+    expect(state.title).toBe('Moved Board')
+    expect(state.copyOffer).toBeNull()
+    expect(state.notice).toBeNull()
+
+    void editor.copyOffered() // nothing is offered, so nothing is copied
+    editor.setTitle('Edited in vault')
+    await flush()
+    expect(editor.getState().copyOffer).toBeNull()
+    expect(store.saves.map((s) => s.doc.title)).toEqual(['Edited in vault'])
   })
 })
