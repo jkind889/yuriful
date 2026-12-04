@@ -4348,7 +4348,13 @@ export class Editor {
     this.feedback.edgePan.replay()
     this.canvas.requestRenderAll()
     this.setState({ viewport: vp, jumpReturns: this.jumpReturn !== null })
-    if (changed && persist && this.state.ready) this.autosaver.markDirty()
+    if (!changed || !persist || !this.state.ready) return
+    // Rules V1 to V6: a store that keeps the view outside the board (a vault) remembers it at once,
+    // and the view is not a change to save; a read-only tab remembers none. Without one (the
+    // browser's own store), the view is part of the board and is saved like any change (rule V7).
+    if (this.store.saveView) {
+      if (this.editable) this.store.saveView(this.getViewport())
+    } else this.autosaver.markDirty()
   }
 
   zoomBy(factor: number) {

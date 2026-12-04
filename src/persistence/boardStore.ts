@@ -1,7 +1,7 @@
 import { isLoadableDoc, parseDoc, referencedAssetIds, serializeDoc } from '../model/doc.ts'
 import { newId } from '../model/id.ts'
 import type { Op } from '../model/ops.ts'
-import type { BoardDoc, StoredAsset, StoredDoc } from '../model/types.ts'
+import type { BoardDoc, StoredAsset, StoredDoc, Viewport } from '../model/types.ts'
 
 /**
  * What a tab believes is stored, captured when it loaded or last saved. Every write
@@ -160,6 +160,13 @@ export interface BoardStore {
    * on page hide as it always has. False when nothing was sent.
    */
   sendClosing?(doc: BoardDoc, expected: RevisionToken): boolean
+  /**
+   * Present only on a store that keeps the view outside the board (a vault). Remembers `view` for this
+   * browser and the board this store has open, or will make at its first save. Never asks the server.
+   * With it, a view change is not a change to save (rules V1 to V6); without it (the browser's own
+   * store), the view is part of the stored board and a view change is saved like any other (rule V7).
+   */
+  saveView?(view: Viewport): void
 }
 
 const DB_NAME = 'yuriful'

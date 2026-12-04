@@ -19,7 +19,7 @@ import { diffBoards } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
 import { compactOps } from '../model/opsCompact.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
-import type { BoardDoc, StoredAsset } from '../model/types.ts'
+import type { BoardDoc, StoredAsset, Viewport } from '../model/types.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
   BoardConflictError,
@@ -378,6 +378,15 @@ export class HttpBoardStore implements BoardStore {
     }
     if (!answer.ok) throw errorOf(answer)
     this.held.add(id)
+  }
+
+  /**
+   * Rules V2 and V5: the view is kept in this browser for the board this tab has open, or for the id
+   * a new vault's first board will be given, so that save writes it under the same id. It is written
+   * at once, every time, so a tab closed straight after a pan still has it. Nothing is sent.
+   */
+  saveView(view: Viewport): void {
+    this.views.set(this.boardId ?? (this.newBoardId ??= newId()), view)
   }
 
   /** Rule 13: an image stays in `assets/` when the board stops using it. Nothing is sent. */

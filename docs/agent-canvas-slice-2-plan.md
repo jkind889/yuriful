@@ -873,6 +873,19 @@ Written by Neon from this document, in two checkouts, before any code: for 2e `s
 - **2f. `copy()` called twice at once makes one copy,** and both calls get its outcome. After an outcome that left the strip in place (O6), `copy()` tries again.
 - **2f. While the copy runs (O5)** the strip stays, with "Copy it here too" disabled; the board title and the toolbar's adding tools are disabled, and clicks and keys on the canvas change nothing.
 
+#### Settled while 2e was built
+
+Opus built 2e from Neon's tests in its own checkout; the coordinator merged it and ran the checks on the merged tree. The whole change to the app is one branch in `Editor.setViewport` (a store with `saveView` is told the view, when the tab is not read-only, and the board is not marked unsaved; a store without it is marked unsaved as before) and `HttpBoardStore.saveView`.
+
+- **The view is written at every change,** not at the end of a drag: one small write to the browser's local storage per pan or zoom step, under the open board's id, or under the id a new folder's first board will be given. It is the simplest thing that keeps V2 for a tab closed straight after the last change, and the write is of a few dozen bytes.
+- **Three of the browser tests were wrong and were corrected by the implementer,** each with its reason; no rule changed. The checks that no leave warning comes looked before the page had finished closing, so a warning arriving a moment later would have gone unseen: they now wait for the page to close. The check of V7 that a warning does come now waits for it. The check of V6 measured how far the canvas had moved from a point taken before the zoom.
+- **Seen and left, none of them a rule above:**
+  - A new folder that is panned and never edited leaves one small unused entry in the browser's local storage for each time the page was loaded and panned. Nothing reads it again.
+  - Two tabs on one board share one remembered view in a browser: the one that panned last decides where the next tab opens. This was so before, when each tab's save wrote it.
+  - The "Saved" time in the header's detail no longer moves on a pan, since a pan is no longer a save.
+
+**Checks on the merged tree:** lint, typecheck and build clean; `npm test` 106 files, 2,541 passed, 4 skipped; browser tests 801, of which 800 passed and the one known failure at `e2e/interleaving.spec.ts:833`. The new tests: `src/persistence/vaultSaveView.rules.test.ts` (12), `src/editor/Editor.viewNotAChange.rules.test.ts` (17), `e2e/vaultViewNotAChange.spec.ts` (9). Broken on purpose by the coordinator on the merged tree, each caught: a view change also marking the board unsaved (10 unit tests and 7 browser tests fail); `saveView` remembering nothing (5 and 3); a read-only tab remembering its view (3 and 1).
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
@@ -925,7 +938,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Done* (`02e36a37`, fixes `990ab9a0` and `c407228e`; reviews under "Review of 2c" and "Second review of 2c").
 - **2c-2: the whole id in an image’s name** *Done (`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
 - **2d: the first copy** *Done* (`31b1d649`, `600c1347`; review under "Review of 2d") (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
-- **2e: in a folder, the view is not a change to save** (rules V1 to V7 under "After the slice"). Tests of the rules first.
+- **2e: in a folder, the view is not a change to save** *Built (see "Settled while 2e was built"); its review comes next.* (rules V1 to V7 under "After the slice"). Tests of the rules first.
 - **2f: the copy is offered after the first time** (rules O1 to O10 there). Tests of the rules first; built after 2e, since both touch the editor.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
