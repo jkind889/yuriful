@@ -70,7 +70,7 @@ import { settleFocusedField } from './settleOnLeave.ts'
 import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
-import type { BoardOpening } from '../persistence/firstCopy.ts'
+import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
 import { isConfirmKey, isEditableTarget, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { ShortcutAction } from '../input/shortcuts.ts'
@@ -264,7 +264,15 @@ export interface EditorState {
   title: string
   appearance: BoardAppearance
   notice: Notice | null
+  /**
+   * The strip that offers this browser's board to a folder with none (agent canvas Slice 2 plan, 2f):
+   * its sentence, and whether the copy is running (the board cannot be edited meanwhile, rule O5).
+   */
+  copyOffer: { message: string; copying: boolean } | null
 }
+
+/** Nothing on the board may be changed: it is read-only, or the offered copy is running (rule O5). */
+export const boardLocked = (state: EditorState): boolean => state.readOnly !== null || state.copyOffer?.copying === true
 
 /**
  * One pointer gesture on the canvas, from press to settlement. While it exists the
@@ -472,6 +480,8 @@ export class Editor {
   private disposed = false
   private noticeTimer: ReturnType<typeof setTimeout> | null = null
   private noticeSeq = 0
+  /** The copy the strip offers (2f), until it is made, closed, or the board is first edited. */
+  private offer: CopyOffer | null = null
   private gesture: Gesture | null = null
   private gestureSeq = 0
   /** Image batches that finished decoding while a gesture (or, for paste, a newer edit or crop) was in progress. */
@@ -607,6 +617,7 @@ export class Editor {
       title: DEFAULT_TITLE,
       appearance: {},
       notice: null,
+      copyOffer: null,
     }
 
     this.autosaver = new Autosaver({
@@ -617,6 +628,8 @@ export class Editor {
       onStatus: (save) => {
         const failedNow = save.kind === 'error' && this.state.save.kind !== 'error'
         this.setState({ save })
+        // Rule O8: the strip goes at the first edit (a view change marks nothing unsaved in a folder, V1).
+        if (save.kind === 'dirty') this.dropOffer()
         if (failedNow) this.notify('error', `Couldn’t save to ${this.place ?? 'this device'}: ${save.message}`)
       },
     })
@@ -659,7 +672,7 @@ export class Editor {
 
   /** Hydrated and not read-only: the only state in which the board may change. */
   private get editable(): boolean {
-    return this.live && this.state.readOnly === null
+    return this.live && !boardLocked(this.state)
   }
 
   /** A pointer gesture is in progress or being settled: commands and shortcuts wait. */
@@ -682,6 +695,11 @@ export class Editor {
       }
       if (this.disposed) return
     }
+    await this.openBoard(open)
+  }
+
+  /** Shows the board `open` says: at the start, and again once the offered copy is in the folder (2f). */
+  private async openBoard(open: BoardOpening): Promise<void> {
     const outcome = open.kind === 'blocked' ? open : await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields, this.place)
     if (this.disposed) return
 
@@ -721,10 +739,66 @@ export class Editor {
         break
     }
     this.history.reset(this.snapshot())
-    this.setState({ ready: true })
+    // Rule O3: the strip, over a board that stays editable. Not over one that opened read-only.
+    this.offer = open.kind === 'load' && open.offer && this.state.readOnly === null ? open.offer : null
+    this.setState({ ready: true, copyOffer: this.offer ? { message: this.offer.message, copying: false } : null })
     this.applyToolState()
     this.syncState()
     if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
+  }
+
+  /**
+   * "Copy it here too" (rules O4 to O7): makes the offered copy. While it runs the board cannot be
+   * edited and the button cannot be pressed again. Once the folder holds the copy, or another tab's
+   * copy landed first, the tab shows the folder's board in place; a copy that could not be made
+   * leaves the empty board and the strip as they were, and says why.
+   */
+  async copyOffered(): Promise<void> {
+    if (!this.offer || !this.editable || this.busy) return
+    // A title or name being typed, or an edit open on the board, is taken first, and then the strip is gone (O8).
+    settleFocusedField()
+    this.finishEditing()
+    const offer = this.offer
+    if (!offer || !this.editable) return
+    const tool = this.state.tool
+    this.canvas.discardActiveObject()
+    this.setState({ copyOffer: { message: offer.message, copying: true } })
+    this.applyToolState()
+    this.syncState()
+    const outcome = await offer.copy()
+    if (this.disposed || this.offer !== offer) return
+    switch (outcome.kind) {
+      case 'copied':
+      case 'refused':
+        this.offer = null
+        await this.openBoard({ kind: 'load', ...(outcome.kind === 'copied' && { notice: outcome.notice }) })
+        if (this.disposed) return
+        break
+      case 'new': // the browser's board was emptied meanwhile: there is nothing left to offer
+        this.offer = null
+        this.setState({ copyOffer: null })
+        break
+      case 'blocked':
+        this.setState({ copyOffer: { message: offer.message, copying: false } })
+        this.notify('error', outcome.message)
+        break
+    }
+    // Keys pressed while the copy ran fell back to the hand; the tool chosen before comes back.
+    if (this.editable && this.state.tool !== tool) this.switchTool(tool)
+    this.applyToolState()
+    this.syncState()
+  }
+
+  /** Close (rule O9): the strip is hidden for this tab. */
+  closeCopyOffer() {
+    if (this.state.copyOffer?.copying) return
+    this.dropOffer()
+  }
+
+  private dropOffer() {
+    if (!this.offer || this.state.copyOffer?.copying) return
+    this.offer = null
+    this.setState({ copyOffer: null })
   }
 
   /**
@@ -739,7 +813,8 @@ export class Editor {
     this.clearFeedback()
     this.cancelGesture()
     this.cancelCrop() // before leaving the edit below, which would apply it
-    this.setState({ readOnly: message, reloadSuggested, tool: 'hand' }) // not editable from here on, so leaving the edit below commits nothing
+    this.offer = null // nothing is offered over a read-only board
+    this.setState({ readOnly: message, reloadSuggested, tool: 'hand', copyOffer: null }) // not editable from here on, so leaving the edit below commits nothing
     this.dropStagedImports()
     this.finishEditing()
     this.selectedWireId = null
@@ -2452,7 +2527,7 @@ export class Editor {
   private applyToolState() {
     const { tool } = this.state
     const hand = tool === 'hand' || this.spaceHeld
-    const editable = this.state.ready && this.state.readOnly === null
+    const editable = this.state.ready && !boardLocked(this.state)
     const cropping = this.crop !== null
     this.canvas.selection = editable && tool === 'select' && !hand && !cropping
     // The Frame and Wire tools act over whatever is there: Fabric must not grab or select objects.
@@ -2688,7 +2763,7 @@ export class Editor {
   async replaceImageFile(targetId: string, file: File): Promise<void> {
     if (this.disposed) return
     if (!this.editable) {
-      if (this.live) this.notify('error', `This board is read-only. ${this.state.readOnly ?? ''}`.trim())
+      if (this.live && this.state.readOnly !== null) this.notify('error', `This board is read-only. ${this.state.readOnly}`)
       return
     }
     const name = file.name || 'The file'
@@ -2932,8 +3007,9 @@ export class Editor {
     opts: { fromPaste?: boolean; selectionEpoch?: number } = {},
   ) {
     if (!this.editable) {
-      if (this.live) this.notify('error', `This board is read-only. ${this.state.readOnly ?? ''}`.trim())
-      else if (!this.disposed) this.notify('info', 'The board is still loading. Try again in a moment.')
+      if (this.live && this.state.readOnly !== null) this.notify('error', `This board is read-only. ${this.state.readOnly}`)
+      else if (!this.live && !this.disposed) this.notify('info', 'The board is still loading. Try again in a moment.')
+      // While the offered copy runs (rule O5) an image dropped on the board is not added, and nothing is said.
       return
     }
     const images = files.filter(isImageFile)

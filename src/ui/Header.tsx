@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { boardLocked } from '../editor/Editor.ts'
 import type { Editor } from '../editor/Editor.ts'
 import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import type { SaveState } from '../model/types.ts'
@@ -71,14 +72,14 @@ export function Header({ editor }: { editor: Editor | null }) {
         placeholder="Untitled board"
         maxLength={120}
         spellCheck={false}
-        disabled={!state?.ready || state.readOnly !== null}
+        disabled={!state?.ready || boardLocked(state)}
         onBlur={(e) => commitTitle(e.currentTarget)}
         onKeyDown={onTitleKey}
         onFocus={(e) => e.currentTarget.select()}
         {...{ [SETTLE_ON_LEAVE]: '' }}
       />
       <div className="save-area">
-        {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={state.readOnly !== null} />}
+        {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}
         <CanvasOptionsMenu editor={editor} />
         <div className={`save-status tone-${status.tone}`} role="status" aria-live="polite" title={status.detail}>
           <span className="save-dot" aria-hidden="true" />

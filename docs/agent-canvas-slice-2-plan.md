@@ -904,6 +904,31 @@ Not tried: other browser engines; a person closing a real window by hand.
 2. (B) The same sentence suggested the view written for a new vault disappears with the tab. It stays in the browser's storage, unread, as "Settled while 2e was built" already records. *Corrected.*
 3. (B) A browser whose local storage is blocked or full does not remember the view, and nothing says so. This was so before 2e. *Recorded under Known limits in the README and in Expected behaviour; no change to the app.*
 
+#### Settled while 2f was built
+
+Opus built 2f from Neon's tests in its own checkout, on the reviewed 2e; the coordinator merged it and ran the checks on the merged tree. `firstCopy` is now two steps, looking at the browser's board (`lookAtBrowser`, read-only, shared) and saving it; `offerCopy` is the first step alone, and its `copy()` is `firstCopy` with the strip's failure sentence. No rule is written twice. The editor keeps the offer, shows the strip from `EditorState.copyOffer`, and treats a board whose copy is running like a read-only one (`boardLocked`).
+
+Left to the implementer by the plan, and what was chosen:
+
+- **The copied board shows in the same tab,** without a reload: the editor opens its board again from the folder, so what is edited is what the folder holds, and the notice needs no carrying across a reload.
+- **Whether the browser holds a board is decided when the page loads,** by reading it the way the copy does, without decoding an image. A board that would open read-only counts as held (O3). Each load of an empty folder in a browser with the mark therefore reads the stored board, images included, once.
+- **While the copy runs** "Close" is disabled as well as "Copy it here too"; so are the title, Appearance, the adding tools, the empty board's two buttons and the layer list. An image dropped or pasted then is not added and nothing is said. A tool key falls back to the hand, and the tool chosen before comes back afterwards.
+- **A copy that could not be made says why in the usual notice** (an error notice, ten seconds), not in a banner, since the board stays editable.
+- **"The first edit" (O8) is the moment the header would say "Unsaved changes".** Typing a title is an edit.
+- **The strip's look:** the box and place of the read-only sentence, on the board's neutral surface instead of amber, with an accent outline on "Copy it here too". No words beyond the plan's.
+- **The browser's board emptied between the page's load and the press:** the strip goes and nothing is said.
+
+One test was wrong and was corrected: the check of O5 in `e2e/copyOffer.spec.ts` released the save it was holding and removed its route in the same breath, and the removal passed the request on before the handler did, which then failed with "Route is already handled". The removal now waits until the copy has finished. Nothing it checks changed, and it still fails when the board is left editable during the copy.
+
+Seen and left, each recorded under Known limits in the README:
+
+- **A title half typed, then "Copy it here too".** The title is settled first (rules L1 to L3), which is an edit, so the strip goes (O8) and nothing is copied.
+- **Yuriful stops at the moment the copy is written.** As in the first copy, the tab says the copy failed although the folder holds the board. The strip stays; pressing again opens the folder's board without the notice, and the mark is not changed.
+- **Two tabs on one empty folder, a copy made in one.** The other keeps its empty board and strip until it is reloaded or its button is pressed (O7); an edit made there first turns it read-only with Reload, as for any tab whose board was changed elsewhere.
+- **The browser's storage held by another tab:** the page waits up to fifteen seconds before the empty board shows, as the first copy does.
+
+**Checks on the merged tree:** lint, typecheck and build clean; `npm test` 107 files, 2,583 passed, 4 skipped; browser tests 815, of which 814 passed and the one known failure at `e2e/interleaving.spec.ts:833`. The new tests: `src/persistence/copyOffer.rules.test.ts` (42), `e2e/copyOffer.spec.ts` (14). Broken on purpose by the coordinator on the merged tree, each caught: a browser with the mark still copying by itself (21 unit tests, and the first row of the table); the strip staying after the first edit (2 browser tests); the board editable while the copy runs (1). The implementer also broke: the button's copy leaving the mark unchanged (7 unit, 4 browser); a failed copy taking the strip away (2 browser); each caught. The unit file tests the store's side only, so what the strip does on the page is held by the browser tests alone.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
@@ -957,7 +982,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2c-2: the whole id in an image’s name** *Done (`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
 - **2d: the first copy** *Done* (`31b1d649`, `600c1347`; review under "Review of 2d") (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 - **2e: in a folder, the view is not a change to save** *Done* (`82d999ec`; see "Settled while 2e was built" and "Review of 2e") (rules V1 to V7 under "After the slice"). Tests of the rules first.
-- **2f: the copy is offered after the first time** (rules O1 to O10 there). Tests of the rules first; built after 2e, since both touch the editor.
+- **2f: the copy is offered after the first time** *Built (see "Settled while 2f was built"); its review comes next.* (rules O1 to O10 there). Tests of the rules first; built after 2e, since both touch the editor.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
 

@@ -4,7 +4,8 @@
  *
  * - A vault's answer: the board is kept in that vault (`HttpBoardStore`), and only in that folder:
  *   the store keeps the folder's key from this answer for as long as the page lives (rule 28a).
- *   When the vault has no board, the browser's own board is copied into it first (rules 30 to 32).
+ *   When the vault has no board, the browser's own board is copied into it first (rules 30 to 32),
+ *   the first time only: a browser that holds the mark of rule 33a is offered the copy instead (2f).
  * - An answer that is not a vault's (the plain development server of `npm run dev`): the browser's
  *   own storage, exactly as before; read-only when this browser's board was copied (rule 33a).
  * - No answer, or a vault that refused or failed to answer: nothing is opened from anywhere, so a
@@ -13,7 +14,7 @@
 import type { StoredAsset } from '../model/types.ts'
 import type { BoardStore } from './boardStore.ts'
 import { browserHoldsDatabase, IndexedDbBoardStore, VaultUnreachableError } from './boardStore.ts'
-import { firstCopy, openingOf, openMovedBoard, readCopiedMark } from './firstCopy.ts'
+import { firstCopy, offerCopy, openingOf, openMovedBoard, readCopiedMark } from './firstCopy.ts'
 import type { BoardOpening } from './firstCopy.ts'
 import { HttpBoardStore } from './httpBoardStore.ts'
 import type { VaultAnswer, VaultInfo } from './vaultApi.ts'
@@ -105,8 +106,13 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
     const store = (opts.vaultStore ?? httpStoreFor)(info)
     // Point 1: only a vault that answered it has no board looks at the browser's storage; one with a board, in any state, never does.
     if (info.board !== null) return { kind: 'vault', store, folder: info.folder }
-    const opening: Opening = async (decode) =>
-      openingOf(await firstCopy({ folder: info.folder, vault: store, browser: opts.browserBoard ?? existingBrowserStore, decode, marks: storage(), now: opts.now }))
+    const opening: Opening = async (decode) => {
+      const marks = storage()
+      const copy = { folder: info.folder, vault: store, browser: opts.browserBoard ?? existingBrowserStore, decode, marks, now: opts.now }
+      // Rule O1: the copy is made by itself only in a browser without the mark; with it, it is offered (O2, O3).
+      const mark = marks ? readCopiedMark(marks) : null
+      return mark ? offerCopy(mark, copy) : openingOf(await firstCopy(copy))
+    }
     return { kind: 'vault', store, folder: info.folder, opening }
   }
   if (isVaultRefusal(body)) return { kind: 'unreachable', store: unreachableStore }

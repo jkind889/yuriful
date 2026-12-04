@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Editor } from '../editor/Editor.ts'
+import { boardLocked, Editor } from '../editor/Editor.ts'
 import { HistoryControls, ZoomControls } from './Controls.tsx'
 import { BoardMap } from './BoardMap.tsx'
 import { CloseIcon } from './icons.tsx'
@@ -123,6 +123,8 @@ export function Overlays({ editor }: { editor: Editor }) {
     fileInput.current?.click()
   }
   const readOnly = state?.readOnly ?? null
+  const locked = !!state && boardLocked(state)
+  const offer = state?.copyOffer ?? null
   const showEmpty = !!state && state.ready && readOnly === null && state.objectCount === 0 && !state.editingText && state.tool !== 'frame' && state.tool !== 'wire'
   const notice = state?.notice ?? null
 
@@ -168,6 +170,19 @@ export function Overlays({ editor }: { editor: Editor }) {
         </div>
       )}
 
+      {offer && (
+        // 2f: in the place of the read-only sentence, which never shows with it.
+        <div className="readonly-banner offer-banner" role="status" data-testid="copy-offer">
+          <span>{offer.message}</span>
+          <button type="button" className="text-btn banner-btn offer-copy" disabled={offer.copying} onClick={() => void editor.copyOffered()}>
+            Copy it here too
+          </button>
+          <button type="button" className="text-btn banner-btn" disabled={offer.copying} onClick={() => editor.closeCopyOffer()}>
+            Close
+          </button>
+        </div>
+      )}
+
       {state?.ready && <Toolbar editor={editor} state={state} onAddImage={openPicker} />}
       {state?.ready && <HistoryControls editor={editor} state={state} />}
       {state?.ready && <BoardMap editor={editor} state={state} />}
@@ -177,7 +192,7 @@ export function Overlays({ editor }: { editor: Editor }) {
         <div className="side-stack">
           {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} frames={state.frameDestinations} />}
           {state.layers.length > 0 && (
-            <LayerPanel editor={editor} layers={state.layers} readOnly={readOnly !== null} open={layersOpen} onToggleOpen={toggleLayers} />
+            <LayerPanel editor={editor} layers={state.layers} readOnly={locked} open={layersOpen} onToggleOpen={toggleLayers} />
           )}
         </div>
       )}
@@ -187,10 +202,10 @@ export function Overlays({ editor }: { editor: Editor }) {
           <h1>A place for your references.</h1>
           <p>Drop an image or add a thought.</p>
           <div className="empty-actions">
-            <button type="button" className="primary-btn" onClick={openPicker}>
+            <button type="button" className="primary-btn" disabled={locked} onClick={openPicker}>
               Add image
             </button>
-            <button type="button" className="secondary-btn" onClick={() => editor.addText()}>
+            <button type="button" className="secondary-btn" disabled={locked} onClick={() => editor.addText()}>
               Add text
             </button>
           </div>

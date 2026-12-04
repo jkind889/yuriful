@@ -53,6 +53,21 @@ export const copiedNotice = (folder: string): string => `Your board was copied t
 export const copyFailedMessage = (folder: string, reason: string): string =>
   `Your board could not be copied to ${folder}: ${reason}. Nothing was changed. Reload to try again.`
 
+/** Words on screen (2f, rule O6): the copy asked for by the button could not be saved. `reason` has no full stop of its own. */
+export const copyOfferFailedMessage = (folder: string, reason: string): string => `Your board could not be copied to ${folder}: ${reason}.`
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+
+/**
+ * Words on screen (2f, rule O3): the sentence of the strip. The day is the mark's, in this
+ * computer's time, as `3 December`, or `3 December 2026` when `now` is in another year.
+ */
+export function copyOfferMessage(mark: CopiedMark, now: number): string {
+  const at = new Date(mark.at)
+  const year = at.getFullYear() === new Date(now).getFullYear() ? '' : ` ${at.getFullYear()}`
+  return `This browser’s board was copied to ${mark.folder} on ${at.getDate()} ${MONTHS[at.getMonth()]}${year}.`
+}
+
 /** Words on screen: the read-only sentence of rule 33a. */
 export const movedToVaultMessage = (folder: string): string =>
   `This board now lives in your vault ${folder}. Start Yuriful on that folder to work on it.`
@@ -74,8 +89,20 @@ export function copyFailureReason(e: unknown): string {
   return bare === '' ? 'unknown error' : bare
 }
 
-/** How the editor opens its board: loaded from its store as always (with a notice once it is open), or decided already and read-only. */
-export type BoardOpening = { kind: 'load'; notice?: string } | Extract<HydrationOutcome, { kind: 'blocked' }>
+/**
+ * What the strip of 2f offers (rule O3): its sentence, and the copy of rules 30 to 32, made when the
+ * button is pressed. Called again while it runs, it gives the same copy; after it ends, it tries again.
+ */
+export interface CopyOffer {
+  message: string
+  copy(): Promise<FirstCopyOutcome>
+}
+
+/**
+ * How the editor opens its board: loaded from its store as always (with a notice once it is open, or
+ * with the copy offered), or decided already and read-only.
+ */
+export type BoardOpening = { kind: 'load'; notice?: string; offer?: CopyOffer } | Extract<HydrationOutcome, { kind: 'blocked' }>
 
 export type FirstCopyOutcome =
   /** The browser holds no board: the vault opens as a new board. Nothing was written. */
@@ -100,6 +127,8 @@ export interface FirstCopyOptions {
   marks: Pick<Storage, 'setItem'> | null
   now?: () => number
   editable?: ReadonlySet<RichField>
+  /** The sentence for a copy that could not be saved: the first copy's own unless given (point 6; rule O6 gives its own). */
+  failedMessage?: (folder: string, reason: string) => string
 }
 
 const EMPTY_BOARD: BoardState = { title: DEFAULT_TITLE, frames: [], objects: [] }
@@ -127,31 +156,11 @@ function lookOnly(store: BoardStore, seen: (loaded: LoadedBoard | null) => void)
  */
 export async function firstCopy(opts: FirstCopyOptions): Promise<FirstCopyOutcome> {
   const now = opts.now ?? (() => Date.now())
-  let browser: BoardStore | null
-  try {
-    browser = await opts.browser()
-  } catch {
-    browser = null // storage the page cannot reach holds no board this tab could copy
-  }
-  if (!browser) return { kind: 'new' }
+  const looked = await lookAtBrowser(opts, opts.decode)
+  if (looked.kind === 'none') return { kind: 'new' }
+  if (looked.kind === 'blocked') return { kind: 'blocked', message: looked.message, partial: looked.partial }
 
-  let loaded: LoadedBoard | null = null
-  // Today's way of opening the browser's board, with today's sentences (no vault folder named).
-  const outcome = await hydrateBoard(lookOnly(browser, (l) => (loaded = l)), opts.decode, opts.editable)
-  if (outcome.kind === 'empty') return { kind: 'new' }
-  if (outcome.kind === 'blocked') return { kind: 'blocked', message: outcome.message, partial: outcome.partial }
-
-  const doc = outcome.doc
-  let ops
-  try {
-    ops = diffBoards(EMPTY_BOARD, doc)
-  } catch {
-    ops = null // a board holding an id twice, which the app never stores: copied whole, without a list
-  }
-  // An untitled board with nothing on it is no board to copy: the vault opens new, as in a new browser.
-  if (ops !== null && ops.length === 0) return { kind: 'new' }
-
-  const assets = (loaded as LoadedBoard | null)?.assets
+  const { doc, ops, assets } = looked
   const entry: OpEntry | undefined = ops ? { ops, author: { kind: 'yuriful', why: 'import' }, at: now(), base: ABSENT } : undefined
   let token
   try {
@@ -159,7 +168,7 @@ export async function firstCopy(opts: FirstCopyOptions): Promise<FirstCopyOutcom
   } catch (e) {
     // The vault has a board now (another tab's copy landed first, or a newer build's): rule 33.
     if (e instanceof BoardConflictError || e instanceof NewerBoardError) return { kind: 'refused' }
-    return { kind: 'blocked', message: copyFailedMessage(opts.folder, copyFailureReason(e)), partial: doc }
+    return { kind: 'blocked', message: (opts.failedMessage ?? copyFailedMessage)(opts.folder, copyFailureReason(e)), partial: doc }
   }
   if (token.kind === 'absent') return { kind: 'new' } // the vault wrote nothing: nothing was copied
 
@@ -170,6 +179,68 @@ export async function firstCopy(opts: FirstCopyOptions): Promise<FirstCopyOutcom
     // Storage that cannot be written: the old way of starting will open this board as today.
   }
   return { kind: 'copied', notice: copiedNotice(opts.folder) }
+}
+
+type Looked =
+  /** The browser holds no board (rule 30): no storage, no board in it, or an untitled board with nothing on it. */
+  | { kind: 'none' }
+  /** A board that opens read-only today (rule 32), with today's sentence for it. */
+  | { kind: 'blocked'; message: string; partial: BoardDoc | null }
+  /** A complete board, with the history's list from the empty board (null when it cannot be worked out). */
+  | { kind: 'board'; doc: BoardDoc; ops: ReturnType<typeof diffBoards> | null; assets: Map<string, StoredAsset> | undefined }
+
+/**
+ * Looks at the browser's board the way the editor would open it, and only reads (rule 31). Never
+ * throws: storage the page cannot reach holds no board this tab could copy.
+ */
+async function lookAtBrowser(opts: Pick<FirstCopyOptions, 'browser' | 'editable'>, decode: FirstCopyOptions['decode']): Promise<Looked> {
+  let browser: BoardStore | null
+  try {
+    browser = await opts.browser()
+  } catch {
+    browser = null
+  }
+  if (!browser) return { kind: 'none' }
+
+  let loaded: LoadedBoard | null = null
+  // Today's way of opening the browser's board, with today's sentences (no vault folder named).
+  const outcome = await hydrateBoard(lookOnly(browser, (l) => (loaded = l)), decode, opts.editable)
+  if (outcome.kind === 'empty') return { kind: 'none' }
+  if (outcome.kind === 'blocked') return { kind: 'blocked', message: outcome.message, partial: outcome.partial }
+
+  const doc = outcome.doc
+  let ops
+  try {
+    ops = diffBoards(EMPTY_BOARD, doc)
+  } catch {
+    ops = null // a board holding an id twice, which the app never stores: copied whole, without a list
+  }
+  // An untitled board with nothing on it is no board to copy: the vault opens new, as in a new browser.
+  if (ops !== null && ops.length === 0) return { kind: 'none' }
+  return { kind: 'board', doc, ops, assets: (loaded as LoadedBoard | null)?.assets }
+}
+
+/**
+ * 2f, rules O2 and O3: a vault with no board, opened in a browser that holds `mark`. Nothing is
+ * copied by itself and the mark stays as it is. When the browser also holds a board (rule 30's
+ * meaning, where one that would open read-only counts) the copy is offered: `firstCopy` with these
+ * options, made only when asked, its failed save in the words of rule O6. Nothing is asked of the
+ * vault's store here.
+ */
+export async function offerCopy(mark: CopiedMark, opts: FirstCopyOptions): Promise<BoardOpening> {
+  // Whether a board is held does not depend on its images decoding, so none is decoded for the strip.
+  const looked = await lookAtBrowser(opts, async () => {})
+  if (looked.kind === 'none') return { kind: 'load' }
+  const now = opts.now ?? (() => Date.now())
+  let running: Promise<FirstCopyOutcome> | null = null
+  const offer: CopyOffer = {
+    message: copyOfferMessage(mark, now()),
+    copy: () =>
+      (running ??= firstCopy({ ...opts, failedMessage: copyOfferFailedMessage }).finally(() => {
+        running = null
+      })),
+  }
+  return { kind: 'load', offer }
 }
 
 /** What the editor does for each outcome of the first copy. */
