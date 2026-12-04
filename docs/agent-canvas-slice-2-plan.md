@@ -683,7 +683,7 @@ export interface CopiedMark { folder: string; at: number }
 export function readCopiedMark(storage: Pick<Storage, 'getItem'>): CopiedMark | null   // null for anything unreadable
 ```
 
-*Open, asked of the owner on 3 December 2026: a second empty folder.* By rule 30 as written, every empty folder opened at this address in a browser that still holds its old board gets a copy of that board, the second folder as well as the first. Until the owner answers, no test is written for a browser that has already copied its board and then opens another empty folder.
+*Answered by the owner on 3 December 2026 (see "After the slice", 2f): the copy is made by itself only the first time; afterwards it is offered.* *As asked then: a second empty folder.* By rule 30 as written, every empty folder opened at this address in a browser that still holds its old board gets a copy of that board, the second folder as well as the first. Until the owner answers, no test is written for a browser that has already copied its board and then opens another empty folder.
 
 **In a real browser.** The tests start the command on a temporary folder and a free port as in 2c. To put a board into the browser's storage at the vault's address they open a document there that is not the app (any address under it that does not serve the page, such as the answer of `/api/vault`), and seed from that page with the helpers of `e2e/helpers.ts`. For rule 33a a test stops Yuriful and starts the plain development server on the same port.
 
@@ -779,6 +779,90 @@ Three statements in the documents were untrue and are corrected in the commit th
 
 *Still not verified:* a folder carried between computers by a real sync tool; the physical clipboard on a Mac (the paste was a browser paste event); Safari; the app used by hand on `yoru` (only the unit tests ran there); a real person closing a real Chrome window.
 
+### After the slice: two changes the owner asked for (3 December 2026)
+
+Both were among the questions left open when the slice closed. The owner checked the rules and the worked examples below before anything was built. Built as two steps on this branch, the view first: **2e** (rules V1 to V7) and **2f** (rules O1 to O10). Also answered then, with no change: hot reload stays off in a folder; a folder that holds `boards/` starts without `--init`; the command prints only `127.0.0.1`; switching browser tabs keeps settling a half-typed title, frame name or font size; an image's name stays the file's name.
+
+#### 2e. In a folder, the view is not a change to save
+
+Today a pan or a zoom in a folder shows "Unsaved changes" for a moment, and can bring the leave warning inside that moment, although nothing is written to the folder (rule 18). The header is meant to say what the save state really is.
+
+- **V1.** In a folder, changing the view alone never changes the words in the header and never brings the browser's leave warning. Changing the view is: panning, zooming, zoom to fit, jumping to a frame and coming back, the frame tour.
+- **V2.** The view is still remembered for this browser and this board (rules 26 and 27). Change the view, close or reload the tab at once, open the board again: it opens at that view. Remembering it never asks the server anything and never writes to the folder.
+- **V3.** A view change while an edit is unsaved changes nothing about that edit: the header keeps "Unsaved changes", and the save goes out when it would have without the view change (the half second is not started again).
+- **V4.** A view change while Yuriful cannot be reached does not try a save and does not change "Can’t reach Yuriful"; the retries keep their own times (rule 29).
+- **V5.** A new folder that has not been edited stays "Not saved yet" however the view changes, and nothing is written to it. Within the tab its view is kept and goes with the board at its first save; after a reload before any edit it opens at the default view.
+- **V6.** A read-only tab does not remember a view, as today.
+- **V7.** With the browser's own storage (`npm run dev`) nothing changes: the view is part of the stored board, a view change shows "Unsaved changes" until it is saved, and every existing test of that store and of the editor on it passes unchanged.
+
+Fixed for the tests:
+
+```ts
+// src/persistence/boardStore.ts, on BoardStore
+/**
+ * Present only on a store that keeps the view outside the board (a vault). Remembers `view` for this
+ * browser and the board this store has open, or will make at its first save. Never asks the server.
+ */
+saveView?(view: Viewport): void
+```
+
+The editor calls `saveView` where it marks the board unsaved today for a view change, when the store has it and the tab is not read-only; otherwise it does as today. `HttpBoardStore` has it; the browser's store does not. How often the browser's storage is written while a drag goes on is the implementer's choice, as long as V2 holds for a tab closed straight after the last change.
+
+*Changes with this:* the known limit "Panning or zooming alone shows "Unsaved changes" for a moment" goes from the README and Expected behaviour for a folder, and stays for `npm run dev`. "Settled while 2c was built" recorded that moment as left as today; this replaces it.
+
+#### 2f. A browser that has already copied its board offers the copy instead of making it
+
+Rule 30 as written copied the browser's board into every empty folder opened at its address. After a month of work in the first folder, a second empty folder would have received the month-old board from the browser, presented as "Your board was copied". The owner chose: copy by itself only the first time; afterwards open the folder empty and offer the copy.
+
+- **O1.** A browser without the mark of rule 33a behaves as before: the first empty folder gets its board by itself (rules 30 to 33).
+- **O2.** A browser that holds the mark and opens a folder with no board gets a new, empty board, exactly as rule 30's "the browser holds no board": nothing is written until the first edit, the header says "Not saved yet". Nothing is copied by itself and the mark is not changed.
+- **O3.** If that browser also holds a board at this address, a strip shows across the top of the canvas, where the read-only sentence sits: "This browser’s board was copied to `<folder>` on `<date>`." with a button "Copy it here too" and a button that closes the strip. `<folder>` and `<date>` are the mark's: the folder of the earlier copy and the day it was made, in this computer's time, as `3 December`, or `3 December 2026` when that is not this year. The board stays editable under it.
+  - "Holds a board" is rule 30's: a board other than an untitled one with nothing on it. A board that cannot be read counts as held; pressing the button then gives its reason (O6).
+  - The browser's storage is only read, here as everywhere (rule 31). With the mark and no Yuriful database, none is made and no strip shows.
+- **O4.** Pressing "Copy it here too" makes the copy of rules 30 to 32, with everything they say: what is copied, the history line by Yuriful, the view, the browser's storage only read. Then the tab shows the copied board, editable, "Saved to `<folder>`", with the notice "Your board was copied to `<folder>`. The copy in this browser is unchanged." once, and no strip. The mark now names this folder and this time.
+- **O5.** While the copy runs the button cannot be pressed again and the board cannot be edited.
+- **O6.** A copy that cannot be made leaves the empty board as it was, editable, and the strip in place:
+  - the browser's board is one that opens read-only today (unreadable, from a newer build, an image missing or not decodable, storage held by another tab): the notice is today's sentence for that board;
+  - the copy cannot be saved: "Your board could not be copied to `<folder>`: `<reason>`." with the reasons of the first copy;
+  - nothing was written to the folder but, at most, images already sent (as in the first copy), and the mark is unchanged.
+- **O7.** Another tab's copy reaches the folder first: this tab opens the folder's board, without a notice, as in the first copy.
+- **O8.** The strip goes at the first edit of the empty board, and does not come back in that tab. A view change is not an edit (V1). *The owner on this guess: adding something usually means you do not want the saved board here, so a coarse rule is right.* After a reload it shows again only while the folder still has no board.
+- **O9.** Closing the strip hides it for this tab. A reload of a folder that still has no board shows it again.
+- **O10.** A folder that has a board never shows the strip and never looks at the browser's storage (rule 33). Started without a folder, the browser's board is read-only with the sentence of rule 33a, naming the folder of the newest copy.
+
+Worked examples, as checked by the owner. "Moodboard" was copied to `Yuriful` on 3 December.
+
+| You do | You see |
+| --- | --- |
+| Start on the new empty folder `Album-review` | An empty untitled board, the strip, "Not saved yet" |
+| Press "Copy it here too" | Moodboard as it was on 3 December, editable, "Saved to Album-review" |
+| Close the strip, then reload | The empty board, the strip again |
+| Drop one image, then look for the strip | Gone: the folder has a board of its own |
+| Pan and zoom around the empty board | The strip is still there |
+| Press the button while Yuriful is stopped | The empty board stays, "Your board could not be copied to Album-review: Can’t reach Yuriful.", the strip stays |
+| Press the button when the browser's board has a missing image | The empty board stays, with that board's usual sentence; nothing is copied |
+| Open `Album-review` in two tabs and press in both | One copy lands; the other tab opens that board; no second copy |
+| Start on `Yuriful` again, which has its board | Its board, no strip, as before |
+| Start on a new empty folder in another browser that never had a board | An empty board, no strip |
+
+Fixed for the tests:
+
+```ts
+// src/persistence/firstCopy.ts
+/** O3: the sentence of the strip. `now` decides whether the year is shown. */
+export function copyOfferMessage(mark: CopiedMark, now: number): string
+/** O6: the copy asked for by the button could not be saved. `reason` has no full stop of its own. */
+export const copyOfferFailedMessage = (folder: string, reason: string): string =>
+  `Your board could not be copied to ${folder}: ${reason}.`
+/** What the strip offers: its sentence, and the copy of rules 30 to 32 made when the button is pressed. */
+export interface CopyOffer { message: string; copy(): Promise<FirstCopyOutcome> }
+export type BoardOpening = { kind: 'load'; notice?: string; offer?: CopyOffer } | /* blocked, as before */
+```
+
+`chooseStore`, for a vault that answered `board: null`: without a mark, the opening is the first copy as before; with a mark, the opening resolves to `{ kind: 'load' }`, with `offer` when the browser holds a board, and nothing has been asked of the vault's store by then. `offer.copy()` is `firstCopy` with the same options, so its outcomes are the ones the tests of 2d know; `blocked` from a save that failed carries `copyOfferFailedMessage` here. On the page the strip is `data-testid="copy-offer"` with `role="status"`; its buttons are named "Copy it here too" and "Close". How the tab comes to show the copied board (loading it in place, or reloading the page and showing the notice afterwards) is the implementer's choice; the tests look at what is on the screen and in the folder.
+
+*Changes with this:* rule 30's "the first time" now holds per browser and address, not per folder; the question "a second empty folder" under "The first copy (2d)" is answered. The README's and Expected behaviour's sections on the first copy say so.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
@@ -831,6 +915,8 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2c: the tab saves to it** (the `vault` command, the app choosing its store, the view, the words, "can’t reach", the save as the tab closes, pasted image names; test 6 without the copy). Starts when 2b's review is settled. *Done* (`02e36a37`, fixes `990ab9a0` and `c407228e`; reviews under "Review of 2c" and "Second review of 2c").
 - **2c-2: the whole id in an image’s name** *Done (`5bf78c59`; see "Settled while 2c-2 was built" and "Review of 2c-2")* (rule 12 as the owner changed it; `vaultNames.ts`, the server’s matching of images to files, the name tables and the tests of both). Its tests are rewritten from this document while 2c is finished; it starts when 2c is committed and is reviewed by Sol in its own copy.
 - **2d: the first copy** *Done* (`31b1d649`, `600c1347`; review under "Review of 2d") (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
+- **2e: in a folder, the view is not a change to save** (rules V1 to V7 under "After the slice"). Tests of the rules first.
+- **2f: the copy is offered after the first time** (rules O1 to O10 there). Tests of the rules first; built after 2e, since both touch the editor.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
 
