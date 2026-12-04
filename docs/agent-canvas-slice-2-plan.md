@@ -863,6 +863,16 @@ export type BoardOpening = { kind: 'load'; notice?: string; offer?: CopyOffer } 
 
 *Changes with this:* rule 30's "the first time" now holds per browser and address, not per folder; the question "a second empty folder" under "The first copy (2d)" is answered. The README's and Expected behaviour's sections on the first copy say so.
 
+#### Settled while the tests of 2e and 2f were written
+
+Written by Neon from this document, in two checkouts, before any code: for 2e `src/persistence/vaultSaveView.rules.test.ts` (12), `src/editor/Editor.viewNotAChange.rules.test.ts` (17) and `e2e/vaultViewNotAChange.spec.ts` (9); for 2f `src/persistence/copyOffer.rules.test.ts` (43) and `e2e/copyOffer.spec.ts` (14). Neither found an existing test whose expectation the rules contradict. What they had to assume is settled as they assumed it:
+
+- **2e. A save still records the view it is given** (as rule 26 has it), so a save after `saveView` keeps the view of the board being saved, which is the editor's current one. `HttpBoardStore` always has `saveView`; on `BoardStore` it is optional.
+- **2e. The frame tour does not change the canvas's view** (it shows its frames in a panel of its own), so V1 for it means: the header's words stay, nothing is saved, no leave warning. `saveView` need not be called.
+- **2e. V1 holds in every save state,** "Couldn’t save" included: a view change there starts no save and leaves the words as they are.
+- **2f. `copy()` called twice at once makes one copy,** and both calls get its outcome. After an outcome that left the strip in place (O6), `copy()` tries again.
+- **2f. While the copy runs (O5)** the strip stays, with "Copy it here too" disabled; the board title and the toolbar's adding tools are disabled, and clicks and keys on the canvas change nothing.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
