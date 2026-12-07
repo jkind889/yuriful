@@ -6,6 +6,11 @@
  * `stopAfter(step)` makes the next save stop the server after that step as if the process had died
  * there: the listening socket and every connection are dropped at once, the save never answers,
  * nothing is tidied up, and the running mark stays on disk for the next start to find.
+ *
+ * Which board a test means (Slice 3 plan, step 3a): `store(board)` and `history(board)` name a board
+ * file. Without one they mean the test's own board, the first board file in name order that is not
+ * one of the two other boards of the recording (`otherBoards.ts`), or a new board when there is none,
+ * so a test means the same board whether or not those two sort before its own.
  */
 import fs from 'node:fs'
 import http from 'node:http'
@@ -16,8 +21,13 @@ import { createVaultHandler } from '../../../server/handler.ts'
 import { readHistory, Vault } from '../../../server/vault.ts'
 import type { SaveStep } from '../../../server/vault.ts'
 import type { BoardStore } from '../boardStore.ts'
-import { HttpBoardStore } from '../httpBoardStore.ts'
+import { firstInNameOrder, HttpBoardStore } from '../httpBoardStore.ts'
+import type { BoardChoice } from '../httpBoardStore.ts'
 import type { HistoryLine } from '../vaultApi.ts'
+import { isOtherBoardFile, ownBoardFile } from './otherBoards.ts'
+
+/** The test's own board in a folder's list: the first in name order that is not one of the two other boards. */
+export const ownBoardChoice: BoardChoice = (rows) => firstInNameOrder(rows.filter((r) => !isOtherBoardFile(r.file)))
 
 export type { HistoryLine } from '../vaultApi.ts'
 
@@ -91,8 +101,7 @@ export async function startVault(folder?: string, opts?: { device?: string }): P
     url,
     token: first.token,
     device: first.device,
-    // One board to a vault in this slice; `board` is for Slice 3's board list.
-    store: () => new HttpBoardStore({ baseUrl: url, token: first.token }),
+    store: (board) => new HttpBoardStore({ baseUrl: url, token: first.token, board: board ?? ownBoardChoice }),
     async stop() {
       const v = vault
       vault = null
@@ -106,7 +115,9 @@ export async function startVault(folder?: string, opts?: { device?: string }): P
       armed = step
     },
     async history(board) {
-      return vault ? vault.history(board) : readHistory(dir, first.device, board)
+      const file = board ?? ownBoardFile(dir)
+      if (file === null) return []
+      return vault ? vault.history(file) : readHistory(dir, first.device, file)
     },
   }
 }

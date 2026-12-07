@@ -17,6 +17,7 @@ import {
   headerSaveFull,
   headerSaveStatus,
   listVaultBoardFiles,
+  ownBoardsOnly,
   readVaultBoard,
   startVaultProcess,
   waitVaultSaved,
@@ -71,6 +72,7 @@ async function withVaultBrowser(
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -151,7 +153,7 @@ async function readHeaderStatusLog(page: Page): Promise<string[]> {
 function trackSaveRequests(page: Page): { count: () => number; stop: () => void } {
   let saves = 0
   const onRequest = (req: { url(): string; method(): string }) => {
-    if (req.method() === 'POST' && req.url().endsWith('/api/save')) saves++
+    if (req.method() === 'POST' && req.url().endsWith('/save')) saves++
   }
   page.on('request', onRequest)
   return { count: () => saves, stop: () => page.off('request', onRequest) }
@@ -404,7 +406,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
         let releaseSave!: () => void
         let saveArrived = false
         let saveCount = 0
-        await page.route('**/api/save', async (route) => {
+        await page.route('**/api/boards/*/save', async (route) => {
           saveCount++
           if (saveCount === 1) {
             saveArrived = true
@@ -433,7 +435,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
         await page.waitForTimeout(AUTOSAVE_QUIET_MS)
         expect(saveCount).toBe(1)
 
-        await page.unroute('**/api/save')
+        await page.unroute('**/api/boards/*/save')
         await page.reload()
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, vault.folderName)

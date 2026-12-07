@@ -33,7 +33,7 @@ it('a board naming images a-1 and a1 beside one file leaf-a1.png: the load gives
   fs.writeFileSync(path.join(dir, 'assets', 'leaf-a1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
 
   vault = await Vault.open(dir, { device: 'naky' })
-  const answer = await vault.load()
+  const answer = await vault.load('Leaves.board.jsonl')
   expect(answer.state).toBe('ok')
   if (answer.state !== 'ok') return
   expect(answer.images).toEqual([

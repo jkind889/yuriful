@@ -5,11 +5,12 @@
  * test never touches (see `otherBoards.ts`). Read by `vite.config.ts` and `playwright.config.ts`, so
  * it imports nothing.
  *
- * THE SWITCH FOR STEP 3a: where the two other boards sort beside the test's own board. Today's code
- * opens the first board file in name order (rule 22g), so only 'after' passes on it. Step 3a makes it
- * `['after', 'before']`. A one-off run of another set: `YURIFUL_OTHER_BOARDS_PLACES=before npm test`.
+ * THE SWITCH FOR STEP 3a: where the two other boards sort beside the test's own board. Step 3-0's code
+ * opened the first board file in name order (rule 22g), so only 'after' passed on it; since step 3a the
+ * server holds every board on its own and both places run. A one-off run of another set:
+ * `YURIFUL_OTHER_BOARDS_PLACES=before npm test`.
  */
-export const OTHER_BOARDS_PLACES: readonly OtherBoardsPlace[] = ['after']
+export const OTHER_BOARDS_PLACES: readonly OtherBoardsPlace[] = ['after', 'before']
 
 export type OtherBoardsPlace = 'after' | 'before'
 
@@ -57,6 +58,8 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
     '"Copy it here too" (O1 to O10): every vault test in it is about a folder with no board, and a folder holding two other boards is not empty.',
   'server/vaultCommand.rules.test.ts':
     'The command (rules 1 to 5, 22, 22b): it starts missing, empty or unrelated folders to see what the command does with them, and runs the server as a child process loaded through Vite, which the in-process seeding cannot reach. Two of its device tests do save a board; those saves are not recorded here.',
+  'src/persistence/manyBoards.rules.test.ts':
+    'The tests of the many-boards rules of step 3a (B8 to B10, B24, B25, B37 to B40): each puts the boards it is about in its folder, other boards included, and lists boards/ expecting exactly those.',
   'server/readingCommand.rules.test.ts':
     'The reading command (Slice 4, R20 to R30): it writes its own boards straight into folders and opens a vault in one test only, to read beside a running Yuriful; that test lists every board in the folder and expects exactly the one it saved.',
 }
@@ -89,17 +92,12 @@ export const SINGLE_BOARD_SPECS: Readonly<Record<string, string>> = {
     'Starts the server itself rather than through e2e/vaultProcess.ts, to see how it names the folder it is given, so the seeding cannot reach it. It saves a board in its "morning" folder; that save is not recorded here.',
 }
 
-const LISTS_BOARDS = 'It lists every file in boards/ and expects only the test’s own board, so its meaning depends on the folder holding exactly one board file.'
 const FIRST_COPY = 'The first copy or "Copy it here too" (rules 30 to 33a, O1 to O10), about a folder with no board; a folder holding two other boards is not empty.'
 
 /** Browser tests of the specs above that stay in the first shape only, by title, each with why. */
 export const SINGLE_BOARD_SPEC_TESTS: ReadonlyArray<{ title: RegExp; why: string }> = [
-  { title: /rules 6, 7, 11, 25 and Words on screen: empty vault opens empty/, why: LISTS_BOARDS },
-  { title: /rules W1, W2, W4: edit into an unwritable boards\//, why: LISTS_BOARDS },
-  { title: /rule W4: leaving the tab while it shows "Couldn’t save" for an unwritable folder/, why: LISTS_BOARDS },
   { title: /rule W6 \(first copy\)/, why: FIRST_COPY },
   { title: /rule W6 \(Copy it here too\)/, why: FIRST_COPY },
-  { title: /rule V5: a new folder stays "Not saved yet" through panning and zooming/, why: LISTS_BOARDS },
 ]
 
 /**

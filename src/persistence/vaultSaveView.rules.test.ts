@@ -17,6 +17,7 @@ import type { SaveRequest } from './vaultApi.ts'
 import { createViewStore } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
 import { fingerprintVault, firstBoardFilePath, listBoardFiles, makeEntry, none, plainDoc, withVault } from './vaultRules.testkit.ts'
+import { ownBoardChoice } from './testing/vaultHarness.ts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -71,7 +72,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
   it('rule V2: saveView remembers the view for a saved board in the same store and in a new store on the same browser storage, without asking the server or changing the folder', async () => {
     await withVault('yuriful-saveview-v2-saved-', undefined, async (harness) => {
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       await store.load()
       const t1 = await store.save(plainDoc('Viewed'), ABSENT, none)
       const before = fingerprintVault(harness.folder)
@@ -94,11 +95,11 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       expect(tokensMatch(sameStore!.token, t1)).toBe(true)
       expect(sameStore!.doc.viewport).toEqual(VIEW_B)
 
-      const newStoreSameBrowser = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load()
+      const newStoreSameBrowser = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load()
       expect(newStoreSameBrowser).not.toBeNull()
       expect(newStoreSameBrowser!.doc.viewport).toEqual(VIEW_B)
 
-      const otherBrowser = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() }).load()
+      const otherBrowser = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice }).load()
       expect(otherBrowser).not.toBeNull()
       expect(otherBrowser!.doc.viewport).toEqual(DEFAULT_VIEWPORT)
     })
@@ -110,7 +111,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       const before = fingerprintVault(harness.folder)
 
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       const loaded = await store.load()
       expect(loaded!.doc.viewport).toEqual(DEFAULT_VIEWPORT)
 
@@ -121,7 +122,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
 
       vi.restoreAllMocks()
 
-      const reopened = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load()
+      const reopened = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load()
       expect(reopened!.doc.viewport).toEqual(VIEW_A)
     })
   })
@@ -132,28 +133,28 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
         const sameBrowser = memoryViews()
         const otherBrowser = memoryViews()
 
-        const store1 = new HttpBoardStore({ baseUrl: vault1.url, token: vault1.token, views: sameBrowser })
+        const store1 = new HttpBoardStore({ baseUrl: vault1.url, token: vault1.token, views: sameBrowser, board: ownBoardChoice })
         await store1.load()
         await store1.save(plainDoc('Board One'), ABSENT, none)
 
-        const store2 = new HttpBoardStore({ baseUrl: vault2.url, token: vault2.token, views: otherBrowser })
+        const store2 = new HttpBoardStore({ baseUrl: vault2.url, token: vault2.token, views: otherBrowser, board: ownBoardChoice })
         await store2.load()
         await store2.save(plainDoc('Board Two'), ABSENT, none)
 
         store1.saveView(VIEW_A)
 
         // Another board id on the same browser storage opens at the default view.
-        const board2OnSameBrowser = await new HttpBoardStore({ baseUrl: vault2.url, token: vault2.token, views: sameBrowser }).load()
+        const board2OnSameBrowser = await new HttpBoardStore({ baseUrl: vault2.url, token: vault2.token, views: sameBrowser, board: ownBoardChoice }).load()
         expect(board2OnSameBrowser!.doc.title).toBe('Board Two')
         expect(board2OnSameBrowser!.doc.viewport).toEqual(DEFAULT_VIEWPORT)
 
         // The same board on another browser storage opens at the default view.
-        const board1OnOtherBrowser = await new HttpBoardStore({ baseUrl: vault1.url, token: vault1.token, views: otherBrowser }).load()
+        const board1OnOtherBrowser = await new HttpBoardStore({ baseUrl: vault1.url, token: vault1.token, views: otherBrowser, board: ownBoardChoice }).load()
         expect(board1OnOtherBrowser!.doc.title).toBe('Board One')
         expect(board1OnOtherBrowser!.doc.viewport).toEqual(DEFAULT_VIEWPORT)
 
         // The original board on the same browser storage still opens at VIEW_A.
-        const board1OnSameBrowser = await new HttpBoardStore({ baseUrl: vault1.url, token: vault1.token, views: sameBrowser }).load()
+        const board1OnSameBrowser = await new HttpBoardStore({ baseUrl: vault1.url, token: vault1.token, views: sameBrowser, board: ownBoardChoice }).load()
         expect(board1OnSameBrowser!.doc.viewport).toEqual(VIEW_A)
       })
     })
@@ -162,7 +163,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
   it('rule V2: saveView while a save is in flight makes no request and its newer view survives when the in-flight save settles', async () => {
     await withVault('yuriful-saveview-v2-inflight-', undefined, async (harness) => {
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       await store.load()
       const t1 = await store.save(plainDoc('Base'), ABSENT, none)
 
@@ -174,7 +175,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
         const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as SaveRequest) : null
         seen.push({ method: init?.method ?? 'GET', url: String(input), body })
         const res = await real(input, init)
-        if (String(input).endsWith('/api/save')) {
+        if (String(input).endsWith('/save')) {
           saveHeld = true
           await new Promise<void>((resolve) => {
             releaseSave = resolve
@@ -195,14 +196,14 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       vi.restoreAllMocks()
 
       expect((await store.load())!.doc.viewport).toEqual(VIEW_B)
-      expect((await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load())!.doc.viewport).toEqual(VIEW_B)
+      expect((await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load())!.doc.viewport).toEqual(VIEW_B)
     })
   })
 
   it('rule V4: saveView while Yuriful is unreachable makes no request, does not throw, and the view loads once Yuriful is back', async () => {
     await withVault('yuriful-saveview-v4-offline-', undefined, async (harness) => {
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       await store.load()
       await store.save(plainDoc('Offline board'), ABSENT, none)
 
@@ -214,14 +215,14 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
 
       await harness.start()
       expect((await store.load())!.doc.viewport).toEqual(VIEW_A)
-      expect((await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load())!.doc.viewport).toEqual(VIEW_A)
+      expect((await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load())!.doc.viewport).toEqual(VIEW_A)
     })
   })
 
   it('rule V5: on a new vault never saved, saveView writes nothing, makes no request, a new store before any save sees no board, and the first save keeps that view', async () => {
     await withVault('yuriful-saveview-v5-new-', undefined, async (harness) => {
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       expect(await store.load()).toBeNull()
       const before = fingerprintVault(harness.folder)
 
@@ -235,7 +236,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       vi.restoreAllMocks()
 
       // Before any edit is saved, a fresh store on the same browser storage loads nothing (editor opens at default view).
-      const beforeSave = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load()
+      const beforeSave = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load()
       expect(beforeSave).toBeNull()
       expect(listBoardFiles(harness.folder)).toEqual([])
 
@@ -246,11 +247,11 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       expect(t1.kind).toBe('rev')
       expect(fs.readFileSync(firstBoardFilePath(harness.folder)!, 'utf8')).not.toContain('viewport')
 
-      const reopened = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load()
+      const reopened = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load()
       expect(reopened!.doc.title).toBe('First saved')
       expect(reopened!.doc.viewport).toEqual(VIEW_B)
 
-      const otherBrowser = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() }).load()
+      const otherBrowser = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice }).load()
       expect(otherBrowser!.doc.viewport).toEqual(DEFAULT_VIEWPORT)
     })
   })
@@ -258,16 +259,16 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
   it('rule V5: on a new vault never saved, saveView never leaks onto a board saved first by another store', async () => {
     await withVault('yuriful-saveview-v5-other-tab-', undefined, async (harness) => {
       const mine = memoryViews()
-      const unsavedTab = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const unsavedTab = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       expect(await unsavedTab.load()).toBeNull()
       unsavedTab.saveView(VIEW_A)
 
-      const otherTab = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const otherTab = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       await otherTab.load()
       await otherTab.save(plainDoc('Saved by other tab'), ABSENT, none)
 
       // Reloading in the first browser opens the other tab's board at the default view, not VIEW_A.
-      const reloaded = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load()
+      const reloaded = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load()
       expect(reloaded!.doc.title).toBe('Saved by other tab')
       expect(reloaded!.doc.viewport).toEqual(DEFAULT_VIEWPORT)
     })
@@ -276,7 +277,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
   it('rule V2 and rule 18: saveView does not change what a later save sends or whether a view-only save is skipped', async () => {
     await withVault('yuriful-saveview-r18-', undefined, async (harness) => {
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       await store.load()
       const b1 = plainDoc('Rule 18')
       const t1 = await store.save(b1, ABSENT, none)
@@ -296,7 +297,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       const b2: BoardDoc = { ...clone(b1), viewport: VIEW_A }
       b2.objects[0]!.left += 50
       const t2 = await store.save(b2, t1, none, makeEntry(b1, b2, t1, harness.device))
-      const saves = seen.filter((r) => r.url.endsWith('/api/save'))
+      const saves = seen.filter((r) => r.url.endsWith('/save'))
       expect(saves).toHaveLength(1)
       expect(saves[0]!.body!.text).toBeUndefined()
       expect(saves[0]!.body).toMatchObject({
@@ -307,7 +308,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       expect(JSON.stringify(saves[0]!.body)).not.toContain('viewport')
 
       vi.restoreAllMocks()
-      const reopened = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load()
+      const reopened = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load()
       expect(reopened!.doc.objects[0]!.left).toBe(b2.objects[0]!.left)
       expect(reopened!.doc.viewport).toEqual(VIEW_A)
     })
@@ -316,7 +317,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
   it('rule V2 and rule 18 (lost answer): saveView after a lost save answer sends nothing and does not suppress the next save', async () => {
     await withVault('yuriful-saveview-r18-lost-', undefined, async (harness) => {
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       await store.load()
       const A = plainDoc('A')
       const tA = await store.save(A, ABSENT, none)
@@ -337,12 +338,12 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       // Rule 18 S1 exception: reverting to A while B may have landed must still be sent, naming B in `mine`.
       const t = await store.save({ ...A, viewport: VIEW_A }, tA, none)
       expect(tokensMatch(t, tA)).toBe(true)
-      const saves = seen.filter((r) => r.url.endsWith('/api/save'))
+      const saves = seen.filter((r) => r.url.endsWith('/save'))
       expect(saves).toHaveLength(1)
       expect(saves[0]!.body!.mine).toHaveLength(1)
 
       vi.restoreAllMocks()
-      const reloaded = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load()
+      const reloaded = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load()
       expect(reloaded!.doc.title).toBe('A')
       expect(reloaded!.doc.viewport).toEqual(VIEW_A)
     })
@@ -351,7 +352,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
   it('rule V5 and rule 18: on a new vault, saveView followed by saving an untouched board still sends nothing and writes no board file', async () => {
     await withVault('yuriful-saveview-v5-untouched-', undefined, async (harness) => {
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       expect(await store.load()).toBeNull()
 
       const seen = watchRequests()
@@ -368,7 +369,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
       const broken = createViewStore(() => {
         throw new Error('storage denied')
       })
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: broken })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: broken, board: ownBoardChoice })
       await store.load()
       await store.save(plainDoc('Private window'), ABSENT, none)
 
@@ -379,7 +380,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
   })
 
   it('rule V7: HttpBoardStore provides saveView, and IndexedDbBoardStore (browser storage) does not', () => {
-    const httpStore = new HttpBoardStore({ views: memoryViews() })
+    const httpStore = new HttpBoardStore({ views: memoryViews(), board: ownBoardChoice })
     const browserStore: BoardStore = new IndexedDbBoardStore(undefined)
     expect(typeof httpStore.saveView).toBe('function')
     expect('saveView' in browserStore).toBe(false)

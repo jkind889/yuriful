@@ -1,6 +1,7 @@
 /// <reference types="node" />
 /**
- * The vault's requests (agent canvas, Slice 2 plan, rules 14 to 19 and 28). A plain function of
+ * The vault's requests (agent canvas, Slice 2 plan, rules 14 to 19 and 28; Slice 3 plan, the routes
+ * "Fixed for the tests", one board among many named by its file in each). A plain function of
  * Node's request and response, so that the Vite dev server can mount it (2c) and the test harness
  * can put it on a bare `http` server. Routes are listed in `src/persistence/vaultApi.ts`.
  *
@@ -19,7 +20,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
 import type { ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
-import { TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import { NEW_BOARD, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
 
 /** A whole board, with long texts, stays far below this; an image may be large. */
@@ -166,12 +168,35 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     send(res, 405, { ok: false, error: 'bad-request', detail: `Use ${allowed}.` })
     return false
   }
+  /** A board's file name from the address (B1), or null once a refusal is sent: 400 for a name that is not a plain board file name. */
+  const boardName = (raw: string, allowNew: boolean): string | null => {
+    let name: string
+    try {
+      name = decodeURIComponent(raw)
+    } catch {
+      send(res, 400, { ok: false, error: 'bad-request', detail: 'This board name cannot be read.' })
+      return null
+    }
+    if (allowNew && name === NEW_BOARD) return name
+    const refused = boardNameRefusal(name)
+    if (refused) {
+      send(res, 400, { ok: false, error: 'bad-request', detail: refused })
+      return null
+    }
+    return name
+  }
   if (parts.length === 1 && parts[0] === 'vault') {
     if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
-  } else if (parts.length === 1 && parts[0] === 'board') {
-    if (only('GET')) send(res, 200, await vault.load())
-  } else if (parts.length === 1 && parts[0] === 'save') {
+  } else if (parts.length === 1 && parts[0] === 'boards') {
+    if (only('GET')) send(res, 200, await vault.list())
+  } else if (parts.length >= 3 && parts[0] === 'boards' && parts[parts.length - 1] === 'save') {
+    // `/api/boards/<file>/save`; a raw slash in the name makes it more than one segment, and is refused as a name.
     if (!only('POST')) return
+    const name = boardName(parts.slice(1, -1).join('/'), true)
+    if (name === null) {
+      req.resume()
+      return
+    }
     let body: SaveRequest
     try {
       body = JSON.parse((await readBody(req, limits.save)).toString('utf8')) as SaveRequest
@@ -180,7 +205,11 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (e instanceof TooLarge) return tooLarge(res, 'This save is too large.')
       return send(res, 400, { ok: false, error: 'bad-request', detail: 'A save is JSON.' })
     }
-    sendAnswer(res, await vault.save(body))
+    sendAnswer(res, await vault.save(name, body))
+  } else if (parts.length >= 2 && parts[0] === 'boards') {
+    if (!only('GET')) return
+    const name = boardName(parts.slice(1).join('/'), false)
+    if (name !== null) send(res, 200, await vault.load(name))
   } else if (parts.length === 2 && parts[0] === 'assets') {
     let name: string
     try {
@@ -201,6 +230,13 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       })
       res.end(bytes)
     } else if (only('PUT')) {
+      // The board the image is for, by file name, or `new` (Slice 3 plan, 'Settled while the tests of 3a were written').
+      const board = url.searchParams.get('board')
+      const boardRefused = board === null ? 'An image names the board it is for (?board=).' : board === NEW_BOARD ? null : boardNameRefusal(board)
+      if (boardRefused !== null) {
+        req.resume()
+        return send(res, 400, { ok: false, error: 'bad-request', detail: boardRefused })
+      }
       let body: Buffer
       try {
         body = await readBody(req, limits.image)
@@ -217,7 +253,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
         return send(res, 400, { ok: false, error: 'bad-request', detail: 'An image comes after a line of JSON that says what it is.' })
       }
       const mine = Array.isArray(head.mine) ? head.mine.filter((m) => typeof m === 'string') : []
-      sendAnswer(res, await vault.putImage({ id: name, name: head.name, type: head.type, bytes: body.subarray(cut + 1) }, { base: head.base, mine, ids: head.ids }))
+      sendAnswer(res, await vault.putImage({ id: name, name: head.name, type: head.type, bytes: body.subarray(cut + 1) }, { base: head.base, mine, ids: head.ids }, board!))
     }
   } else {
     send(res, 404, { ok: false, error: 'bad-request', detail: 'No such route.' })

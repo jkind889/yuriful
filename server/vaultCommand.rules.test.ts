@@ -398,7 +398,7 @@ async function openPageAndQueryVault(url: string): Promise<{
   }
 }
 
-/** Writes one simple board via `POST /api/save` using the page's cookie, so history is recorded on disk. */
+/** Writes one simple board via `POST /api/boards/new/save` using the page's cookie, so history is recorded on disk. */
 async function saveSimpleBoard(url: string, cookiePair: string, device: string, title: string): Promise<void> {
   const board: BoardState = {
     title,
@@ -408,7 +408,7 @@ async function saveSimpleBoard(url: string, cookiePair: string, device: string, 
   const text = writeBoardFile(board, { id: 'cmd-test-board', savedBy: device })
   if (!text) throw new Error('writeBoardFile unexpectedly returned null')
   const req: SaveRequest = { base: null, rev: sha256(text), text }
-  const res = await fetch(`${url}/api/save`, {
+  const res = await fetch(`${url}/api/boards/new/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
     body: JSON.stringify(req),
@@ -449,7 +449,7 @@ describe('npm run vault: ready line, page cookie and auth (rules 1, 28; points 1
     // With that cookie, GET /api/vault answers 200 and names the folder.
     expect(vaultStatus).toBe(200)
     expect(vaultInfo.folder).toBe('Reference Studio')
-    expect(vaultInfo.board).toBeNull()
+    expect('board' in vaultInfo).toBe(false)
   }, 60_000)
 })
 

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { BrowserContext, Page } from '@playwright/test'
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
@@ -10,7 +10,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { ReadBoardFile } from '../src/model/boardFile.ts'
-import { otherBoardsProblems, seedWhenOwnBoardExists, watchFolder } from '../src/persistence/testing/otherBoards.ts'
+import { isOtherBoardFile, otherBoardsProblems, ownBoardFiles, seedFromTheStart, watchFolder } from '../src/persistence/testing/otherBoards.ts'
+import type { BoardList } from '../src/persistence/vaultApi.ts'
 import { WITHOUT_PHOTO_SPEC_TESTS } from '../src/persistence/testing/otherBoardsShape.ts'
 import type { OtherBoardsPlace } from '../src/persistence/testing/otherBoardsShape.ts'
 
@@ -237,29 +238,63 @@ function otherBoardsPlaceOfThisTest(): OtherBoardsPlace | null {
 
 /**
  * The second shape: the two other boards of `src/persistence/testing/otherBoards.ts` go into the folder
- * as soon as it holds a board of the test's own (at once for a seeded board, otherwise when the server
- * has written the first one, looked for every 25 ms), and `check` says what touched them. The server
- * runs in another process, so the board can be seen a moment after it is written, never before.
+ * from the start (step 3a): once Yuriful has opened it, before the test opens a page, and `check` says
+ * what touched them.
  */
-function otherBoardsFor(folder: string): { stop(): void; check(): string[] } {
+function otherBoardsFor(folder: string): { seed(): void; check(): string[] } {
   const place = otherBoardsPlaceOfThisTest()
-  if (place === null) return { stop() {}, check: () => [] }
+  if (place === null) return { seed() {}, check: () => [] }
   // A test that lists every file in assets/ gets board A without its photo (WITHOUT_PHOTO_WHY).
   const photo = !WITHOUT_PHOTO_SPEC_TESTS.some((t) => t.test(test.info().title))
   watchFolder(folder)
-  let timer: NodeJS.Timeout | null = null
-  if (!seedWhenOwnBoardExists(folder, place, photo)) {
-    timer = setInterval(() => {
-      if (seedWhenOwnBoardExists(folder, place, photo) && timer) clearInterval(timer)
-    }, 25)
-  }
   return {
-    stop() {
-      if (timer) clearInterval(timer)
-      timer = null
-    },
+    seed: () => void seedFromTheStart(folder, place, photo),
     check: () => otherBoardsProblems(folder),
   }
+}
+
+/**
+ * Step 3a: which board a browser test means. Until boards have addresses (step 3c) the tab opens the
+ * first board file in name order; in the second shape that would be one of the two other boards when
+ * they sort before the test's own, or when the test's folder has no board of its own yet. So in the
+ * second shape the list the tab is given (`GET /api/boards`) leaves out the two other boards: the
+ * tab opens the test's own board, or a new one, as in the first shape. Every request still reaches
+ * the real server, which holds all the boards, and the end of the test checks the two were left alone.
+ * Nothing is changed in the first shape. Call it on every context a test opens a vault's page in.
+ */
+export async function ownBoardsOnly(context: BrowserContext): Promise<void> {
+  if (otherBoardsPlaceOfThisTest() === null) return
+  await context.route(
+    (url) => url.pathname === '/api/boards',
+    async (route) => {
+      const response = await route.fetch()
+      let list: BoardList | null = null
+      try {
+        list = (await response.json()) as BoardList
+      } catch {
+        /* not a list: passed on as it came */
+      }
+      if (!response.ok() || !list || !Array.isArray(list.boards)) return route.fulfill({ response })
+      await route.fulfill({ response, json: { ...list, boards: list.boards.filter((r) => !isOtherBoardFile(r.file)) } })
+    },
+  )
+}
+
+/**
+ * Loads a board the test put in the folder before Yuriful started, once, as a request of its own. Until
+ * step 3a, starting Yuriful recorded the folder's one board in this computer's history; since then a
+ * board is recorded when it is first opened, so that boards this computer never opens get nothing. This
+ * request leaves the folder as starting it used to, so a test that compares the folder before and after
+ * its page loads still sees whatever the page writes, and only that.
+ */
+async function openSeededBoard(folder: string, port: number, file: string): Promise<void> {
+  const local = path.join(folder, '.yuriful', 'local')
+  const device = fs.readdirSync(local).find((n) => fs.existsSync(path.join(local, n, 'token')))
+  if (device === undefined) throw new Error(`No token under ${local}.`)
+  const token = fs.readFileSync(path.join(local, device, 'token'), 'utf8').trim()
+  const res = await fetch(`http://127.0.0.1:${port}/api/boards/${encodeURIComponent(file)}`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) throw new Error(`Loading ${file} once after the start answered ${res.status}.`)
+  await res.arrayBuffer()
 }
 
 export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise<VaultProcess> {
@@ -288,8 +323,9 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
   let current: SpawnedHandle | null = null
   try {
     current = await spawnAndAwaitReady(folder, port, extraArgs)
+    if (opts.seedBoardFile) await openSeededBoard(folder, port, opts.seedBoardFile.fileName)
+    others.seed()
   } catch (err) {
-    others.stop()
     try {
       fs.rmSync(parentDir, { recursive: true, force: true })
     } catch {
@@ -361,7 +397,6 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
       try {
         await killCurrent()
       } finally {
-        others.stop()
         touched = others.check()
         try {
           fs.rmSync(parentDir, { recursive: true, force: true })
@@ -376,13 +411,9 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
 
 // ---- Reading the vault folder on disk -----------------------------------------------------------
 
+/** The test's own board files, in name order: every board file but the two other boards of the second shape (step 3a). */
 export function listVaultBoardFiles(folder: string): string[] {
-  const dir = path.join(folder, 'boards')
-  if (!fs.existsSync(dir)) return []
-  return fs
-    .readdirSync(dir)
-    .filter((name) => name.endsWith('.board.jsonl') && !name.startsWith('.'))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  return ownBoardFiles(folder)
 }
 
 export function listVaultAssets(folder: string): string[] {

@@ -50,7 +50,7 @@ import {
 import type { CopiedMark } from './firstCopy.ts'
 import { cannotWriteMessage, HttpBoardStore, VaultUnreachableError } from './httpBoardStore.ts'
 import { textRevision } from './sha256.ts'
-import { startVault } from './testing/vaultHarness.ts'
+import { ownBoardChoice, startVault } from './testing/vaultHarness.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import type { SaveRequest } from './vaultApi.ts'
 import { createViewStore } from './viewStore.ts'
@@ -60,6 +60,8 @@ import {
   fakeRefusingWrites,
   fingerprintVault,
   firstBoardFilePath,
+  ownBoardQuery,
+  ownSavePath,
   having,
   listBoardFiles,
   listDirEntries,
@@ -174,7 +176,7 @@ async function postSaveRaw(
   harness: VaultHarness,
   body: SaveRequest,
 ): Promise<{ status: number; json: Record<string, unknown> }> {
-  const res = await globalThis.fetch(`${harness.url}/api/save`, {
+  const res = await globalThis.fetch(`${harness.url}${ownSavePath(harness.folder)}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${harness.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -190,7 +192,7 @@ async function putImageRaw(
 ): Promise<{ status: number; json: Record<string, unknown> }> {
   const head = Buffer.from(`${JSON.stringify({ name: asset.name, type: asset.type, base, ids })}\n`, 'utf8')
   const body = Buffer.concat([head, Buffer.from(asset.bytes)])
-  const res = await globalThis.fetch(`${harness.url}/api/assets/${encodeURIComponent(asset.id)}`, {
+  const res = await globalThis.fetch(`${harness.url}/api/assets/${encodeURIComponent(asset.id)}${ownBoardQuery(harness.folder)}`, {
     method: 'PUT',
     headers: { Authorization: `Bearer ${harness.token}`, 'Content-Type': 'application/octet-stream' },
     body,
@@ -759,7 +761,7 @@ describe('rules W1, W2, and W4: HttpBoardStore and Autosaver', () => {
           await rel2()
           vi.restoreAllMocks()
         }
-        const sentOps = seenOps.filter((r) => r.url.endsWith('/api/save'))
+        const sentOps = seenOps.filter((r) => r.url.endsWith('/save'))
         expect(sentOps).toHaveLength(1)
         expect(sentOps[0]!.body?.ops).toBeDefined()
         expect(sentOps[0]!.body?.text).toBeUndefined()
@@ -784,7 +786,7 @@ describe('rules W1, W2, and W4: HttpBoardStore and Autosaver', () => {
           await rel3()
           vi.restoreAllMocks()
         }
-        const sentWhole = seenWhole.filter((r) => r.url.endsWith('/api/save'))
+        const sentWhole = seenWhole.filter((r) => r.url.endsWith('/save'))
         expect(sentWhole).toHaveLength(1)
         expect(typeof sentWhole[0]!.body?.text).toBe('string')
         expect(fs.readFileSync(boardPath).equals(boardBytesAfterOps)).toBe(true)
@@ -810,7 +812,7 @@ describe('rules W1, W2, and W4: HttpBoardStore and Autosaver', () => {
           vi.restoreAllMocks()
         }
         expect(seenImg.some((r) => r.method === 'PUT' && r.url.includes('/api/assets/'))).toBe(true)
-        expect(seenImg.some((r) => r.url.endsWith('/api/save'))).toBe(false)
+        expect(seenImg.some((r) => r.url.endsWith('/save'))).toBe(false)
         expect(listDirEntries(assetsDir)).toEqual([])
         expect(listTempFiles(assetsDir)).toEqual([])
         expect(fs.readFileSync(boardPath).equals(boardBytesAfterWhole)).toBe(true)
@@ -894,6 +896,7 @@ describe('rules W1, W2, and W4: HttpBoardStore and Autosaver', () => {
         token: harness.token,
         views: memoryViews(),
         vault: { key: vaultKey(harness.folder, harness.token), folder: 'Morning references' },
+        board: ownBoardChoice,
       })
       const releaseBoards = fakeRefusingWrites(boardsDir, 'EROFS')
       try {
@@ -920,7 +923,7 @@ describe('rules W1, W2, and W4: HttpBoardStore and Autosaver', () => {
       { code: 'EIO', reason: 'other' as const },
     ]) {
       await withNamedVault('Morning references', async (harness) => {
-        const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+        const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
         const initial = plainDoc('Before')
         const t1 = await store.save(initial, ABSENT, none)
 
@@ -982,7 +985,7 @@ describe('rule W5: a refused write is not treated as possibly written (rules 19 
   it('W5: after a refused save of B, saving A again (or view-only) sends nothing (rule 18), and saving C sends ops without mine or text (rule 14a)', async () => {
     for (const code of ['EACCES', 'ENOSPC', 'EIO']) {
       await withNamedVault('Morning references', async (harness) => {
-        const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+        const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
         expect(await store.load()).toBeNull()
         const A = plainDoc('A')
         const tA = await store.save(A, ABSENT, none)
@@ -1010,7 +1013,7 @@ describe('rule W5: a refused write is not treated as possibly written (rules 19 
         C.objects.push(makeCompactText('t-c', { text: 'Saved C' }))
         const seenNext = watchFetch()
         const tC = await store.save(C, tA, none, makeEntry(stateOf(A), stateOf(C), tA, harness.device))
-        const saveReqs = seenNext.filter((r) => r.url.endsWith('/api/save'))
+        const saveReqs = seenNext.filter((r) => r.url.endsWith('/save'))
         expect(saveReqs).toHaveLength(1)
         expect(saveReqs[0]!.body?.mine).toBeUndefined()
         expect(saveReqs[0]!.body?.ops).toBeDefined()
@@ -1024,7 +1027,7 @@ describe('rule W5: a refused write is not treated as possibly written (rules 19 
 
   it('W5: on a new empty vault, after a refused first save of B, saving an untouched board sends nothing and writes no file (not S1)', async () => {
     await withNamedVault('Morning references', async (harness) => {
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       expect(await store.load()).toBeNull()
 
       const release = fakeRefusingWrites(path.join(harness.folder, 'boards'), 'EROFS')
@@ -1044,8 +1047,8 @@ describe('rule W5: a refused write is not treated as possibly written (rules 19 
 
   it('W5: a refused save’s revision is never accepted as mine if another tab later writes that exact board', async () => {
     await withNamedVault('Morning references', async (harness) => {
-      const store1 = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
-      const store2 = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store1 = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
+      const store2 = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       const A = plainDoc('A')
       const tA = await store1.save(A, ABSENT, none)
       await store2.load()
@@ -1083,7 +1086,7 @@ describe('rule W3: a refused move over the board file still answers busy with th
       let release: (() => void | Promise<void>) | undefined
       try {
         const first = buildWholeSaveRequest(stateOf(plainDoc('Moodboard')), null, vault.device, 'b-w3')
-        const initRes = await globalThis.fetch(`${url}/api/save`, {
+        const initRes = await globalThis.fetch(`${url}/api/boards/new/save`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${vault.token}`, 'Content-Type': 'application/json' },
           body: JSON.stringify(first),
@@ -1093,11 +1096,11 @@ describe('rule W3: a refused move over the board file still answers busy with th
 
         const boardPath = firstBoardFilePath(folder)!
         const beforeBytes = fs.readFileSync(boardPath)
-        const historyBefore = await vault.history()
+        const historyBefore = await vault.history('Moodboard.board.jsonl')
 
         release = code === 'EBUSY' ? fakeHoldByRefusingRename(boardPath) : refuseRenameWithCode(boardPath, code)
         const next = buildWholeSaveRequest(stateOf(plainDoc('Blocked move')), baseRev, vault.device, 'b-w3')
-        const res = await globalThis.fetch(`${url}/api/save`, {
+        const res = await globalThis.fetch(`${url}/api/boards/Moodboard.board.jsonl/save`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${vault.token}`, 'Content-Type': 'application/json' },
           body: JSON.stringify(next),
@@ -1106,7 +1109,7 @@ describe('rule W3: a refused move over the board file still answers busy with th
         expect(await res.json()).toEqual({ ok: false, error: 'busy', file: 'Moodboard.board.jsonl' })
         expect(fs.readFileSync(boardPath).equals(beforeBytes)).toBe(true)
         expect(listTempFiles(path.join(folder, 'boards'))).toEqual([])
-        expect(await vault.history()).toEqual(historyBefore)
+        expect(await vault.history('Moodboard.board.jsonl')).toEqual(historyBefore)
       } finally {
         if (release) await release()
         await new Promise<void>((resolve) => {
@@ -1237,7 +1240,7 @@ describe('rule W6: copyFailureReason, firstCopy, and offerCopy on refused writes
         try {
           const outcome = await firstCopy({
             folder: 'Second',
-            vault: new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() }),
+            vault: new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice }),
             browser: async () => new IndexedDbBoardStore(factory),
             decode,
             marks,
@@ -1259,7 +1262,7 @@ describe('rule W6: copyFailureReason, firstCopy, and offerCopy on refused writes
 
         const retry = await firstCopy({
           folder: 'Second',
-          vault: new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() }),
+          vault: new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice }),
           browser: async () => new IndexedDbBoardStore(factory),
           decode,
           marks,
@@ -1285,7 +1288,7 @@ describe('rule W6: copyFailureReason, firstCopy, and offerCopy on refused writes
 
         const opening = await offerCopy(earlierMark, {
           folder: 'Second',
-          vault: new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() }),
+          vault: new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice }),
           browser: async () => new IndexedDbBoardStore(factory),
           decode,
           marks,
@@ -1422,7 +1425,7 @@ describe('rule W7: the vault command refuses an unwritable folder or a full disk
 describe('rule W8: unreachable server, non-write server failures, and history failures behave as before', () => {
   it('W8: a stopped server still rejects saves and image uploads with VaultUnreachableError, and copies report Can’t reach Yuriful', async () => {
     await withNamedVault('Morning references', async (harness) => {
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       const t1 = await store.save(plainDoc('Initial'), ABSENT, none)
       const img = makeAsset('e2f08a1551a80f2ee2f08a1551a80f2e', 'pic.png', 'image/png', 7, 128)
 
@@ -1441,7 +1444,7 @@ describe('rule W8: unreachable server, non-write server failures, and history fa
       await new IndexedDbBoardStore(factory).save(plainDoc('Browser board'), ABSENT, none)
       const outcome = await firstCopy({
         folder: 'Morning references',
-        vault: new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() }),
+        vault: new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice }),
         browser: async () => new IndexedDbBoardStore(factory),
         decode: async () => ({}),
         marks: memoryStorage(),
@@ -1457,7 +1460,7 @@ describe('rule W8: unreachable server, non-write server failures, and history fa
 
   it('W8: a server failure that is not a refused write still answers 500 internal and is treated as VaultUnreachableError (possibly written)', async () => {
     await withNamedVault('Morning references', async (harness) => {
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       const A = plainDoc('A')
       const tA = await store.save(A, ABSENT, none)
 
@@ -1491,7 +1494,7 @@ describe('rule W8: unreachable server, non-write server failures, and history fa
       // Rule 19 still applies to an unexpected 500: the next save names the uncertain revision in `mine` and sends `text`.
       const seen = watchFetch()
       await store.save(plainDoc('After fault'), tA, none)
-      const saveReq = seen.find((r) => r.url.endsWith('/api/save'))
+      const saveReq = seen.find((r) => r.url.endsWith('/save'))
       expect(saveReq?.body?.mine).toHaveLength(1)
       expect(typeof saveReq?.body?.text).toBe('string')
     })

@@ -1,6 +1,7 @@
 /**
  * Where the app saves, chosen once as it starts (agent canvas, Slice 2 plan, "The tab and the
- * command (2c)", points 6 to 8): one question to its own address, `GET /api/vault`.
+ * command (2c)", points 6 to 8): `GET /api/vault`, and for a vault `GET /api/boards`, whose rows say
+ * whether the folder has a board (Slice 3 plan, B40).
  *
  * - A vault's answer: the board is kept in that vault (`HttpBoardStore`), and only in that folder:
  *   the store keeps the folder's key from this answer for as long as the page lives (rule 28a).
@@ -17,7 +18,8 @@ import { browserHoldsDatabase, IndexedDbBoardStore, VaultUnreachableError } from
 import { firstCopy, offerCopy, openingOf, openMovedBoard, readCopiedMark } from './firstCopy.ts'
 import type { BoardOpening } from './firstCopy.ts'
 import { HttpBoardStore } from './httpBoardStore.ts'
-import type { VaultAnswer, VaultInfo } from './vaultApi.ts'
+import type { BoardList, VaultAnswer, VaultInfo } from './vaultApi.ts'
+import { VAULT_HEADER } from './vaultApi.ts'
 
 /**
  * How the board opens, when it is not simply loaded from the chosen store: given the editor's own
@@ -78,6 +80,18 @@ const pageStorage = (): Storage | undefined => {
   }
 }
 
+/** How many boards the vault's list holds (B40), or null when it could not be had: the tab then opens nothing. Sent with the folder's key (rule 28c). */
+async function boardCount(fetchFn: typeof globalThis.fetch, info: VaultInfo & { vault?: string }): Promise<number | null> {
+  try {
+    const res = await fetchFn('/api/boards', { headers: { Accept: 'application/json', ...(typeof info.vault === 'string' && { [VAULT_HEADER]: info.vault }) }, cache: 'no-store' })
+    if (!res.ok) return null
+    const list = (await res.json()) as Partial<BoardList> | null
+    return Array.isArray(list?.boards) ? list.boards.length : null
+  } catch {
+    return null
+  }
+}
+
 export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreChoice> {
   const fetchFn = opts.fetch ?? ((input, init) => globalThis.fetch(input, init))
   let res: Response
@@ -103,9 +117,12 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
   }
   if (res.ok && isVaultInfo(body)) {
     const info = body as VaultInfo & Partial<Pick<VaultAnswer, 'vault'>>
+    // B40: whether the folder has a board is told by the list. A row in any state counts; the bin does not.
+    const boards = await boardCount(fetchFn, info)
+    if (boards === null) return { kind: 'unreachable', store: unreachableStore }
     const store = (opts.vaultStore ?? httpStoreFor)(info)
     // Point 1: only a vault that answered it has no board looks at the browser's storage; one with a board, in any state, never does.
-    if (info.board !== null) return { kind: 'vault', store, folder: info.folder }
+    if (boards > 0) return { kind: 'vault', store, folder: info.folder }
     const opening: Opening = async (decode) => {
       const marks = storage()
       const copy = { folder: info.folder, vault: store, browser: opts.browserBoard ?? existingBrowserStore, decode, marks, now: opts.now }

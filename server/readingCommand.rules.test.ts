@@ -333,7 +333,7 @@ describe('R28: read-only guarantee and live Vault coexistence', () => {
         frames: [makeFrame('f1', { name: 'Spread', left: 0, top: 0, width: 400, height: 300 })],
         objects: [makeText('t1', 'Saved while running', { frameId: 'f1', left: 20, top: 20 })],
       })
-      const saved = await vault.save(wholeSave(doc, null, 'test-device', 'live-board-id'))
+      const saved = await vault.save('new', wholeSave(doc, null, 'test-device', 'live-board-id'))
       expect(saved.ok).toBe(true)
       if (!saved.ok) return
 

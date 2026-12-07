@@ -18,8 +18,9 @@ import { describeLoadFailure, STARTUP_UNREACHABLE_MESSAGE } from './hydrate.ts'
 import type { SaveRequest } from './vaultApi.ts'
 import { createViewStore, viewKey } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
-import { firstBoardFilePath, having, makeAsset, none, plainDoc, withVault } from './vaultRules.testkit.ts'
+import { firstBoardFilePath, having, makeAsset, none, plainDoc, vaultStartFetch, withVault } from './vaultRules.testkit.ts'
 import fs from 'node:fs'
+import { ownBoardChoice } from './testing/vaultHarness.ts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -76,7 +77,7 @@ describe('HttpBoardStore and the view (rules 8, 18, 26, 27)', () => {
   it('a board opens at this browser’s view for it, another browser opens it at the default, and the file never holds the view', async () => {
     await withVault('yuriful-tab-view-', undefined, async (harness) => {
       const mine = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice })
       await store.load()
       const doc = { ...plainDoc('Viewed'), viewport: VIEW }
       const t1 = await store.save(doc, ABSENT, none)
@@ -89,9 +90,9 @@ describe('HttpBoardStore and the view (rules 8, 18, 26, 27)', () => {
       expect(await store.save(moved, t1, none)).toEqual(t1)
       expect(fs.readFileSync(file).equals(bytes)).toBe(true)
 
-      const again = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine }).load()
+      const again = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: mine, board: ownBoardChoice }).load()
       expect(again!.doc.viewport).toEqual({ zoom: 3, panX: 5, panY: 6 })
-      const elsewhere = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() }).load()
+      const elsewhere = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice }).load()
       expect(elsewhere!.doc.viewport).toEqual({ zoom: 1, panX: 0, panY: 0 })
     })
   })
@@ -99,7 +100,7 @@ describe('HttpBoardStore and the view (rules 8, 18, 26, 27)', () => {
   it('an untouched new board writes nothing when only its view changes, and stays new', async () => {
     await withVault('yuriful-tab-untouched-', undefined, async (harness) => {
       const views = memoryViews()
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views, board: ownBoardChoice })
       expect(await store.load()).toBeNull()
       const doc: BoardDoc = { ...createEmptyDoc(), viewport: VIEW }
       expect(await store.save(doc, ABSENT, none)).toEqual(ABSENT)
@@ -107,7 +108,7 @@ describe('HttpBoardStore and the view (rules 8, 18, 26, 27)', () => {
       // The first edit then saves, with the same board id the view was kept under.
       const t = await store.save({ ...doc, title: 'Now named' }, ABSENT, none)
       expect(t.kind).toBe('rev')
-      const reopened = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views }).load()
+      const reopened = await new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views, board: ownBoardChoice }).load()
       expect(reopened!.doc.viewport).toEqual(VIEW)
     })
   })
@@ -296,7 +297,7 @@ const until = async (check: () => boolean) => {
 describe('HttpBoardStore.sendClosing (rule 36)', () => {
   it('sends the change in the small form, marked to outlive the page, against the board last saved; it reaches the file, and the next save carries on from it', async () => {
     await withVault('yuriful-tab-closing-', undefined, async (harness) => {
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       await store.load()
       const b1 = plainDoc('Before close')
       const t1 = await store.save(b1, ABSENT, none)
@@ -324,7 +325,7 @@ describe('HttpBoardStore.sendClosing (rule 36)', () => {
 
   it('is made against the save still on its way, so that it lands after it', async () => {
     await withVault('yuriful-tab-closing-pending-', undefined, async (harness) => {
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       await store.load()
       const t1 = await store.save(plainDoc('One'), ABSENT, none)
       const seen = watchRequests()
@@ -341,7 +342,7 @@ describe('HttpBoardStore.sendClosing (rule 36)', () => {
 
   it('sends nothing for a board naming an image the vault does not hold yet (rule 36a)', async () => {
     await withVault('yuriful-tab-closing-image-', undefined, async (harness) => {
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       await store.load()
       const t1 = await store.save(plainDoc('No image'), ABSENT, none)
       const seen = watchRequests()
@@ -361,7 +362,7 @@ describe('chooseStore (points 6 to 8)', () => {
   const stores = { browserStore: () => ({ name: 'browser' }) as unknown as BoardStore, vaultStore: () => ({ name: 'vault' }) as unknown as BoardStore }
 
   it('a vault’s answer: the vault, named by its folder', async () => {
-    const choice = await chooseStore({ ...stores, fetch: async () => json(200, { format: 1, folder: 'Studio', device: 'naky', board: null }) })
+    const choice = await chooseStore({ ...stores, fetch: vaultStartFetch({ format: 1, folder: 'Studio', device: 'naky' }) })
     expect(choice).toMatchObject({ kind: 'vault', folder: 'Studio', store: { name: 'vault' } })
   })
 
@@ -396,7 +397,7 @@ describe('a save the folder cannot store says the folder’s own reason (R1)', (
   function refuseSaves(detail: string) {
     const real = globalThis.fetch
     return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
-      String(input).endsWith('/api/save')
+      String(input).endsWith('/save')
         ? new Response(JSON.stringify({ ok: false, error: 'unstorable', detail }), { status: 422, headers: { 'Content-Type': 'application/json' } })
         : real(input, init),
     )
@@ -404,7 +405,7 @@ describe('a save the folder cannot store says the folder’s own reason (R1)', (
 
   it('the store: the image upload’s and the save’s refusals carry exactly the folder’s sentence, and the board file is untouched', async () => {
     await withVault('yuriful-tab-unstorable-', undefined, async (harness) => {
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       await store.load()
       const t1 = await store.save(plainDoc('Before'), ABSENT, none)
       const file = firstBoardFilePath(harness.folder)!
@@ -436,7 +437,7 @@ describe('a save the folder cannot store says the folder’s own reason (R1)', (
 
   it('the person reads the folder’s sentence in the header, the edits stay, and Retry saves once the cause is gone', async () => {
     await withVault('yuriful-tab-unstorable-words-', undefined, async (harness) => {
-      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews() })
+      const store = new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: memoryViews(), board: ownBoardChoice })
       await store.load()
       const t1 = await store.save(plainDoc('Before'), ABSENT, none)
       const file = firstBoardFilePath(harness.folder)!

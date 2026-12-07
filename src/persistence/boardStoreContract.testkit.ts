@@ -27,6 +27,7 @@ export interface StoreSubject {
     namesBecomeFileNames?: true     // rule 12: an image's name comes back as its file name's own name part
     holdBlocksOnlyWrites?: true     // rule 17: while storage is held, load still works; only a save fails as busy
     viewNotStored?: true            // rule 8: the view saved is not the view loaded
+    newBoardsApart?: true           // B4 (Slice 3 plan): two tabs that each make a new board where nothing is stored make two boards, each whole
   }
 }
 
@@ -57,6 +58,8 @@ export interface StorePlace {
    * and the cell that needs it is skipped by name.
    */
   restart?(): Promise<void>
+  /** A store on each board the place holds, for a subject that `differs.newBoardsApart` (B4). */
+  boards?(): BoardStore[]
   dispose(): Promise<void>
 }
 
@@ -230,6 +233,20 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
       ]
       const won = pairs.filter((p) => p.res.status === 'fulfilled')
       const lost = pairs.filter((p) => p.res.status === 'rejected')
+      if (differs.newBoardsApart && token.kind === 'absent') {
+        // B4: each tab made a new board of its own. Both are saved, each whole, with its own image only.
+        expect(lost.map((p) => (p.res as PromiseRejectedResult).reason)).toEqual([])
+        const stores = place.boards!()
+        expect(stores).toHaveLength(2)
+        const loaded = await Promise.all(stores.map((s) => s.load()))
+        for (const { res, cand, other } of pairs) {
+          const mine = loaded.find((l) => l?.doc.title === cand.doc.title)
+          expectLoadedEqual(mine ?? null, cand.doc, [...cand.kept, cand.asset])
+          expect(tokensMatch(mine!.token, (res as PromiseFulfilledResult<RevisionToken>).value)).toBe(true)
+          expect(referencedAssetIds(mine!.doc.objects).has(other.asset.id)).toBe(false)
+        }
+        return
+      }
       expect(won).toHaveLength(1)
       expect(lost).toHaveLength(1)
       expect((lost[0]!.res as PromiseRejectedResult).reason).toBeInstanceOf(BoardConflictError)
@@ -288,7 +305,7 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         ['no upgrade', plainDoc],
         ['framed upgrade', framedDoc],
       ] as const) {
-        cell(`nothing stored / save (concurrent from ABSENT, ${label}): one wins, one conflicts, winner loads intact`, async (place) => {
+        cell(`nothing stored / save (concurrent from ABSENT, ${label}): ${differs.newBoardsApart ? 'two new boards, each saved and loading intact (B4)' : 'one wins, one conflicts, winner loads intact'}`, async (place) => {
           await assertConcurrentSaves(
             place,
             place.open(),

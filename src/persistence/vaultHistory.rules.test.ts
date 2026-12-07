@@ -31,6 +31,7 @@ import {
   having,
   historyLineCountsUnderLocal,
   listBoardFiles,
+  listBoardsDirEntries,
   listDirEntries,
   makeAsset,
   makeEntry,
@@ -389,7 +390,7 @@ describe('grid: a save cut short (rules 15 to 21)', () => {
 
       // While stopped: board file is still b1 and a stray temporary file sits beside it in boards/.
       const boardsDir = path.join(harness.folder, 'boards')
-      const entriesWhileStopped = listDirEntries(boardsDir)
+      const entriesWhileStopped = listBoardsDirEntries(harness.folder)
       const boardFiles = listBoardFiles(harness.folder)
       expect(boardFiles).toHaveLength(1)
       expect(entriesWhileStopped.length).toBeGreaterThan(boardFiles.length)
@@ -400,7 +401,7 @@ describe('grid: a save cut short (rules 15 to 21)', () => {
 
       // Next start: the stray temporary file is gone and the old board is untouched.
       await harness.start()
-      expect(listDirEntries(boardsDir)).toEqual(boardFiles)
+      expect(listBoardsDirEntries(harness.folder)).toEqual(boardFiles)
       const loaded = await harness.store().load()
       expect(loaded).not.toBeNull()
       expect(boardStateEqual(loaded!.doc, b1)).toBe(true)

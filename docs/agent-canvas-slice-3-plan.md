@@ -222,12 +222,39 @@ Not noticed, as expected and as accepted: a temporary file named by another boar
 
 Nothing above low: **the review of 3-0 is closed.** The clean run of the whole browser suite was made on `39ccf254`: 867 passed.
 
+## Settled while 3a was built
+
+Built by Opus from the tests of its rules, on `b4a095b7`; brought onto the commits made since with a three-way merge, which found nothing to settle by hand. Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (151 files, 3,454 passed, 46 skipped), and the whole browser suite (927 passed, none failed, in one run).
+
+**How one `Vault` serves many boards.** For the folder: the device and its token, the index of histories, one waiting line for saves to `new` and for images, and the work of starting. For each board file: a slot with the file's name, its own waiting line (B38), the last revision seen and its history. Saving, appending to a history, reconciling and the move with its retries are the code that was there, run per slot. Which history a board file follows is decided in this order: the history whose entry in the index names this file; a history of this id whose file is no longer there (a rename, B24); a history file of this id that has no entry; otherwise a new one.
+
+**Decisions the implementer made that a person could meet,** each taken by the coordinator as within the plan and told to the owner:
+
+1. **Two tabs that each start a board in an empty folder make two boards** ("Untitled board" and "Untitled board 2"). Before, one landed and the other was refused. This is B4 as written: a first save makes a file. Until boards have addresses (step 3c) the second cannot be opened from the page; it is in the folder.
+2. **The first copy still lands once.** Two tabs that race to copy the browser's board both give it the same id, made from the board's content, so the second is a save to the first one's file (B4a) and that tab opens the board the first copied, as rule O7 says. `BoardStore` gains an optional `setNewBoardId`.
+3. **A board is recorded in this computer's history when it is first opened here,** not when Yuriful starts. At start only boards this computer has opened are read. It must be so: the recording fails any test in which something is kept about a board nobody opened.
+4. **Histories an earlier build kept under the file's name are left on disk and never read.** The first open of such a board starts a history by id with one "not recorded" line. No board data matters yet.
+
+**Smaller ones:** the names of history files (the id with other characters as `%xx`; an id over 120 characters cut to 96 with `~` and 16 hex characters of its hash; a second history of one id is `~2`); the list writes nothing, gives a held file as `busy` without waiting, and orders ties by file name; a tab without a board file looks at the list again at each load; a save against a base while the tab holds no file is refused as changed outside without asking the server; a tab on a new board learns the device from `GET /api/vault`.
+
+**The recording now runs in both places.** The two other boards are in the folder from the start, with and without the photo as each test needs. Still left to the first shape: 7 unit tests that delete `boards/` and `assets/`, and the tests of the first copy, which are about a folder with no board. Per place 264 unit tests run, 234 with the two boards; 46 browser tests per place, up from 42.
+
+**Breaks made on purpose (implementer), each restored:** a save written to the first board file in name order fails 149 tests; a save appended to another board's history fails 5 (the recording cannot see this one, since the other boards are never opened; the tests of the rules do); a first save to `new` that removes images the new board does not name fails 312; a load that answers with another board's revision fails 147; saves to different boards made to wait for each other fails 1 (B38); `new` sent twice making two files fails 13; a name starting with a dot in the list fails 1.
+
+**By hand (implementer).** A folder of three boards, one with an image: the page opened the first by name; renaming it changed that board's file and this computer's record of it; the other two files and the image kept their bytes and times of last writing, and nothing under `.yuriful` names them.
+
+**What a person could meet that the rules do not cover,** for the owner:
+
+- The second new board of point 1 cannot be reached from the page until step 3c.
+- A board taken away outside while its tab reloads: the tab quietly opens the next in name order.
+- The list is ordered by when a board last changed; the tab opens the first by file name. Step 3c replaces the second with the board this browser opened last.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
 
 - **3-0: record today's single board.** *Done.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
-- **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25).
+- **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Built; review open.*
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days).
 - **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`.
 - **3d: the menu in the header** (B16 to B18).

@@ -52,6 +52,7 @@ import {
   headerSaveStatus,
   listVaultAssets,
   listVaultBoardFiles,
+  ownBoardsOnly,
   readVaultBoard,
   startVaultProcess,
   waitVaultSaved,
@@ -90,6 +91,7 @@ async function withVaultContext(
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -491,6 +493,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
     test.setTimeout(90_000)
     const vault = await startVaultProcess({ folderName: 'Album-review' })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    await ownBoardsOnly(context)
 
     let releaseBarrier!: () => void
     const barrier = new Promise<void>((resolve) => {
@@ -511,7 +514,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
       await Promise.all([tabA.goto(vault.url), tabB.goto(vault.url)])
       await Promise.all([expectOfferStripVisible(tabA), expectOfferStripVisible(tabB)])
 
-      // Hold the first POST /api/save until the second tab's POST /api/save also arrives so both race at the server.
+      // Hold the first save until the second tab’s save also arrives so both race at the server.
       let saveHits = 0
       barrierTimer = setTimeout(releaseBarrier, 15_000)
       const saveGate = async (route: Route) => {
@@ -524,7 +527,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
         }
         await route.continue()
       }
-      await context.route('**/api/save', saveGate)
+      await context.route('**/api/boards/*/save', saveGate)
 
       await Promise.all([copyButton(tabA).click(), copyButton(tabB).click()])
 
@@ -532,7 +535,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
         waitVaultSaved(tabA, 'Album-review', 25_000),
         waitVaultSaved(tabB, 'Album-review', 25_000),
       ])
-      await context.unroute('**/api/save', saveGate)
+      await context.unroute('**/api/boards/*/save', saveGate)
       expect(saveHits).toBe(2)
 
       for (const tab of [tabA, tabB]) {
@@ -655,7 +658,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
         }
         await route.continue()
       }
-      await page.route('**/api/save', holdSave)
+      await page.route('**/api/boards/*/save', holdSave)
 
       try {
         await copyButton(page).click()
@@ -686,7 +689,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
         await waitVaultSaved(page, 'Album-review', 20_000)
         // Unrouted only once the held save has been continued by its handler: unrouting at once let
         // Playwright pass the held request on itself, and the handler's own continue then threw.
-        await page.unroute('**/api/save', holdSave)
+        await page.unroute('**/api/boards/*/save', holdSave)
         await expect(titleInput(page)).toHaveValue('Moodboard', { timeout: APP_READY_MS })
         await expect(titleInput(page)).toBeEnabled()
         await expect(strip(page)).toHaveCount(0)
@@ -796,6 +799,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
     test.setTimeout(120_000)
     const vault = await startVaultProcess({ folderName: 'Album-review' })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    await ownBoardsOnly(context)
     let devServer: PlainDevServer | null = null
     try {
       const vaultPage = await context.newPage()
@@ -863,6 +867,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
     test.setTimeout(90_000)
     const vault = await startVaultProcess({ folderName: 'Album-review' })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    await ownBoardsOnly(context)
     let releaseLoad!: () => void
     const loadHeld = new Promise<void>((resolve) => {
       releaseLoad = resolve
@@ -883,8 +888,10 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
       const loadReached = new Promise<void>((resolve) => {
         reachedLoad = resolve
       })
-      await tabB.route('**/api/board', async (route: Route) => {
-        if (!held && route.request().method() === 'GET') {
+      // The tab hears it from the list as it starts (B40); its board load is the store's own list, the second.
+      let lists = 0
+      await tabB.route('**/api/boards', async (route: Route) => {
+        if (!held && route.request().method() === 'GET' && ++lists === 2) {
           held = true
           reachedLoad()
           await loadHeld

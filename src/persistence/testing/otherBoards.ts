@@ -3,11 +3,11 @@
  * Step 3-0 of the Slice 3 plan: the two other boards of the second shape, and the check that they were
  * never touched. Node only. See `otherBoardsShape.ts` for the switch and the files that run this way.
  *
- * When they arrive. A folder gets them at the first moment it holds a board of the test's own: before
- * the server opens it when the test put a board there first, otherwise straight after the request that
- * wrote the test's first board. Until then the folder stays empty, because on today's code an empty
- * folder that holds two other boards is a folder whose board is one of them (rule 22g), and nothing
- * about the test's own board could be recorded on it.
+ * When they arrive. From the start (step 3a): as soon as the vault has opened the folder, before the
+ * test's first request, whether or not the folder holds a board of the test's own yet. The server holds
+ * every board on its own, so a test's first save (a new board, B4) is made beside them and is checked
+ * like any other. The test still means its own board: the harness and the browser tests choose the
+ * first board in name order that is not one of these two (`isOtherBoardFile`, `ownBoardFiles`).
  *
  * What is checked. At the end of every test, and before anything removes the folder: both board files
  * and their image are byte for byte what was written, and were not written again; no other file or
@@ -95,6 +95,28 @@ export function otherBoardFiles(place: OtherBoardsPlace, { photo = true }: { pho
   return out
 }
 
+/** The file names the two other boards have, in either place. */
+export const OTHER_BOARD_FILE_NAMES: ReadonlySet<string> = new Set(
+  (['after', 'before'] as const).flatMap((p) => otherBoardFiles(p, { photo: false }).map((f) => path.posix.basename(f.rel))),
+)
+
+/** Whether a board file is one of the two other boards (in either place). */
+export const isOtherBoardFile = (name: string): boolean => OTHER_BOARD_FILE_NAMES.has(name)
+
+/** The test's own board files in `boards/`, in name order: every board file but the two other boards. */
+export function ownBoardFiles(folder: string): string[] {
+  let names: string[]
+  try {
+    names = fs.readdirSync(path.join(folder, 'boards'))
+  } catch {
+    return []
+  }
+  return names.filter((n) => isBoardName(n) && !isOtherBoardFile(n)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+/** The test's own board: the first of `ownBoardFiles`, or null. */
+export const ownBoardFile = (folder: string): string | null => ownBoardFiles(folder)[0] ?? null
+
 /** Whether this test's folders get board A with its photo; the setup turns it off for a test that lists assets/. */
 let photoInThisTest = true
 
@@ -124,10 +146,23 @@ export function watchFolder(folder: string): void {
 }
 
 /**
- * Puts the two other boards (and the image) in `folder` when it holds a board of the test's own and
- * has not had them yet. Returns whether it did. Does nothing in the first shape.
+ * Puts the two other boards (and the image) in `folder`, a folder a vault has opened, when it has not
+ * had them yet. Returns whether it did. Does nothing in the first shape.
+ */
+export function seedFromTheStart(folder: string, place: OtherBoardsPlace | null = otherBoardsPlace(), photo: boolean = photoInThisTest): boolean {
+  return seed(folder, place, photo, true)
+}
+
+/**
+ * Puts the two other boards in `folder` only once it holds a board of the test's own (how step 3-0
+ * placed them, when today's code took the first board file as its board). Kept for the tests of the
+ * recording itself.
  */
 export function seedWhenOwnBoardExists(folder: string, place: OtherBoardsPlace | null = otherBoardsPlace(), photo: boolean = photoInThisTest): boolean {
+  return seed(folder, place, photo, false)
+}
+
+function seed(folder: string, place: OtherBoardsPlace | null, photo: boolean, always: boolean): boolean {
   if (place === null || seeding) return false
   const root = path.resolve(folder)
   const entry = folders.get(root) ?? { seeded: null, checked: false }
@@ -135,7 +170,7 @@ export function seedWhenOwnBoardExists(folder: string, place: OtherBoardsPlace |
   if (entry.seeded) return false
   seeding = true
   try {
-    return seedNow(root, entry, place, photo)
+    return seedNow(root, entry, place, photo, always)
   } finally {
     seeding = false
   }
@@ -158,7 +193,7 @@ export function seedAfterWrite(file: string, place: OtherBoardsPlace | null = ot
   if (folders.has(root)) seedWhenOwnBoardExists(root, place)
 }
 
-function seedNow(root: string, entry: { seeded: Seeded | null }, place: OtherBoardsPlace, photo: boolean): boolean {
+function seedNow(root: string, entry: { seeded: Seeded | null }, place: OtherBoardsPlace, photo: boolean, always: boolean): boolean {
   const files = otherBoardFiles(place, { photo })
   const theirs = new Set(files.map((f) => path.posix.basename(f.rel)))
   let names: string[]
@@ -167,12 +202,19 @@ function seedNow(root: string, entry: { seeded: Seeded | null }, place: OtherBoa
   } catch {
     return false
   }
-  if (!names.some((n) => isBoardName(n) && !theirs.has(n))) return false
+  if (!always && !names.some((n) => isBoardName(n) && !theirs.has(n))) return false
   const written = new Map<string, number>()
   for (const f of files) {
     const full = path.join(root, ...f.rel.split('/'))
     fs.mkdirSync(path.dirname(full), { recursive: true })
-    fs.writeFileSync(full, f.bytes, { flag: 'wx' })
+    // A folder the test copied from one that had them already holds them, byte for byte: they are checked as they are.
+    let held: Buffer | null = null
+    try {
+      held = fs.readFileSync(full)
+    } catch {
+      /* not there yet */
+    }
+    if (held === null || !held.equals(f.bytes)) fs.writeFileSync(full, f.bytes, { flag: 'wx' })
     written.set(f.rel, fs.statSync(full).mtimeMs)
   }
   entry.seeded = { written, files, stems: files.filter((f) => f.rel.startsWith('boards/')).map((f) => path.posix.basename(f.rel).slice(0, -BOARD_EXT.length)) }

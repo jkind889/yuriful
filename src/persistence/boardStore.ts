@@ -167,6 +167,12 @@ export interface BoardStore {
    * store), the view is part of the stored board and a view change is saved like any other (rule V7).
    */
   saveView?(view: Viewport): void
+  /**
+   * Present only on a store of a folder of many boards (a vault, Slice 3). Gives the new board this
+   * store makes at its first save the id `id`, so that every tab making the same board (the first copy,
+   * point 7 and rule O7) makes it with the same id, and the one that lands second is refused (B4a).
+   */
+  setNewBoardId?(id: string): void
 }
 
 const DB_NAME = 'yuriful'

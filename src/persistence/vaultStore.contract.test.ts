@@ -18,6 +18,7 @@ import {
 import type { LoadedBoard } from './boardStore.ts'
 import { describeBoardStoreContract } from './boardStoreContract.testkit.ts'
 import type { StorePlace, StoreSubject } from './boardStoreContract.testkit.ts'
+import { ownBoardFiles } from './testing/otherBoards.ts'
 import { startVault } from './testing/vaultHarness.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import {
@@ -28,6 +29,7 @@ import {
   firstBoardFilePath,
   having,
   holdFile,
+  listBoardsDirEntries,
   listDirEntries,
   makeAsset,
   none,
@@ -52,6 +54,7 @@ const vaultSubject: StoreSubject = {
     namesBecomeFileNames: true,
     holdBlocksOnlyWrites: true,
     viewNotStored: true,
+    newBoardsApart: true,
   },
   async create(): Promise<StorePlace> {
     const folder = createTempVaultDir('yuriful-vault-contract-')
@@ -66,6 +69,7 @@ const vaultSubject: StoreSubject = {
 
     return {
       open: () => harness.store(),
+      boards: () => ownBoardFiles(harness.folder).map((file) => harness.store(file)),
       arrange: {
         newerBuild: async () => {
           const target = boardFileOrDefault(harness.folder, 'Future board.board.jsonl')
@@ -206,7 +210,7 @@ describe('VaultBoardStore: rule 15, 16, 17 (atomic writes and held board file)',
       const doc = plainDoc('Studio board', [a1.id])
       await store.save(doc, ABSENT, having(a1))
 
-      const boardEntries = listDirEntries(path.join(harness.folder, 'boards'))
+      const boardEntries = listBoardsDirEntries(harness.folder)
       expect(boardEntries).toHaveLength(1)
       expect(boardEntries[0]!.endsWith('.board.jsonl')).toBe(true)
 
@@ -434,7 +438,7 @@ describe('VaultBoardStore: rule 12 (whole id in image names, rules 1 to 7)', () 
           }
         }
         // Hold each store's committing POST /api/save until both colliding PUTs have finished.
-        if (method === 'POST' && url.includes('/api/save') && bodyText.includes(red.id) && redPutDone) {
+        if (method === 'POST' && url.endsWith('/save') && bodyText.includes(red.id) && redPutDone) {
           await Promise.race([blueUploaded.promise, delay(2_000)])
           try {
             return await realFetch(input, init)
@@ -442,7 +446,7 @@ describe('VaultBoardStore: rule 12 (whole id in image names, rules 1 to 7)', () 
             redCommitted.resolve()
           }
         }
-        if (method === 'POST' && url.includes('/api/save') && bodyText.includes(blue9.id) && bluePutDone) {
+        if (method === 'POST' && url.endsWith('/save') && bodyText.includes(blue9.id) && bluePutDone) {
           await Promise.race([redCommitted.promise, delay(2_000)])
           return realFetch(input, init)
         }

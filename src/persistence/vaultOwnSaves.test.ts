@@ -29,7 +29,8 @@ import { HttpBoardStore } from './httpBoardStore.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import type { SaveRequest } from './vaultApi.ts'
 import { createViewStore } from './viewStore.ts'
-import { firstBoardFilePath, none, plainDoc, withVault } from './vaultRules.testkit.ts'
+import { firstBoardFilePath, listBoardFiles, none, plainDoc, withVault } from './vaultRules.testkit.ts'
+import { ownBoardChoice } from './testing/vaultHarness.ts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -64,7 +65,7 @@ function controlSaves() {
     closings: () => sent.filter((s) => s.closing).map((s) => s.request),
   }
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (!String(input).endsWith('/api/save')) return real(input, init)
+    if (!String(input).endsWith('/save')) return real(input, init)
     const request = JSON.parse(init!.body as string) as SaveRequest
     const closing = init?.keepalive === true
     sent.push({ request, closing })
@@ -98,7 +99,7 @@ function inTurn(ordinary: Fate[], closing: Fate = 'pass') {
 }
 
 const views = () => createViewStore(() => undefined)
-const storeOn = (harness: VaultHarness) => new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: views() })
+const storeOn = (harness: VaultHarness) => new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: views(), board: ownBoardChoice })
 
 const until = async (check: () => boolean) => {
   for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 10))
@@ -550,7 +551,7 @@ describe('S5: a board file that is gone is "changed outside Yuriful" (rules 34 a
       expect(tab.conflicts).toEqual([OUTSIDE_CHANGE_MESSAGE])
       expect(tab.conflicts).not.toContain(CONFLICT_MESSAGE)
       expect(tab.saver.state).toEqual({ kind: 'unavailable', message: OUTSIDE_CHANGE_MESSAGE })
-      expect(fs.readdirSync(path.join(harness.folder, 'boards')).filter((n) => n.endsWith('.board.jsonl'))).toEqual([])
+      expect(listBoardFiles(harness.folder)).toEqual([])
       expect(fs.readFileSync(away, 'utf8')).toContain('"A"')
       tab.saver.dispose()
     })

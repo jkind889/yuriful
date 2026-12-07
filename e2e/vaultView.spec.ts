@@ -11,7 +11,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import { APP_READY_MS, AUTOSAVE_QUIET_MS, drag, sceneToPage } from './helpers.ts'
-import { readVaultBoard, snapshotVaultHistory, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
+import { ownBoardsOnly, readVaultBoard, snapshotVaultHistory, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 
 test.describe.configure({ mode: 'default' })
 
@@ -19,6 +19,7 @@ test('rules 18 and 26: a pan and a zoom change no byte in the vault, and a reloa
   test.setTimeout(60_000)
   const vault = await startVaultProcess({ folderName: 'View Vault' })
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   try {
     const page = await context.newPage()
     await page.goto(vault.url)
@@ -68,6 +69,7 @@ test('rule 29: when Yuriful comes back the edit saves in the same page, which ne
   test.setTimeout(90_000)
   const vault = await startVaultProcess({ folderName: 'Comeback Vault' })
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   try {
     const page = await context.newPage()
     const dialogs: string[] = []

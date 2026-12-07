@@ -20,6 +20,7 @@ import { applyOps } from '../src/model/ops.ts'
 import { expandOps } from '../src/model/opsCompact.ts'
 import type { ImageRecord, TextRecord } from '../src/model/types.ts'
 import { boardFileName, imageFileName } from '../src/model/vaultNames.ts'
+import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
 import {
   APP_READY_MS,
   AUTOSAVE_QUIET_MS,
@@ -49,6 +50,7 @@ import {
   headerSaveStatus,
   listVaultAssets,
   listVaultBoardFiles,
+  ownBoardsOnly,
   readVaultBoard,
   snapshotVaultHistory,
   startVaultProcess,
@@ -125,6 +127,7 @@ async function withVaultContext(
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -164,7 +167,7 @@ function trackRequests(page: Page): {
   let saves = 0
   let puts = 0
   const onRequest = (req: { url(): string; method(): string }) => {
-    if (req.method() === 'POST' && req.url().endsWith('/api/save')) saves++
+    if (req.method() === 'POST' && req.url().endsWith('/save')) saves++
     if (req.method() === 'PUT' && req.url().includes('/api/assets/')) puts++
   }
   page.on('request', onRequest)
@@ -179,6 +182,9 @@ function listDirAll(dir: string): string[] {
   if (!fs.existsSync(dir)) return []
   return fs.readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
+
+/** Everything in boards/ but the two other boards of the recording (Slice 3, step 3a), which the end of each test checks. */
+const listBoardsDir = (boardsDir: string): string[] => listDirAll(boardsDir).filter((n) => !isOtherBoardFile(n))
 
 function canConnectTcp(host: string, port: number, timeoutMs = 300): Promise<boolean> {
   return new Promise((resolve) => {
@@ -281,7 +287,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
 
         // Board file byte for byte as before, no stray temporary file, history unchanged.
         expect(Buffer.compare(fs.readFileSync(beforeBoard.filePath), beforeBoard.bytes)).toBe(0)
-        expect(listDirAll(boardsDir)).toEqual([beforeBoard.fileName])
+        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName])
         expect(snapshotVaultHistory(vault.folder)).toBe(beforeHistory)
 
         // The board stays editable while in "Couldn’t save".
@@ -291,7 +297,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
         await expect.poll(() => reqs.saveCount(), { timeout: 10_000 }).toBeGreaterThan(countAfterFailure)
         await expect(headerSaveStatus(page)).toContainText('Couldn’t save')
         expect(Buffer.compare(fs.readFileSync(beforeBoard.filePath), beforeBoard.bytes)).toBe(0)
-        expect(listDirAll(boardsDir)).toEqual([beforeBoard.fileName])
+        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName])
 
         // Restore permissions and press Retry -> both edits save immediately.
         restore()
@@ -348,7 +354,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
         await expect.poll(() => page.isClosed(), { timeout: 5_000 }).toBe(true)
 
         expect(Buffer.compare(fs.readFileSync(beforeBoard.filePath), beforeBoard.bytes)).toBe(0)
-        expect(listDirAll(boardsDir)).toEqual([beforeBoard.fileName])
+        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName])
         expect(errors).toEqual([])
       } finally {
         restore?.()
@@ -387,7 +393,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
         // Photo stays on the canvas in the tab.
         await expect(page.getByRole('listbox', { name: 'Layers', exact: true })).toContainText('photo.png')
 
-        // No automatic retry past rule 29's 2-second interval, and POST /api/save was not sent.
+        // No automatic retry past rule 29's 2-second interval, and no save was sent.
         const putsAfterFailure = reqs.assetPutCount()
         expect(putsAfterFailure).toBe(1)
         expect(reqs.saveCount()).toBe(0)
@@ -452,7 +458,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
         await page.waitForTimeout(AUTOSAVE_QUIET_MS)
 
         // No board file, no stray temp file, no history, no mark, browser storage untouched.
-        expect(listDirAll(boardsDir)).toEqual([])
+        expect(listBoardsDir(boardsDir)).toEqual([])
         expect(readVaultHistoryRawLines(vault.folder)).toEqual([])
         expect(await readRawCopiedMark(page)).toBeNull()
         expect(await snapshotIdb(page)).toEqual(idbBefore)
@@ -534,7 +540,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
         await expect(copyButton(page)).toBeEnabled()
 
         await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-        expect(listDirAll(boardsDir)).toEqual([])
+        expect(listBoardsDir(boardsDir)).toEqual([])
         expect(readVaultHistoryRawLines(vault.folder)).toEqual([])
         expect(await readRawCopiedMark(page)).toBe(PRIOR_MARK_RAW)
         expect(await snapshotIdb(page)).toEqual(idbBefore)

@@ -20,7 +20,7 @@ import type { OtherBoardsPlace } from './testing/otherBoardsShape.ts'
 const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const SELF = 'src/persistence/otherBoards.shape.test.ts'
 /** What a test file does when it starts Yuriful on a folder: through the harness, the vault itself, or the command. */
-const STARTS_A_VAULT = /\bstartVault\(|\bwithVault\(|\bVault\.open\(|\bnpmSpawnSpec\(|server\/vault\.mjs/
+const STARTS_A_VAULT = /\bstartVault\(|\bwithVault\(|\bwith(?:Named)?PreparedVault\(|\bVault\.open\(|\bnpmSpawnSpec\(|server\/vault\.mjs/
 
 function testFiles(dir: string, rel: string, out: string[]): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

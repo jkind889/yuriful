@@ -47,7 +47,8 @@ import type { LegacyDocV1 } from './testing/legacyStoreV1.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import { createViewStore } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
-import { listBoardFiles, listDirEntries, makeAsset, snapshotTree, withVault } from './vaultRules.testkit.ts'
+import { LISTED_BOARDS, listBoardFiles, listDirEntries, makeAsset, snapshotTree, vaultStartFetch, withVault } from './vaultRules.testkit.ts'
+import { ownBoardChoice } from './testing/vaultHarness.ts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -227,7 +228,7 @@ function watched(store: BoardStore) {
 }
 
 const folderOf = (h: VaultHarness) => path.basename(h.folder)
-const vaultStore = (h: VaultHarness, views = memoryViews()) => new HttpBoardStore({ baseUrl: h.url, token: h.token, views })
+const vaultStore = (h: VaultHarness, views = memoryViews()) => new HttpBoardStore({ baseUrl: h.url, token: h.token, views, board: ownBoardChoice })
 
 function copyInto(h: VaultHarness, factory: IDBFactory, extra: { views?: ViewStore; marks?: Storage; store?: BoardStore; now?: () => number } = {}) {
   const marks = extra.marks ?? memoryStorage()
@@ -483,7 +484,7 @@ describe('a copy that cannot be saved (point 6)', () => {
       await seedBrowser(factory, doc, [FRONT, BACK])
       const real = globalThis.fetch
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
-        String(input).endsWith('/api/save')
+        String(input).endsWith('/save')
           ? new Response(JSON.stringify({ ok: false, error: 'busy', file: 'boards/Album review- Blonde.board.jsonl' }), { status: 503, headers: { 'Content-Type': 'application/json' } })
           : real(input, init),
       )
@@ -724,21 +725,14 @@ describe('copyFailureReason: one clause, no full stop of its own', () => {
 
 // ---- point 1 and rule 33: which tab looks at all ----------------------------------------------
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-
 describe('chooseStore: only a vault with no board looks at the browser (point 1, rule 33)', () => {
-  const vaultAnswer = (board: unknown) => json(200, { format: 1, folder: 'Studio', device: 'naky', vault: 'k', board })
+  const info = { format: 1, folder: 'Studio', device: 'naky', vault: 'k' }
   const fakeVault = () => ({ load: async () => null, save: vi.fn(), pruneAssets: async () => {} }) as unknown as BoardStore
 
-  it.each([
-    ['readable', { file: 'Notes.board.jsonl', rev: 'r', id: 'b', state: 'ok' }],
-    ['from a newer build', { file: 'Notes.board.jsonl', rev: 'r', id: 'b', state: 'newer' }],
-    ['unreadable', { file: 'Notes.board.jsonl', rev: 'r', id: null, state: 'unreadable' }],
-    ['held by another program', { file: 'Notes.board.jsonl', rev: null, id: null, state: 'busy' }],
-  ])('a vault whose board is %s: no opening, and the browser’s storage is never asked for', async (_what, board) => {
+  it.each(LISTED_BOARDS)('a vault whose board is %s: no opening, and the browser’s storage is never asked for', async (_what, row) => {
     const browserBoard = vi.fn(async () => null)
     const browserStore = vi.fn()
-    const choice = await chooseStore({ fetch: async () => vaultAnswer(board), vaultStore: fakeVault, browserBoard, browserStore, storage: () => memoryStorage() })
+    const choice = await chooseStore({ fetch: vaultStartFetch(info, [row]), vaultStore: fakeVault, browserBoard, browserStore, storage: () => memoryStorage() })
     expect(choice.kind).toBe('vault')
     expect((choice as { opening?: unknown }).opening).toBeUndefined()
     expect(browserBoard).not.toHaveBeenCalled()
@@ -747,7 +741,7 @@ describe('chooseStore: only a vault with no board looks at the browser (point 1,
 
   it('a vault with no board: an opening, which asks for the browser’s storage once, only when run', async () => {
     const browserBoard = vi.fn(async () => null)
-    const choice = await chooseStore({ fetch: async () => vaultAnswer(null), vaultStore: fakeVault, browserBoard, storage: () => memoryStorage() })
+    const choice = await chooseStore({ fetch: vaultStartFetch(info, []), vaultStore: fakeVault, browserBoard, storage: () => memoryStorage() })
     expect(choice.kind).toBe('vault')
     expect(browserBoard).not.toHaveBeenCalled()
     const opening = (choice as { opening?: (d: typeof decode) => Promise<unknown> }).opening!

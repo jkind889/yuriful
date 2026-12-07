@@ -23,6 +23,7 @@ import {
   headerSaveStatus,
   listVaultAssets,
   listVaultBoardFiles,
+  ownBoardsOnly,
   readVaultBoard,
   snapshotVaultHistory,
   startVaultProcess,
@@ -82,6 +83,7 @@ async function withVaultBrowser(
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -220,6 +222,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     let ctx2: BrowserContext | null = null
     try {
       ctx1 = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+      await ownBoardsOnly(ctx1)
       const page1 = await ctx1.newPage()
       await openVaultPage(page1, vault.url)
       await renameBoardTitle(page1, 'Reload board')
@@ -252,6 +255,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
 
       // New browser context (no stored view for this board): same board, default view (100%, pan 0,0).
       ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+      await ownBoardsOnly(ctx2)
       const page2 = await ctx2.newPage()
       await openVaultPage(page2, vault.url)
       await waitVaultSaved(page2, vault.folderName)
