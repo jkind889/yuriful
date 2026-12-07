@@ -407,6 +407,19 @@ Small choices the rules left open, taken by the coordinator and reported to the 
 
 Added to the known limits of the reading form, beside the eight the implementer listed: 1 to 5 above.
 
+## Settled while the tests of 4a-0 were written
+
+The test writer (Neon) raised these. Where a test was written to another reading, the implementer changes the test to this one and says so.
+
+- **"One line tall" (Z11)** is one line of the text's own size as the editor spaces lines (the editor's line pitch times the font size), with the sheet's padding when the text is on paper, and never less than its `minHeight`.
+- **A save that carries no change of yours fills nothing in (Z4),** also inside `withSizes`: when the board about to be saved is the saved board but for its view, the cards keep the sizes they had and none is added. This is what keeps panning on the plain development server, where the view is saved, from writing sizes.
+- **The sizes belong to both kinds of storage.** A board kept in the browser gets them by the same rules as a board in a folder; there is one path.
+- **An image with only one of its two sizes** is treated as having neither (Z11's stand-in). The loader checks each on its own and drops only the bad one.
+- **A text with a fixed height that also carries `drawnHeight`** (only a file changed by hand can) loses the `drawnHeight` when loaded.
+- **A size belongs to the picture it was measured from.** When an image's picture is another one than the saved image had and it cannot be measured at that save, the image carries no size, not the old picture's.
+- **A measured height is stored rounded as the board's other lengths are.** A stored one is never rounded again (Z5).
+- **Tests that expect a stored card to hold exactly certain fields** (some of the browser tests of texts and images do) are brought in line where a save of yours now adds a size; the implementer lists each one changed.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
