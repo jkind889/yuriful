@@ -46,15 +46,15 @@ R7. Stored facts come before any guess: a card belongs to the frame the board sa
 ### A board as Markdown
 
 R8. The reading form opens with one line, `<!-- Written by Yuriful from "<file>". Changes made to this file are not read. -->` (spec rule 18), a blank line, and the board's title as `# <title>`.
-R9. Each frame is `## <name>` (`## Untitled frame` when it has no name), in the order of R1 to R6, followed by a line holding its anchor.
+R9. Each frame is `## <name>`, in the order of R1 to R6, followed by a line holding its anchor. A saved frame always has a name (the loader gives "Frame" to one without).
 R10. Under a frame come its wires, one line each on the frame the wire leaves from: `Wire to “<name>” (^<id>)`. Then its cards, in order.
 R11. Cards in no frame come last, under `## Not in a frame`. A board with no frames has no such heading: its cards follow the title. A board with nothing on it says `*(empty board)*`.
-R12. **Every frame and card ends with its anchor:** a line holding only `^<id>`, the id the board stores (spec rule 6). The anchor is the last line of the item; the next item starts after a blank line.
+R12. **Every frame and card ends with its anchor:** a line holding only `^<id>`, the id the board stores (spec rule 6). The anchor is the last line of the item; the next item starts after a blank line. A wire has no anchor of its own: it is a line under the frame it leaves.
 R13. **A text** is written as its words in Markdown: paragraphs, headings, bulleted, numbered and task lists (nested as they are), quotes, code blocks, dividers; bold, italic, strikethrough and code. A link to a frame is `[words](#^<frame id>)`.
 R14. A heading inside a card is written two levels deeper (the card's largest heading is `###`), so that the board's own headings stay the only `#` and `##`.
 R15. **No word is ever left out** (spec rule 9). Underline, fonts, colours, alignment, size and paper are left out. Words that hold Markdown's own characters are written so that they read as the same words (the escaping proven in Spike 1; the literal cases of `src/model/testing/literalCases.ts` are the test).
 R16. A text with no words is `*(empty text)*` and its anchor.
-R17. **An image** is `![<name>](<path>)`: the name it came in with, and the path from the reading file to the image file (`../assets/<file>`, written so that spaces survive). Its anchor follows. A caption comes directly after as `*Caption:*`, the caption's words, and the caption's own anchor. An image whose file the folder does not hold is written with the path it should have and `*(file missing)*`.
+R17. **An image** is `![<name>](<path>)`: the name it came in with, as its file's name gives it back (`imageNameOfFile`), and the path from the reading file to the image file (`../assets/<file>`, written so that spaces survive). Its anchor follows. A caption comes directly after as `*Caption:*`, the caption's words, and the caption's own anchor. An image whose file the folder does not hold is written `*(image: file missing)*`, since neither its name nor its path can be known without the file.
 R18. A crop, a rotation, a size, a lock and the stacking order are not in the reading form.
 R19. The same board always gives the same bytes, with line feeds. Reading changes nothing (spec rule 8).
 R20. A board file that cannot be read, or is from a newer Yuriful, has no reading form: asking for it gives the reason of rule 24 of Slice 2 in a sentence.
@@ -227,7 +227,7 @@ Wire to “Notes” (^f90b3d)
 The orange. Everything else on the sleeve is **quiet**.
 ^c5d210
 
-![endless-still.png](<../assets/blonde-review-sleeves-8b1d44fa.png>)
+![blonde-review-sleeves.png](<../assets/blonde-review-sleeves-8b1d44fa.png>)
 ^b72f09
 
 ### Why the cover works
@@ -282,21 +282,41 @@ This file was written once by Yuriful. It is yours to change.
 
 ## Fixed for the tests
 
-- **Pure functions, in `src/model/reading/`:** an order is a function `(blocks: { id: string; box: Rect }[]) => string[]` that returns every id it was given, once (`Rect` is the one in `src/model/viewport.ts`; a block is a frame, a text, or an image whose box takes in its attached caption). `boardToMarkdown(doc, { file, imageFiles, order })`: `file` is the board file's name, `imageFiles` maps an image's asset id to its file name in `assets/` or null, `order` is called once for the frames, once for each frame's blocks and once for the blocks in no frame. Then `outlineOf(doc)`, `partOf(doc, idOrName, …)` and `findIn(boards, query)`. They read a parsed board and return text or plain data; none touches a disk or a browser.
+- **Pure functions, in `src/model/reading/`:** an order is a function `(ids: readonly string[]) => string[]` that returns every id it was given, once; a block is a frame, a text, or an image (its attached caption goes with it and is not handed in). `boardToMarkdown(doc, { file, imageFiles, order })`: `file` is the board file's name, `imageFiles` is a `ReadonlyMap` from an image's asset id to its file name in `assets/` or null, `order` is called once for the frames, once for each frame's blocks and once for the blocks in no frame. Where each block sits is the order function's own business: `boardToMarkdown` knows nothing about boxes. Then `outlineOf(doc)`, `partOf(doc, idOrName, …)` and `findIn(boards, query)`. They read a parsed board and return text or plain data; none touches a disk or a browser.
 - **The Markdown itself,** so that the tests can expect exact text:
-  - Items are separated by one blank line. An item is its lines and then its anchor line directly under them, with no blank line between. The file ends with one line feed.
+  - Items are separated by one blank line. An item is its lines and then its anchor line directly under them, with no blank line between; when the item ends in a list or a quote, one blank line comes before the anchor, so that the anchor is not read as part of the last list item or of the quote. The file ends with one line feed.
   - Inside a text, blocks are separated by one blank line. A paragraph is one line. A heading of level 1, 2 or 3 is `###`, `####` or `#####` and a space.
-  - A bulleted item starts `- `; a numbered item starts with its number and `. `, counting up from the list's start (1 when it has none); a task starts `- [ ] ` or `- [x] `. Items of one list follow each other with no blank line between. Further blocks of an item, and lists inside it, are indented by the width of the item's marker (2 spaces under `- ` and under a task, 3 under `1. `), with a blank line between the blocks of one item.
+  - A bulleted item starts `- `; a numbered item starts with its number and `. `, counting up from the list's start (1 when it has none); a task starts `- [ ] ` or `- [x] `. Items of one list follow each other with no blank line between. Further blocks of an item, and lists inside it, are indented by the width of the item's marker (2 spaces under `- ` and under a task, 3 under `1. `). A list inside an item follows the line above it directly; any other further block of an item has a blank line before it.
   - Every line of a quote starts `> `; a blank line inside it is `>`.
   - A code block is fenced with three backticks on a line of their own, or one more than the longest run of backticks the code holds, and names no language. Its lines are written exactly as they are.
   - A divider is `***`.
   - Marks nest from the outside in as link, bold (`**`), italic (`*`), strikethrough (`~~`), code (a backtick, or enough of them to be more than any run inside). A space at the start or end of a marked run is written outside the marks.
-  - **Escaping.** Outside code, a backslash is written before each of these eight characters wherever it appears in the words: backslash, backtick, `*`, `_`, `[`, `]`, `<` and `~`; and before `&` when it would otherwise start a character name (`&amp;`, `&#38;`). At the start of a line a backslash is also written before `#`, `>`, `+`, `-` and `=`, and before the `.` or `)` that follows leading digits. Nothing else is escaped. The test of rule R15: taking the backslash away from before every punctuation character gives back the words exactly, for every literal case and every random text.
+  - **Escaping.** Outside code, a backslash is written before each of these eight characters wherever it appears in the words: backslash, backtick, `*`, `_`, `[`, `]`, `<` and `~`; and before `&` when it would otherwise start a character name (`&amp;`, `&#38;`). At the start of a line, also after up to three spaces, a backslash is also written before `#`, `>`, `+`, `-`, `=` and `^`, and before the `.` or `)` that follows leading digits. Nothing else is escaped. The test of rule R15: taking the backslash away from before every punctuation character gives back the words exactly, for every literal case and every random text.
   - An image's path is written between `<` and `>`. Its name between `[` and `]` is escaped as words are.
   - An anchor is `^` and the stored id with every character that is not a letter, a digit or a hyphen left out.
 - **The numbers of the order:** one and a half (R3), one half (R4), and a gap counts from 1 board unit.
 - **The command** is `server/yuriful.mjs`, started as `npm run yuriful`, beside `server/vault.mjs`.
 - **Routes for the app:** `GET /api/find?q=<words>` → `{ hits: Hit[], more: boolean }`, `Hit` being `{ file, title, frame: string | null, id, kind: 'board' | 'frame' | 'text' | 'caption' | 'image', line }`; `GET /api/boards/<file>/reading` → the Markdown as `text/markdown`.
+
+## Settled while the tests of 4a-1 were written
+
+The test writer (Neon) raised these. Where a test was written to another reading, the implementer changes the test to this one and says so.
+
+- **The order is handed ids, not boxes** ("Fixed for the tests", as now worded). The tests' stand-in orders need only ids.
+- **A frame's heading is its stored name.** "Untitled frame" is gone from R9: no saved frame is without a name.
+- **Wires of one frame** are on lines that follow each other, in the order the board stores them, with a blank line after the frame's anchor and before its first card. A wire's target is named as words are (escaped).
+- **A board's title and a frame's name** are escaped as words are.
+- **An anchor keeps letters and digits of any alphabet, and hyphens.**
+- **An image's name** is what its file's name gives back (`imageNameOfFile`); the worked board is corrected to match. **A missing image file** is `*(image: file missing)*` (R17 as now worded).
+- **The anchor after a list or a quote** has a blank line before it; after anything else it is directly under. The worked board already showed this.
+- **A list inside a list item** follows directly, with no blank line.
+- **A marked run that is only spaces** is written as the spaces. **Runs next to each other whose marks are the same once underline and font are left out** are written as one run.
+- **A text that holds only spaces** is an empty text. One that holds only a divider is not.
+- **An empty paragraph among other blocks** is left out: Markdown cannot say it, and it holds no word. **An empty code block** is its two fence lines.
+- **`^` at the start of a line is escaped,** so that a card whose words are `^abc` cannot be taken for an anchor.
+- **Not fixed, and not tested as exact text:** how two runs that share only some marks are nested (`**a *b***` or `**a** ***b***`). Any form that Markdown reads back as the same marks on the same words will do.
+
+**Found by this, and open for step 4a-2:** a saved board does not say how tall a text is when it grows with its words, nor how large an image is when it is not cropped; only the browser knows both. Ordering by where things sit needs both. It is put to the owner with the order itself.
 
 ## Slices
 
