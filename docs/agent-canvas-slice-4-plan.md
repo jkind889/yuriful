@@ -510,6 +510,24 @@ Built by Opus from the tests of its rules; merged and checked by the coordinator
 
 **Follows in Slice 3:** `e2e/vaultSizes.spec.ts` starts Yuriful on a folder and is not yet in either list of the single-board recording; it joins the second shape when step 3a is merged.
 
+## Review of 4a-0
+
+### First review, by using the canvas
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `2cc9f0e8`, in Edge, with both kinds of storage, and with a copy of the commit before for comparison.
+
+**What held.** Plain and wrapped text, headings, lists, quotes, code blocks, side and corner handles, fixed and growing height, paper, rotation, captions, crop, a replaced picture, duplicates, frames and group moves, read from storage after 23 undo and 23 redo steps in each storage: across 741 comparisons of a growing text's stored height with its box on screen, the largest difference was 0.005 board units. One note stored 288.44 and measured 288.44, 48.39 and 704.19 pixels on screen at about 100%, 17% and 244% zoom. A text with a fixed height carried only `height`. Dropped and pasted images stored their originals' sizes (113 by 79, 2143 by 1301, 527 by 91); a crop kept them and a replaced picture stored its own (389 by 247). In a folder, all eight moves and text edits changed one line each, after a reload, a deep zoom and a resized window. Looking at a board left the file's bytes, its time of last writing and the save status untouched. One edit gave all 12 cards of a board without sizes theirs, and all 11 in the browser's storage. With the sizes taken out of the file by hand while the tab was open, the tab said the file had changed outside and kept the outside file. All 88 history entries replayed to the file. A save that landed during a text edit, during another card's resize and with a font still loading went through. The known limit of the cancelled side-handle drag was seen as written.
+
+**Findings, with the coordinator's priority.**
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | An image stored with one of its two sizes made invalid by hand (`sourceHeight: -9`) loses the other at the next save of the view; the next edit puts both back | Low | Needs stored data changed by hand; the picture draws as before. It is also the rule as settled: an image with one size has none | Dismissed |
+| 2 | Open a text, press an arrow key, click at once on the same spot and paste: the pasted word lands at the end, or replaces the text. 11 and 1 of 12 tries on this commit; 8 and 4 of 12 on the commit before | Low | Not from this step: the same on the commit before. The click that follows a double-click at once is taken with it as a triple-click. Undo brings the text back. With the pointer moved and a pause, 8 of 8 pastes landed where clicked | Dismissed for this step. It explains the browser test that failed twice in 435 runs (`e2e/text.spec.ts`, "pasted text keeps its bold"): the test clicks into a text soon after opening it. The reviewer found nothing in the change that lays a card out, opens a text again or sets the selection |
+| 3 | In the browser's storage, typing and then reloading at once, accepting the prompt, loses the note: 3 of 3 tries, the same on the commit before | Low | The known limit of the last moment, already in the README; the tab asks before leaving. In a folder the words and their height were kept in all three tries | Dismissed; already a known limit |
+
+Nothing above low. The second review, which tries to make a save write the wrong thing, follows, because this step changes what a save writes.
+
 ## Settled while the tests of 4d were written
 
 The tests of the rules were written by Neon (`server/readingTools.rules.test.ts`, `server/mcp.rules.test.ts`, and `server/mcp.testkit.ts`, which speaks the protocol by hand, one JSON message a line, without the protocol's library, so that the tests show any client can use the tools). Where the plan was silent the coordinator settled these:
