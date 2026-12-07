@@ -236,6 +236,17 @@ What a person meets:
 **For step 3c, from the same answer.** A tab keeps its board's id for as long as it is open, reloads included. A reload at an address whose name is gone, in a tab that knows its board's id, opens that board under the name it has now and changes the address in place. An address nobody's tab remembers the id of is B5, as before.
 
 
+## Settled while the tests of 3b were written
+
+The test writer (Neon) raised these; each is settled here so that the implementer and the tests agree.
+
+- **Rename, duplicate or delete of a board that lies in this computer's bin** answers HTTP 410 `deleted`, as a save to it does, so that a list left open in another tab says "This board was deleted." and not "changed outside Yuriful". A name that is neither in `boards/` nor in the bin stays 409 `conflict` with `outside: true`.
+- **Rename and duplicate of a board that cannot be read** answer what a save to it answers today (409 `conflict`, `outside: true`).
+- **A deleted board that cannot be read** is shown under Deleted boards by its file's name without `.board.jsonl`, and is restored under its own file name, numbered when that is taken.
+- **The time of last writing after a restore and after a duplicate** is the server's clock, set on the file.
+- **The one line of a duplicate's history** has the author `{ kind: 'yuriful', why: 'duplicate' }`.
+- **A load is not changed by "a save says which board it is for".** A load of a name that is not there answers `gone`, as in 3a; following a renamed board on reload is step 3c.
+
 ## Review of 3-0
 
 **Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `5dfd3e04`, by reading the mechanism and by breaking the server on purpose, one break at a time. The question put to it: when step 3a is built on this, will the recording notice the mistakes that matter?
