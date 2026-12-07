@@ -14,6 +14,12 @@
  * - `PUT  /api/assets/<id>?board=<file>` a new image, before the save that names it, for that board or
  *                                        for `new`: an `ImageUpload` as one line of JSON, a line feed,
  *                                        then the image's bytes exactly as they are.
+ * - `POST /api/boards/<file>/rename`     `{ title }`: the title changed as a save, then the file follows it (B19 to B23).
+ * - `POST /api/boards/<file>/duplicate`  a copy of the board as saved, under a new id (B35).
+ * - `POST /api/boards/<file>/delete`     the board into this computer's bin (B27).
+ * - `POST /api/bin/<bin>/restore`        a board out of the bin (B30).
+ *
+ * The four actions answer `ActionAnswer`.
  *
  * `<file>` is a board file's whole name (`Moodboard.board.jsonl`), encoded as a path segment. A name
  * that is not a plain board file name is refused with 400 before anything is read.
@@ -110,6 +116,11 @@ export interface HistoryLine {
  */
 export interface SaveRequest {
   base: string | null
+  /**
+   * The board's own id ("A save says which board it is for"): when the file named is not there, or
+   * holds another board, the board is looked for by this id. Absent: by the file name alone.
+   */
+  id?: string
   mine?: string[]
   rev: string
   ops?: CompactOp[]
@@ -133,6 +144,11 @@ export type SaveAnswer =
   /** Rule W1: the folder refused a write the save or image needed; nothing of the board was written. Sent with status 507. */
   | CannotWriteAnswer
   | { ok: false; error: 'bad-request'; detail: string }
+  /** B32: the board lies in this computer's bin and not in `boards/`. Nothing was written. Sent with status 410. */
+  | { ok: false; error: 'deleted' }
+
+/** What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the bin), or a refusal of a save's kinds. */
+export type ActionAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
 
 /**
  * Rule W2: what stopped a write, told apart by the code the system gave: `permission` for `EACCES`,
@@ -158,6 +174,8 @@ export interface ImageUpload {
   name: string
   type: string
   base: string | null
+  /** The board's own id, as in `SaveRequest`. */
+  id?: string
   mine?: string[]
   ids: string[]
 }

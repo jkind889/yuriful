@@ -32,6 +32,7 @@ export function otherBoardsPlaces(env: Record<string, string | undefined>): Othe
  * `SINGLE_BOARD_FILES`, so a new vault test cannot leave the recording by accident.
  */
 export const OTHER_BOARDS_FILES: readonly string[] = [
+  'src/persistence/boardActions.rules.test.ts',
   'src/persistence/httpBoardStore.test.ts',
   'src/persistence/vaultCannotWrite.rules.test.ts',
   'src/persistence/vaultHistory.rules.test.ts',

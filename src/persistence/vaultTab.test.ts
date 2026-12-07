@@ -457,7 +457,9 @@ describe('a save the folder cannot store says the folder’s own reason (R1)', (
         doc = plainDoc('Without it')
         await saver.retry()
         expect(saver.state.kind).toBe('saved')
-        expect(fs.readFileSync(file, 'utf8')).toContain('Without it')
+        // B20: the save retitles the board, so its file follows the new title.
+        expect(fs.existsSync(file)).toBe(false)
+        expect(fs.readFileSync(firstBoardFilePath(harness.folder)!, 'utf8')).toContain('Without it')
       } finally {
         saver.dispose()
       }

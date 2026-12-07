@@ -27,6 +27,7 @@ import type { BoardDoc, StoredAsset, Viewport } from '../model/types.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
   BoardConflictError,
+  BoardDeletedError,
   MissingAssetError,
   NewerBoardError,
   StorageBusyError,
@@ -116,6 +117,8 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       return new Error('Yuriful could not take this save.')
     case 'bad-request':
       return new Error(answer.detail)
+    case 'deleted':
+      return new BoardDeletedError() // B32
   }
 }
 
@@ -315,6 +318,7 @@ export class HttpBoardStore implements BoardStore {
     const withOps = entry !== undefined && entry.ops.length > 0 && tokensMatch(entry.base, expected)
     const request: SaveRequest = {
       base,
+      id, // "A save says which board it is for"
       rev,
       ...(mine.length > 0 && { mine }),
       ...(withOps && { ops: compactOps(entry.ops) }),
@@ -337,7 +341,7 @@ export class HttpBoardStore implements BoardStore {
     const ids = [...referencedAssetIds(board.objects)]
     const fresh = ids.filter((assetId) => !this.held.has(assetId)).map((assetId) => ({ assetId, asset: bytes(assetId) }))
     if (fresh.every((f) => f.asset)) {
-      for (const { assetId, asset } of fresh) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, ...(mine.length > 0 && { mine }), ids })
+      for (const { assetId, asset } of fresh) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, id, ...(mine.length > 0 && { mine }), ids })
     }
 
     let { answer, order } = await this.post(request)
@@ -348,7 +352,7 @@ export class HttpBoardStore implements BoardStore {
         // Nothing is sent unless every missing image can be, so a refusal writes nothing.
         const supplied = answer.ids.map((assetId) => ({ assetId, asset: bytes(assetId) }))
         if (supplied.some((s) => !s.asset)) throw new MissingAssetError()
-        for (const { assetId, asset } of supplied) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, ...(mine.length > 0 && { mine }), ids })
+        for (const { assetId, asset } of supplied) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, id, ...(mine.length > 0 && { mine }), ids })
       } else break
       ;({ answer, order } = await this.post(request))
     }
@@ -400,10 +404,10 @@ export class HttpBoardStore implements BoardStore {
         return false
       }
       if (ops.length === 0) return false
-      request = { base: from.rev, rev, ops: compactOps(ops), at: Date.now() }
+      request = { base: from.rev, id, rev, ops: compactOps(ops), at: Date.now() }
     } else {
       if (untouched(board)) return false
-      request = { base: null, rev, text, at: Date.now() }
+      request = { base: null, id, rev, text, at: Date.now() }
     }
     const body = JSON.stringify(request)
     if (new TextEncoder().encode(body).length > CLOSING_LIMIT) return false

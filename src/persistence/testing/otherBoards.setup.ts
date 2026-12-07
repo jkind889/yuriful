@@ -23,6 +23,7 @@ const TAKES_FOLDERS =
 const FIRST_COPY = 'The first copy or "Copy it here too" (rules 30 to 33a, O1 to O10), which is about a folder with no board; a folder holding two other boards is not empty.'
 
 export const SINGLE_BOARD_TESTS: ReadonlyArray<{ file: string; test: RegExp; why: string }> = [
+  { file: 'src/persistence/boardActions.rules.test.ts', test: /^B40: after deleting the only board into the bin/, why: FIRST_COPY },
   { file: 'src/persistence/vaultCannotWrite.rules.test.ts', test: /^W1, W2 \(\w+ -> \w+\): creating missing boards\/ or assets\/ refused reports place/, why: TAKES_FOLDERS },
   { file: 'src/persistence/vaultCannotWrite.rules.test.ts', test: /^W1, W2, W4: HttpBoardStore reports the vault folder name alone/, why: TAKES_FOLDERS },
   { file: 'src/persistence/vaultCannotWrite.rules.test.ts', test: /^W6: (firstCopy|offerCopy) failing on /, why: FIRST_COPY },

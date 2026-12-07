@@ -137,7 +137,8 @@ describe('rule 28 and grid "Who may ask"', () => {
         body: new Uint8Array(writeCookie.body),
       })
       expect(w1.ok).toBe(true)
-      const afterW1 = await store.load()
+      // B20: the write retitled the board and its file followed; a new store finds it (a store that follows a rename is step 3d).
+      const afterW1 = await harness.store().load()
       expect(afterW1?.doc.title).toBe('Written with cookie')
 
       // Write with Origin = harness.url + bearer.
@@ -148,7 +149,7 @@ describe('rule 28 and grid "Who may ask"', () => {
         body: new Uint8Array(writeBearer.body),
       })
       expect(w2.ok).toBe(true)
-      expect((await store.load())?.doc.title).toBe('Written with bearer')
+      expect((await harness.store().load())?.doc.title).toBe('Written with bearer')
     })
   })
 
@@ -233,7 +234,8 @@ describe('rule 28 and grid "Who may ask"', () => {
         body: new Uint8Array(blockedWrite.body),
       })
       expect(w1.ok).toBe(true)
-      const afterW1 = await store.load()
+      // B20: the write retitled the board and its file followed; a new store finds it (a store that follows a rename is step 3d).
+      const afterW1 = await harness.store().load()
       expect(afterW1?.doc.title).toBe('No token script write')
 
       // No Origin, with cookie token -> answered.
@@ -248,7 +250,7 @@ describe('rule 28 and grid "Who may ask"', () => {
         body: new Uint8Array(write2.body),
       })
       expect(w2.ok).toBe(true)
-      expect((await store.load())?.doc.title).toBe('Cookie script write')
+      expect((await harness.store().load())?.doc.title).toBe('Cookie script write')
     })
   })
 

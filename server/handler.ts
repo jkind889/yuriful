@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
-import type { ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
+import type { ActionAnswer, ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { NEW_BOARD, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
@@ -43,7 +43,11 @@ const STATUS: Record<Exclude<SaveAnswer, { ok: true }>['error'], number> = {
   busy: 503,
   'cannot-write': 507, // rule W1: the folder refused the write; not a fault in Yuriful
   'bad-request': 400,
+  deleted: 410, // B32: the board lies in this computer's bin
 }
+
+/** The board actions of step 3b, by the last segment of `/api/boards/<file>/<action>`. */
+const ACTIONS = new Set(['rename', 'duplicate', 'delete'])
 
 class TooLarge extends Error {}
 
@@ -157,7 +161,7 @@ function tooLarge(res: ServerResponse, detail: string): void {
   send(res, 413, { ok: false, error: 'bad-request', detail })
 }
 
-const sendAnswer = (res: ServerResponse, answer: SaveAnswer | { ok: true; file: string }) => send(res, answer.ok ? 200 : STATUS[answer.error], answer)
+const sendAnswer = (res: ServerResponse, answer: SaveAnswer | ActionAnswer) => send(res, answer.ok ? 200 : STATUS[answer.error], answer)
 
 async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
@@ -206,6 +210,36 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       return send(res, 400, { ok: false, error: 'bad-request', detail: 'A save is JSON.' })
     }
     sendAnswer(res, await vault.save(name, body))
+  } else if (parts.length >= 3 && parts[0] === 'boards' && ACTIONS.has(parts[parts.length - 1]!)) {
+    // `/api/boards/<file>/rename`, `/duplicate` and `/delete` (Slice 3 plan, "Fixed for the tests").
+    if (!only('POST')) return
+    const action = parts[parts.length - 1]!
+    const name = boardName(parts.slice(1, -1).join('/'), false)
+    if (name === null) {
+      req.resume()
+      return
+    }
+    if (action === 'rename') {
+      let title: unknown
+      try {
+        const body = JSON.parse((await readBody(req, limits.save)).toString('utf8')) as { title?: unknown } | null
+        title = typeof body === 'object' && body !== null ? body.title : undefined
+      } catch (e) {
+        if (e instanceof TooLarge) return tooLarge(res, 'This title is too large.')
+        title = undefined
+      }
+      if (typeof title !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: 'A rename is JSON with the new title: { "title": "…" }.' })
+      sendAnswer(res, await vault.rename(name, title))
+    } else {
+      req.resume()
+      sendAnswer(res, await (action === 'duplicate' ? vault.duplicate(name) : vault.delete(name)))
+    }
+  } else if (parts.length >= 3 && parts[0] === 'bin' && parts[parts.length - 1] === 'restore') {
+    // `/api/bin/<bin>/restore`: the entry of this computer's bin by its whole name, which is a board file's name.
+    if (!only('POST')) return
+    req.resume()
+    const name = boardName(parts.slice(1, -1).join('/'), false)
+    if (name !== null) sendAnswer(res, await vault.restore(name))
   } else if (parts.length >= 2 && parts[0] === 'boards') {
     if (!only('GET')) return
     const name = boardName(parts.slice(1).join('/'), false)
@@ -253,7 +287,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
         return send(res, 400, { ok: false, error: 'bad-request', detail: 'An image comes after a line of JSON that says what it is.' })
       }
       const mine = Array.isArray(head.mine) ? head.mine.filter((m) => typeof m === 'string') : []
-      sendAnswer(res, await vault.putImage({ id: name, name: head.name, type: head.type, bytes: body.subarray(cut + 1) }, { base: head.base, mine, ids: head.ids }, board!))
+      sendAnswer(res, await vault.putImage({ id: name, name: head.name, type: head.type, bytes: body.subarray(cut + 1) }, { base: head.base, mine, ids: head.ids, id: head.id }, board!))
     }
   } else {
     send(res, 404, { ok: false, error: 'bad-request', detail: 'No such route.' })

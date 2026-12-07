@@ -68,6 +68,17 @@ export class BoardConflictError extends Error {
   }
 }
 
+/** B32: the sentence a tab shows when its board lies in this computer's bin. */
+export const BOARD_DELETED_MESSAGE = 'This board was deleted. Restore it from the board list to keep working on it.'
+
+/** B32: the board was deleted into this computer's bin. Nothing was written, and nothing is tried again. */
+export class BoardDeletedError extends Error {
+  constructor() {
+    super(BOARD_DELETED_MESSAGE)
+    this.name = 'BoardDeletedError'
+  }
+}
+
 /**
  * Yuriful's server could not be reached, or answered in a way that leaves open whether the save was
  * written (rule 29). Retry later.
@@ -124,7 +135,7 @@ export class UnstorableBoardError extends Error {
 /** Who made a recorded change to the board (agent canvas Slice 2 plan, rule 22). */
 export type EntryAuthor =
   | { kind: 'person'; device: string }
-  | { kind: 'yuriful'; why: 'import' }
+  | { kind: 'yuriful'; why: 'import' | 'duplicate' }
   | { kind: 'unrecorded' }
 
 /** What one successful save changed (agent canvas plan, rule 17). */

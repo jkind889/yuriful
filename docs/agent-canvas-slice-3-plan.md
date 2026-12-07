@@ -384,14 +384,46 @@ It waited until the branch could be pushed; on 7 December the owner allowed push
 
 Nothing in the app above low. Two things that differ from Windows and are as the rules say: a board file another program holds open is saved over without a "busy" notice (rule 17 is about Windows), and the reading command keeps double quotes inside a frame's name when run through npm.
 
+## Settled while 3b was built
+
+Built by Opus from the tests of its rules (60, by Neon), on `4623e162`; brought onto the commits since with a three-way merge that needed nothing settled by hand. Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (154 files, 3,642 passed, 48 skipped), and the whole browser suite (943 passed, none failed, in one run). With the renaming of a file after a change of title switched off on purpose, 96 tests in 12 files fail; restored.
+
+**How it is built.** One rule says whether a file's name is right for a title (`isNamedAfter`, on `boardFileName`). After every save that is written, `followTitle` renames the file, moves the board's waiting line to the new name and points the index of histories at it. `forBoard` finds the board a save or image is for: the named file first, then by id; it runs the save in that file's waiting line. Rename goes through the ordinary save path; duplicate reuses the code that names a new board; delete and restore move files with a retry while another program holds one. The bin holds `<time> <name>.board.jsonl` with `.history.jsonl` and `.copy.jsonl` beside it.
+
+**Decisions the implementer made,** each taken by the coordinator as within the plan:
+
+1. After a save the rename is tried once, without the two-second wait; a file another program holds keeps its name until the next save that writes (B21).
+2. A save that carries an id, to a name that now holds a different board, when that id is in no file: "changed outside". It never writes to the board that holds the name.
+3. A file from a newer Yuriful is refused as newer before any lookup by id, as before this step.
+4. Two deletions of one name within a second: the second is stamped a second later.
+5. Delete and restore check that the name is free and then move the file. Another program making that name in between is accepted, as it already is for a new board.
+6. A duplicate copies the original's lines after the first exactly; if that does not read back as a board it writes the board afresh.
+7. Deleting a board this computer never opened first records its first-open line, then moves it to the bin.
+8. A deleted board that could not be read has no id, so its history is not brought back by a restore; it stays in the bin and goes with the 30 days.
+9. Restoring a bin name that has no time in front answers 409, not 400.
+10. Renaming a board that names an image missing from `assets/` is refused as it cannot be saved, with "An image on this board is not in assets." A board in that state opens read-only today.
+11. The clock of the `now` option is used for the times in the history, in the bin, for the 30 days, and for the file's time after restore and duplicate.
+12. A file name stored with its accents apart is compared after putting them together, so it is not renamed for nothing.
+
+**Tests changed, with the reason.** In the new tests: three set-ups gained an empty `boards/` folder (a folder with only `assets/` is not a Yuriful folder), and three refusal tests open the board once before taking their snapshot (the first opening writes a history line, as settled in 3a). Changed to B20, because they said a later change of title leaves the file's name: the W1/W2/W4 store test in `vaultCannotWrite.rules.test.ts`, rule 22f in `vaultHistory.rules.test.ts`, rows 1 and 4 of `vaultRequests.rules.test.ts` (four loads go through a new store), and R1 in `vaultTab.test.ts`. **One test now covers less:** the contract test "a board changed since this tab loaded / load" keeps the title in its second save, because a load does not follow a renamed board until step 3c; the case it used to cover is to be restored there.
+
+**Breaks made on purpose (implementer), each restored:** a rename that leaves the history under its old entry fails 3 tests; a delete that leaves the history outside the bin fails 6; the 30 days compared with "more than" fails 6; the lookup by id switched off fails 66 in 15 files; a duplicate that keeps the original's id fails 6; a rename that does not wait for a save to the same board fails 3.
+
+**By hand (implementer),** on a new folder: a title typed in the page saved `First title.board.jsonl`; retitled "Album: rev 2?" it became `Album rev 2.board.jsonl` and the index of histories followed; a text added afterwards was saved into the renamed file. Through the routes: duplicate, rename of the copy, delete (file, history and copy in the bin, the list showing it), restore (back with its history, the bin empty), and after deleting again a save to the old name answered 410.
+
+**What a person could meet that the rules do not cover,** for the owner:
+
+- Until boards have addresses, Reload in a tab told "changed in another tab" opens the first board by file name. Since a board's file now follows its title, retitling can change which board that is.
+- Point 10: a board with a missing image cannot be retitled from the list. Step 3c has to show that sentence, or not offer Rename for it.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
 
 - **3-0: record today's single board.** *Done.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
-- **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days).
-- **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written").
+- **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days; saves that say which board they are for). *Built; review open.*
+- **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
 - **3d: the menu in the header** (B16 to B18).
 
 **Review:** Sol on xhigh, in its own copy, after each commit: first by using it as a person would (make five boards, rename them, open two in two tabs, delete and restore, do it again on a Mac with the folder shared), then adversarially for 3a and 3b, which touch saving. Findings are triaged with the `review-triage` skill.

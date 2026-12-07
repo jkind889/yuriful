@@ -4,7 +4,7 @@ import { withSizes } from '../model/sizes.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, SaveState } from '../model/types.ts'
-import { ABSENT, BoardConflictError, NewerBoardError, VaultUnreachableError } from './boardStore.ts'
+import { ABSENT, BoardConflictError, BoardDeletedError, NewerBoardError, VaultUnreachableError } from './boardStore.ts'
 import type { AssetBytes, BoardStore, OpEntry, RevisionToken } from './boardStore.ts'
 
 export interface AutosaverOptions {
@@ -249,9 +249,10 @@ export class Autosaver {
       if (ops) this.base = { board: doc, revision: token }
     } catch (e) {
       if (this.disabled || this.disposed) return // switched off while the save was in flight; its reason stays visible
-      if (e instanceof BoardConflictError || e instanceof NewerBoardError) {
+      if (e instanceof BoardConflictError || e instanceof NewerBoardError || e instanceof BoardDeletedError) {
         // Never overwrite, never retry: what is stored now is the truth, and it is not ours.
-        const message = e instanceof NewerBoardError ? NEWER_BUILD_MESSAGE : e.outside ? OUTSIDE_CHANGE_MESSAGE : CONFLICT_MESSAGE
+        // B32: a board deleted into this computer's bin says so, and how to get it back.
+        const message = e instanceof BoardDeletedError ? e.message : e instanceof NewerBoardError ? NEWER_BUILD_MESSAGE : e.outside ? OUTSIDE_CHANGE_MESSAGE : CONFLICT_MESSAGE
         this.disable(message)
         this.opts.onConflict?.(message)
         return

@@ -795,7 +795,10 @@ describe('rules W1, W2, and W4: HttpBoardStore and Autosaver', () => {
 
         // Release -> the same whole-board save succeeds (W4).
         const t3 = await store.save(wholeDoc, t2, none)
-        const boardBytesAfterWhole = fs.readFileSync(boardPath)
+        // B20: that save gave the board a new title, so its file now follows it.
+        const wholePath = firstBoardFilePath(harness.folder)!
+        expect(path.basename(wholePath)).toBe('Whole board save.board.jsonl')
+        const boardBytesAfterWhole = fs.readFileSync(wholePath)
         const historyAfterWhole = await harness.history()
 
         // 4. Image upload refused in assets/ (POST /api/save must not be sent).
@@ -815,7 +818,7 @@ describe('rules W1, W2, and W4: HttpBoardStore and Autosaver', () => {
         expect(seenImg.some((r) => r.url.endsWith('/save'))).toBe(false)
         expect(listDirEntries(assetsDir)).toEqual([])
         expect(listTempFiles(assetsDir)).toEqual([])
-        expect(fs.readFileSync(boardPath).equals(boardBytesAfterWhole)).toBe(true)
+        expect(fs.readFileSync(wholePath).equals(boardBytesAfterWhole)).toBe(true)
         expect(await harness.history()).toEqual(historyAfterWhole)
 
         // Release -> the same save with the image succeeds and loads back with exact bytes (W4).

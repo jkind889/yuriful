@@ -43,7 +43,7 @@ export interface VaultHarness {
   device: string
 }
 
-export async function startVault(folder?: string, opts?: { device?: string }): Promise<VaultHarness> {
+export async function startVault(folder?: string, opts?: { device?: string; now?: () => number }): Promise<VaultHarness> {
   const dir = folder ?? fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-vault-'))
   let server: http.Server | null = null
   let vault: Vault | null = null
@@ -71,7 +71,7 @@ export async function startVault(folder?: string, opts?: { device?: string }): P
   async function start(): Promise<void> {
     if (server) throw new Error('This vault is already running.')
     await closed
-    const v = await Vault.open(dir, { device: opts?.device, onStep })
+    const v = await Vault.open(dir, { device: opts?.device, now: opts?.now, onStep })
     const handler = createVaultHandler(v)
     const s = http.createServer((req, res) => {
       res.setHeader('Connection', 'close') // a restarted server is never reached through a connection of the one before

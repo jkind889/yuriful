@@ -643,7 +643,10 @@ describe('rules 21, 22, 22d, 22f, 23: authors, line endings, and compact history
       const t2 = await store.save(b2, loaded!.token, none, makeEntry(b1, b2, loaded!.token, harness.device))
       expect(tokensMatch(t2, loaded!.token)).toBe(false)
 
-      const rewrittenText = fs.readFileSync(boardPath, 'utf8')
+      // B20: the save retitles the board, so its file follows the new title.
+      const savedPath = firstBoardFilePath(harness.folder)!
+      expect(path.basename(savedPath)).toBe('Saved after CRLF.board.jsonl')
+      const rewrittenText = fs.readFileSync(savedPath, 'utf8')
       expect(rewrittenText.includes('\r\n')).toBe(false)
 
       const histAfterSave = await assertHistoryInvariant(harness, true, 'rule 22f after save following CRLF')
