@@ -17,6 +17,7 @@
     "test:e2e:install": "playwright install chromium"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "fabric": "^7.4.0",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-history": "^1.5.2",

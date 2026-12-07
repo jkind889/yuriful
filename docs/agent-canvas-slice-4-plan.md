@@ -510,6 +510,20 @@ Built by Opus from the tests of its rules; merged and checked by the coordinator
 
 **Follows in Slice 3:** `e2e/vaultSizes.spec.ts` starts Yuriful on a folder and is not yet in either list of the single-board recording; it joins the second shape when step 3a is merged.
 
+## Settled while the tests of 4d were written
+
+The tests of the rules were written by Neon (`server/readingTools.rules.test.ts`, `server/mcp.rules.test.ts`, and `server/mcp.testkit.ts`, which speaks the protocol by hand, one JSON message a line, without the protocol's library, so that the tests show any client can use the tools). Where the plan was silent the coordinator settled these:
+
+- **What a tool's text is.** When the command would print: the line of R26, a blank line, then what the command prints, character for character, its last line feed too. When the command would refuse: the line of R26, a blank line, then the command's sentence without the line feed the command ends it with, and `isError` true.
+- **Arguments.** A call with no arguments at all is a call with none given. An argument that is missing, is not a string, or is empty is refused in one sentence that names the argument; a `query` of nothing but spaces counts as empty. Nothing is ever thrown for an argument. Arguments a tool does not take are ignored.
+- **The schema of `list_boards`** is an object with no properties; `required` may be left out.
+- **A tool that is not one of the five,** asked for over the protocol, gets what `callTool` gives: a result with `isError` true and the sentence, so that the agent reads what went wrong. `server/mcp.ts` adds no rule of its own.
+- **Ending.** When its input ends the server stops with code 0.
+- **Output.** In `mcp` mode `server/yuriful.mjs` does not collect output to print at the end: the protocol writes to standard output as it goes, each message one line ending in a line feed and never a carriage return, and nothing else is written there, not by Vite's loader either. Errors go to the error stream.
+- **The command's own words.** The usage text says `npm run --silent yuriful -- …` (the finding of the review of 4b), and its line for `mcp` no longer says the tools are not in this build. The test of 4b that expected that sentence is replaced by the tests of this step.
+
+**What R41's package brings.** `@modelcontextprotocol/sdk` 1.32.2 adds 84 packages to the 319 Yuriful had (worked out in a scratch folder before anything was installed). None runs a script when installed. Most of them are there for the library's other ways of speaking the protocol, which Yuriful does not use: a web server (`express`, with about fifty small packages of its own), a second one (`hono`), and a sign-in library (`jose`). Yuriful uses only the part that reads and writes lines on standard input and output; no port is opened and nothing is fetched. The alternative, for the owner: speak the protocol by hand in `server/mcp.ts` (about 150 lines: `initialize`, `ping`, `tools/list`, `tools/call`), adding no package, with Yuriful then keeping up with changes to the protocol itself. Because everything the tools do is in `server/readingTools.ts`, changing from one to the other later touches one file and the package list.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
