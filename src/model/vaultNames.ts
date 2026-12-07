@@ -64,6 +64,12 @@ function extensionOf(type: string, ownExt: string): string {
 export const reducedId = (id: string): string => String(id).replace(/[^\p{L}\p{N}]/gu, '')
 
 /**
+ * An id as a board's reading form writes it after `^` (agent canvas Slice 4, "The Markdown
+ * itself"): like `reducedId`, its letters and digits of any script, and its hyphens as well.
+ */
+export const anchorId = (id: string): string => String(id).replace(/[^\p{L}\p{N}-]/gu, '')
+
+/**
  * A file name as rule 12 reads it: the name part before the last `-` before the extension, the id
  * part after it, and the extension with its dot ('' when there is none). Null when it has no `-`.
  */

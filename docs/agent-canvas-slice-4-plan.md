@@ -335,11 +335,43 @@ The test writer (Neon) raised these. Where a test was written to another reading
 
 **Found by this:** a saved board does not say how tall a text is when it grows with its words, nor how large an image is when it is not cropped; only the browser knows both. Ordering by where things sit needs both. Put to the owner as "store it" or "estimate it"; the owner chose to store it (6 December). Rules Z1 to Z11 below, step 4a-0.
 
+## Settled while 4a-1 was built
+
+Built by Opus from the tests of its rules; merged and checked by the coordinator (lint, typecheck, 2,706 unit tests of which 58 are the rules of this step, build). Six breaks made on purpose were each noticed by the tests: the last card of each frame left out, `*` not escaped, the order ignored for cards in no frame, a caption written a second time as its own card, the anchor put directly under a list, the wire lines left out.
+
+**Where it lives.** `src/model/reading/boardToMarkdown.ts` walks the board; `src/model/reading/blocksToMarkdown.ts` writes a text's words and is kept apart so that note files (Slice 5) build on it and do not get a second writer. `anchorId` sits beside `reducedId` in `src/model/vaultNames.ts`.
+
+**Chosen by the implementer where the plan was silent, each pinned by a test:**
+
+- An order that leaves an id out, gives one back twice, or gives back one it was not handed stops with an error that names the id. A wrong order can never silently drop a card from the reading form.
+- The order is asked for every group, an empty one too, and is handed ids in stacking order, back to front.
+- The start-of-line escapes apply where the words of a paragraph begin, also after `- ` or `> `. They do not apply to words that follow `#` on a heading's line, nor to a wire's target or an image's name, which sit in the middle of a line.
+- A mark that carries on into the next run stays open: bold "a " then bold italic "b" is `**a *b***`. A run that is only spaces closes a mark it does not carry, so two links with a plain space between them stay two links.
+- Code that starts or ends with a backtick gets a space inside each fence.
+- A paragraph of only spaces is left out, as an empty one is. An empty heading is its `#` marks alone; an empty list item is its marker alone.
+- The first block of a list item goes on the marker's line, whatever kind it is.
+- A line break inside a title, a frame's name or an image's name is written as a space. A carriage return alone inside words is a space; in a code block it is a line feed.
+- `&` is escaped before anything shaped like a character name (`&name;`, `&#38;`, `&#x26;`), real or not.
+- A caption goes with its image wherever the caption's own frame says it is. A card whose frame does not exist is written under "Not in a frame".
+
+**Known limits of the reading form.** All are about how a Markdown *viewer* draws the file; the words and their order are right in every one, and an agent reading the text gets them all. None is fixed: each needs an unusual card.
+
+- A list item that is empty and sits directly under a line of words (`- a` and under it an empty bullet, as Tab on an empty item makes) shows "a" as a heading in a viewer. The same when a caption starts with an empty bullet: "Caption:" is shown as a heading.
+- A numbered list that starts above 1 inside another list's item is shown run together with the line above it.
+- A task whose first block is a list or a code block shows that block as the task's words.
+- A heading in a card that ends in a space and `#` loses the `#` in a viewer.
+- A line of a code block that reads `^abc` looks like an anchor to something scanning line by line.
+- Italic or bold that touches punctuation next to a letter (`a*(b)*c`) shows its asterisks.
+- A paragraph that starts with four or more spaces is shown as code; up to three leading spaces are not shown.
+- A caption whose words are a table's dividing line (`|---|`) is shown as a table with "Caption:".
+
+**A gap in the tests, known:** the test that taking the backslashes away gives the words back cannot notice an escape that is missing; the tests that expect exact text do, and those caught the break.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
 
-- **4a-1: a board as Markdown** (R8 to R20). Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
+- **4a-1: a board as Markdown** (R8 to R20). *Built; review open.* Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
 - **4a-0: the board says how big its cards are** (Z1 to Z11). The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
 - **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice of order, and for 4a-0. Its examples become literal tests.
 - **4b: outline, one part, find, and the command** (R21 to R30). Starts after 4a-1; until 4a-2 lands it orders by plain rows (R5), as a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
