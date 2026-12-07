@@ -365,7 +365,24 @@ Nothing above low: **the review of 3a is closed.** The reviewer gave no labels; 
 
 **For the owner: an alternative to B24's wording.** B24 carries a history to a renamed file "while no file of that name is left". It could instead carry it whenever the file under the old name is no longer that board, that is, holds a different id. This would cover finding 2 and a case two computers can produce once step 3b renames files: a board left as "Untitled board" here is titled on another computer, a new board is started there, and both arrive together. It adds one condition to the choice of history and the tests of it, with a review of saving. Not built; step 3b is briefed with B24 as written, and its own renames tell the history directly.
 
-**The pass on the Macs.** It waited until the branch could be pushed. On 7 December the owner allowed pushing the unfinished branch for this, and the pass was started on `seoyeon` at `0e17d278`; its result is recorded when it returns.
+### The pass on a Mac
+
+It waited until the branch could be pushed; on 7 December the owner allowed pushing the unfinished branch for this.
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on `seoyeon` (macOS 27.2.1, arm64, Node 22.23.5, npm 10.9.9, Playwright's Chromium), in a scratch clone of `0e17d278`, on ports 5180 to 5189, with a new browser profile. It covered step 3a and, of Slice 4, the stored sizes, the reading command and the agent tools.
+
+**What held.** Five boards made on the canvas and gathered in one folder, among them "Café références", one titled in Japanese, "Album: rev 2?" and two that share a title: on the two that were edited (a note, an image, a frame, undo, redo) each save changed only that board, its own copy and its history, and the image added; everything else kept its hash and its time of last writing. Reload, close and reopen, and restart kept the work, and both histories replayed to the saved files. The list gave the five rows most recently written first, and left out dot-files, a folder and a loose text file. A file name with an accent stored either way was listed, loaded, saved and opened again by the name the list gave. A file renamed while Yuriful was stopped, also in the case of its letters only, kept its history. Renamed while its tab was open, the next edit said "changed outside Yuriful" and wrote nothing; a reload opened the renamed file and its history carried on. `boards/` and `assets/` copied into a new folder opened, with only new state of this computer made. Two tabs on an empty folder made two boards, as the README says. Stopped in the middle of typing, by either signal, the saved part was on disk and the rest was saved from the open tab after the restart; a second start on the folder was refused. The reading command gave the same with Yuriful stopped and running, took names with and without the ending, by title, in another case and with the accent typed either way, and refused the shared title with both files. All five agent tools matched the command, and the process ended with its input. In all five fonts each text's stored height was within 0.01 of what the page drew; a reload rewrote nothing, and editing one card changed only that card's record.
+
+**Checks there, each run once:** lint, typecheck and build passed. Unit tests: 3,435 passed, 2 failed, 73 skipped. Folder browser tests (`e2e/vault*.spec.ts`, `copyOffer`, `firstCopy`, `leaveSettles`): 170 passed, 21 failed, 3 skipped.
+
+**Findings, with the coordinator's priority.**
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | A save or image over the size limit is refused before the whole request is read, so on macOS the sender can see a broken connection and not the refusal. The 2 failed unit tests are this, once in each shape of the recording | Low | The limit is 64 MiB for a save and 512 MiB for an image. The next request is answered and the folder is unchanged. Already found by the Mac pass of Slice 2 and recorded there | Dismissed; known limit |
+| 2 | The 21 failed browser tests are 7 tests in 3 shapes that press Control+A to select what is in a field. In Chromium on a Mac that moves the caret to the start; Command+A selects | Not a fault of the app | The same steps with Command+A gave what each test expects | Recorded. The tests assume the Windows key; changing them to the key of the computer they run on would make a Mac run clean. Not done |
+
+Nothing in the app above low. Two things that differ from Windows and are as the rules say: a board file another program holds open is saved over without a "busy" notice (rule 17 is about Windows), and the reading command keeps double quotes inside a frame's name when run through npm.
 
 ## Slices
 

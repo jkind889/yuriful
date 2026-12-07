@@ -693,3 +693,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 ## The owner's answers (7 December 2026)
 
 - **`find` matches a word inside a longer word** ("rain" finds "grain"): fine as it is. **On the watch list:** it is to be used on real boards before anything firmer is decided, so matching whole words only stays open and is not built. Step 4e, search on the board list, uses the same matching.
+
+## The pass on a Mac (7 December 2026)
+
+The stored sizes (4a-0), the reading command (4b) and the agent tools (4d) were tried on `seoyeon` together with step 3a of Slice 3, and nothing in the app was found above low. The record is in `docs/agent-canvas-slice-3-plan.md` under "The pass on a Mac".
