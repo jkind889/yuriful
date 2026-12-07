@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { OTHER_BOARDS_SPECS, otherBoardsPlaces, SINGLE_BOARD_SPEC_TESTS } from './src/persistence/testing/otherBoardsShape.ts'
 
 /**
  * Real-browser regression tests (see e2e/). Each test gets a fresh browser context,
@@ -36,6 +37,15 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'], channel, viewport: { width: 1280, height: 800 } },
     },
+    // Step 3-0 of the Slice 3 plan: the specs that open a board in a folder, again, on a folder that also
+    // holds two other boards (src/persistence/testing/otherBoardsShape.ts holds the switch; e2e/vaultProcess.ts seeds them).
+    ...otherBoardsPlaces(process.env).map((place) => ({
+      name: `chromium, other boards ${place}`,
+      testMatch: OTHER_BOARDS_SPECS.map((spec) => `**/${spec}`),
+      grepInvert: SINGLE_BOARD_SPEC_TESTS.length > 0 ? SINGLE_BOARD_SPEC_TESTS.map((t) => t.title) : undefined,
+      metadata: { otherBoards: place },
+      use: { ...devices['Desktop Chrome'], channel, viewport: { width: 1280, height: 800 } },
+    })),
   ],
   webServer: {
     command: `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,

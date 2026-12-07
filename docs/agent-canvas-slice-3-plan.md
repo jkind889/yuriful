@@ -149,11 +149,40 @@ The test writer (Neon) raised these; each is settled here so that the implemente
 - **Whether a folder has a board** (B40, and the first copy and offer of Slice 2) is told to the tab by the list: no rows means no board. A row in any state counts; the bin does not. `chooseStore` asks for the list where it read `board` from `GET /api/vault`, in this same step.
 - **The old routes go in this step.** `GET /api/board` and `POST /api/save` answer "No such route", and the tab uses the new ones. Until step 3c gives boards their addresses, the tab opens the board it opens today: the first in file-name order.
 
+## Settled while 3-0 was built
+
+Built by Opus; merged and checked by the coordinator on the merged tree: lint, typecheck, the unit tests (2,945 passed, 57 skipped), the build, and the whole browser suite (860 passed). No app code changed.
+
+**What the recording is.** Every test that starts Yuriful on a folder runs in two shapes: on a folder holding only its own board, and on a folder that also holds two other boards the test never touches. Board A has a frame, a photo and a note, with the photo's file in `assets/`; board B has two notes. Every test of the second shape ends by checking that the two boards and the image are as they were, in bytes and in the time they were last written, and that no other file in the folder carries either board's name or id (no history of them, no copy, no temporary file). Plain `npm test` and `npm run test:e2e` run both shapes, so the recording cannot be skipped by accident, and a guard test fails when a new test file starts a vault and is in neither list.
+
+**The switch for step 3a** is one line, `OTHER_BOARDS_PLACES` in `src/persistence/testing/otherBoardsShape.ts`: `['after']` today, `['after', 'before']` in 3a. Today's code opens the first board file in name order, so only "after" can pass on it. With the switch flipped on today's code, 142 of the 227 unit tests of the second shape fail and 26 of the 35 browser tests, ten of them because the test's save overwrote the other board: that is what 3a has to put right.
+
+**How many tests it covers.** Second shape, unit: 227 run, of which 152 have the two boards in their folder and 75 never make a board of their own (refusals of a folder or a token, a new board that writes nothing, plain helpers). 49 are left in the first shape only, each named with its reason in `otherBoards.setup.ts`. Second shape, browser: 35 run, 8 left out by title.
+
+**Left in the first shape only, and why:**
+
+- *The test takes its own board out of `boards/`* (3): today's code then opens one of the other boards. These become tests of the many-boards rules in 3a.
+- *The test lists `boards/` and expects only its own board* (14 unit, 4 browser).
+- *The test lists `assets/` and expects only its own images* (22 unit, 2 browser): the other board's photo is counted. **Taken by the coordinator:** these are not left out for good. The first thing step 3a does, before it changes any app code, is to give these tests the two boards without the photo, and to see them pass on today's code. They are the tests of saving an image, which 3a changes.
+- *The first copy and "Copy it here too"* (10 unit, 2 browser, and the whole of `firstCopy`, `copyOffer`): about a folder with no board.
+- *`server/vaultCommand.rules.test.ts` and `e2e/vaultFolders.spec.ts`:* about folders that are missing, empty or not Yuriful's, and they never make a board.
+
+**Chosen by the implementer:**
+
+- The two boards arrive when the test's own board appears, not when the folder is made: on today's code an empty folder that holds two other boards opens one of them. Step 3a puts them there from the start.
+- The check also notices a board written again with the same bytes, through the time it was last written.
+- The boards that sort after start with a full-width tilde (U+FF5E), which sorts after every name the tests use; the ones that sort before start with "!".
+- In the second shape's own test processes, four file functions and the vault's request methods are wrapped, to place the boards and to check a folder before a test removes it. Nothing the app runs is wrapped.
+
+**Checked by breaking it on purpose (implementer):** a server that writes every other board file again with the same bytes after a save fails 77 unit tests and 18 browser tests, all in the second shape; a server that opens the last board file in name order fails 140 and 26.
+
+**Seen once, not from this change:** the two-tabs test (`e2e/vault.spec.ts:648`) once did not load its page within 20 seconds while the implementer's computer was busy; it passed six times of six after, and in the coordinator's run of the whole suite.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
 
-- **3-0: record today's single board.** Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
+- **3-0: record today's single board.** *Built; review open.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25).
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days).
 - **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`.

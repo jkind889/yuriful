@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -10,6 +10,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { ReadBoardFile } from '../src/model/boardFile.ts'
+import { otherBoardsProblems, seedWhenOwnBoardExists, watchFolder } from '../src/persistence/testing/otherBoards.ts'
+import type { OtherBoardsPlace } from '../src/persistence/testing/otherBoardsShape.ts'
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const READY_TIMEOUT_MS = 45_000
@@ -223,6 +225,40 @@ export interface VaultProcess {
   cleanup(): Promise<void>
 }
 
+/**
+ * Step 3-0 of the Slice 3 plan: the place of the two other boards when this test runs in the second
+ * shape (a project of playwright.config.ts carries it as `metadata.otherBoards`), or null.
+ */
+function otherBoardsPlaceOfThisTest(): OtherBoardsPlace | null {
+  const place = (test.info().project.metadata as { otherBoards?: unknown } | undefined)?.otherBoards
+  return place === 'after' || place === 'before' ? place : null
+}
+
+/**
+ * The second shape: the two other boards of `src/persistence/testing/otherBoards.ts` go into the folder
+ * as soon as it holds a board of the test's own (at once for a seeded board, otherwise when the server
+ * has written the first one, looked for every 25 ms), and `check` says what touched them. The server
+ * runs in another process, so the board can be seen a moment after it is written, never before.
+ */
+function otherBoardsFor(folder: string): { stop(): void; check(): string[] } {
+  const place = otherBoardsPlaceOfThisTest()
+  if (place === null) return { stop() {}, check: () => [] }
+  watchFolder(folder)
+  let timer: NodeJS.Timeout | null = null
+  if (!seedWhenOwnBoardExists(folder, place)) {
+    timer = setInterval(() => {
+      if (seedWhenOwnBoardExists(folder, place) && timer) clearInterval(timer)
+    }, 25)
+  }
+  return {
+    stop() {
+      if (timer) clearInterval(timer)
+      timer = null
+    },
+    check: () => otherBoardsProblems(folder),
+  }
+}
+
 export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise<VaultProcess> {
   const parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-e2e-vault-'))
   const folderName = opts.folderName ?? 'Studio Vault'
@@ -245,10 +281,12 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
     }
   }
 
+  const others = otherBoardsFor(folder)
   let current: SpawnedHandle | null = null
   try {
     current = await spawnAndAwaitReady(folder, port, extraArgs)
   } catch (err) {
+    others.stop()
     try {
       fs.rmSync(parentDir, { recursive: true, force: true })
     } catch {
@@ -316,15 +354,19 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
       lastReadyLine = current.readyLine
     },
     async cleanup() {
+      let touched: string[]
       try {
         await killCurrent()
       } finally {
+        others.stop()
+        touched = others.check()
         try {
           fs.rmSync(parentDir, { recursive: true, force: true })
         } catch {
           /* best-effort temp cleanup */
         }
       }
+      expect(touched, 'the two other boards in the folder were touched').toEqual([])
     },
   }
 }
