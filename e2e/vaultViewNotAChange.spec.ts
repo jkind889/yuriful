@@ -166,6 +166,17 @@ async function closeThroughLeaveWarning(page: Page): Promise<void> {
   await expect.poll(() => page.isClosed(), { timeout: 5_000 }).toBe(true)
 }
 
+/**
+ * The view the board is drawn at now: the scene layer's own transform. The zoom readout changes as
+ * soon as the view does, but the layer takes the new view only at the canvas's next render.
+ */
+async function drawnView(page: Page): Promise<{ zoom: number; panX: number; panY: number }> {
+  const transform = await page.locator('.scene-world').evaluate((el) => (el as HTMLElement).style.transform)
+  const m = /^matrix\(([^)]*)\)$/.exec(transform)?.[1]?.split(',').map(Number)
+  if (!m || m.length !== 6 || m.some((n) => !Number.isFinite(n))) return { zoom: NaN, panX: NaN, panY: NaN }
+  return { zoom: m[0]!, panX: m[4]!, panY: m[5]! }
+}
+
 async function spacePan(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
   await page.keyboard.down('Space')
   await drag(page, from, to)
@@ -564,9 +575,19 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
 
         await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
         await expect(page.locator('.zoom-readout')).toHaveText('125%')
-        // Measured from after the zoom: zooming about the centre moves this card up and left, against the pan.
+        // Measured from after the zoom has been drawn: zooming about the centre moves this card up and
+        // left, against the pan.
+        await expect.poll(async () => (await drawnView(page)).zoom).toBe(1.25)
+        const viewZoomed = await drawnView(page)
         const boxZoomed = await itemBoxRelativeToCanvas(page, seed.anchorId)
         await spacePan(page, { x: 640, y: 400 }, { x: 820, y: 510 })
+        // Measured once the whole pan has been drawn: a space pan moves the view by the pointer's travel.
+        await expect
+          .poll(async () => {
+            const v = await drawnView(page)
+            return { zoom: v.zoom, dx: Math.round(v.panX - viewZoomed.panX), dy: Math.round(v.panY - viewZoomed.panY) }
+          })
+          .toEqual({ zoom: 1.25, dx: 180, dy: 110 })
         const boxMoved = await itemBoxRelativeToCanvas(page, seed.anchorId)
         expect(Math.hypot(boxMoved.x - boxZoomed.x, boxMoved.y - boxZoomed.y)).toBeGreaterThan(100)
 

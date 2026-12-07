@@ -209,12 +209,23 @@ describe('rule 28e: to the tab, Yuriful on another folder is Yuriful not running
         ;(h as (typeof timers)[number]).live = false
       },
     })
+    // Each timer starts one save. A try made by itself keeps the status at "error" while it runs, so the
+    // status cannot say when it has ended: the save's own promise settling does.
+    const saves = vi.spyOn(tab, 'save')
     const fire = async () => {
       const live = timers.filter((t) => t.live)
       expect(live).toHaveLength(1)
+      const before = saves.mock.calls.length
       live[0]!.live = false
       live[0]!.fn()
-      await vi.waitFor(() => expect(saver.state.kind).not.toBe('saving'))
+      await vi.waitFor(
+        () => {
+          expect(saves.mock.calls).toHaveLength(before + 1)
+          expect(saves.mock.settledResults[before]?.type).not.toBe('incomplete')
+        },
+        { timeout: 4000 },
+      )
+      // The saver's own handling of the answer (a new timer, or the saved status) follows in later ticks.
       for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
       return live[0]!.ms
     }
