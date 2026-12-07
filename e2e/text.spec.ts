@@ -25,6 +25,7 @@ import {
   storedDoc,
   undoButton,
   waitSaved,
+  withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
 
@@ -120,7 +121,7 @@ async function open(page: Page, objects: unknown[], view: View = UNIT) {
 const byId = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no object ${id}`)
-  return found
+  return withoutSizes(found)
 }
 async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
   await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
@@ -252,7 +253,7 @@ test.describe('a stored formatted text', () => {
 
     await undoButton(page).click()
     await storedWhen(page, (d) => byId(d, 'rich').left === 100)
-    expect((await storedDoc(page)).objects).toEqual(before.objects)
+    expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
     await redoButton(page).click()
     await storedWhen(page, (d) => byId(d, 'rich').left === 200)
     expect((await storedDoc(page)).objects).toEqual(moved.objects)
@@ -872,14 +873,14 @@ test.describe('IME composition', () => {
 })
 
 test.describe('a plain text', () => {
-  test('created with the Text tool is stored with exactly the old keys', async ({ page }) => {
+  test('created with the Text tool is stored with exactly the old keys, then the height it is drawn at', async ({ page }) => {
     const { errors, at } = await open(page, [])
     await page.keyboard.press('t')
     await page.mouse.click(at(300, 300).x, at(300, 300).y)
     await page.keyboard.type('just words')
     await page.keyboard.press('Escape')
     const done = await storedWhen(page, (d) => d.objects.length === 1)
-    expect(Object.keys(done.objects[0]!)).toEqual(['id', 'left', 'top', 'angle', 'type', 'text', 'fontSize', 'width'])
+    expect(Object.keys(done.objects[0]!)).toEqual(['id', 'left', 'top', 'angle', 'type', 'text', 'fontSize', 'width', 'drawnHeight'])
     expect(done.objects[0]!.text).toBe('just words')
     expect(errors).toEqual([])
   })

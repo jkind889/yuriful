@@ -22,6 +22,7 @@ import { APP_READY_MS,
   waitSaved,
 } from './helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'
+import { withoutSizes } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 const PIC = { id: 'a1', name: 'pic.png', width: 200, height: 120 }
@@ -88,7 +89,7 @@ test.describe('a board saved by milestone 1', () => {
     const at = await sceneToPage(page, UNIT)
     await drag(page, at(400, 260), at(450, 300))
     const edited = await storedWhen(page, (d) => d.objects[0]!.left === 350)
-    expect(edited).toEqual({ ...legacyBoard(), objects: [{ ...IMAGE, left: 350, top: 240 }, TEXT] })
+    expect(withoutSizes(edited)).toEqual({ ...legacyBoard(), objects: [{ ...IMAGE, left: 350, top: 240 }, TEXT] })
     expect(Object.keys(edited)).toEqual(['version', 'title', 'objects', 'viewport'])
     const row = await rawRow(page)
     expect(row.version).toBe(1)

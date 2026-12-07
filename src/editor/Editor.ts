@@ -61,6 +61,7 @@ import { canReorderLayered, reorderLayered } from '../model/layers.ts'
 import type { LayerDropSide, LayerOp } from '../model/layers.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
+import type { SizeMeasure } from '../model/sizes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
 import { fitImageScale, fitViewport, screenToScene, zoomAround } from '../model/viewport.ts'
 import type { Point, Rect, Size } from '../model/viewport.ts'
@@ -623,6 +624,7 @@ export class Editor {
     this.autosaver = new Autosaver({
       store,
       getDoc: () => this.getDoc(),
+      measure: (next) => this.sizeMeasure(next),
       bytes: (id) => this.assets.bytes(id),
       onConflict: (message) => this.enterReadOnly(message, true),
       onStatus: (save) => {
@@ -892,6 +894,30 @@ export class Editor {
     const scene = this.gesture ? this.gesture.base : this.crop ? this.crop.base : this.snapshot()
     const { appearance, title } = this.state
     return { version: DOC_VERSION, title, ...scene, viewport: this.getViewport(), ...((appearance.style || appearance.presets) && { appearance }) }
+  }
+
+  /**
+   * What the cards of `next` (the board a save is about to store) measure right now (rules Z1 to Z7
+   * of the Slice 4 plan): a text's height as its card is drawn, in board units, the sheet's on paper,
+   * before rotation, when the card is laid out from that very record (`DomScene.drawnHeightOf`); an
+   * image's original size in pixels once it is decoded. Null where the editor cannot say.
+   */
+  private sizeMeasure(next: BoardDoc): SizeMeasure {
+    const texts = new Map<string, TextRecord>()
+    for (const o of next.objects) if (o.type === 'text') texts.set(o.id, o)
+    return {
+      textHeight: (id) => {
+        const rec = texts.get(id)
+        return rec && !this.disposed ? this.scene.drawnHeightOf(rec) : null
+      },
+      imageSize: (assetId) => {
+        const el = this.disposed ? undefined : this.assets.get(assetId)
+        // As the scene layer sizes the picture it draws (`renderImage`).
+        const width = (el?.naturalWidth || el?.width) ?? 0
+        const height = (el?.naturalHeight || el?.height) ?? 0
+        return width > 0 && height > 0 ? { width, height } : null
+      },
+    }
   }
 
   /**

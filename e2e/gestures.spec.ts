@@ -20,6 +20,7 @@ import {
   storedDoc,
   undoButton,
   waitSaved,
+  withoutSizes,
 } from './helpers.ts'
 import type { StoredObject, View } from './helpers.ts'
 
@@ -141,7 +142,7 @@ test.describe('cancelling', () => {
       await drag(page, at(CENTRE.x + 137, CENTRE.y - 53), at(CENTRE.x, CENTRE.y))
       await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(300)
     }
-    expect((await storedDoc(page)).objects).toEqual(before) // no drift after ten gestures
+    expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before)) // no drift after ten gestures
     for (let i = 0; i < 10; i++) {
       await expect(undoButton(page)).toBeEnabled()
       await undoButton(page).click()
@@ -372,7 +373,7 @@ test.describe('scaling', () => {
     await undoButton(page).click()
     await waitSaved(page)
     await expect.poll(async () => byId((await storedDoc(page)).objects, 'txt').fontSize).toBe(300)
-    expect((await storedDoc(page)).objects).toEqual(before) // exact pre-gesture records
+    expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before)) // exact pre-gesture records
     await expect(undoButton(page)).toBeDisabled()
 
     await redoButton(page).click()

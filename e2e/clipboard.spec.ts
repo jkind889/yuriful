@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
 
 /**
@@ -65,7 +65,7 @@ test('copy a card and paste it over another frame: it belongs there, identical, 
   await page.keyboard.press('Control+v')
   await expect.poll(async () => (await objects(page)).length).toBe(4)
   const [r, , , copy] = await objects(page)
-  expect(r).toEqual(board.objects[0])
+  expect(withoutSizes(r)).toEqual(board.objects[0])
   expect(copy).toMatchObject({ type: 'text', text: REVIEW_TEXT, blocks: REVIEW, fontSize: 18, width: 380, frameId: 'U' })
   expect(copy!.id).not.toBe('r')
   expect(copy!.left + 380 / 2).toBeCloseTo(800, 0) // centred on the pointer

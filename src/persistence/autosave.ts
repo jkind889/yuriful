@@ -1,6 +1,8 @@
 import { diffBoards } from '../model/ops.ts'
 import type { BoardState, Op } from '../model/ops.ts'
-import { DEFAULT_TITLE } from '../model/types.ts'
+import { withSizes } from '../model/sizes.ts'
+import type { SizeMeasure } from '../model/sizes.ts'
+import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, SaveState } from '../model/types.ts'
 import { ABSENT, BoardConflictError, NewerBoardError, VaultUnreachableError } from './boardStore.ts'
 import type { AssetBytes, BoardStore, OpEntry, RevisionToken } from './boardStore.ts'
@@ -9,6 +11,12 @@ export interface AutosaverOptions {
   store: BoardStore
   /** Called at save time, so it must reflect the board that should be durable right now. */
   getDoc: () => BoardDoc
+  /**
+   * What the cards measure at the moment of a save, for the board `getDoc` gave (rules Z1 to Z7 of
+   * the Slice 4 plan). Every board this saver hands to the store goes through `withSizes` with the
+   * board as last saved; without a measurer nothing is measured and the sizes already saved are kept.
+   */
+  measure?: (next: BoardDoc) => SizeMeasure
   /** Original bytes of every image this session has seen; the store re-stores any that are missing. */
   bytes: AssetBytes
   onStatus: (s: SaveState) => void
@@ -35,6 +43,9 @@ export const OUTSIDE_CHANGE_MESSAGE =
 
 /** Rule 29: how long to wait before trying again a save that could not reach Yuriful, by attempt; the last repeats. */
 export const UNREACHABLE_RETRY_MS: readonly number[] = [2000, 4000, 8000, 16000, 30000]
+
+/** Measures nothing: every card keeps the size it was saved with, or none (rule Z7). */
+const UNMEASURED: SizeMeasure = { textHeight: () => null, imageSize: () => null }
 
 /** A board and the revision that holds it: what the next save's entry starts from. */
 interface Base {
@@ -152,7 +163,7 @@ export class Autosaver {
     const { store } = this.opts
     if (store.sendClosing && this.hasUnsavedChanges) {
       try {
-        store.sendClosing(this.opts.getDoc(), this.token)
+        store.sendClosing(this.boardToSave(), this.token)
       } catch {
         /* the save below still runs */
       }
@@ -192,6 +203,22 @@ export class Autosaver {
   }
 
   /**
+   * The board a save hands to the store: the editor's board with the sizes of its cards (rules Z1 to
+   * Z7 of the Slice 4 plan), worked out against the board as last saved (`base`, the one the next
+   * entry starts from). Sizes never hold a save back: if working them out fails, the board goes
+   * without new ones. A failure of `getDoc` itself is the caller's, as before.
+   */
+  private boardToSave(): BoardDoc {
+    const next = this.opts.getDoc()
+    try {
+      const saved: BoardDoc | null = this.base ? { version: DOC_VERSION, ...this.base.board, viewport: next.viewport } : null
+      return withSizes(saved, next, this.opts.measure?.(next) ?? UNMEASURED)
+    } catch {
+      return next
+    }
+  }
+
+  /**
    * The operations from `base` to `doc`, or null when they cannot be worked out (rule 26: the
    * save then goes ahead without an entry). Never throws.
    */
@@ -210,7 +237,7 @@ export class Autosaver {
     if (!(automatic && this.status.kind === 'error')) this.setStatus({ kind: 'saving' })
     try {
       // One board is both compared and saved: a change made after this line belongs to the next save.
-      const doc = this.opts.getDoc()
+      const doc = this.boardToSave()
       const base = this.base
       const ops = this.listFor(base, doc)
       const entry: OpEntry | undefined = base && ops && ops.length > 0 ? { ops, author: { kind: 'person', device: '' }, at: this.now(), base: base.revision } : undefined

@@ -8,7 +8,7 @@ import { idOf, imageDataOf } from './objects.ts'
 import { canvasOf, dragBy, press, release, tick } from './testing/drive.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import type { Canvas, FakeObject } from './testing/fakeFabric.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, deferred } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, deferred, withoutSizes } from './testing/fakes.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 
@@ -79,7 +79,8 @@ function helpers(editor: Editor, store: SpyStore, canvas: Canvas) {
   const committed = () => (editor as unknown as { history: { canUndo: boolean } }).history.canUndo
   const sel = () => editor.getState().selection
   const activeIds = () => canvas.getActiveObjects().map((o) => idOf(o as never))
-  const lastSaved = (id: string) => store.saves.at(-1)?.doc.objects.find((o) => o.id === id) as ImageRecord | undefined
+  // As saved, without the original's size a save now adds (rule Z2 of the Slice 4 plan): these tests are about the image's place, scale and crop.
+  const lastSaved = (id: string) => withoutSizes(store.saves.at(-1)?.doc.objects.find((o) => o.id === id) as ImageRecord | undefined)
   return { editor, store, canvas, obj, doc, live, rec, cropping, canUndo, committed, sel, activeIds, lastSaved }
 }
 
@@ -346,7 +347,7 @@ describe('what a save sees (M6)', () => {
     const saved = b.store.saves.at(-1)!.doc
     expect(saved.title).toBe('Renamed mid-crop')
     expect(saved.viewport.zoom).toBe(2)
-    expect(saved.objects).toEqual([img('P', 100, 50, { crop })])
+    expect(withoutSizes(saved.objects)).toEqual([img('P', 100, 50, { crop })])
     expect(b.cropping()).toBe(true) // the save did not end crop mode
 
     b.editor.applyCrop()
@@ -368,7 +369,7 @@ describe('what a save sees (M6)', () => {
     b.store.saveGate = null
     gate.resolve()
     await flush()
-    expect(b.store.saves[0]!.doc.objects).toEqual([img('P', 100, 50)])
+    expect(withoutSizes(b.store.saves[0]!.doc.objects)).toEqual([img('P', 100, 50)])
     expect(b.lastSaved('P')?.crop).toEqual({ x: 0, y: 0, width: 100, height: 100 })
   })
 })

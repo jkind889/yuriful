@@ -3,7 +3,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { AUTOSAVE_QUIET_MS, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -75,7 +75,7 @@ const unlockButton = (page: Page) => inspector(page).getByRole('button', { name:
 const obj = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no stored object ${id}`)
-  return found as StoredBoard['objects'][number] & { locked?: unknown }
+  return withoutSizes(found as StoredBoard['objects'][number] & { locked?: unknown })
 }
 const frameOf = (doc: StoredBoard, id: string) => {
   const found = (doc.frames ?? []).find((f) => f.id === id)

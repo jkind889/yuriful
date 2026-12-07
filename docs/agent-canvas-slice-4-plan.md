@@ -487,12 +487,35 @@ Built by Opus from the tests of its rules; merged and checked by the coordinator
 
 Nothing above low is left open: **the review of 4b is closed.** The one medium finding is a change of words in two documents and one usage text; it is looked at again where those are built (4c and 4d), not in a round of its own.
 
+## Settled while 4a-0 was built
+
+Built by Opus from the tests of its rules; merged and checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (132 files, 3,072 passed, 35 skipped), and the whole browser suite (two whole runs, each 876 passed and 1 failed, a different test each time. The first was `e2e/card-height.spec.ts:1446`, where the page was refused because the address was in use; it then passed 40 of 40. The second was `e2e/text.spec.ts:635`, where a pasted word landed at the end of the text and not at the caret; alone it then passed 300 of 300, as it did on the commit before. Counting every repeat, it failed 2 of 435 runs with this change and 0 of 380 without, which does not settle whether the change is the cause, so the reviewer is asked to look at the caret after a click into a text).
+
+**Where a save gets its sizes.** The saver is the tab's one path for both kinds of storage. Every board it hands to a store, the closing save too, first goes through `withSizes` with the board as last saved. If working the sizes out fails, the board is saved as it is. A text's height is the one the scene layer measured for that card when it last drew it: the outer box, the sheet on paper, before rotation, in board units, so the zoom never enters into it. An image's size is the loaded picture's own. The save that brings a milestone 1 board into the newest shape is left as it was and adds no sizes.
+
+**By hand (implementer), read from the board file after each save:** a typed note 97.02; wrapped 198.69; made narrower 368.14; paper off 332.14; paper on 368.14; a dropped 320 by 200 image stored as 320 by 200, and still so after a crop; undo, undo, redo left both as they were; edited at 156% zoom the note stored 435.92 while its box on screen was 681.13, which is 435.92 times 1.5625. On a board written without sizes, panning, zooming and Fit to content left the file's bytes unchanged; moving one card then gave every card its size.
+
+**Chosen by the implementer where the plan was silent:**
+
+- A text that cannot be measured answers nothing when fonts are still loading, when the card is held in the middle of a gesture, or when the layer's copy of the card differs in layout from the record being saved. The last stops a save that lands during a drag of a side handle from storing a height measured at the width under the pointer.
+- A card scrolled out of view does have a height: the layer draws it briefly to measure it, as it already did.
+- A measured size is rounded to two decimals, as lengths are, and never rounded again.
+- `boxOf` for a text with a fixed height uses the height the canvas really draws for it.
+
+**Tests brought in line (Z3 means a stored card now carries a size).** Sizes depend on the fonts of the computer, and most tests that compare stored cards are about other fields, so those comparisons leave the three fields out (`withoutSizes` in the unit fakes and in the browser helpers): eleven unit files and twenty-three browser specs. Nothing else in any comparison changed. Three were made stricter and expect the size itself: the card-height tests, the entries test, and "created with the Text tool is stored with exactly these keys", which now names `drawnHeight`. One browser test still compares a stored board after redo with the earlier stored one, sizes and all, and passes: a redo measures the same height.
+
+**Breaks made on purpose (implementer), each restored:** `withSizes` returning the board unchanged fails 36 unit tests and all 8 browser tests of the sizes; measuring every card again at every save fails 3 unit tests and one browser test; a view-only save filling sizes in fails the rule's unit test and V7's; measuring the inner body and not the sheet fails 1 unit and 4 browser tests; measuring at the screen's zoom fails 1 unit test. Two of these were at first not noticed by any browser test (the view-only save, the zoom), so two browser tests were added (`e2e/sizes.spec.ts`), each seen to fail under its break.
+
+**Known limit.** A save that lands while a side handle of a text with unsaved changes is being dragged, when the drag is then cancelled, leaves that text with the height it had, or none, until it next changes.
+
+**Follows in Slice 3:** `e2e/vaultSizes.spec.ts` starts Yuriful on a folder and is not yet in either list of the single-board recording; it joins the second shape when step 3a is merged.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
 
 - **4a-1: a board as Markdown** (R8 to R20). *Done.* Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
-- **4a-0: the board says how big its cards are** (Z1 to Z11). The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
+- **4a-0: the board says how big its cards are** (Z1 to Z11). *Built; review open.* The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
 - **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice of order, and for 4a-0. Its examples become literal tests.
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Starts when step 3b of Slice 3 is settled, since both change what a save does and what rename and delete do.

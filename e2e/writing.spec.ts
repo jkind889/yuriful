@@ -28,6 +28,7 @@ import {
   storedDoc,
   undoButton,
   redoButton,
+  withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, StoredObject } from './helpers.ts'
 
@@ -119,7 +120,7 @@ async function open(page: Page, objects: unknown[], frames: unknown[] = []) {
 const byId = (doc: StoredBoard, id: string): StoredObject & Record<string, unknown> => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no object ${id}`)
-  return found as StoredObject & Record<string, unknown>
+  return withoutSizes(found as StoredObject & Record<string, unknown>)
 }
 const texts = (doc: StoredBoard) => doc.objects.filter((o) => o.type === 'text') as Array<StoredObject & Record<string, unknown>>
 async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {

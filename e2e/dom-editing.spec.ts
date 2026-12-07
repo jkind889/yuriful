@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Browser, CDPSession, Page } from '@playwright/test'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton } from './helpers.ts'
+import { fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -416,8 +416,8 @@ function without(r: Record<string, unknown>, omit: Omitted): Record<string, unkn
 }
 
 function expectSameRecords(domIn: readonly Record<string, unknown>[], fabricIn: readonly Record<string, unknown>[], where: string, omit: Omitted = new Set()): number {
-  const dom = domIn.map((r) => without(r, omit))
-  const fabric = fabricIn.map((r) => without(r, omit))
+  const dom = withoutSizes(domIn).map((r) => without(r, omit))
+  const fabric = withoutSizes(fabricIn).map((r) => without(r, omit))
   expect(dom.map((r) => r.id), where).toEqual(fabric.map((r) => r.id))
   let worst = 0
   dom.forEach((d, i) => {

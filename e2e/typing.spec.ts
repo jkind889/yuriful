@@ -7,7 +7,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -39,7 +39,7 @@ async function open(page: Page, objects: unknown[], opts: { clipboard?: boolean 
 const byId = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no object ${id}`)
-  return found
+  return withoutSizes(found)
 }
 async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
   await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)

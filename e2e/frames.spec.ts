@@ -22,6 +22,7 @@ import {
   storedDoc,
   undoButton,
   waitSaved,
+  withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'
 
@@ -161,7 +162,7 @@ const title = (page: Page) => page.locator('.inspector-title')
 const obj = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no stored object ${id}`)
-  return found
+  return withoutSizes(found)
 }
 const frameOf = (doc: StoredBoard, id: string) => {
   const found = (doc.frames ?? []).find((f) => f.id === id)
@@ -394,7 +395,7 @@ test.describe('moving and resizing frames', () => {
     await expect(undoButton(page)).toBeDisabled() // one step for the frame and everything it carried
     const undone = await storedWhen(page, (d) => frameOf(d, 'A').left === 300)
     expect(undone.frames).toEqual(before.frames)
-    expect(undone.objects).toEqual(before.objects)
+    expect(withoutSizes(undone.objects)).toEqual(withoutSizes(before.objects))
 
     await redoButton(page).click()
     const redone = await storedWhen(page, (d) => frameOf(d, 'A').left === 420)
@@ -484,7 +485,7 @@ test.describe('moving and resizing frames', () => {
       await drag(page, o.at(823, 571), o.at(700, 500))
       await storedWhen(page, (d) => frameOf(d, 'A').width === 400)
     }
-    expect(await storedDoc(page)).toEqual(before) // frame and member records exact after six gestures
+    expect(withoutSizes(await storedDoc(page))).toEqual(withoutSizes(before)) // frame and member records exact after six gestures
     await waitSaved(page)
 
     const untouched = await snapshotIdb(page)
@@ -557,7 +558,7 @@ test.describe('moving and resizing frames', () => {
     await expect(status(page)).toContainText('Saved on this device')
     const after = await storedDoc(page)
     expect(after.frames).toEqual(before.frames)
-    expect(after.objects).toEqual(before.objects)
+    expect(withoutSizes(after.objects)).toEqual(withoutSizes(before.objects))
   })
 
   test('a frame resized alone changes freely, leaves its contents alone, and releases what it no longer contains', async ({ page }) => {
@@ -570,7 +571,7 @@ test.describe('moving and resizing frames', () => {
     await drag(page, o.at(700, 500), o.at(560, 420)) // bottom-right handle: 400 x 300 -> 260 x 220, not proportional
     let doc = await storedWhen(page, (d) => frameOf(d, 'A').width === 260)
     expect(frameOf(doc, 'A')).toEqual({ ...A, width: 260, height: 220 }) // top-left corner fixed
-    expect(doc.objects).toEqual(before.objects) // the member did not move, scale, or change owner
+    expect(withoutSizes(doc.objects)).toEqual(withoutSizes(before.objects)) // the member did not move, scale, or change owner
 
     await drag(page, o.at(560, 420), o.at(420, 290)) // 120 x 90: the member's centre is now outside
     doc = await storedWhen(page, (d) => frameOf(d, 'A').width === 120)
@@ -594,7 +595,7 @@ test.describe('moving and resizing frames', () => {
     await page.keyboard.press('Delete')
     const doc = await storedWhen(page, (d) => d.version === 1)
     expect(doc).not.toHaveProperty('frames')
-    expect(doc.objects).toEqual([image('member', 350, 250)]) // the image remains, loose
+    expect(withoutSizes(doc.objects)).toEqual([image('member', 350, 250)]) // the image remains, loose
     expect(await dbVersion(page)).toBe(2) // the database is not demoted
 
     await undoButton(page).click()
@@ -868,7 +869,7 @@ test.describe('frame panel and toolbar', () => {
     await withContents(page).click()
     await expect(title(page)).toHaveText('3 objects')
     await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-    expect(await storedDoc(page)).toEqual(before) // selecting records nothing
+    expect(withoutSizes(await storedDoc(page))).toEqual(withoutSizes(before)) // selecting records nothing
     await expect(undoButton(page)).toBeDisabled()
 
     // Bottom-right corner of the selection (the frame is its bounding box) dragged inward: 1000 -> 750 wide.
@@ -906,7 +907,7 @@ test.describe('frame panel and toolbar', () => {
 
     await undoButton(page).click()
     await storedWhen(page, (d) => frameOf(d, 'A').width === 1000)
-    expect((await storedDoc(page)).objects).toEqual(before.objects) // exact pre-gesture records
+    expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects)) // exact pre-gesture records
     expect((await storedDoc(page)).frames).toEqual(before.frames)
     await redoButton(page).click()
     await storedWhen(page, (d) => frameOf(d, 'A').width !== 1000)
@@ -956,7 +957,7 @@ async function expectStableThroughUndoRedoReload(page: Page, before: StoredBoard
   await storedWhen(page, (d) => !changed(d))
   const undone = await storedDoc(page)
   expect(undone.frames).toEqual(before.frames)
-  expect(undone.objects).toEqual(before.objects) // exact pre-gesture records
+  expect(withoutSizes(undone.objects)).toEqual(withoutSizes(before.objects)) // exact pre-gesture records
   await redoButton(page).click()
   await storedWhen(page, changed)
   const redone = await storedDoc(page)
@@ -1069,7 +1070,7 @@ test.describe('gestures on a frame', () => {
     const during = await storedDoc(page)
     expect(during.title).toBe('Renamed mid-drag')
     expect(during.frames).toEqual(before.frames) // not the half-dragged frame
-    expect(during.objects).toEqual(before.objects) // nor its half-carried member
+    expect(withoutSizes(during.objects)).toEqual(withoutSizes(before.objects)) // nor its half-carried member
 
     await page.mouse.up()
     const after = await storedWhen(page, (d) => frameOf(d, 'A').left === 450)

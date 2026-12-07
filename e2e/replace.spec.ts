@@ -8,7 +8,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { FileChooser, Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton } from './helpers.ts'
+import { AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -51,7 +51,7 @@ const toast = (page: Page) => page.locator('.toast')
 const obj = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no stored object ${id}`)
-  return found as StoredObject & { assetId: string; locked?: unknown }
+  return withoutSizes(found as StoredObject & { assetId: string; locked?: unknown })
 }
 async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
   await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)

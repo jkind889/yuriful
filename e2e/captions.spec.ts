@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, storedDoc } from './helpers.ts'
+import { albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, storedDoc, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -11,7 +11,10 @@ const focusedEdit = async (page: Page) => {
   const edit = await editedText(page)
   return edit?.focused ? edit.value : null
 }
-const object = (board: StoredBoard, id: string) => board.objects.find((item) => item.id === id)!
+/** A record of the board itself, for a fixture to change. */
+const record = (board: StoredBoard, id: string) => board.objects.find((item) => item.id === id)!
+/** A record without the sizes a save measures, to compare. */
+const object = (board: StoredBoard, id: string) => withoutSizes(record(board, id))
 const errors = new WeakMap<Page, string[]>()
 
 test.afterEach(({ page }) => expect(errors.get(page) ?? []).toEqual([]))
@@ -40,7 +43,7 @@ async function select(page: Page, ...ids: string[]) {
 
 async function undoRedo(page: Page, before: StoredBoard, after: StoredBoard, expectFirstStep = true) {
   await button(page, 'Undo').click()
-  await expect.poll(async () => (await storedDoc(page)).objects).toEqual(before.objects)
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
   await expect.poll(async () => (await storedDoc(page)).frames).toEqual(before.frames)
   if (expectFirstStep) await expect(button(page, 'Undo')).toBeDisabled()
   await button(page, 'Redo').click()
@@ -356,7 +359,7 @@ test('image-only duplication copies its caption and selects just the new image',
 })
 
 test('a locked caption still follows, and survives deletion detached at its last position', async ({ page }) => {
-  const before = await fixture(page, (doc) => { object(doc, 'caption').locked = true })
+  const before = await fixture(page, (doc) => { record(doc, 'caption').locked = true })
   const at = await sceneToPage(page, before.viewport)
   await select(page, 'front')
   await expect(button(page, 'Edit caption')).toBeDisabled()
@@ -426,7 +429,7 @@ for (const exit of editExits) {
 }
 
 test('a caption above its image grows upward while typing and preserves its side across undo and reload', async ({ page }) => {
-  const before = await fixture(page, (doc) => Object.assign(object(doc, 'caption'), { top: 112.88, captionSide: 'top' }))
+  const before = await fixture(page, (doc) => Object.assign(record(doc, 'caption'), { top: 112.88, captionSide: 'top' }))
   await select(page, 'front')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Enter') // enters a newline in the caption
@@ -452,7 +455,7 @@ test('a caption above its image grows upward while typing and preserves its side
 
 test('side captions keep their width and use the upright image edges after movement', async ({ page }) => {
   const before = await fixture(page, (doc) => {
-    Object.assign(object(doc, 'caption'), { captionSide: 'right', left: 370, top: 150, width: 114 })
+    Object.assign(record(doc, 'caption'), { captionSide: 'right', left: 370, top: 150, width: 114 })
     doc.objects.push({ ...object(doc, 'caption'), id: 'left-caption', text: 'Back', captionOf: 'back', captionSide: 'left', left: 296, top: 154 })
   })
   const at = await sceneToPage(page, before.viewport)
@@ -467,7 +470,7 @@ test('side captions keep their width and use the upright image edges after movem
 })
 
 test('loading a stored placement displays it in place and leaves the row untouched', async ({ page }) => {
-  const before = await fixture(page, (doc) => Object.assign(object(doc, 'caption'), { left: 790, top: 340, captionSide: 'top' }))
+  const before = await fixture(page, (doc) => Object.assign(record(doc, 'caption'), { left: 790, top: 340, captionSide: 'top' }))
   const saved = await snapshotIdb(page)
   const at = await sceneToPage(page, before.viewport)
   await page.mouse.click(at(826, 354).x, at(826, 354).y)
@@ -479,7 +482,7 @@ test('loading a stored placement displays it in place and leaves the row untouch
 
 test('a glyph wider than a tiny image can widen its caption, and deleting it shrinks the caption again', async ({ page }) => {
   const before = await fixture(page, (doc) => {
-    Object.assign(object(doc, 'front'), { scaleX: 0.07, scaleY: 0.07 })
+    Object.assign(record(doc, 'front'), { scaleX: 0.07, scaleY: 0.07 })
     doc.objects = doc.objects.filter((o) => o.id !== 'caption')
   })
   await select(page, 'front')
@@ -537,7 +540,7 @@ test('a second mouse button does not settle the drag, a mid-drag save sees the b
   await title.fill('Album spread, retitled')
   await title.press('Enter')
   const mid = await savedAfter(page, (doc) => doc.title !== before.title)
-  expect(mid.objects).toEqual(before.objects)
+  expect(withoutSizes(mid.objects)).toEqual(withoutSizes(before.objects))
   await page.setInputFiles('input[type=file]', imageFile('Mid-gesture.png', 100, 70))
   await expect(page.getByText('Mid-gesture.png', { exact: true })).toHaveCount(0)
   await page.mouse.up()

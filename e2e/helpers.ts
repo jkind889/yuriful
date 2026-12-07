@@ -418,6 +418,22 @@ export async function storedDoc(page: Page): Promise<StoredBoard> {
   return JSON.parse((await snapshotIdb(page)).doc) as StoredBoard
 }
 
+const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight']
+
+/**
+ * A stored value with the sizes a save measures for each card (a growing text's `drawnHeight`, an
+ * image's `sourceWidth` and `sourceHeight`) taken out, at any depth: for a test of what a save stores
+ * besides them, as the measured height depends on the browser's fonts. The sizes have tests of their own
+ * (`src/model/sizes.rules.test.ts`, `src/editor/Editor.sizes.test.ts`, `e2e/vaultSizes.spec.ts`).
+ */
+export function withoutSizes<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v: unknown) => withoutSizes(v)) as T
+  if (typeof value !== 'object' || value === null) return value
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value)) if (!SIZE_KEYS.includes(k)) out[k] = withoutSizes(v)
+  return out as T
+}
+
 export function dbVersion(page: Page): Promise<number> {
   return page.evaluate(
     () =>
