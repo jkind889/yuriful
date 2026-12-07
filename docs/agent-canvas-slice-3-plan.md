@@ -178,6 +178,48 @@ Built by Opus; merged and checked by the coordinator on the merged tree: lint, t
 
 **Seen once, not from this change:** the two-tabs test (`e2e/vault.spec.ts:648`) once did not load its page within 20 seconds while the implementer's computer was busy; it passed six times of six after, and in the coordinator's run of the whole suite.
 
+## Settled before the tests of 3b were written
+
+The coordinator settled these so that the tests of B19 to B36 can be written from this document. Each is the plain reading of a rule or of "Fixed for the tests". One point is open and waits for the owner; it is last.
+
+**What the four routes answer.**
+
+- `POST /api/boards/<file>/rename` `{ title }` answers `{ ok: true, file }` with the file's name afterwards. It changes the title of the board as it is saved in the folder (B23): one line in this computer's history, a new revision, and then the file follows the title by B20. The title is settled by the rule the name field uses, not a second copy of it. A title the board already has writes nothing and answers `{ ok: true, file }`.
+- `POST /api/boards/<file>/duplicate` answers `{ ok: true, file }` with the copy's file.
+- `POST /api/boards/<file>/delete` answers `{ ok: true, file }` with the name of the entry in the bin, which is what `DeletedRow.bin` shows and what restore takes.
+- `POST /api/bin/<bin>/restore` answers `{ ok: true, file }` with the restored file's name.
+- **Refusals are a save's,** with a save's status codes: `busy` after the wait of rule 17, `cannot-write`, `newer`, `bad-request` for a name that is not a plain file name, and 409 `conflict` with `outside: true` for a board file or a bin entry that is not there. Rename and duplicate refuse a board that is from a newer Yuriful or cannot be read, with what a save to that board answers today. Delete refuses a newer board and takes one that cannot be read (B10).
+- Rule 28 and 28d hold on all four routes, as on every other.
+- Each takes its turn in the board's own waiting line (B38), so it never runs in the middle of a save to that board.
+
+**Renaming (B19 to B26).**
+
+- **When a file's name is right (B20).** After a save that was written, the file's name without `.board.jsonl` is right when it is exactly what `boardFileName` gives for the title with no other file in the way, or that followed by a space and a number from 2 up. Case counts: "Moodboard" retitled "moodboard" becomes `moodboard.board.jsonl`. Otherwise the file is renamed to what `boardFileName` gives among the other files in `boards/`; the board's own file is not in its own way, and the bin is not in anybody's way.
+- **B21.** A rename that cannot be done leaves the save answered `ok` with the old name in `file`; the next save that is written tries again.
+- **The history follows at once (B24).** A rename Yuriful makes itself moves this computer's record of the board in the same step: no second history, no line lost.
+- **What was true before and now changes.** Until this step a later change of title did not rename the file. Tests that say so are changed to B20 by the implementer, who lists them.
+
+**The bin (B27 to B34).**
+
+- A deleted board is `.yuriful/local/<this computer>/bin/<time> <file>`, `<time>` being the server's clock in UTC to the second, as `2026-12-06T22-10-05Z`. This computer's history of the board and its own copy lie beside it, and every file of one deletion begins with `<time> ` and the board file's name without its ending. The tests fix the name of the board's file in the bin and nothing more about the others.
+- **Delete** writes no line in the history and takes the board out of the index of histories. Images are not touched (B28).
+- **In the list,** `deleted` rows are `{ bin, title, deleted }`: the title as it was when deleted, `deleted` in milliseconds since the epoch, most recently deleted first.
+- **A tab on a deleted board (B32).** While the bin holds an entry for a file name and `boards/` holds no file of that name, a save or an image for that name answers HTTP 410 `{ ok: false, error: 'deleted' }` and writes nothing; a load answers `gone`. The tab goes read-only with "This board was deleted. Restore it from the board list to keep working on it." The link to the list comes with step 3c.
+- **Restore** puts the file under the name its title gives now, numbered when that is taken, with its history and its own copy. It writes no line in the history. The file's time of last writing is the time of the restore, so the board is first in the list.
+- **The 30 days (B31).** When Yuriful starts and each time the list is asked for, every entry whose `<time>` lies 30 times 24 hours or more before the clock is removed with all its files. One millisecond less and it stays. Nothing else removes anything from the bin.
+- **The clock** is an option of the server that the tests set (named `now`, giving milliseconds), so that 30 days pass in a test.
+- **B33** needs nothing built: a file that goes from `boards/` any other way is in no bin, and the list's `deleted` does not show it.
+- **B40.** A folder whose only boards are in the bin has no board: the list has no rows and the first copy is offered.
+
+**Duplicating (B35, B36).**
+
+- The copy is made from the file as it is in `boards/`: the same lines after the first, a new board id that no file and no bin entry holds, and the title "`<title>` copy". That title is taken when a board in `boards/` (not the bin) has it, compared whatever the case; then it is "`<title>` copy 2", "copy 3" and so on. A copy of "Sleeves copy" is "Sleeves copy copy".
+- Its file is named from its title (B19). Nothing is written to `assets/`.
+- Its history has one line, whose author is Yuriful and whose `base` is null.
+- It is the most recently written file, so it is first in the list (B36).
+
+**Open, for the owner: a save to a name Yuriful itself has just renamed away from.** One tab changes the title, so the file is renamed; a second tab on the same board then edits and saves to the old name. B23 says rule 34 applies (changed in another tab). As built in 3a a name that is not there is "changed outside Yuriful" (rule 35), and a save does not say which board it is for. Two ways to make B23 hold: every save and image carries its board's id, and a name that is not there is looked up by that id, as a new board's lost answer is today (B4a); or the server remembers, while it runs, the names it renamed away from. The first also lets an open tab carry on after a file was renamed by hand or by another computer, which today turns it read-only. The tests leave these cases unwritten until the owner has chosen.
+
 ## Review of 3-0
 
 **Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `5dfd3e04`, by reading the mechanism and by breaking the server on purpose, one break at a time. The question put to it: when step 3a is built on this, will the recording notice the mistakes that matter?
