@@ -200,8 +200,14 @@ async function runVaultCommand(
   args: readonly string[],
   timeoutMs = 30_000,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  // The tests judge the command's own words. With both NO_COLOR (from the person's shell) and
+  // FORCE_COLOR (set by Playwright for its workers), Node prints its own warning on stderr first.
+  const env = { ...process.env }
+  delete env.NO_COLOR
+  delete env.FORCE_COLOR
   const child = spawn(process.execPath, ['server/vault.mjs', ...args], {
     cwd: REPO_ROOT,
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   })
