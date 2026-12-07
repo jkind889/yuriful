@@ -245,9 +245,29 @@ Built by Opus from the tests of its rules, on `b4a095b7`; brought onto the commi
 
 **What a person could meet that the rules do not cover,** for the owner:
 
-- The second new board of point 1 cannot be reached from the page until step 3c.
+- Of the two new boards of point 1, the page opens "Untitled board 2" after a reload, because that file comes first by name; the other cannot be reached from the page until step 3c.
 - A board taken away outside while its tab reloads: the tab quietly opens the next in name order.
 - The list is ordered by when a board last changed; the tab opens the first by file name. Step 3c replaces the second with the board this browser opened last.
+
+## Review of 3a
+
+### First review, by using it
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copies of `d345ce26` and of the commit before, in Chromium, reading every file under `boards/`, `assets/` and `.yuriful/` with its hash and time of last writing after each step.
+
+**What held.** Five boards made on the canvas and gathered in one folder: over nine saves on two of them (a note, an image, a frame, an undo), each save changed only its own board, its own copy and its own history, and one new image where one was added; the three other boards and all five first images kept their hashes and times. Reloading, closing and reopening the tab, and restarting Yuriful kept the work. The two histories replayed exactly. A file renamed outside kept its history; renamed and retitled, it gained one line credited to the other computer. A rename or removal of the open board's file while the tab was open refused the next save as changed outside, and the edit stayed in the tab until reload. Two files of one id got a history each. Files that are not boards, dot-files and folders with a board's ending were left out. A file held open on Windows was `busy` in the list, opened read-only, and recovered with Reload or Retry once let go. With one board's file held, a save to another board answered in 12 ms. The first copy and "Copy it here too" each made one board, one image and one history line, also with two tabs racing; a folder that already held a board offered no copy at load. Coming from the build before: the board opened, the first edit saved, the old history was left byte for byte and a new one begun; the old build then opened and saved the same folder again. Browser storage, the refusal of a folder that is not Yuriful's, the refusal of a second start, and the reading command on the five-board folder while Yuriful ran were as before.
+
+**Findings, with the coordinator's priority.**
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | With "Copy it here too" left showing in one tab, a board is started and saved in a second tab on the same empty folder; pressing the button in the first then copies anyway. The folder holds both boards, each with its history; the page opens the one first by name | Low | Needs an empty folder, a browser that has copied before, two tabs, and the button pressed after working in the other tab. Nothing is lost: both boards are in the folder, and the copied board is also still in the browser. It does go past B40 (a copy only while the folder holds no board), by a rare path | Dismissed; known limit in the README. The reviewer called it medium |
+| 2 | The answer to a new board's first save is lost, and before the next save another program holds the new file open: the next save makes a second file with the same board id | Low | Two things going wrong at once. Both files stay; without the held file the lost answer recovers into one file | Dismissed; known limit in the README |
+| 3 | Two tabs on an empty folder make "Untitled board" and "Untitled board 2", and after a reload the page opens "Untitled board 2", which comes first by file name. The plan and the README said the first one opens | Low | The behaviour is the rule (first by file name) until step 3c; the sentence was wrong, and a person gets no hint that the two tabs are two boards | Sentences corrected in the README and here. Nothing in the app changed |
+| 4 | The README said that after another tab copies, an edit in the first tab turns it read-only. It now saves as a board of its own | Low | A sentence left from the single board; the behaviour is B4 | Sentence corrected |
+| 5 | Expected behaviour said an image sent the old way is answered 404; it is 400, as the plan settled | Low | The coordinator's own slip in the document | Sentence corrected |
+
+Nothing above low. The second review, which reads the code and tries to make one board's save reach another board, follows, because this step changes how everything is saved.
 
 ## Slices
 
