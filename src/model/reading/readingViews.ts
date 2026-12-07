@@ -134,26 +134,35 @@ export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order }: Boa
 }
 
 /**
- * Which board a name means (R25): the file's name exactly, with or without `.board.jsonl`; then the
- * file's name whatever the case; then the title whatever the case. The first step that matches
- * anything decides. A board that cannot be read has a null title and is found by its file only.
+ * Which board a name means (R25). Names are compared whatever the case and however their accents
+ * are stored.
+ *
+ * 1. A board's whole file name, `.board.jsonl` included, names that file and nothing else. (Two
+ *    files whose names differ only in case can exist on some disks: the one spelt exactly as asked
+ *    is meant, and when neither is, nothing is picked.)
+ * 2. Any other name is compared with every board's file name without its ending and with every
+ *    board's title. Exactly one board fitting, either way, is that board; a board fitting both ways
+ *    counts once.
+ * 3. More than one board fitting picks none: the sentence lists their whole file names, in name order.
+ *
+ * A board that cannot be read has a null title and is found by its file only.
  */
 export function whichBoard(rows: ReadonlyArray<{ file: string; title: string | null }>, wanted: string): Found<{ file: string }> {
+  type Row = (typeof rows)[number]
   const stem = (file: string) => (file.endsWith(BOARD_EXT) ? file.slice(0, -BOARD_EXT.length) : file)
-  const exact = wanted.normalize('NFC')
   const loose = folded(wanted)
-  const steps: Array<(row: { file: string; title: string | null }) => boolean> = [
-    (row) => [row.file, stem(row.file)].some((name) => name.normalize('NFC') === exact),
-    (row) => [row.file, stem(row.file)].some((name) => folded(name) === loose),
-    (row) => row.title !== null && folded(row.title) === loose,
-  ]
-  for (const step of steps) {
-    const matches = rows.filter(step)
-    if (matches.length === 1) return { found: true, file: matches[0]!.file }
-    if (matches.length > 1) {
-      const files = matches.map((row) => row.file).sort(byName)
-      return { found: false, message: [`${matches.length} boards are titled “${wanted}”. Name one by its file:`, ...files.map((f) => `- \`${f}\``)].join('\n') }
-    }
+  const pick = (fits: readonly Row[]): Found<{ file: string }> | null => {
+    if (fits.length === 0) return null
+    if (fits.length === 1) return { found: true, file: fits[0]!.file }
+    const files = fits.map((row) => row.file).sort(byName)
+    return { found: false, message: [`${fits.length} boards fit the name “${wanted}”. Name one by its whole file name:`, ...files.map((f) => `- \`${f}\``)].join('\n') }
   }
-  return { found: false, message: `No board here is named “${wanted}”.` }
+
+  const byWholeFile = rows.filter((row) => folded(row.file) === loose)
+  const spelt = byWholeFile.filter((row) => row.file.normalize('NFC') === wanted.normalize('NFC'))
+  const whole = pick(spelt.length === 1 ? spelt : byWholeFile)
+  if (whole) return whole
+
+  const fits = rows.filter((row) => folded(stem(row.file)) === loose || (row.title !== null && folded(row.title) === loose))
+  return pick(fits) ?? { found: false, message: `No board here is named “${wanted}”.` }
 }

@@ -589,38 +589,92 @@ describe('R23: partOf', () => {
 // ---- 5. R25: whichBoard --------------------------------------------------------------------
 
 describe('R25: whichBoard', () => {
-  it('R25: matches by exact file name (with or without .board.jsonl), case-insensitive file name, then case-insensitive title', () => {
+  /** The refusal of a name more than one board fits: the sentence, then each whole file name in name order. */
+  const fitsSeveral = (wanted: string, files: readonly string[]) => ({
+    found: false,
+    message: [`${files.length} boards fit the name “${wanted}”. Name one by its whole file name:`, ...files.map((f) => `- \`${f}\``)].join('\n'),
+  })
+
+  // The worked cases of the follow-up to the review of step 4d.
+  const untitled = [
+    { file: 'Untitled board.board.jsonl', title: 'Untitled board' },
+    { file: 'Untitled board 2.board.jsonl', title: 'Untitled board' },
+  ]
+
+  it('R25: a name two new boards share (one by file and title, one by title) picks neither and lists both files', () => {
+    expect(whichBoard(untitled, 'Untitled board')).toEqual(fitsSeveral('Untitled board', ['Untitled board 2.board.jsonl', 'Untitled board.board.jsonl']))
+  })
+
+  it('R25: a whole file name, ending included, names that file and nothing else, whatever the case', () => {
+    expect(whichBoard(untitled, 'Untitled board.board.jsonl')).toEqual({ found: true, file: 'Untitled board.board.jsonl' })
+    expect(whichBoard(untitled, 'untitled BOARD 2.BOARD.JSONL')).toEqual({ found: true, file: 'Untitled board 2.board.jsonl' })
+    expect(whichBoard(untitled, 'Untitled board 2.board.jsonl')).toEqual({ found: true, file: 'Untitled board 2.board.jsonl' })
+  })
+
+  it('R25: a file name without its ending that only one board fits is that board', () => {
+    expect(whichBoard(untitled, 'Untitled board 2')).toEqual({ found: true, file: 'Untitled board 2.board.jsonl' })
+    expect(whichBoard(untitled, 'UNTITLED BOARD 2')).toEqual({ found: true, file: 'Untitled board 2.board.jsonl' })
+  })
+
+  it('R25: a name that is one board’s file and another board’s title picks neither; the whole file name picks one', () => {
+    const rows = [
+      { file: 'Zine.board.jsonl', title: 'Summer' },
+      { file: 'Summer.board.jsonl', title: 'Zine' },
+    ]
+    expect(whichBoard(rows, 'Zine')).toEqual(fitsSeveral('Zine', ['Summer.board.jsonl', 'Zine.board.jsonl']))
+    expect(whichBoard(rows, 'summer')).toEqual(fitsSeveral('summer', ['Summer.board.jsonl', 'Zine.board.jsonl']))
+    expect(whichBoard(rows, 'Zine.board.jsonl')).toEqual({ found: true, file: 'Zine.board.jsonl' })
+    expect(whichBoard(rows, 'Summer.board.jsonl')).toEqual({ found: true, file: 'Summer.board.jsonl' })
+  })
+
+  it('R25: a board that fits both by file and by title counts once', () => {
+    expect(whichBoard([{ file: 'Notes.board.jsonl', title: 'Notes' }], 'notes')).toEqual({ found: true, file: 'Notes.board.jsonl' })
+    expect(whichBoard([
+      { file: 'Notes.board.jsonl', title: 'Notes' },
+      { file: 'Other.board.jsonl', title: 'Something else' },
+    ], 'NOTES')).toEqual({ found: true, file: 'Notes.board.jsonl' })
+  })
+
+  it('R25: a title two of three boards share lists those two, in name order', () => {
+    const rows = [
+      { file: 'C.board.jsonl', title: 'Other' },
+      { file: 'B.board.jsonl', title: 'Essay' },
+      { file: 'A.board.jsonl', title: 'Essay' },
+    ]
+    expect(whichBoard(rows, 'essay')).toEqual(fitsSeveral('essay', ['A.board.jsonl', 'B.board.jsonl']))
+    expect(whichBoard(rows, 'other')).toEqual({ found: true, file: 'C.board.jsonl' })
+  })
+
+  it('R25: accents match however they are stored, in the file name and in the title', () => {
+    const decomposed = 'Été' // "Été" with each accent as a separate mark
+    const composed = 'Été' // "Été" typed with one character a letter
+    const rows = [{ file: `${decomposed}.board.jsonl`, title: decomposed }]
+    expect(whichBoard(rows, composed)).toEqual({ found: true, file: `${decomposed}.board.jsonl` })
+    expect(whichBoard(rows, `${composed}.board.jsonl`)).toEqual({ found: true, file: `${decomposed}.board.jsonl` })
+    expect(whichBoard(rows, composed.toLowerCase())).toEqual({ found: true, file: `${decomposed}.board.jsonl` })
+    // The file alone (an unreadable board) and the title alone each match too.
+    expect(whichBoard([{ file: `${decomposed}.board.jsonl`, title: null }], composed)).toEqual({ found: true, file: `${decomposed}.board.jsonl` })
+    expect(whichBoard([{ file: 'Summer.board.jsonl', title: decomposed }], composed)).toEqual({ found: true, file: 'Summer.board.jsonl' })
+  })
+
+  it('R25: two files whose names differ only in case: the whole file name spelt exactly picks it, anything looser picks neither', () => {
+    // Settled by the implementer: possible only on a disk that tells case apart.
     const rows = [
       { file: 'Moodboard.board.jsonl', title: 'Autumn sleeves' },
       { file: 'moodboard.board.jsonl', title: 'Lower file' },
       { file: 'Work.board.jsonl', title: 'Design Notes' },
     ]
-
-    // Exact file match (with and without extension) wins over case-insensitive file match.
     expect(whichBoard(rows, 'Moodboard.board.jsonl')).toEqual({ found: true, file: 'Moodboard.board.jsonl' })
-    expect(whichBoard(rows, 'Moodboard')).toEqual({ found: true, file: 'Moodboard.board.jsonl' })
-    expect(whichBoard(rows, 'moodboard')).toEqual({ found: true, file: 'moodboard.board.jsonl' })
+    expect(whichBoard(rows, 'moodboard.board.jsonl')).toEqual({ found: true, file: 'moodboard.board.jsonl' })
+    expect(whichBoard(rows, 'MOODBOARD.board.jsonl')).toEqual(fitsSeveral('MOODBOARD.board.jsonl', ['Moodboard.board.jsonl', 'moodboard.board.jsonl']))
+    expect(whichBoard(rows, 'Moodboard')).toEqual(fitsSeveral('Moodboard', ['Moodboard.board.jsonl', 'moodboard.board.jsonl']))
+    expect(whichBoard(rows, 'moodboard')).toEqual(fitsSeveral('moodboard', ['Moodboard.board.jsonl', 'moodboard.board.jsonl']))
 
-    // Case-insensitive file match (with and without extension).
+    // The other boards are found by file, with or without its ending, and by title, whatever the case.
     expect(whichBoard(rows, 'WORK.BOARD.JSONL')).toEqual({ found: true, file: 'Work.board.jsonl' })
     expect(whichBoard(rows, 'work')).toEqual({ found: true, file: 'Work.board.jsonl' })
-
-    // Case-insensitive title match.
     expect(whichBoard(rows, 'design notes')).toEqual({ found: true, file: 'Work.board.jsonl' })
     expect(whichBoard(rows, 'AUTUMN SLEEVES')).toEqual({ found: true, file: 'Moodboard.board.jsonl' })
-  })
-
-  it('R25: lets a file name (exact or case-insensitive) win over another board’s title', () => {
-    const rows = [
-      { file: 'Other.board.jsonl', title: 'Notes' },
-      { file: 'Notes.board.jsonl', title: 'Something else' },
-    ]
-
-    // Exact file name beats another board's title.
-    expect(whichBoard(rows, 'Notes')).toEqual({ found: true, file: 'Notes.board.jsonl' })
-    // Case-insensitive file name also beats another board's title (step 2 before step 3).
-    expect(whichBoard(rows, 'notes')).toEqual({ found: true, file: 'Notes.board.jsonl' })
-    expect(whichBoard(rows, 'NOTES.board.jsonl')).toEqual({ found: true, file: 'Notes.board.jsonl' })
   })
 
   it('R25: refuses when two boards share a title (in any case), listing their files in name order', () => {
@@ -633,7 +687,7 @@ describe('R25: whichBoard', () => {
     expect(whichBoard(rows, 'MOODBOARD')).toEqual({
       found: false,
       message: [
-        '2 boards are titled \u201CMOODBOARD\u201D. Name one by its file:',
+        '2 boards fit the name “MOODBOARD”. Name one by its whole file name:',
         '- `Alpha.board.jsonl`',
         '- `Beta.board.jsonl`',
       ].join('\n'),
@@ -648,15 +702,18 @@ describe('R25: whichBoard', () => {
     expect(whichBoard(rows, 'Corrupt.board.jsonl')).toEqual({ found: true, file: 'Corrupt.board.jsonl' })
     expect(whichBoard(rows, 'Corrupt')).toEqual({ found: true, file: 'Corrupt.board.jsonl' })
     expect(whichBoard(rows, 'corrupt')).toEqual({ found: true, file: 'Corrupt.board.jsonl' })
-    expect(whichBoard(rows, 'null')).toEqual({ found: false, message: 'No board here is named \u201Cnull\u201D.' })
+    expect(whichBoard(rows, 'null')).toEqual({ found: false, message: 'No board here is named “null”.' })
   })
 
   it('R25: refuses when nothing matches with the exact sentence', () => {
-    expect(whichBoard([], 'Missing')).toEqual({ found: false, message: 'No board here is named \u201CMissing\u201D.' })
+    expect(whichBoard([], 'Missing')).toEqual({ found: false, message: 'No board here is named “Missing”.' })
     expect(whichBoard([{ file: 'One.board.jsonl', title: 'One' }], 'Two')).toEqual({
       found: false,
-      message: 'No board here is named \u201CTwo\u201D.',
+      message: 'No board here is named “Two”.',
     })
+    expect(whichBoard(untitled, 'Ghost')).toEqual({ found: false, message: 'No board here is named “Ghost”.' })
+    // A whole file name that is no board's is compared as any other name, and fits none.
+    expect(whichBoard(untitled, 'Ghost.board.jsonl')).toEqual({ found: false, message: 'No board here is named “Ghost.board.jsonl”.' })
   })
 
   it('R25: matches names with spaces, non-English letters and mixed case', () => {

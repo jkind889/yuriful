@@ -200,6 +200,30 @@ describe('R25: naming a board on the command line', () => {
     }
   })
 
+  it('R25: two new boards both titled “Untitled board”: the shared name is refused listing both files; the whole file name, or the second file name without its ending, picks one', async () => {
+    const dir = makeTempDir('yuriful-cmd-r25-untitled-')
+    const first = writeVaultBoard(dir, 'Untitled board.board.jsonl', makeDoc({ title: 'Untitled board', objects: [makeText('t1', 'first board', { left: 20, top: 20 })] }), { id: 'b-1', mtimeMs: Date.UTC(2026, 11, 6, 12, 0, 0) })
+    const second = writeVaultBoard(dir, 'Untitled board 2.board.jsonl', makeDoc({ title: 'Untitled board', objects: [makeText('t2', 'second board', { left: 20, top: 20 })] }), { id: 'b-2', mtimeMs: Date.UTC(2026, 11, 6, 13, 0, 0) })
+    const refusal = [
+      '2 boards fit the name “Untitled board”. Name one by its whole file name:',
+      '- `Untitled board 2.board.jsonl`',
+      '- `Untitled board.board.jsonl`',
+    ].join('\n')
+
+    for (const command of ['read', 'outline'] as const) {
+      expect(await runInProcess(run, [dir, command, 'Untitled board']), `${command} Untitled board`).toEqual({ code: 1, out: '', err: `${refusal}\n` })
+    }
+    const readOf = (board: typeof first) => boardToMarkdown(board.doc, { file: board.file, imageFiles: new Map(), order: asGivenOrder })
+    for (const [name, written] of [
+      ['Untitled board.board.jsonl', first],
+      ['Untitled board 2', second],
+      ['untitled BOARD 2.BOARD.JSONL', second],
+    ] as const) {
+      expect(await runInProcess(run, [dir, 'read', name]), `read ${name}`).toEqual({ code: 0, out: readOf(written), err: '' })
+      expect(await runInProcess(run, [dir, 'outline', name]), `outline ${name}`).toEqual({ code: 0, out: outlineOf(written.doc, { order: asGivenOrder }), err: '' })
+    }
+  })
+
   it('R25, R27: prints whichBoard refusals (unknown board and duplicate title) on err and ends with 1', async () => {
     const dir = makeTempDir('yuriful-cmd-r25-refusal-')
     const doc1 = makeDoc({ title: 'Moodboard', objects: [makeText('t1', 'one', { left: 20, top: 20 })] })

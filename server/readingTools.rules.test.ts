@@ -18,7 +18,7 @@ import {
 } from '../src/model/reading/reading.testkit.ts'
 import { imageFileName } from '../src/model/vaultNames.ts'
 import { isRecord } from './mcp.testkit.ts'
-import { run } from './readingCommand.ts'
+import { USAGE, run } from './readingCommand.ts'
 import {
   createTempDir, removeDirQuietly, runInProcess, snapshotFolderWithMtimes,
   writeRawBoardFile, writeVaultAsset, writeVaultBoard,
@@ -258,6 +258,37 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
   })
 })
 
+describe('R24: what find says about itself is what it does', () => {
+  // The words that sent the review of step 4d to unrelated cards: a hit is also a word inside a
+  // longer word, and the words may be on different lines of one card.
+  it('R24, R40: the find description and its query description say a word matches inside a longer word, the words need not share a line, which line is shown, and that quoted words stand together', () => {
+    const find = TOOLS.find((t) => t.name === 'find')!
+    const query = find.inputSchema.properties.query!.description
+    for (const [label, text] of [['find description', find.description], ['query description', query]] as const) {
+      expect(text, `${label}: inside a longer word`).toMatch(/inside a longer word/)
+      expect(text, `${label}: an example of it`).toMatch(/“rain” finds “grain”/)
+      expect(text, `${label}: lines of one card`).toMatch(/need not be on one line/)
+      expect(text, `${label}: quoting`).toMatch(/double quotes/)
+      expect(text, `${label}: never the old claim`).not.toMatch(/the line the words are on/)
+    }
+    expect(find.description, 'find description: the line shown').toMatch(/first line .* holds one of the words/)
+  })
+
+  it('R24, R27: the usage line of find says the same', () => {
+    const lines = USAGE.split('\n')
+    const at = lines.findIndex((l) => l.trimStart().startsWith('find <words…>'))
+    expect(at).toBeGreaterThanOrEqual(0)
+    // The line of find and the lines under it that carry on its explanation, indented past the command names.
+    let end = at + 1
+    while (end < lines.length && /^ {20,}\S/.test(lines[end]!)) end++
+    const block = lines.slice(at, end).join(' ')
+    expect(block).toMatch(/inside a longer word/)
+    expect(block).toMatch(/one line/)
+    expect(block).toMatch(/first line/)
+    expect(block).toMatch(/double quotes/)
+  })
+})
+
 // ---- 2. R40: Every tool against the command, as a grid -------------------------------------
 
 describe('R40: every tool matches the command across a multi-board vault', () => {
@@ -411,6 +442,38 @@ describe('R23, R25, R20, R40: refusals', () => {
         isError: true,
         text: `${CONTENT_NOTICE}\n\n${cmd.err.replace(/\n$/, '')}`,
       })
+    }
+  })
+
+  it('R25, R40: two new boards both titled “Untitled board”: the shared name is refused listing both files; the whole file name, or the second file name without its ending, picks one, as the command does', async () => {
+    const dir = makeTempDir('yuriful-tools-r25-untitled-')
+    writeVaultBoard(dir, 'Untitled board.board.jsonl', makeDoc({ title: 'Untitled board', objects: [makeText('t1', 'first board', { left: 20, top: 20 })] }), { id: 'b-1', mtimeMs: Date.UTC(2026, 11, 6, 12, 0, 0) })
+    writeVaultBoard(dir, 'Untitled board 2.board.jsonl', makeDoc({ title: 'Untitled board', objects: [makeText('t2', 'second board', { left: 20, top: 20 })] }), { id: 'b-2', mtimeMs: Date.UTC(2026, 11, 6, 13, 0, 0) })
+    const refusal = [
+      '2 boards fit the name “Untitled board”. Name one by its whole file name:',
+      '- `Untitled board 2.board.jsonl`',
+      '- `Untitled board.board.jsonl`',
+    ].join('\n')
+
+    for (const [tool, args] of [
+      ['board_outline', { board: 'Untitled board' }],
+      ['read_board', { board: 'Untitled board' }],
+      ['read_item', { board: 'Untitled board', item: 't1' }],
+    ] as const) {
+      expect(await callTool(dir, tool, args), `${tool} Untitled board`).toEqual({ isError: true, text: `${CONTENT_NOTICE}\n\n${refusal}` })
+    }
+
+    for (const [board, card] of [
+      ['Untitled board.board.jsonl', 'first board'],
+      ['Untitled board 2', 'second board'],
+      ['untitled BOARD 2.BOARD.JSONL', 'second board'],
+    ] as const) {
+      for (const [tool, argv] of [['board_outline', ['outline', board]], ['read_board', ['read', board]]] as const) {
+        const cmd = await runInProcess(run, [dir, ...argv])
+        expect(cmd.code, `${tool} ${board}: command answers`).toBe(0)
+        expect(await callTool(dir, tool, { board }), `${tool} ${board}`).toEqual({ isError: false, text: `${CONTENT_NOTICE}\n\n${cmd.out}` })
+      }
+      expect((await callTool(dir, 'read_board', { board })).text, `read_board ${board} is that board`).toContain(card)
     }
   })
 

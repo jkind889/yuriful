@@ -65,7 +65,7 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
 }
 
 /** The browser specs that start Yuriful on a folder through `e2e/vaultProcess.ts` and run in the second shape. */
-export const OTHER_BOARDS_SPECS: readonly string[] = ['vault.spec.ts', 'vaultView.spec.ts', 'vaultViewNotAChange.spec.ts', 'vaultCannotWrite.spec.ts', 'leaveSettles.spec.ts']
+export const OTHER_BOARDS_SPECS: readonly string[] = ['vault.spec.ts', 'vaultView.spec.ts', 'vaultViewNotAChange.spec.ts', 'vaultCannotWrite.spec.ts', 'leaveSettles.spec.ts', 'vaultSizes.spec.ts']
 
 /**
  * Browser specs in the first shape only except for the tests named here by title, which run in the

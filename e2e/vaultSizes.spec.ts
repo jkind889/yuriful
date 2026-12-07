@@ -6,6 +6,10 @@
  * (`e2e/vaultProcess.ts`), runs in an isolated browser context, reads the real `.board.jsonl`
  * file from disk after saves, and cleans up its temporary folder in `finally`.
  *
+ * Step 3-0 of the Slice 3 plan: these tests run again on a folder that also holds two other boards
+ * from the start (`src/persistence/testing/otherBoardsShape.ts`). `readVaultBoard` reads the test's
+ * own board only, and `ownBoardsOnly` keeps the tab on it; the two others are checked as left alone.
+ *
  * Box-reading helper: `itemBoxRelativeToCanvas` (the same `.scene-layer [data-id="${id}"]`
  * helper used in `e2e/vault.spec.ts` and `e2e/vaultViewNotAChange.spec.ts`).
  */
@@ -19,6 +23,7 @@ import { imageFileName } from '../src/model/vaultNames.ts'
 import { APP_READY_MS, AUTOSAVE_QUIET_MS, drag, dropImage, pngBuffer, sceneToPage } from './helpers.ts'
 import {
   headerSaveStatus,
+  ownBoardsOnly,
   readVaultBoard,
   snapshotVaultHistory,
   startVaultProcess,
@@ -44,6 +49,7 @@ async function withVaultBrowser(
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))

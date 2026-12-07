@@ -39,7 +39,7 @@ export interface ToolResult {
 const ARGUMENTS = {
   board: { what: 'a board’s file name or its title', schema: 'The board’s file name, with or without .board.jsonl, or its title, whatever the case.' },
   item: { what: 'a frame’s name, or the id of a frame or card', schema: 'The id of a frame or card, with or without its leading ^, or a frame’s name, whatever the case.' },
-  query: { what: 'the words to look for', schema: 'The words to look for, separated by spaces. Words that must appear together go in double quotes.' },
+  query: { what: 'the words to look for', schema: 'The words to look for, separated by spaces. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together.' },
 } as const
 
 type ArgName = keyof typeof ARGUMENTS
@@ -79,7 +79,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'find',
-    lead: 'Finds every card, caption, frame name, image name and board title, across all boards, that holds all the given words in any order and whatever their case; each hit gives the board, the frame, the anchor (^id) and the line the words are on.',
+    lead: 'Finds every card, caption, frame name, image name and board title, across all boards, that holds all the given words, in any order and whatever their case. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together. Each hit gives the board, the frame, the anchor (^id) and the first line of it that holds one of the words.',
     args: ['query'],
     reading: (g) => ({ command: 'find', query: g.query }),
   },
