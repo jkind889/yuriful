@@ -8,11 +8,11 @@
  *
  * One procedure puts a reading file right (point 2) wherever the vault needs it: after a save that is
  * written, at load, at start, after a restore and after a duplicate. A file is Yuriful's only when its
- * text begins with the opening of R8 (point 1); anything else of that name is never written, moved or
- * removed. A file is written to a temporary file in `boards/` and moved into place (point 3), once: a
- * file another program holds is not waited for, and nothing here ever throws (point 5), so no save,
- * load, action or start is changed or refused by a reading file. What could not be done is done the
- * next time the file is put right.
+ * first line is exactly the line of R8 for its own name (point 1); anything else of that name, a copy
+ * of another board's file among them, is never written, moved or removed. A file is written to a
+ * temporary file in `boards/` and moved into place (point 3), once: a file another program holds is
+ * not waited for, and nothing here ever throws (point 5), so no save, load, action or start is changed
+ * or refused by a reading file. What could not be done is done the next time the file is put right.
  *
  * What a board gives comes from `markdownOf` in `readingFolder.ts`, the code the reading command
  * prints with, so the file and the command cannot drift apart. Nothing here records a history line,
@@ -27,8 +27,6 @@ import { docOf, markdownOf } from './readingFolder.ts'
 const BOARD_EXT = '.board.jsonl'
 const READING_EXT = '.md'
 const BOM = Buffer.from([0xef, 0xbb, 0xbf])
-/** Point 1: how every reading file Yuriful writes begins. */
-const YURIFUL_OPENING = Buffer.from('<!-- Written by Yuriful from "', 'utf8')
 
 /** The reading file of the board file `<name>.board.jsonl`: `<name>.md`. */
 export const readingFileOf = (boardFile: string): string => `${boardFile.slice(0, -BOARD_EXT.length)}${READING_EXT}`
@@ -38,8 +36,22 @@ const openingLineOf = (boardFile: string): string => `<!-- Written by Yuriful fr
 
 const withoutBom = (bytes: Buffer): Buffer => (bytes.subarray(0, 3).equals(BOM) ? bytes.subarray(3) : bytes)
 
-/** Point 1: whether these bytes are a reading file Yuriful wrote (a byte-order mark in front is skipped). */
-const isYurifuls = (bytes: Buffer): boolean => withoutBom(bytes).subarray(0, YURIFUL_OPENING.length).equals(YURIFUL_OPENING)
+/**
+ * Point 1, the one test used everywhere: whether `bytes` (a whole file, or at least its first
+ * `headLength(boardFile)` bytes) are Yuriful's reading file of the board file `boardFile`: the first
+ * line, behind a byte-order mark or not, is exactly the line of R8 for `boardFile`, and ends in a line
+ * feed, a carriage return and a line feed, or the end of the file. A copy of another board's file is not.
+ */
+function isYurifuls(bytes: Buffer, boardFile: string): boolean {
+  const line = Buffer.from(openingLineOf(boardFile), 'utf8')
+  const text = withoutBom(bytes)
+  if (!text.subarray(0, line.length).equals(line)) return false
+  const rest = text.subarray(line.length, line.length + 2).toString('latin1')
+  return rest === '' || rest.startsWith('\n') || rest === '\r\n'
+}
+
+/** How many bytes from the start of a file `isYurifuls` needs for the board file `boardFile`. */
+const headLength = (boardFile: string): number => BOM.length + Buffer.byteLength(openingLineOf(boardFile), 'utf8') + 2
 
 /** What a board's reading file is to be (point 2): what the board gives, removed (R36), or left as it is (a board from a newer Yuriful). */
 export type Wanted = { kind: 'write'; text: string } | { kind: 'remove' } | { kind: 'leave' }
@@ -54,7 +66,7 @@ export function wantedFor(boardFile: string, read: ReadBoardFile, assets: readon
 /** What is at a reading file's place now: nothing, Yuriful's file (with its bytes), or anything else (point 1). */
 type Found = { kind: 'none' } | { kind: 'yuriful'; bytes: Buffer } | { kind: 'other' }
 
-function look(full: string): Found {
+function look(full: string, boardFile: string): Found {
   let stat: fs.Stats
   try {
     stat = fs.lstatSync(full)
@@ -68,7 +80,7 @@ function look(full: string): Found {
   } catch {
     return { kind: 'other' } // a file that cannot be read is not Yuriful's
   }
-  return isYurifuls(bytes) ? { kind: 'yuriful', bytes } : { kind: 'other' }
+  return isYurifuls(bytes, boardFile) ? { kind: 'yuriful', bytes } : { kind: 'other' }
 }
 
 const removeQuietly = (file: string) => {
@@ -88,7 +100,7 @@ export function putRight(dir: string, boardFile: string, wanted: Wanted, owner: 
   if (wanted.kind === 'leave') return
   try {
     const full = path.join(dir, readingFileOf(boardFile))
-    const found = look(full)
+    const found = look(full, boardFile)
     if (found.kind === 'other') return
     if (wanted.kind === 'remove') {
       if (found.kind === 'yuriful') fs.rmSync(full)
@@ -136,12 +148,7 @@ export function removeLeftOvers(dir: string): void {
     if (listed.has(boardFile)) continue
     const full = path.join(dir, name)
     try {
-      if (!fs.lstatSync(full).isFile()) continue
-      const line = Buffer.from(openingLineOf(boardFile), 'utf8')
-      const head = withoutBom(readHead(full, BOM.length + line.length + 2))
-      if (!head.subarray(0, line.length).equals(line)) continue
-      const rest = head.subarray(line.length).toString('latin1')
-      if (rest === '' || rest.startsWith('\n') || rest.startsWith('\r\n')) fs.rmSync(full)
+      if (fs.lstatSync(full).isFile() && isYurifuls(readHead(full, headLength(boardFile)), boardFile)) fs.rmSync(full)
     } catch {
       /* held, or gone since the folder was read: looked at again at the next start */
     }

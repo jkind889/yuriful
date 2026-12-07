@@ -246,6 +246,54 @@ export async function prepareReadingFileState(
 }
 
 /**
+ * Point 1 (as corrected after the review of 4c): a person's own copy of a reading file, kept in
+ * `boards/` as `copyName` (for example `Archive copy.md`) with a line of their own added at the end.
+ * Its first line is Yuriful's line for `fromBoardFile`, not for its own name. The copy is of the
+ * reading file of `fromBoardFile` as it is on disk, or of `sourceText` when given (before a start,
+ * when Yuriful has written nothing yet). Its time is set far in the past; returns its snapshot.
+ */
+export function keepCopyByHand(
+  folder: string,
+  fromBoardFile: string,
+  copyName: string,
+  opts?: { sourceText?: string; ownLine?: string },
+): PreparedReadingState {
+  const source = opts?.sourceText ?? fs.readFileSync(readingFilePath(folder, fromBoardFile), 'utf8')
+  expect(source.split('\n')[0], 'the copy begins with the source board’s own R8 line').toBe(yurifulOpeningLine(fromBoardFile))
+  const mdPath = path.join(folder, 'boards', copyName)
+  fs.writeFileSync(mdPath, `${source}\n${opts?.ownLine ?? 'My own note, written into the copy by hand.'}\n`, 'utf8')
+  setPastMtime(mdPath)
+  return { mdPath, snapshotBefore: snapshotFolderWithMtimes(mdPath), mtimeBefore: fs.statSync(mdPath).mtimeMs }
+}
+
+/**
+ * Point 1: the `.md` entries in `boards/` whose first line is exactly R8 for `boardFile` (a
+ * byte-order mark in front skipped; the line ending in LF, CRLF, or the end of the file), in name order.
+ */
+export function mdFilesNaming(folder: string, boardFile: string): string[] {
+  const line = yurifulOpeningLine(boardFile)
+  return listDirEntries(path.join(folder, 'boards')).filter((name) => {
+    const full = path.join(folder, 'boards', name)
+    if (!name.endsWith('.md') || !fs.statSync(full).isFile()) return false
+    let bytes = fs.readFileSync(full)
+    if (bytes.subarray(0, 3).equals(UTF8_BOM)) bytes = bytes.subarray(3)
+    const text = bytes.toString('utf8')
+    if (!text.startsWith(line)) return false
+    const rest = text.slice(line.length)
+    return rest === '' || rest.startsWith('\n') || rest.startsWith('\r\n')
+  })
+}
+
+/** Writes `text` as `boards/<name>` with its time far in the past; returns its snapshot. */
+export function placeMdByHand(folder: string, name: string, text: string | Buffer): PreparedReadingState {
+  const mdPath = path.join(folder, 'boards', name)
+  fs.mkdirSync(path.dirname(mdPath), { recursive: true })
+  fs.writeFileSync(mdPath, text)
+  setPastMtime(mdPath)
+  return { mdPath, snapshotBefore: snapshotFolderWithMtimes(mdPath), mtimeBefore: fs.statSync(mdPath).mtimeMs }
+}
+
+/**
  * Walks `root` and returns sorted POSIX relative paths of every file or directory whose basename
  * equals `targetBaseLower` (case-insensitively).
  */

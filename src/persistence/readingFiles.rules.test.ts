@@ -51,9 +51,12 @@ import {
 import {
   expectReadingMatchesCommand,
   expectedReading,
+  keepCopyByHand,
   listOwnMdFiles,
   listStrayTempFiles,
   makeColumnBoard,
+  mdFilesNaming,
+  placeMdByHand,
   prepareReadingFileState,
   readingFilePath,
   setPastMtime,
@@ -1493,6 +1496,334 @@ describe('12. Hand edits to a reading file are never read (R37)', () => {
       const mdAfterSave = await expectReadingMatchesCommand(harness.folder, file, 'hand edit overwritten by save')
       expect(mdAfterSave).not.toContain('Secret hand edit')
       expect(mdAfterSave).toContain('Second saved card')
+    })
+  })
+})
+
+// =================================================================================================
+// 13. Point 1, as corrected after the review of 4c: a .md is Yuriful's only when its first line is
+//     exactly the line of R8 for its own name. A copy of another board's reading file kept under a
+//     board's name is never written, moved or removed, whichever event reaches that name.
+// =================================================================================================
+
+describe('13. Point 1: a .md is Yuriful’s only when its first line is R8 for its own name', () => {
+  const COPY = 'Archive copy.md'
+  const COPY_BOARD = 'Archive copy.board.jsonl'
+
+  /** Saves the board "Bench", whose reading file the person copies to "Archive copy.md". */
+  async function saveBench(harness: Awaited<ReturnType<typeof startVault>>) {
+    const bench = makeColumnBoard('Bench', ['Bench card'])
+    const req = buildWholeSave(bench, { id: 'id-p1-bench', savedBy: 'naky' }, null, { at: T_BASE })
+    expect((await saveNewBoard(harness, req)).json).toEqual({ ok: true, rev: req.rev, file: 'Bench.board.jsonl' })
+    await expectReadingMatchesCommand(harness.folder, 'Bench.board.jsonl', 'Bench before the copy')
+  }
+
+  it('point 1: a save that retitles a board "Archive copy" leaves the person’s copy of Bench.md as it was, and the board has no other reading file', async () => {
+    await withVault('yuriful-4c-p1-save-retitle-', { device: 'naky' }, async (harness) => {
+      await saveBench(harness)
+      const d1 = makeColumnBoard('Draft', ['Draft card'])
+      const req1 = buildWholeSave(d1, { id: 'id-p1-draft', savedBy: 'naky' }, null, { at: T_BASE + 1000 })
+      expect((await saveNewBoard(harness, req1)).status).toBe(200)
+      const copy = keepCopyByHand(harness.folder, 'Bench.board.jsonl', COPY)
+
+      const d2 = clone(d1)
+      d2.title = 'Archive copy'
+      const req2 = buildOpsSave(d1, d2, { id: 'id-p1-draft', savedBy: 'naky' }, req1.rev, { at: T_BASE + 2000 })
+      const res2 = await saveBoard(harness, 'Draft.board.jsonl', req2)
+      expect(res2.status).toBe(200)
+      expect(res2.json).toEqual({ ok: true, rev: req2.rev, file: COPY_BOARD })
+
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+      expect(fs.existsSync(readingFilePath(harness.folder, 'Draft.board.jsonl'))).toBe(false)
+      expect(mdFilesNaming(harness.folder, COPY_BOARD)).toEqual([])
+      expect(listOwnMdFiles(harness.folder)).toEqual([COPY, 'Bench.md'])
+      await expectReadingMatchesCommand(harness.folder, 'Bench.board.jsonl', 'Bench after the retitle')
+    })
+  })
+
+  it('point 1: the rename route onto "Archive copy" leaves the person’s copy as it was, and the board has no other reading file', async () => {
+    await withVault('yuriful-4c-p1-rename-route-', { device: 'naky' }, async (harness) => {
+      await saveBench(harness)
+      const d1 = makeColumnBoard('Draft', ['Draft card'])
+      const req1 = buildWholeSave(d1, { id: 'id-p1-draft-r', savedBy: 'naky' }, null, { at: T_BASE + 1000 })
+      expect((await saveNewBoard(harness, req1)).status).toBe(200)
+      const copy = keepCopyByHand(harness.folder, 'Bench.board.jsonl', COPY)
+
+      const renamed = await renameBoard(harness, 'Draft.board.jsonl', { title: 'Archive copy' })
+      expect(renamed.status).toBe(200)
+      expect(renamed.json).toEqual({ ok: true, file: COPY_BOARD })
+
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+      expect(fs.existsSync(readingFilePath(harness.folder, 'Draft.board.jsonl'))).toBe(false)
+      expect(mdFilesNaming(harness.folder, COPY_BOARD)).toEqual([])
+      expect(listOwnMdFiles(harness.folder)).toEqual([COPY, 'Bench.md'])
+    })
+  })
+
+  it('point 1: a new board saved with the title "Archive copy" leaves the person’s copy as it was, and the board has no other reading file', async () => {
+    await withVault('yuriful-4c-p1-new-', { device: 'naky' }, async (harness) => {
+      await saveBench(harness)
+      const copy = keepCopyByHand(harness.folder, 'Bench.board.jsonl', COPY)
+
+      const board = makeColumnBoard('Archive copy', ['New board card'])
+      const req = buildWholeSave(board, { id: 'id-p1-new', savedBy: 'naky' }, null, { at: T_BASE + 1000 })
+      const res = await saveNewBoard(harness, req)
+      expect(res.status).toBe(200)
+      expect(res.json).toEqual({ ok: true, rev: req.rev, file: COPY_BOARD })
+
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+      expect(mdFilesNaming(harness.folder, COPY_BOARD)).toEqual([])
+      expect(listOwnMdFiles(harness.folder)).toEqual([COPY, 'Bench.md'])
+    })
+  })
+
+  it('point 1: restoring a board titled "Archive copy" from the bin leaves the person’s copy as it was, and the board has no other reading file', async () => {
+    const clock = makeManualClock(T_BASE)
+    await withClockVault('yuriful-4c-p1-restore-', undefined, { device: 'naky', now: clock.now }, async (harness) => {
+      await saveBench(harness)
+      clock.advance(1000)
+      const board = makeColumnBoard('Archive copy', ['Restored card'])
+      const req = buildWholeSave(board, { id: 'id-p1-restore', savedBy: 'naky' }, null, { at: clock.current() })
+      expect((await saveNewBoard(harness, req)).status).toBe(200)
+      clock.advance(1000)
+      const del = await deleteBoard(harness, COPY_BOARD)
+      expect(del.status).toBe(200)
+      expect(fs.existsSync(readingFilePath(harness.folder, COPY_BOARD))).toBe(false)
+
+      const copy = keepCopyByHand(harness.folder, 'Bench.board.jsonl', COPY)
+      clock.advance(1000)
+      const rest = await restoreBoard(harness, del.json!.file as string)
+      expect(rest.status).toBe(200)
+      expect(rest.json).toEqual({ ok: true, file: COPY_BOARD })
+
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+      expect(mdFilesNaming(harness.folder, COPY_BOARD)).toEqual([])
+      expect(listOwnMdFiles(harness.folder)).toEqual([COPY, 'Bench.md'])
+    })
+  })
+
+  it('point 1: a duplicate of "Archive" landing on "Archive copy" leaves the person’s copy of Archive.md as it was, and the duplicate has no other reading file', async () => {
+    await withVault('yuriful-4c-p1-dup-', { device: 'naky' }, async (harness) => {
+      const archive = makeColumnBoard('Archive', ['Archive card'])
+      const req = buildWholeSave(archive, { id: 'id-p1-archive', savedBy: 'naky' }, null, { at: T_BASE })
+      expect((await saveNewBoard(harness, req)).status).toBe(200)
+      await expectReadingMatchesCommand(harness.folder, 'Archive.board.jsonl', 'Archive before the copy')
+      const origMd = readingFilePath(harness.folder, 'Archive.board.jsonl')
+      setPastMtime(origMd)
+      const origBefore = snapshotFolderWithMtimes(origMd)
+      const copy = keepCopyByHand(harness.folder, 'Archive.board.jsonl', COPY)
+
+      const dup = await duplicateBoard(harness, 'Archive.board.jsonl')
+      expect(dup.status).toBe(200)
+      expect(dup.json).toEqual({ ok: true, file: COPY_BOARD })
+
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+      expect(snapshotFolderWithMtimes(origMd)).toBe(origBefore)
+      expect(mdFilesNaming(harness.folder, COPY_BOARD)).toEqual([])
+      expect(listOwnMdFiles(harness.folder)).toEqual(['Archive copy.md', 'Archive.md'])
+    })
+  })
+
+  it('point 1: loading a board file named "Archive copy" leaves the person’s copy as it was, answers as it does without the copy, and the board has no other reading file', async () => {
+    await withVault('yuriful-4c-p1-load-', { device: 'naky' }, async (harness) => {
+      await saveBench(harness)
+      seedBoardFile(harness.folder, COPY_BOARD, makeColumnBoard('Archive copy', ['Arrived by hand']), {
+        id: 'id-p1-load',
+        savedBy: 'yoru',
+      })
+      const copy = keepCopyByHand(harness.folder, 'Bench.board.jsonl', COPY)
+
+      const loaded = await loadBoard(harness, COPY_BOARD)
+      expect(loaded.status).toBe(200)
+      expect(loaded.json?.state).toBe('ok')
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+      expect(mdFilesNaming(harness.folder, COPY_BOARD)).toEqual([])
+      expect(listOwnMdFiles(harness.folder)).toEqual([COPY, 'Bench.md'])
+
+      // Without the copy, the same load answers the same, and its reading file is then written.
+      fs.rmSync(copy.mdPath)
+      const without = await loadBoard(harness, COPY_BOARD)
+      expect(without.status).toBe(loaded.status)
+      expect(without.json).toEqual(loaded.json)
+      await expectReadingMatchesCommand(harness.folder, COPY_BOARD, 'once the copy is gone')
+    })
+  })
+
+  it('point 1: starting on a folder with a board file named "Archive copy" leaves the person’s copy as it was, and the board has no other reading file', async () => {
+    let copy: ReturnType<typeof keepCopyByHand> | undefined
+    await withPreparedVault(
+      'yuriful-4c-p1-start-',
+      (folder) => {
+        seedBoardFile(folder, 'Bench.board.jsonl', makeColumnBoard('Bench', ['Bench card']), { id: 'id-p1-s-bench', savedBy: 'yoru' })
+        seedBoardFile(folder, COPY_BOARD, makeColumnBoard('Archive copy', ['Archive card']), { id: 'id-p1-s-copy', savedBy: 'yoru' })
+        copy = keepCopyByHand(folder, 'Bench.board.jsonl', COPY, {
+          sourceText: `${yurifulOpeningLine('Bench.board.jsonl')}\n\n# Bench\n\nBench card\n^txt-col-1\n`,
+        })
+      },
+      { device: 'naky' },
+      async (harness) => {
+        expect(snapshotFolderWithMtimes(copy!.mdPath)).toBe(copy!.snapshotBefore)
+        expect(mdFilesNaming(harness.folder, COPY_BOARD)).toEqual([])
+        expect(listOwnMdFiles(harness.folder)).toEqual([COPY, 'Bench.md'])
+        await expectReadingMatchesCommand(harness.folder, 'Bench.board.jsonl', 'Bench at start')
+        const loaded = await loadBoard(harness, COPY_BOARD)
+        expect(loaded.status).toBe(200)
+        expect(loaded.json?.state).toBe('ok')
+        expect(snapshotFolderWithMtimes(copy!.mdPath)).toBe(copy!.snapshotBefore)
+      },
+    )
+  })
+
+  it('point 1: a rename away from "Archive copy" and a delete of "Archive copy" leave the person’s copy there as it was, and put no .md in the bin', async () => {
+    const clock = makeManualClock(T_BASE)
+    await withClockVault('yuriful-4c-p1-remove-', undefined, { device: 'naky', now: clock.now }, async (harness) => {
+      await saveBench(harness)
+      const copy = keepCopyByHand(harness.folder, 'Bench.board.jsonl', COPY)
+      clock.advance(1000)
+      const b1 = makeColumnBoard('Archive copy', ['Card'])
+      const req1 = buildWholeSave(b1, { id: 'id-p1-away', savedBy: 'naky' }, null, { at: clock.current() })
+      expect((await saveNewBoard(harness, req1)).json).toEqual({ ok: true, rev: req1.rev, file: COPY_BOARD })
+
+      // The rename route away: the copy is not this board's reading file, so it stays.
+      clock.advance(1000)
+      const renamed = await renameBoard(harness, COPY_BOARD, { title: 'Elsewhere' })
+      expect(renamed.json).toEqual({ ok: true, file: 'Elsewhere.board.jsonl' })
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+      await expectReadingMatchesCommand(harness.folder, 'Elsewhere.board.jsonl', 'after renaming away')
+
+      // A save retitling away.
+      clock.advance(1000)
+      const b2 = makeColumnBoard('Archive copy', ['Second card'])
+      const req2 = buildWholeSave(b2, { id: 'id-p1-away-2', savedBy: 'naky' }, null, { at: clock.current() })
+      expect((await saveNewBoard(harness, req2)).json).toEqual({ ok: true, rev: req2.rev, file: COPY_BOARD })
+      const b3 = clone(b2)
+      b3.title = 'Further'
+      const req3 = buildWholeSave(b3, { id: 'id-p1-away-2', savedBy: 'naky' }, req2.rev, { at: clock.current() })
+      expect((await saveBoard(harness, COPY_BOARD, req3)).json).toEqual({ ok: true, rev: req3.rev, file: 'Further.board.jsonl' })
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+
+      // A delete of a board named "Archive copy".
+      clock.advance(1000)
+      const b4 = makeColumnBoard('Archive copy', ['Third card'])
+      const req4 = buildWholeSave(b4, { id: 'id-p1-del', savedBy: 'naky' }, null, { at: clock.current() })
+      expect((await saveNewBoard(harness, req4)).json).toEqual({ ok: true, rev: req4.rev, file: COPY_BOARD })
+      clock.advance(1000)
+      const del = await deleteBoard(harness, COPY_BOARD)
+      expect(del.json).toEqual({ ok: true, file: expectedBinFileName(clock.current(), COPY_BOARD) })
+      expect(snapshotFolderWithMtimes(copy.mdPath)).toBe(copy.snapshotBefore)
+      expect(listBinEntries(harness.folder, 'naky').some((name) => name.endsWith('.md'))).toBe(false)
+      expect(listOwnMdFiles(harness.folder)).toEqual([COPY, 'Bench.md', 'Elsewhere.md', 'Further.md'])
+    })
+  })
+
+  it('point 1: a first line that names its own board in other capitals, or has anything after the -->, is not Yuriful’s at a save, a delete or a start', async () => {
+    const lowerText = `${yurifulOpeningLine('archive copy.board.jsonl')}\n\n# archive copy\n\nMy notes.\n`
+    const tailText = `${yurifulOpeningLine('Tail.board.jsonl')} kept by hand\n\n# Tail\n\nMy notes.\n`
+    await withVault('yuriful-4c-p1-near-', { device: 'naky' }, async (harness) => {
+      const lower = placeMdByHand(harness.folder, COPY, lowerText)
+      const tail = placeMdByHand(harness.folder, 'Tail.md', tailText)
+
+      const a = makeColumnBoard('Archive copy', ['Card'])
+      const reqA = buildWholeSave(a, { id: 'id-p1-lower', savedBy: 'naky' }, null, { at: T_BASE })
+      expect((await saveNewBoard(harness, reqA)).json).toEqual({ ok: true, rev: reqA.rev, file: COPY_BOARD })
+      const t = makeColumnBoard('Tail', ['Card'])
+      const reqT = buildWholeSave(t, { id: 'id-p1-tail', savedBy: 'naky' }, null, { at: T_BASE })
+      expect((await saveNewBoard(harness, reqT)).json).toEqual({ ok: true, rev: reqT.rev, file: 'Tail.board.jsonl' })
+      expect(snapshotFolderWithMtimes(lower.mdPath)).toBe(lower.snapshotBefore)
+      expect(snapshotFolderWithMtimes(tail.mdPath)).toBe(tail.snapshotBefore)
+      expect(mdFilesNaming(harness.folder, COPY_BOARD)).toEqual([])
+      expect(mdFilesNaming(harness.folder, 'Tail.board.jsonl')).toEqual([])
+
+      // At a start with their boards, and again once the boards are deleted (as left-overs).
+      await harness.stop()
+      await harness.start()
+      expect(snapshotFolderWithMtimes(lower.mdPath)).toBe(lower.snapshotBefore)
+      expect(snapshotFolderWithMtimes(tail.mdPath)).toBe(tail.snapshotBefore)
+      expect((await deleteBoard(harness, COPY_BOARD)).json?.ok).toBe(true)
+      expect((await deleteBoard(harness, 'Tail.board.jsonl')).json?.ok).toBe(true)
+      expect(snapshotFolderWithMtimes(lower.mdPath)).toBe(lower.snapshotBefore)
+      expect(snapshotFolderWithMtimes(tail.mdPath)).toBe(tail.snapshotBefore)
+      await harness.stop()
+      await harness.start()
+      expect(snapshotFolderWithMtimes(lower.mdPath)).toBe(lower.snapshotBefore)
+      expect(snapshotFolderWithMtimes(tail.mdPath)).toBe(tail.snapshotBefore)
+    })
+  })
+
+  it('point 1: Yuriful’s line for its own name ending in CRLF, or making the whole file, is Yuriful’s: put right at a save and a load, removed at a delete and as a left-over at start', async () => {
+    const clock = makeManualClock(T_BASE)
+    await withClockVault('yuriful-4c-p1-endings-', undefined, { device: 'naky', now: clock.now }, async (harness) => {
+      const crlf = (file: string) => `${yurifulOpeningLine(file)}\r\n\r\n# Old\r\n\r\nOld words.\r\n`
+      const whole = (file: string) => yurifulOpeningLine(file)
+
+      for (const [title, text] of [
+        ['Crlf save', crlf('Crlf save.board.jsonl')],
+        ['Whole save', whole('Whole save.board.jsonl')],
+      ] as const) {
+        placeMdByHand(harness.folder, `${title}.md`, text)
+        const b = makeColumnBoard(title, ['Card'])
+        const req = buildWholeSave(b, { id: `id-p1-${title}`, savedBy: 'naky' }, null, { at: clock.current() })
+        expect((await saveNewBoard(harness, req)).json).toEqual({ ok: true, rev: req.rev, file: `${title}.board.jsonl` })
+        await expectReadingMatchesCommand(harness.folder, `${title}.board.jsonl`, `${title}: put right at save`)
+      }
+
+      // Behind a byte-order mark and ending in CRLF: put right at a load.
+      seedBoardFile(harness.folder, 'Bom load.board.jsonl', makeColumnBoard('Bom load', ['Card']), { id: 'id-p1-bom', savedBy: 'yoru' })
+      placeMdByHand(harness.folder, 'Bom load.md', Buffer.concat([UTF8_BOM, Buffer.from(crlf('Bom load.board.jsonl'), 'utf8')]))
+      expect((await loadBoard(harness, 'Bom load.board.jsonl')).json?.state).toBe('ok')
+      await expectReadingMatchesCommand(harness.folder, 'Bom load.board.jsonl', 'BOM and CRLF put right at load')
+
+      // Removed at a delete.
+      placeMdByHand(harness.folder, 'Crlf save.md', crlf('Crlf save.board.jsonl'))
+      clock.advance(1000)
+      expect((await deleteBoard(harness, 'Crlf save.board.jsonl')).json?.ok).toBe(true)
+      expect(fs.existsSync(readingFilePath(harness.folder, 'Crlf save.board.jsonl'))).toBe(false)
+
+      // Left-overs with no board, CRLF and the whole file: removed at start.
+      placeMdByHand(harness.folder, 'Gone crlf.md', crlf('Gone crlf.board.jsonl'))
+      placeMdByHand(harness.folder, 'Gone whole.md', whole('Gone whole.board.jsonl'))
+      await harness.stop()
+      await harness.start()
+      expect(fs.existsSync(path.join(harness.folder, 'boards', 'Gone crlf.md'))).toBe(false)
+      expect(fs.existsSync(path.join(harness.folder, 'boards', 'Gone whole.md'))).toBe(false)
+    })
+  })
+
+  it('point 1: a change of capitals only by the rename route ends with one reading file, right, under the new spelling', async () => {
+    await withVault('yuriful-4c-p1-case-route-', { device: 'naky' }, async (harness) => {
+      const b1 = makeColumnBoard('Album rev 2', ['Card'])
+      const req1 = buildWholeSave(b1, { id: 'id-p1-case-r', savedBy: 'naky' }, null, { at: T_BASE })
+      expect((await saveNewBoard(harness, req1)).status).toBe(200)
+      const renamed = await renameBoard(harness, 'Album rev 2.board.jsonl', { title: 'album rev 2' })
+      expect(renamed.json).toEqual({ ok: true, file: 'album rev 2.board.jsonl' })
+      expect(listOwnMdFiles(harness.folder)).toEqual(['album rev 2.md'])
+      await expectReadingMatchesCommand(harness.folder, 'album rev 2.board.jsonl', 'after the case-only rename route')
+    })
+  })
+
+  it('point 1, point 5, point 7: a change of capitals only whose old reading file is held answers as usual, and the next start ends with one reading file, right, under the new spelling', async () => {
+    await withVault('yuriful-4c-p1-case-held-', { device: 'naky' }, async (harness) => {
+      const b1 = makeColumnBoard('Album rev 2', ['Card'])
+      const req1 = buildWholeSave(b1, { id: 'id-p1-case-h', savedBy: 'naky' }, null, { at: T_BASE })
+      expect((await saveNewBoard(harness, req1)).status).toBe(200)
+      const oldMd = readingFilePath(harness.folder, 'Album rev 2.board.jsonl')
+
+      const b2 = clone(b1)
+      b2.title = 'album rev 2'
+      const req2 = buildWholeSave(b2, { id: 'id-p1-case-h', savedBy: 'naky' }, req1.rev, { at: T_BASE + 1000 })
+      const release = fakeHoldFileForMove(oldMd, 'EBUSY')
+      try {
+        const res2 = await saveBoard(harness, 'Album rev 2.board.jsonl', req2)
+        expect(res2.status).toBe(200)
+        expect(res2.json).toEqual({ ok: true, rev: req2.rev, file: 'album rev 2.board.jsonl' })
+      } finally {
+        await release()
+      }
+
+      await harness.stop()
+      await harness.start()
+      expect(listOwnMdFiles(harness.folder)).toEqual(['album rev 2.md'])
+      await expectReadingMatchesCommand(harness.folder, 'album rev 2.board.jsonl', 'after the next start')
     })
   })
 })
