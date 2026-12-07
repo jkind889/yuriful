@@ -180,7 +180,7 @@ Built by Opus; merged and checked by the coordinator on the merged tree: lint, t
 
 ## Settled before the tests of 3b were written
 
-The coordinator settled these so that the tests of B19 to B36 can be written from this document. Each is the plain reading of a rule or of "Fixed for the tests". One point is open and waits for the owner; it is last.
+The coordinator settled these so that the tests of B19 to B36 can be written from this document. Each is the plain reading of a rule or of "Fixed for the tests". One point was open and the owner answered it on 7 December; it is last.
 
 **What the four routes answer.**
 
@@ -204,7 +204,7 @@ The coordinator settled these so that the tests of B19 to B36 can be written fro
 - A deleted board is `.yuriful/local/<this computer>/bin/<time> <file>`, `<time>` being the server's clock in UTC to the second, as `2026-12-06T22-10-05Z`. This computer's history of the board and its own copy lie beside it, and every file of one deletion begins with `<time> ` and the board file's name without its ending. The tests fix the name of the board's file in the bin and nothing more about the others.
 - **Delete** writes no line in the history and takes the board out of the index of histories. Images are not touched (B28).
 - **In the list,** `deleted` rows are `{ bin, title, deleted }`: the title as it was when deleted, `deleted` in milliseconds since the epoch, most recently deleted first.
-- **A tab on a deleted board (B32).** While the bin holds an entry for a file name and `boards/` holds no file of that name, a save or an image for that name answers HTTP 410 `{ ok: false, error: 'deleted' }` and writes nothing; a load answers `gone`. The tab goes read-only with "This board was deleted. Restore it from the board list to keep working on it." The link to the list comes with step 3c.
+- **A tab on a deleted board (B32).** While the bin holds a board and `boards/` does not (told by the board's id when the request carries one, see the last point; by the file name otherwise), a save or an image for it answers HTTP 410 `{ ok: false, error: 'deleted' }` and writes nothing; a load answers `gone`. The tab goes read-only with "This board was deleted. Restore it from the board list to keep working on it." The link to the list comes with step 3c.
 - **Restore** puts the file under the name its title gives now, numbered when that is taken, with its history and its own copy. It writes no line in the history. The file's time of last writing is the time of the restore, so the board is first in the list.
 - **The 30 days (B31).** When Yuriful starts and each time the list is asked for, every entry whose `<time>` lies 30 times 24 hours or more before the clock is removed with all its files. One millisecond less and it stays. Nothing else removes anything from the bin.
 - **The clock** is an option of the server that the tests set (named `now`, giving milliseconds), so that 30 days pass in a test.
@@ -218,7 +218,23 @@ The coordinator settled these so that the tests of B19 to B36 can be written fro
 - Its history has one line, whose author is Yuriful and whose `base` is null.
 - It is the most recently written file, so it is first in the list (B36).
 
-**Open, for the owner: a save to a name Yuriful itself has just renamed away from.** One tab changes the title, so the file is renamed; a second tab on the same board then edits and saves to the old name. B23 says rule 34 applies (changed in another tab). As built in 3a a name that is not there is "changed outside Yuriful" (rule 35), and a save does not say which board it is for. Two ways to make B23 hold: every save and image carries its board's id, and a name that is not there is looked up by that id, as a new board's lost answer is today (B4a); or the server remembers, while it runs, the names it renamed away from. The first also lets an open tab carry on after a file was renamed by hand or by another computer, which today turns it read-only. The tests leave these cases unwritten until the owner has chosen.
+**A save says which board it is for (the owner's answer of 7 December).** One tab changes the title, so the file is renamed; a second tab on the same board then saves to the old name. Until now a save named only a file, and a name that was not there was "changed outside Yuriful".
+
+1. Every save and every image the tab sends carries its board's id, as `id` beside `base`. A request without `id` is taken by its file name alone, exactly as before this step.
+2. The named file is where the board is looked for first. When that file is not there, or holds another board's id, the board is looked for by its id among the files of `boards/`. With two files of one id it is the one this computer last wrote, as for a new board's lost answer (B4a).
+3. Found, it is a save to that file, checked against `base` and `mine` as any save is, and the answer's `file` is the name the board has now. The tab carries on under that name.
+4. Not found in `boards/`, and this computer's bin holds a board of that id: HTTP 410 `deleted` (B32). Otherwise as before: 409 `conflict` with `outside: true`. A request without `id` is answered `deleted` by its file name, as the bin point above says.
+
+What a person meets:
+
+| What happened | The older tab, at its next edit |
+| --- | --- |
+| Another tab changed the title, so the file was renamed | The save is refused as changed in another tab (rule 34, B23), as after any change made in another tab. It no longer says "changed outside Yuriful" |
+| The file was renamed by hand or by another computer, and nothing in it changed | The save lands, the tab takes the new name, and the file is then named after its title (B26). Before, the tab went read-only |
+| The board was renamed in one tab and deleted in another | "This board was deleted." (B32), found by id, whatever name the tab still holds |
+
+**For step 3c, from the same answer.** A tab keeps its board's id for as long as it is open, reloads included. A reload at an address whose name is gone, in a tab that knows its board's id, opens that board under the name it has now and changes the address in place. An address nobody's tab remembers the id of is B5, as before.
+
 
 ## Review of 3-0
 
@@ -347,7 +363,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **3-0: record today's single board.** *Done.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days).
-- **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`.
+- **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written").
 - **3d: the menu in the header** (B16 to B18).
 
 **Review:** Sol on xhigh, in its own copy, after each commit: first by using it as a person would (make five boards, rename them, open two in two tabs, delete and restore, do it again on a Mac with the folder shared), then adversarially for 3a and 3b, which touch saving. Findings are triaged with the `review-triage` skill.
@@ -385,3 +401,7 @@ Each is the plain reading of an answer already given, or follows from one. They 
 - **3-3, renaming:** the file follows the title.
 - **3-4, deleting:** a bin with Restore, removed for good after 30 days.
 - **3-5, duplicate:** yes. The three defaults were accepted with it: a new board opens as "Untitled board" with the name ready to type and is written at its first edit; the list is ordered most recently changed first; two boards with one title show their file names.
+
+## The owner's answers (7 December 2026)
+
+- **A save says which board it is for.** Chosen over the server remembering the names it renamed away from. The owner expects the older tab to take the board's new name; it does, at once when only the file's name changed, and after Reload when the title was changed in another tab (the reload is built with the addresses of step 3c).
