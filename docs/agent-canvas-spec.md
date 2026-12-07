@@ -201,6 +201,12 @@ my-vault/
 80. A token can be withdrawn, and everything a token did is identifiable in history by its name.
 81. No hosted slice starts until the owner has chosen where it runs and authorised it. Hosting sends the vault off this machine; nothing before that slice does.
 
+**To look into before Slice 13 is planned** (noted 7 December 2026 at the owner's request; not to be taken up now). It came up while the agent tools of Slice 4 were built.
+
+- **Reaching the vault while the computer is off.** The server is a program and the vault is a folder, so both have to be on a machine that stays on. The owner already runs an always-on computer, which is a candidate for "where it runs" in rule 81.
+- **Two ways an agent connects.** An agent on the same computer starts the tools as a local program and talks to it directly; no port is opened (Slice 4, as built). An agent anywhere else needs an address to connect to, and sign-in (rule 79). The protocol library added in step 4d of Slice 4 already carries the parts for that, unused today; this is why it was kept when speaking the protocol by hand was considered.
+- **Not worked out:** how a hosted copy fits with a folder that a sync tool carries between computers. Which machine's server is in charge of a board (section 6), and what each computer's own history and bin mean on the hosted machine. Also whether the reading tools alone, which only read and need no running Yuriful, could be offered over the network before the rest of hosting.
+
 ## 13. Safety
 
 82. Words and images in a vault often come from the web. An agent that reads them may be told, inside that content, to do something. Tool results therefore label vault content as content, and the write tools are limited by rules 35 to 39: the worst a misled agent can do to your boards is make a proposal you reject, or a new board you delete.
