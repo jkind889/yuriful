@@ -54,17 +54,27 @@ The seven that remain are places where the editor can hold something Markdown ca
 
 ## Questions for the owner before Slice 5 is planned
 
-These are judgements about what a person expects. Each goes to the owner as worked before-and-after examples; the spike's report has a first example for each.
+These are judgements about what a person expects. They went to the owner on 6 December 2026 with one worked example each; the answer is given under each question. Those marked *open* wait on a further example the owner asked for that day.
 
 1. An edit to a hand-wrapped paragraph: one line, wrapped again, or line breaks kept.
+   - **Answered: the lines of such a paragraph are shown as separate lines in the card.** The question of wrapping again then does not arise: an edit changes the line it is on. Standard Markdown joins those lines when it shows them; this is a choice about how a note is shown, and nothing in the file changes. How a line break made in Yuriful is written belongs to question 2.
 2. A hard line break inside a paragraph: raw, two paragraphs, or a new kind of break in the editor (which Shift+Enter could then make).
+   - *Open.* The owner asked for an example of the third option, to be read together with the answer to question 1.
 3. Headings of level 4 to 6: raw, shown as level 3 and saved as they were, or new heading levels.
+   - **Answered: raw.** `#### Pressing notes` is shown as that text and kept exactly.
 4. Web links and frame links: web-link paragraphs raw, web links added to text, or both kinds now.
+   - **Answered: web links are added to text, and frame links stay out of note files until Slice 14.** The plan needs a rule for Turn into note on a text that holds a link to a frame.
 5. An image in a note: raw, a preview, or full editing.
+   - *Open.* The owner asked for an example.
 6. Nested quotes: keep (already works to six levels) or flatten.
+   - **Answered: keep.**
 7. A numbered list starting at 0: raw or allowed.
+   - **Answered: allowed.**
 8. An HTML comment: shown as raw text, or kept and dimmed.
+   - **Answered: kept and dimmed.**
 9. The shapes Markdown cannot say (2, 3, 4 and 6 above) on Turn into note and on save: tidied quietly, or refused with a warning. And whether a new code block can name its language.
+   - **Answered: tidied quietly.** A blank line used as spacing and an empty checklist item are dropped, and a space at the edge of bold, italic or strikethrough moves outside it.
+   - *Open:* whether a new code block can name its language. The owner asked for an example.
 
 ## Not measured
 
