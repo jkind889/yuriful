@@ -1,0 +1,179 @@
+# Agent canvas, Slice 3: many boards
+
+**Status:** draft for the owner, 6 December 2026. The five questions were answered that day (recorded at the end). The rules below are not approved yet; nothing is built. **Base:** `feat/agent-canvas-slice-3`, to be cut from `feat/agent-canvas-slice-2`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 5 and 6) and [the Slice 2 plan](agent-canvas-slice-2-plan.md), whose rules stay in force for each board unless a rule here says otherwise. **Runs alongside** [Slice 4](agent-canvas-slice-4-plan.md); the order of their steps is under "Slices" in both.
+
+A bare "rule 14" is a rule of the Slice 2 plan. Rules of this plan are B1 to B40.
+
+## What changes for the person using the canvas
+
+- **A folder holds as many boards as you like.** Each board is its own file in `boards/`, as the one board is today.
+- **Each board has its own address.** `http://127.0.0.1:5173/b/Moodboard` is the board "Moodboard". Reload, the back button, bookmarks and two tabs on two boards all work as addresses do.
+- **The address you open today takes you back to your board.** `http://127.0.0.1:5173` opens the board this browser had open last. With no last board it shows the list.
+- **A board list** at `/boards`: every board, most recently changed first, with New board, Rename, Duplicate and Delete.
+- **A menu in the header,** beside the board's name: your boards, New board, All boards. Switching does not need a trip to the list.
+- **Renaming a board renames its file.** "Moodboard" renamed to "Album: rev 2?" becomes `Album rev 2.board.jsonl`.
+- **A deleted board can be brought back.** It goes to "Deleted boards" in the list, with Restore, and is removed for good after 30 days.
+
+Everything on the canvas works as before. `npm run dev` without a folder keeps its one board in the browser and gets no list and no menu.
+
+## Rules
+
+### Addresses
+
+B1. A board's address is `/b/<name>`, where `<name>` is its file's name without `.board.jsonl`, written so that an address can carry it (a space is `%20`). The app's page is served at `/`, `/boards`, `/new` and every `/b/…`.
+B2. **`/`** goes to the board this browser opened last in this folder, when that board is still in the folder; to `/new` when the folder holds no board at all (as today: an empty folder opens an empty board, and rules 30 to 33a and O1 to O10 decide about a copy exactly as they do now); otherwise to `/boards`. It replaces the address, so Back does not bounce.
+B3. "Last" is remembered by this browser for this folder as the board's own id, not its name, so it survives a rename. It is set each time a board opens. A browser that cannot keep it opens the list.
+B4. **`/new`** is a new, empty board named "Untitled board" with the name selected and ready to type. Nothing is written until the first edit (rule 18 and "Not saved yet", as today). The first save creates the file, named from the title as rule 11 names it, and the address becomes that board's `/b/<name>` in place.
+B5. **`/b/<name>` with no such board** shows the list with one line above it: "There is no board named “`<name>`” in `<folder>`." Nothing is created.
+B6. **Opening another board is an ordinary page load,** from the list, the menu or the address bar. A tab holds one board for as long as it lives. So everything rule 36 says about leaving a tab holds for switching: the edit either reached the folder or the browser's leave warning was shown.
+B7. The tab's title is "`<board>` · yuriful" as today, and "Boards · yuriful" on the list.
+
+### The list
+
+B8. `/boards` lists every file in `boards/` that ends in `.board.jsonl`, most recently changed first (the time the file was last written). Each row shows the board's title and when it changed ("today 14:02", "3 Dec"). There is no picture of the board in this slice; pictures come with Slice 6.
+B9. Two boards with the same title each show their file name after the title, in a quieter tone: "Moodboard · `Moodboard 2.board.jsonl`". A board with a title all its own shows no file name.
+B10. A board file that cannot be read, or is from a newer Yuriful, is listed under its file name with the reason of rule 24 in a few words ("can’t be read", "saved by a newer Yuriful"). It opens read-only as today. Rename, Duplicate and Delete are not offered for it, except Delete for one that cannot be read.
+B11. A click on a row, or Enter on it, opens the board. Each row has a button that opens its actions: **Rename**, **Duplicate**, **Delete**. The row itself is a link, so "open in new tab" works.
+B12. **New board** is a button above the list and goes to `/new`.
+B13. An empty folder never shows the list by itself (B2). The list reached on purpose in an empty folder says "No boards yet." above the New board button.
+B14. The list is as fresh as its last load. It is loaded when the page opens and when the tab is shown again; nothing is pushed to it in this slice.
+B15. If Yuriful cannot be reached, the list page says "Can’t reach Yuriful. Reload to try again.", as a board does when it first opens (rule 29).
+
+### The menu in the header
+
+B16. A small button beside the board's name opens a menu: up to eight boards, most recently changed first, with the open board marked; then **New board**; then **All boards**. The board's name itself stays what it is today: the field you rename it in.
+B17. Keys: Enter or Space on the button opens it with the first row focused; Up and Down move; Enter opens the row; Escape closes it and returns focus to the button; a click outside closes it. It is loaded each time it opens.
+B18. The menu is not shown without a folder (`npm run dev`), and not on a tab that opened read-only because Yuriful could not be reached.
+
+### Renaming: the file follows the title
+
+B19. A board's file is named from its title by the rule that names a new board today (rule 11, `boardFileName`): characters a file name cannot hold are dropped, and a name already taken in `boards/` gets a number.
+B20. **When a save finds the file's name is not the one its title gives, it renames the file** after the board is safely written under the old name (rule 16 is unchanged). The save's answer carries the new name and the tab's address changes in place. A name that is the title's name with a number after it counts as right, so a board called "Moodboard 2" on disk is not renamed when "Moodboard" becomes free.
+B21. **A rename that cannot be done never fails the save.** If the file is held by another program, or the folder refuses, the board is saved under its old name and the next save tries again. Until then the address and the list show the old file name; the title is already the new one everywhere.
+B22. A title changes when you leave the name field or press Enter, as today, so typing a long name renames the file once.
+B23. Renaming in the list edits the title in place (Enter keeps, Escape cancels) and saves it as a change to the board, with its line in the history. If the board is open in a tab that has unsaved edits, rule 34 applies to that tab at its next save, as for any change made in another tab.
+B24. **This computer's history follows the board, not the file name.** What Yuriful keeps for itself about a board (its history and its own copy, rule 22b) is found by the board's own id. A board file whose id this computer knows under another name, while no file of that name is left, is the same board renamed: its history carries on. This is what a rename made on another computer looks like when it arrives.
+B25. Two files with the same id (the copy a sync tool makes when two computers disagree) are two boards in the list. The history stays with the one this computer last wrote; the other starts a history of its own, as a board that arrived from outside does today (rule 22d).
+B26. A file renamed by hand in a file manager keeps its title. At its next edit in Yuriful the file is named after its title again (B20).
+
+### Deleting and bringing back
+
+B27. **Delete** moves the board's file out of `boards/` into this computer's own bin (`.yuriful/local/<this computer>/bin/`), together with this computer's history of it. No confirmation is asked. A notice at the foot of the list says "“Moodboard” was moved to Deleted boards." with **Restore**.
+B28. Its images stay in `assets/` (rule 13).
+B29. The list ends with **Deleted boards**, closed by default, showing each deleted board's title and the day it was deleted, with **Restore**. It is not shown when the bin is empty.
+B30. **Restore** puts the file back in `boards/` under the name its title gives now (numbered if that name has been taken since) with its history, and the board is in the list again.
+B31. A board is removed for good 30 days after it was deleted. Yuriful checks when it starts and each time the list is loaded. Nothing else ever empties the bin.
+B32. **A tab whose board was deleted** finds out at its next save or reload. The save is refused and nothing is written; the tab goes read-only with "This board was deleted. Restore it from the board list to keep working on it." and a link to the list. What it had not saved is not saved, as in rule 34. A reload of its address is B5.
+B33. The bin belongs to the computer that deleted. On another computer the file simply goes when the sync tool carries the deletion, and comes back when a restore is carried.
+B34. A delete that cannot be done (the file is held, the folder refuses) leaves the board where it is and says why with the sentence of rule 17 or of rule W1.
+
+### Duplicating
+
+B35. **Duplicate** makes a new board from the board as it is saved in the folder: the same items with the same ids, the same images (the same files; nothing in `assets/` is copied), a new board id, and the title "`<title>` copy" ("`<title>` copy 2" when that is taken). Its file is named from that title. Its history starts with one line whose author is Yuriful.
+B36. The copy appears at the top of the list and is not opened. Edits waiting in an open tab of the original are not in it.
+
+### What each board keeps to itself
+
+B37. Every rule of Slice 2 about one board holds for each board separately: its revision and refusals (14 to 19), its history (20 to 23), its view in each browser (26, already kept by board id), two tabs (34), a change made outside (35), the closing save (36), and what a refused write shows (W1 to W8). Two tabs on two different boards never get in each other's way.
+B38. Saves to different boards do not wait for each other. Two saves to one board are taken one after the other, as rule 14b says.
+B39. A pasted image is named after the board and frame it was pasted into (rule 12a), now with more than one board to be named after.
+B40. The first copy (rules 30 to 33a) and "Copy it here too" (O1 to O10) are offered exactly while the folder holds no board. Boards in the bin do not count as boards.
+
+## Worked examples
+
+### Where an address takes you
+
+| You open | The folder holds | This browser's last board | You land on |
+| --- | --- | --- | --- |
+| `127.0.0.1:5173` | Moodboard, Sleeves | Sleeves | `/b/Sleeves` |
+| `127.0.0.1:5173` | Moodboard, Sleeves | none (a new browser) | `/boards` |
+| `127.0.0.1:5173` | Moodboard, Sleeves | a board since deleted | `/boards` |
+| `127.0.0.1:5173` | nothing | none | `/new`, an empty "Untitled board" (or the copy of rule 30) |
+| `/b/Sleeves` | Moodboard, Sleeves | Moodboard | `/b/Sleeves`, and Sleeves is now the last |
+| `/b/Sleves` (a typo) | Moodboard, Sleeves | Moodboard | the list, with "There is no board named “Sleves” in Yuriful." |
+| an old bookmark `/b/Moodboard` | the board has since been renamed "Album: rev 2?" | Album: rev 2? | the list, with the same sentence for "Moodboard" |
+| `/new`, then you type a title "Tour posters" and add a photo | | | the address becomes `/b/Tour%20posters` without a reload |
+
+### Renaming
+
+| The file is | You rename the board to | The file becomes |
+| --- | --- | --- |
+| `Moodboard.board.jsonl` | Album: rev 2? | `Album rev 2.board.jsonl` |
+| `Moodboard.board.jsonl` | moodboard | `moodboard.board.jsonl` |
+| `Sleeves.board.jsonl` | Moodboard, while another board is `Moodboard.board.jsonl` | `Moodboard 2.board.jsonl`; the list shows both file names (B9) |
+| `Moodboard 2.board.jsonl` | (nothing; the other Moodboard is deleted) | stays `Moodboard 2.board.jsonl` |
+| `Moodboard.board.jsonl` | ??? | `Board.board.jsonl` |
+| `Moodboard.board.jsonl`, open in another program on Windows | Album | saved as `Moodboard.board.jsonl`; it becomes `Album.board.jsonl` at the next save after the program lets go |
+| `refs.board.jsonl` (you renamed the file by hand; its title is still Moodboard) | (you move a photo) | `Moodboard.board.jsonl` |
+| On `naky`: Moodboard renamed to Album. On `yoru`, after the sync | | `yoru` lists "Album" once, and its own history of the board carries on |
+
+### Deleting
+
+| You do | You see | In the folder |
+| --- | --- | --- |
+| Delete "Sleeves" in the list | The row goes; "“Sleeves” was moved to Deleted boards." with Restore | `boards/Sleeves.board.jsonl` is gone; its photos are still in `assets/` |
+| Restore, a week later | "Sleeves" is in the list again, changed "today" | The file is back, with its history |
+| Restore, after making a new board called "Sleeves" | Two rows titled Sleeves, each with its file name | The restored one is `Sleeves 2.board.jsonl` |
+| Nothing, for 30 days | It is no longer under Deleted boards | The file is removed from the bin |
+| Delete a board that is open in another tab, then edit in that tab | That tab: "This board was deleted. Restore it from the board list to keep working on it." | Nothing is written; that last edit is not kept |
+
+## Fixed for the tests
+
+These are fixed now so that the tests of the rules can be written from this document before the code.
+
+- **Routes,** all under `/api/` and all answering only what rule 28 allows. `<file>` is the board file's whole name, encoded.
+  - `GET /api/vault` as today, without `board`.
+  - `GET /api/boards` → `{ boards: BoardRow[], deleted: DeletedRow[] }`. `BoardRow` is `{ file, id, title, changed, state: 'ok' | 'newer' | 'unreadable' | 'busy' }` (`id` and `title` null when not `ok`); `DeletedRow` is `{ bin, title, deleted }`, `bin` being the bin file's name.
+  - `GET /api/boards/<file>` → today's `LoadAnswer`, plus `{ state: 'gone' }` when there is no such file.
+  - `POST /api/boards/<file>/save` → today's `SaveRequest` and `SaveAnswer`; `file` in the answer is the name after any rename. A board whose file is gone answers `{ ok: false, error: 'deleted' }` (HTTP 410). A new board is saved to `POST /api/boards/new/save` with `base: null`.
+  - `PUT /api/assets/<id>?board=<file>` and `GET /api/assets/<file>` as today.
+  - `POST /api/boards/<file>/rename` `{ title }`, `POST /api/boards/<file>/duplicate`, `POST /api/boards/<file>/delete`, `POST /api/bin/<bin>/restore`, each answering `{ ok: true, file }` or a refusal of the kinds a save has.
+- **The bin:** a deleted board is `bin/<time> <file>` where `<time>` is `2026-12-06T22-10-05Z`; its history lies beside it under the same name. The 30 days are counted from that time.
+- **In the browser:** the last board is kept as `yuriful.last.v1.<vault key>` holding the board's id.
+- **The stand-in clock:** the server takes its clock from an option, as the tests of Slice 2 pass `at`, so that 30 days can pass in a test.
+
+## Slices
+
+Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
+
+- **3-0: record today's single board.** Before anything is replaced, every test of the Slice 2 rules is run through the new routes against a board in a folder that also holds two other boards, as a paired test: the same tests, the old folder and the new. They must pass unchanged in both.
+- **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25).
+- **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days).
+- **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`.
+- **3d: the menu in the header** (B16 to B18).
+
+**Review:** Sol on xhigh, in its own copy, after each commit: first by using it as a person would (make five boards, rename them, open two in two tabs, delete and restore, do it again on a Mac with the folder shared), then adversarially for 3a and 3b, which touch saving. Findings are triaged with the `review-triage` skill.
+
+**Checks:** the full gate on each merged commit: `npm run lint && npm run typecheck && npm test && npm run build`, then `npm run test:e2e`.
+
+**Done when** a review reports no fault a person would meet in ordinary use, and nothing that loses work, crashes or leaves a board unsavable.
+
+## Not in this slice
+
+- Pictures of boards in the list (Slice 6).
+- Search (Slice 4, step 4e, puts a search field on this list).
+- Folders of boards, tags, pinning, or sorting the list another way.
+- Emptying the bin by hand, or deleting for good at once. A file can still be removed from the bin folder by hand.
+- A list that updates while it sits open (the held connection of Slice 6).
+- Moving or copying items between boards.
+
+## Choices made in this plan, for the owner to overturn
+
+Each is the plain reading of an answer already given, or follows from one. They are listed so that none is a surprise.
+
+1. **A board's address carries its name, not its id** (B1). It reads well and matches the file. The cost is that a bookmark made before a rename lands on the list (B5). An address by id would never break and would be a line of letters.
+2. **Switching boards reloads the page** (B6). It reuses every protection a tab already has when it is left, and adds no way for one board's state to leak into the next. The cost is a moment of loading on each switch.
+3. **The name field stays a name field; the menu gets its own button** (B16). Clicking the name today starts renaming, and that is kept.
+4. **A file renamed by hand is renamed back at the next edit** (B26). It follows from "the file follows the title". The other reading (only a change of title renames) would leave a failed rename stuck (B21).
+5. **The bin is this computer's own** (B33). A deleted board cannot be restored from another computer. A bin that travels with the folder would let a sync tool resurrect or double deleted boards.
+6. **No confirmation before Delete** (B27), since Restore is one click away for 30 days.
+7. **A duplicate keeps the ids of its items** (B35), so that links from a text to a frame still work inside the copy.
+8. **No pictures in the list yet** (B8).
+
+## The owner's answers (6 December 2026)
+
+- **3-1, where the list lives:** both a list page and a menu in the header. A setting to choose one or the other was raised and set aside: both together "makes more sense than just having one or the other".
+- **3-2, the plain address:** the board this browser had open last, and the list when there is none.
+- **3-3, renaming:** the file follows the title.
+- **3-4, deleting:** a bin with Restore, removed for good after 30 days.
+- **3-5, duplicate:** yes. The three defaults were accepted with it: a new board opens as "Untitled board" with the name ready to type and is written at its first edit; the list is ordered most recently changed first; two boards with one title show their file names.
