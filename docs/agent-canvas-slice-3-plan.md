@@ -457,6 +457,42 @@ Nothing above low: **the review of 3b is closed.** The reviewer led with finding
 
 **For the owner: an alternative for findings 2 and 3.** When Yuriful starts, it could finish a delete or a restore that was left half done: a history in the bin whose board is back in `boards/` would be brought back, and a history left outside the bin whose board lies in it would follow it there. It adds a repair step at start with its tests, and a review of saving. Not built.
 
+## Settled before the tests of 3c were written
+
+By the coordinator, on `d00ac986`. Step 3c is taken in two commits, because together they would pass the 1,500 lines a step is held to: **3c-1, seeing and opening boards** (B1 to B15, the reload that follows a board by its id), and **3c-2, managing them from the list** (B23, B27 to B36 on screen, B32's link, what a refused action shows). 3c-2 starts when the review of 3c-1 is settled. The look of the list page was drawn for the owner on 7 December 2026 and waits for their answer; nothing below depends on the look, and neither part is built before they have answered. The points below are for 3c-1.
+
+1. **Pure functions,** in `src/model/boardAddress.ts`, so that the rules can be tested without a browser:
+   - `addressOf(file)`: `/b/` and the file's name without `.board.jsonl`, each character an address cannot carry written as `encodeURIComponent` writes it (a space is `%20`).
+   - `placeOf(pathname)`: `{ kind: 'root' }` for `/`, `{ kind: 'list' }` for `/boards`, `{ kind: 'new' }` for `/new`, `{ kind: 'board', file }` for `/b/<name>` with exactly one part after `/b/` (`file` is the decoded name with `.board.jsonl` added), and `{ kind: 'unknown' }` for anything else, a name that cannot be decoded included.
+   - `landing(rows, lastId)` (B2): `{ kind: 'board', file }` when a row has the id `lastId`; `{ kind: 'new' }` when there are no rows; otherwise `{ kind: 'list' }`. Deleted boards are not rows (B40).
+   - `whenChanged(changed, now)` (B8), both in milliseconds, read in the browser's own time zone: the same day is `today 14:02` (24 hours, two digits each); another day of the same year is `3 Dec`; another year is `3 Dec 2025`. Months are Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec. `dayOf(at, now)` is the same without the time (`today`, `3 Dec`), for Deleted boards in 3c-2.
+   - `showsFile(rows)` (B9): the files of the rows whose title, exactly as written, is also another row's title.
+2. **An address names a board when its name is exactly a listed file's name,** capitals included. `/b/moodboard` beside `Moodboard.board.jsonl` is B5, on every system: on Windows and macOS the file system would open the file under the wrong spelling, and saves would then go to a board under two names.
+3. **What the page does when it opens in a folder.** It asks for the list first, then by place:
+   - `root`: the result of `landing`; the address is replaced, so Back leaves Yuriful (B2).
+   - `new`: a new board (B4). In a folder with no board the first copy and "Copy it here too" are offered as today (B40).
+   - `board`: the board, when listed. When not listed: point 5; failing that B5, the list with the sentence above it, the address left as typed so that it can be corrected, the tab titled "Boards · yuriful".
+   - `list`: the list.
+   - `unknown`: the list at `/boards`, the address replaced.
+   Without a folder (`npm run dev`) none of this applies: every address shows the browser's own board, as today.
+4. **What this browser keeps.** The last board (B3): `localStorage` key `yuriful.last.v1.<vault key>`, holding the board's id; set when a board has loaded and when a new board's first save is answered. The tab's own board: `sessionStorage` key `yuriful.tab.v1.<vault key>`, holding `{"id":"…","file":"….board.jsonl"}`; set at the same moments and whenever a save's answer carries a new file name. A browser that refuses either store works without it: `/` opens the list, and a reload does not follow.
+5. **A reload follows the board (from the owner's answer of 7 December).** When the address names a file that is not listed, and the tab's own board is remembered under exactly that file name, and a listed board has the remembered id, the page opens that board and replaces the address with its own. An address typed into a tab that remembers another board is not followed: it is B5. A name that is listed opens the board of that name, whatever the tab remembers.
+6. **The address changes in place** (`history.replaceState`, no load): after a new board's first save (B4), and whenever a save's answer carries another file name (B20). The tab's title follows the board's title as today (B7).
+7. **The list page, as the tests find it.** Whatever it looks like:
+   - the tab's title is "Boards · yuriful"; a heading of level 1 says "Boards";
+   - a link named "New board" goes to `/new` (a link, so that it opens in a new tab like any other);
+   - the boards are a list (`role="list"`, named "Boards"), one item a board, in the order `GET /api/boards` gives when sorted by `changed`, newest first, the same moment by file name;
+   - in each item, a link named by the board's title (by its file name when it cannot be read, is from a newer Yuriful, or is held), going to `addressOf(file)`; the words of `whenChanged`; the file name as text when `showsFile` names it; and for a board that is not `ok` the words "can’t be read", "saved by a newer Yuriful", or "open in another program";
+   - with no boards, the text "No boards yet." and no list (B13);
+   - when the list cannot be loaded, the text "Can’t reach Yuriful. Reload to try again." in place of the list, and no New board link (B15);
+   - the sentence of B5 above the list, `<folder>` being the folder's name as the header shows it;
+   - it is loaded again each time the tab becomes visible (B14).
+   The button that opens a row's actions belongs to 3c-2 and is not on the page in 3c-1.
+8. **The server** gives the app's page for `/`, `/boards`, `/new` and every `/b/…` to a browser asking for a page (B1), and still nothing else outside `/api/` that rule 28 does not allow.
+9. **Tests that open a folder's page.** Until now a tab opened the first board by file name. From this step a browser test opens its own board's address, or `/new` when its folder has none; the helper in `e2e/vaultProcess.ts` does that, and the second shape still hands the tab a list without the two other boards. The contract test narrowed in 3b ("a board changed since this tab loaded / load") is restored with point 5.
+
+**For the owner,** small ones taken: capitals count in an address (point 2); a date from another year shows its year (point 1); an address that is none of Yuriful's goes to the list (point 3); a wrong board address keeps what was typed (point 3); a file another program holds is listed as "open in another program" (point 7).
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
@@ -464,7 +500,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **3-0: record today's single board.** *Done.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days; saves that say which board they are for). *Done.*
-- **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
+- **3c: addresses and the list page**, in two commits, 3c-1 and 3c-2 (see "Settled before the tests of 3c were written"). *Tests of the rules of 3c-1 being written; the build waits for the owner's answer on the drawing of the list page.* (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
 - **3d: the menu in the header** (B16 to B18).
 
 **Review:** Sol on xhigh, in its own copy, after each commit: first by using it as a person would (make five boards, rename them, open two in two tabs, delete and restore, do it again on a Mac with the folder shared), then adversarially for 3a and 3b, which touch saving. Findings are triaged with the `review-triage` skill.
