@@ -283,6 +283,17 @@ This file was written once by Yuriful. It is yours to change.
 ## Fixed for the tests
 
 - **Pure functions, in `src/model/reading/`:** an order is a function `(blocks: { id: string; box: Rect }[]) => string[]` that returns every id it was given, once (`Rect` is the one in `src/model/viewport.ts`; a block is a frame, a text, or an image whose box takes in its attached caption). `boardToMarkdown(doc, { file, imageFiles, order })`: `file` is the board file's name, `imageFiles` maps an image's asset id to its file name in `assets/` or null, `order` is called once for the frames, once for each frame's blocks and once for the blocks in no frame. Then `outlineOf(doc)`, `partOf(doc, idOrName, …)` and `findIn(boards, query)`. They read a parsed board and return text or plain data; none touches a disk or a browser.
+- **The Markdown itself,** so that the tests can expect exact text:
+  - Items are separated by one blank line. An item is its lines and then its anchor line directly under them, with no blank line between. The file ends with one line feed.
+  - Inside a text, blocks are separated by one blank line. A paragraph is one line. A heading of level 1, 2 or 3 is `###`, `####` or `#####` and a space.
+  - A bulleted item starts `- `; a numbered item starts with its number and `. `, counting up from the list's start (1 when it has none); a task starts `- [ ] ` or `- [x] `. Items of one list follow each other with no blank line between. Further blocks of an item, and lists inside it, are indented by the width of the item's marker (2 spaces under `- ` and under a task, 3 under `1. `), with a blank line between the blocks of one item.
+  - Every line of a quote starts `> `; a blank line inside it is `>`.
+  - A code block is fenced with three backticks on a line of their own, or one more than the longest run of backticks the code holds, and names no language. Its lines are written exactly as they are.
+  - A divider is `***`.
+  - Marks nest from the outside in as link, bold (`**`), italic (`*`), strikethrough (`~~`), code (a backtick, or enough of them to be more than any run inside). A space at the start or end of a marked run is written outside the marks.
+  - **Escaping.** Outside code, a backslash is written before each of these eight characters wherever it appears in the words: backslash, backtick, `*`, `_`, `[`, `]`, `<` and `~`; and before `&` when it would otherwise start a character name (`&amp;`, `&#38;`). At the start of a line a backslash is also written before `#`, `>`, `+`, `-` and `=`, and before the `.` or `)` that follows leading digits. Nothing else is escaped. The test of rule R15: taking the backslash away from before every punctuation character gives back the words exactly, for every literal case and every random text.
+  - An image's path is written between `<` and `>`. Its name between `[` and `]` is escaped as words are.
+  - An anchor is `^` and the stored id with every character that is not a letter, a digit or a hyphen left out.
 - **The numbers of the order:** one and a half (R3), one half (R4), and a gap counts from 1 board unit.
 - **The command** is `server/yuriful.mjs`, started as `npm run yuriful`, beside `server/vault.mjs`.
 - **Routes for the app:** `GET /api/find?q=<words>` → `{ hits: Hit[], more: boolean }`, `Hit` being `{ file, title, frame: string | null, id, kind: 'board' | 'frame' | 'text' | 'caption' | 'image', line }`; `GET /api/boards/<file>/reading` → the Markdown as `text/markdown`.
