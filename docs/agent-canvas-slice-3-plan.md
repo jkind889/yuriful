@@ -269,12 +269,41 @@ Built by Opus from the tests of its rules, on `b4a095b7`; brought onto the commi
 
 Nothing above low. The second review, which reads the code and tries to make one board's save reach another board, follows, because this step changes how everything is saved.
 
+### Second review, of saving side by side
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `d345ce26`, with scripts against Yuriful's routes, Edge, and the real command for stopping. The first attempt was stopped by the provider after about six and a half minutes, its content flagged as a possible security risk; one reworded continuation in the same copy finished the work and reran what the first had left unconfirmed.
+
+**What held.** A board file renamed, replaced under the same name, or swapped with another while its tab was open: the next save from the tab was refused as changed outside, the tab went read-only, and the boards kept what was saved. A file taken away and put back byte for byte before the save accepted the edit. After a first save that was refused, the next request still made a new board; after a first save whose answer was lost, the next request named the lost revision and landed in the same file. After a plain rename outside, the answer carried the new file name and the next edit went there. A tab holding no file took up another tab's board at a later load, and its old empty board could not be saved over it. Stopping Yuriful waited for saves under way on two boards and for a third queued behind them, and all three histories replayed afterwards. With two first saves held open on Windows, the three-second limit for stopping ran out before a third began: the two saved boards were whole, and the third was still in its tab to be sent again.
+
+**Findings, with the coordinator's priority.**
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | A new board's first save is paused after its file is placed and before its first history line; a second client opens that file and saves in the gap. The history then holds the lines out of order and can no longer be replayed, also after a restart. The board file is right | Low | Needs another client to find, open and save a board in the few milliseconds between two writes of its first save. Nothing shown to a person reads the history yet | Dismissed; known limit |
+| 2 | A board's file is moved, and a different board is put under its old name (or two boards swap names) outside Yuriful. The moved board starts a new history; its earlier lines stay on disk under the old one | Low | Takes moving files by hand or a sync tool doing both at once. B24 as written covers only an old name left empty, so this is a gap in the rule and not a breach of it. A plain rename carried the history | Dismissed; known limit. An alternative for the owner is below |
+| 3 | Two files hold one board id, the answer to a first save is lost, and the file is renamed: the retry is taken for the other file, which gets the history, and is refused as changed outside. Both files keep their bytes; the next edit stays in the tab | Low | A sync conflict copy and a lost answer at once | Dismissed; known limit |
+| 4 | With two files of one id, `histories.json` is lost: the one opened first takes the main history | Low | Needs the list of histories removed by hand while a conflict copy exists. Every history file stays on disk | Dismissed; known limit |
+| 5 | Two tabs on an empty folder. The first presses "Copy it here too" and the request fails before reaching Yuriful; the second copies; the first then edits its empty board. That edit is saved over the copy, because both tabs made the same id for the copied board. Once the second tab has saved anything more, the first is refused and the copy keeps its work. After a copy refused for a full disk, the first tab's next edit goes read-only | Low | A request on this computer failing before it arrives, with two tabs, on an empty folder, in a browser that holds a board. The original is still in the browser and in the history, so nothing is gone | Dismissed; known limit in the README |
+| 6 | A tab closed while the first save of a new board is still under way keeps an edit made since only in the tab | Low | The browser showed its warning before leaving, which is what rule 36 promises. The first save takes milliseconds | Dismissed |
+| 7 | A folder made under the name of a board file Yuriful has opened: that board answers 500, and Yuriful does not start on the vault again until the folder is moved away. The boards keep their bytes | Low | Somebody has to make a folder named like a board file | Dismissed; known limit |
+| 8 | A write of `histories.json` that failed is not tried again once the obstacle is gone | Low | Needs something in the way of that one file. The board and its history lines were whole and replayed | Dismissed |
+| 9 | On Windows a file renamed only in the case of its letters, while a save is waiting on a held file, gets its old name back | Low | A rename by hand during a held save. An edge of rule 35; nothing lost | Dismissed |
+| 10 | Boards whose ids are `constructor` or `__proto__` get history files named with `~2` though nothing is duplicated | Low | Yuriful never makes such an id. Both histories replayed | Dismissed |
+
+Nothing above low: **the review of 3a is closed.** The reviewer gave no labels; it called finding 1 the strongest.
+
+**Areas that came up more than once, all at low.** The first copy with two tabs on an empty folder drew a finding in each review (finding 1 of the first, finding 5 here). Which history a file follows when two files share an id, or when names are reused, drew findings 2, 3 and 4 here. Neither is above low, so nothing is to be simplified yet; a finding above low in either goes to the owner.
+
+**For the owner: an alternative to B24's wording.** B24 carries a history to a renamed file "while no file of that name is left". It could instead carry it whenever the file under the old name is no longer that board, that is, holds a different id. This would cover finding 2 and a case two computers can produce once step 3b renames files: a board left as "Untitled board" here is titled on another computer, a new board is started there, and both arrive together. It adds one condition to the choice of history and the tests of it, with a review of saving. Not built; step 3b is briefed with B24 as written, and its own renames tell the history directly.
+
+**Still owed.** The pass of these two reviews on the Macs waits until the branch can be pushed.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
 
 - **3-0: record today's single board.** *Done.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
-- **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Built; review open.*
+- **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days).
 - **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`.
 - **3d: the menu in the header** (B16 to B18).
