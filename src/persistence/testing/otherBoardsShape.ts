@@ -56,31 +56,57 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
   'src/persistence/copyOffer.rules.test.ts':
     '"Copy it here too" (O1 to O10): every vault test in it is about a folder with no board, and a folder holding two other boards is not empty.',
   'server/vaultCommand.rules.test.ts':
-    'The command (rules 1 to 5, 22, 22b): it starts missing, empty or unrelated folders to see what the command does with them, and runs the server as a child process loaded through Vite, which the in-process seeding cannot reach.',
+    'The command (rules 1 to 5, 22, 22b): it starts missing, empty or unrelated folders to see what the command does with them, and runs the server as a child process loaded through Vite, which the in-process seeding cannot reach. Two of its device tests do save a board; those saves are not recorded here.',
 }
 
 /** The browser specs that start Yuriful on a folder through `e2e/vaultProcess.ts` and run in the second shape. */
 export const OTHER_BOARDS_SPECS: readonly string[] = ['vault.spec.ts', 'vaultView.spec.ts', 'vaultViewNotAChange.spec.ts', 'vaultCannotWrite.spec.ts', 'leaveSettles.spec.ts']
 
+/**
+ * Browser specs in the first shape only except for the tests named here by title, which run in the
+ * second shape too. `why` is the reason the rest of the spec stays in the first shape only.
+ */
+export const OTHER_BOARDS_SPEC_TESTS: ReadonlyArray<{ spec: string; titles: readonly RegExp[]; why: string }> = [
+  {
+    spec: 'firstCopy.spec.ts',
+    // A folder that already has a board (rule 33): step 3a changes how the tab learns that it has one.
+    titles: [/^vault already has a board, browser holds nothing \(rule 33/, /^vault already has a board, browser holds a complete different board \(rule 33/, /^vault already has a board, browser holds an unreadable board \(rule 33/, /^vault already has an unreadable board, browser holds a complete board \(rule 33/],
+    why: 'The rest of the first copy (rules 30 to 33a) is about a folder with no board, and a folder holding two other boards is not empty.',
+  },
+  {
+    spec: 'copyOffer.spec.ts',
+    // Row 9: a folder that has its board shows it with no strip (rule O10).
+    titles: [/^table row 9 \(rule O10\)/],
+    why: 'The rest of "Copy it here too" (O1 to O10) is about a folder with no board, and a folder holding two other boards is not empty.',
+  },
+]
+
 /** Browser specs that start a vault and stay in the first shape only, each with why. */
 export const SINGLE_BOARD_SPECS: Readonly<Record<string, string>> = {
-  'firstCopy.spec.ts': 'The first copy (rules 30 to 33a): about a folder with no board, and a folder holding two other boards is not empty.',
-  'copyOffer.spec.ts': '"Copy it here too" (O1 to O10): about a folder with no board, and a folder holding two other boards is not empty.',
-  'vaultFolders.spec.ts': 'Starts the server itself rather than through e2e/vaultProcess.ts, to see how it names the folder it is given; it never makes a board of its own.',
+  'vaultFolders.spec.ts':
+    'Starts the server itself rather than through e2e/vaultProcess.ts, to see how it names the folder it is given, so the seeding cannot reach it. It saves a board in its "morning" folder; that save is not recorded here.',
 }
 
 const LISTS_BOARDS = 'It lists every file in boards/ and expects only the test’s own board, so its meaning depends on the folder holding exactly one board file.'
-const LISTS_ASSETS = 'It lists every file in assets/ and expects only the test’s own images, so the image the other boards name is counted.'
 const FIRST_COPY = 'The first copy or "Copy it here too" (rules 30 to 33a, O1 to O10), about a folder with no board; a folder holding two other boards is not empty.'
 
 /** Browser tests of the specs above that stay in the first shape only, by title, each with why. */
 export const SINGLE_BOARD_SPEC_TESTS: ReadonlyArray<{ title: RegExp; why: string }> = [
   { title: /rules 6, 7, 11, 25 and Words on screen: empty vault opens empty/, why: LISTS_BOARDS },
-  { title: /rule N2: a dropped "Train window\.png" is listed in Layers/, why: LISTS_ASSETS },
   { title: /rules W1, W2, W4: edit into an unwritable boards\//, why: LISTS_BOARDS },
   { title: /rule W4: leaving the tab while it shows "Couldn’t save" for an unwritable folder/, why: LISTS_BOARDS },
-  { title: /rules W1, W2, W4: dropping an image into an unwritable assets\//, why: LISTS_ASSETS },
   { title: /rule W6 \(first copy\)/, why: FIRST_COPY },
   { title: /rule W6 \(Copy it here too\)/, why: FIRST_COPY },
   { title: /rule V5: a new folder stays "Not saved yet" through panning and zooming/, why: LISTS_BOARDS },
 ]
+
+/**
+ * Why some tests of the second shape get the two other boards without board A's photo: they list
+ * every file in assets/ and expect only their own images. Board A is then made with its photo taken
+ * off it, so it names no image and stays a board today's code opens without complaint (a board naming
+ * an image whose file is missing would not), and no photo file is put in assets/.
+ */
+export const WITHOUT_PHOTO_WHY = 'It lists every file in assets/ and expects only the test’s own images.'
+
+/** Browser tests of the specs above that run in the second shape without board A's photo, by title (see `WITHOUT_PHOTO_WHY`). */
+export const WITHOUT_PHOTO_SPEC_TESTS: readonly RegExp[] = [/rule N2: a dropped "Train window\.png" is listed in Layers/, /rules W1, W2, W4: dropping an image into an unwritable assets\//]

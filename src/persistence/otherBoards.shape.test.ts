@@ -14,7 +14,7 @@ import { readBoardFile } from '../model/boardFile.ts'
 import { referencedAssetIds } from '../model/doc.ts'
 import { findImageFiles } from '../model/vaultNames.ts'
 import { finishTest, OTHER_BOARD_IDS, otherBoardFiles, otherBoardsProblems, seedWhenOwnBoardExists, watchFolder } from './testing/otherBoards.ts'
-import { OTHER_BOARDS_FILES, otherBoardsPlaces, SINGLE_BOARD_FILES } from './testing/otherBoardsShape.ts'
+import { OTHER_BOARDS_FILES, OTHER_BOARDS_PLACES, otherBoardsPlaces, SINGLE_BOARD_FILES } from './testing/otherBoardsShape.ts'
 import type { OtherBoardsPlace } from './testing/otherBoardsShape.ts'
 
 const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -47,7 +47,8 @@ describe('step 3-0: which test files run on a folder holding two other boards', 
   })
 
   it('the places to run come from the switch, and YURIFUL_OTHER_BOARDS_PLACES overrides it for one run', () => {
-    expect(otherBoardsPlaces({})).toEqual(['after'])
+    expect(otherBoardsPlaces({})).toEqual([...OTHER_BOARDS_PLACES])
+    expect(otherBoardsPlaces({ YURIFUL_OTHER_BOARDS_PLACES: '' })).toEqual([...OTHER_BOARDS_PLACES])
     expect(otherBoardsPlaces({ YURIFUL_OTHER_BOARDS_PLACES: 'after,before' })).toEqual(['after', 'before'])
     expect(otherBoardsPlaces({ YURIFUL_OTHER_BOARDS_PLACES: 'none' })).toEqual([])
     expect(() => otherBoardsPlaces({ YURIFUL_OTHER_BOARDS_PLACES: 'middle' })).toThrow()
@@ -91,6 +92,20 @@ describe('step 3-0: the two other boards', () => {
       const named = read.flatMap((r) => (r.ok ? [...referencedAssetIds(r.board.objects)] : []))
       expect(named).toHaveLength(1)
       expect([...findImageFiles(named, assets).values()]).toEqual(assets)
+    })
+
+    it(`${place}, without the photo (for the tests that list assets/): the same two boards, board A with its photo taken off, naming no image, and nothing in assets/`, () => {
+      const withPhoto = otherBoardFiles(place)
+      const files = otherBoardFiles(place, { photo: false })
+      expect(files.map((f) => f.rel)).toEqual(withPhoto.filter((f) => f.rel.startsWith('boards/')).map((f) => f.rel))
+      const read = files.map((f) => readBoardFile(f.bytes.toString('utf8')))
+      expect(read.map((r) => (r.ok ? r.meta.id : null))).toEqual([...OTHER_BOARD_IDS])
+      expect(read.flatMap((r) => (r.ok ? [...referencedAssetIds(r.board.objects)] : []))).toEqual([])
+      const [a] = read
+      if (!a?.ok) throw new Error('board A would not load')
+      expect(a.board.frames).toHaveLength(1)
+      expect(a.board.objects.map((o) => o.type)).toEqual(['text'])
+      expect(files[1]!.bytes.equals(withPhoto[1]!.bytes)).toBe(true) // board B is the same
     })
 
     it(`${place}: their files sort ${place} every board name the vault tests use`, () => {
@@ -153,6 +168,36 @@ describe('step 3-0: the check at the end of each test notices a touched board', 
     fs.mkdirSync(path.join(local, 'history'), { recursive: true })
     fs.writeFileSync(path.join(local, 'history', '～ Other board B.jsonl'), '{}\n')
     expect(otherBoardsProblems(dir)).toEqual([expect.stringContaining('named after the other board')])
+  })
+
+  it('a history named by the id of one of them, holding nothing of it, as history kept by board id (B24) would be', () => {
+    const dir = folderWithOwnBoard()
+    const history = path.join(dir, '.yuriful', 'local', 'naky', 'history')
+    fs.mkdirSync(history, { recursive: true })
+    const line = { v: 1, at: 1764806400000, author: { kind: 'unrecorded' }, base: null, rev: 'f'.repeat(64), ops: [] }
+    fs.writeFileSync(path.join(history, `${OTHER_BOARD_IDS[1]}.jsonl`), `${JSON.stringify(line)}\n`)
+    expect(otherBoardsProblems(dir)).toEqual([expect.stringMatching(new RegExp(`history/${OTHER_BOARD_IDS[1]}\\.jsonl appeared, named by the id of the other board ${OTHER_BOARD_IDS[1]}\\.$`))])
+  })
+
+  it('a folder named by the id of one of them, even an empty one', () => {
+    const dir = folderWithOwnBoard()
+    fs.mkdirSync(path.join(dir, '.yuriful', 'local', 'naky', 'boards', OTHER_BOARD_IDS[0]), { recursive: true })
+    expect(otherBoardsProblems(dir)).toEqual([expect.stringContaining(`boards/${OTHER_BOARD_IDS[0]} appeared, named by the id of the other board ${OTHER_BOARD_IDS[0]}.`)])
+  })
+
+  it('without the photo: the two board files are checked, and the test’s own images in assets/ are not the other boards’', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-other-boards-'))
+    dirs.push(dir)
+    watchFolder(dir)
+    fs.mkdirSync(path.join(dir, 'boards'))
+    fs.writeFileSync(path.join(dir, 'boards', 'Mine.board.jsonl'), 'mine\n')
+    expect(seedWhenOwnBoardExists(dir, 'after', false)).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'assets'))).toBe(false)
+    fs.mkdirSync(path.join(dir, 'assets'))
+    fs.writeFileSync(path.join(dir, 'assets', 'red-0123abcd.png'), 'own image')
+    expect(otherBoardsProblems(dir)).toEqual([])
+    fs.appendFileSync(path.join(dir, ...otherBoardFiles('after', { photo: false })[0]!.rel.split('/')), ' ')
+    expect(otherBoardsProblems(dir)).toEqual([expect.stringMatching(/Other board A\.board\.jsonl was changed\.$/)])
   })
 
   it('a temporary file holding one of them, whatever its name', () => {

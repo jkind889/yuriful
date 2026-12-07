@@ -10,9 +10,12 @@
  * about the test's own board could be recorded on it.
  *
  * What is checked. At the end of every test, and before anything removes the folder: both board files
- * and their image are byte for byte what was written, and were not written again; and no other file
- * in the folder carries either board's name or id (no history of them, no copy of them, no temporary
- * file holding one of them).
+ * and their image are byte for byte what was written, and were not written again; no other file or
+ * folder has either board's name or id anywhere in its path (no history of them, kept by name or by
+ * id); and no other file holds either board's id (no copy of them, no temporary file holding one).
+ *
+ * The tests that list every file in assets/ get the two boards without board A's photo (see
+ * `WITHOUT_PHOTO_WHY` in `otherBoardsShape.ts`); for them the check covers the two board files.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -53,14 +56,18 @@ export interface OtherBoardFile {
   bytes: Buffer
 }
 
-/** The two board files and the image one of them names, built by the code the app writes boards with. */
-export function otherBoardFiles(place: OtherBoardsPlace): OtherBoardFile[] {
+/**
+ * The two board files and the image one of them names, built by the code the app writes boards with.
+ * Without the photo (`photo: false`, for the tests that list assets/), board A is the same board with
+ * its photo taken off it: it names no image, and no image file comes with it.
+ */
+export function otherBoardFiles(place: OtherBoardsPlace, { photo = true }: { photo?: boolean } = {}): OtherBoardFile[] {
   const [titleA, titleB] = TITLES[place]
   const a: BoardState = {
     title: titleA,
     frames: [{ id: 'other-a-frame', name: 'Kept apart', left: -40, top: -40, width: 520, height: 360 }],
     objects: [
-      { type: 'image', id: 'other-a-photo', left: 0, top: 0, angle: 0, assetId: IMAGE.id, scaleX: 2, scaleY: 2, frameId: 'other-a-frame' },
+      ...(photo ? [{ type: 'image' as const, id: 'other-a-photo', left: 0, top: 0, angle: 0, assetId: IMAGE.id, scaleX: 2, scaleY: 2, frameId: 'other-a-frame' }] : []),
       { type: 'text', id: 'other-a-note', left: 40, top: 200, angle: 0, text: 'A board this test never opens', fontSize: 18, width: 260, frameId: 'other-a-frame' },
     ],
   }
@@ -84,8 +91,16 @@ export function otherBoardFiles(place: OtherBoardsPlace): OtherBoardFile[] {
     taken.add(file)
     out.push({ rel: `boards/${file}`, bytes: Buffer.from(text, 'utf8') })
   }
-  out.push({ rel: `assets/${imageFileName(IMAGE)}`, bytes: PNG })
+  if (photo) out.push({ rel: `assets/${imageFileName(IMAGE)}`, bytes: PNG })
   return out
+}
+
+/** Whether this test's folders get board A with its photo; the setup turns it off for a test that lists assets/. */
+let photoInThisTest = true
+
+/** For the rest of this test (until `finishTest`), the two other boards come without board A's photo. */
+export function withoutPhotoInThisTest(): void {
+  photoInThisTest = false
 }
 
 interface Seeded {
@@ -112,7 +127,7 @@ export function watchFolder(folder: string): void {
  * Puts the two other boards (and the image) in `folder` when it holds a board of the test's own and
  * has not had them yet. Returns whether it did. Does nothing in the first shape.
  */
-export function seedWhenOwnBoardExists(folder: string, place: OtherBoardsPlace | null = otherBoardsPlace()): boolean {
+export function seedWhenOwnBoardExists(folder: string, place: OtherBoardsPlace | null = otherBoardsPlace(), photo: boolean = photoInThisTest): boolean {
   if (place === null || seeding) return false
   const root = path.resolve(folder)
   const entry = folders.get(root) ?? { seeded: null, checked: false }
@@ -120,7 +135,7 @@ export function seedWhenOwnBoardExists(folder: string, place: OtherBoardsPlace |
   if (entry.seeded) return false
   seeding = true
   try {
-    return seedNow(root, entry, place)
+    return seedNow(root, entry, place, photo)
   } finally {
     seeding = false
   }
@@ -143,8 +158,8 @@ export function seedAfterWrite(file: string, place: OtherBoardsPlace | null = ot
   if (folders.has(root)) seedWhenOwnBoardExists(root, place)
 }
 
-function seedNow(root: string, entry: { seeded: Seeded | null }, place: OtherBoardsPlace): boolean {
-  const files = otherBoardFiles(place)
+function seedNow(root: string, entry: { seeded: Seeded | null }, place: OtherBoardsPlace, photo: boolean): boolean {
+  const files = otherBoardFiles(place, { photo })
   const theirs = new Set(files.map((f) => path.posix.basename(f.rel)))
   let names: string[]
   try {
@@ -164,7 +179,8 @@ function seedNow(root: string, entry: { seeded: Seeded | null }, place: OtherBoa
   return true
 }
 
-function walk(dir: string, rel: string, out: string[]): void {
+/** Every file (`dir: false`) and folder (`dir: true`) under `dir`, by path from the vault folder. */
+function walk(dir: string, rel: string, out: Array<{ rel: string; dir: boolean }>): void {
   let entries: fs.Dirent[]
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -173,8 +189,10 @@ function walk(dir: string, rel: string, out: string[]): void {
   }
   for (const e of entries) {
     const childRel = rel ? `${rel}/${e.name}` : e.name
-    if (e.isDirectory()) walk(path.join(dir, e.name), childRel, out)
-    else out.push(childRel)
+    if (e.isDirectory()) {
+      out.push({ rel: childRel, dir: true })
+      walk(path.join(dir, e.name), childRel, out)
+    } else out.push({ rel: childRel, dir: false })
   }
 }
 
@@ -197,16 +215,22 @@ export function otherBoardsProblems(folder: string): string[] {
     else if (!now.equals(f.bytes)) found.push(`${f.rel} was changed.`)
     else if (fs.statSync(full).mtimeMs !== seeded.written.get(f.rel)) found.push(`${f.rel} was written again, with the same bytes.`)
   }
-  const all: string[] = []
+  const all: Array<{ rel: string; dir: boolean }> = []
   walk(root, '', all)
-  for (const rel of all) {
+  for (const { rel, dir } of all) {
     if (mine.has(rel)) continue
-    const base = path.posix.basename(rel)
-    const stem = seeded.stems.find((s) => base.includes(s))
+    // Anywhere in the path: a file or folder named by either board's name or id (history kept by board id, B24).
+    const stem = seeded.stems.find((s) => rel.includes(s))
     if (stem !== undefined) {
       found.push(`${rel} appeared, named after the other board "${stem}".`)
       continue
     }
+    const named = OTHER_BOARD_IDS.find((i) => rel.includes(i))
+    if (named !== undefined) {
+      found.push(`${rel} appeared, named by the id of the other board ${named}.`)
+      continue
+    }
+    if (dir) continue
     let text: string
     try {
       const full = path.join(root, ...rel.split('/'))
@@ -244,5 +268,6 @@ export function finishTest(): { problems: string[]; seeded: number } {
     if (!entry.checked && fs.existsSync(root)) checkFolder(root)
   }
   folders.clear()
+  photoInThisTest = true
   return { problems: problems.splice(0), seeded }
 }

@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
-import { OTHER_BOARDS_SPECS, otherBoardsPlaces, SINGLE_BOARD_SPEC_TESTS } from './src/persistence/testing/otherBoardsShape.ts'
+import { OTHER_BOARDS_SPEC_TESTS, OTHER_BOARDS_SPECS, otherBoardsPlaces, SINGLE_BOARD_SPEC_TESTS } from './src/persistence/testing/otherBoardsShape.ts'
 
 /**
  * Real-browser regression tests (see e2e/). Each test gets a fresh browser context,
@@ -13,6 +13,21 @@ import { OTHER_BOARDS_SPECS, otherBoardsPlaces, SINGLE_BOARD_SPEC_TESTS } from '
 const port = Number(process.env.E2E_PORT ?? 5199)
 const baseURL = `http://127.0.0.1:${port}`
 const channel = process.env.PW_CHANNEL || undefined
+
+/**
+ * Step 3-0: what the second shape leaves out. The tests named in SINGLE_BOARD_SPEC_TESTS, and in each
+ * spec of OTHER_BOARDS_SPEC_TESTS every test but the ones it names. Playwright matches these against
+ * "<project> <spec file> <describe titles> <test title>", so the spec's file name comes first and the
+ * titles it keeps must not follow it.
+ */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const secondShapeLeavesOut: RegExp[] = [
+  ...SINGLE_BOARD_SPEC_TESTS.map((t) => t.title),
+  ...OTHER_BOARDS_SPEC_TESTS.map(({ spec, titles }) => {
+    const kept = titles.map((t) => t.source.replace(/^\^/, '')).join('|')
+    return new RegExp(`(?:^| )${escapeRe(spec)} (?!.*(?:${kept}))`)
+  }),
+]
 
 export default defineConfig({
   testDir: './e2e',
@@ -41,8 +56,8 @@ export default defineConfig({
     // holds two other boards (src/persistence/testing/otherBoardsShape.ts holds the switch; e2e/vaultProcess.ts seeds them).
     ...otherBoardsPlaces(process.env).map((place) => ({
       name: `chromium, other boards ${place}`,
-      testMatch: OTHER_BOARDS_SPECS.map((spec) => `**/${spec}`),
-      grepInvert: SINGLE_BOARD_SPEC_TESTS.length > 0 ? SINGLE_BOARD_SPEC_TESTS.map((t) => t.title) : undefined,
+      testMatch: [...OTHER_BOARDS_SPECS, ...OTHER_BOARDS_SPEC_TESTS.map((t) => t.spec)].map((spec) => `**/${spec}`),
+      grepInvert: secondShapeLeavesOut.length > 0 ? secondShapeLeavesOut : undefined,
       metadata: { otherBoards: place },
       use: { ...devices['Desktop Chrome'], channel, viewport: { width: 1280, height: 800 } },
     })),

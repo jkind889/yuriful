@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { ReadBoardFile } from '../src/model/boardFile.ts'
 import { otherBoardsProblems, seedWhenOwnBoardExists, watchFolder } from '../src/persistence/testing/otherBoards.ts'
+import { WITHOUT_PHOTO_SPEC_TESTS } from '../src/persistence/testing/otherBoardsShape.ts'
 import type { OtherBoardsPlace } from '../src/persistence/testing/otherBoardsShape.ts'
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -243,11 +244,13 @@ function otherBoardsPlaceOfThisTest(): OtherBoardsPlace | null {
 function otherBoardsFor(folder: string): { stop(): void; check(): string[] } {
   const place = otherBoardsPlaceOfThisTest()
   if (place === null) return { stop() {}, check: () => [] }
+  // A test that lists every file in assets/ gets board A without its photo (WITHOUT_PHOTO_WHY).
+  const photo = !WITHOUT_PHOTO_SPEC_TESTS.some((t) => t.test(test.info().title))
   watchFolder(folder)
   let timer: NodeJS.Timeout | null = null
-  if (!seedWhenOwnBoardExists(folder, place)) {
+  if (!seedWhenOwnBoardExists(folder, place, photo)) {
     timer = setInterval(() => {
-      if (seedWhenOwnBoardExists(folder, place) && timer) clearInterval(timer)
+      if (seedWhenOwnBoardExists(folder, place, photo) && timer) clearInterval(timer)
     }, 25)
   }
   return {

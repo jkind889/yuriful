@@ -197,6 +197,17 @@ Built by Opus; merged and checked by the coordinator on the merged tree: lint, t
 
 Also in the follow-up, from "Settled while 3-0 was built": the 22 unit tests and 2 browser tests that list `assets/` run in the second shape with the two boards and without the photo.
 
+### The follow-up to 3-0
+
+Built by Opus, test and configuration files only; merged and checked by the coordinator on the merged tree: lint, typecheck, the unit tests (2,972 passed, 35 skipped), and the build. **The whole browser suite has not had a clean run on this commit yet:** two runs made while another agent was running its own browser suite on the same computer ended with 862 passed and 5 failed, then 859 passed and 8 failed. Twelve of the thirteen failures were a page that did not load within 20 seconds and one a measurement made too early; the tests differed between the two runs and are spread over both shapes and over a spec that starts no folder at all. The three specs of the first run's failures passed 59 of 59 when run again on their own. A clean run is owed and is recorded here when it is made. One unit test in a file this does not touch timed out once at 5.3 seconds while another agent was running tests, and passed alone and in the next whole run.
+
+- **Finding 1:** the check at the end of a test now fails for any file or folder, other than the two boards and the photo, that has either board's name or id anywhere in its path. A server that appends a line to a history file named by another board's id now fails 89 unit tests, 88 of them only through this check; before, it failed none through the check.
+- **The tests that list `assets/`** (22 unit, 2 browser) run in the second shape with board A as the same board without its photo. An honest limit of this: with no photo there, these 22 add nothing against a server that removes another board's images; the 28 tests that keep the photo are the ones that notice that.
+- **Finding 5:** the four "vault already has a board" tests of the first copy and row 9 of "Copy it here too" run in the second shape. The notes on `vaultFolders.spec.ts` and `vaultCommand.rules.test.ts` now say that they do save a board, in a process the mechanism cannot reach.
+- **Finding 6:** the guard follows the switch; flipping it is one line.
+
+**Where the recording stands now.** Second shape, unit: 249 tests run, 174 of them with the two boards in their folder, 75 that never make a board; 27 left in the first shape only (3 take their own board out of `boards/`, 14 list `boards/`, 10 are about the first copy with no board). Second shape, browser: 42 tests.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
