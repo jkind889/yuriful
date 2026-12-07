@@ -1,8 +1,14 @@
-// The `yuriful` command (agent canvas, Slice 4): `npm run yuriful -- <folder> boards | outline <board> | read <board> [<frame or card>] | find <words…>`.
+// The `yuriful` command (agent canvas, Slice 4):
+// `npm run --silent yuriful -- <folder> boards | outline <board> | read <board> [<frame or card>] | find <words…> | mcp`.
 //
 // Plain JavaScript that any Node can read, as `vault.mjs` is, so that a Node too old for Yuriful is
 // told so in one line. The command itself (`readingCommand.ts`) is TypeScript, loaded through Vite's
 // module runner as `vault.mjs` loads `command.ts`. It reads the folder and writes nothing.
+//
+// What a reading prints is collected and written when it is done. With `mcp`, an agent's client
+// starts this file and speaks the protocol on standard input and output: the protocol writes to
+// standard output as it goes, one message a line, and nothing else is written there. Errors go to
+// the error stream as they happen.
 import { fileURLToPath } from 'url'
 
 var parts = process.versions.node.split('.')
@@ -14,9 +20,8 @@ if (!(major > 22 || (major === 22 && minor >= 12) || (major === 20 && minor >= 1
   process.exit(1)
 }
 
-/** Writes all of `text` and then calls `done`, so that output piped to another program is never cut short by the exit. */
+/** Writes all of `text` (also nothing, which waits for what was written before) and then calls `done`, so that output piped to another program is never cut short by the exit. */
 function write(stream, text, done) {
-  if (text === '') return done()
   stream.write(text, 'utf8', function () {
     done()
   })
@@ -28,19 +33,18 @@ import('vite')
   })
   .then(function (loaded) {
     var out = ''
-    var err = ''
     return loaded.module
       .run(process.argv.slice(2), {
         out: function (text) {
           out += text
         },
         err: function (text) {
-          err += text
+          process.stderr.write(text, 'utf8')
         },
       })
       .then(function (code) {
         write(process.stdout, out, function () {
-          write(process.stderr, err, function () {
+          write(process.stderr, '', function () {
             process.exit(code)
           })
         })

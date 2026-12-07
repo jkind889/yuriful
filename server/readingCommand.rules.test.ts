@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { referencedAssetIds } from '../src/model/doc.ts'
 import { boardToMarkdown } from '../src/model/reading/boardToMarkdown.ts'
@@ -577,14 +578,58 @@ describe('child process: node server/yuriful.mjs', () => {
 // ---- 9. Added by the implementer: the command's settled and chosen answers -----------------
 
 describe('R27: answers the plan settled or left to the implementer', () => {
-  it('R27, R40: mcp answers with one sentence on err and 1, before the folder is looked at', async () => {
+  it('R27, R29, R40: mcp with a word after it, or on a folder that is not Yuriful’s, is one sentence on err and 1, and speaks no protocol', async () => {
     const dir = makeTempDir('yuriful-cmd-mcp-')
     makeColumnVault(dir)
-    for (const argv of [[dir, 'mcp'], [path.join(dir, 'missing'), 'mcp']]) {
-      const res = await runInProcess(run, argv)
-      expectOneErrorSentence(res, `mcp ${argv[0]}`)
-      expect(res.err).toContain('mcp')
+    const cases = [
+      { argv: [dir, 'mcp', 'extra'], err: 'mcp takes nothing after it.\n' },
+      { argv: [path.join(dir, 'missing'), 'mcp'], err: 'missing is not a Yuriful folder.\n' },
+      { argv: [path.join(dir, 'boards'), 'mcp'], err: 'boards is not a Yuriful folder.\n' },
+    ]
+    for (const c of cases) {
+      const input = new PassThrough()
+      const output = new PassThrough()
+      let spoken = ''
+      output.on('data', (chunk: Buffer) => {
+        spoken += chunk.toString('utf8')
+      })
+      input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`)
+      let out = ''
+      let err = ''
+      const code = await run(c.argv, { out: (t) => (out += t), err: (t) => (err += t), input, output })
+      expect({ code, out, err, spoken }, c.argv.join(' ')).toEqual({ code: 1, out: '', err: c.err, spoken: '' })
     }
+  })
+
+  it('R40: mcp serves on the streams it is given until its input ends, then gives 0, with nothing on out or err', async () => {
+    const dir = makeTempDir('yuriful-cmd-mcp-serve-')
+    makeColumnVault(dir)
+    const before = snapshotFolderWithMtimes(dir)
+    const input = new PassThrough()
+    const output = new PassThrough()
+    let spoken = ''
+    output.on('data', (chunk: Buffer) => {
+      spoken += chunk.toString('utf8')
+    })
+    let out = ''
+    let err = ''
+    const ended = run([dir, 'mcp'], { out: (t) => (out += t), err: (t) => (err += t), input, output })
+    const send = (message: Record<string, unknown>) => input.write(`${JSON.stringify(message)}\n`)
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '0' } } })
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'board_outline', arguments: { board: 'Blonde review' } } })
+    input.end()
+    expect(await ended).toBe(0)
+    expect({ out, err }).toEqual({ out: '', err: '' })
+
+    // Both answers were written before it gave back: the call that came in just before the end too.
+    const messages = spoken.split('\n').slice(0, -1).map((line) => JSON.parse(line) as { id: number; result: Record<string, unknown> })
+    expect(spoken.endsWith('\n')).toBe(true)
+    expect(messages.map((m) => m.id)).toEqual([1, 2])
+    const outline = await runInProcess(run, [dir, 'outline', 'Blonde review'])
+    expect(messages[1]!.result.isError).toBe(false)
+    expect((messages[1]!.result.content as Array<{ text: string }>)[0]!.text.endsWith(`\n\n${outline.out}`)).toBe(true)
+    expect(snapshotFolderWithMtimes(dir)).toBe(before)
   })
 
   it('R27: more words than a command takes, or an option for a folder, is one sentence on err and 1', async () => {

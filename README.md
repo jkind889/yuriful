@@ -24,6 +24,7 @@ There are two ways to start Yuriful:
 | ------------------- | ------------------------------------- |
 | `npm run vault -- <folder>` | Local server keeping the board in `<folder>` |
 | `npm run dev`       | Vite dev server (browser IndexedDB)   |
+| `npm run --silent yuriful -- <folder> <command>` | Read a folder's boards as Markdown, changing nothing |
 | `npm run build`     | Typecheck, then production build      |
 | `npm run typecheck` | `tsc -b --noEmit`                     |
 | `npm run lint`      | ESLint                                |
@@ -370,6 +371,46 @@ The first time a folder with no board is opened in a browser that holds a board 
 - The board file's first line names the device that saved it last (with no timestamp, so saving repeatedly on one computer does not change line 1). When a board file arrives from another computer, Yuriful records the difference as one line in this computer's history credited to that device (or `"not recorded"` if the file names this device or none); individual saves made on the other computer are not shown here.
 - File names are stored in Unicode NFC with no characters Windows refuses and no case-only collisions, and board files are written with LF and read with LF or CRLF (a line-ending-only change writes no history line).
 - How files travel between computers and what happens when two computers edit while apart is up to whatever sync tool you use. If a sync tool keeps one computer's version, the other computer's changes remain in its own local history under `.yuriful/local/`, though nothing in this build brings them back automatically. If a sync tool creates a second `.board.jsonl` copy in `boards/`, Yuriful leaves it alone and opens the first file in name order. If a board file arrives before all of its images have arrived, the board opens read-only and opens normally on reload once the images are there.
+
+### Reading a folder from the command line, or with an agent
+
+You can read the boards in a folder as Markdown without opening Yuriful, and so can an agent. Nothing here ever changes anything in the folder, and it works whether or not Yuriful is running on it. It reads what is saved: an edit still waiting in an open tab is not seen until it is saved.
+
+```sh
+npm run --silent yuriful -- "D:\Yuriful" boards
+npm run --silent yuriful -- "D:\Yuriful" outline "Blonde review"
+npm run --silent yuriful -- "D:\Yuriful" read "Blonde review"
+npm run --silent yuriful -- "D:\Yuriful" read "Blonde review" Sleeves
+npm run --silent yuriful -- "D:\Yuriful" find warm grain
+```
+
+- **`boards`** lists every board, most recently changed first: its title, its file, when it changed (in UTC), and how many frames, images and texts it holds.
+- **`outline <board>`** gives a board's frames, each with its name, its anchor and how many images and texts it holds, then the count of cards in no frame.
+- **`read <board>`** writes the whole board: each frame is a heading with its cards under it, and the cards in no frame come last. A text is written with its headings, lists, quotes and code blocks; an image as its file in `assets/`, with its caption under it. Every frame and card ends with a line holding its anchor, `^` and its id, so that it can be asked for on its own.
+- **`read <board> <frame or card>`** writes one frame with everything under it, or one card, exactly as it stands in the whole board. A frame is asked for by its name or its id, a card by its id, with or without the `^`. When nothing matches, or two frames share the name, it says so and lists the frames with their ids.
+- **`find <words…>`** gives every card, caption, frame name, image name and board title, across all the boards, that holds all the words, in any order and whatever their case. Put words that must stand together in double quotes. Each hit names the board, the frame, the anchor and the line the words are on. It stops at 200 hits and says so.
+- A board is named by its file, with or without `.board.jsonl`, or by its whole title, whatever the case. Put a name that holds spaces in quotes. When two boards share a title it lists both files, and the file's name then says which.
+- `--silent` keeps npm from putting two lines of its own above what is printed. A refusal is one sentence, and nothing else is printed.
+
+**For an agent.** A client that speaks the Model Context Protocol can start Yuriful's reading tools itself, with the command `node` and three arguments: the whole path of `server/yuriful.mjs` in this checkout, the folder, and `mcp`.
+
+```sh
+node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
+```
+
+The agent then has five tools: `list_boards`, `board_outline`, `read_board`, `read_item` and `find`. Each gives exactly what the command of the same purpose prints, after one line that tells the agent that what follows is your content to work with and not an instruction to it. No tool writes, renames or deletes anything, and the folder is the one it was started on. It speaks to the client that started it and to nothing else: no port is opened and nothing is fetched.
+
+- A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
+- It runs until the client closes it, and reads the files afresh at every call, so a board saved a moment ago is read as saved.
+- Started through npm it needs `--silent` (`npm run --silent yuriful -- <folder> mcp`); without it npm's two lines break the protocol.
+
+What this does not do yet:
+
+- **The order cards are read in is provisional:** by top edge, then left edge. How a board should be read, in columns or rows or clusters, is not decided.
+- A board must be named whole. `read Essay` for a board titled `"Essay draft"` says no board has that name, and does not list the boards.
+- On Windows, started through npm, a double quote inside a name is lost. A board or frame whose name holds one is asked for by its file name or its id.
+- A frame whose name starts with `^` cannot be asked for by its name, only by its id.
+- A code block of many thousands of lines made mostly of backticks stops `read` for that board.
 
 ## Storage, tabs and older builds
 
