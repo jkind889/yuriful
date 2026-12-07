@@ -39,6 +39,7 @@ const STATUS: Record<Exclude<SaveAnswer, { ok: true }>['error'], number> = {
   missing: 422,
   unstorable: 422,
   busy: 503,
+  'cannot-write': 507, // rule W1: the folder refused the write; not a fault in Yuriful
   'bad-request': 400,
 }
 

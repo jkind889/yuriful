@@ -11,7 +11,8 @@
  * 2. The folder is looked at without touching it: a file, a folder of other files without `--init`,
  *    or a Yuriful already running on it refuses.
  * 3. The port is taken. Already in use: refused; another port is never picked (rule 3).
- * 4. Only then is the vault opened, which creates what it needs in the folder.
+ * 4. Only then is the vault opened, which creates what it needs in the folder. A folder it cannot
+ *    write to, or a full disk, refuses in one sentence naming the folder's whole path (rule W7).
  * 5. The development server is attached, and one line is printed with the address and the folder.
  *
  * Every refusal prints its reason to standard error, exits with 1 and leaves the folder as it was.
@@ -27,6 +28,8 @@ import net from 'node:net'
 import path from 'node:path'
 import { createLogger, createServer as createViteServer } from 'vite'
 import type { ViteDevServer } from 'vite'
+import { cannotWriteSentence } from '../src/persistence/cannotWrite.ts'
+import { CannotWriteError } from './files.ts'
 import { addressedToSelf, createVaultHandler, tokenCookie, vaultKey, vaultTokenCookie } from './handler.ts'
 import { deviceName, findRunning, rememberDevice, rememberedDevice, VaultError } from './local.ts'
 import { QUIET_CLIENT, VITE_CLIENT_PATH } from './quietClient.ts'
@@ -157,6 +160,8 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
     vault = await Vault.open(folder, { device, init: args.init })
   } catch (e) {
     server.close()
+    // Rule W7: a folder Yuriful cannot write to, or a full disk, is one sentence naming the folder by its whole path.
+    if (e instanceof CannotWriteError) return refuse(cannotWriteSentence({ reason: e.reason, place: folder, code: e.code }, folder))
     return refuse(e instanceof VaultError ? e.message : `Yuriful could not open ${name}: ${e instanceof Error ? e.message : String(e)}`)
   }
   // However the process ends from here, the running mark goes with it, except when it is killed (rule 5).

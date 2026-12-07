@@ -96,7 +96,28 @@ export type SaveAnswer =
   | { ok: false; error: 'unstorable'; detail: string }
   /** The board file is held by another program (rule 17); the board was not written. */
   | { ok: false; error: 'busy'; file: string }
+  /** Rule W1: the folder refused a write the save or image needed; nothing of the board was written. Sent with status 507. */
+  | CannotWriteAnswer
   | { ok: false; error: 'bad-request'; detail: string }
+
+/**
+ * Rule W2: what stopped a write, told apart by the code the system gave: `permission` for `EACCES`,
+ * `EPERM` and `EROFS`; `full` for `ENOSPC` and `EDQUOT`; `other` for any other.
+ */
+export type CannotWriteReason = 'permission' | 'full' | 'other'
+
+/**
+ * Rule W1. `place` is the folder that could not be written, as a path from the vault folder with
+ * forward slashes (`Morning references/boards`), or the vault folder's name alone when it is the
+ * vault folder itself: it always starts with the vault folder's name. `code` is the system's (`EACCES`).
+ */
+export interface CannotWriteAnswer {
+  ok: false
+  error: 'cannot-write'
+  reason: CannotWriteReason
+  place: string
+  code: string
+}
 
 /** What comes with a new image. `ids` are every image the board being saved names, so an image whose id has the same letters and digits as another of them is refused (rule 12). */
 export interface ImageUpload {

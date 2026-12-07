@@ -31,9 +31,25 @@ import type { CompactOp } from '../src/model/opsCompact.ts'
 import { DEFAULT_TITLE } from '../src/model/types.ts'
 import { boardFileName, findImageFile, findImageFiles, idPartOf, imageFileName, reducedId } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
-import type { HistoryLine, ImageAnswer, ImageUpload, LoadAnswer, SaveAnswer, SaveRequest, VaultInfo } from '../src/persistence/vaultApi.ts'
+import type { CannotWriteAnswer, HistoryLine, ImageAnswer, ImageUpload, LoadAnswer, SaveAnswer, SaveRequest, VaultInfo } from '../src/persistence/vaultApi.ts'
 import { VAULT_API_FORMAT } from '../src/persistence/vaultApi.ts'
-import { appendFlushed, errorCode, flushDir, isHeld, listNames, placeNew, readOrNull, readWaiting, removeStrayTemps, replaceWithRetry, tempPath, writeFlushed } from './files.ts'
+import {
+  appendFlushed,
+  asCannotWrite,
+  CannotWriteError,
+  errorCode,
+  flushDir,
+  isHeld,
+  listNames,
+  placeNew,
+  readOrNull,
+  readWaiting,
+  removeStrayTemps,
+  replaceWithRetry,
+  tempPath,
+  writeFlushed,
+  writingIn,
+} from './files.ts'
 import { deviceName, markRunning, openLocal, VaultError } from './local.ts'
 import type { Running } from './local.ts'
 
@@ -56,6 +72,15 @@ const EMPTY_BOARD: BoardState = { title: DEFAULT_TITLE, frames: [], objects: [] 
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 const isRev = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
+
+/** Removes a temporary file this save made, when it can: a folder that refuses even that keeps it, for the next start to remove. */
+const removeQuietly = (file: string) => {
+  try {
+    fs.rmSync(file, { force: true })
+  } catch {
+    /* removed by `removeStrayTemps` at the next start */
+  }
+}
 
 type Current = { kind: 'none' } | { kind: 'file'; file: string; rev: string; text: string; read: ReadBoardFile }
 /** The board file could not be read: another program held it for the whole wait (rule 24). */
@@ -197,12 +222,18 @@ export class Vault {
     const root = path.resolve(folder)
     const refused = vaultRefusal(root, opts.init)
     if (refused) throw refused
-    fs.mkdirSync(root, { recursive: true }) // rule 2: a folder that does not exist is created
     const device = deviceName(opts.device)
-    fs.mkdirSync(path.join(root, 'boards'), { recursive: true })
-    fs.mkdirSync(path.join(root, 'assets'), { recursive: true })
-    const { dir, token } = openLocal(root, device)
-    const running = await markRunning(dir, path.basename(root))
+    // Rule W7: a folder Yuriful cannot write to, or a full disk, refuses as a `CannotWriteError`.
+    let dir: string, token: string, running: Running
+    try {
+      fs.mkdirSync(root, { recursive: true }) // rule 2: a folder that does not exist is created
+      fs.mkdirSync(path.join(root, 'boards'), { recursive: true })
+      fs.mkdirSync(path.join(root, 'assets'), { recursive: true })
+      ;({ dir, token } = openLocal(root, device))
+      running = await markRunning(dir, path.basename(root))
+    } catch (e) {
+      throw asCannotWrite(e, root)
+    }
     try {
       for (const d of [path.join(root, 'boards'), path.join(root, 'assets'), path.join(dir, 'boards')]) removeStrayTemps(d, device)
       const vault = new Vault(root, device, token, dir, running, opts)
@@ -340,6 +371,42 @@ export class Vault {
     }
   }
 
+  // ----- writing for a save or an image (rule W1) -------------------------------------------------
+
+  /**
+   * Makes `dir`, a folder directly in the vault folder, when it is missing. A refusal is the vault
+   * folder's, where it would be made. A vault folder that is itself gone is not made again.
+   */
+  private makeFolder(dir: string): void {
+    if (fs.existsSync(dir)) return
+    writingIn(this.folder, () => {
+      try {
+        fs.mkdirSync(dir)
+      } catch (e) {
+        if (errorCode(e) !== 'EEXIST') throw e
+      }
+    })
+  }
+
+  /** A new temporary file in `dir` holding `data`, flushed. A write the folder refuses leaves no file behind. */
+  private writeTemp(dir: string, data: string | Uint8Array): string {
+    const temp = tempPath(dir, this.device)
+    try {
+      writingIn(dir, () => writeFlushed(temp, data))
+    } catch (e) {
+      removeQuietly(temp)
+      throw e
+    }
+    return temp
+  }
+
+  /** Rule W1: the answer to a write the folder refused, naming the folder from the vault folder's own name. */
+  private cannotWrite(e: CannotWriteError): CannotWriteAnswer {
+    const within = path.relative(this.folder, e.dir)
+    const place = within === '' ? this.name : [this.name, ...within.split(path.sep)].join('/')
+    return { ok: false, error: 'cannot-write', reason: e.reason, place, code: e.code }
+  }
+
   // ----- answers ----------------------------------------------------------------------------------
 
   info(): Promise<VaultInfo> {
@@ -417,15 +484,22 @@ export class Vault {
       if (held) return { ok: true, file: held } // sent before: by a save that did not finish, or from another computer
       if (names.some((name) => idPartOf(name) === reduced)) return unstorable(`Two files in assets hold the id of the image ${asset.name}.`)
       const file = imageFileName(asset)
-      const temp = tempPath(this.assets, this.device)
-      writeFlushed(temp, asset.bytes)
+      let temp: string
+      try {
+        this.makeFolder(this.assets)
+        temp = this.writeTemp(this.assets, asset.bytes)
+      } catch (e) {
+        if (e instanceof CannotWriteError) return this.cannotWrite(e)
+        throw e
+      }
       let placed: boolean
       try {
-        placed = placeNew(temp, path.join(this.assets, file))
+        placed = writingIn(this.assets, () => placeNew(temp, path.join(this.assets, file)))
       } catch (e) {
-        fs.rmSync(temp, { force: true })
+        removeQuietly(temp)
         // Windows reports a name too long for it as ENOENT; the folder itself is there.
         if (['ENAMETOOLONG', 'EINVAL', 'ENOENT'].includes(errorCode(e) ?? '')) return unstorable(`${file} is not a name the file system will take.`)
+        if (e instanceof CannotWriteError) return this.cannotWrite(e)
         throw e
       }
       if (!placed) {
@@ -494,8 +568,15 @@ export class Vault {
     await this.step('image')
 
     // Rules 16 and 17: a temporary file beside the board, flushed, then moved over it in one step.
-    const temp = tempPath(this.boards, this.device)
-    writeFlushed(temp, text)
+    // Rule W1: a folder that refuses the temporary file is answered as that, with nothing written.
+    let temp: string
+    try {
+      this.makeFolder(this.boards)
+      temp = this.writeTemp(this.boards, text)
+    } catch (e) {
+      if (e instanceof CannotWriteError) return this.cannotWrite(e)
+      throw e
+    }
     await this.step('temp')
     let file: string
     // Rule 14 again, just before the move and before every retry of it: a board that arrived since
@@ -528,7 +609,15 @@ export class Vault {
       // A board file is created only where none is: one that appeared since the check is not passed over.
       if (firstBoardFile(this.boards) !== undefined) return changed()
       file = boardFileName(board.title, new Set(listNames(this.boards)))
-      if (!placeNew(temp, path.join(this.boards, file))) return changed()
+      let placed: boolean
+      try {
+        placed = writingIn(this.boards, () => placeNew(temp, path.join(this.boards, file)))
+      } catch (e) {
+        if (!(e instanceof CannotWriteError)) throw e
+        removeQuietly(temp)
+        return this.cannotWrite(e)
+      }
+      if (!placed) return changed()
     }
     flushDir(this.boards)
     const hist = this.hist?.file === file ? this.hist : (this.hist = this.openHistory(file))

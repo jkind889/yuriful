@@ -7,6 +7,7 @@
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import type { CannotWriteReason } from '../src/persistence/vaultApi.ts'
 
 /** Temporary files start with this, so a sync tool skips them and the next start can find its own. */
 const TEMP_PREFIX = '.yuriful-tmp-'
@@ -18,6 +19,47 @@ const HELD = new Set(['EPERM', 'EACCES', 'EBUSY'])
 const NO_LINKS = new Set(['EPERM', 'ENOTSUP', 'EXDEV', 'ENOSYS', 'EINVAL', 'EMLINK'])
 
 export const errorCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | null)?.code
+
+/** Rule W2: the codes of a write Yuriful is not allowed to make, and of a disk with no room. */
+const NOT_ALLOWED = new Set(['EACCES', 'EPERM', 'EROFS'])
+const DISK_FULL = new Set(['ENOSPC', 'EDQUOT'])
+
+/** Rule W2: what stopped a write, told apart by the code the system gave. */
+export const cannotWriteReasonOf = (code: string): CannotWriteReason => (NOT_ALLOWED.has(code) ? 'permission' : DISK_FULL.has(code) ? 'full' : 'other')
+
+/** Rule W1: a write in `dir` that the file system refused, with the code it gave and the reason of rule W2. */
+export class CannotWriteError extends Error {
+  readonly reason: CannotWriteReason
+  constructor(
+    readonly dir: string,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'CannotWriteError'
+    this.reason = cannotWriteReasonOf(code)
+  }
+}
+
+/** Whether `e` is the file system's own failure, with a code of its own (`EACCES`), rather than a fault in Yuriful. */
+const fromFileSystem = (e: unknown): e is NodeJS.ErrnoException & { code: string } => {
+  const err = e as NodeJS.ErrnoException | null
+  return typeof err?.syscall === 'string' && typeof err.code === 'string' && /^E[A-Z0-9]+$/.test(err.code)
+}
+
+/** `e`, a failure while writing in `dir`, as a `CannotWriteError` when the file system gave it a code (rule W1); otherwise `e` as it is. */
+export function asCannotWrite(e: unknown, dir: string): unknown {
+  return e instanceof CannotWriteError || !fromFileSystem(e) ? e : new CannotWriteError(dir, e.code, e.message)
+}
+
+/** Runs `write`, which writes in `dir`. A failure the file system gives a code throws as a `CannotWriteError` (rule W1). */
+export function writingIn<T>(dir: string, write: () => T): T {
+  try {
+    return write()
+  } catch (e) {
+    throw asCannotWrite(e, dir)
+  }
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 

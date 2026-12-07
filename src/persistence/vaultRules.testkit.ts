@@ -161,6 +161,167 @@ export function fakeHoldByRefusingRename(filePath: string): () => Promise<void> 
   }
 }
 
+interface FakeWriteRefusal {
+  dir: string
+  code: string
+}
+
+/** Active write refusals in installation order; overlapping calls stay active until every handle is released. */
+const fakeWriteRefusals: FakeWriteRefusal[] = []
+
+interface PatchedWriteFns {
+  openSync: typeof fs.openSync
+  writeFileSync: typeof fs.writeFileSync
+  appendFileSync: typeof fs.appendFileSync
+  mkdirSync: typeof fs.mkdirSync
+  linkSync: typeof fs.linkSync
+}
+
+/** Original `fs` write functions saved before the first fake refusal goes on; put back when the last one comes off. */
+let writeFnsBeforeFakeRefusal: PatchedWriteFns | null = null
+
+const WRITE_OPEN_FLAGS =
+  fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_APPEND
+
+function isWriteOpenFlags(flags: fs.OpenMode | undefined): boolean {
+  if (flags === undefined) return false
+  if (typeof flags === 'number') return (flags & WRITE_OPEN_FLAGS) !== 0
+  return flags.includes('w') || flags.includes('a') || flags.includes('+')
+}
+
+function makeFakeFsError(code: string, syscall: string, targetPath: string, dest?: string): NodeJS.ErrnoException {
+  const detail = dest === undefined ? `'${targetPath}'` : `'${targetPath}' -> '${dest}'`
+  const err = new Error(`${code}: ${syscall} refused, ${syscall} ${detail}`) as NodeJS.ErrnoException & { dest?: string }
+  err.code = code
+  err.syscall = syscall
+  err.path = targetPath
+  if (dest !== undefined) err.dest = dest
+  return err
+}
+
+function refusedCodeForDirectFile(filePath: fs.PathLike): string | null {
+  const parent = path.dirname(path.resolve(pathText(filePath)))
+  for (let i = fakeWriteRefusals.length - 1; i >= 0; i--) {
+    if (fakeWriteRefusals[i]!.dir === parent) return fakeWriteRefusals[i]!.code
+  }
+  return null
+}
+
+function refusedCodeForCreatedDir(dirPath: string): string | null {
+  const parent = path.dirname(dirPath)
+  for (let i = fakeWriteRefusals.length - 1; i >= 0; i--) {
+    const refused = fakeWriteRefusals[i]!.dir
+    if (refused === dirPath || refused === parent) return fakeWriteRefusals[i]!.code
+  }
+  return null
+}
+
+/**
+ * Stand-in for a folder that refuses writes (Slice 2g, "Fixed for the tests"), beside
+ * `fakeHoldByRefusingRename`. Until released, creating or writing a file directly inside `dir`
+ * (including a temporary file) and creating `dir` (or a subdirectory directly inside it) throw an
+ * error with `code` as Node reports it; reading and everything outside `dir` work as usual.
+ * Counted so overlapping uses stay active until every handle is released; the last release puts
+ * every patched `fs` function back. Release in a `finally` so a failing test does too.
+ */
+export function fakeRefusingWrites(dir: string, code: string): () => Promise<void> {
+  const target = path.resolve(dir)
+  if (fakeWriteRefusals.length === 0) {
+    const real: PatchedWriteFns = {
+      openSync: fs.openSync,
+      writeFileSync: fs.writeFileSync,
+      appendFileSync: fs.appendFileSync,
+      mkdirSync: fs.mkdirSync,
+      linkSync: fs.linkSync,
+    }
+    writeFnsBeforeFakeRefusal = real
+
+    fs.openSync = function openSyncRefusingWrites(
+      filePath: fs.PathLike,
+      flags?: fs.OpenMode,
+      mode?: fs.Mode | null,
+    ): number {
+      if (isWriteOpenFlags(flags)) {
+        const refused = refusedCodeForDirectFile(filePath)
+        if (refused !== null) throw makeFakeFsError(refused, 'open', pathText(filePath))
+      }
+      return real.openSync(filePath, flags ?? 'r', mode)
+    }
+
+    fs.writeFileSync = function writeFileSyncRefusingWrites(
+      file: fs.PathOrFileDescriptor,
+      data: string | NodeJS.ArrayBufferView,
+      options?: fs.WriteFileOptions,
+    ): void {
+      if (typeof file !== 'number') {
+        const refused = refusedCodeForDirectFile(file)
+        if (refused !== null) throw makeFakeFsError(refused, 'open', pathText(file))
+      }
+      return real.writeFileSync(file, data, options)
+    }
+
+    fs.appendFileSync = function appendFileSyncRefusingWrites(
+      file: fs.PathOrFileDescriptor,
+      data: string | Uint8Array,
+      options?: fs.WriteFileOptions,
+    ): void {
+      if (typeof file !== 'number') {
+        const refused = refusedCodeForDirectFile(file)
+        if (refused !== null) throw makeFakeFsError(refused, 'open', pathText(file))
+      }
+      return real.appendFileSync(file, data, options)
+    }
+
+    fs.mkdirSync = (function mkdirSyncRefusingWrites(
+      dirPath: fs.PathLike,
+      options?: fs.Mode | fs.MakeDirectoryOptions | null,
+    ): string | undefined {
+      const resolved = path.resolve(pathText(dirPath))
+      const recursive = typeof options === 'object' && options !== null && options.recursive === true
+      if (!fs.existsSync(resolved)) {
+        if (recursive) {
+          let cur = resolved
+          while (!fs.existsSync(cur)) {
+            const refused = refusedCodeForCreatedDir(cur)
+            if (refused !== null) throw makeFakeFsError(refused, 'mkdir', pathText(dirPath))
+            const parent = path.dirname(cur)
+            if (parent === cur) break
+            cur = parent
+          }
+        } else {
+          const refused = refusedCodeForCreatedDir(resolved)
+          if (refused !== null) throw makeFakeFsError(refused, 'mkdir', pathText(dirPath))
+        }
+      }
+      return real.mkdirSync(dirPath, options)
+    }) as typeof fs.mkdirSync
+
+    fs.linkSync = function linkSyncRefusingWrites(existingPath: fs.PathLike, newPath: fs.PathLike): void {
+      const refused = refusedCodeForDirectFile(newPath)
+      if (refused !== null) throw makeFakeFsError(refused, 'link', pathText(existingPath), pathText(newPath))
+      return real.linkSync(existingPath, newPath)
+    }
+  }
+
+  const entry: FakeWriteRefusal = { dir: target, code }
+  fakeWriteRefusals.push(entry)
+  let released = false
+  return async () => {
+    if (released) return
+    released = true
+    const idx = fakeWriteRefusals.indexOf(entry)
+    if (idx >= 0) fakeWriteRefusals.splice(idx, 1)
+    if (fakeWriteRefusals.length === 0 && writeFnsBeforeFakeRefusal) {
+      fs.openSync = writeFnsBeforeFakeRefusal.openSync
+      fs.writeFileSync = writeFnsBeforeFakeRefusal.writeFileSync
+      fs.appendFileSync = writeFnsBeforeFakeRefusal.appendFileSync
+      fs.mkdirSync = writeFnsBeforeFakeRefusal.mkdirSync
+      fs.linkSync = writeFnsBeforeFakeRefusal.linkSync
+      writeFnsBeforeFakeRefusal = null
+    }
+  }
+}
+
 export function localSubdirs(folder: string): string[] {
   const localDir = path.join(folder, '.yuriful', 'local')
   if (!fs.existsSync(localDir)) return []

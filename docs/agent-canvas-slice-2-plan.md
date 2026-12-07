@@ -1038,6 +1038,18 @@ W8. **"Can’t reach Yuriful" keeps its meaning:** Yuriful is not running, or di
 - **The command has a third sentence** for a failure that is neither of the first two, added to the table above.
 - **Unchanged and outside this step:** an image upload answered with a failure of Yuriful itself is not counted as Yuriful being unreachable, as a save is; it fails as an ordinary error. Reported by the test writer; left as it is.
 
+**Settled while 2g was built** (Opus, from the tests; merged and run again by the coordinator: lint, typecheck and build clean; `npm test` 2,648 passed and 4 skipped; browser tests 825 of 825):
+
+- **One place for the reasons and one for the words.** `server/files.ts` sorts a system code into the three reasons of W2 and wraps the writes (`writingIn`, `CannotWriteError`); `src/persistence/cannotWrite.ts` builds every sentence of the table, for the tab and the command alike. The tab takes the folder's name from the first part of `place`.
+- **What counts as a refused write** is an error from the file system that carries a system call and a code. Anything else is a fault in Yuriful and stays as it was (W8).
+- **`boards/` and `assets/` are made again at save time when missing,** inside the vault folder only. A vault folder that has itself gone answers "Yuriful couldn’t write to `<folder>` (`ENOENT`)." where it said "Can’t reach Yuriful".
+- **The tests, corrected by the implementer.** The Windows deny rule of the browser tests also took away listing the folder, which is the case this step leaves out; it now denies only creating and writing, as `chmod 555` does on macOS. A type error in the stand-in and three unused lines were put right. One test was added for the command's third sentence.
+- **Broken on purpose, each caught:** the server answering as before (37 unit tests), the tab retrying by itself (1 unit and 3 browser tests), the refused revision remembered as possibly written (the 3 tests of W5), a temporary file left behind (1), a refused move answered as cannot-write (the 6 of W3); and by the coordinator, the tab taking the new answer for Yuriful not running (19).
+- *Known limit.* A vault on a disk that is read-only does not open at all, even to look at: Yuriful cannot write its own running mark there (W7).
+- *Known limit.* A folder that cannot be listed or read still shows "Can’t reach Yuriful", and the command started on one prints a stack trace. Outside this step.
+- *Known limit.* A file under `.yuriful/local/` that cannot be read while starting is reported as a folder that cannot be written. A disk that fills part-way through starting can leave `boards/` created.
+- *Known limit, from the Mac test fixes.* The server answers a request over its size limit and closes before it has read all of it. A save over about 96 MB of text then shows "Can’t reach Yuriful" and is retried without end, where it should say it is too large; an image over 512 MB stalls the page first. The limits are 64 MB of board text and 512 MB for one image. `server/handler.test.ts`, "answered 413, all of it read", is right and fails about one run in six on macOS for this reason. Low priority: no ordinary board comes near those sizes. The fix on offer is to read the whole request before answering.
+
 **Not in this step:** a folder that cannot be read; telling a board file that may not be replaced from one that is held (W3); a failure of Yuriful itself.
 
 **Tests of the rules first** (Neon), then the implementation (Opus), as in the steps before. *Not verifiable here:* a disk that is really full; that case is driven through the stand-in only. Real permissions are tried by the reviewer, on macOS with `chmod` and on Windows with a deny rule on a temporary folder.

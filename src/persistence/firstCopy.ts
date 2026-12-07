@@ -18,6 +18,7 @@ import { DEFAULT_TITLE } from '../model/types.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import { ABSENT, BoardConflictError, NewerBoardError, StorageBusyError, VaultElsewhereError, VaultUnreachableError } from './boardStore.ts'
 import type { BoardStore, LoadedBoard, OpEntry } from './boardStore.ts'
+import { reasonInCannotWriteMessage } from './cannotWrite.ts'
 import { hydrateBoard } from './hydrate.ts'
 import type { HydrationOutcome } from './hydrate.ts'
 
@@ -84,6 +85,9 @@ export function copyFailureReason(e: unknown): string {
   if (e instanceof StorageBusyError) {
     const held = /^(.+) is open in another program\./.exec(message)
     if (held) return `${held[1]} is open in another program`
+    // Rule W6: a folder Yuriful cannot write to, or a full disk, gives the reason the header would.
+    const cannotWrite = reasonInCannotWriteMessage(message)
+    if (cannotWrite) return cannotWrite
   }
   const bare = message.replace(/[\s.]+$/, '')
   return bare === '' ? 'unknown error' : bare

@@ -33,6 +33,7 @@ import {
   tokensMatch,
 } from './boardStore.ts'
 import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from './boardStore.ts'
+import { cannotWriteMessage } from './cannotWrite.ts'
 import { textRevision } from './sha256.ts'
 import type { ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
 import { VAULT_HEADER } from './vaultApi.ts'
@@ -40,6 +41,7 @@ import { createViewStore, viewFor } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
 
 export { VaultUnreachableError } from './boardStore.ts'
+export { cannotWriteMessage } from './cannotWrite.ts'
 
 /** What a closing page may send, with room to spare under the browser's 64 KB for all such requests (measurement M1). */
 const CLOSING_LIMIT = 60_000
@@ -73,6 +75,10 @@ const stateOf = (doc: BoardDoc): BoardState => ({
   ...(doc.appearance && { appearance: doc.appearance }),
 })
 
+/** A failure the server answered knowing nothing of the board was written: the board file held (rule 17), or a write the folder refused (rule W1). */
+const isRefusedUnwritten = (status: number, answer: SaveAnswer): boolean =>
+  !answer.ok && ((status === 503 && answer.error === 'busy') || (status === 507 && answer.error === 'cannot-write'))
+
 function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error {
   switch (answer.error) {
     case 'conflict':
@@ -86,6 +92,9 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       return answer.detail ? new UnstorableBoardError(answer.detail) : new UnstorableBoardError()
     case 'busy':
       return new StorageBusyError(`${answer.file} is open in another program. Close it there, then Retry.`)
+    case 'cannot-write':
+      // Rules W4 and W5: the state of rule 17, with what stopped the write. `place` starts with the vault folder's name.
+      return new StorageBusyError(cannotWriteMessage(answer, answer.place.split('/')[0]!))
     case 'need-board':
       return new Error('Yuriful could not take this save.')
     case 'bad-request':
@@ -355,7 +364,9 @@ export class HttpBoardStore implements BoardStore {
     if (res.status === 401 || res.status === 403) throw new Error(`Yuriful refused this tab (${res.status}).`)
     try {
       const answer = (await res.json()) as SaveAnswer
-      if (res.status >= 500 && !(res.status === 503 && !answer.ok && answer.error === 'busy')) throw new Error('internal')
+      // A held board file (rule 17) and a write the folder refused (rule W5) were answered with nothing
+      // of the board written: neither is a lost answer. Any other failure of the server may have written it.
+      if (res.status >= 500 && !isRefusedUnwritten(res.status, answer)) throw new Error('internal')
       return { answer, order }
     } catch {
       lostIt()
