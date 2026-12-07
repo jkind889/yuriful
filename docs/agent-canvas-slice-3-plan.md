@@ -178,6 +178,25 @@ Built by Opus; merged and checked by the coordinator on the merged tree: lint, t
 
 **Seen once, not from this change:** the two-tabs test (`e2e/vault.spec.ts:648`) once did not load its page within 20 seconds while the implementer's computer was busy; it passed six times of six after, and in the coordinator's run of the whole suite.
 
+## Review of 3-0
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `5dfd3e04`, by reading the mechanism and by breaking the server on purpose, one break at a time. The question put to it: when step 3a is built on this, will the recording notice the mistakes that matter?
+
+**What held.** The first shape still runs every test that ran before (all 109 unit files, all 825 browser cases). A history written under another board's file name fails 11 tests; removing images the saved board does not name fails 11 (at start) and 10 (at a save); a load that writes another board again with other line ends fails 14. Writing a save to the first board in name order is noticed once the other boards sort before, which is what the switch is for.
+
+**Findings, with the coordinator's priority.** The measure here is not "would a person meet it" but "would step 3a's likeliest mistakes get past it".
+
+| # | Finding | Priority | Why | What is done |
+| --- | --- | --- | --- | --- |
+| 1 | A history file named by another board's *id* is not noticed: the check looks for the board's name in file names and its id inside files, not its id in a path | Medium | Step 3a keeps history by board id (B24), so this is exactly where its mistake would land | Fixed in the follow-up to 3-0 |
+| 2 | The two boards arrive after the test's first save, so a mistake made only by a first save is not noticed | Medium | True, and it cannot be otherwise on today's code, where an empty folder holding two other boards opens one of them | Step 3a puts the boards there from the start, as already planned; it is the first thing 3a does with the switch |
+| 3 | A test that tries to remove its folder, fails, and goes on, is not checked at its end | Low | No test does this; it took a probe written for the purpose | Dismissed |
+| 4 | Because the two boards are written before the server starts, a start-up test can pass in the second shape for the wrong reason (the boards' image made `assets/`) | Low | The same test still runs in the first shape, where nothing is put in its folder; the second shape is there for the other boards, not for start-up | Dismissed; said here so that nobody reads a second-shape pass of a start-up test as proof |
+| 5 | Five browser tests about a folder that already has a board (four of the first copy, one of "Copy it here too") are left out though they pass with the two boards; and two notes are wrong: `vaultFolders.spec.ts` and two tests of `vaultCommand.rules.test.ts` do save a board, in a process the mechanism cannot reach | Medium | Step 3a changes how the tab learns whether a folder has a board (B40), which is what these five are about | Fixed in the follow-up: the five run in the second shape; the notes say what is true |
+| 6 | Flipping the switch also needs an edit to a guard test that spells out `['after']` | Low | Not a hole in the recording, but the plan calls the switch one line | Fixed in the follow-up, since the file is open for 1 |
+
+Also in the follow-up, from "Settled while 3-0 was built": the 22 unit tests and 2 browser tests that list `assets/` run in the second shape with the two boards and without the photo.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
