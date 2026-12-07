@@ -247,8 +247,9 @@ describe('rules 22b to 22g: two computers sharing one vault folder', () => {
       expect(allFiles.some((f) => f === '.yuriful/.gitignore' || f === '.yuriful/local/.gitignore')).toBe(true)
 
       // No vault-wide format file: each board file carries its own format number, and nothing else lives outside
-      // boards/, assets/, .yuriful/local/<computer>/, and .gitignore.
+      // boards/, assets/, .yuriful/local/<computer>/, and .gitignore, but the guide file of Slice 4 (R38).
       const allowed = (rel: string): boolean =>
+        rel === 'AGENTS.md' ||
         rel.startsWith('boards/') ||
         rel.startsWith('assets/') ||
         /^(\.yuriful\/local\/[^/]+\/.+)$/.test(rel) ||

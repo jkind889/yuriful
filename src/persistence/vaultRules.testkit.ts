@@ -91,8 +91,12 @@ export function snapshotTree(root: string): string {
  * When `allowNewAssets` is provided (e.g. a busy save that may leave its newly written image file behind per rules 13 & 15),
  * files in `assets/` matching one of those asset ids are excluded from the fingerprint.
  */
-export function fingerprintVault(folder: string, allowNewAssets?: ReadonlySet<string>): string {
-  const boards = walkFiles(path.join(folder, 'boards')).map(([rel, buf]) => [rel, buf.toString('base64')])
+export function fingerprintVault(folder: string, allowNewAssets?: ReadonlySet<string>, { readingFiles = true }: { readingFiles?: boolean } = {}): string {
+  // `readingFiles: false` leaves out the reading files beside the boards (`boards/<name>.md`, Slice 4 step 4c), for a load,
+  // which puts its board's reading file right whenever it is not what the board gives.
+  const boards = walkFiles(path.join(folder, 'boards'))
+    .filter(([rel]) => readingFiles || rel.includes('/') || !rel.endsWith('.md'))
+    .map(([rel, buf]) => [rel, buf.toString('base64')])
   const assets = walkFiles(path.join(folder, 'assets'))
     .filter(([rel]) => {
       if (!allowNewAssets || allowNewAssets.size === 0 || rel.includes('/')) return true
@@ -113,9 +117,9 @@ export function listDirEntries(dir: string): string[] {
   return fs.readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
-/** Everything in boards/, temporary files included, in name order, but the two other boards of the recording (Slice 3, step 3a). */
+/** Everything in boards/, temporary files included, in name order, but the two other boards of the recording (Slice 3, step 3a) and their reading files (Slice 4, step 4c). */
 export function listBoardsDirEntries(folder: string): string[] {
-  return listDirEntries(path.join(folder, 'boards')).filter((name) => !isOtherBoardFile(name))
+  return listDirEntries(path.join(folder, 'boards')).filter((name) => !isOtherBoardFile(name) && !isOtherBoardFile(name.replace(/\.md$/, '.board.jsonl')))
 }
 
 /** The test's board files in boards/, in name order: every one but the two other boards of the recording (Slice 3, step 3a), which the end of each test checks. */

@@ -10,6 +10,7 @@ import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import { applyOps, diffBoards } from '../src/model/ops.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import { compactOps } from '../src/model/opsCompact.ts'
+import { isOtherReadingFile } from '../src/persistence/readingFiles.testkit.ts'
 import { isOtherBoardFile, ownBoardFile } from '../src/persistence/testing/otherBoards.ts'
 import { deviceName, VaultError } from './local.ts'
 import { EMPTY, board, holdExclusively, loadOwn, note, ownHistory, picture, putOwn, removeDir, saveOwn, sha, tempDir, wholeSave } from './testing.ts'
@@ -56,7 +57,8 @@ async function dyingVault(dir: string, step: SaveStep): Promise<{ vault: Vault; 
 /** The test's own board file's text (in the second shape of the recording, not one of the two other boards). */
 const boardText = (dir: string) => fs.readFileSync(path.join(dir, 'boards', ownBoardFile(dir)!), 'utf8')
 /** Everything in boards/, temporary files included, but the two other boards of the recording (which the end of each test checks). */
-const boardsListing = (dir: string) => fs.readdirSync(path.join(dir, 'boards')).filter((n) => !isOtherBoardFile(n))
+// The two other boards and their reading files (Slice 4, step 4c) are the recording's, not the test's.
+const boardsListing = (dir: string) => fs.readdirSync(path.join(dir, 'boards')).filter((n) => !isOtherBoardFile(n) && !isOtherReadingFile(n))
 const historyOf = (dir: string) => ownHistory(dir, 'naky')
 const local = (dir: string, ...rest: string[]) => path.join(dir, '.yuriful', 'local', 'naky', ...rest)
 
@@ -64,7 +66,7 @@ describe('opening a folder (rules 2, 6, 6a, 22b)', () => {
   it('creates a folder that does not exist, with boards/, assets/, this computer’s folder and the .gitignore of rule 6a', async () => {
     const dir = path.join(folder(), 'new vault')
     const v = await openVault(dir)
-    expect(fs.readdirSync(dir).sort()).toEqual(['.yuriful', 'assets', 'boards'])
+    expect(fs.readdirSync(dir).sort()).toEqual(['.yuriful', 'AGENTS.md', 'assets', 'boards'])
     expect(fs.readFileSync(path.join(dir, '.yuriful', 'local', '.gitignore'), 'utf8')).toBe('*\n')
     expect(JSON.parse(fs.readFileSync(local(dir, 'state.json'), 'utf8'))).toEqual({ format: 1, device: 'naky' })
     expect(fs.readFileSync(local(dir, 'token'), 'utf8').trim()).toBe(v.token)
@@ -193,9 +195,9 @@ describe('a save cut short, at the vault (the grid, row by row)', () => {
     const { vault, died } = await dyingVault(dir, 'temp')
     void saveOwn(vault, wholeSave(board('Second'), rev, 'naky'))
     await died
-    expect(boardsListing(dir).length).toBe(2)
+    expect(boardsListing(dir).length).toBe(3) // the board, its reading file and the temporary file
     await openVault(dir)
-    expect(boardsListing(dir)).toEqual(['First.board.jsonl'])
+    expect(boardsListing(dir)).toEqual(['First.board.jsonl', 'First.md'])
     expect(sha(boardText(dir))).toBe(rev)
     expect(historyOf(dir)).toHaveLength(1)
   })
@@ -453,6 +455,7 @@ describe('saving (rules 14 to 22)', () => {
     const v = await openVault(dir, { busyWaitMs: 300 })
     const first = wholeSave(board('A'), null, 'naky')
     await saveOwn(v, first)
+    const reading = fs.readFileSync(path.join(dir, 'boards', 'A.md'))
     const fd = fs.openSync(path.join(dir, 'boards', 'A.board.jsonl'), 'r')
     try {
       const started = Date.now()
@@ -461,7 +464,8 @@ describe('saving (rules 14 to 22)', () => {
     } finally {
       fs.closeSync(fd)
     }
-    expect(boardsListing(dir)).toEqual(['A.board.jsonl'])
+    expect(boardsListing(dir)).toEqual(['A.board.jsonl', 'A.md'])
+    expect(fs.readFileSync(path.join(dir, 'boards', 'A.md')).equals(reading)).toBe(true)
     expect(sha(boardText(dir))).toBe(first.rev)
     expect(historyOf(dir)).toHaveLength(1)
   })
@@ -557,6 +561,7 @@ describe('a board file another program holds so that it cannot even be read (rul
     const v = await openVault(dir, { busyWaitMs: 300 })
     const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
     await saveOwn(v, first)
+    const reading = fs.readFileSync(path.join(dir, 'boards', 'A.md'))
     const release = await holdExclusively(path.join(dir, 'boards', 'A.board.jsonl'))
     try {
       expect(await loadOwn(v)).toEqual({ state: 'busy', device: 'naky', file: 'A.board.jsonl' })
@@ -566,7 +571,8 @@ describe('a board file another program holds so that it cannot even be read (rul
     } finally {
       await release()
     }
-    expect(boardsListing(dir)).toEqual(['A.board.jsonl'])
+    expect(boardsListing(dir)).toEqual(['A.board.jsonl', 'A.md'])
+    expect(fs.readFileSync(path.join(dir, 'boards', 'A.md')).equals(reading)).toBe(true)
     expect(fs.readdirSync(path.join(dir, 'assets'))).toEqual([])
     expect(sha(boardText(dir))).toBe(first.rev)
     expect(await loadOwn(v)).toMatchObject({ state: 'ok', rev: first.rev })

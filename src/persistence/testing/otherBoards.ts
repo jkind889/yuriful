@@ -13,12 +13,16 @@
  * and their image are byte for byte what was written, and were not written again; no other file or
  * folder has either board's name or id anywhere in its path (no history of them, kept by name or by
  * id); and no other file holds either board's id (no copy of them, no temporary file holding one).
+ * The one file allowed under their names (Slice 4, step 4c) is each board's reading file,
+ * `boards/<name>.md`, a start of Yuriful puts beside it: a file, holding exactly what that board gives
+ * (`markdownOf`, the code `read <board>` prints with), with its images as `assets/` holds them now.
  *
  * The tests that list every file in assets/ get the two boards without board A's photo (see
  * `WITHOUT_PHOTO_WHY` in `otherBoardsShape.ts`); for them the check covers the two board files.
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { docOf, markdownOf } from '../../../server/readingFolder.ts'
 import { readBoardFile, writeBoardFile } from '../../model/boardFile.ts'
 import type { BoardState } from '../../model/ops.ts'
 import { boardFileName, imageFileName } from '../../model/vaultNames.ts'
@@ -257,10 +261,30 @@ export function otherBoardsProblems(folder: string): string[] {
     else if (!now.equals(f.bytes)) found.push(`${f.rel} was changed.`)
     else if (fs.statSync(full).mtimeMs !== seeded.written.get(f.rel)) found.push(`${f.rel} was written again, with the same bytes.`)
   }
+  // Step 4c: each board's reading file, by its path, with what that board gives.
+  const readings = new Map<string, () => string>()
+  for (const f of seeded.files) {
+    if (!f.rel.startsWith('boards/')) continue
+    const file = path.posix.basename(f.rel)
+    const read = readBoardFile(f.bytes.toString('utf8'))
+    if (!read.ok) continue
+    readings.set(`boards/${file.slice(0, -BOARD_EXT.length)}.md`, () => markdownOf(file, docOf(read.board), listOrNone(path.join(root, 'assets'))))
+  }
   const all: Array<{ rel: string; dir: boolean }> = []
   walk(root, '', all)
   for (const { rel, dir } of all) {
     if (mine.has(rel)) continue
+    const gives = readings.get(rel)
+    if (gives !== undefined && !dir) {
+      let now: string | null = null
+      try {
+        now = fs.readFileSync(path.join(root, ...rel.split('/'))).toString('utf8')
+      } catch {
+        /* gone since the folder was read */
+      }
+      if (now !== null && now !== gives()) found.push(`${rel} is not what the other board gives.`)
+      continue
+    }
     // Anywhere in the path: a file or folder named by either board's name or id (history kept by board id, B24).
     const stem = seeded.stems.find((s) => rel.includes(s))
     if (stem !== undefined) {
@@ -285,6 +309,15 @@ export function otherBoardsProblems(folder: string): string[] {
     if (id !== undefined) found.push(`${rel} holds the id of the other board ${id}.`)
   }
   return found
+}
+
+/** The names in `dir`, or none. */
+function listOrNone(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir)
+  } catch {
+    return []
+  }
 }
 
 /** Checks one folder now (before it is removed); what is wrong is kept for `finishTest`. */

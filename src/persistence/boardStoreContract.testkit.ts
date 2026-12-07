@@ -50,8 +50,10 @@ export interface StorePlace {
    * Everything stored, as a string that is equal exactly when nothing stored has changed. Used to prove "nothing written".
    * When `allowNewAssets` is given (for a busy save on a store that writes images first and never removes them), files
    * belonging to those asset ids are omitted so only those newly uploaded image files may appear.
+   * `besideReadingFiles` (for a load, which puts the board's reading file right, Slice 4 step 4c): a store that keeps
+   * a reading file beside each board leaves those files out; one that has none ignores it.
    */
-  fingerprint(opts?: { allowNewAssets?: ReadonlySet<string> }): Promise<string>
+  fingerprint(opts?: { allowNewAssets?: ReadonlySet<string>; besideReadingFiles?: boolean }): Promise<string>
   /**
    * Stops and starts whatever holds the stored board, as closing and reopening the app would.
    * Stores opened before it are not used afterwards. A subject that cannot do this leaves it out,
@@ -130,10 +132,10 @@ const fullDoc = (title = 'Full board', assetIds: readonly [string, string] = ['a
   },
 })
 
-async function expectUnchanged(place: StorePlace, work: () => Promise<void>) {
-  const before = await place.fingerprint()
+async function expectUnchanged(place: StorePlace, work: () => Promise<void>, opts?: { besideReadingFiles?: boolean }) {
+  const before = await place.fingerprint(opts)
   await work()
-  expect(await place.fingerprint()).toBe(before)
+  expect(await place.fingerprint(opts)).toBe(before)
 }
 
 const makeEntry = (before: BoardDoc, after: BoardDoc, base: RevisionToken): OpEntry => ({
@@ -587,14 +589,19 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         const doc = fullDoc('Missing one', ['a1', 'a2'])
         const t1 = await tab.save(doc, ABSENT, having(a1, a2))
         await dropImageBytes('a1')
-        await expectUnchanged(place, async () => {
-          const loaded = await tab.load()
-          expect(loaded).not.toBeNull()
-          expect(loaded!.doc).toEqual(expectedDoc(doc))
-          expect(tokensMatch(loaded!.token, t1)).toBe(true)
-          expect(loaded!.assets.has('a1')).toBe(false)
-          expectAssetEqual(loaded!.assets.get('a2'), a2)
-        })
+        // The image now missing changes the board's reading file, which the load puts right (Slice 4, step 4c, point 4).
+        await expectUnchanged(
+          place,
+          async () => {
+            const loaded = await tab.load()
+            expect(loaded).not.toBeNull()
+            expect(loaded!.doc).toEqual(expectedDoc(doc))
+            expect(tokensMatch(loaded!.token, t1)).toBe(true)
+            expect(loaded!.assets.has('a1')).toBe(false)
+            expectAssetEqual(loaded!.assets.get('a2'), a2)
+          },
+          { besideReadingFiles: true },
+        )
       })
 
       cell('a board naming an image with no bytes / save: refused with MissingAssetError without bytes, succeeds when supplied', async (place, ctx) => {

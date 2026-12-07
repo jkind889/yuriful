@@ -184,7 +184,10 @@ function listDirAll(dir: string): string[] {
 }
 
 /** Everything in boards/ but the two other boards of the recording (Slice 3, step 3a), which the end of each test checks. */
-const listBoardsDir = (boardsDir: string): string[] => listDirAll(boardsDir).filter((n) => !isOtherBoardFile(n))
+// The two other boards and their reading files (Slice 4, step 4c) are the recording's.
+const listBoardsDir = (boardsDir: string): string[] => listDirAll(boardsDir).filter((n) => !isOtherBoardFile(n) && !isOtherBoardFile(n.replace(/\.md$/, '.board.jsonl')))
+/** A board file's reading file (Slice 4, R31), which the save before the folder was locked wrote. */
+const readingOf = (boardFile: string): string => boardFile.replace(/\.board\.jsonl$/, '.md')
 
 function canConnectTcp(host: string, port: number, timeoutMs = 300): Promise<boolean> {
   return new Promise((resolve) => {
@@ -261,6 +264,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
       const beforeBoard = readVaultBoard(vault.folder)!
       const beforeHistory = snapshotVaultHistory(vault.folder)
       const boardsDir = path.join(vault.folder, 'boards')
+      const beforeReading = fs.readFileSync(path.join(boardsDir, readingOf(beforeBoard.fileName)))
       const reqs = trackRequests(page)
       let restore: (() => void) | null = makeUnwritable(boardsDir)
       try {
@@ -287,7 +291,8 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
 
         // Board file byte for byte as before, no stray temporary file, history unchanged.
         expect(Buffer.compare(fs.readFileSync(beforeBoard.filePath), beforeBoard.bytes)).toBe(0)
-        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName])
+        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName, readingOf(beforeBoard.fileName)])
+        expect(fs.readFileSync(path.join(boardsDir, readingOf(beforeBoard.fileName))).equals(beforeReading)).toBe(true)
         expect(snapshotVaultHistory(vault.folder)).toBe(beforeHistory)
 
         // The board stays editable while in "Couldn’t save".
@@ -297,7 +302,8 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
         await expect.poll(() => reqs.saveCount(), { timeout: 10_000 }).toBeGreaterThan(countAfterFailure)
         await expect(headerSaveStatus(page)).toContainText('Couldn’t save')
         expect(Buffer.compare(fs.readFileSync(beforeBoard.filePath), beforeBoard.bytes)).toBe(0)
-        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName])
+        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName, readingOf(beforeBoard.fileName)])
+        expect(fs.readFileSync(path.join(boardsDir, readingOf(beforeBoard.fileName))).equals(beforeReading)).toBe(true)
 
         // Restore permissions and press Retry -> both edits save immediately.
         restore()
@@ -334,6 +340,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
 
       const beforeBoard = readVaultBoard(vault.folder)!
       const boardsDir = path.join(vault.folder, 'boards')
+      const beforeReading = fs.readFileSync(path.join(boardsDir, readingOf(beforeBoard.fileName)))
       const restore = makeUnwritable(boardsDir)
       try {
         await addTextAt(page, 160, 320, 'Unsaved while locked')
@@ -354,7 +361,8 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
         await expect.poll(() => page.isClosed(), { timeout: 5_000 }).toBe(true)
 
         expect(Buffer.compare(fs.readFileSync(beforeBoard.filePath), beforeBoard.bytes)).toBe(0)
-        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName])
+        expect(listBoardsDir(boardsDir)).toEqual([beforeBoard.fileName, readingOf(beforeBoard.fileName)])
+        expect(fs.readFileSync(path.join(boardsDir, readingOf(beforeBoard.fileName))).equals(beforeReading)).toBe(true)
         expect(errors).toEqual([])
       } finally {
         restore?.()

@@ -17,6 +17,7 @@ import {
 } from './boardStore.ts'
 import type { LoadedBoard } from './boardStore.ts'
 import { describeBoardStoreContract } from './boardStoreContract.testkit.ts'
+import { expectReadingMatchesCommand } from './readingFiles.testkit.ts'
 import type { StorePlace, StoreSubject } from './boardStoreContract.testkit.ts'
 import { ownBoardFiles } from './testing/otherBoards.ts'
 import { startVault } from './testing/vaultHarness.ts'
@@ -100,7 +101,7 @@ const vaultSubject: StoreSubject = {
           return release
         },
       },
-      fingerprint: async (opts) => fingerprintVault(harness.folder, opts?.allowNewAssets),
+      fingerprint: async (opts) => fingerprintVault(harness.folder, opts?.allowNewAssets, { readingFiles: !opts?.besideReadingFiles }),
       restart: async () => {
         await harness.stop()
         await harness.start()
@@ -210,9 +211,9 @@ describe('VaultBoardStore: rule 15, 16, 17 (atomic writes and held board file)',
       const doc = plainDoc('Studio board', [a1.id])
       await store.save(doc, ABSENT, having(a1))
 
+      // The board file and its reading file (Slice 4, step 4c), and nothing else.
       const boardEntries = listBoardsDirEntries(harness.folder)
-      expect(boardEntries).toHaveLength(1)
-      expect(boardEntries[0]!.endsWith('.board.jsonl')).toBe(true)
+      expect(boardEntries).toEqual(['Studio board.board.jsonl', 'Studio board.md'])
 
       const rawBoard = fs.readFileSync(path.join(harness.folder, 'boards', boardEntries[0]!), 'utf8')
       const parsed = readBoardFile(rawBoard)
@@ -518,26 +519,29 @@ describe('VaultBoardStore: rule 12 (whole id in image names, rules 1 to 7)', () 
       const bytes1 = fs.readFileSync(path1)
       const bytes2 = fs.readFileSync(path2)
 
-      // Delete the second image's file: second is missing, first stays intact, load writes nothing.
+      // Delete the second image's file: second is missing, first stays intact, load writes nothing but the
+      // board's reading file, which now names the image as missing (Slice 4, step 4c, point 4).
       fs.unlinkSync(path2)
-      const beforeFirstLoad = fingerprintVault(harness.folder)
+      const beforeFirstLoad = fingerprintVault(harness.folder, undefined, { readingFiles: false })
       const loadedWithout2 = await harness.store().load()
       expect(loadedWithout2).not.toBeNull()
       expect(boardStateEqual(loadedWithout2!.doc, doc)).toBe(true)
       expect(loadedWithout2!.assets.has(twin2.id)).toBe(false)
       expectLoadedAssetBytes(loadedWithout2, [twin1])
-      expect(fingerprintVault(harness.folder)).toBe(beforeFirstLoad)
+      expect(fingerprintVault(harness.folder, undefined, { readingFiles: false })).toBe(beforeFirstLoad)
+      expect(await expectReadingMatchesCommand(harness.folder, 'Thirty-one shared chars.board.jsonl')).toContain('*(image: file missing)*')
 
       // Restore second, delete first: first is missing, second stays intact.
       fs.writeFileSync(path2, bytes2)
       fs.unlinkSync(path1)
-      const beforeSecondLoad = fingerprintVault(harness.folder)
+      const beforeSecondLoad = fingerprintVault(harness.folder, undefined, { readingFiles: false })
       const loadedWithout1 = await harness.store().load()
       expect(loadedWithout1).not.toBeNull()
       expect(boardStateEqual(loadedWithout1!.doc, doc)).toBe(true)
       expect(loadedWithout1!.assets.has(twin1.id)).toBe(false)
       expectLoadedAssetBytes(loadedWithout1, [twin2])
-      expect(fingerprintVault(harness.folder)).toBe(beforeSecondLoad)
+      expect(fingerprintVault(harness.folder, undefined, { readingFiles: false })).toBe(beforeSecondLoad)
+      await expectReadingMatchesCommand(harness.folder, 'Thirty-one shared chars.board.jsonl')
 
       // Restore first: both load with their own bytes again.
       fs.writeFileSync(path1, bytes1)

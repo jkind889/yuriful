@@ -680,6 +680,32 @@ By the coordinator, on `3ce798e7` (step 3b of Slice 3 done). Each point makes a 
 - Left-over reading files are removed at start only when they say their own name (point 7).
 - A board from a newer Yuriful keeps whatever reading file it has (point 2).
 
+## Settled while 4c was built
+
+Built by Opus from the tests of its rules (57, by Neon, none of which it had to change), on `66057623`. Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (158 files, 3,795 passed, 48 skipped), and the whole browser suite (943 passed). With the writing of the reading file after a save switched off on purpose, 90 tests in 12 files fail; restored.
+
+**How it is built.** `server/readingFile.ts` holds the one procedure (`putRight`), the removal used on rename and delete, the start's pass over left-over files, and the guide file. What a board gives is `markdownOf` in `server/readingFolder.ts`, which the command's `read` now prints with too. `server/vault.ts` calls it after a written save, at load, at start, after restore and duplicate, and removes on delete. A save uses the board it has just written and reads nothing again.
+
+**Decisions the implementer made,** each taken by the coordinator as within the plan:
+
+1. A missing reading file is placed only where nothing has appeared since it was looked for, so a file a person drops there in that instant stays.
+2. `agents.md` in any capitals counts as the guide file being there.
+3. For left-over files (point 7) a byte-order mark in front of the first line is skipped and the line may end in a carriage return, so one a sync tool converted is still cleared.
+4. On a rename the old reading file is removed before the new one is written, because a change of capitals is the same file on Windows and macOS.
+5. A board file another program holds while Yuriful starts is skipped, not waited for; its reading file is put right at its next load.
+6. This device's stray temporary files are now also cleared from the top of the folder at start, since the guide file is written through one.
+7. A reading file that could not be written is not logged anywhere.
+
+**Measured (implementer, on the Windows computer).** One save of a board of 200 cards: about 8.3 ms with the reading file against 4.2 ms without (medians of 20). A start on 50 boards of 200 cards each: 194 ms when every reading file is missing, 156 ms when every one is right, 2 ms before this step (boards never opened were not read at all). The coordinator's judgement: neither is something a person would feel; the start's cost grows with the number of boards and is worth measuring again if a folder reaches some hundreds.
+
+**Older tests changed, with the reason.** All now expect the files this step adds, and every "nothing was written" check is as strict as before with the reading file held unchanged too: the listings in `server/vault.test.ts` (a new folder has `AGENTS.md`; boards have their `.md`), `vaultStore.contract.test.ts`, `manyBoards.rules.test.ts` (which now also checks that saves to one board leave the others' reading files alone), `vaultHistory.rules.test.ts`, `vaultTwoComputers.rules.test.ts` and `e2e/vaultCannotWrite.spec.ts`. Two load tests leave reading files out of their fingerprint, because a load now rightly rewrites one when an image has gone missing ("a board naming an image with no bytes / load" in the contract kit, and the colliding-image load test, which checks the file says "file missing" instead). The check of the two other boards allows each its reading file, holding exactly what the board gives.
+
+**Breaks made on purpose (implementer), each restored:** the reading file written after the answer fails 108 tests in 5 files; a file that is not Yuriful's overwritten fails 42; a file already right written again fails 9; left-overs removed by the start of the first line alone fails 3; a newer board's reading file removed fails 6.
+
+**By hand (implementer),** on a new folder: a board with a title and a text had `Listening notes.md` and the folder had `AGENTS.md`, word for word; retitled "Album: rev 2?" the reading file became `Album rev 2.md` and the old one was gone; a `.md` of the implementer's own, beside the board and in the reading file's place, was left untouched while the board was edited, and the reading file came back once it was moved away; after a stop and a start no file's time had changed.
+
+**What a person could meet that the rules do not cover,** recorded as known limits: a board file held by another program at start has no fresh reading file until it is opened; an image file deleted from `assets/` by hand is still named in the reading file until the next save, opening or start.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
@@ -688,7 +714,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4a-0: the board says how big its cards are** (Z1 to Z11). *Done.* The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
 - **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice of order, and for 4a-0. Its examples become literal tests.
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
-- **4c: the file beside each board, and the guide file** (R31 to R39). Started after step 3b of Slice 3 was settled, since both change what a save does and what rename and delete do. Open points settled under "Settled before the tests of 4c were written". *Tests of the rules being written.*
+- **4c: the file beside each board, and the guide file** (R31 to R39). Started after step 3b of Slice 3 was settled, since both change what a save does and what rename and delete do. Open points settled under "Settled before the tests of 4c were written". *Built; review open.*
 - **4d: agent tools** (R40, R41). *Done.* After 4b; touches nothing Slice 3 touches.
 - **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled.
 

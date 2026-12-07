@@ -18,6 +18,7 @@ import { applyOps, invertOps } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
 import { boardStateEqual, clone, makeBoard, makeCompactText } from '../model/opsRules.testkit.ts'
 import { boardFileName, findImageFile, imageFileName, pastedImageName } from '../model/vaultNames.ts'
+import { snapshotFolderWithMtimes } from '../../server/readingCommand.testkit.ts'
 import { textRevision } from './sha256.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import { TOKEN_COOKIE, VAULT_API_FORMAT, VAULT_HEADER, vaultTokenCookieName } from './vaultApi.ts'
@@ -591,6 +592,9 @@ describe('4. POST /api/boards/<file>/save (rules B37, B38, and Slice 2 rules 14 
       async (harness) => {
         const beforeAlpha = readBoardBytes(harness.folder, 'Alpha.board.jsonl')
         const beforeGamma = readBoardBytes(harness.folder, 'Gamma.board.jsonl')
+        // The siblings' reading files, written when Yuriful started (Slice 4, step 4c), are not touched by a save to Beta either.
+        const siblingReadings = () => ['Alpha.md', 'Gamma.md'].map((n) => snapshotFolderWithMtimes(path.join(harness.folder, 'boards', n)))
+        const beforeReadings = siblingReadings()
 
         // 1. Whole-board save to Beta.
         const boardB2 = makeSampleBoard('Beta', 'Beta whole edit')
@@ -616,10 +620,14 @@ describe('4. POST /api/boards/<file>/save (rules B37, B38, and Slice 2 rules 14 
         if (parsedB3.ok) expect(boardStateEqual(parsedB3.board, boardB3)).toBe(true)
         expect(readBoardBytes(harness.folder, 'Alpha.board.jsonl').equals(beforeAlpha)).toBe(true)
         expect(readBoardBytes(harness.folder, 'Gamma.board.jsonl').equals(beforeGamma)).toBe(true)
+        expect(siblingReadings()).toEqual(beforeReadings)
         expect(listDirEntries(path.join(harness.folder, 'boards'))).toEqual([
           'Alpha.board.jsonl',
+          'Alpha.md',
           'Beta.board.jsonl',
+          'Beta.md',
           'Gamma.board.jsonl',
+          'Gamma.md',
         ])
       },
     )

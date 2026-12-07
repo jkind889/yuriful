@@ -399,9 +399,9 @@ describe('grid: a save cut short (rules 15 to 21)', () => {
       expect(parsedStopped.ok).toBe(true)
       if (parsedStopped.ok) expect(boardStateEqual(parsedStopped.board, b1)).toBe(true)
 
-      // Next start: the stray temporary file is gone and the old board is untouched.
+      // Next start: the stray temporary file is gone and the old board is untouched, its reading file beside it (Slice 4, step 4c).
       await harness.start()
-      expect(listBoardsDirEntries(harness.folder)).toEqual(boardFiles)
+      expect(listBoardsDirEntries(harness.folder)).toEqual([...boardFiles, ...boardFiles.map((f) => f.replace(/\.board\.jsonl$/, '.md'))])
       const loaded = await harness.store().load()
       expect(loaded).not.toBeNull()
       expect(boardStateEqual(loaded!.doc, b1)).toBe(true)

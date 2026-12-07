@@ -4,6 +4,8 @@
  * B19 to B40). Node only.
  *
  *   boards/<name>.board.jsonl          the boards, each its own file (rule 7, B1)
+ *   boards/<name>.md                   each board's reading file (Slice 4, R31 to R37; see `readingFile.ts`)
+ *   AGENTS.md                          the guide file, written at start when nothing has that name (R38)
  *   assets/<name>-<id>.<ext>           the images of every board, never changed or removed (rules 12 and 13)
  *   .yuriful/local/.gitignore          rule 6a
  *   .yuriful/local/<device>/           this computer's own (rule 22b; see `local.ts`), and, by board id (B24):
@@ -84,6 +86,7 @@ import {
 } from './files.ts'
 import { deviceName, markRunning, openLocal, VaultError } from './local.ts'
 import type { Running } from './local.ts'
+import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 
 /** The steps of a save, in order (the grid "A save cut short"). */
 export type SaveStep = 'image' | 'temp' | 'move' | 'history' | 'answer'
@@ -430,7 +433,8 @@ export class Vault {
       throw asCannotWrite(e, root)
     }
     try {
-      for (const d of [path.join(root, 'boards'), path.join(root, 'assets'), path.join(dir, 'boards')]) removeStrayTemps(d, device)
+      for (const d of [root, path.join(root, 'boards'), path.join(root, 'assets'), path.join(dir, 'boards')]) removeStrayTemps(d, device)
+      writeGuide(root, device) // R38, R39
       const vault = new Vault(root, device, token, dir, running, opts)
       vault.emptyBin() // B31: when Yuriful starts
       const known = new Set(Object.values(vault.index).map((e) => e.file))
@@ -438,10 +442,52 @@ export class Vault {
         const slot = vault.slot(file)
         await vault.serial(slot, async () => vault.refresh(slot)) // a held board file is settled at the first request that can read it
       }
+      vault.settleReadingFiles()
       return vault
     } catch (e) {
       running.release()
       throw e
+    }
+  }
+
+  /**
+   * Point 4 and point 7 of 4c, when Yuriful starts: the left-over reading files are removed, then every
+   * board in `boards/` has its reading file put right. A board this computer never opened is read for
+   * this alone: no slot, no history and nothing else is kept of it (point 8). A board file another
+   * program holds is not waited for; its reading file is put right at its first load.
+   */
+  private settleReadingFiles(): void {
+    removeLeftOvers(this.boards)
+    let assets: string[]
+    try {
+      assets = listNames(this.assets)
+    } catch {
+      return
+    }
+    for (const file of this.boardFiles()) {
+      const slot = this.slots.get(file)
+      let read: ReadBoardFile | null = slot?.cur.kind === 'file' ? slot.cur.read : null
+      if (!read) {
+        try {
+          const bytes = readOrNull(path.join(this.boards, file))
+          read = bytes && readBoardFile(bytes.toString('utf8'))
+        } catch {
+          read = null // held by another program
+        }
+      }
+      if (read) this.putReadingRight(file, read, assets)
+    }
+  }
+
+  /**
+   * Point 2 of 4c: the reading file of the board file `file`, as read in `read`, put right. `assets`:
+   * the names in `assets/`, listed now when not given. Never throws and never changes an answer (point 5).
+   */
+  private putReadingRight(file: string, read: ReadBoardFile, assets?: readonly string[]): void {
+    try {
+      putRight(this.boards, file, wantedFor(file, read, assets ?? listNames(this.assets)), this.device)
+    } catch {
+      /* point 5: put right the next time */
     }
   }
 
@@ -803,6 +849,7 @@ export class Vault {
       const cur = await this.refresh(slot)
       if (cur.kind === 'none') return { state: 'gone', device: this.device }
       if (cur.kind === 'busy') return { state: 'busy', device: this.device, file }
+      this.putReadingRight(slot.file, cur.read) // point 4 of 4c: changed outside or not
       if (!cur.read.ok) return { state: cur.read.reason, device: this.device, detail: cur.read.detail }
       const found = findImageFiles(referencedAssetIds(cur.read.board.objects), listNames(this.assets))
       return { state: 'ok', device: this.device, file, rev: cur.rev, text: cur.text, images: [...found] }
@@ -905,6 +952,7 @@ export class Vault {
       target.cur = { kind: 'file', rev, text, read }
       const hist = this.historyOf(target, meta.id)
       if (this.append(hist, { at: this.now(), author: { kind: 'yuriful', why: 'duplicate' }, rev, ops: diffBoards(this.endOf(hist), read.board) }, read.board)) this.writeCopy(hist, text)
+      this.putReadingRight(placed, read) // point 6 of 4c: the copy's; the original's is untouched
       return { ok: true, file: placed }
     })
   }
@@ -993,6 +1041,7 @@ export class Vault {
           /* a copy is only ever a shortcut, checked by its hash before it is used */
         }
       }
+      removeReading(this.boards, file, this.device) // point 6 of 4c: Yuriful's, and not into the bin
       flushDir(bin)
       flushDir(this.boards)
       return { ok: true, file: entry }
@@ -1048,6 +1097,7 @@ export class Vault {
           console.error(`Yuriful could not put back the history of ${file} from its bin:`, e)
         }
       }
+      this.putReadingRight(file, read) // point 6 of 4c: under the name it comes back with
       return { ok: true, file }
     })
   }
@@ -1336,7 +1386,12 @@ export class Vault {
     const recorded = ops.length > 0 && this.append(hist, { at, author, rev: req.rev, ops }, board)
     await this.step('history')
     if (recorded) this.writeCopy(hist, text)
+    const before = target.file
     const file = this.followTitle(target, board.title, hist)
+    // Point 4 of 4c: before the answer, so a tab that shows "Saved" has its reading file in place.
+    // Point 6: a rename takes Yuriful's reading file from the old name first (a change of case is the same file on Windows and macOS).
+    if (file !== before) removeReading(this.boards, before, this.device)
+    this.putReadingRight(file, { ok: true, board, meta })
     await this.step('answer')
     return { ok: true, rev: req.rev, file }
   }

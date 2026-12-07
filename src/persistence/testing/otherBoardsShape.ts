@@ -34,6 +34,7 @@ export function otherBoardsPlaces(env: Record<string, string | undefined>): Othe
 export const OTHER_BOARDS_FILES: readonly string[] = [
   'src/persistence/boardActions.rules.test.ts',
   'src/persistence/httpBoardStore.test.ts',
+  'src/persistence/readingFiles.rules.test.ts',
   'src/persistence/vaultCannotWrite.rules.test.ts',
   'src/persistence/vaultHistory.rules.test.ts',
   'src/persistence/vaultLoadedNames.test.ts',
@@ -63,6 +64,8 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
     'The tests of the many-boards rules of step 3a (B8 to B10, B24, B25, B37 to B40): each puts the boards it is about in its folder, other boards included, and lists boards/ expecting exactly those.',
   'server/readingCommand.rules.test.ts':
     'The reading command (Slice 4, R20 to R30): it writes its own boards straight into folders and opens a vault in one test only, to read beside a running Yuriful; that test lists every board in the folder and expects exactly the one it saved.',
+  'server/guideFile.rules.test.ts':
+    'The guide file (Slice 4, R38, R39): it starts missing, empty or unrelated folders to check AGENTS.md at the top of the folder, and runs the vault command as a child process loaded through Vite for --init, which the in-process seeding cannot reach. Its one test of saving and renaming without AGENTS.md is not recorded here.',
 }
 
 /** The browser specs that start Yuriful on a folder through `e2e/vaultProcess.ts` and run in the second shape. */

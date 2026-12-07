@@ -3,8 +3,9 @@
  * Reading a Yuriful folder (agent canvas Slice 4, rules R20 to R30 in
  * docs/agent-canvas-slice-4-plan.md): the one copy of the rules that the command (`readingCommand.ts`)
  * and the agent tools (`readingTools.ts`) both go through. Each asks `answer` for one of the four
- * readings and gets back either the text the command prints or the sentence it refuses with.
- * Node only.
+ * readings and gets back either the text the command prints or the sentence it refuses with. The
+ * vault writes each board's reading file (`readingFile.ts`) with `markdownOf`, the same code `read`
+ * prints a whole board with. Node only.
  *
  * It reads the folder's files directly, whether or not Yuriful is running on it, and writes nothing
  * at all (R28): no board, no history, no mark, nothing under `.yuriful/`, no temporary file. It
@@ -22,6 +23,7 @@ import type { FindBoard } from '../src/model/reading/find.ts'
 import { readingOrderOf } from '../src/model/reading/order.ts'
 import { boardsToMarkdown, countsOf, outlineOf, partOf, whichBoard } from '../src/model/reading/readingViews.ts'
 import type { BoardRow } from '../src/model/reading/readingViews.ts'
+import type { BoardState } from '../src/model/ops.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFiles } from '../src/model/vaultNames.ts'
 import { listNames, readWaiting } from './files.ts'
@@ -83,7 +85,7 @@ async function readBoards(folder: string): Promise<Board[]> {
       continue
     }
     const read = readBoardFile(bytes.toString('utf8'))
-    if (read.ok) boards.push({ file, changed, state: 'ok', id: read.meta.id, doc: { ...createEmptyDoc(), ...read.board } })
+    if (read.ok) boards.push({ file, changed, state: 'ok', id: read.meta.id, doc: docOf(read.board) })
     else boards.push({ file, changed, state: read.reason })
   }
   return boards
@@ -91,6 +93,21 @@ async function readBoards(folder: string): Promise<Board[]> {
 
 /** An image's asset id to its file in `assets/`, as the vault matches them. */
 const imageFilesOf = (doc: BoardDoc, assets: readonly string[]) => findImageFiles(referencedAssetIds(doc.objects), assets)
+
+/** A board as a board file holds it, as the document the reading functions take. */
+export const docOf = (board: BoardState): BoardDoc => ({ ...createEmptyDoc(), ...board })
+
+/** What the reading form of one board is made from (R8 to R19): its file's name, its images as found among the names in `assets/`, and the order. */
+const optionsOf = (file: string, doc: BoardDoc, assets: readonly string[]) => ({ file, imageFiles: imageFilesOf(doc, assets), order: readingOrderOf(doc) })
+
+/**
+ * What a board gives (R8 to R19): the reading form of the board `doc` held in the board file `file`,
+ * `assets` being the names in `assets/`. The one copy of it: `read <board>` prints it, and the vault
+ * writes it as the board's reading file (R31, `readingFile.ts`), so the two cannot drift apart.
+ */
+export function markdownOf(file: string, doc: BoardDoc, assets: readonly string[]): string {
+  return boardToMarkdown(doc, optionsOf(file, doc, assets))
+}
 
 /** The board a name means (R25), refused when it cannot be read (R20). */
 function chosen(boards: readonly Board[], wanted: string): Extract<Board, { state: 'ok' }> {
@@ -121,11 +138,10 @@ async function textOf(given: string, asked: Reading): Promise<string> {
   }
 
   const board = chosen(boards, asked.board)
-  const order = readingOrderOf(board.doc)
-  if (asked.command === 'outline') return outlineOf(board.doc, { order })
-  const options = { file: board.file, imageFiles: imageFilesOf(board.doc, listNames(path.join(folder, 'assets'))), order }
-  if (asked.item === undefined) return boardToMarkdown(board.doc, options)
-  const part = partOf(board.doc, asked.item, options)
+  if (asked.command === 'outline') return outlineOf(board.doc, { order: readingOrderOf(board.doc) })
+  const assets = listNames(path.join(folder, 'assets'))
+  if (asked.item === undefined) return markdownOf(board.file, board.doc, assets)
+  const part = partOf(board.doc, asked.item, optionsOf(board.file, board.doc, assets))
   if (!part.found) throw new Refusal(part.message)
   return part.markdown
 }
