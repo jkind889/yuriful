@@ -693,6 +693,8 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 ## The owner's answers (7 December 2026)
 
 - **`find` matches a word inside a longer word** ("rain" finds "grain"): fine as it is. **On the watch list:** it is to be used on real boards before anything firmer is decided, so matching whole words only stays open and is not built. Step 4e, search on the board list, uses the same matching.
+- **Marking the five agent tools as read-only: after Slices 3 and 4 are finished.** The protocol lets a tool carry a hint that it only reads (`readOnlyHint`), which some clients use to stop asking before each call. Not part of either slice. When it is taken up: the implementer adds the hint with its tests; the review connects a real client through a throwaway configuration file, never a person's own settings; and the owner tries it once in the client they use, because whether the asking stops can only be seen there.
+- **The protocol library stays** (84 packages, most of them for serving over the network, which Yuriful does not do). The owner looked at where they come from and left it. Speaking the protocol by hand remains possible and is not planned.
 
 ## The pass on a Mac (7 December 2026)
 
