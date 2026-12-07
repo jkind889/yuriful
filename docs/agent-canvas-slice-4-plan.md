@@ -689,3 +689,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4-1, the order inside a freeform frame:** leaning towards rows, with captions, plus columns, "though this might be something that needs to be seen in practice first"; then, the same day: "lets avoid any concrete decisions on that before we can get visual examples made". Open.
 - **4-2, search by words:** in this slice, for the app, agents and the command line.
 - **Sizes (asked after the tests of 4a-1 found the gap):** store the drawn size in the board, not estimate it. "Let's go with A." The build of the order itself waits for the owner.
+
+## The owner's answers (7 December 2026)
+
+- **`find` matches a word inside a longer word** ("rain" finds "grain"): fine as it is. **On the watch list:** it is to be used on real boards before anything firmer is decided, so matching whole words only stays open and is not built. Step 4e, search on the board list, uses the same matching.

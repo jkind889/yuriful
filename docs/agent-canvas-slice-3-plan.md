@@ -354,7 +354,7 @@ Nothing above low: **the review of 3a is closed.** The reviewer gave no labels; 
 
 **For the owner: an alternative to B24's wording.** B24 carries a history to a renamed file "while no file of that name is left". It could instead carry it whenever the file under the old name is no longer that board, that is, holds a different id. This would cover finding 2 and a case two computers can produce once step 3b renames files: a board left as "Untitled board" here is titled on another computer, a new board is started there, and both arrive together. It adds one condition to the choice of history and the tests of it, with a review of saving. Not built; step 3b is briefed with B24 as written, and its own renames tell the history directly.
 
-**Still owed.** The pass of these two reviews on the Macs waits until the branch can be pushed.
+**The pass on the Macs.** It waited until the branch could be pushed. On 7 December the owner allowed pushing the unfinished branch for this, and the pass was started on `seoyeon` at `0e17d278`; its result is recorded when it returns.
 
 ## Slices
 
