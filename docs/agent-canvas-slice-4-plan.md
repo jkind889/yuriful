@@ -1,6 +1,6 @@
 # Agent canvas, Slice 4: any agent reads a board as Markdown
 
-**Status:** draft for the owner, 6 December 2026. The two questions were answered that day (recorded at the end). The rules below are not approved yet; nothing is built. **Base:** `feat/agent-canvas-slice-4`, to be cut from `feat/agent-canvas-slice-2`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 4.2, 4.4, 5, 7 and 13), [the Spike 1 findings](agent-canvas-spike-1-findings.md) (how words are written so they read back as the same words) and [the Slice 3 plan](agent-canvas-slice-3-plan.md), which this slice runs alongside.
+**Status:** draft for the owner, 6 December 2026. The two questions were answered that day (recorded at the end). The rules below are not approved yet; nothing is built. **The order things are read in (R1 to R7) is open:** the owner asked on 6 December to see drawn examples before anything about it is decided, so R1 to R7 and the ten examples are one candidate among four that were drawn for them, not a choice. **Base:** `feat/agent-canvas-slice-4`, to be cut from `feat/agent-canvas-slice-2`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 4.2, 4.4, 5, 7 and 13), [the Spike 1 findings](agent-canvas-spike-1-findings.md) (how words are written so they read back as the same words) and [the Slice 3 plan](agent-canvas-slice-3-plan.md), which this slice runs alongside.
 
 "Spec rule 6" means a rule of the specification. Rules of this plan are R1 to R44.
 
@@ -19,7 +19,7 @@ Nothing on the canvas changes. What changes is what an agent, or you in a termin
 
 ### The order things are read in
 
-These rules order the frames of a board, the cards inside one frame, and the cards that are in no frame. They answer "what would a person read first?" from where things sit. The owner chose rows, with captions, plus columns; the ten examples below are the rule in practice, and the rule is tried on the owner's own boards after step 4b, before any file is written from it.
+These rules order the frames of a board, the cards inside one frame, and the cards that are in no frame. They answer "what would a person read first?" from where things sit. **Not decided.** The owner leaned towards rows, with captions, plus columns, and then asked for drawn examples before deciding anything. What follows is the candidate called "by gaps" in those drawings. Step 4a does not start until the owner has chosen.
 
 R1. **What is ordered** is a group of blocks. A block is a frame, an image, or a text. An image and the caption attached to it are one block, read image first. A block's place is its upright box: a tilted photo takes the box that holds it.
 R2. **A clear gap** is a straight strip of empty space that runs right across the group and that no block touches. One that runs across the page has blocks above and below it; one that runs down the page has blocks to its left and right.
@@ -315,5 +315,5 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 
 ## The owner's answers (6 December 2026)
 
-- **4-1, the order inside a freeform frame:** rows, with captions, plus columns, "though this might be something that needs to be seen in practice first". Hence the trial after step 4b.
+- **4-1, the order inside a freeform frame:** leaning towards rows, with captions, plus columns, "though this might be something that needs to be seen in practice first"; then, the same day: "lets avoid any concrete decisions on that before we can get visual examples made". Open.
 - **4-2, search by words:** in this slice, for the app, agents and the command line.
