@@ -8,6 +8,10 @@ const setupFiles = ['src/editor/testing/bareNewText.ts']
 
 export default defineConfig({
   plugins: [react()],
+  // In the checkout itself, not under node_modules: checkouts that share one node_modules through a link
+  // (worktrees, a reviewer's copy) would otherwise rebuild each other's dependency cache while their
+  // dev servers run, and pages then fail to load. `server/command.ts` keeps the vault's beside it.
+  cacheDir: '.vite/dev',
   build: {
     // Fabric.js alone is about a quarter of the bundle; a single chunk is fine for a desktop editor. The
     // editor also imports ProseMirror and the whole text engine (the scene layer, live editing),

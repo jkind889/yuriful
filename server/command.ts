@@ -179,8 +179,9 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
     vite = await createViteServer({
       root: opts.root,
       configFile: path.join(opts.root, 'vite.config.ts'),
-      // Its own cache, so that a vault never re-optimises the dependencies under a running `npm run dev`.
-      cacheDir: path.join(opts.root, 'node_modules', '.vite-vault'),
+      // Its own cache, so that a vault never re-optimises the dependencies under a running `npm run dev`; in
+      // the checkout and not under node_modules, which several checkouts may share through a link.
+      cacheDir: path.join(opts.root, '.vite', 'vault'),
       appType: 'spa',
       clearScreen: false,
       // Nothing on standard output before the ready line (Vite's own lines name addresses); warnings go to standard error.
