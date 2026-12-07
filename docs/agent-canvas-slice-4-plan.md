@@ -624,6 +624,24 @@ This replaces the order of trying under "Fixed for the tests" (file name, then f
 
 **By hand (implementer),** on a folder with `Untitled board.board.jsonl` and `Untitled board 2.board.jsonl`, both titled "Untitled board": `read "Untitled board"` and `outline "Untitled board"` were refused with both files listed; `read "Untitled board.board.jsonl"` gave the first board and `read "Untitled board 2"` the second.
 
+### Re-review of the follow-up to 4d
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `be50922d`, through the command and through the tools on folders of board files written for each case. Kept narrow: the rule by hand, what lies next to it, and the changed sentences.
+
+**What held.** Titles two and three boards share, a name that is one board's file and another's title, a board that fits both ways counted once, accents stored either way on one file name, a title shaped like a file name, and an empty folder all behaved as the rule says. File names taken from `find` and from `boards` went straight back into `read`, also for boards whose titles collide. Naming a frame or a card (R23) was unchanged. After reading the three descriptions the reviewer expected `rain grain` to match a card that says only "grain", and it did; words on separate lines, quoted phrases, the first line shown and the limit of 200 were as described. The README's quoted refusal matched character for character.
+
+**Findings, with the coordinator's priority.**
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | `ΦΩΣ.board.jsonl` beside a board titled `φως.board.jsonl`: asking for the file name in lower case opens the board with that title, because the last letter of the Greek word is written differently in lower case | Low | Needs a Greek word ending in sigma and a second board whose title is that file's name. The spelling the list shows works | Dismissed |
+| 2 | Two files whose names differ only in how an accent is stored: asked for by either whole file name, both are listed again and neither opens. Their titles still open them | Low | Yuriful never makes such a pair; the files have to be brought together from outside | Dismissed. It is the one case where the whole file name does not name its file |
+| 3 | A hit on a board's title has no frame and no anchor, while the README and the tool's description say each hit gives both | Low | The hit says "Title:" under the heading that names the board's file, which is all there is to give and all `read_board` needs. The reviewer called it medium | Dismissed |
+
+The reviewer also noted that it is the tool's description and the usage text that say which line is shown, not the description of `query`, as "The follow-up to 4d" had put it; that sentence above is to be read so.
+
+Nothing above low: **the review of 4d is closed.** The coordinator differed from the reviewer on finding 3. Find's description was flagged in both reviews, the second time at low; a third flag there goes to the owner.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
@@ -633,7 +651,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice of order, and for 4a-0. Its examples become literal tests.
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Starts when step 3b of Slice 3 is settled, since both change what a save does and what rename and delete do.
-- **4d: agent tools** (R40, R41). *Built; review open.* After 4b; touches nothing Slice 3 touches.
+- **4d: agent tools** (R40, R41). *Done.* After 4b; touches nothing Slice 3 touches.
 - **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled.
 
 **Alongside Slice 3:** 4a runs beside 3-0 and 3a, 4b and 4d beside 3b, then 4c, then 3c and 3d, then 4e. At most four agents at once, as the owner approved.
