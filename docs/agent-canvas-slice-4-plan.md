@@ -43,6 +43,22 @@ R5. **Where there is no clear gap** (a collage, cards overlapping), the group is
 R6. Ties are broken by left edge, then top edge, then stacking order from the back. The order depends on nothing but the board as saved: not the view, the selection or which tab asks.
 R7. Stored facts come before any guess: a card belongs to the frame the board says it belongs to, not the one it looks to be over, and a caption belongs to the image it is attached to.
 
+### The board says how big its cards are
+
+The owner's choice of 6 December: the size each card is drawn at is stored in the board, so that anything reading the folder without a browser knows where every card's edges are. The order (R1 to R6) is its first use; placing a proposed card "below" or "beside" another (Slice 7) and frames with layout (Slice 8) need the same numbers.
+
+Z1. **A text that grows with its words carries the height it was last drawn at:** `drawnHeight`, in board units, the height of its box as drawn (the sheet, when it is on paper), before any rotation. A text with a fixed height does not: its `height` already says it.
+Z2. **An image carries the size of its original in pixels:** `sourceWidth` and `sourceHeight`. With its scale and crop, which are stored already, that gives its drawn box.
+Z3. **The tab writes them when it saves,** for every text and image the save adds or changes in any way, and for every one that does not have them yet. It measures a text as the editor draws it at that moment.
+Z4. **Nothing is saved for their sake.** Opening or looking at a board whose cards lack sizes writes nothing (rule 18 and V1 of Slice 2). They are filled in by the next save that has a change of yours to carry.
+Z5. **A size is not rewritten for a card the save did not change,** even where this computer would draw it a little taller or shorter than the one that stored it (Windows and macOS set type slightly differently). So moving one card still changes one line of the file (rule 7), and opening a board on another computer changes nothing.
+Z6. A text's stored height is right for the words stored with it: a save that changes a text's words, width, font, size or paper always carries the height measured after that change.
+Z7. If the editor cannot measure a text at the moment of a save (it has not been laid out yet), the save goes ahead and that text keeps the height it had, or none. A save is never held back or refused for a size.
+Z8. Undo and redo are unchanged: sizes are not part of a step. They are measured again at the save that follows.
+Z9. The loader reads them (`parseDoc`), drops one that is not a finite number above zero, and never refuses a board for one. They are written in the fixed key order of rule 7. The board's format number does not change: they are additions an older build would only lose.
+Z10. They are part of the saved board like any other field: in the history line of the save that wrote them, in a duplicate, in the first copy.
+Z11. **A card without them** (a file written before this step, or by hand) is given a size by whoever needs one: a text is taken as one line tall, or its `minHeight` when it has one; an image as 400 by 300 pixels of original. Coarse on purpose: the first save in this build fills in the real ones.
+
 ### A board as Markdown
 
 R8. The reading form opens with one line, `<!-- Written by Yuriful from "<file>". Changes made to this file are not read. -->` (spec rule 18), a blank line, and the board's title as `# <title>`.
@@ -294,6 +310,7 @@ This file was written once by Yuriful. It is yours to change.
   - **Escaping.** Outside code, a backslash is written before each of these eight characters wherever it appears in the words: backslash, backtick, `*`, `_`, `[`, `]`, `<` and `~`; and before `&` when it would otherwise start a character name (`&amp;`, `&#38;`). At the start of a line, also after up to three spaces, a backslash is also written before `#`, `>`, `+`, `-`, `=` and `^`, and before the `.` or `)` that follows leading digits. Nothing else is escaped. The test of rule R15: taking the backslash away from before every punctuation character gives back the words exactly, for every literal case and every random text.
   - An image's path is written between `<` and `>`. Its name between `[` and `]` is escaped as words are.
   - An anchor is `^` and the stored id with every character that is not a letter, a digit or a hyphen left out.
+- **Sizes (Z1 to Z11):** the fields are `drawnHeight` on a text, and `sourceWidth` and `sourceHeight` on an image, each a number. One pure function decides what a save carries, in `src/model/sizes.ts`: `withSizes(saved: BoardDoc | null, next: BoardDoc, measure: { textHeight(id: string): number | null; imageSize(assetId: string): { width: number; height: number } | null }): BoardDoc`. `saved` is the board as last saved (null when nothing is), `next` the board about to be saved, without sizes of its own; the result is `next` with the sizes Z3 to Z7 give it, and `next` itself (the same object) when nothing is to be added. A second, `boxOf(record, doc): Rect`, gives the upright box of a frame, text or image from what is stored, with the stand-ins of Z11.
 - **The numbers of the order:** one and a half (R3), one half (R4), and a gap counts from 1 board unit.
 - **The command** is `server/yuriful.mjs`, started as `npm run yuriful`, beside `server/vault.mjs`.
 - **Routes for the app:** `GET /api/find?q=<words>` → `{ hits: Hit[], more: boolean }`, `Hit` being `{ file, title, frame: string | null, id, kind: 'board' | 'frame' | 'text' | 'caption' | 'image', line }`; `GET /api/boards/<file>/reading` → the Markdown as `text/markdown`.
@@ -316,14 +333,15 @@ The test writer (Neon) raised these. Where a test was written to another reading
 - **`^` at the start of a line is escaped,** so that a card whose words are `^abc` cannot be taken for an anchor.
 - **Not fixed, and not tested as exact text:** how two runs that share only some marks are nested (`**a *b***` or `**a** ***b***`). Any form that Markdown reads back as the same marks on the same words will do.
 
-**Found by this, and open for step 4a-2:** a saved board does not say how tall a text is when it grows with its words, nor how large an image is when it is not cropped; only the browser knows both. Ordering by where things sit needs both. It is put to the owner with the order itself.
+**Found by this:** a saved board does not say how tall a text is when it grows with its words, nor how large an image is when it is not cropped; only the browser knows both. Ordering by where things sit needs both. Put to the owner as "store it" or "estimate it"; the owner chose to store it (6 December). Rules Z1 to Z11 below, step 4a-0.
 
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
 
 - **4a-1: a board as Markdown** (R8 to R20). Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
-- **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice. Its examples become literal tests.
+- **4a-0: the board says how big its cards are** (Z1 to Z11). The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
+- **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice of order, and for 4a-0. Its examples become literal tests.
 - **4b: outline, one part, find, and the command** (R21 to R30). Starts after 4a-1; until 4a-2 lands it orders by plain rows (R5), as a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Starts when step 3b of Slice 3 is settled, since both change what a save does and what rename and delete do.
 - **4d: agent tools** (R40, R41). After 4b; touches nothing Slice 3 touches.
@@ -363,3 +381,4 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 
 - **4-1, the order inside a freeform frame:** leaning towards rows, with captions, plus columns, "though this might be something that needs to be seen in practice first"; then, the same day: "lets avoid any concrete decisions on that before we can get visual examples made". Open.
 - **4-2, search by words:** in this slice, for the app, agents and the command line.
+- **Sizes (asked after the tests of 4a-1 found the gap):** store the drawn size in the board, not estimate it. "Let's go with A." The build of the order itself waits for the owner.
