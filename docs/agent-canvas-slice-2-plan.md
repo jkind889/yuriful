@@ -1006,6 +1006,7 @@ W8. **"Can’t reach Yuriful" keeps its meaning:** Yuriful is not running, or di
 | Reason in a failed copy, another failure | Yuriful couldn’t write to `<place>` (`<code>`) |
 | The command, a folder it cannot write to | Yuriful isn’t allowed to write to `<the folder's path>`. |
 | The command, disk full | The disk holding `<the folder's path>` is full. |
+| The command, another failure to write | Yuriful couldn’t write to `<the folder's path>` (`<code>`). |
 
 **Worked examples.** The folder is `Morning references`.
 
@@ -1029,6 +1030,13 @@ W8. **"Can’t reach Yuriful" keeps its meaning:** Yuriful is not running, or di
 - A save or an image upload that gets this answer rejects with a `StorageBusyError` whose message is that sentence. That is what gives the state of rule 17 without a second copy of it.
 - `copyFailureReason` (`src/persistence/firstCopy.ts`) gives the three reasons of the table for such an error.
 - A stand-in for a folder that cannot be written, beside `fakeHoldByRefusingRename` in `src/persistence/vaultRules.testkit.ts`: `fakeRefusingWrites(dir: string, code: string): () => Promise<void>`. While it is in place, creating or writing a file directly inside `dir`, and creating `dir`, fail with that code as Node reports it; reading, and everything outside `dir`, work as usual. The function it returns puts everything back. It patches the functions `server/files.ts` writes with, as the other stand-in patches the move.
+
+**Settled while the tests of 2g were written** (Neon, from this section alone; on the code before the step the coordinator saw 50 of the 62 unit tests fail and 12 pass, the 12 being the stand-in's own tests and those of W3 and W8):
+
+- **`place` when `boards/` or `assets/` does not exist yet and cannot be made** is the vault folder's name alone: the folder that refused the write is the vault folder.
+- **The command names the folder by its full path,** worked out from what was typed (`./refs` is printed as the whole path), so the line can be acted on wherever it is read.
+- **The command has a third sentence** for a failure that is neither of the first two, added to the table above.
+- **Unchanged and outside this step:** an image upload answered with a failure of Yuriful itself is not counted as Yuriful being unreachable, as a save is; it fails as an ordinary error. Reported by the test writer; left as it is.
 
 **Not in this step:** a folder that cannot be read; telling a board file that may not be replaced from one that is held (W3); a failure of Yuriful itself.
 
