@@ -436,6 +436,31 @@ The test writer (Neon) raised these. Where a test was written to another reading
 - **The two refusals for a board that cannot be read** hold the file's name between backticks, as written under "Fixed for the tests".
 - **The stand-in order** is top edge, then left edge, as stored. The line under "Slices" that said "plain rows" is corrected.
 
+## Settled while 4b was built
+
+Built by Opus from the tests of its rules; merged and checked by the coordinator: lint, typecheck, build, and the unit tests. **The unit tests on this computer while two other agents ran tests:** 3,045 passed and one failed, twice, the same one both times: a test of the board file over 5,000 random boards, in a file this step does not touch, that takes 2.9 seconds alone and went past its 5-second limit (5.6 and 5.7 seconds). With the limit raised to 20 seconds for the run, 3,046 passed and 35 were skipped. The 132 tests of the reading form, the list, the outline, one part, find and the command pass. The coordinator ran the real command on a folder of three boards (list, read, outline of a board that is not there, find) and the folder's files were the same afterwards; and one break made on purpose (an image's part without its caption) failed three tests. The implementer's five breaks each failed tests: a frame's part without its last card, find matching on one of two words, find searching the Markdown and not the words, the command opening the folder the way the server does, the list in local time.
+
+**One walk.** `boardToMarkdown` was split into a walk that gives the board's items in reading order, each with the frame it is written under, and a writer of one item. The whole board, one part, the outline, the counts and find all take the same items, so a caption, a card whose frame is gone and the order are the same everywhere. What `boardToMarkdown` gives is unchanged, byte for byte, on its 58 tests and on 900 random cases compared with the file as it was.
+
+**How long find takes** on 50 boards of 200 cards (10,000 cards, 4.6 MB): reading the files 41 to 62 ms; searching every card 121 to 154 ms; the whole command from start to exit 425 to 444 ms, of which about 210 ms is starting. Under the line of one second.
+
+**Chosen by the implementer where the plan was silent:**
+
+- A folder is Yuriful's when it holds a `boards` or a `.yuriful` folder, whatever the case of the name.
+- Names are compared whatever the case and whatever way their accents are stored, so a name a Mac stores in parts still matches.
+- When several things share the form an anchor is written in, the first in reading order is the one meant.
+- A long line in a hit is cut around the term that comes first in the line.
+- Words given without quotes where one name was wanted (`outline Blonde review`) are refused with a sentence that says to put a name that holds spaces in quotes; nothing is guessed.
+- `--help` or `-h` anywhere prints how to use it.
+- A board file another program holds is waited for up to two seconds, as the server does, and is then listed as one that cannot be read, for that run.
+- `mcp` answers with one sentence that the agent tools are not in this build yet (step 4d).
+
+**What an agent can meet that the rules do not cover,** for the owner to judge when they try it:
+
+- A board must be named whole. `read Essay` for "Essay draft" answers that no board here has that name, and does not list the boards.
+- The heading of find writes the words as given, so `*bold*` there is drawn as italic by a viewer.
+- A frame whose name starts with `^` cannot be asked for by name.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
@@ -443,7 +468,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4a-1: a board as Markdown** (R8 to R20). *Done.* Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
 - **4a-0: the board says how big its cards are** (Z1 to Z11). The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
 - **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice of order, and for 4a-0. Its examples become literal tests.
-- **4b: outline, one part, find, and the command** (R21 to R30). Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
+- **4b: outline, one part, find, and the command** (R21 to R30). *Built; review open.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Starts when step 3b of Slice 3 is settled, since both change what a save does and what rename and delete do.
 - **4d: agent tools** (R40, R41). After 4b; touches nothing Slice 3 touches.
 - **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled.

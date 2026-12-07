@@ -208,11 +208,25 @@ Built by Opus, test and configuration files only; merged and checked by the coor
 
 **Where the recording stands now.** Second shape, unit: 249 tests run, 174 of them with the two boards in their folder, 75 that never make a board; 27 left in the first shape only (3 take their own board out of `boards/`, 14 list `boards/`, 10 are about the first copy with no board). Second shape, browser: 42 tests.
 
+### Re-review of the follow-up to 3-0
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `2fe93a61`, by breaking the server again.
+
+**What held.** A history under another board's id fails every one of the 90 unit tests that reach the write, 88 of them only through the check; the same with the id as a folder's name, and with the id in a file elsewhere under the computer's own folder. The breaks of the first review are still noticed. The first shape runs the same 825 browser tests as before; the second went from 35 to 42, by exactly the four tests of the first copy, row 9 of "Copy it here too" and the two image tests. All 22 image tests and both browser ones get the two boards without the photo, the tests after them get the photo again, and the board without its photo opens with no complaint. Flipping the switch is one line.
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | The five browser tests are brought into the second shape by their titles; giving one a new title drops it from the second shape with nothing to notice. It still runs in the first | Low | Takes someone renaming a test later; nothing is lost today | Dismissed; known here |
+
+Not noticed, as expected and as accepted: a temporary file named by another board's id that is gone again before the test ends.
+
+Nothing above low: **the review of 3-0 is closed.** Owed still: a clean run of the whole browser suite on a quiet computer.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
 
-- **3-0: record today's single board.** *Built; review open.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
+- **3-0: record today's single board.** *Done.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25).
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days).
 - **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`.

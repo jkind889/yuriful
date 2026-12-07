@@ -65,11 +65,32 @@ function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | 
   return [`![${escapeWords(imageNameOfFile(file))}](<${path}>)`, anchorLine(image.id)]
 }
 
+/** A board's title as the reading form names it: "Untitled board" stands in for one with no words. */
+export const titleOf = (title: string): string => (title.trim() === '' ? DEFAULT_TITLE : title)
+
+/** A frame's name as the reading form names it: "Frame" stands in for one with no words. */
+export const frameNameOf = (frame: FrameRecord): string => (frame.name.trim() === '' ? DEFAULT_FRAME_NAME : frame.name)
+
 /**
- * The reading form of a board. Throws when `order` leaves an id out, gives one back twice or
- * gives back one it was not given; the error names the id.
+ * One item of the reading form, in the order it is written, with the frame it is written under
+ * (`frame`; null under "Not in a frame" and on a board with no frames). A frame's own heading is
+ * written under itself. `boardToMarkdown` writes every item; one part, find and the outline take
+ * these same items, so what they give cannot drift from the reading form.
  */
-export function boardToMarkdown(doc: BoardDoc, { file, imageFiles, order }: BoardToMarkdownOptions): string {
+export type ReadingItem =
+  | { kind: 'frame'; frame: FrameRecord }
+  | { kind: 'wires'; frame: FrameRecord; targets: FrameRecord[] }
+  | { kind: 'text'; text: TextRecord; frame: FrameRecord | null }
+  | { kind: 'image'; image: ImageRecord; frame: FrameRecord | null }
+  | { kind: 'caption'; caption: TextRecord; image: ImageRecord; frame: FrameRecord | null }
+  | { kind: 'not-in-frame'; frame: null }
+  | { kind: 'empty'; frame: null }
+
+/**
+ * The items of a board's reading form, in order (R9 to R12, R17). Throws when `order` leaves an
+ * id out, gives one back twice or gives back one it was not given; the error names the id.
+ */
+export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] {
   // A caption goes with the image it is attached to (R7, R17); the first caption of an image claims it.
   const images = new Set(doc.objects.flatMap((o) => (o.type === 'image' ? [o.id] : [])))
   const captionOf = new Map<string, TextRecord>()
@@ -91,39 +112,67 @@ export function boardToMarkdown(doc: BoardDoc, { file, imageFiles, order }: Boar
     else blocksOf.set(owner, [o.id])
   }
 
-  const items: string[][] = []
-  const writeBlocks = (owner: string | null) => {
-    for (const id of inOrder(blocksOf.get(owner) ?? [], order)) {
+  const items: ReadingItem[] = []
+  const writeBlocks = (frame: FrameRecord | null) => {
+    for (const id of inOrder(blocksOf.get(frame?.id ?? null) ?? [], order)) {
       const o = byId.get(id)!
       if (o.type === 'text') {
-        items.push(textItem(o))
+        items.push({ kind: 'text', text: o, frame })
         continue
       }
-      items.push(imageItem(o, imageFiles))
+      items.push({ kind: 'image', image: o, frame })
       const caption = captionOf.get(o.id)
-      if (caption) items.push(textItem(caption, ['*Caption:*']))
+      if (caption) items.push({ kind: 'caption', caption, image: o, frame })
     }
   }
 
-  const nameOf = (frame: FrameRecord) => escapeWords(frame.name.trim() === '' ? DEFAULT_FRAME_NAME : frame.name)
   const frameById = new Map(doc.frames.map((f) => [f.id, f]))
   for (const id of inOrder(doc.frames.map((f) => f.id), order)) {
     const frame = frameById.get(id)!
-    items.push([`## ${nameOf(frame)}`, anchorLine(frame.id)])
-    const wires = (doc.wires ?? []).flatMap((w) => {
+    items.push({ kind: 'frame', frame })
+    const targets = (doc.wires ?? []).flatMap((w) => {
       const target = w.fromFrameId === frame.id ? frameById.get(w.toFrameId) : undefined
-      return target ? [`Wire to “${nameOf(target)}” (${anchorLine(target.id)})`] : []
+      return target ? [target] : []
     })
-    if (wires.length > 0) items.push(wires)
-    writeBlocks(frame.id)
+    if (targets.length > 0) items.push({ kind: 'wires', frame, targets })
+    writeBlocks(frame)
   }
 
   const loose = blocksOf.get(null) ?? []
-  if (doc.frames.length > 0 && loose.length > 0) items.push(['## Not in a frame'])
+  if (doc.frames.length > 0 && loose.length > 0) items.push({ kind: 'not-in-frame', frame: null })
   writeBlocks(null)
-  if (doc.frames.length === 0 && byId.size === 0) items.push(['*(empty board)*'])
+  if (doc.frames.length === 0 && byId.size === 0) items.push({ kind: 'empty', frame: null })
+  return items
+}
 
-  const title = escapeWords(doc.title.trim() === '' ? DEFAULT_TITLE : doc.title)
-  const head = [`<!-- Written by Yuriful from "${file}". Changes made to this file are not read. -->`, `# ${title}`]
-  return [...head, ...items.map((lines) => lines.join('\n'))].join('\n\n') + '\n'
+/** The lines of one item of the reading form, its anchor last where it has one. */
+export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, string | null>): string[] {
+  switch (item.kind) {
+    case 'frame':
+      return [`## ${escapeWords(frameNameOf(item.frame))}`, anchorLine(item.frame.id)]
+    case 'wires':
+      return item.targets.map((target) => `Wire to “${escapeWords(frameNameOf(target))}” (${anchorLine(target.id)})`)
+    case 'text':
+      return textItem(item.text)
+    case 'image':
+      return imageItem(item.image, imageFiles)
+    case 'caption':
+      return textItem(item.caption, ['*Caption:*'])
+    case 'not-in-frame':
+      return ['## Not in a frame']
+    case 'empty':
+      return ['*(empty board)*']
+  }
+}
+
+/** Items written out: each item's lines, one blank line between items, one line feed at the end. */
+export const joinItems = (items: ReadonlyArray<readonly string[]>): string => items.map((lines) => lines.join('\n')).join('\n\n') + '\n'
+
+/**
+ * The reading form of a board. Throws when `order` leaves an id out, gives one back twice or
+ * gives back one it was not given; the error names the id.
+ */
+export function boardToMarkdown(doc: BoardDoc, { file, imageFiles, order }: BoardToMarkdownOptions): string {
+  const head = [`<!-- Written by Yuriful from "${file}". Changes made to this file are not read. -->`, `# ${escapeWords(titleOf(doc.title))}`]
+  return joinItems([...head.map((line) => [line]), ...readingItems(doc, order).map((item) => itemLines(item, imageFiles))])
 }

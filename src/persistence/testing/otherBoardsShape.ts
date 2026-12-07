@@ -57,6 +57,8 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
     '"Copy it here too" (O1 to O10): every vault test in it is about a folder with no board, and a folder holding two other boards is not empty.',
   'server/vaultCommand.rules.test.ts':
     'The command (rules 1 to 5, 22, 22b): it starts missing, empty or unrelated folders to see what the command does with them, and runs the server as a child process loaded through Vite, which the in-process seeding cannot reach. Two of its device tests do save a board; those saves are not recorded here.',
+  'server/readingCommand.rules.test.ts':
+    'The reading command (Slice 4, R20 to R30): it writes its own boards straight into folders and opens a vault in one test only, to read beside a running Yuriful; that test lists every board in the folder and expects exactly the one it saved.',
 }
 
 /** The browser specs that start Yuriful on a folder through `e2e/vaultProcess.ts` and run in the second shape. */
