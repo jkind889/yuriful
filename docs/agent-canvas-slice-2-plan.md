@@ -964,6 +964,78 @@ Its findings, none of which a person meets in ordinary use and none of which los
 
 With that the step meets the stopping rule: no fault a person would meet in ordinary use, and nothing that loses work, crashes or leaves a board unsavable.
 
+### Second run on macOS (`seoyeon`): steps 2e and 2f (6 December 2026)
+
+GPT-6.2 Sol (xhigh) ran `fe29ca96` on `seoyeon` (macOS 27.2.1, Apple M3, Node 22.23.5, npm 10.9.9, Git 2.39.5) in a copy of its own under the temporary folder, on ports 5180 to 5189, with Google Chrome 158 driven by Playwright. No board or browser profile of the owner's was touched.
+
+**By hand in the browser, all as the rules say.** 2e: a drag of the canvas, a trackpad pinch (wheel events with `ctrlKey`), a two-finger scroll, both zoom buttons and zoom to fit each changed the view, left the header at "Saved to …", sent no save, left `boards/` and the history byte for byte as they were and raised no leave warning; a reload 12 ms after a pan opened on that view; a pan 218 ms after a title edit kept "Unsaved changes", one save went out at 517 ms, and the reload had the title and the view; an untouched folder stayed "Not saved yet", wrote nothing and reopened at the default view. 2f: the first folder was copied by itself with the notice; the second opened empty with the strip; "Copy it here too" brought the board and the image's exact bytes, wrote one history line and changed the mark; "Close" hid the strip until a reload; a first edit removed it for the life of the tab; a pan or zoom left it; the date read `6 December`, and `22 May 2025` for a mark of an earlier year. A folder named with upper and lower case, spaces and an accented letter, in either Unicode form, was shown as typed. With a 160-character name both buttons stayed in view at 1,320 and 720 pixels.
+
+**Checks there:** `npm test`, 107 files, 2,572 passed, 15 skipped (the 4 skipped everywhere and 11 that are Windows only), 2 failed; the browser tests that touch folders, 59 passed, 1 skipped (Windows only), 1 failed.
+
+**The three failures were the tests'.** In each the reviewer checked by hand that the app did what the rule says. `server/otherVault.test.ts`, "the tab retries and saves when its own folder returns", looked for the next timer while the retry's request was still on its way (3 of 3 runs). `e2e/vaultViewNotAChange.spec.ts`, rule V6, measured a pan before the scene was drawn at the new zoom (4 of 4 runs). `server/handler.test.ts`, "oversized save or image returns 413", found its pipe broken once in six runs, because the server answers and closes before it has read the whole request. Sent to Opus as a change to the tests only.
+
+**One finding in the app** (labelled B). With `boards/` made unwritable, "Copy it here too" said "Your board could not be copied to …: Can’t reach Yuriful." The server had answered that it was not allowed to write, and the tab takes any unexpected failure of the server for Yuriful not running. Read in the code, the same holds for every save into a folder Yuriful cannot write to, on every system, and for a full disk: "Can’t reach Yuriful", tried again without end, although nothing is lost. Dismissed at first as a known limit and put to the owner with the alternative; **the owner chose the alternative on 6 December 2026: say what is wrong.** It is step 2g below.
+
+*Not verified there:* a trackpad moved by a hand, and a real window closed by a person (the run was through the shell).
+
+### After the Mac check: a folder Yuriful cannot write to (step 2g)
+
+Today a save that the folder cannot take, because Yuriful has no permission there or the disk is full, shows "Can’t reach Yuriful" and is tried again every few seconds for as long as the tab is open. Nothing is lost, and nothing tells the person what to put right. From this step the tab says what stopped the save and waits for Retry, as it already does for a board file that another program holds (rule 17).
+
+W1. **A write the folder refuses is answered as that, with nothing of the board written.** When the server cannot create or write a file it needs for a save or an image (the temporary board file of rule 16, an image file, a folder it has to make), it answers with what stopped it. The board file is the one it was before. No temporary file is left behind. An image written before the failure may stay, as in rule 15.
+W2. **Three reasons are told apart,** by the code the operating system gives:
+    - *no permission:* `EACCES`, `EPERM` or `EROFS`;
+    - *disk full:* `ENOSPC` or `EDQUOT`;
+    - *another failure to write:* any other code from the file system.
+W3. **The step of rule 16 that moves the new board over the old one is not changed by this.** A refusal there is rule 17 as before: retried for two seconds, then "is open in another program". So is the known limit that goes with it: a board file Yuriful may not replace because of its own permissions is still reported that way.
+W4. **The tab shows "Couldn’t save" with the reason and Retry,** exactly the state of rule 17: the board stays editable, the edit stays in the tab, nothing is tried again by itself, Retry tries at once, and leaving the tab raises the browser's leave warning. Once the cause is put right, Retry saves and the header says "Saved to `<folder>`".
+W5. **Such an answer is not a lost answer.** The tab knows nothing of that save was written, so rules 19 and S1 do not apply to it: its revision is not remembered as possibly the tab's own.
+W6. **The first copy and "Copy it here too" give the same reason.** Rule 30's failure sentence and rule O6's read "Your board could not be copied to `<folder>`: `<reason>`.", with the reason of the table below, and behave otherwise as they do for any failed copy (read-only with Reload for the first copy; the strip stays for the offered one, and a press after the cause is put right succeeds).
+W7. **Starting Yuriful on a folder it cannot write to** prints one sentence saying so and starts nothing, as the other refusals to start do. No stack trace.
+W8. **"Can’t reach Yuriful" keeps its meaning:** Yuriful is not running, or did not answer. Rule 29 is unchanged. A failure of the server that is not a refused write (a fault in Yuriful itself), and a failure after the board file is already in place (the history line), behave as before this step.
+
+**Words on screen.** `<folder>` is the vault folder's name. `<place>` is the folder that could not be written, as a path from the vault folder with forward slashes (`Morning references/boards`), or the vault folder's name alone when it is the vault folder itself.
+
+| Where | Words |
+| --- | --- |
+| Save failed, no permission | Yuriful isn’t allowed to write to `<place>`. Check the folder’s permissions, then Retry. |
+| Save failed, disk full | The disk holding `<folder>` is full. Free some space, then Retry. |
+| Save failed, another failure to write | Yuriful couldn’t write to `<place>` (`<code>`). |
+| Reason in a failed copy, no permission | Yuriful isn’t allowed to write to `<place>` |
+| Reason in a failed copy, disk full | the disk holding `<folder>` is full |
+| Reason in a failed copy, another failure | Yuriful couldn’t write to `<place>` (`<code>`) |
+| The command, a folder it cannot write to | Yuriful isn’t allowed to write to `<the folder's path>`. |
+| The command, disk full | The disk holding `<the folder's path>` is full. |
+
+**Worked examples.** The folder is `Morning references`.
+
+| What happens | Before this step | From this step |
+| --- | --- | --- |
+| The folder is on a memory stick whose switch is set to read-only. You move an image. | "Can’t reach Yuriful. Changes stay in this tab and save when it is back.", tried again every few seconds without end. | "Couldn’t save": "Yuriful isn’t allowed to write to Morning references/boards. Check the folder’s permissions, then Retry." Nothing is tried until you press Retry. |
+| You make the stick writable and press Retry. | The next automatic try saves. | The save goes through: "Saved to Morning references". |
+| The disk fills up. You drop a 30 MB photograph. | "Can’t reach Yuriful", tried again without end. | "Couldn’t save": "The disk holding Morning references is full. Free some space, then Retry." The photograph stays on the canvas in the tab; no part of its file is left in `assets/`. |
+| You free space and press Retry. | | The photograph's file is written, then the board. |
+| You close the tab while it says "Couldn’t save". | The leave warning. | The leave warning, as before. |
+| Yuriful is not running. You type a note. | "Can’t reach Yuriful …", tried again by itself. | The same. Unchanged. |
+| On Windows, the board file is open in a program that holds it. You type a note. | "`Moodboard.board.jsonl` is open in another program. Close it there, then Retry." | The same. Unchanged. |
+| A browser holding a board opens a new empty folder `Second`, where `boards` cannot be written. | Read-only: "Your board could not be copied to Second: Can’t reach Yuriful. Nothing was changed. Reload to try again." | Read-only: "Your board could not be copied to Second: Yuriful isn’t allowed to write to Second/boards. Nothing was changed. Reload to try again." |
+| The same, with the strip: you press "Copy it here too". | The strip stays, with "…: Can’t reach Yuriful." | The strip stays, with "Your board could not be copied to Second: Yuriful isn’t allowed to write to Second/boards." A press after the folder is made writable copies the board. |
+| `npm run vault -- /Volumes/Locked/refs --port 5180`, on a volume that is read-only. | Not looked at before this step; the implementer reports what it does today. | One line, "Yuriful isn’t allowed to write to /Volumes/Locked/refs.", and nothing is started. |
+
+**Fixed for the tests.**
+
+- `SaveAnswer` and `ImageAnswer` (`src/persistence/vaultApi.ts`) gain `{ ok: false; error: 'cannot-write'; reason: 'permission' | 'full' | 'other'; place: string; code: string }`. The server sends it with HTTP status 507. `place` is as defined under "Words on screen"; `code` is the system's code (`EACCES`).
+- `cannotWriteMessage(answer: { reason: 'permission' | 'full' | 'other'; place: string; code: string }, folder: string): string`, exported from `src/persistence/httpBoardStore.ts`, gives the three "Save failed" sentences of the table.
+- A save or an image upload that gets this answer rejects with a `StorageBusyError` whose message is that sentence. That is what gives the state of rule 17 without a second copy of it.
+- `copyFailureReason` (`src/persistence/firstCopy.ts`) gives the three reasons of the table for such an error.
+- A stand-in for a folder that cannot be written, beside `fakeHoldByRefusingRename` in `src/persistence/vaultRules.testkit.ts`: `fakeRefusingWrites(dir: string, code: string): () => Promise<void>`. While it is in place, creating or writing a file directly inside `dir`, and creating `dir`, fail with that code as Node reports it; reading, and everything outside `dir`, work as usual. The function it returns puts everything back. It patches the functions `server/files.ts` writes with, as the other stand-in patches the move.
+
+**Not in this step:** a folder that cannot be read; telling a board file that may not be replaced from one that is held (W3); a failure of Yuriful itself.
+
+**Tests of the rules first** (Neon), then the implementation (Opus), as in the steps before. *Not verifiable here:* a disk that is really full; that case is driven through the stand-in only. Real permissions are tried by the reviewer, on macOS with `chmod` and on Windows with a deny rule on a temporary folder.
+
+**Done when** a review reports no fault a person would meet in ordinary use, and nothing that loses work, crashes or leaves a board unsavable. The first review uses the app by hand; the adversarial review follows, since the step touches saving.
+
 ### The test harness (fixed here so tests can be written from this document)
 
 ```ts
@@ -1018,6 +1090,7 @@ Every new test is shown to fail once, by breaking the code it covers.
 - **2d: the first copy** *Done* (`31b1d649`, `600c1347`; review under "Review of 2d") (test 4 and the rest of test 6), with the README, Expected behaviour and the project description in `AGENTS.md` updated to say where a board lives. Starts when the reviews of 2c and 2c-2 are settled, so that the first real image file is written with its final name.
 - **2e: in a folder, the view is not a change to save** *Done* (`82d999ec`; see "Settled while 2e was built" and "Review of 2e") (rules V1 to V7 under "After the slice"). Tests of the rules first.
 - **2f: the copy is offered after the first time** *Done* (`717be7eb`, fixes `169ff63e`; see "Settled while 2f was built" and "Review of 2f") (rules O1 to O10 there). Tests of the rules first; built after 2e, since both touch the editor.
+- **2g: a folder Yuriful cannot write to says so** (rules W1 to W8 under "After the Mac check"). Tests of the rules first.
 
 Each is one commit under about 1,500 lines. As in Slice 1, the implementation is written by Claude Opus 5.5 on high and the tests of the rules by Gemini 4 Neon on high, each in its own checkout and from this document alone; the coordinator merges and runs the full gate on the merged commit. From 2b on, the tests of the rules are written first and handed to the implementer, who may not change them: a server has many small agreements with its tests (paths, routes, the order of steps) that are quicker settled by running them than by a round of merging. Where a test and this document disagree, the document wins and the disagreement comes to the coordinator.
 

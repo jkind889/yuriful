@@ -54,7 +54,7 @@ The seven that remain are places where the editor can hold something Markdown ca
 
 ## Questions for the owner before Slice 5 is planned
 
-These are judgements about what a person expects. They went to the owner on 6 December 2026 with one worked example each; the answer is given under each question. The one marked *open* waits on the owner.
+These are judgements about what a person expects. They went to the owner on 6 December 2026 with one worked example each; the answer is given under each question. All nine are answered.
 
 1. An edit to a hand-wrapped paragraph: one line, wrapped again, or line breaks kept.
    - **Answered: the lines of such a paragraph are shown as separate lines in the card.** The question of wrapping again then does not arise: an edit changes the line it is on. Standard Markdown joins those lines when it shows them; this is a choice about how a note is shown, and nothing in the file changes. How a line break made in Yuriful is written belongs to question 2.
@@ -65,7 +65,7 @@ These are judgements about what a person expects. They went to the owner on 6 De
 4. Web links and frame links: web-link paragraphs raw, web links added to text, or both kinds now.
    - **Answered: web links are added to text, and frame links stay out of note files until Slice 14.** The plan needs a rule for Turn into note on a text that holds a link to a frame.
 5. An image in a note: raw, a preview, or full editing.
-   - *Open.* The owner asked how the first two options differ, and described a picture that shows its line of text when clicked, as Obsidian does. That variant was put to the owner on 6 December 2026.
+   - **Answered: the picture is shown, and clicking it shows its line as text that can be edited,** as Obsidian does; clicking away shows the picture again, for whatever the line now names. A line edited into something that is not an image becomes ordinary text. The picture cannot be cropped or resized in the card. An image inside a sentence stays as text, and so does one whose file is missing. Only files inside the vault are shown; nothing is fetched from the web.
 6. Nested quotes: keep (already works to six levels) or flatten.
    - **Answered: keep.**
 7. A numbered list starting at 0: raw or allowed.
