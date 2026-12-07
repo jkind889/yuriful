@@ -433,13 +433,37 @@ Built by Opus from the tests of its rules (60, by Neon), on `4623e162`; brought 
 
 Nothing above low. The first copy has now drawn a low finding in three reviews running (two of 3a, this one); none was above low, so nothing is to be simplified yet. The second review, which reads the code and tries to make saves, renames and the bin get in each other's way, follows, because this step changes how everything is saved.
 
+### Second review, of saves, renames and the bin happening together
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `4b9dd50d`, by writing and running 45 tests of its own against the real store with temporary folders, requests made to overlap and steps made to fail, and against the tab's store with a stand-in for the server. The first attempt was stopped by the provider after two minutes, its content flagged as a possible security risk; one reworded restart in the same copy did the work.
+
+**What held.** Two boards exchanging titles, and a rename, a new board, a restore and a duplicate all wanting one name, kept separate files and histories that replay. A save sent to a name another board had taken found its own board by id. A retitling save whose answer was lost and which was sent again landed once, and the next save used the new name. After a "deleted" answer the tab's store stopped its timed, manual and closing saves. With Yuriful out of reach it kept waiting and trying as rule 29 says. Two deletes of one board at once, and two restores of one entry at once, gave one success. A bin entry stayed with all three files one millisecond before its 30 days and went at the 30 days. A save interrupted between its write and its rename opened and saved afterwards. A restart finished removing what an interrupted clearing of the bin had left.
+
+**Findings, with the coordinator's priority.**
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | A delete waiting in a board's line while the save ahead of it renames the file still asks for the old name. It fails with an error and the board stays. If a new board takes the old name before the delete runs, the delete moves that new board to the bin | Low | Needs a delete pressed in one tab in the milliseconds a retitle from another tab is being saved; the second case also needs a third thing in the same instant. Nothing is lost: the board that stays is whole, and the one in the bin can be restored | Dismissed; known limit in the README |
+| 2 | Yuriful stops between the two halves of a restore, or the history cannot be moved: the board is back and takes edits, with a new history. Its earlier history stays in the bin and is removed with the 30 days. In the second case the restore said it had worked | Low | Needs the program to stop between two moves of a file, or a refusal to move a file under `.yuriful/` that nothing else uses. The board as it was saved is whole; what goes, a month later, is this computer's record of its earlier states, which nothing shows a person yet. **The coordinator was unsure whether this is the one exception (a rare finding that destroys saved work for good) and took low**, because the saved board is not what is lost | Dismissed; known limit in the README. An alternative for the owner is below |
+| 3 | Yuriful stops between the two halves of a delete (the board moved, its history not), and another board then takes the name: the two boards' histories on this computer end up attached to the wrong boards. Both board files stay whole | Low | Needs the same instant as finding 2, then a name taken before the restore | Dismissed; known limit in the README |
+| 4 | A save that finds its board by id and waits behind a delete of it is answered "changed outside" where B32 says "deleted" | Low | A save and a delete of one board overlapping within milliseconds, after a rename. The edit stays in the tab either way; only the sentence differs | Dismissed |
+| 5 | With two files of one id, a retitling save of the conflict copy whose answer is lost is refused when sent again, because the lookup takes the other file | Low | A sync tool's conflict copy and a lost answer at once. Both boards and histories stay whole and the edit stays in the tab. The same pair of things as finding 3 of 3a's second review | Dismissed |
+| 6 | A board is deleted and restored, and a second board of the same name is deleted within the same second: its bin entry gets the first one's name, so a restore asked for from a list loaded before brings back the second | Low | Five actions inside one second | Dismissed |
+| 7 | While old bin entries are cleared, a held board file stays listed after its history has gone, and restores with a new history; a restore that crosses the exact end of the 30 days is answered with the wrong refusal | Low | Needs another program holding a file in Yuriful's own bin at the moment of clearing | Dismissed |
+
+Nothing above low: **the review of 3b is closed.** The reviewer led with findings 1 and 2.
+
+**Areas that came up more than once, all at low.** What happens with two files of one id and a lost answer (3a's second review, and finding 5 here). Delete and restore being several moves (findings 2, 3 and 7). Neither is above low; a finding above low in either goes to the owner.
+
+**For the owner: an alternative for findings 2 and 3.** When Yuriful starts, it could finish a delete or a restore that was left half done: a history in the bin whose board is back in `boards/` would be brought back, and a history left outside the bin whose board lies in it would follow it there. It adds a repair step at start with its tests, and a review of saving. Not built.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
 
 - **3-0: record today's single board.** *Done.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
-- **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days; saves that say which board they are for). *Built; review open.*
+- **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days; saves that say which board they are for). *Done.*
 - **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
 - **3d: the menu in the header** (B16 to B18).
 
