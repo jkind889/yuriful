@@ -642,6 +642,44 @@ The reviewer also noted that it is the tool's description and the usage text tha
 
 Nothing above low: **the review of 4d is closed.** The coordinator differed from the reviewer on finding 3. Find's description was flagged in both reviews, the second time at low; a third flag there goes to the owner.
 
+## Settled before the tests of 4c were written
+
+By the coordinator, on `3ce798e7` (step 3b of Slice 3 done). Each point makes a rule of R31 to R39 exact enough to test; none changes what a rule is. The ones a person could notice are listed for the owner at the end.
+
+**Words.** A board's *reading file* is `boards/<name>.md` for the board file `boards/<name>.board.jsonl`. *What the board gives* is the text `npm run yuriful -- <folder> read <name>.board.jsonl` prints for that folder at that moment (R8 to R19, the images found in `assets/` as the command finds them, and the order the command uses, today the stand-in of step 4b), as UTF-8 with line feeds and no byte-order mark. The test of the rule compares the file with the command's answer byte for byte, so it does not depend on which order is chosen in 4a-2.
+
+1. **Whose file it is (R34).** A `.md` file is Yuriful's when its text begins with `<!-- Written by Yuriful from "` (a byte-order mark in front is skipped). Anything else of that name is not Yuriful's and is never written, moved or removed: a file with other words first, an empty file, a folder of that name, a file that cannot be read.
+2. **Putting it right** is one procedure, used everywhere below. For a board that can be read: no file of that name, write it; a file that is not Yuriful's, leave it; Yuriful's and already exactly what the board gives, leave it (it is not written again, so its time does not change and a sync tool has nothing to carry); Yuriful's and anything else, write it. For a board that cannot be read (R36): Yuriful's file is removed. For a board written by a newer Yuriful: nothing is written or removed, because the newer Yuriful on the other computer wrote that file.
+3. **How it is written.** As a board file is: to a temporary file in `boards/`, then moved into place, so a write cut short never leaves half a file (half a file would not begin with Yuriful's line and would then never be written again). It is tried once. A file another program holds is not waited for.
+4. **When (R31, R33, R37).** It is put right:
+   - after every save that is written, once the board, its history line and the file's rename (B20) are done, and before the save is answered. A tab that shows "Saved" has its reading file in place, so "I just saved, read my board" reads the board as saved.
+   - when a board is loaded, whether or not it changed outside, before the load is answered.
+   - when Yuriful starts, for every board in `boards/`, before it answers its first request. Boards this computer never opened are read for this and nothing is recorded about them.
+   - after a restore and after a duplicate, before each is answered.
+   A save that is refused, and a save that writes nothing because nothing changed, leave the reading file exactly as it is, whatever it holds.
+5. **"Never fails or delays" (R32)** is fixed as: the answer to a save, a load, a rename, a duplicate, a delete or a restore is the same, field for field, whether or not the reading file could be written or removed; nothing about the reading file is retried or waited for; and a start is never refused because of one. What could not be done is done the next time it is put right (the next written save, load or start).
+6. **Following the board (R35).**
+   - *Rename* (the title changed and the file followed, B20; the rename route too): Yuriful's reading file under the old name is removed and the one under the new name is put right. A file under the old name that is not Yuriful's stays where it is. A file under the new name that is not Yuriful's stays too, and the board has no reading file (R34); the board's own name is still chosen by B20 alone. When the rename could not be made (B21), the board keeps its old name and the reading file under that name is put right.
+   - *Delete:* Yuriful's reading file is removed. It does not go into the bin. A file of that name that is not Yuriful's stays.
+   - *Restore:* put right under the name the board comes back with.
+   - *Duplicate:* put right for the copy. The original's is untouched.
+7. **Left-over reading files.** When Yuriful starts, a `.md` file in `boards/` with no board file of its name is removed when its first line is exactly the line of R8 for its own name (`X.md` saying `from "X.board.jsonl"`). That is what a rename or delete leaves behind when the file was held or Yuriful stopped in between. Any other `.md` there is left: a copy kept under another name ("Moodboard - Copy.md" still says `from "Moodboard.board.jsonl"`), a sync tool's conflict copy, a person's own notes. Nothing outside `boards/` is looked at.
+8. **Nothing else changes.** Putting a reading file right writes no history line, no own copy, and does not touch the board file or `assets/`. The reading command and the agent tools still read the board files and write nothing (R28): they never make or mend a reading file or the guide file.
+9. **The guide file (R38, R39).** Written when Yuriful starts on a folder (the `vault` command, with or without `--init`; a folder that is new, empty or already Yuriful's) and nothing named `AGENTS.md` is at its top: the text under "The guide file", with line feeds and one at the end, `<this folder>` and `<board>` standing as written. Anything of that name already there, a file with any words, an empty file or a folder, is left as it is. A guide file that cannot be written never stops the start. The tests hold the text word for word.
+10. **What the tests wait for:** nothing. Every answer comes after the reading file is dealt with (point 4), and `Vault.open` settles after the start's pass.
+
+**For the tests.** "Cannot be written" is the kit's stand-in that refuses the move onto one named file (`fakeHoldByRefusingRename`), which point 3 makes the right one. The two other boards of the recording (Slice 3, step 3-0) now each have a reading file after a start: the check at the end of every test allows `boards/<name>.md` for each of them, holding exactly what that board gives, and still nothing else under their names or ids. That change to the check is the implementer's, who can run both shapes.
+
+**To be measured when it is built,** and reported: what putting right adds to one save of a board of 200 cards, and to a start on 50 boards of 200 cards each. If either is something a person would feel, the coordinator brings it to the owner before the step is reviewed.
+
+**For the owner,** small ones taken:
+
+- The reading file is in place before the page says "Saved" (point 4). The other way, answering first and writing after, would leave a moment in which an agent told to read the board just saved reads the one before.
+- A reading file that is already right is not written again (point 2), so starting Yuriful on a synced folder does not make the sync tool carry every board's file again.
+- Opening a board also puts its reading file right, changed outside or not (point 4). R33 names only the board that changed outside; checking every time is the same work and has one case fewer.
+- Left-over reading files are removed at start only when they say their own name (point 7).
+- A board from a newer Yuriful keeps whatever reading file it has (point 2).
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
@@ -650,7 +688,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4a-0: the board says how big its cards are** (Z1 to Z11). *Done.* The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
 - **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice of order, and for 4a-0. Its examples become literal tests.
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
-- **4c: the file beside each board, and the guide file** (R31 to R39). Starts when step 3b of Slice 3 is settled, since both change what a save does and what rename and delete do.
+- **4c: the file beside each board, and the guide file** (R31 to R39). Started after step 3b of Slice 3 was settled, since both change what a save does and what rename and delete do. Open points settled under "Settled before the tests of 4c were written". *Tests of the rules being written.*
 - **4d: agent tools** (R40, R41). *Done.* After 4b; touches nothing Slice 3 touches.
 - **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled.
 
