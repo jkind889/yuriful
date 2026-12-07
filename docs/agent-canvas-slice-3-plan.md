@@ -63,7 +63,7 @@ B28. Its images stay in `assets/` (rule 13).
 B29. The list ends with **Deleted boards**, closed by default, showing each deleted board's title and the day it was deleted, with **Restore**. It is not shown when the bin is empty.
 B30. **Restore** puts the file back in `boards/` under the name its title gives now (numbered if that name has been taken since) with its history, and the board is in the list again.
 B31. A board is removed for good 30 days after it was deleted. Yuriful checks when it starts and each time the list is loaded. Nothing else ever empties the bin.
-B32. **A tab whose board was deleted** finds out at its next save or reload. The save is refused and nothing is written; the tab goes read-only with "This board was deleted. Restore it from the board list to keep working on it." and a link to the list. What it had not saved is not saved, as in rule 34. A reload of its address is B5.
+B32. **A tab whose board was deleted** finds out at its next save or reload. The save is refused and nothing is written; the tab goes read-only with "This board was deleted. Restore it from the board list to keep working on it." and a link to the list. What it had not saved is not saved, as in rule 34. A reload of its address is B5. This is for a board that lies in this computer's bin. A board file that has gone from `boards/` any other way (removed by hand, or a deletion carried from another computer) is what it is today: a board changed outside Yuriful, and the tab goes read-only with that sentence (rule 35).
 B33. The bin belongs to the computer that deleted. On another computer the file simply goes when the sync tool carries the deletion, and comes back when a restore is carried.
 B34. A delete that cannot be done (the file is held, the folder refuses) leaves the board where it is and says why with the sentence of rule 17 or of rule W1.
 
@@ -125,12 +125,29 @@ These are fixed now so that the tests of the rules can be written from this docu
   - `GET /api/vault` as today, without `board`.
   - `GET /api/boards` → `{ boards: BoardRow[], deleted: DeletedRow[] }`. `BoardRow` is `{ file, id, title, changed, state: 'ok' | 'newer' | 'unreadable' | 'busy' }` (`id` and `title` null when not `ok`); `DeletedRow` is `{ bin, title, deleted }`, `bin` being the bin file's name.
   - `GET /api/boards/<file>` → today's `LoadAnswer`, plus `{ state: 'gone' }` when there is no such file.
-  - `POST /api/boards/<file>/save` → today's `SaveRequest` and `SaveAnswer`; `file` in the answer is the name after any rename. A board whose file is gone answers `{ ok: false, error: 'deleted' }` (HTTP 410). A new board is saved to `POST /api/boards/new/save` with `base: null`.
+  - `POST /api/boards/<file>/save` → today's `SaveRequest` and `SaveAnswer`; `file` in the answer is the name after any rename. A board that lies in this computer's bin answers `{ ok: false, error: 'deleted' }` (HTTP 410); that begins with step 3b. A board whose file is simply not there answers as today, `{ ok: false, error: 'conflict', outside: true }` (HTTP 409), whatever `base` it names. A new board is saved to `POST /api/boards/new/save` with `base: null`.
   - `PUT /api/assets/<id>?board=<file>` and `GET /api/assets/<file>` as today.
   - `POST /api/boards/<file>/rename` `{ title }`, `POST /api/boards/<file>/duplicate`, `POST /api/boards/<file>/delete`, `POST /api/bin/<bin>/restore`, each answering `{ ok: true, file }` or a refusal of the kinds a save has.
 - **The bin:** a deleted board is `bin/<time> <file>` where `<time>` is `2026-12-06T22-10-05Z`; its history lies beside it under the same name. The 30 days are counted from that time.
 - **In the browser:** the last board is kept as `yuriful.last.v1.<vault key>` holding the board's id.
 - **The stand-in clock:** the server takes its clock from an option, as the tests of Slice 2 pass `at`, so that 30 days can pass in a test.
+
+## Settled while the tests of 3a were written
+
+The test writer (Neon) raised these; each is settled here so that the implementer and the tests agree. Where a test was written to another reading, the implementer changes the test to this one and says so.
+
+- **`changed`** in a list row is the time the file was last written, in milliseconds since the epoch. A row is always given it, whatever the board's state.
+- **The list does not wait for a held file.** A board file another program holds at the moment the list is read is listed as `busy` at once; the two-second wait of rule 17 is for loads and saves.
+- **Two rows with the same `changed`** are in file-name order.
+- **A file whose name starts with a dot is not a board,** as in Slice 2 (macOS writes `._Moodboard.board.jsonl` on some disks). B8's "every file" means every other one.
+- **`{ state: 'gone' }`** is answered with HTTP 200 and `device`, like every other state of a load.
+- **A board name that is not a plain file name** (holds a slash or a backslash, is `.` or `..`, or does not end in `.board.jsonl`) is refused with HTTP 400 `bad-request`, and nothing outside `boards/` is read or written.
+- **A missing board file is a board changed outside, not a deleted board,** unless it lies in this computer's bin (B32 as now worded). So in step 3a, which has no bin, a save or an image for a board whose file is not there answers as rule 35 does today (HTTP 409 `conflict`, `outside: true`), also when it names `base: null`: a board is only ever created through `new`. The `deleted` answer arrives with the bin in 3b. *Why:* "Restore it from the board list" would send you to a list that has nothing to restore.
+- **A new board's image** is put with `?board=new` and `base: null`, before the save that creates the board.
+- **An image put with no `?board=`,** and a save to `new` that names a `base`, are refused with HTTP 400 `bad-request`.
+- **B4a, a new board whose answer was lost (rule 19 for a new board).** A save to `new` carries the board, and the board carries its own id. When a file in `boards/` already holds that id, the save is a save to that file, checked against `mine` as any save is: the tab's own board is found there and it carries on under that file's name. So a lost answer never makes a second file. With two files of one id (B25), it is the one this computer last wrote.
+- **Whether a folder has a board** (B40, and the first copy and offer of Slice 2) is told to the tab by the list: no rows means no board. A row in any state counts; the bin does not. `chooseStore` asks for the list where it read `board` from `GET /api/vault`, in this same step.
+- **The old routes go in this step.** `GET /api/board` and `POST /api/save` answer "No such route", and the tab uses the new ones. Until step 3c gives boards their addresses, the tab opens the board it opens today: the first in file-name order.
 
 ## Slices
 
