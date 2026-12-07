@@ -103,7 +103,7 @@ B40. The first copy (rules 30 to 33a) and "Copy it here too" (O1 to O10) are off
 | `Sleeves.board.jsonl` | Moodboard, while another board is `Moodboard.board.jsonl` | `Moodboard 2.board.jsonl`; the list shows both file names (B9) |
 | `Moodboard 2.board.jsonl` | (nothing; the other Moodboard is deleted) | stays `Moodboard 2.board.jsonl` |
 | `Moodboard.board.jsonl` | ??? | `Board.board.jsonl` |
-| `Moodboard.board.jsonl`, open in another program on Windows | Album | saved as `Moodboard.board.jsonl`; it becomes `Album.board.jsonl` at the next save after the program lets go |
+| `Moodboard.board.jsonl`, open in another program on Windows | Album | while the program holds it nothing is saved ("Couldn’t save", rule 17); Retry after it lets go saves the title and the file becomes `Album.board.jsonl`. Only when the program takes hold between the write and the rename is it saved as `Moodboard.board.jsonl` and renamed at the next save (B21). *Corrected after the first review of 3b.* |
 | `refs.board.jsonl` (you renamed the file by hand; its title is still Moodboard) | (you move a photo) | `Moodboard.board.jsonl` |
 | On `naky`: Moodboard renamed to Album. On `yoru`, after the sync | | `yoru` lists "Album" once, and its own history of the board carries on |
 
@@ -415,6 +415,23 @@ Built by Opus from the tests of its rules (60, by Neon), on `4623e162`; brought 
 
 - Until boards have addresses, Reload in a tab told "changed in another tab" opens the first board by file name. Since a board's file now follows its title, retitling can change which board that is.
 - Point 10: a board with a missing image cannot be retitled from the list. Step 3c has to show that sentence, or not offer Rename for it.
+
+## Review of 3b
+
+### First review, by using it
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `6f357894`, in Edge with new profiles, reading every file under `boards/`, `assets/` and `.yuriful/` with its hash and time of last writing after each step.
+
+**What held.** Titles with characters a file cannot hold, a change of case only, a name another board has, "???", a cleared title and an accent each gave the file name the rules say. A long title typed slowly renamed the file once, when the field was left; the same title typed again wrote nothing. Edits after a rename landed in the renamed file; reloads and restarts kept the board, its images and one history that replays to the file. A file renamed by hand, with Yuriful running and across a restart with the tab still open, was followed. A rename brought into a second folder kept that computer's history. Two browser profiles each kept their own pan and zoom through a rename. The reading command showed the new names and wrote nothing. A second tab was told "changed in another tab" after a retitle; with two tabs retitling at once, an image being sent and a note not yet saved, the save that won was whole; Reload opened the first board by file name, as the README says. Delete made the open tab read-only at its next edit, also when it still held an older file name. Restore survived a restart with its history; a restore onto a taken name got a number. Duplicates, and copies of copies, had histories of their own and shared the original's image files; editing one left the other's files alone. Bin entries 31 days old went, with their history and copy, at start and at a load of the list; one 29 days old stayed. A folder whose only boards are in the bin opened an empty board, copied a browser board at first use, and offered "Copy it here too" afterwards.
+
+**Findings, with the coordinator's priority.**
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | A browser board is copied into an empty folder, that copy is deleted, the board is copied again with "Copy it here too", and the first copy is then restored. Both files hold the same board id, so each browser keeps one pan and zoom for the two. Before the restore, a note typed in the first copy's still-open tab was saved into the second copy | Low | Takes copying the same browser board twice into one folder with a delete between and a restore after. Nothing is lost: both files and both histories are whole, and the two copies were the same board when the note landed. The id of a copied board is made from its content so that two tabs racing to copy make one board (3a) | Dismissed; known limit in the README |
+| 2 | The README and the plan's example said that when another program holds the board file a new title is saved under the old file name. On Windows such a hold stops the save itself: the tab says "Couldn’t save", and Retry after the program lets go saves and renames together. B21's case came only when the hold began between the write and the rename | Low | The app does what rule 17 has said since Slice 2 for any save to a held file; the sentences were wrong | Sentences corrected in the README, Expected behaviour and the example row. Nothing in the app changed |
+
+Nothing above low. The first copy has now drawn a low finding in three reviews running (two of 3a, this one); none was above low, so nothing is to be simplified yet. The second review, which reads the code and tries to make saves, renames and the bin get in each other's way, follows, because this step changes how everything is saved.
 
 ## Slices
 
