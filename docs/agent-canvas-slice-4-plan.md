@@ -389,11 +389,29 @@ Small choices the rules left open, taken by the coordinator and reported to the 
 - **A folder that is not a Yuriful folder (R29)** is refused with `<name> is not a Yuriful folder.` The `vault` command's own sentence goes on to offer `--init`, which this command does not have; and where `vault` would make a new folder or fill an empty one, this command refuses with the same sentence, since it writes nothing (R28).
 - **A board that cannot be read** is named in the list, refuses `outline` and `read`, and is left out of `find` with a line that says so.
 
+## Review of 4a-1
+
+**Reviewer:** Sol (GPT-6.2, xhigh) on Windows, in its own copy of `f234e441`, by doing the job: it made five boards in Chromium on a folder (a board of references with two frames, a wire, three photos and a caption; a board of writing with every kind of block and mark and a card of Markdown's own characters; a board of edge cases with two frames of one name, an empty frame, a frame with no name, a caption that is a list, a card moved out of a frame and back, a card deleted and undone), turned each saved board into Markdown and read it back card by card against the canvas and the board file.
+
+**What held.** In the four boards that came out, and a copy with one photo's file taken away: every word, every frame, the wire, every caption with its photo; 37 anchors, each matching one stored frame or card exactly once; taking the backslashes away gave back every character of the card of Markdown's own characters; the same bytes on two reads, line feeds only, one at the end; a missing photo changed only its own line.
+
+**Findings, with the coordinator's priority.** None is above low, so the review ends the step. None is fixed.
+
+| # | Finding | Priority | Why | What was done |
+| --- | --- | --- | --- | --- |
+| 1 | A card holding one code block of 1,300 lines with 130,000 runs of backticks in it stops the writer ("Maximum call stack size exceeded"), and that board has no reading form | Low | An unusual size: over a hundred thousand runs of backticks, or lines, in a single card. The board itself is saved and opens | Dismissed; known limit |
+| 2 | A card whose first paragraph is typed exactly as a wire line is written, with a real frame's id in it, cannot be told from a wire | Low | Needs a note that copies the reading form's own wording and an id | Dismissed; known limit |
+| 3 | Two bulleted lists directly after each other inside one list item read as one list | Low | Only from pasted text that holds two lists side by side; every word is there, in order | Dismissed; known limit |
+| 4 | A photo whose file name holds the letters `&amp;` is written with a path a Markdown reader decodes to another name | Low | Needs a file name with a character name spelt out in it | Dismissed; known limit |
+| 5 | An empty quote among other paragraphs is left out, and two blank lines stand where it was | Low | No word is lost; it holds none. It breaches "one blank line between blocks", by one blank line | Dismissed; known limit |
+
+Added to the known limits of the reading form, beside the eight the implementer listed: 1 to 5 above.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
 
-- **4a-1: a board as Markdown** (R8 to R20). *Built; review open.* Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
+- **4a-1: a board as Markdown** (R8 to R20). *Done.* Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
 - **4a-0: the board says how big its cards are** (Z1 to Z11). The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
 - **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice of order, and for 4a-0. Its examples become literal tests.
 - **4b: outline, one part, find, and the command** (R21 to R30). Starts after 4a-1; until 4a-2 lands it orders by plain rows (R5), as a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
