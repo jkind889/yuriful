@@ -1,6 +1,6 @@
 # Agent canvas, Slice 3: many boards
 
-**Status:** draft for the owner, 6 December 2026. The five questions were answered that day (recorded at the end). The rules below are not approved yet; nothing is built. **Base:** `feat/agent-canvas-slice-3`, to be cut from `feat/agent-canvas-slice-2`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 5 and 6) and [the Slice 2 plan](agent-canvas-slice-2-plan.md), whose rules stay in force for each board unless a rule here says otherwise. **Runs alongside** [Slice 4](agent-canvas-slice-4-plan.md); the order of their steps is under "Slices" in both.
+**Status:** the owner read the draft on 6 December 2026 and said to start. The five questions were answered that day (recorded at the end), and the choices listed near the end were put to them and not changed. **Base:** `feat/agent-canvas-slices-3-4`, cut from `feat/agent-canvas-slice-2` and shared with Slice 4, because every agent's checkout starts from the one commit the coordinator sits on. **Reads with:** [the specification](agent-canvas-spec.md) (sections 5 and 6) and [the Slice 2 plan](agent-canvas-slice-2-plan.md), whose rules stay in force for each board unless a rule here says otherwise. **Runs alongside** [Slice 4](agent-canvas-slice-4-plan.md); the order of their steps is under "Slices" in both.
 
 A bare "rule 14" is a rule of the Slice 2 plan. Rules of this plan are B1 to B40.
 
@@ -136,7 +136,7 @@ These are fixed now so that the tests of the rules can be written from this docu
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
 
-- **3-0: record today's single board.** Before anything is replaced, every test of the Slice 2 rules is run through the new routes against a board in a folder that also holds two other boards, as a paired test: the same tests, the old folder and the new. They must pass unchanged in both.
+- **3-0: record today's single board.** Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25).
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days).
 - **3c: addresses and the list page** (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`.

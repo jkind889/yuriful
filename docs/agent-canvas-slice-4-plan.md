@@ -1,6 +1,6 @@
 # Agent canvas, Slice 4: any agent reads a board as Markdown
 
-**Status:** draft for the owner, 6 December 2026. The two questions were answered that day (recorded at the end). The rules below are not approved yet; nothing is built. **The order things are read in (R1 to R7) is open:** the owner asked on 6 December to see drawn examples before anything about it is decided, so R1 to R7 and the ten examples are one candidate among four that were drawn for them, not a choice. **Base:** `feat/agent-canvas-slice-4`, to be cut from `feat/agent-canvas-slice-2`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 4.2, 4.4, 5, 7 and 13), [the Spike 1 findings](agent-canvas-spike-1-findings.md) (how words are written so they read back as the same words) and [the Slice 3 plan](agent-canvas-slice-3-plan.md), which this slice runs alongside.
+**Status:** the owner read the draft on 6 December 2026 and said to start everything except the order things are read in. The two questions were answered that day (recorded at the end). **The order things are read in (R1 to R7) is open:** the owner asked on 6 December to see drawn examples before anything about it is decided, so R1 to R7 and the ten examples are one candidate among four that were drawn for them, not a choice. **Base:** `feat/agent-canvas-slices-3-4`, cut from `feat/agent-canvas-slice-2` and shared with Slice 3. **Reads with:** [the specification](agent-canvas-spec.md) (sections 4.2, 4.4, 5, 7 and 13), [the Spike 1 findings](agent-canvas-spike-1-findings.md) (how words are written so they read back as the same words) and [the Slice 3 plan](agent-canvas-slice-3-plan.md), which this slice runs alongside.
 
 "Spec rule 6" means a rule of the specification. Rules of this plan are R1 to R44.
 
@@ -19,7 +19,21 @@ Nothing on the canvas changes. What changes is what an agent, or you in a termin
 
 ### The order things are read in
 
-These rules order the frames of a board, the cards inside one frame, and the cards that are in no frame. They answer "what would a person read first?" from where things sit. **Not decided.** The owner leaned towards rows, with captions, plus columns, and then asked for drawn examples before deciding anything. What follows is the candidate called "by gaps" in those drawings. Step 4a does not start until the owner has chosen.
+These rules order the frames of a board, the cards inside one frame, and the cards that are in no frame. They answer "what would a person read first?" from where things sit. **Not decided.** The owner leaned towards rows, with captions, plus columns, and then asked for drawn examples before deciding anything. What follows is the candidate called "by gaps" in those drawings. The step that builds the order (4a-2) does not start until the owner has chosen.
+
+**Where the owner leans, from the drawings of 6 December** (ten frames, each drawn under four candidates: rows; rows with notes tied to photos; by gaps; by gaps with notes tied to photos):
+
+| Frame | The owner prefers | Which candidates give that |
+| --- | --- | --- |
+| 1. Photos with attached captions | each caption with its photo | all but plain rows |
+| 2. A loose note under each photo, stacks apart | photo, its note, next photo | all but plain rows |
+| 3. Photos packed tight, notes well below | photo, its note, next photo | the two that tie notes to photos |
+| 5. Two columns of notes, uneven | down the left, then down the right | the two by gaps |
+| 6. Two columns of notes, rows lined up, wide gutter | down the left, then down the right | the two by gaps |
+| 7. A title, a column of photos, a column of notes | title, photo 1, the notes beside it, photo 2, the note beside it | the two by rows |
+| 10. Heading, row of photos, paragraph, far side note | the side note last | the two by gaps |
+
+No candidate gives all seven. "By gaps, notes tied to photos" gives six; frame 7 is the one it misses. There the owner reads a note beside a photo as going with that photo, where two columns of notes (5 and 6) are read as columns. A fifth candidate that does this is drawn for the owner next, with further frames around that boundary. Nothing is decided.
 
 R1. **What is ordered** is a group of blocks. A block is a frame, an image, or a text. An image and the caption attached to it are one block, read image first. A block's place is its upright box: a tilted photo takes the box that holds it.
 R2. **A clear gap** is a straight strip of empty space that runs right across the group and that no block touches. One that runs across the page has blocks above and below it; one that runs down the page has blocks to its left and right.
@@ -268,7 +282,7 @@ This file was written once by Yuriful. It is yours to change.
 
 ## Fixed for the tests
 
-- **Pure functions, in `src/model/reading/`:** `readingOrder(blocks: { id: string; box: Rect }[]): string[]` (R1 to R6; `Rect` is the one in `src/model/viewport.ts`); `boardToMarkdown(doc, { file, imageFiles })`, `outlineOf(doc)`, `partOf(doc, idOrName, …)` and `findIn(boards, query)`. They read a parsed board and return text or plain data; none touches a disk or a browser.
+- **Pure functions, in `src/model/reading/`:** an order is a function `(blocks: { id: string; box: Rect }[]) => string[]` that returns every id it was given, once (`Rect` is the one in `src/model/viewport.ts`; a block is a frame, a text, or an image whose box takes in its attached caption). `boardToMarkdown(doc, { file, imageFiles, order })`: `file` is the board file's name, `imageFiles` maps an image's asset id to its file name in `assets/` or null, `order` is called once for the frames, once for each frame's blocks and once for the blocks in no frame. Then `outlineOf(doc)`, `partOf(doc, idOrName, …)` and `findIn(boards, query)`. They read a parsed board and return text or plain data; none touches a disk or a browser.
 - **The numbers of the order:** one and a half (R3), one half (R4), and a gap counts from 1 board unit.
 - **The command** is `server/yuriful.mjs`, started as `npm run yuriful`, beside `server/vault.mjs`.
 - **Routes for the app:** `GET /api/find?q=<words>` → `{ hits: Hit[], more: boolean }`, `Hit` being `{ file, title, frame: string | null, id, kind: 'board' | 'frame' | 'text' | 'caption' | 'image', line }`; `GET /api/boards/<file>/reading` → the Markdown as `text/markdown`.
@@ -277,8 +291,9 @@ This file was written once by Yuriful. It is yours to change.
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
 
-- **4a: the order and the Markdown** (R1 to R20). Pure functions and their tests only: the ten examples above as literal tests, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
-- **4b: outline, one part, find, and the command** (R21 to R30). Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
+- **4a-1: a board as Markdown** (R8 to R20). Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
+- **4a-2: the order** (R1 to R7, or what replaces them). Waits for the owner's choice. Its examples become literal tests.
+- **4b: outline, one part, find, and the command** (R21 to R30). Starts after 4a-1; until 4a-2 lands it orders by plain rows (R5), as a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Starts when step 3b of Slice 3 is settled, since both change what a save does and what rename and delete do.
 - **4d: agent tools** (R40, R41). After 4b; touches nothing Slice 3 touches.
 - **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled.
