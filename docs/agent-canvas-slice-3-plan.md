@@ -924,7 +924,7 @@ Asked for by the owner on 8 December 2026 (see their answers above), to close a 
 **Rules.**
 
 - K1. Rename, Duplicate and Delete are JSON whose `id` is the id the list’s row had: a string, or `null` when the row had none (a board that cannot be read, or that another program holds). Rename’s body is `{ "id": …, "title": … }`; the other two send `{ "id": … }`.
-- K2. A body that is not JSON, has no `id`, or has an `id` that is neither a string nor `null` is answered `400 bad-request` and changes nothing.
+- K2. A body that is not JSON, has no `id`, or has an `id` that is neither a string nor `null` is answered `400 bad-request` and changes nothing. A body over the size limit of a save is `413`, as a save is.
 - K3. When the id is a string, the server can read the id of the board the file holds now, and the two differ: `409 { "ok": false, "error": "other-board" }`, and nothing in the folder changes, byte for byte and time for time.
 - K4. In every other case the action does what it did before, with the same answers: equal ids; a `null` id; a file that is gone, held, unreadable or from a newer Yuriful.
 - K5. The comparison and the action are one step: nothing else the server does to that file can come between.
@@ -938,3 +938,20 @@ Asked for by the owner on 8 December 2026 (see their answers above), to close a 
 **Left as it was, and said by the implementer:** a Delete that waits behind a save which renames that same board still reads the board at its new name, where the id matches, and then moves the old name; if another board has taken that name in that moment, it goes to the bin, from which Restore brings it back. It needs a save and a delete of one board and a new board of the old name inside one turn of the line.
 
 Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (172 files, 4,162 passed, 48 skipped) and the whole browser suite (1,303 passed).
+
+### Review
+
+Sol on xhigh, on `198b10d4`, in its own copy, in one round of two parts: by use in two visible windows on six boards made through the app, then the server read against K2 to K5 with direct requests and held replies. The priorities are the coordinator’s.
+
+| Finding | Priority | Why | What was done |
+| --- | --- | --- | --- |
+| The list is loading again (after a search is cleared, say) while in another window the row’s board was renamed and another took its name; Rename or the menu is opened on the row before that load arrives. The field or menu stays open over the row, which now stands for the other board, and the action goes to it | Low | It takes the name given to another board and a load that lands in the moment between opening and acting; the load was held back to show it. A rename is put right by a second one, a delete by Restore | Dismissed; known limit, beside the one about a title field opened as the list loads |
+| A Rename or Duplicate waits behind a save that renames the same board, and a new board takes the old name before its turn: it acts on the first board at its new name and is not refused | Low | The case the implementer left for Delete, in the other two actions: three things inside one turn of the board’s line. Nothing is lost | Dismissed; said under "Left as it was" for all three |
+| A body over 64 MiB is `413`, where K2 says `400` | Wording | A request made by hand; the folder is unchanged | K2 and Expected behaviour now say so |
+| README: an unreadable row offers only Delete | Wording | The sentence named Duplicate for it too | Corrected, checked against `rowActions` by the coordinator |
+
+What held: the two-windows case for all three actions (the alert, the rows true to the folder, the focus on the row’s Actions button, the folder’s bytes and times unchanged), and the same action again from the fresh row; a rename with no new board of the name; deleted and the name taken; deleted and restored; duplicated elsewhere; a rename kept by following another board’s link; a held file (`null` sent, the held-file refusal, and both actions once it was let go); an unreadable row; both paths of the comparison returning before any history, Markdown or remembered state was written; a save, an image and an action after a refusal answering as at the parent commit; a tab opening during a held Delete; empty, malformed and cut-off bodies changing nothing. Three breaks made by the reviewer: the comparison taken out of the path for unchanged bytes (one test fails), history written before the refusal (four fail), the comparison moved out of the board’s line (no test fails; the reviewer’s own probe of two requests at once does). K5 is therefore held by the note in the code and in Expected behaviour, not by a test.
+
+On the sentence at the foot, the reviewer found "is a different board now" a little hard to follow for someone who missed the other window and still sees the same title in the list. Kept; told to the owner.
+
+**Nothing above low: this is done.** The implementer’s note under "Left as it was" holds for Rename and Duplicate as for Delete.
