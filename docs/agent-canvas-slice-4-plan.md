@@ -978,3 +978,8 @@ Checked by the coordinator on the merged tree: lint, typecheck, build and the un
 **With a real client:** Claude Code 2.1.339, started with a configuration file in the reviewer’s scratch folder and a configuration directory of its own, answered by a scripted model on this computer so that no board text left it. It lists the five tools. In its ordinary mode it asks before each call with the hint as without it, and reads the boards once the two tools are allowed. In its plan mode it differs: without the hint the tools are refused as not available in that mode; with the hint they go on to the client’s own safety check, which the isolated session did not have, so the calls were still stopped there. How it behaves with a person answering was not tried. No file of a person’s settings was changed.
 
 **Nothing above low: this is done.** **Still to come:** the owner trying it once in the client they use, because whether the asking stops can only be seen there. In Claude Code the hint alone does not stop the asking in the ordinary mode.
+
+## The owner’s answers (8 December 2026)
+
+- **Opening a search result never zooms in (R43): stays.** After a result on a very large frame, a small card opens in the middle but tiny, and the person zooms in. The owner: changing it would be more effort than zooming in. It remains a known limit.
+- **`openWorldHint: false` on the five tools: to be added, with no review round.** The owner doubts it changes anything a person would notice, and wants to try their client without it and then with it. So it is built and checked by the coordinator, and held back from the branch until the owner has tried the tools as they are now.

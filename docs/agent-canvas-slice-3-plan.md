@@ -909,3 +909,9 @@ Each is the plain reading of an answer already given, or follows from one. They 
 ## The owner's answers (7 December 2026)
 
 - **A save says which board it is for.** Chosen over the server remembering the names it renamed away from. The owner expects the older tab to take the board's new name; it does, at once when only the file's name changed, and after Reload when the title was changed in another tab (the reload is built with the addresses of step 3c).
+
+## The owner’s answers (8 December 2026)
+
+- **Leaving the rename field by a click: settled as it is.** The owner was told what each way of leaving does now (a changed title kept by a click on a control leaves the focus there; kept by a click on empty space puts it on the renamed row; an unchanged title left by a click on the search field puts the focus on the row’s Actions button, so the field is clicked twice; a changed title kept by a click on another row’s Actions button opens that menu only at a second click) and answered that this is the intended behaviour. The alternative recorded under "Review of 4e" in the Slice 4 plan is not taken up.
+- **The item under the pointer and the item the keyboard is on look the same, in both menus: open.** The owner will use the menus and see how it feels before deciding; they lean towards the pointer moving the focus. Nothing is built.
+- **A list left showing in a second window acts on the board that has the name now: to be closed.** Each action is to carry the board’s id, and the server refuses when the file holds a different board. Rare, and taken as cheap hardening. The rules (K1 to K7) and the build are recorded under "After the slice: the list’s actions carry the board’s id" when it is merged. Restore needs none: a bin entry’s name holds the second it was deleted, so a row left on screen cannot come to name another board. The coordinator had said four routes would change; it is three.
