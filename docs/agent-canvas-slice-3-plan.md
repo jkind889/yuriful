@@ -544,6 +544,24 @@ Built by Opus from the tests of its rules (52, by Neon; none had to change), on 
 
 **What a person could meet that the rules do not cover,** recorded as known limits in the README: a second tab or a bookmark at a renamed board's old address gets the sentence of B5; with two files of one board id, a following reload takes the first listed; the list's "today" is worked out at load.
 
+### The owner's answer (8 December 2026): the name is selected in an empty folder too
+
+Asked whether a new board's name should be selected when Yuriful is opened at `/` on a folder with no board, the owner answered "Go for B": select it there too. The rules, for the tests:
+
+S1. Whenever the page opens a new board in a folder, its name is selected and ready to type: at `/new`, from **New board** on the list, and at `/` in a folder with no board, which lands on `/new` (B2). This is B4 as written.
+
+S2. A board that the first copy brings from the browser (rules 30 to 33a) is not a new board: it opens with its own title, saved, and nothing is selected. While **Copy it here too** is offered, the board on the page is a new one and S1 applies to it.
+
+S3. A reload of a page on `/new` before anything was written is again a new board, and its name is selected again.
+
+S4. Nothing changes in browser storage, on a board opened at its address, or on a board that cannot be edited.
+
+S5. What typing, Enter, Escape and a click on the canvas do in the selected name is what they do at `/new` today. Nothing is written until the first edit, and a changed name is an edit as it is today.
+
+**What it costs the person,** said to the owner before they chose: in a fresh folder the first key pressed goes into the name, so `T` types a "T" there and does not pick the text tool until the name is left.
+
+**What it changes in the tests:** `boardAddress(vault)` in `e2e/vaultProcess.ts` gives `/` for a folder with no board, and the older folder tests that start on an empty folder press keys on the canvas straight away; they leave the name first, in one shared place. Made as its own commit after `5c1e8265` and reviewed with step 3c-1.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
