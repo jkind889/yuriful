@@ -27,6 +27,7 @@ import {
 import { startVault } from '../src/persistence/testing/vaultHarness.ts'
 import { createTempVaultDir, fakeRefusingWrites, removeDirQuietly } from '../src/persistence/vaultRules.testkit.ts'
 import { snapshotFolderWithMtimes } from './readingCommand.testkit.ts'
+import { GUIDE_TEXT, openingLineOf } from './readingFile.ts'
 import { answer } from './readingFolder.ts'
 import { Vault } from './vault.ts'
 
@@ -43,6 +44,8 @@ const EXPECTED_GUIDE_TEXT = [
   '- `boards/<name>.md` is the same board as Markdown, rewritten each time the board is saved. Read this. Changes you make to it are not read by Yuriful and are written over.',
   '- `assets/` holds the images, under the name each came in with and an id.',
   "- `.yuriful/` is Yuriful's own. Leave it alone.",
+  '',
+  'A board\'s Markdown begins with the line `<!-- Written by Yuriful from "<name>.board.jsonl". Changes made to this file are not read. -->`. A `.md` in `boards/` that begins otherwise is the owner\'s own file. A board with no Markdown of its own can be read with the commands below.',
   '',
   "In a board's Markdown, `## ` headings are frames, in the order a person would read them. Under each come its cards. Every frame and card ends with a line `^id`: use that id to say which one you mean. `## Not in a frame` holds the cards that belong to no frame.",
   '',
@@ -296,6 +299,18 @@ async function startVaultCommandOnce(
 // =================================================================================================
 
 describe('R38, point 9: writing AGENTS.md when Yuriful starts', () => {
+  it("R38: the opening line the guide quotes is exactly the line Yuriful writes at the top of a board's Markdown, with <name> for the board's name", () => {
+    const quoted = `A board's Markdown begins with the line \`${openingLineOf('<name>.board.jsonl')}\`. `
+    expect(
+      GUIDE_TEXT.split('\n').some((line) => line.startsWith(quoted)),
+      'the guide Yuriful writes must quote the opening line it writes',
+    ).toBe(true)
+    expect(
+      EXPECTED_GUIDE_TEXT.split('\n').some((line) => line.startsWith(quoted)),
+      'the guide text held in this file must quote the opening line Yuriful writes',
+    ).toBe(true)
+  })
+
   it('R38, point 9: starting on a non-existent folder, an empty folder, or an existing Yuriful folder without AGENTS.md writes the exact guide file at the top and nowhere else', async () => {
     // 1. Folder that does not exist yet.
     const parent = makeTempDir('yuriful-4c-guide-missing-')

@@ -32,7 +32,7 @@ const BOM = Buffer.from([0xef, 0xbb, 0xbf])
 export const readingFileOf = (boardFile: string): string => `${boardFile.slice(0, -BOARD_EXT.length)}${READING_EXT}`
 
 /** R8: the first line of the reading file of `boardFile`. */
-const openingLineOf = (boardFile: string): string => `<!-- Written by Yuriful from "${boardFile}". Changes made to this file are not read. -->`
+export const openingLineOf = (boardFile: string): string => `<!-- Written by Yuriful from "${boardFile}". Changes made to this file are not read. -->`
 
 const withoutBom = (bytes: Buffer): Buffer => (bytes.subarray(0, 3).equals(BOM) ? bytes.subarray(3) : bytes)
 
@@ -175,6 +175,8 @@ This folder is a Yuriful vault: boards of images and text arranged on a canvas. 
 - \`boards/<name>.md\` is the same board as Markdown, rewritten each time the board is saved. Read this. Changes you make to it are not read by Yuriful and are written over.
 - \`assets/\` holds the images, under the name each came in with and an id.
 - \`.yuriful/\` is Yuriful's own. Leave it alone.
+
+A board's Markdown begins with the line \`<!-- Written by Yuriful from "<name>.board.jsonl". Changes made to this file are not read. -->\`. A \`.md\` in \`boards/\` that begins otherwise is the owner's own file. A board with no Markdown of its own can be read with the commands below.
 
 In a board's Markdown, \`## \` headings are frames, in the order a person would read them. Under each come its cards. Every frame and card ends with a line \`^id\`: use that id to say which one you mean. \`## Not in a frame\` holds the cards that belong to no frame.
 
