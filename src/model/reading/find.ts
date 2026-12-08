@@ -97,25 +97,79 @@ function cutAround(line: string, at: number, length: number): string {
   return `${start > 0 ? '…' : ''}${chars.slice(start, end).join('')}${end < chars.length ? '…' : ''}`
 }
 
+/**
+ * Every place `term` (lower case, as `parseQuery` gives it) stands in `line`, whatever the case, as
+ * `[start, end)` in the line's own units; places may overlap. The one comparing of finding: a thing is
+ * found when each term has a place in it (`holds`, the same comparing without the places), and the
+ * places are where the line is cut (`firstTerm`) and what is marked (`markedParts`).
+ */
+function placesOf(line: string, term: string): Array<[number, number]> {
+  const lower = line.toLowerCase()
+  const places: Array<[number, number]> = []
+  if (term === '') return places
+  for (let at = lower.indexOf(term); at >= 0; at = lower.indexOf(term, at + 1)) places.push([at, at + term.length])
+  if (places.length === 0 || lower.length === line.length) return places
+  // Lower case changed the length (a rare letter such as "İ"): the same places in the line itself.
+  const start: number[] = []
+  const end: number[] = []
+  let i = 0
+  for (const ch of line) {
+    for (let k = 0; k < ch.toLowerCase().length; k++) {
+      start.push(i)
+      end.push(i + ch.length)
+    }
+    i += ch.length
+  }
+  return places.map(([a, b]): [number, number] => [start[a] ?? line.length, end[b - 1] ?? line.length])
+}
+
+/** Whether `line` holds `term`, whatever the case: the comparing of `placesOf`, without working out where. */
+const holds = (line: string, term: string): boolean => line.toLowerCase().includes(term)
+
 /** Where the first of `terms` stands in `line`, whatever the case, or null when none is in it. */
 function firstTerm(line: string, terms: readonly string[]): { at: number; length: number } | null {
-  const lower = line.toLowerCase()
   let best: { at: number; length: number } | null = null
   for (const term of terms) {
-    const at = lower.indexOf(term)
-    if (at >= 0 && (best === null || at < best.at)) best = { at, length: term.length }
+    const first = placesOf(line, term)[0]
+    if (first && (best === null || first[0] < best.at)) best = { at: first[0], length: first[1] - first[0] }
   }
-  if (best === null || lower.length === line.length) return best
-  // Lower case changed the length (a rare letter such as "İ"): find the same place in the line itself.
-  let from = 0
-  while (from < line.length && line.slice(0, from).toLowerCase().length < best.at) from++
-  return { at: from, length: best.length }
+  return best
+}
+
+/** A run of a line found, marked when one of the terms stands there (step 4e, point 7). */
+export interface MarkedPart {
+  text: string
+  marked: boolean
+}
+
+/**
+ * `line` as parts, each marked or not: every place a term stands, whatever its case, by the same
+ * comparing `findIn` uses; places that overlap or touch are one mark. The parts joined are the line,
+ * no part is empty and neighbours differ in `marked`; an empty line gives no parts.
+ */
+export function markedParts(line: string, terms: readonly string[]): MarkedPart[] {
+  if (line === '') return []
+  const places = terms.flatMap((term) => placesOf(line, term)).sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const merged: Array<[number, number]> = []
+  for (const [a, b] of places) {
+    const last = merged[merged.length - 1]
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b)
+    else merged.push([a, b])
+  }
+  const parts: MarkedPart[] = []
+  let at = 0
+  for (const [a, b] of merged) {
+    if (a > at) parts.push({ text: line.slice(at, a), marked: false })
+    parts.push({ text: line.slice(a, b), marked: true })
+    at = b
+  }
+  if (at < line.length) parts.push({ text: line.slice(at), marked: false })
+  return parts
 }
 
 /** The hit for a thing of these lines, or null when its words do not hold every term. */
 function match(lines: readonly string[], terms: readonly string[]): string | null {
-  const lower = lines.map((l) => l.toLowerCase())
-  if (!terms.every((term) => lower.some((l) => l.includes(term)))) return null
+  if (!terms.every((term) => lines.some((l) => holds(l, term)))) return null
   for (const line of lines) {
     const first = firstTerm(line, terms)
     if (first) return cutAround(line, first.at, first.length)

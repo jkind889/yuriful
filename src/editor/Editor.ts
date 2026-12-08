@@ -63,8 +63,8 @@ import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
-import { fitImageScale, fitViewport, screenToScene, zoomAround } from '../model/viewport.ts'
-import type { Point, Rect, Size } from '../model/viewport.ts'
+import { fitImageScale, fitViewport, revealViewport, screenToScene, zoomAround } from '../model/viewport.ts'
+import type { ClearPart, Point, Rect, Size } from '../model/viewport.ts'
 import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
 import { settleFocusedField } from './settleOnLeave.ts'
@@ -3901,24 +3901,59 @@ export class Editor {
    */
   private revealFrame(box: Box) {
     const vp = this.getViewport()
-    const h = this.canvas.getHeight()
-    const host = this.host.getBoundingClientRect()
-    let clearLeft = 0
-    let clearRight = this.canvas.getWidth()
-    for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers')) {
-      const r = panel.getBoundingClientRect()
-      if (r.width === 0 || r.height === 0) continue
-      if (r.left + r.width / 2 < host.left + host.width / 2) clearLeft = Math.max(clearLeft, r.right - host.left)
-      else clearRight = Math.min(clearRight, r.left - host.left)
-    }
-    if (clearRight <= clearLeft) {
-      clearLeft = 0
-      clearRight = this.canvas.getWidth()
-    }
+    const { left: clearLeft, right: clearRight, height: h } = this.clearPart()
     const left = box.left * vp.zoom + vp.panX
     const top = box.top * vp.zoom + vp.panY
     if (left >= clearLeft && top >= 0 && left + box.width * vp.zoom <= clearRight && top + box.height * vp.zoom <= h) return
     this.setViewport({ zoom: vp.zoom, panX: (clearLeft + clearRight) / 2 - (box.left + box.width / 2) * vp.zoom, panY: h / 2 - (box.top + box.height / 2) * vp.zoom })
+  }
+
+  /**
+   * The part of the canvas a person can see: between the panels that float over its sides (the
+   * toolbar at the left, the inspector and the layer list at the right), the canvas's whole height.
+   */
+  private clearPart(): ClearPart {
+    const height = this.canvas.getHeight()
+    const host = this.host.getBoundingClientRect()
+    let left = 0
+    let right = this.canvas.getWidth()
+    for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers')) {
+      const r = panel.getBoundingClientRect()
+      if (r.width === 0 || r.height === 0) continue
+      if (r.left + r.width / 2 < host.left + host.width / 2) left = Math.max(left, r.right - host.left)
+      else right = Math.min(right, r.left - host.left)
+    }
+    if (right <= left) return { left: 0, right: this.canvas.getWidth(), height }
+    return { left, right, height }
+  }
+
+  /**
+   * Agent canvas Slice 4, step 4e (R43): a board opened at an address ending in `#<id>`. Selects the
+   * frame, text or image (a caption included) whose id is `id` as a click on its row in the layer list
+   * selects it, then, once the panel the selection brings is drawn, moves the view so that its whole
+   * box is in the middle of the part of the canvas a person can see (`revealViewport`). A move of the
+   * view, remembered as a pan is and never a change to save (rule V1). Gives false, and does nothing,
+   * when the board holds no such thing.
+   */
+  async openAt(id: string): Promise<boolean> {
+    const find = () => (this.live ? this.canvas.getObjects().find((o) => idOf(o) === id && !this.text.isBlank(o)) : undefined)
+    if (!find()) return false
+    this.selectLayer(id) // inert on a read-only board, which only moves its view
+    // The inspector the selection brings narrows the part a person can see: wait until it is drawn.
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    const obj = find()
+    if (!obj) return false
+    this.scene.syncAllCards({ keepWidth: true }) // text proxies are their cards' current size; changes no record
+    const frame = toFrameRecord(obj)
+    let box: Rect
+    if (frame) box = { left: frame.left, top: frame.top, right: frame.left + frame.width, bottom: frame.top + frame.height }
+    else {
+      const xs = obj.getCoords().map((p) => p.x)
+      const ys = obj.getCoords().map((p) => p.y)
+      box = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
+    }
+    this.setViewport(revealViewport(box, this.getViewport(), this.clearPart()))
+    return true
   }
 
   /** Duplicates selected objects and the contents of selected frames as one undo step. */

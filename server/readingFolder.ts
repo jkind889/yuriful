@@ -18,8 +18,8 @@ import path from 'node:path'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import { createEmptyDoc, referencedAssetIds } from '../src/model/doc.ts'
 import { boardToMarkdown } from '../src/model/reading/boardToMarkdown.ts'
-import { findIn, hitsToMarkdown } from '../src/model/reading/find.ts'
-import type { FindBoard } from '../src/model/reading/find.ts'
+import { FIND_LIMIT, findIn, hitsToMarkdown, parseQuery } from '../src/model/reading/find.ts'
+import type { FindBoard, FoundHits } from '../src/model/reading/find.ts'
 import { readingOrderOf } from '../src/model/reading/order.ts'
 import { boardsToMarkdown, countsOf, outlineOf, partOf, whichBoard } from '../src/model/reading/readingViews.ts'
 import type { BoardRow } from '../src/model/reading/readingViews.ts'
@@ -120,6 +120,24 @@ function chosen(boards: readonly Board[], wanted: string): Extract<Board, { stat
   return board
 }
 
+/** R24 over the boards of `folder` as read: at most `limit` hits, and the files that could not be read, in file-name order. */
+function findAmong(folder: string, boards: readonly Board[], query: string, limit: number): FoundHits & { notSearched: string[] } {
+  const assets = listNames(path.join(folder, 'assets'))
+  const readable = boards.flatMap((b): FindBoard[] => (b.state === 'ok' ? [{ file: b.file, id: b.id, changed: b.changed, doc: b.doc, imageFiles: imageFilesOf(b.doc, assets) }] : []))
+  const notSearched = boards.flatMap((b) => (b.state === 'ok' ? [] : [b.file])).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  return { ...findIn(readable, query, { orderOf: readingOrderOf, limit }), notSearched }
+}
+
+/**
+ * What the board list's search asks (step 4e, point 1): `find` over the folder as it is now, through
+ * the code the command's `find` goes through, with `limit` hits at most. Words that give no term read
+ * nothing at all. Writes nothing (R28).
+ */
+export async function findInFolder(folder: string, query: string, limit: number): Promise<FoundHits & { notSearched: string[] }> {
+  if (parseQuery(query).length === 0) return { hits: [], more: false, notSearched: [] }
+  return findAmong(folder, await readBoards(folder), query, limit)
+}
+
 /** The text of one reading of the folder, or the refusal it ends in. */
 async function textOf(given: string, asked: Reading): Promise<string> {
   const folder = checkFolder(given)
@@ -131,10 +149,8 @@ async function textOf(given: string, asked: Reading): Promise<string> {
   }
 
   if (asked.command === 'find') {
-    const assets = listNames(path.join(folder, 'assets'))
-    const readable = boards.flatMap((b): FindBoard[] => (b.state === 'ok' ? [{ file: b.file, id: b.id, changed: b.changed, doc: b.doc, imageFiles: imageFilesOf(b.doc, assets) }] : []))
-    const notSearched = boards.flatMap((b) => (b.state === 'ok' ? [] : [b.file]))
-    return hitsToMarkdown(asked.query, findIn(readable, asked.query, { orderOf: readingOrderOf }), notSearched)
+    const { notSearched, ...found } = findAmong(folder, boards, asked.query, FIND_LIMIT)
+    return hitsToMarkdown(asked.query, found, notSearched)
   }
 
   const board = chosen(boards, asked.board)

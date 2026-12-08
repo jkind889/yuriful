@@ -4,6 +4,7 @@ import { addressOf, byChange, dayOf, rowActions, rowName, showsFile, whenChanged
 import type { RowAction } from '../model/boardAddress.ts'
 import { normalizeTitle } from '../model/doc.ts'
 import { boardList } from '../persistence/chooseStore.ts'
+import { BoardSearchField, BoardSearchResults, useBoardSearch } from './BoardSearch.tsx'
 import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
 import { actionRefusal, sendAction } from '../persistence/listActions.ts'
 import type { Shown } from '../persistence/listActions.ts'
@@ -76,16 +77,23 @@ export function BoardList(props: Props) {
   useEffect(() => {
     holdingRef.current = holding
   }, [holding])
+  const reload = useCallback(() => {
+    if (holdingRef.current) held.current = true
+    else void load(false)
+  }, [load])
+  // Step 4e: search, in place of the rows while the field holds words; leaving it loads the rows again (point 9).
+  const search = useBoardSearch(vault, !!rows && rows.length > 0, reload)
+  const { again } = search
   useEffect(() => {
     if (props.failed) return
     const shown = () => {
       if (document.visibilityState !== 'visible') return
-      if (holdingRef.current) held.current = true
-      else void load(false)
+      // Point 9: a return to the tab asks again for what the field holds.
+      if (!again()) reload()
     }
     document.addEventListener('visibilitychange', shown)
     return () => document.removeEventListener('visibilitychange', shown)
-  }, [props.failed, load])
+  }, [props.failed, again, reload])
   useEffect(() => {
     if (holding || !held.current) return
     held.current = false
@@ -224,10 +232,13 @@ export function BoardList(props: Props) {
               </a>
             )}
           </div>
+          {sorted && sorted.length > 0 && <BoardSearchField search={search} />}
           {!sorted ? (
             <p className="board-list-empty">{STARTUP_UNREACHABLE_MESSAGE}</p>
           ) : sorted.length === 0 ? (
             <p className="board-list-empty">No boards yet.</p>
+          ) : search.searching ? (
+            <BoardSearchResults found={search.found} />
           ) : (
             <ul className="board-rows" role="list" aria-label="Boards">
               {sorted.map((row) => {
@@ -303,7 +314,7 @@ export function BoardList(props: Props) {
               })}
             </ul>
           )}
-          {sorted && deleted.length > 0 && (
+          {sorted && deleted.length > 0 && !search.searching && (
             <div className="board-bin">
               <button data-focus="bin" type="button" className="board-bin-toggle" aria-expanded={binOpen} onClick={() => setBinOpen((was) => !was)}>
                 Deleted boards

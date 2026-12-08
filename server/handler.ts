@@ -19,8 +19,9 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
-import type { ActionAnswer, ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
-import { NEW_BOARD, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import type { ActionAnswer, FindAnswer, ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
+import { FIND_PAGE_LIMIT, NEW_BOARD, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import { findInFolder } from './readingFolder.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
 
@@ -193,6 +194,11 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
   } else if (parts.length === 1 && parts[0] === 'boards') {
     if (only('GET')) send(res, 200, await vault.list())
+  } else if (parts.length === 1 && parts[0] === 'find') {
+    // Slice 4 step 4e, point 1: the folder as saved, read by the code of the command's `find`; nothing is written.
+    if (!only('GET')) return
+    const found = await findInFolder(vault.folder, url.searchParams.get('q') ?? '', FIND_PAGE_LIMIT)
+    send(res, 200, { ok: true, ...found } satisfies FindAnswer)
   } else if (parts.length >= 3 && parts[0] === 'boards' && parts[parts.length - 1] === 'save') {
     // `/api/boards/<file>/save`; a raw slash in the name makes it more than one segment, and is refused as a name.
     if (!only('POST')) return

@@ -803,6 +803,31 @@ The tests were written by Neon on `f6e7e973`: 10 unit tests of `markedParts` (`s
 9. **The second and third kinds of folder,** where other boards stand beside the test’s own: `ownBoardsOnly` hides them from the list’s answer and not yet from `/api/find`, so the tests search only for words those boards do not hold. The implementer adds `boardSearch.spec.ts` to `OTHER_BOARDS_SPECS`, and makes `ownBoardsOnly` hide the other boards’ hits too if a test needs it.
 10. **Before a test compares the folder’s files,** it opens each seeded board once: the first load of a board made by hand writes its first history line and its Markdown file, and that is not the search’s doing.
 
+## Settled while 4e was built
+
+Built by Opus on `73a85d1f`, from the 34 tests of Neon and the two sections above, beside the build of step 3d of Slice 3, and merged on top of it by the coordinator (two files touched by both, `src/App.tsx` and the list of specs, settled by keeping both sides). What the build decided:
+
+1. **Changing only the `#…` of a board that is already open moves to that thing too (for the owner; beyond the sections).** An address such as `/b/Wide#fr-small` pasted into a tab that shows Wide does not load the page again, so the page listens for the change.
+2. **The field keeps the browser’s own × for clearing (for the owner; the drawing has none).** It shows only while there are words.
+3. The rows go as soon as the field holds a word that can be searched, not when the first answer comes; the place of the results is empty for the quarter of a second. So a title being typed is never on screen while results take the rows’ place.
+4. While newer words wait out the pause, the results for the older words stay. An older request is cancelled, and a late answer is ignored anyway.
+5. Words in the address of a list page are searched at once, with no pause.
+6. "Can’t reach Yuriful. Reload to try again." stands for any search without an answer that can be used, a refusal included.
+7. A read-only board opened at an id it holds moves its view and selects nothing: selecting is off on a read-only board.
+8. A list shown for an address with no board (B5) keeps its `#…`: that address is left as typed.
+9. Typing in the search field while a title is being edited leaves the title field, which keeps the title as leaving it always does; a test holds that nothing typed is lost. While an action waits for its answer, results show; when the answer comes the rows are loaded unseen and a notice still shows under the results.
+10. Where the view ends up is a pure function, `revealViewport` in `src/model/viewport.ts`, with ten tests of its own; the route shares the folder reading of the command’s `find` (`findAmong`).
+
+**Tests changed by the build,** none weakened or deleted: the sentence of B5 as it really ends; a wait for the zoom to be drawn before the view is read; the title hit picked inside its list item, since the board’s heading has the same name; and the test of rule V1 now records the header’s words from the load of the page, because a break made on purpose showed that a brief "Unsaved changes" on opening went unseen. Added: 10 unit tests of `revealViewport`, 6 of the words and addresses (`src/model/boardSearch.rules.test.ts`), and two browser tests: a card already wholly in view is still brought to the middle, and leaving a half-typed title for the search field keeps the title. That makes 35 unit tests and 17 browser tests. `boardSearch.spec.ts` and `server/findRoute.rules.test.ts` run in all three kinds of folder; `ownBoardsOnly` is unchanged, the other boards holding none of the words searched.
+
+**Breaks made on purpose by the builder,** each restored: the route gives 200 hits (2 tests fail); a late older answer shown (1); a hit links without `#<id>` (5); opening at `#<id>` marks the board changed (2, after the V1 test was strengthened) or sends a save (3); the `#…` left on the address (6); the view moves and nothing is selected (4); a search on every key (1); the words pushed as new entries of the history (1); `revealFrame` used in place of the new rule (3).
+
+**By hand,** by the builder, on a temporary folder of four boards and one unreadable file on port 5246, at 1,280 and 480 px, by keyboard alone and by mouse: hits of each kind opened in the same tab and in a new one, Back to the results, Escape to the rows, a frame of 3,200 by 2,200 opened at 25% with its margin, and a board left at 800% where a small card opened at 291%. The coordinator looked at the screenshots against the drawing: they match, but for the browser’s × in the field.
+
+**For the owner, seen by hand and left as the rule has it:** opening a hit never zooms in (R43: "zooming out only as far as it must"). After a hit on a very large frame the browser remembers 25% for that board, and the next hit in it, a small card, opens in the middle but tiny. The alternative: a hit opens at 100% whenever the card fits at 100%, whatever zoom was remembered. That changes R43, its tests and the pure function, with drawings for you first, and costs one review round.
+
+**Checks on the merged tree,** by the coordinator: lint, typecheck and build clean; unit tests 171 files, 4,049 passed, 48 skipped; the whole browser suite on port 5251, 1,273 passed.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
@@ -813,7 +838,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Started after step 3b of Slice 3 was settled, since both change what a save does and what rename and delete do. Open points settled under "Settled before the tests of 4c were written". *Done.*
 - **4d: agent tools** (R40, R41). *Done.* After 4b; touches nothing Slice 3 touches.
-- **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled. *Drawn in `docs/agent-canvas-board-search-drawing.html`, which the owner has yet to see; see "Settled before the tests of 4e were written". The tests of its rules are written (34, by Neon). The build starts when step 3c-2 of Slice 3 is settled.*
+- **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled. *Drawn in `docs/agent-canvas-board-search-drawing.html`, which the owner has yet to see; see "Settled before the tests of 4e were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 4e was built"); its review is open.*
 
 **Alongside Slice 3:** 4a runs beside 3-0 and 3a, 4b and 4d beside 3b, then 4c, then 3c and 3d, then 4e. At most four agents at once, as the owner approved.
 

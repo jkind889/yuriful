@@ -4,6 +4,7 @@ import { AssetCache } from './editor/assets.ts'
 import { Editor } from './editor/Editor.ts'
 import { DEFAULT_BOARD_STYLE } from './model/appearance.ts'
 import { addressOf, placeOf } from './model/boardAddress.ts'
+import { idOfHash } from './model/boardSearch.ts'
 import { browserMemory } from './persistence/boardMemory.ts'
 import { chooseStore } from './persistence/chooseStore.ts'
 import type { StoreChoice } from './persistence/chooseStore.ts'
@@ -33,8 +34,10 @@ export default function App() {
     if (!el) return
     let ed: Editor | null = null
     let gone = false
+    let onHash: (() => void) | null = null
     // Started on a folder, the address says which board, or the list (step 3c); the browser's own storage ignores it.
     const place = placeOf(window.location.pathname)
+    const target = idOfHash(window.location.hash)
     // Where the board is kept is asked once, before anything is opened (a vault, or this browser).
     void chooseStore({ place, memory: browserMemory, onBoard: (board) => !gone && replaceAddress(addressOf(board.file)) }).then((choice) => {
       if (gone) return
@@ -44,14 +47,27 @@ export default function App() {
       if (choice.kind === 'unreachable' && place.kind === 'list') return setList({ kind: 'list', failed: true })
       // One image cache: the first copy decodes the browser's images in it, and the editor shows them from it.
       const assets = new AssetCache()
-      ed = new Editor(el, choice.store, assets, undefined, { place: choice.kind === 'vault' ? choice.folder : undefined })
+      const opened = new Editor(el, choice.store, assets, undefined, { place: choice.kind === 'vault' ? choice.folder : undefined })
+      ed = opened
       setEditor(ed)
       setNameNew(choice.kind === 'vault' && choice.isNew === true)
       setFolder(choice.kind === 'vault' ? { ...(choice.vault !== undefined && { vault: choice.vault }) } : null)
-      void ed.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined)
+      void opened.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined).then(() => {
+        // Step 4e (R43): in a folder, a board opened at `…#<id>` brings that card or frame to the middle, selected; then the `#…` goes, in place.
+        // The same when only the `#…` changes under an open board, which does not load the page again.
+        if (gone || choice.kind !== 'vault') return
+        const reveal = async (id: string | null) => {
+          if (id !== null) await opened.openAt(id)
+          if (!gone && window.location.hash) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
+        }
+        void reveal(target)
+        onHash = () => void reveal(idOfHash(window.location.hash))
+        window.addEventListener('hashchange', onHash)
+      })
     })
     return () => {
       gone = true
+      if (onHash) window.removeEventListener('hashchange', onHash)
       ed?.dispose()
       setEditor(null)
     }

@@ -18,6 +18,7 @@
  * - `POST /api/boards/<file>/duplicate`  a copy of the board as saved, under a new id (B35).
  * - `POST /api/boards/<file>/delete`     the board into this computer's bin (B27).
  * - `POST /api/bin/<bin>/restore`        a board out of the bin (B30).
+ * - `GET  /api/find?q=<words>`           what the board list's search found (`FindAnswer`, Slice 4 step 4e).
  *
  * The four actions answer `ActionAnswer`.
  *
@@ -27,6 +28,7 @@
 import type { EntryAuthor } from './boardStore.ts'
 import type { Op } from '../model/ops.ts'
 import type { CompactOp } from '../model/opsCompact.ts'
+import type { Hit } from '../model/reading/find.ts'
 
 export const VAULT_API_FORMAT = 1
 
@@ -66,6 +68,21 @@ export interface BoardList {
   boards: BoardRow[]
   deleted: DeletedRow[]
 }
+
+/**
+ * The answer to `GET /api/find?q=<words>` (Slice 4 step 4e, point 1): at most `FIND_PAGE_LIMIT` hits
+ * in the order of R24, `more` when more were found, and the files of the boards that could not be
+ * read, in file-name order.
+ */
+export interface FindAnswer {
+  ok: true
+  hits: Hit[]
+  more: boolean
+  notSearched: string[]
+}
+
+/** How many hits the board list's search gives at most (R42). */
+export const FIND_PAGE_LIMIT = 50
 
 /**
  * The answer to `GET /api/vault` (rule 28a): what the vault is, and `vault`, the key of this folder
