@@ -10,6 +10,7 @@
  * and accessible names) and the folder on disk (`boards/`, `assets/`, and `.yuriful/local/<device>/bin/`).
  */
 import { expect, test } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { normalizeTitle } from '../src/model/doc.ts'
@@ -55,6 +56,7 @@ import {
   writeSeedBoard,
   writeSeedBoardWithImage,
 } from './boardPages.ts'
+import { searchBox } from './boardSearchPages.ts'
 
 test.describe.configure({ mode: 'default' })
 
@@ -1106,6 +1108,234 @@ test.describe('foot exclusivity and one thing at a time (B14, points 3 and 6)', 
           await page.unroute(renameMatcher)
         }
 
+        expect(errors).toEqual([])
+      },
+    )
+  })
+})
+
+// =================================================================================================
+// 5b. Focus the person has put somewhere stays there when an answer comes (G1 to G3)
+// =================================================================================================
+
+/** Holds back the next request `matches` takes until `release` is called. */
+async function holdNextAnswer(page: Page, matches: (url: URL) => boolean) {
+  let markHeld!: () => void
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    markHeld = resolve
+  })
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const handler = async (route: Route) => {
+    markHeld()
+    await gate
+    await route.continue()
+  }
+  await page.route(matches, handler, { times: 1 })
+  return {
+    held,
+    release,
+    stop: async () => {
+      release()
+      await page.unroute(matches, handler)
+    },
+  }
+}
+
+test.describe('focus the person moved stays when the answer comes (G1 to G3)', () => {
+  test('G1: a rename kept by Tab leaves the focus on what Tab reached, the next row’s link, when the answer comes', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        let renameRequests = 0
+        page.on('request', (req) => {
+          if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/rename')) renameRequests++
+        })
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+
+        await rowActionsButton(page, 'Sleeves').click()
+        await actionMenuItem(page, 'Rename').click()
+        await expect(renameInput(page)).toBeFocused()
+        await page.keyboard.type('Sleeves revised')
+        // The renamed row has no Actions button while its field is open, so Tab reaches the next row's link.
+        await page.keyboard.press('Tab')
+        const moodLink = boardsList(page).getByRole('link', { name: 'Moodboard', exact: true })
+        await expect(moodLink).toBeFocused()
+
+        const renamedLink = boardRows(page).nth(0).getByRole('link', { name: 'Sleeves revised', exact: true })
+        await expect(renamedLink).toBeVisible()
+        await expect(moodLink).toBeFocused()
+        await expect(renamedLink).not.toBeFocused()
+        expect(renameRequests).toBe(1)
+        expect(listVaultBoardFiles(vault.folder)).toEqual(['Moodboard.board.jsonl', 'Sleeves revised.board.jsonl'])
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
+  test('G1, G2: a delete answered while the person waits goes to the notice’s Restore, and one during whose wait they click the search field leaves the focus there', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 20_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Archive.board.jsonl', id: 'id-archive', title: 'Archive', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+        const deletes = (url: URL) => url.pathname.startsWith('/api/boards/') && url.pathname.endsWith('/delete')
+
+        // Without a click while waiting: the focus goes to the notice's Restore, as always.
+        let hold = await holdNextAnswer(page, deletes)
+        try {
+          await rowActionsButton(page, 'Sleeves').click()
+          await actionMenuItem(page, 'Delete').click()
+          await hold.held
+          hold.release()
+          await expect(listNotice(page)).toContainText('“Sleeves” was moved to Deleted boards.')
+          await expect(listNoticeRestoreButton(page)).toBeFocused()
+        } finally {
+          await hold.stop()
+        }
+
+        // With a click in the search field while waiting: the focus stays there.
+        hold = await holdNextAnswer(page, deletes)
+        try {
+          await rowActionsButton(page, 'Moodboard').click()
+          await actionMenuItem(page, 'Delete').click()
+          await hold.held
+          await searchBox(page).click()
+          await expect(searchBox(page)).toBeFocused()
+          hold.release()
+          await expect(listNotice(page)).toContainText('“Moodboard” was moved to Deleted boards.')
+          await expect(boardsList(page).getByRole('link', { name: 'Moodboard' })).toHaveCount(0)
+          await expect(searchBox(page)).toBeFocused()
+          await expect(listNoticeRestoreButton(page)).not.toBeFocused()
+        } finally {
+          await hold.stop()
+        }
+        expect(listVaultBoardFiles(vault.folder)).toEqual(['Archive.board.jsonl'])
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
+  test('G1, G2: a duplicate answered while the person waits goes to the copy’s link, and one during whose wait they click the search field leaves the focus there', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+        const duplicates = (url: URL) => url.pathname === '/api/boards/Sleeves.board.jsonl/duplicate'
+
+        let hold = await holdNextAnswer(page, duplicates)
+        try {
+          await rowActionsButton(page, 'Sleeves').click()
+          await actionMenuItem(page, 'Duplicate').click()
+          await hold.held
+          hold.release()
+          const copyLink = boardRows(page).nth(0).getByRole('link', { name: 'Sleeves copy', exact: true })
+          await expect(copyLink).toBeVisible()
+          await expect(copyLink).toBeFocused()
+        } finally {
+          await hold.stop()
+        }
+
+        hold = await holdNextAnswer(page, duplicates)
+        try {
+          await rowActionsButton(page, 'Sleeves').click()
+          await actionMenuItem(page, 'Duplicate').click()
+          await hold.held
+          await searchBox(page).click()
+          await expect(searchBox(page)).toBeFocused()
+          hold.release()
+          const copy2Link = boardRows(page).nth(0).getByRole('link', { name: 'Sleeves copy 2', exact: true })
+          await expect(copy2Link).toBeVisible()
+          await expect(searchBox(page)).toBeFocused()
+          await expect(copy2Link).not.toBeFocused()
+        } finally {
+          await hold.stop()
+        }
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
+  test('G1, G2: a restore from Deleted boards answered while the person waits goes to the board’s link, and one during whose wait they click the search field leaves the focus there', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 20_000 },
+          { fileName: 'Archive.board.jsonl', id: 'id-archive', title: 'Archive', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Drafts.board.jsonl', id: 'id-drafts', title: 'Drafts', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await deleteBoardViaApi(vault, 'Archive.board.jsonl')
+        await deleteBoardViaApi(vault, 'Drafts.board.jsonl')
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+        await deletedBoardsButton(page).click()
+        const restores = (url: URL) => url.pathname.startsWith('/api/bin/') && url.pathname.endsWith('/restore')
+
+        let hold = await holdNextAnswer(page, restores)
+        try {
+          await deletedBoardRestoreButton(page, 'Archive').click()
+          await hold.held
+          hold.release()
+          const archiveLink = boardRows(page).nth(0).getByRole('link', { name: 'Archive', exact: true })
+          await expect(archiveLink).toBeVisible()
+          await expect(archiveLink).toBeFocused()
+        } finally {
+          await hold.stop()
+        }
+
+        hold = await holdNextAnswer(page, restores)
+        try {
+          await deletedBoardRestoreButton(page, 'Drafts').click()
+          await hold.held
+          await searchBox(page).click()
+          await expect(searchBox(page)).toBeFocused()
+          hold.release()
+          const draftsLink = boardRows(page).nth(0).getByRole('link', { name: 'Drafts', exact: true })
+          await expect(draftsLink).toBeVisible()
+          await expect(searchBox(page)).toBeFocused()
+          await expect(draftsLink).not.toBeFocused()
+        } finally {
+          await hold.stop()
+        }
+        expect(listVaultBinBoardFiles(vault.folder)).toEqual([])
         expect(errors).toEqual([])
       },
     )

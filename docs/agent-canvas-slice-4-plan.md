@@ -869,6 +869,19 @@ What held: a reveal on an idle board through selection, the measuring of text an
 
 **Nothing above low in the second review.** Two of its lows are about a reveal that arrives at an awkward instant (during a drag; two in a row), which is worth knowing if that part is changed again. What remains for 4e is the fix of the first review’s finding (rules G1 to G4) and its narrow re-review.
 
+### The fix of the first review’s finding
+
+Built by Opus on `a77a399d`, tests first, and merged by the coordinator. When the answer to an action comes, the list puts the focus at its place only if the focus is on nothing at that moment; the page is asked then, and nothing is remembered. Whatever started the action (the title field, a menu item, the notice’s Restore, a Restore in Deleted boards) has left the page by then, so G2 and G3 are as before.
+
+Two things the rules did not say, taken as the build has them:
+
+1. **A rename field left with its title unchanged by a click on something else** leaves the focus where the person clicked, and no longer pulls it to the row’s Actions button. It follows G1. Escape, and Enter on an unchanged title, still go to the Actions button (G3).
+2. **A refused restore from Deleted boards, in a browser that leaves the focus on a button while it is disabled,** would keep the focus on that entry’s Restore and not move it to "Deleted boards". Chromium takes the focus off a disabled button, and the test of that case passes there. Not tried in Safari. The focus would be on something that works, so it is left.
+
+**Tests,** all new and none changed, each in the three kinds of folder, each failing on `a77a399d` with the focus not where the person put it: the finding itself in `e2e/boardSearch.spec.ts` (a rename kept by a click in the search field, then words typed and found), and in `e2e/boardListActions.spec.ts` a rename kept by Tab, and Delete, Duplicate and Restore each with the answer held twice, once with nobody clicking (the focus goes to its place, as before) and once with a click in the search field during the wait (it stays). Rename kept by Enter or by a click on the heading were held by tests already there.
+
+Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (171 files, 4,057 passed, 48 skipped) and the whole browser suite (1,294 passed).
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
@@ -879,7 +892,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Started after step 3b of Slice 3 was settled, since both change what a save does and what rename and delete do. Open points settled under "Settled before the tests of 4c were written". *Done.*
 - **4d: agent tools** (R40, R41). *Done.* After 4b; touches nothing Slice 3 touches.
-- **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled. *Drawn in `docs/agent-canvas-board-search-drawing.html`, which the owner has yet to see; see "Settled before the tests of 4e were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 4e was built"); the review by use found one thing to fix, which is being fixed; the second review, of the code, found nothing above low (see "Review of 4e").*
+- **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled. *Drawn in `docs/agent-canvas-board-search-drawing.html`, which the owner has yet to see; see "Settled before the tests of 4e were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 4e was built"); the review by use found one thing to fix, which is fixed and waits for its re-review; the second review, of the code, found nothing above low (see "Review of 4e").*
 
 **Alongside Slice 3:** 4a runs beside 3-0 and 3a, 4b and 4d beside 3b, then 4c, then 3c and 3d, then 4e. At most four agents at once, as the owner approved.
 

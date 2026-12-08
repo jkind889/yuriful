@@ -100,9 +100,13 @@ export function BoardList(props: Props) {
     void load(false)
   }, [holding, load])
 
-  // Focus, once what it goes to is on the page.
+  // Focus, once what it goes to is on the page; only when the focus is on nothing. What started the action
+  // (the title field, a menu item, a Restore) has gone by now; a field, link or button the person has put
+  // the focus on since keeps it.
   useEffect(() => {
     if (!focusTo) return
+    const now = document.activeElement
+    if (now && now !== document.body) return
     const at = focusTo.at
     const key = at.to === 'link' || at.to === 'actions' ? `${at.to}:${at.file}` : at.to
     focusable(pageRef.current, key)?.focus()

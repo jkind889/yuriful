@@ -1303,6 +1303,48 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
     )
   })
 
+  test('step 3c-2 beside search, G1: a rename kept by a click in the search field leaves the focus there when the answer comes, so words typed next are searched', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withSearchVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          {
+            fileName: 'Sleeves.board.jsonl',
+            id: 'board-sleeves',
+            board: { title: 'Sleeves', frames: [], objects: [seedText('tx-s', 'Cobalt grain sleeve')] },
+            mtimeMs: BASE_MS,
+          },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+        await rowActionsButton(page, 'Sleeves').click()
+        await actionMenuItem(page, 'Rename').click()
+        const field = renameInput(page)
+        await expect(field).toBeFocused()
+        await field.fill('Sleeves, second pressing')
+
+        // The click in the search field keeps the title; nothing is typed until the list shows it.
+        await searchBox(page).click()
+        const renamedLink = boardsList(page).getByRole('link', { name: 'Sleeves, second pressing', exact: true })
+        await expect(renamedLink).toBeVisible({ timeout: APP_READY_MS })
+        await expect(searchBox(page)).toBeFocused()
+        await expect(renamedLink).not.toBeFocused()
+
+        // What is typed now goes into the field the person clicked, and is searched.
+        await page.keyboard.type('cobalt')
+        await expect(searchBox(page)).toHaveValue('cobalt')
+        await expect(hitLinkByLine(page, 'Cobalt grain sleeve')).toBeVisible({ timeout: APP_READY_MS })
+        await expect(searchBox(page)).toBeFocused()
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
   test('point 11: searching and clearing on /boards leaves the browser’s remembered last board untouched', async ({ browser }) => {
     test.setTimeout(90_000)
 
