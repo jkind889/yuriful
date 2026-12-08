@@ -179,7 +179,6 @@ button:disabled {
   color: var(--text);
   text-decoration: none;
 }
-.board-menu-list [role='menuitem']:hover,
 .board-menu-list [role='menuitem']:focus {
   background: var(--accent-soft);
   outline: none;
@@ -1809,7 +1808,6 @@ button:disabled {
   font: inherit;
   text-align: left;
 }
-.board-row-menu [role='menuitem']:hover,
 .board-row-menu [role='menuitem']:focus {
   background: var(--accent-soft);
   outline: none;

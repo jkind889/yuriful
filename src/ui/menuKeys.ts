@@ -1,4 +1,4 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 
 /**
  * The keys of an open menu, shared by a row's actions on the board list (step 3c-2, point 2) and the
@@ -21,4 +21,15 @@ export function menuKeyDown(e: ReactKeyboardEvent<HTMLElement>, menu: HTMLElemen
   } else if (e.key === 'Tab') {
     close.tab()
   }
+}
+
+/**
+ * The pointer moving onto or over an item of the same two menus gives it the focus, so the item the
+ * keys act on is the only one highlighted. Only a move counts: a menu that opens under a resting
+ * pointer, or slides under it, keeps its focus, and leaving the menu leaves the focus where it was.
+ * The item is under the pointer already, so focusing it does not scroll the page.
+ */
+export function menuPointerMove(e: ReactPointerEvent<HTMLElement>): void {
+  const item = e.target instanceof Element ? e.target.closest<HTMLElement>('[role="menuitem"]') : null
+  if (item && item !== document.activeElement && e.currentTarget.contains(item)) item.focus({ preventScroll: true })
 }

@@ -10,7 +10,7 @@
  * without a folder.
  */
 import { expect, test } from '@playwright/test'
-import type { Dialog, Page, Route } from '@playwright/test'
+import type { Dialog, Locator, Page, Route } from '@playwright/test'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import type { TextRecord } from '../src/model/types.ts'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
@@ -1245,6 +1245,141 @@ async function holdSaves(page: Page): Promise<{ release: () => void; held: () =>
   )
   return { release, held: () => held }
 }
+
+/** N1: the indices of the menu's items whose computed background is the highlight (any colour but none). */
+const highlightedItems = (menu: Locator) =>
+  menu.getByRole('menuitem').evaluateAll((items) => items.flatMap((el, i) => (getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)' ? [] : [i])))
+
+/** A real pointer move (Playwright's `mouse.move`) to a point inside `target`, `dx` pixels right of its centre. */
+const movePointerOnto = async (page: Page, target: Locator, dx = 0) => {
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2)
+}
+
+/** Long enough for the browser to settle hover after the menu appears, or the focus moves, under a pointer that does not move. */
+const settle = (page: Page) => page.waitForTimeout(250)
+
+test.describe('the pointer moves the focus in the Boards menu (N1 to N4)', () => {
+  test('N1 to N4: the pointer moving onto an item focuses it and it alone is highlighted; leaving the menu keeps the focus; the keys go on from it and Enter follows the focused item, not the one under the pointer', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 20_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE + 10_000 },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/b/Moodboard`)
+        await waitForBoardReady(page, 'Moodboard')
+
+        // Opened with the mouse: the first item, Sleeves, is focused and is the only item highlighted.
+        const menu = await openBoardsMenuByClick(page)
+        const items = boardsMenuItems(page)
+        await expect(items).toHaveCount(4) // Sleeves, Moodboard (the open board), New board, All boards
+        await expect(items.nth(0)).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([0])
+
+        // N2: the pointer moving onto New board gives it the focus, and Sleeves is no longer highlighted.
+        await movePointerOnto(page, newBoardMenuItem(page))
+        await expect(newBoardMenuItem(page)).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([2])
+
+        // N3: the pointer leaving the menu, over the canvas, leaves the focus on New board.
+        await movePointerOnto(page, page.locator('.canvas-host'))
+        await expect(menu).toBeVisible()
+        await settle(page)
+        await expect(newBoardMenuItem(page)).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([2])
+
+        // Onto the open board's row, then Down: New board is focused and alone highlighted, though the pointer rests on Moodboard.
+        await movePointerOnto(page, boardsMenuItem(page, 'Moodboard'))
+        await expect(boardsMenuItem(page, 'Moodboard')).toBeFocused()
+        await page.keyboard.press('ArrowDown')
+        await expect(newBoardMenuItem(page)).toBeFocused()
+        await settle(page)
+        await expect(newBoardMenuItem(page)).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([2])
+
+        // N2: the pointer moving over the item it rests on, without leaving it, gives that item the focus again.
+        await movePointerOnto(page, boardsMenuItem(page, 'Moodboard'), 8)
+        await expect(boardsMenuItem(page, 'Moodboard')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([1])
+
+        // N4: the keys go on from the item the pointer focused.
+        await page.keyboard.press('Home')
+        await expect(items.nth(0)).toBeFocused()
+        await page.keyboard.press('End')
+        await expect(allBoardsMenuItem(page)).toBeFocused()
+        await movePointerOnto(page, boardsMenuItem(page, 'Moodboard'))
+        await expect(boardsMenuItem(page, 'Moodboard')).toBeFocused()
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('ArrowDown')
+        await expect(allBoardsMenuItem(page)).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([3])
+
+        // Enter follows the focused item, All boards, and not the open board's row under the pointer.
+        await setPageMarker(page, 'enter-follows-focus')
+        await page.keyboard.press('Enter')
+        await expect(page).toHaveURL(`${vault.url}/boards`)
+        await waitForListReady(page)
+        expect(await getPageMarker(page)).toBeUndefined()
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
+  test('N2: a menu opened by the keyboard under a pointer that does not move keeps its first item focused and alone highlighted, and the keys move the focus away from the item under the pointer', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 20_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE + 10_000 },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/b/Moodboard`)
+        await waitForBoardReady(page, 'Moodboard')
+
+        // Learn where New board appears, then close the menu.
+        await openBoardsMenuByClick(page)
+        const newBoardBox = (await newBoardMenuItem(page).boundingBox())!
+        await page.keyboard.press('Escape')
+        await expectMenuClosed(page)
+        await expect(boardsButton(page)).toBeFocused()
+
+        // Rest the pointer where New board will appear, then open by the keyboard without moving it.
+        await page.mouse.move(newBoardBox.x + newBoardBox.width / 2, newBoardBox.y + newBoardBox.height / 2)
+        const menu = await openBoardsMenuByKey(page, 'Enter')
+        const items = boardsMenuItems(page)
+        await expect(items).toHaveCount(4)
+        await settle(page)
+        await expect(items.nth(0)).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([0])
+
+        // The keys move the focus past the item under the pointer, and it stays where they put it.
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('ArrowDown')
+        await settle(page)
+        await expect(allBoardsMenuItem(page)).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([3])
+
+        // Escape still closes with the focus on the Boards button.
+        await page.keyboard.press('Escape')
+        await expectMenuClosed(page)
+        await expect(boardsButton(page)).toBeFocused()
+        await expect(page).toHaveURL(`${vault.url}/b/Moodboard`)
+        expect(errors).toEqual([])
+      },
+    )
+  })
+})
 
 test.describe('the open board’s row while the menu is open (F1 to F3)', () => {
   test('F1, F2: renamed and the menu opened at once, the marked row has the name field’s name, follows the address when the save lands, and opens the board', async ({ browser }) => {

@@ -913,7 +913,7 @@ Each is the plain reading of an answer already given, or follows from one. They 
 ## The owner’s answers (8 December 2026)
 
 - **Leaving the rename field by a click: settled as it is.** The owner was told what each way of leaving does now (a changed title kept by a click on a control leaves the focus there; kept by a click on empty space puts it on the renamed row; an unchanged title left by a click on the search field puts the focus on the row’s Actions button, so the field is clicked twice; a changed title kept by a click on another row’s Actions button opens that menu only at a second click) and answered that this is the intended behaviour. The alternative recorded under "Review of 4e" in the Slice 4 plan is not taken up.
-- **The item under the pointer and the item the keyboard is on look the same, in both menus: open.** The owner will use the menus and see how it feels before deciding; they lean towards the pointer moving the focus. Nothing is built.
+- **The item under the pointer and the item the keyboard is on look the same, in both menus: to be changed.** The owner used the menus the same day and found it annoying. The pointer is to move the focus, so that one item is highlighted: see "After the slice: the pointer moves the focus in both menus".
 - **The drawing of the Boards menu: approved.** The owner also said not to dwell on styling: one large styling pass comes when all the slices are done, and the look of every step will change then. The look notes recorded with the reviews (where the menu’s arrow sits, the save status wrapping at 800 px, the sentence about the first 50 results standing at the foot) are left for that pass.
 - **A list left showing in a second window acts on the board that has the name now: to be closed.** Each action is to carry the board’s id, and the server refuses when the file holds a different board. Rare, and taken as cheap hardening. The rules (K1 to K7) and the build are recorded under "After the slice: the list’s actions carry the board’s id" when it is merged. Restore needs none: a bin entry’s name holds the second it was deleted, so a row left on screen cannot come to name another board. The coordinator had said four routes would change; it is three.
 
@@ -955,3 +955,24 @@ What held: the two-windows case for all three actions (the alert, the rows true 
 On the sentence at the foot, the reviewer found "is a different board now" a little hard to follow for someone who missed the other window and still sees the same title in the list. Kept; told to the owner.
 
 **Nothing above low: this is done.** The implementer’s note under "Left as it was" holds for Rename and Duplicate as for Delete.
+
+## After the slice: the pointer moves the focus in both menus
+
+Decided by the owner on 8 December 2026 after using the menus: two items highlighted at once, one under the pointer and one the keyboard is on, was annoying. Two reviews had recorded it as a known limit.
+
+**Rules.**
+
+- N1. In a row’s Actions menu and in the Boards menu an item is highlighted only when it has the focus. The highlight of the item under the pointer goes.
+- N2. The pointer moving onto or over an item gives it the focus. A pointer that does not move changes nothing: a menu opened under a resting pointer keeps its first item, and when the arrow keys move the focus away from the item the pointer rests on, it stays where the keys put it until the pointer moves again.
+- N3. The pointer leaving the menu leaves the focus on the item it was last on.
+- N4. The keys carry on from the item that has the focus, however it came by it.
+- N5. One place: `menuPointerMove` beside `menuKeyDown` in `src/ui/menuKeys.ts`, used by both menus.
+- N6. Nothing else changes: a click, Enter, Escape, Tab, Home, End, the item focused on opening, the menu that says "Can’t reach Yuriful.", the marked row, and clicks with Ctrl, Shift or the middle button.
+
+**Built** by Opus, tests first: one handler on each menu’s `pointermove`, and the `:hover` line taken out of the two highlight rules in `src/styles.css`.
+
+**Tests,** two for each menu in each of the three kinds of folder, all twelve failing before the change: with the mouse (the pointer moved onto an item gives it the focus and it is the only one highlighted; out of the menu and the focus stays; Down moves on though the pointer rests; a small move takes it back; Home and End; Enter acts on the focused item, which for a row makes the copy and neither renames nor deletes), and opened by keyboard with the pointer already resting where an item appears (the first item stays the only one highlighted). What is highlighted is read from the backgrounds the browser computes. No existing test changed. Two breaks made on purpose and restored: the `:hover` highlight put back, and `mouseenter` on each item in place of `pointermove`; all twelve fail on each, the second because Chrome sends `mouseenter` to an item that appears under a still pointer.
+
+**Decided by the implementer, taken as they are:** giving an item the focus from the pointer never scrolls the page; a finger moving over an item counts as a pointer, and a tap acts as before.
+
+Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (172 files, 4,162 passed, 48 skipped) and the whole browser suite (1,314 passed, 1 failed: `e2e/vaultCannotWrite.spec.ts:374` in the folder kind "other boards after", with `route.fetch: read ECONNRESET` in the test helper `ownBoardsOnly`, the same test and error as once before on `a77a399d`; that spec alone, three times over, passed 60 of 60. It drops an image into a folder that cannot be written and has nothing to do with menus).

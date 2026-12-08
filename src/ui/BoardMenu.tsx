@@ -3,7 +3,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react'
 import { menuRows, placeOf, withOpenBoard } from '../model/boardAddress.ts'
 import type { MenuRow } from '../model/boardAddress.ts'
 import { boardList } from '../persistence/chooseStore.ts'
-import { menuKeyDown } from './menuKeys.ts'
+import { menuKeyDown, menuPointerMove } from './menuKeys.ts'
 import { usePathname } from './pageAddress.ts'
 
 /** The menu's state: closed, asking for the list (still closed, B17), or open on the answer, or on none. */
@@ -112,7 +112,7 @@ export function BoardMenu({ vault, title, disabled }: { vault: string | undefine
         </svg>
       </button>
       {isOpen && (
-        <div ref={menu} id={id} className="board-menu-list" role="menu" aria-label="Boards" tabIndex={-1}>
+        <div ref={menu} id={id} className="board-menu-list" role="menu" aria-label="Boards" tabIndex={-1} onPointerMove={menuPointerMove}>
           {shown.kind === 'unreachable' ? (
             <p className="board-menu-said">{UNREACHABLE}</p>
           ) : (

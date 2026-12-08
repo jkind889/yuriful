@@ -9,7 +9,7 @@ import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
 import { actionRefusal, sendAction } from '../persistence/listActions.ts'
 import type { Shown } from '../persistence/listActions.ts'
 import type { BoardList as BoardListAnswer, BoardRow, DeletedRow } from '../persistence/vaultApi.ts'
-import { menuKeyDown } from './menuKeys.ts'
+import { menuKeyDown, menuPointerMove } from './menuKeys.ts'
 
 /** Step 3c-2, point 2: the words of each action in a row's menu. */
 const ACTION_WORDS: Record<RowAction, string> = { rename: 'Rename', duplicate: 'Duplicate', delete: 'Delete' }
@@ -304,7 +304,7 @@ export function BoardList(props: Props) {
                         </button>
                       )}
                       {open && (
-                        <div ref={menuRef} className={`board-row-menu${menuUp ? ' up' : ''}`} role="menu" aria-label={`Actions for ${name}`} onKeyDown={menuKeys(row.file)}>
+                        <div ref={menuRef} className={`board-row-menu${menuUp ? ' up' : ''}`} role="menu" aria-label={`Actions for ${name}`} onKeyDown={menuKeys(row.file)} onPointerMove={menuPointerMove}>
                           {actions.map((action) => (
                             <button key={action} type="button" role="menuitem" tabIndex={-1} className={action === 'delete' ? 'danger' : undefined} onClick={() => choose(row, action)}>
                               {ACTION_WORDS[action]}

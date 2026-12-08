@@ -10,7 +10,7 @@
  * and accessible names) and the folder on disk (`boards/`, `assets/`, and `.yuriful/local/<device>/bin/`).
  */
 import { expect, test } from '@playwright/test'
-import type { Page, Route } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { normalizeTitle } from '../src/model/doc.ts'
@@ -248,6 +248,144 @@ test.describe('row actions and menu (B10, B11, points 1 and 2)', () => {
         // Never navigated away from the list.
         await expect(page).toHaveURL(`${vault.url}/boards`)
         expect(await getPageMarker(page)).toBe('menu-keys-stay')
+        expect(errors).toEqual([])
+      },
+    )
+  })
+})
+
+/** N1: the indices of the menu's items whose computed background is the highlight (any colour but none). */
+const highlightedItems = (menu: Locator) =>
+  menu.getByRole('menuitem').evaluateAll((items) => items.flatMap((el, i) => (getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)' ? [] : [i])))
+
+/** A real pointer move (Playwright's `mouse.move`) to a point inside `target`, `dx` pixels right of its centre. */
+const movePointerOnto = async (page: Page, target: Locator, dx = 0) => {
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2)
+}
+
+/** Long enough for the browser to settle hover after the menu appears, or the focus moves, under a pointer that does not move. */
+const settle = (page: Page) => page.waitForTimeout(250)
+
+test.describe('the pointer moves the focus in a row’s menu (N1 to N4)', () => {
+  test('N1 to N4: the pointer moving onto an item focuses it and it alone is highlighted; leaving the menu keeps the focus; the keys go on from it and Enter acts on the focused item, not the one under the pointer', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+
+        // Opened with the mouse: Rename is focused and is the only item highlighted.
+        await rowActionsButton(page, 'Sleeves').click()
+        const menu = actionsMenu(page)
+        await expect(menu.getByRole('menuitem')).toHaveCount(3)
+        await expect(actionMenuItem(page, 'Rename')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([0])
+
+        // N2: the pointer moving onto Delete gives it the focus, and Rename is no longer highlighted.
+        await movePointerOnto(page, actionMenuItem(page, 'Delete'))
+        await expect(actionMenuItem(page, 'Delete')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([2])
+
+        // N3: the pointer leaving the menu leaves the focus on Delete.
+        await movePointerOnto(page, boardsHeading(page))
+        await expect(menu).toBeVisible()
+        await settle(page)
+        await expect(actionMenuItem(page, 'Delete')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([2])
+
+        // Back onto Rename, then Down: Duplicate is focused and alone highlighted, though the pointer rests on Rename.
+        await movePointerOnto(page, actionMenuItem(page, 'Rename'))
+        await expect(actionMenuItem(page, 'Rename')).toBeFocused()
+        await page.keyboard.press('ArrowDown')
+        await expect(actionMenuItem(page, 'Duplicate')).toBeFocused()
+        await settle(page)
+        await expect(actionMenuItem(page, 'Duplicate')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([1])
+
+        // N2: the pointer moving over the item it rests on, without leaving it, gives that item the focus again.
+        await movePointerOnto(page, actionMenuItem(page, 'Rename'), 6)
+        await expect(actionMenuItem(page, 'Rename')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([0])
+
+        // N4: the keys go on from the item the pointer focused.
+        await page.keyboard.press('End')
+        await expect(actionMenuItem(page, 'Delete')).toBeFocused()
+        await page.keyboard.press('Home')
+        await expect(actionMenuItem(page, 'Rename')).toBeFocused()
+        await page.keyboard.press('ArrowDown')
+        await expect(actionMenuItem(page, 'Duplicate')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([1])
+
+        // Enter acts on the focused item, Duplicate, and not on Rename under the pointer.
+        await page.keyboard.press('Enter')
+        await expect(menu).toHaveCount(0)
+        const copyLink = boardRows(page).nth(0).getByRole('link', { name: 'Sleeves copy', exact: true })
+        await expect(copyLink).toBeVisible()
+        await expect(copyLink).toBeFocused()
+        await expect(renameInput(page)).toHaveCount(0)
+        expect(readBoardOnDisk(vault.folder, 'Sleeves copy.board.jsonl').parsed.board.title).toBe('Sleeves copy')
+        expect(readBoardOnDisk(vault.folder, 'Sleeves.board.jsonl').parsed.meta.id).toBe('id-sleeves')
+        expect(listVaultBinBoardFiles(vault.folder)).toEqual([])
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
+  test('N2: a menu opened by the keyboard under a pointer that does not move keeps its first item focused and alone highlighted, and the keys move the focus away from the item under the pointer', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+        const sleevesBtn = rowActionsButton(page, 'Sleeves')
+
+        // Learn where Duplicate appears, then close the menu.
+        await sleevesBtn.click()
+        const duplicateBox = (await actionMenuItem(page, 'Duplicate').boundingBox())!
+        await page.keyboard.press('Escape')
+        await expect(actionsMenu(page)).toHaveCount(0)
+        await expect(sleevesBtn).toBeFocused()
+
+        // Rest the pointer where Duplicate will appear, then open by the keyboard without moving it.
+        await page.mouse.move(duplicateBox.x + duplicateBox.width / 2, duplicateBox.y + duplicateBox.height / 2)
+        await page.keyboard.press('Enter')
+        const menu = actionsMenu(page)
+        await expect(menu.getByRole('menuitem')).toHaveCount(3)
+        await settle(page)
+        await expect(actionMenuItem(page, 'Rename')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([0])
+
+        // The keys move the focus past the item under the pointer, and it stays where they put it.
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('ArrowDown')
+        await settle(page)
+        await expect(actionMenuItem(page, 'Delete')).toBeFocused()
+        await expect.poll(() => highlightedItems(menu)).toEqual([2])
+
+        // Escape still closes with the focus on the row's Actions button.
+        await page.keyboard.press('Escape')
+        await expect(actionsMenu(page)).toHaveCount(0)
+        await expect(sleevesBtn).toBeFocused()
+        await expect(page).toHaveURL(`${vault.url}/boards`)
         expect(errors).toEqual([])
       },
     )
