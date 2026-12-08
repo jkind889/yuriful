@@ -996,8 +996,24 @@ Twice in a run of the whole browser suite (on `a77a399d` and on `c58afe7a`) one 
 
 **The cause,** found by Opus and shown outside the suite: the helper asks for the board list itself, from the test’s process, over connections Playwright keeps open between requests. The vault’s server closes a connection left idle for about six seconds (Node’s keep-alive of five, and its margin of one). That test’s reload asks for the list about 5.8 seconds after the page’s request before it when run alone, so under the load of the whole suite the request sometimes went out on a connection the server had just closed. The coordinator had guessed that the refused upload closed the connection; it plays no part. With a client that keeps connections open, a request sent at the server’s closing time failed 5 times in 7; with Playwright’s own client 1 in 6 and 1 in 20, with the suite’s exact message.
 
-**Not something a person meets:** the failing request exists only in the helper. A browser makes its own requests and sends one again by itself when a kept connection turns out closed.
+**Not something a person meets, as far as it was tried:** the failing request exists only in the helper. The sentence first written here, that a browser sends a request again by itself when a kept connection turns out closed, said more than was known; what the review saw is under "Review" below.
 
 **The fix,** in the helper alone: its request is sent with `Connection: close`, so the server closes each of those connections after its answer and none is left to be reused. With it the probes failed 0 in 7, 0 in 6 and 0 in 20. What the helper filters is unchanged, and no check, wait or retry setting was changed. The failing test itself was never made to fail on demand; the evidence is the probe before and after.
 
 Checked by the coordinator on the merged tree: lint, typecheck, and the whole browser suite (1,315 passed). The implementer also ran the spec five times over (100 passed). The unit tests were not run: no file they read changed.
+
+### Review
+
+Sol on xhigh, on `98a84948`, in its own copy, in the one round a change to tests gets.
+
+**The cause holds.** The vault’s own Node server answers `/api/boards` before Vite sees the request, and closes an idle connection after 5 seconds and a margin of 1. In three runs alone the reload’s list request came 5.76 to 5.84 seconds after the first. With Playwright’s own client, 6 of 36 requests timed near the closing failed with a reset on a reused connection, none of them reaching the server; with `Connection: close`, 0 of 36.
+
+**In a real browser,** without the helper: 72 tries, 12 each of reloading the list, opening the Boards menu, saving an edit, renaming from the list, dropping an image, and reloading with an edit not yet saved, each timed around the closing. Every one completed and every write reached the disk. Chromium met a reset twice (a board reload and an image upload), sent the request again by itself and got its answer; the page saw nothing. No save or rename happened to meet a reset, so what Chromium does with one there was not seen. With the server stopped on purpose, a save says "Can’t reach Yuriful.", keeps the edit in the tab and tries again by itself, as before.
+
+| Finding | Priority | Why | What was done |
+| --- | --- | --- | --- |
+| The plan said a browser sends a request again when a kept connection turns out closed; that was seen for a reload and an image upload, not for a save | Wording | A sentence of the plan that claimed more than was tried | Corrected above |
+
+What held: the helper filters as before, passes on the same status and a body that is not JSON as before, and differs in one header sent (`Connection`) and in the answer the page sees carrying `Connection: close` in place of `Keep-Alive`; a stopped server reaches the page as before, and the test of the Boards menu with Yuriful stopped passes in the three kinds of folder; no check, wait, skip or retry setting changed. Run by the reviewer: the spec three times over (60 passed), `e2e/vault.spec.ts` (45), the menu test with the server stopped (3).
+
+**Nothing above low: this is done.**
