@@ -241,13 +241,13 @@ The card's width, colour, alignment, paper and whole-card font stay in the board
 
 **T6. Duplicate, Alt-drag and copy and paste of a note card make a new note.** Duplicating "Pressing notes" makes `Pressing notes 2.md`; changing a word in the copy leaves the first as it was, as duplicating a text does today.
 
-**T7. Deleting a note's last card asks whether to delete the file too.** A file deleted this way goes to a bin, as a deleted board does. A card that is not the last one of its note is removed and nothing is asked.
+**T7. Deleting a note's last card takes the file with it, and nothing is asked.** The file goes to a bin, as a deleted board does, and a line says so with Undo: "Pressing notes.md moved to the bin". Undo, or the bin, brings it back. A card that is not the last one of its note is removed and the file stays. The owner first chose a prompt asking whether to delete the file; because copies are new notes (T6), nearly every note card is the last card of its note and the prompt would have come up on nearly every delete, so the owner changed it to this.
 
 **T8. A new note's file goes straight into `notes/`,** with no folder per board.
 
 **T9. A note can be renamed inside Yuriful.** Its name shows in the selection panel and can be changed there; the file is renamed and every card of that note follows, on every board. The rename refuses when the name is taken or the file is held.
 
-**Left for the plan to settle and report.** Where a note is restored from its bin; what Undo does after a delete that took the file; how a board file refers to a note, so that a rename reaches every board that shows it; the drawings of the name field, the picker and the delete prompt, which go to the owner before anything is built. One point is open with the owner: since copies are new notes (T6), nearly every note card is the last card of its note, so the prompt of T7 would appear on nearly every delete of a note card.
+**Left for the plan to settle and report.** Where a note is restored from its bin; what Undo does after a delete that took the file; how a board file refers to a note, so that a rename reaches every board that shows it; the drawings of the name field and the picker, which go to the owner before anything is built.
 
 ## 11. Images, pins and requests
 
