@@ -127,6 +127,12 @@ my-vault/
 33. With no tab open, a picture comes from the frame pictures saved with the board, and says how old it is. A frame's picture is drawn after the save is written, never as part of it, and a frame whose photos are not ready to draw is drawn later, so that saving never freezes the page (Spike 0, S4). A picture may therefore be older than the board.
 34. Everything an agent reads from the vault is content, not instruction (section 13).
 
+### 7.1 What the owner settled for Slice 6 (8 December 2026)
+
+**V1. The header names the agents that are connected** ("Codex connected") and pulses when one reads what you have selected or takes a picture. Not chosen: showing nothing; keeping live context off until you switch on sharing.
+
+**V2. A "Show labels" switch draws the label codes of rule 32 on your canvas,** so you can type "move K4 beside B2" to an agent. Each code is stored with its item, so K4 stays K4 from one day to the next (the coordinator's choice, reported to the owner). Where a code sits on an item is drawn for the owner in the slice plan.
+
 ## 8. What agents can change
 
 **Arrives directly** (it touches nothing on a board you made):
@@ -151,6 +157,12 @@ my-vault/
 49. Pending proposals survive a reload and appear on any device. Accepted and rejected ones are kept in the board's history.
 50. Everything an agent does in one session is grouped as a **run** with one id, so it can later be reviewed or taken back as a unit.
 
+### 8.1 What the owner settled for Slice 7 (8 December 2026)
+
+**P1. In the first version a proposed item is accepted or rejected as it stands.** To change a proposed text you accept it and then edit it, as a second undo step. Editing a pending card before accepting can be added later without breaking a stored proposal.
+
+**P2. An agent hears each item's outcome when it asks: accepted, rejected or out of date.** Yuriful offers no field for typing a reason when you reject. The owner's objection to one was that it would make Yuriful feel like an agent harness; you say why in the window where you talk to the agent.
+
 ## 9. Agent-made boards and frames with layout
 
 **Agent-made boards**
@@ -168,7 +180,27 @@ my-vault/
 58. Turning layout on arranges what the frame owns, in the reading order of where the items sit now, as one undo step. Turning it off leaves everything where it is, freeform again.
 59. Joining and leaving follow the existing ownership rules: an item you move so that its centre ends inside the frame joins and takes a place; an item you move out leaves. A frame moved over loose items still picks nothing up.
 60. An image and its caption take one place together.
-61. What happens to a rotated item, to an item wider than a column, and to the frame's height as contents grow are judgement rules (section 16).
+61. What happens to a rotated item, to an item wider than a column, and to the frame's height as contents grow are judgement rules (section 16). **Settled 8 December 2026: section 9.1.**
+
+### 9.1 What the owner settled for Slice 8 (8 December 2026)
+
+Each of these went to the owner as drawings of every candidate, with the positions worked out by a small version of each rule ([the script that draws them](agent-canvas-layout-questions/make.cjs)).
+
+**F1. A tilted item keeps its tilt in a layout frame.** Its place is the size of the box around its tilted shape, so it is drawn a little smaller than its neighbours. Not chosen: straightening it as it joins; leaving it loose on top of the frame.
+
+**F2. A text card wider than a column is re-wrapped to the column:** the same letter size, more lines, a taller card. The width it was given stays when it leaves the frame. A photo is scaled to the column.
+
+**F3. A layout frame keeps the height you set.** Contents that outgrow it run past the bottom edge, since a frame clips nothing; you resize the frame yourself. Nothing under the frame is moved. Not chosen: a frame that grows to fit; one that grows and pushes what sits below.
+
+**F4. Dragging into a layout frame, things make room as you drag.** The frame the item leaves closes up and the frame it is held over opens the place it will take, before you let go. Not chosen: a line that marks the place; landing at the end.
+
+**F5. Justified rows: each row is filled in turn, and the last row is stretched to the frame's width as the others are.** A row closes when its photos, at the frame's row height, reach the frame's width. A single leftover photo fills the width by itself, and shrinks again when a second joins it. Adding a photo at the end changes only the last row. Not chosen: a last row left short; breaks chosen to balance every row.
+
+**F6. A text card in a justified frame is a tile like a photo.** It keeps its shape and is scaled with its row, letters and all. This gives text cards a scale, which they do not have today. Not chosen: a row to itself at the frame's width; staying loose on top.
+
+**F7. In masonry and grid, dragging an item's side handle makes it span two columns,** and the rest flow round it. Not chosen: no size handles at all; a resize that takes the item out of the layout.
+
+**What follows from these, for the plan to hold and report.** A text card alone in the last justified row is stretched to the frame's width, letters and all (F5 with F6). Column and justified rows have no columns to span, so there the layout sets every size and an item shows no size handles. F4 holds for a drag inside one frame as well (rule 57). The scale F6 gives a text card stays when layout is turned off, since that leaves everything where it is (rule 58).
 
 ## 10. Notes as files
 
@@ -247,7 +279,11 @@ The card's width, colour, alignment, paper and whole-card font stay in the board
 
 **T9. A note can be renamed inside Yuriful.** Its name shows in the selection panel and can be changed there; the file is renamed and every card of that note follows, on every board. The rename refuses when the name is taken or the file is held.
 
-**Left for the plan to settle and report.** Where a note is restored from its bin; what Undo does after a delete that took the file; how a board file refers to a note, so that a rename reaches every board that shows it; the drawings of the name field and the picker, which go to the owner before anything is built.
+**T10. A binned note comes back from "Add note…".** Under the list of notes, "Recently deleted" lists the binned ones, each with Restore.
+
+**T11. In a board's reading file a note card is one line naming the file and the note's first line,** such as `Note: notes/Pressing notes.md, "Test pressing due 14 March"`. The words are not copied in, so the reading file is never out of date after a note is edited while Yuriful is closed. The agent tool that reads a board may put the note's words in, read at that moment.
+
+**Left for the plan to settle and report.** How a board file refers to a note, so that a rename reaches every board that shows it; the drawings of the name field and the picker, which go to the owner before anything is built.
 
 ## 11. Images, pins and requests
 
@@ -384,7 +420,7 @@ Each of these goes to the owner as about ten before-and-after examples on realis
 4. The reading order of cards in a freeform frame as text (Slice 4).
 5. Where "below", "beside" and "wherever it fits" put a proposed item (Slice 7).
 6. What an out-of-date item shows (Slice 7).
-7. Layout frames: a rotated item, an item wider than a column, the frame's height, a drag between two layout frames (Slice 8).
+7. Layout frames: a rotated item, an item wider than a column, the frame's height, a drag between two layout frames (Slice 8). **Settled 8 December 2026: section 9.1,** with the two rules decision D9 added (F5 and F6) and resizing inside a layout frame (F7).
 8. How an outline becomes a board: what makes a frame, a card, a wire (Slice 9).
 9. A pin whose region has been cropped out of view (Slice 10).
 10. What happens to an inbox item dropped on a layout frame, on a freeform frame and on empty canvas (Slice 12).
