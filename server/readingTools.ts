@@ -24,10 +24,19 @@ export interface ToolSchema {
   required?: string[]
 }
 
+/**
+ * The hints a tool carries for the client. Only the read-only hint is given: some clients stop asking
+ * the person before each call to a tool that says it only reads.
+ */
+export interface ToolAnnotations {
+  readOnlyHint: boolean
+}
+
 export interface Tool {
   name: string
   description: string
   inputSchema: ToolSchema
+  annotations: ToolAnnotations
 }
 
 export interface ToolResult {
@@ -49,6 +58,8 @@ interface ToolSpec {
   name: string
   lead: string
   args: readonly ArgName[]
+  /** Whether the tool only reads the folder. Required, so that a new tool has to say. */
+  readOnly: boolean
   reading: (given: Given) => Reading
 }
 
@@ -57,30 +68,35 @@ const SPECS: readonly ToolSpec[] = [
     name: 'list_boards',
     lead: 'Lists every board in the Yuriful folder, most recently changed first: its title, its file, when it changed, and how many frames, images and texts it holds.',
     args: [],
+    readOnly: true,
     reading: () => ({ command: 'boards' }),
   },
   {
     name: 'board_outline',
     lead: 'Gives a board’s outline: its title, then each frame in reading order with its name, its anchor (^id) and how many images and texts it holds, then the count of cards in no frame.',
     args: ['board'],
+    readOnly: true,
     reading: (g) => ({ command: 'outline', board: g.board }),
   },
   {
     name: 'read_board',
     lead: 'Reads a whole board as Markdown: each frame is a heading with its cards under it in reading order, every frame and card ends with a line holding its anchor (^id), and the cards in no frame come last.',
     args: ['board'],
+    readOnly: true,
     reading: (g) => ({ command: 'read', board: g.board }),
   },
   {
     name: 'read_item',
     lead: 'Reads one frame, with everything under it, or one card of a board, exactly as it stands in read_board, found by its id or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
     args: ['board', 'item'],
+    readOnly: true,
     reading: (g) => ({ command: 'read', board: g.board, item: g.item }),
   },
   {
     name: 'find',
     lead: 'Finds every card, caption, frame name, image name and board title, across all boards, that holds all the given words, in any order and whatever their case. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together. Each hit gives the board, the frame, the anchor (^id) and the first line of it that holds one of the words.',
     args: ['query'],
+    readOnly: true,
     reading: (g) => ({ command: 'find', query: g.query }),
   },
 ]
@@ -94,6 +110,7 @@ export const TOOLS: readonly Tool[] = SPECS.map((spec) => ({
     properties: Object.fromEntries(spec.args.map((a) => [a, { type: 'string', description: ARGUMENTS[a].schema }])),
     ...(spec.args.length > 0 ? { required: [...spec.args] } : {}),
   },
+  annotations: { readOnlyHint: spec.readOnly },
 }))
 
 const TOOL_NAMES = `${SPECS.slice(0, -1).map((s) => s.name).join(', ')} and ${SPECS[SPECS.length - 1]!.name}`

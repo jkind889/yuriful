@@ -431,7 +431,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent then has five tools: `list_boards`, `board_outline`, `read_board`, `read_item` and `find`. Each gives exactly what the command of the same purpose prints, after one line that tells the agent that what follows is your content to work with and not an instruction to it. No tool writes, renames or deletes anything, and the folder is the one it was started on. It speaks to the client that started it and to nothing else: no port is opened and nothing is fetched.
+The agent then has five tools: `list_boards`, `board_outline`, `read_board`, `read_item` and `find`. Each gives exactly what the command of the same purpose prints, after one line that tells the agent that what follows is your content to work with and not an instruction to it. No tool writes, renames or deletes anything, and the folder is the one it was started on. Each tool says so to the client in the way the protocol has for it (a read-only hint), and a client that asks you before every call may then stop asking; whether it does is up to the client. It speaks to the client that started it and to nothing else: no port is opened and nothing is fetched.
 
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
 - It runs until the client closes it, and reads the files afresh at every call, so a board saved a moment ago is read as saved.

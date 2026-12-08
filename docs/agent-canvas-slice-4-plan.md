@@ -950,9 +950,23 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 ## The owner's answers (7 December 2026)
 
 - **`find` matches a word inside a longer word** ("rain" finds "grain"): fine as it is. **On the watch list:** it is to be used on real boards before anything firmer is decided, so matching whole words only stays open and is not built. Step 4e, search on the board list, uses the same matching.
-- **Marking the five agent tools as read-only: after Slices 3 and 4 are finished.** The protocol lets a tool carry a hint that it only reads (`readOnlyHint`), which some clients use to stop asking before each call. Not part of either slice. When it is taken up: the implementer adds the hint with its tests; the review connects a real client through a throwaway configuration file, never a person's own settings; and the owner tries it once in the client they use, because whether the asking stops can only be seen there.
+- **Marking the five agent tools as read-only: after Slices 3 and 4 are finished (built on 8 December 2026, see "After the slices: the five tools marked read-only").** The protocol lets a tool carry a hint that it only reads (`readOnlyHint`), which some clients use to stop asking before each call. Not part of either slice. When it is taken up: the implementer adds the hint with its tests; the review connects a real client through a throwaway configuration file, never a person's own settings; and the owner tries it once in the client they use, because whether the asking stops can only be seen there.
 - **The protocol library stays** (84 packages, most of them for serving over the network, which Yuriful does not do). The owner looked at where they come from and left it. Speaking the protocol by hand remains possible and is not planned.
 
 ## The pass on a Mac (7 December 2026)
 
 The stored sizes (4a-0), the reading command (4b) and the agent tools (4d) were tried on `seoyeon` together with step 3a of Slice 3, and nothing in the app was found above low. The record is in `docs/agent-canvas-slice-3-plan.md` under "The pass on a Mac".
+
+## After the slices: the five tools marked read-only
+
+Taken up on 8 December 2026, once every step of Slices 3 and 4 was done, as the owner’s answer of 7 December says.
+
+**Rules.** H1. Each of the five tools, as `tools/list` answers it from the real process, carries `annotations` equal to exactly `{ readOnlyHint: true }`. H2. Nothing else about a listed tool changes: name, description and input schema are byte for byte what they were. H3. No other hint is set, and no `title`. H4. What a call answers is unchanged. H5. The hint is stated in one place, where the tools are declared, and a new tool has to say whether it only reads.
+
+**Built** by Opus, tests first, in `server/readingTools.ts` alone: `ToolSpec` has a required `readOnly`, each of the five says `true`, and `TOOLS` turns it into the hint; `mcp.ts` is unchanged, since it passes on what `TOOLS` holds. Two tests were added and both failed before the change: every entry of `TOOLS` has exactly the hint and exactly the four fields, and over the real process `tools/list` gives the five tools, in the order of `TOOLS`, each equal to its name, description and schema plus the hint written out in the test. With `find` set to `false` on purpose both fail; restored. A sixth tool that does not say is a type error (tried by the implementer). No existing test was touched. The list recorded from the real process before and after differs only by the hint.
+
+**Decided by the coordinator, for the owner to overturn:** the read-only hint alone, as the owner’s answer has it. The protocol also has a hint that a tool reaches nothing outside its own folder (`openWorldHint: false`), which would be true of all five; adding it is one more field and test, in the same review round. The new test also holds the order of the tools, which the test before it did not.
+
+Checked by the coordinator on the merged tree: lint, typecheck, build and the unit tests (171 files, 4,059 passed, 48 skipped). The browser suite was not run: nothing a browser loads changed.
+
+**Still to come:** the review, which connects a real client through a throwaway configuration file, never a person’s own settings; and the owner trying it once in the client they use, because whether the asking stops can only be seen there.

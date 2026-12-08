@@ -258,6 +258,18 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
   })
 })
 
+describe('Read-only hint: each tool tells the client it only reads the folder', () => {
+  it('every one of the five tools carries annotations exactly { readOnlyHint: true }, no other hint and no title', () => {
+    expect(TOOLS).toHaveLength(5)
+    for (const tool of TOOLS) {
+      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint: true })
+      expect(Object.keys(tool).sort(), `${tool.name} carries no field but name, description, inputSchema and annotations`).toEqual(
+        ['annotations', 'description', 'inputSchema', 'name'],
+      )
+    }
+  })
+})
+
 describe('R24: what find says about itself is what it does', () => {
   // The words that sent the review of step 4d to unrelated cards: a hit is also a word inside a
   // longer word, and the words may be on different lines of one card.

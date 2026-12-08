@@ -139,6 +139,36 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     expect(exit.timedOut).toBe(false)
   }, 30_000)
 
+  it('Read-only hint: every tool in tools/list carries annotations exactly { readOnlyHint: true }, and its name, description and inputSchema are TOOLS’s', async () => {
+    const dir = makeTempDir('yuriful-mcp-hint-')
+    makeMcpVault(dir)
+    const server = launchMcp(dir)
+    await server.initialize()
+
+    const listRes = await server.request('tools/list', {})
+    expect(listRes.error).toBeUndefined()
+    expect(isRecord(listRes.result)).toBe(true)
+    if (!isRecord(listRes.result)) return
+    const wireTools = listRes.result.tools
+    expect(Array.isArray(wireTools)).toBe(true)
+    if (!Array.isArray(wireTools)) return
+    expect(wireTools).toHaveLength(5)
+    expect(wireTools.map((t: unknown) => (isRecord(t) ? t.name : undefined))).toEqual(TOOLS.map((t) => t.name))
+
+    for (const [i, expected] of TOOLS.entries()) {
+      // Exactly these four fields: no other hint inside annotations, and no title beside them.
+      expect(wireTools[i], `${expected.name} as tools/list gives it`).toStrictEqual({
+        name: expected.name,
+        description: expected.description,
+        inputSchema: expected.inputSchema,
+        annotations: { readOnlyHint: true },
+      })
+    }
+
+    const exit = await server.closeInputAndWait()
+    expect(exit.timedOut).toBe(false)
+  }, 30_000)
+
   it('R40: tools/call for list_boards and read_item return one text item matching callTool with isError absent or false', async () => {
     const dir = makeTempDir('yuriful-mcp-call-')
     makeMcpVault(dir)
