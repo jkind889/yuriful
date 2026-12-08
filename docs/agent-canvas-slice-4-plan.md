@@ -828,6 +828,29 @@ Built by Opus on `73a85d1f`, from the 34 tests of Neon and the two sections abov
 
 **Checks on the merged tree,** by the coordinator: lint, typecheck and build clean; unit tests 171 files, 4,049 passed, 48 skipped; the whole browser suite on port 5251, 1,273 passed.
 
+## Review of 4e
+
+### First review, by using it
+
+Sol on xhigh, on `99283ad7`, in its own copy, in Chromium on Windows at 1,280 and 480 px, on a folder of seven boards made through the app (two sharing a title, an image with a caption, a heading and a list, a rotated card, a locked one, one far from the origin, 62 cards holding one word, a file that cannot be read). The priorities are the coordinator’s.
+
+| Finding | Priority | Why | What was done |
+| --- | --- | --- | --- |
+| Rename a row and click the search field to finish: when the rename’s answer comes the focus is pulled from the field to the renamed row’s link, and what is typed next goes nowhere | Medium | Finishing a rename by clicking the next thing wanted is ordinary, and the field has to be clicked twice. The title is saved. The cause is the list’s rule of step 3c-2 that puts the focus at a fixed place after every action, which was meant for a person left nowhere | Being fixed, tests first: the focus goes to its fixed place only when the person has not meanwhile put it on something else (rules G1 to G4 below) |
+| Delete a board, search for words it held, and press Restore in the line at the foot while the results show: the board comes back and "Nothing found for …" stays until the next search | Low | Needs a delete, a search and the undo of the delete in that order with the notice still up; Enter in the field puts it right | Dismissed; known limit. The alternative: an answered action asks the search again; in the review round of another change it costs little |
+| `ΚΟΣ` does not find `ΚΟΣΜΟΣ`: a capital sigma at the end of the words typed becomes the last-letter sigma in small letters | Low | Greek typed in capitals and cut at a sigma; one more letter finds it. The comparing is step 4b’s | Dismissed; known limit |
+| A frame nearly as wide as the window at 5% zoom, opened by its hit, has its edges out of view; a frame 9,000 units wide in a window of 480 px too | Low | An unusual size: the view cannot zoom out past 5%, and the page under the header is 720 px wide at least | Dismissed; known limit |
+| After Enter, the results of the earlier words stay and can be clicked until the answer comes | Low | The answer comes in milliseconds; it was held back to show this | Dismissed; known limit |
+| `/boards?q=` opened with nothing after it keeps `?q=` in the address | Low | An address edited by hand; nothing else differs | Dismissed |
+| A quoted phrase of 163 characters is found and not marked; a search of 20,000 characters says "Can’t reach Yuriful." | Low | Neither is something a person types | Dismissed; known limits |
+| README: a title hit opens the board without going to a card | Wording | True of the app and unsaid | Said in the README, checked against the code by the coordinator |
+
+What held: words in any order, capitals, parts of words, straight and curly quotes, accents, Japanese, punctuation and `&`, `#`, `%`, `+`; one request for fast typing, Enter at once; paste, Escape, Backspace and the ×; hits of every kind by click, keyboard, Ctrl-click and the middle button; rotated and locked cards; a board left at 745% opening its card whole at 221%; the status going from "Loading…" to "Saved to …" as on any open, no write sent, the folder’s files and history the same byte for byte; reload, Back and Forward; an edit and its undo on the card landed on; search after delete, duplicate and New board; an edit in another tab found once saved; Yuriful stopped and started; no search without a folder.
+
+About the look, for the owner with the drawing: the results follow it closely and are easy to scan, also at 480 px. With more than 50 hits the reviewer wanted to know of the cap before scrolling to the foot, where the sentence stands. Where a card lands between the panels at 1,280 px felt right.
+
+**The fix’s rules.** G1. When the answer to an action comes, the focus goes where points 4 to 9 of step 3c-2 say only if the person has not meanwhile put it on something else on the page they can use: a field, a link, a button. If they have, it stays there. G2. "Not meanwhile" means the focus is on nothing, or still on the thing that started the action and is about to go or be disabled. G3. Escape in the rename field and Enter on an unchanged title put the focus on the row’s Actions button, as before. G4. Nothing else changes.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
@@ -838,7 +861,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Started after step 3b of Slice 3 was settled, since both change what a save does and what rename and delete do. Open points settled under "Settled before the tests of 4c were written". *Done.*
 - **4d: agent tools** (R40, R41). *Done.* After 4b; touches nothing Slice 3 touches.
-- **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled. *Drawn in `docs/agent-canvas-board-search-drawing.html`, which the owner has yet to see; see "Settled before the tests of 4e were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 4e was built"); its review is open.*
+- **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled. *Drawn in `docs/agent-canvas-board-search-drawing.html`, which the owner has yet to see; see "Settled before the tests of 4e were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 4e was built"); the review by use found one thing to fix, which is being fixed, and the second review is under way (see "Review of 4e").*
 
 **Alongside Slice 3:** 4a runs beside 3-0 and 3a, 4b and 4d beside 3b, then 4c, then 3c and 3d, then 4e. At most four agents at once, as the owner approved.
 
