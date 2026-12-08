@@ -818,6 +818,27 @@ What held, run: a rename kept by following another board’s link (also one that
 
 **Nothing above low: step 3c is done.** Reviewers of 3c-2: Sol three times (by use and by reading on `cc10c3b4`, on the Mac on `b6e7a029`).
 
+## Review of 3d
+
+### First review, by using it
+
+Sol on xhigh, on `df1d2941`, in its own copy, in Chromium on Windows at 1,280, 800 and 480 px, in folders of about ten boards. The priorities are the coordinator’s. No second review by reading was ordered: the menu writes nothing (decided by the coordinator).
+
+| Finding | Priority | Why | What was done |
+| --- | --- | --- | --- |
+| Rename the board in the name field and click Boards at once: the menu’s answer is from before the rename is saved, so the marked row has the old name, and once the save lands its link is the old address, which no longer has a board | Medium | Renaming a board and then reaching for the menu is ordinary, and the row under the ✓ is visibly not the board in the header. Nothing is lost | Being fixed, tests first: while the menu is open, the marked row shows the tab’s own name and links to the tab’s own address (rules F1 to F4 below) |
+| By keyboard, open Appearance, go back to Boards with Shift+Tab and open it too: Escape closes Appearance and leaves Boards showing with the focus outside it, and Delete then removes the selected note | Low | Needs two panels opened one after the other by keyboard without closing the first; a click on any of them closes the others. Undo brings the note back. Keys reaching the board from a header button is how the header already was | Dismissed; known limit. The alternative: the Boards menu closes when the focus leaves it; one review round |
+| The item under the pointer and the item with the keyboard’s focus look the same; forced colours show no focus | Low | As in the list’s row menu ("Review of 3c-2"). The second review in a row to say it, both times low, in two menus that share their keys: an early sign, told to the owner | Dismissed; known limit. The alternative, for both menus at once: the pointer moves the focus, so one item is ever marked, and the focused item gets an outline that forced colours keep; one review round |
+| Two boards that share a title of some 90 characters: the title and the file name are both cut short and the two rows look the same | Low | Needs two boards with the same long title; All boards tells them apart, and the full file name is the row’s description for a screen reader | Dismissed; known limit |
+| The list’s answer held back, and Tab pressed before it comes: the menu opens and takes the focus back | Low | The answer comes from this computer in milliseconds | Dismissed |
+| Ctrl+A with the menu open selects the words on the page | Low | Needs a board shortcut pressed while the menu is open; nothing changes and a click clears it | Dismissed; known limit |
+
+What held: the eight boards and the two links, the mark through switches, a first save, Back and Forward; every key with Boards alone open; Ctrl-click and the middle button; a note, a title half typed and a dropped image against an immediate switch, with the browser’s warning both ways; the button off while a text is edited or an image cropped; the menu showing boards made, renamed and deleted in another tab; read-only boards; Yuriful stopped and started; no button without a folder or on a tab whose board could not be loaded; the list’s row menu and its actions as before.
+
+About the look, for the owner with the drawing: the menu matches it, and at 1,280 px the arrow stands far from a short name such as "Sleeves", at the end of the name field, which makes it less plain what it is for before the first click. At 800 px in a folder named "Sleeve Studio" the save status wrapped onto four lines; whether this commit made that worse is being checked.
+
+**The fix’s rules.** F1. While the menu is open, the row marked as the open board when the answer came is the tab’s own board: it shows the name the header’s field has now and links to the tab’s own address as it is now, and stays marked when that address changes under it. F2. Every other row is as the answer gave it; nothing is asked for again while the menu is open. F3. When the tab’s board was not among the eight, no row is marked. F4. Nothing else about the menu changes.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
@@ -826,7 +847,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days; saves that say which board they are for). *Done.*
 - **3c: addresses and the list page**, in two commits, 3c-1 and 3c-2 (see "Settled before the tests of 3c were written"). *3c-1 is done, with the owner's answer about a new board's name: reviewed three times, nothing above low left ("Review of 3c-1"). 3c-2: see "Settled before the tests of 3c-2 were written"; the tests of its rules are written (42, by Neon) and it is built (see "Settled while 3c-2 was built"); both reviews found nothing above low (see "Review of 3c-2"). The pass on a Mac found nothing above low either: step 3c is done.* (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
-- **3d: the menu in the header** (B16 to B18). *Drawn in `docs/agent-canvas-board-menu-drawing.html`, which the owner has yet to see; see "Settled before the tests of 3d were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 3d was built"); its review is open.*
+- **3d: the menu in the header** (B16 to B18). *Drawn in `docs/agent-canvas-board-menu-drawing.html`, which the owner has yet to see; see "Settled before the tests of 3d were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 3d was built"); the review by use found one thing to fix, which is being fixed (see "Review of 3d").*
 
 **Review:** Sol on xhigh, in its own copy, after each commit: first by using it as a person would (make five boards, rename them, open two in two tabs, delete and restore, do it again on a Mac with the folder shared), then adversarially for 3a and 3b, which touch saving, and for 3c-1, which changes how a tab's store finds its board. The pass on a Mac for step 3c is made once, after 3c-2, when the list has its actions (decided by the coordinator on 8 December 2026: the same ground would otherwise be walked twice). Findings are triaged with the `review-triage` skill.
 
