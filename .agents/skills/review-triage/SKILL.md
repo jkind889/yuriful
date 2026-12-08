@@ -71,6 +71,7 @@ Reviewing of a step stops when a review comes back with nothing above low priori
 
 - A fix gets a re-review. Keep it narrow: the fix's own rules tried by hand, a look for something the fix broke next to it, and any sentences changed in the documents.
 - A fix that changes only tests or documents gets one round.
+- A change to wording only needs no review: a sentence the app shows or writes, with the test that holds it, and no change to what the app does. The coordinator checks it against the code and reports it.
 - Do not ask a reviewer to rerun checks you have just run on the same commit. A deterministic check proves nothing the second time.
 - Rounds are not dropped to save time. The first review, by someone using the product as a person would, stays; so does the adversarial review for anything that touches saving or stored data. What ends the reviewing is the result, not the clock.
 - A review cut short has cleared nothing: resume it or replace it.
