@@ -589,6 +589,20 @@ By the coordinator, on `1ad12bab`, while the owner was away. Step 3d is the menu
 
 **For the owner, decisions taken while you were away:** the open board is marked only when it is among the eight most recently changed, and is not added as a ninth; the menu waits for the list's answer before it opens, with no "loading" line; the button is disabled while you edit a text or crop, like Frames.
 
+## Settled while the tests of 3d were written
+
+The tests were written by Neon on `e2a87e1a`: 11 unit tests of `menuRows` in `src/model/boardMenu.rules.test.ts`, and 23 browser tests in `e2e/boardMenu.spec.ts`, run on the three kinds of folder, with their helpers in a new `e2e/boardMenuPages.ts`. Neon cannot run tests; the implementer runs them and reports each one that has to change. Seven things were unclear to the writer, settled here by the coordinator:
+
+1. **A row is named by the board's name alone.** Its file name or its reason is inside the row and described to a screen reader, but is not part of the name; the mark of the open board is hidden from a screen reader, which is told by `aria-current`.
+2. **A row already named by its file never shows the file a second time** (two boards with empty titles would otherwise each show it twice). The implementer adds that case to the unit tests. The list page has the same doubling for such a pair; it is left as it is.
+3. **The menu that says "Can’t reach Yuriful."** has the focus itself, there being no item; Escape closes it and returns to the button as always.
+4. **On a new board nothing in the menu is marked** as the page you are on, "New board" included.
+5. **The line before "New board"** is not tested: how it is drawn belongs to the look.
+6. **A click or Enter on an item closes the menu** as it follows the link, so a menu is not left open when the browser's leave warning is turned down. A click that opens a new tab leaves it open (point 5).
+7. **The helper that hides the two other boards from a test** (`ownBoardsOnly` in `e2e/vaultProcess.ts`) throws when Yuriful is stopped. The tests work round it; the implementer may make the helper pass the refusal on and drop the workaround.
+
+Also from the tests, for the implementer: the menu follows the board's file as it changes in place (after a new board's first save and after a rename), not only the address the page opened with; and the keys the open menu takes do not reach the canvas.
+
 ## Settled while 3c-1 was built
 
 Built by Opus from the tests of its rules (52, by Neon; none had to change), on `b4fff795`; brought onto the commits since with a three-way merge that needed nothing settled by hand. Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (159 files, 3,856 passed, 48 skipped) and the whole browser suite (1,027 passed).
@@ -712,7 +726,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days; saves that say which board they are for). *Done.*
 - **3c: addresses and the list page**, in two commits, 3c-1 and 3c-2 (see "Settled before the tests of 3c were written"). *3c-1 is done, with the owner's answer about a new board's name: reviewed three times, nothing above low left ("Review of 3c-1"). 3c-2: see "Settled before the tests of 3c-2 were written"; the tests of its rules are written (42, by Neon) and it is being built.* (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
-- **3d: the menu in the header** (B16 to B18). *Drawn in `docs/agent-canvas-board-menu-drawing.html`, which the owner has yet to see; see "Settled before the tests of 3d were written". It starts when 3c-2 is settled.*
+- **3d: the menu in the header** (B16 to B18). *Drawn in `docs/agent-canvas-board-menu-drawing.html`, which the owner has yet to see; see "Settled before the tests of 3d were written". The tests of its rules are written (34, by Neon). The build starts when 3c-2 is settled.*
 
 **Review:** Sol on xhigh, in its own copy, after each commit: first by using it as a person would (make five boards, rename them, open two in two tabs, delete and restore, do it again on a Mac with the folder shared), then adversarially for 3a and 3b, which touch saving, and for 3c-1, which changes how a tab's store finds its board. The pass on a Mac for step 3c is made once, after 3c-2, when the list has its actions (decided by the coordinator on 8 December 2026: the same ground would otherwise be walked twice). Findings are triaged with the `review-triage` skill.
 
