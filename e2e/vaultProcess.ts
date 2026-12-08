@@ -268,7 +268,16 @@ export async function ownBoardsOnly(context: BrowserContext): Promise<void> {
   await context.route(
     (url) => url.pathname === '/api/boards',
     async (route) => {
-      const response = await route.fetch()
+      // Playwright makes this request itself, from the test's process, over connections it keeps open
+      // between requests. The vault's server closes a connection left idle for about 6 seconds (Node's
+      // keep-alive of 5 seconds, plus its 1-second margin). A list request sent just as that happens,
+      // or while this process is too busy to have noticed the close, goes out on the closed connection
+      // and fails with `read ECONNRESET`: a browser would quietly resend it, `route.fetch()` does not.
+      // The reload of the image test in vaultCannotWrite.spec.ts asks for the list about 5.8 seconds
+      // after the page's first request when run alone, so under the whole suite's load it met that moment.
+      // `Connection: close` has the server close each of these connections after its answer, so none
+      // is kept to be reused. Only this request changes; the browser's own requests are left as they are.
+      const response = await route.fetch({ headers: { ...route.request().headers(), connection: 'close' } })
       let list: BoardList | null = null
       try {
         list = (await response.json()) as BoardList

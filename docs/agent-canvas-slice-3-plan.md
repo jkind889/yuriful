@@ -989,3 +989,15 @@ Sol on xhigh, on `c58afe7a`, in its own copy, in one narrow round by use: 24 boa
 What held: a pointer at rest leaving the focus where the keys put it, through opening, scrolling with the wheel, resizing and zooming; a move of one pixel taking it back; the separator line, and leaving the menu, keeping the last item; Enter following the one highlight in every mix tried, also with the pointer over Rename and the focus on Delete, and the other way round; each of the ten links of the Boards menu at both widths, the unreadable board among them; plain clicks, clicks with Ctrl, Shift and the middle button, a click without a move, a press dragged off an item, a double click on the button, taps on a touch screen, Tab, Shift+Tab and Escape; the marked row; "Can’t reach Yuriful."; the Appearance menu, the Jump to… panel and the layer list looking as before; forced colours the same as before. All twelve new tests failed with the `:hover` line put back, and with `mouseenter` in place of `pointermove`.
 
 **Nothing above low: this is done.**
+
+## After the slice: the browser test that failed now and then
+
+Twice in a run of the whole browser suite (on `a77a399d` and on `c58afe7a`) one test failed, the same one, and never when its spec ran alone: `e2e/vaultCannotWrite.spec.ts:374` in the folder kind "other boards after", with `route.fetch: read ECONNRESET` in the helper `ownBoardsOnly` (`e2e/vaultProcess.ts`). The owner asked for it to be fixed on 8 December 2026.
+
+**The cause,** found by Opus and shown outside the suite: the helper asks for the board list itself, from the test’s process, over connections Playwright keeps open between requests. The vault’s server closes a connection left idle for about six seconds (Node’s keep-alive of five, and its margin of one). That test’s reload asks for the list about 5.8 seconds after the page’s request before it when run alone, so under the load of the whole suite the request sometimes went out on a connection the server had just closed. The coordinator had guessed that the refused upload closed the connection; it plays no part. With a client that keeps connections open, a request sent at the server’s closing time failed 5 times in 7; with Playwright’s own client 1 in 6 and 1 in 20, with the suite’s exact message.
+
+**Not something a person meets:** the failing request exists only in the helper. A browser makes its own requests and sends one again by itself when a kept connection turns out closed.
+
+**The fix,** in the helper alone: its request is sent with `Connection: close`, so the server closes each of those connections after its answer and none is left to be reused. With it the probes failed 0 in 7, 0 in 6 and 0 in 20. What the helper filters is unchanged, and no check, wait or retry setting was changed. The failing test itself was never made to fail on demand; the evidence is the probe before and after.
+
+Checked by the coordinator on the merged tree: lint, typecheck, and the whole browser suite (1,315 passed). The implementer also ran the spec five times over (100 passed). The unit tests were not run: no file they read changed.
