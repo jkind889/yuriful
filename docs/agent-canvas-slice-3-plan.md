@@ -626,6 +626,33 @@ The tests were written by Neon on `e2a87e1a`: 11 unit tests of `menuRows` in `sr
 
 Also from the tests, for the implementer: the menu follows the board's file as it changes in place (after a new board's first save and after a rename), not only the address the page opened with; and the keys the open menu takes do not reach the canvas.
 
+## Settled while 3d was built
+
+Built by Opus on `b6e7a029`, from the 34 tests of Neon and the two sections above, and merged by the coordinator. It was started when both reviews of 3c-2 on Windows had found nothing above low and while the pass on a Mac was still out: the menu is in the header of an open board and touches nothing of the list page that pass was looking at (decided by the coordinator, 8 December 2026). What the build decided, all small:
+
+1. The button is hidden on every tab that opened unable to reach Yuriful, also when the folder answered and only the board’s own load did not (B18’s words). A test holds it.
+2. The button is there as soon as the folder is known, before the board has loaded, so that the name does not shift when it arrives.
+3. Home and End jump to the first and last item, as in the list’s row menu; the two menus now share their keys in `src/ui/menuKeys.ts`, and the list behaves as it did.
+4. A click with Shift or Alt leaves the menu open, as one with Ctrl or Cmd does: the browser opens a window or downloads.
+5. Copy, cut and paste do nothing to the board while the menu has the focus, as with the Jump to… panel; the menu’s keys do not reach the canvas.
+6. After a click or Enter on an item the focus is on the button. It shows only when the leave warning is turned down.
+7. A second press while the list is being asked for sets the answer aside; so does starting to edit a text or crop.
+8. The board the tab is on is read from the page’s address, which follows the file after a first save and a rename.
+9. The menu is 300 px wide and never wider than the window less 32 px.
+10. The list’s words for a board that cannot be opened, its order and its naming moved to `src/model/boardAddress.ts` (`WHY`, `byChange`, `rowName`) for both to use.
+
+**Following an item with work not yet saved** is what following any link on the page already was: a name half typed is taken in, the closing save of rule 36 is sent as the page goes, and with a save held up the browser asks before leaving. The builder ran both ways: an edit made just before switching reached the folder; with a save held up, turning the warning down kept the board, and accepting it left with the edit saved.
+
+**Tests changed by the build,** none weakened: in the held-save test the second note was placed inside the first note’s box and is moved, and "close the menu if it is still open" became "the menu is closed" (point 6 of the section above). Added: one unit test that a board named by its file never shows the file twice; browser tests that there is no button when only the board’s own load failed, that the open menu’s keys leave a selected note where it is, that the file name or the reason is an item’s description and not in its name, and that the "Can’t reach Yuriful." menu has the focus. That makes 12 unit tests and 25 browser tests. The builder did not run the tests before building; the breaks below show that they notice.
+
+**Breaks made on purpose by the builder,** each restored: the button shown without a folder (the plain development server test fails); the open board not marked (5 unit, 11 browser tests); nine boards shown (4 unit, 2 browser); the button enabled while a text is edited (1); the menu opened empty before the answer (3); an item’s name holding its file or reason (3); the menu’s keys reaching the canvas, the button shown when the board’s own load failed, the unreachable menu not focused, no description on the rows, the file shown twice (the test added for each).
+
+**By hand,** by the builder, on a temporary folder of ten boards on port 5244, at 1,280 and 480 px, by mouse and by keyboard alone. The coordinator looked at the screenshots against the drawing’s four states: they match. At 480 px the name field and the button end before the save area begins; the page under the header keeps its width of at least 720 px as before, so the save status is off to the right there.
+
+**Checks on the merged tree,** by the coordinator: lint, typecheck and build clean; unit tests 165 files, 3,996 passed, 48 skipped; the whole browser suite on port 5251, 1,222 passed.
+
+**Known limits recorded in the README:** a board renamed in another tab is not marked in this tab’s menu until the tab is reloaded; a window shorter than about 380 px cuts the menu’s foot off.
+
 ## Settled while 3c-1 was built
 
 Built by Opus from the tests of its rules (52, by Neon; none had to change), on `b4fff795`; brought onto the commits since with a three-way merge that needed nothing settled by hand. Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (159 files, 3,856 passed, 48 skipped) and the whole browser suite (1,027 passed).
@@ -799,7 +826,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days; saves that say which board they are for). *Done.*
 - **3c: addresses and the list page**, in two commits, 3c-1 and 3c-2 (see "Settled before the tests of 3c were written"). *3c-1 is done, with the owner's answer about a new board's name: reviewed three times, nothing above low left ("Review of 3c-1"). 3c-2: see "Settled before the tests of 3c-2 were written"; the tests of its rules are written (42, by Neon) and it is built (see "Settled while 3c-2 was built"); both reviews found nothing above low (see "Review of 3c-2"). The pass on a Mac found nothing above low either: step 3c is done.* (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
-- **3d: the menu in the header** (B16 to B18). *Drawn in `docs/agent-canvas-board-menu-drawing.html`, which the owner has yet to see; see "Settled before the tests of 3d were written". The tests of its rules are written (34, by Neon). The build starts when 3c-2 is settled.*
+- **3d: the menu in the header** (B16 to B18). *Drawn in `docs/agent-canvas-board-menu-drawing.html`, which the owner has yet to see; see "Settled before the tests of 3d were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 3d was built"); its review is open.*
 
 **Review:** Sol on xhigh, in its own copy, after each commit: first by using it as a person would (make five boards, rename them, open two in two tabs, delete and restore, do it again on a Mac with the folder shared), then adversarially for 3a and 3b, which touch saving, and for 3c-1, which changes how a tab's store finds its board. The pass on a Mac for step 3c is made once, after 3c-2, when the list has its actions (decided by the coordinator on 8 December 2026: the same ground would otherwise be walked twice). Findings are triaged with the `review-triage` skill.
 

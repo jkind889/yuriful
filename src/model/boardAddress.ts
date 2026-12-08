@@ -1,6 +1,7 @@
 /**
- * Board addresses and the words of the board list (agent canvas, Slice 3 plan, B1 to B9 and
- * "Settled before the tests of 3c were written", points 1 to 5). Pure: no browser, no storage.
+ * Board addresses and the words of the board list and of the menu in the header (agent canvas,
+ * Slice 3 plan, B1 to B10, B16 and "Settled before the tests of 3c were written", points 1 to 5;
+ * "Settled before the tests of 3d were written", point 3). Pure: no browser, no storage.
  */
 import type { BoardRow } from '../persistence/vaultApi.ts'
 
@@ -118,4 +119,54 @@ export function rowActions(state: BoardRow['state']): RowAction[] {
     case 'newer':
       return []
   }
+}
+
+/** B10 and point 7 of 3c: why a board that is not `ok` cannot be opened for editing, in the list and the menu. */
+export const WHY: Record<Exclude<BoardRow['state'], 'ok'>, string> = {
+  unreadable: 'can’t be read',
+  newer: 'saved by a newer Yuriful',
+  busy: 'open in another program',
+}
+
+/** B8: most recently changed first, the same moment in file-name order. */
+export const byChange = (a: BoardRow, b: BoardRow): number => b.changed - a.changed || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)
+
+/** What a board is called in the list and the menu: its title, or its file when it has none to show (point 7 of 3c). */
+export const rowName = (row: BoardRow): string => (row.state === 'ok' && row.title ? row.title : row.file)
+
+/** How many boards the menu in the header shows (B16). */
+export const MENU_BOARDS = 8
+
+/** A board in the menu in the header (B16; 3d, point 3). `why` is null for a board that opens for editing. */
+export interface MenuRow {
+  file: string
+  name: string
+  address: string
+  current: boolean
+  showFile: boolean
+  why: string | null
+}
+
+/**
+ * B16, 3d point 3: the list's own order cut at eight. `openFile` is the board the tab is on (null on a
+ * new board), marked only when it is among the eight. A shared title shows the file over the whole
+ * folder, not only the eight; a row already named by its file never shows it a second time (3d,
+ * "Settled while the tests were written", point 2).
+ */
+export function menuRows(rows: readonly BoardRow[], openFile: string | null): MenuRow[] {
+  const withFile = showsFile(rows)
+  return [...rows]
+    .sort(byChange)
+    .slice(0, MENU_BOARDS)
+    .map((row) => {
+      const name = rowName(row)
+      return {
+        file: row.file,
+        name,
+        address: addressOf(row.file),
+        current: row.file === openFile,
+        showFile: withFile.has(row.file) && name !== row.file,
+        why: row.state === 'ok' ? null : WHY[row.state],
+      }
+    })
 }

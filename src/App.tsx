@@ -24,6 +24,8 @@ export default function App() {
   const [editor, setEditor] = useState<Editor | null>(null)
   const [list, setList] = useState<ListView | null>(null)
   const [nameNew, setNameNew] = useState(false)
+  // B18: the menu in the header is there only for a board kept in a folder; this is that folder's key.
+  const [folder, setFolder] = useState<{ vault?: string } | null>(null)
   const state = useEditorState(editor)
 
   useEffect(() => {
@@ -45,6 +47,7 @@ export default function App() {
       ed = new Editor(el, choice.store, assets, undefined, { place: choice.kind === 'vault' ? choice.folder : undefined })
       setEditor(ed)
       setNameNew(choice.kind === 'vault' && choice.isNew === true)
+      setFolder(choice.kind === 'vault' ? { ...(choice.vault !== undefined && { vault: choice.vault }) } : null)
       void ed.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined)
     })
     return () => {
@@ -66,7 +69,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header editor={editor} nameNew={nameNew} />
+      <Header editor={editor} nameNew={nameNew} folder={folder} />
       <main
         className={`workspace${state?.handActive ? ' is-hand' : ''}`}
         data-board-pattern={style.pattern}

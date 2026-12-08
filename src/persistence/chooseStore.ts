@@ -34,10 +34,11 @@ export type Opening = (decode: (asset: StoredAsset) => Promise<unknown>) => Prom
 /**
  * `address`: the address that replaces the one the page opened at (point 3), when the page was given
  * a place. `list`: the board list of a vault (B5, B8 to B15), with the rows it was chosen from and, for
- * an address with no board behind it, the name typed.
+ * an address with no board behind it, the name typed. `vault`: the folder's key, sent with the list
+ * when the menu in the header asks for it again (B17, rule 28c).
  */
 export type StoreChoice =
-  | { kind: 'vault'; store: BoardStore; folder: string; opening?: Opening; address?: string; isNew?: boolean }
+  | { kind: 'vault'; store: BoardStore; folder: string; vault?: string; opening?: Opening; address?: string; isNew?: boolean }
   | { kind: 'list'; folder: string; vault: string | null; rows: BoardRow[]; deleted: DeletedRow[]; missing?: string; address?: string }
   | { kind: 'browser'; store: BoardStore; opening?: Opening }
   | { kind: 'unreachable'; store: BoardStore }
@@ -159,7 +160,8 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
       if (route.kind === 'new') at.isNew = true
     } else store = (opts.vaultStore ?? httpStoreFor)(info)
     // Point 1: only a vault that answered it has no board looks at the browser's storage; one with a board, in any state, never does.
-    if (boards > 0) return { kind: 'vault', store, folder: info.folder, ...at }
+    const key = typeof info.vault === 'string' ? { vault: info.vault } : {}
+    if (boards > 0) return { kind: 'vault', store, folder: info.folder, ...key, ...at }
     const opening: Opening = async (decode) => {
       const marks = storage()
       const copy = { folder: info.folder, vault: store, browser: opts.browserBoard ?? existingBrowserStore, decode, marks, now: opts.now }
@@ -167,7 +169,7 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
       const mark = marks ? readCopiedMark(marks) : null
       return mark ? offerCopy(mark, copy) : openingOf(await firstCopy(copy))
     }
-    return { kind: 'vault', store, folder: info.folder, opening, ...at }
+    return { kind: 'vault', store, folder: info.folder, ...key, opening, ...at }
   }
   if (isVaultRefusal(body)) return { kind: 'unreachable', store: unreachableStore }
   const store = (opts.browserStore ?? (() => new IndexedDbBoardStore()))()

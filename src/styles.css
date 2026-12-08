@@ -113,6 +113,123 @@ button:disabled {
 .title-input::placeholder {
   color: var(--muted);
 }
+/* The name field and, with a folder, the Boards button at its end (B16). */
+.title-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.title-field .title-input {
+  flex: 1;
+  min-width: 0;
+}
+.board-menu {
+  flex: none;
+}
+.board-menu-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: #4a5268;
+}
+.board-menu-button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.board-menu-button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+.board-menu-button:disabled {
+  opacity: 0.45;
+}
+/* Under the name field, its right edge on the button's. */
+.board-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+.board-menu-list:focus {
+  outline: none;
+}
+.board-menu-list [role='menuitem'] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  color: var(--text);
+  text-decoration: none;
+}
+.board-menu-list [role='menuitem']:hover,
+.board-menu-list [role='menuitem']:focus {
+  background: var(--accent-soft);
+  outline: none;
+}
+.board-menu-mark {
+  flex: none;
+  width: 12px;
+  color: var(--accent-strong);
+  font-size: 12px;
+}
+.board-menu-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-menu-board.here .board-menu-name {
+  font-weight: 650;
+}
+.board-menu-file {
+  flex: none;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.board-menu-why {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--warn);
+}
+.board-menu-line {
+  margin: 5px 4px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.board-menu-list .board-menu-go {
+  padding-left: 30px;
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.board-menu-said {
+  margin: 0;
+  padding: 8px 10px;
+  color: #3a4257;
+}
 .save-area {
   justify-self: end;
   display: flex;

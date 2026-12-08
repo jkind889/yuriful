@@ -4,7 +4,9 @@ import { boardLocked } from '../editor/Editor.ts'
 import type { Editor } from '../editor/Editor.ts'
 import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import type { SaveState } from '../model/types.ts'
+import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
 import { AppearanceMenu } from './AppearanceMenu.tsx'
+import { BoardMenu } from './BoardMenu.tsx'
 import { CanvasOptionsMenu } from './CanvasOptionsMenu.tsx'
 import { FrameNavigator, FrameTour } from './FrameNavigation.tsx'
 import { useEditorState } from './useEditorState.ts'
@@ -35,8 +37,12 @@ export function describeSave(s: SaveState, place?: string): StatusView {
   }
 }
 
-/** `nameNew`: a new board of a folder (B4), whose name is selected and ready to type once it has opened. */
-export function Header({ editor, nameNew = false }: { editor: Editor | null; nameNew?: boolean }) {
+/**
+ * `nameNew`: a new board of a folder (B4), whose name is selected and ready to type once it has opened.
+ * `folder`: the folder the board is kept in, with its key; null for this browser's storage, and for a tab
+ * that could not reach Yuriful as it started (B18).
+ */
+export function Header({ editor, nameNew = false, folder = null }: { editor: Editor | null; nameNew?: boolean; folder?: { vault?: string } | null }) {
   const state = useEditorState(editor)
   const title = state?.title ?? ''
   const titleField = useRef<HTMLInputElement>(null)
@@ -66,6 +72,8 @@ export function Header({ editor, nameNew = false }: { editor: Editor | null; nam
   }
 
   const status = state ? describeSave(state.save, editor?.place) : describeSave({ kind: 'loading' })
+  // B18: with a folder, except on a tab that opened read-only because Yuriful could not be reached.
+  const boardMenu = folder !== null && editor !== null && state?.readOnly !== STARTUP_UNREACHABLE_MESSAGE
 
   return (
     <header className="header">
@@ -74,21 +82,24 @@ export function Header({ editor, nameNew = false }: { editor: Editor | null; nam
         {editor && state?.ready && <FrameNavigator editor={editor} state={state} />}
         {editor && state?.ready && <FrameTour editor={editor} state={state} />}
       </div>
-      <input
-        ref={titleField}
-        key={title}
-        className="title-input"
-        aria-label="Board title"
-        defaultValue={title}
-        placeholder="Untitled board"
-        maxLength={120}
-        spellCheck={false}
-        disabled={!state?.ready || boardLocked(state)}
-        onBlur={(e) => commitTitle(e.currentTarget)}
-        onKeyDown={onTitleKey}
-        onFocus={(e) => e.currentTarget.select()}
-        {...{ [SETTLE_ON_LEAVE]: '' }}
-      />
+      <div className="title-field">
+        <input
+          ref={titleField}
+          key={title}
+          className="title-input"
+          aria-label="Board title"
+          defaultValue={title}
+          placeholder="Untitled board"
+          maxLength={120}
+          spellCheck={false}
+          disabled={!state?.ready || boardLocked(state)}
+          onBlur={(e) => commitTitle(e.currentTarget)}
+          onKeyDown={onTitleKey}
+          onFocus={(e) => e.currentTarget.select()}
+          {...{ [SETTLE_ON_LEAVE]: '' }}
+        />
+        {boardMenu && <BoardMenu vault={folder.vault} disabled={!!state && (state.editingText || state.cropping)} />}
+      </div>
       <div className="save-area">
         {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}
         <CanvasOptionsMenu editor={editor} />

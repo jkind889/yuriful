@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { addressOf, dayOf, rowActions, showsFile, whenChanged } from '../model/boardAddress.ts'
+import { addressOf, byChange, dayOf, rowActions, rowName, showsFile, whenChanged, WHY } from '../model/boardAddress.ts'
 import type { RowAction } from '../model/boardAddress.ts'
 import { normalizeTitle } from '../model/doc.ts'
 import { boardList } from '../persistence/chooseStore.ts'
@@ -8,22 +8,10 @@ import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
 import { actionRefusal, sendAction } from '../persistence/listActions.ts'
 import type { Shown } from '../persistence/listActions.ts'
 import type { BoardList as BoardListAnswer, BoardRow, DeletedRow } from '../persistence/vaultApi.ts'
-
-/** B10 and point 7: why a board that is not `ok` cannot be opened for editing. */
-const WHY: Record<Exclude<BoardRow['state'], 'ok'>, string> = {
-  unreadable: 'can’t be read',
-  newer: 'saved by a newer Yuriful',
-  busy: 'open in another program',
-}
+import { menuKeyDown } from './menuKeys.ts'
 
 /** Step 3c-2, point 2: the words of each action in a row's menu. */
 const ACTION_WORDS: Record<RowAction, string> = { rename: 'Rename', duplicate: 'Duplicate', delete: 'Delete' }
-
-/** B8: most recently changed first, the same moment in file-name order. */
-const byChange = (a: BoardRow, b: BoardRow) => b.changed - a.changed || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)
-
-/** What a row's link is named: its title, or its file when it has none to show (point 7 of 3c). */
-const nameOfRow = (row: BoardRow): string => (row.state === 'ok' && row.title ? row.title : row.file)
 
 type Props = { failed: true } | { failed?: false; folder: string; vault: string | null; rows: BoardRow[]; deleted?: DeletedRow[]; missing?: string }
 
@@ -181,7 +169,7 @@ export function BoardList(props: Props) {
     if (action === 'rename') {
       setMenu(null)
       setEditing(row.file)
-    } else void act({ file: row.file, name: nameOfRow(row), action })
+    } else void act({ file: row.file, name: rowName(row), action })
   }
 
   /** Enter, or leaving the field: the title through the name field's rule; nothing is sent when it is the title already (point 4). */
@@ -192,7 +180,7 @@ export function BoardList(props: Props) {
     if (title === row.title) {
       setEditing(null)
       focusNext({ to: 'actions', file: row.file })
-    } else void act({ file: row.file, name: nameOfRow(row), action: 'rename' }, title)
+    } else void act({ file: row.file, name: rowName(row), action: 'rename' }, title)
   }
   const cancel = (row: BoardRow) => {
     if (ended.current) return
@@ -201,24 +189,15 @@ export function BoardList(props: Props) {
     focusNext({ to: 'actions', file: row.file })
   }
 
-  const menuKeys = (file: string) => (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
-    const at = items.indexOf(document.activeElement as HTMLElement)
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      items[Math.max(0, Math.min(items.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus()
-    } else if (e.key === 'Home' || e.key === 'End') {
-      e.preventDefault()
-      items[e.key === 'Home' ? 0 : items.length - 1]?.focus()
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      closeMenu(file)
-    } else if (e.key === 'Tab') {
+  const menuKeys = (file: string) => (e: ReactKeyboardEvent<HTMLDivElement>) =>
+    menuKeyDown(e, menuRef.current, {
+      escape: () => closeMenu(file),
       // Tab closes the menu and moves on from its button.
-      setMenu(null)
-      focusable(pageRef.current, `actions:${file}`)?.focus()
-    }
-  }
+      tab: () => {
+        setMenu(null)
+        focusable(pageRef.current, `actions:${file}`)?.focus()
+      },
+    })
 
   const sorted = rows ? [...rows].sort(byChange) : null
   const withFile = sorted ? showsFile(sorted) : new Set<string>()
@@ -252,7 +231,7 @@ export function BoardList(props: Props) {
           ) : (
             <ul className="board-rows" role="list" aria-label="Boards">
               {sorted.map((row) => {
-                const name = nameOfRow(row)
+                const name = rowName(row)
                 const actions = rowActions(row.state)
                 const open = menu === row.file
                 const renaming = editing === row.file
