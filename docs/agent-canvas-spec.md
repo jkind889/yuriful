@@ -163,6 +163,20 @@ my-vault/
 
 **P2. An agent hears each item's outcome when it asks: accepted, rejected or out of date.** Yuriful offers no field for typing a reason when you reject. The owner's objection to one was that it would make Yuriful feel like an agent harness; you say why in the window where you talk to the agent.
 
+**Where a proposed item is put** (rule 46). Each went to the owner as drawings of every candidate, with the positions worked out by a small version of each rule ([the script that draws them](agent-canvas-placement-questions/make.cjs)). These hold on a freeform board or frame; in a frame with layout, "below B" and "beside B" mean next after B in the order.
+
+**P3. "Below B" with the space free: B's width, left edges in line.** A text card is re-wrapped to B's width and a photo is scaled to it; the width the agent gave is not used. Not chosen: its own size at B's left edge; its own size centred under B.
+
+**P4. "Below B" with something already there: the first free place going down.** It keeps to B's column and goes under whatever is in the way. Not chosen: overlapping what is there; the nearest free place in any direction.
+
+**P5. "Beside B": to the right of B with the top edges in line, and further right until it is clear** when something is there. Not chosen: trying the left side, then below; overlapping what is there.
+
+**P6. "In a frame" with no place given: the first gap it fits,** looking left to right and top to bottom. A frame with no room left keeps its height and the item runs past the bottom edge (section 9.1, F3). Not chosen: after the last item in reading order; always a new row at the bottom.
+
+**P7. "Wherever it fits" with no frame or item named: to the right of everything on the board,** level with the board's top. The list of proposals takes you to it. Not chosen: the clear spot nearest the middle of your view; below everything.
+
+**P8. Several items given the same place in one proposal are placed one after another,** each against the ones already placed, so three cards "below B" stack downward in the order given. Not chosen: a row under B.
+
 ## 9. Agent-made boards and frames with layout
 
 **Agent-made boards**
@@ -418,7 +432,7 @@ Each of these goes to the owner as about ten before-and-after examples on realis
 2. Turn into note: the file name taken from the text, and what happens on a name that exists (Slice 5). **Settled 8 December 2026: section 10.1, T1.**
 3. Merging a change from outside into a note you are editing (Slice 5). **Settled 8 December 2026: section 10.1, T3.**
 4. The reading order of cards in a freeform frame as text (Slice 4).
-5. Where "below", "beside" and "wherever it fits" put a proposed item (Slice 7).
+5. Where "below", "beside" and "wherever it fits" put a proposed item (Slice 7). **Settled 8 December 2026: section 8.1, P3 to P8.**
 6. What an out-of-date item shows (Slice 7).
 7. Layout frames: a rotated item, an item wider than a column, the frame's height, a drag between two layout frames (Slice 8). **Settled 8 December 2026: section 9.1,** with the two rules decision D9 added (F5 and F6) and resizing inside a layout frame (F7).
 8. How an outline becomes a board: what makes a frame, a card, a wire (Slice 9).
