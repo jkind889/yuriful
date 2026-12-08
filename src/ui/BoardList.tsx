@@ -45,7 +45,7 @@ export function BoardList(props: Props) {
   const withFile = sorted ? showsFile(sorted) : new Set<string>()
 
   return (
-    <div className="app">
+    <div className="app board-list-app">
       <header className="header">
         <div className="header-start">
           <div className="wordmark">yuriful</div>

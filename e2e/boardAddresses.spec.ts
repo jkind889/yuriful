@@ -391,6 +391,52 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     )
   })
 
+  test('B3, point 4, M1: a rename in an older tab does not change the board / opens; / opens the board opened last, and the renamed tab reloads onto its own board', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Margins.board.jsonl', id: 'id-margins', title: 'Margins', note: 'Margin note', mtimeMs: T_OLDER },
+          { fileName: 'Record jackets.board.jsonl', id: 'id-jackets', title: 'Record jackets', note: 'Jacket note', mtimeMs: T_NEWER },
+        ],
+      },
+      async ({ vault, context, page, errors }) => {
+        const key = await fetchVaultKey(vault)
+        await page.goto(`${vault.url}/b/Margins`)
+        await waitForBoardReady(page, 'Margins')
+
+        const tab2 = await context.newPage()
+        tab2.on('pageerror', (e) => errors.push(e.message))
+        await tab2.goto(`${vault.url}/b/Record%20jackets`)
+        await waitForBoardReady(tab2, 'Record jackets')
+        await expect.poll(() => tab2.evaluate((k) => localStorage.getItem(k), lastBoardStorageKey(key))).toBe('id-jackets')
+
+        // Back in the first tab, the board is retitled: its address follows (B20), the board opened last does not.
+        await page.bringToFront()
+        await retitleBoardInPage(page, 'Margin studies')
+        await waitVaultSaved(page, vault.folderName)
+        await expect(page).toHaveURL(`${vault.url}/b/Margin%20studies`)
+        expect(JSON.parse((await page.evaluate((k) => sessionStorage.getItem(k), tabBoardStorageKey(key)))!)).toEqual({ id: 'id-margins', file: 'Margin studies.board.jsonl' })
+        expect(await page.evaluate((k) => localStorage.getItem(k), lastBoardStorageKey(key))).toBe('id-jackets')
+
+        const tab3 = await context.newPage()
+        tab3.on('pageerror', (e) => errors.push(e.message))
+        await tab3.goto(`${vault.url}/`)
+        await expect(tab3).toHaveURL(`${vault.url}/b/Record%20jackets`)
+        await waitForBoardReady(tab3, 'Record jackets')
+
+        // The renamed tab reloads onto its own board, which then is the board opened last (a load, M1).
+        await page.reload()
+        await expect(page).toHaveURL(`${vault.url}/b/Margin%20studies`)
+        await waitForBoardReady(page, 'Margin studies')
+        await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), lastBoardStorageKey(key))).toBe('id-margins')
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
   test('B3, point 4: a browser context whose localStorage throws opens a board without error and lands on /boards at /', async ({ browser }) => {
     test.setTimeout(90_000)
     const vault = await startBoardsVault({

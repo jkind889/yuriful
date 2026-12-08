@@ -571,6 +571,43 @@ S5. What typing, Enter, Escape and a click on the canvas do in the selected name
 - **By hand (implementer):** on an empty folder `/` moved to `/new` with "Untitled board" selected; "Zine covers" and Enter gave `/b/Zine%20covers` and "Saved to" the folder, and a note was saved into `boards/Zine covers.board.jsonl`. On a second empty folder the T key made the name "t" and wrote nothing; Escape put "Untitled board" back, and T with a click then opened a text box.
 - **What a person can meet,** in the README's known limits: while the name is selected every shortcut is typed into it, also after a click on a toolbar button, which does not take the focus. `/new` behaved this way already; it is now also the first thing met in a fresh folder.
 
+## Review of 3c-1
+
+**By use, Sol (gpt-6.2-sol), on `e9656ac0`** (step 3c-1 with the name selected in an empty folder), in its own copy, in Chromium on Windows with real keys and clicks. What held: four fresh folders (`/` lands on `/new` with the name selected; a name and Enter saves under it; Escape and a click on the canvas keep "Untitled board"; the T key types "t" and writes nothing; a reload of an unsaved `/new` selects again; the first copy opens unselected); ten boards made through New board with punctuation, other scripts, a trailing space and dot, 120 characters and a name twice, each checked for address, tab title, file name, row, order and time; keyboard use of the list, middle-click and Ctrl+click, Back and Forward; a retitle changing the address at the save; a tab left behind refusing to overwrite a renamed board and following it on Reload; two boards in two tabs; the last board kept across a restart of the browser, and the list in a new profile; a file renamed by hand followed on reload, a file removed by hand refusing the next save; wrong capitals, `.board.jsonl` on the end, `/new/`, a query or a fragment; a cut file, a newer format and a held file each listed with its reason and opened read-only; the plain dev server; Yuriful stopped and started again.
+
+| Finding | Priority | Why | What was done |
+|---|---|---|---|
+| In a window narrower than 720 px the list is laid out 720 px wide: New board and every time are beyond the right edge | Medium | Half of a laptop screen is 683 px | Fixed: the list page shared the canvas page's minimum width, and no longer does (N1 to N3 below) |
+| With Margins in one tab and Record jackets opened later in another, retitling Margins makes `/` open it | Medium | Two tabs and a retitle are ordinary, and point 4 says a later save writes the tab's memory only. It could have been low: a person may not notice which board `/` opens | Fixed: the store told the page "my board" the same way for a load and for a rename, and now says which moment it is (M1 to M3 below) |
+| "There is no board named …" stays above the list after the list has loaded again and now holds a board of that name | Low | It takes a board of exactly that name made in another tab while the wrong address is open | Dismissed; in the README's known limits |
+| The README said every board that cannot be opened for editing is listed with a reason; a board with a missing image is listed like any other | Low | The list is as B10 says; the sentence was too wide | Sentence corrected |
+| "A second tab" in the README's known limits: a tab that already had the board open does follow a rename | Low | Wording | Sentence corrected |
+
+**The rules of the fix,** given to the implementer (Opus, on `e9656ac0`, tests first):
+
+N1. At every window width from 320 px up, the heading, New board, each row's title and each row's time are inside the window, and the list page does not scroll sideways.
+
+N2. A long title wraps inside its row; the time stays on one line and is never pushed out.
+
+N3. Nothing changes at 720 px and more, and nothing on the canvas page, which keeps its minimum width.
+
+M1. The last board (B3) is written when a board has loaded and when a new board's first save is answered. Never by a later save, whatever it renames.
+
+M2. The tab's own board is written at those moments and whenever a save's answer carries another file name.
+
+M3. Everything else stays: the address changes in place on a rename, a reload follows the renamed board, a browser that refuses a store works without it.
+
+**How it was fixed.** `BoardList` gives its page a second class and `src/styles.css` takes the 720 px minimum off it; the canvas page is untouched (still 720 px wide in a 480 px window, by hand). `HttpBoardStore` tells the page its board with the moment, `opened` or `renamed`; a save sent with no base is a new board's first, which the store knew already, so nothing new is remembered. `chooseStore` writes both memories for `opened` and the tab's alone for `renamed`. About 44 lines of the app.
+
+- **Tests:** `src/persistence/boardMemory.rules.test.ts` (new; the real store on a real folder through `chooseStore` and the browser's memory: a load, a first save, a save that renames a loaded board and a new one, a save that does not rename, both stores refusing, the keys; the two renaming tests failed before the fix); in `e2e/boardList.spec.ts` the boxes and the scroll width at 320, 480, 683 and 1280 px with a short title, a 120-character title and two boards of one title (failed before at 320, 480 and 683); in `e2e/boardAddresses.spec.ts` the reviewer's steps, then a reload of the renamed tab (failed before). No older assertion changed.
+- **Breaks made on purpose, each restored:** the narrow fix undone fails 9 browser tests; a renaming save writing the last board fails 6 unit and 3 browser tests; a first save not writing it fails 6 unit and 3 browser tests.
+- **By hand (implementer):** screenshots of the list at 320, 480, 683 and 1280 px, the coordinator looked at 320 and 480: New board and the times in view, the long title wrapped. The reviewer's steps: `/` in a new tab went to Record jackets.
+- **Decision the implementer made,** small: a reload of the renamed tab is a load, so that board is then the last opened (M1 as written).
+- **Left alone:** no browser test holds the canvas page's 720 px minimum; a file name made from a long title is cut at a word, which is how names were made before this step.
+- **Checked by the coordinator on the merged tree:** lint, typecheck, build, the unit tests (163 files, 3,963 passed, 48 skipped) and the whole browser suite (1,072 passed).
+
+The fix waits for its re-review, kept narrow: N1 to N3 and M1 to M3 by hand, what stands next to them, and the sentences changed. After it comes the adversarial reading of 3c-1.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.

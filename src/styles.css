@@ -1536,6 +1536,10 @@ button:disabled {
 }
 
 /* ---- the board list (Slice 3, step 3c; drawn in docs/agent-canvas-board-list-drawing.html) ---- */
+/* The 720 px minimum of .app is the canvas page's, for its header and tools; the list fits any window. */
+.app.board-list-app {
+  min-width: 0;
+}
 .board-list-page {
   overflow: auto;
 }

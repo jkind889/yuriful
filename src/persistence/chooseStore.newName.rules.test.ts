@@ -21,7 +21,7 @@ const SLEEVES: BoardRow = { file: 'Sleeves.board.jsonl', id: 'id-sleeves', title
 const fakeVault = () => ({ load: async () => null, save: vi.fn(), pruneAssets: async () => {} }) as unknown as BoardStore
 
 function memoryOf(last: string | null = null, tab: TabBoard | null = null): (vault: string) => BoardMemory {
-  return () => ({ last: () => last, tab: () => tab, opened: () => {} })
+  return () => ({ last: () => last, tab: () => tab, opened: () => {}, renamed: () => {} })
 }
 
 function emptyStorage(): Storage {

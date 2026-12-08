@@ -14,8 +14,10 @@ export interface BoardMemory {
   last(): string | null
   /** The board this tab holds, as it was last opened or saved. */
   tab(): TabBoard | null
-  /** A board has opened, or its save named its file: remembered as last and as this tab's. */
+  /** A board has loaded, or a new board's first save was answered: remembered as last and as this tab's. */
   opened(board: TabBoard): void
+  /** A later save named another file: remembered as this tab's only, so the board opened last stays the one another tab may have opened since. */
+  renamed(board: TabBoard): void
 }
 
 const attempt = <T>(fn: () => T, fallback: T): T => {
@@ -27,6 +29,7 @@ const attempt = <T>(fn: () => T, fallback: T): T => {
 }
 
 export function browserMemory(vault: string): BoardMemory {
+  const keepTab = (board: TabBoard) => attempt(() => globalThis.sessionStorage.setItem(tabBoardKey(vault), JSON.stringify({ id: board.id, file: board.file })), undefined)
   return {
     last: () => attempt(() => globalThis.localStorage.getItem(lastBoardKey(vault)) || null, null),
     tab: () =>
@@ -36,7 +39,8 @@ export function browserMemory(vault: string): BoardMemory {
       }, null),
     opened: (board) => {
       attempt(() => globalThis.localStorage.setItem(lastBoardKey(vault), board.id), undefined)
-      attempt(() => globalThis.sessionStorage.setItem(tabBoardKey(vault), JSON.stringify({ id: board.id, file: board.file })), undefined)
+      keepTab(board)
     },
+    renamed: keepTab,
   }
 }

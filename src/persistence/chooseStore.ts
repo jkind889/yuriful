@@ -21,7 +21,7 @@ import { browserHoldsDatabase, IndexedDbBoardStore, VaultUnreachableError } from
 import { firstCopy, offerCopy, openingOf, openMovedBoard, readCopiedMark } from './firstCopy.ts'
 import type { BoardOpening } from './firstCopy.ts'
 import { HttpBoardStore } from './httpBoardStore.ts'
-import type { HttpBoardStoreOptions } from './httpBoardStore.ts'
+import type { BoardMoment, HttpBoardStoreOptions } from './httpBoardStore.ts'
 import type { BoardList, BoardRow, VaultAnswer, VaultInfo } from './vaultApi.ts'
 import { VAULT_HEADER } from './vaultApi.ts'
 
@@ -146,8 +146,10 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
       const route = routeOf(opts.place, rows, memory?.last() ?? null, memory?.tab() ?? null)
       if (route.address) at = { address: route.address }
       if (route.kind === 'list') return { kind: 'list', folder: info.folder, vault: info.vault ?? null, rows, ...at, ...(route.missing !== undefined && { missing: route.missing }) }
-      const onBoard = (board: TabBoard) => {
-        memory?.opened(board)
+      // Point 4: the board opened last only when a board opens; a later save that renames it is this tab's alone.
+      const onBoard = (board: TabBoard, moment: BoardMoment) => {
+        if (moment === 'opened') memory?.opened(board)
+        else memory?.renamed(board)
         opts.onBoard?.(board)
       }
       // A new board in a folder with none is chosen from the list at each load, so that another tab's first copy is found (rule O7).

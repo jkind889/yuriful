@@ -70,9 +70,16 @@ export interface HttpBoardStoreOptions {
    * the folder's list as it first loads (null from it: a new board). Absent: `firstInNameOrder`.
    */
   board?: string | null | BoardChoice
-  /** Told the board's id and file each time either becomes known or changes: a load, or a save whose answer names another file (point 4). */
-  onBoard?: (board: TabBoard) => void
+  /**
+   * Told the board's id and file each time either becomes known or changes (point 4), and at which
+   * moment: `opened` when a board has loaded or a new board's first save is answered; `renamed` when a
+   * later save's answer names another file.
+   */
+  onBoard?: (board: TabBoard, moment: BoardMoment) => void
 }
+
+/** When a store tells the page its board (point 4): a board opened (loaded, or a new board's first save answered), or a later save renamed it. */
+export type BoardMoment = 'opened' | 'renamed'
 
 /** Chooses the board a store holds from the folder's list, or null for a new board. */
 export type BoardChoice = (rows: readonly BoardRow[]) => string | null
@@ -172,7 +179,7 @@ export class HttpBoardStore implements BoardStore {
   private readonly chooser: BoardChoice | null
   /** The id of the board chosen, as the list gave it, when it could be read. */
   private listedId: string | null = null
-  private readonly onBoard: ((board: TabBoard) => void) | null
+  private readonly onBoard: ((board: TabBoard, moment: BoardMoment) => void) | null
   /** The id and file last told to `onBoard`. */
   private told = ''
 
@@ -189,12 +196,12 @@ export class HttpBoardStore implements BoardStore {
     this.onBoard = opts.onBoard ?? null
   }
 
-  private tell(): void {
+  private tell(moment: BoardMoment): void {
     if (this.file === null || this.boardId === null || !this.onBoard) return
     const told = JSON.stringify([this.boardId, this.file])
     if (told === this.told) return
     this.told = told
-    this.onBoard({ id: this.boardId, file: this.file })
+    this.onBoard({ id: this.boardId, file: this.file }, moment)
   }
 
   /**
@@ -304,7 +311,7 @@ export class HttpBoardStore implements BoardStore {
     )
     // Rules 26 and 27: the view is this browser's own for this board, or the default.
     const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
-    this.tell()
+    this.tell('opened')
     return { doc, assets, token: { kind: 'rev', rev: answer.rev } }
   }
 
@@ -389,7 +396,8 @@ export class HttpBoardStore implements BoardStore {
     this.file = answer.file // B4: a new board holds the file its first save created; B4a: or the one already holding it
     this.last = { rev: answer.rev, canonical: answer.rev }
     this.lastBoard = board
-    this.tell()
+    // Point 4: a save made from no board (`base` null) is a new board's first; a later one can only rename it.
+    this.tell(base === null ? 'opened' : 'renamed')
     return { kind: 'rev', rev: answer.rev }
   }
 

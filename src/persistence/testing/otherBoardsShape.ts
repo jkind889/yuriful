@@ -33,6 +33,7 @@ export function otherBoardsPlaces(env: Record<string, string | undefined>): Othe
  */
 export const OTHER_BOARDS_FILES: readonly string[] = [
   'src/persistence/boardActions.rules.test.ts',
+  'src/persistence/boardMemory.rules.test.ts',
   'src/persistence/httpBoardStore.test.ts',
   'src/persistence/readingFiles.rules.test.ts',
   'src/persistence/vaultCannotWrite.rules.test.ts',
