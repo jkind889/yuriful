@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
-import type { ActionAnswer, FindAnswer, ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
+import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { FIND_PAGE_LIMIT, NEW_BOARD, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import { findInFolder } from './readingFolder.ts'
 import { boardNameRefusal } from './vault.ts'
@@ -35,8 +35,9 @@ const VAULT_KEY_HEADER = VAULT_HEADER.toLowerCase()
 const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i
 const LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i
 
-const STATUS: Record<Exclude<SaveAnswer, { ok: true }>['error'], number> = {
+const STATUS: Record<Exclude<SaveAnswer | ActionAnswer, { ok: true }>['error'], number> = {
   conflict: 409,
+  'other-board': 409, // a list action's id is not the id of the board its file holds now; nothing was changed
   newer: 409,
   'need-board': 412,
   missing: 422,
@@ -49,6 +50,13 @@ const STATUS: Record<Exclude<SaveAnswer, { ok: true }>['error'], number> = {
 
 /** The board actions of step 3b, by the last segment of `/api/boards/<file>/<action>`. */
 const ACTIONS = new Set(['rename', 'duplicate', 'delete'])
+
+/** What a board action's body must be (`ActionRequest`), said when it is not. */
+const ACTION_BODY: Record<string, string> = {
+  rename: 'A rename is JSON with the board’s id and the new title: { "id": "…", "title": "…" }.',
+  duplicate: 'A duplicate is JSON with the board’s id: { "id": "…" }.',
+  delete: 'A delete is JSON with the board’s id: { "id": "…" }.',
+}
 
 class TooLarge extends Error {}
 
@@ -225,21 +233,20 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       req.resume()
       return
     }
-    if (action === 'rename') {
-      let title: unknown
-      try {
-        const body = JSON.parse((await readBody(req, limits.save)).toString('utf8')) as { title?: unknown } | null
-        title = typeof body === 'object' && body !== null ? body.title : undefined
-      } catch (e) {
-        if (e instanceof TooLarge) return tooLarge(res, 'This title is too large.')
-        title = undefined
-      }
-      if (typeof title !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: 'A rename is JSON with the new title: { "title": "…" }.' })
-      sendAnswer(res, await vault.rename(name, title))
-    } else {
-      req.resume()
-      sendAnswer(res, await (action === 'duplicate' ? vault.duplicate(name) : vault.delete(name)))
+    // The body is an `ActionRequest`: the id the list's row had (a string, or null for a row without one), and a rename's title.
+    let body: Partial<Record<keyof ActionRequest, unknown>> | null = null
+    try {
+      const parsed: unknown = JSON.parse((await readBody(req, limits.save)).toString('utf8'))
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) body = parsed
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, action === 'rename' ? 'This title is too large.' : 'This request is too large.')
     }
+    const id = body !== null && 'id' in body ? body.id : undefined
+    const title = body?.title
+    if ((id !== null && typeof id !== 'string') || (action === 'rename' && typeof title !== 'string')) {
+      return send(res, 400, { ok: false, error: 'bad-request', detail: ACTION_BODY[action] })
+    }
+    sendAnswer(res, await (action === 'rename' ? vault.rename(name, title as string, id) : action === 'duplicate' ? vault.duplicate(name, id) : vault.delete(name, id)))
   } else if (parts.length >= 3 && parts[0] === 'bin' && parts[parts.length - 1] === 'restore') {
     // `/api/bin/<bin>/restore`: the entry of this computer's bin by its whole name, which is a board file's name.
     if (!only('POST')) return

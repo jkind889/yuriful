@@ -127,7 +127,7 @@ These are fixed now so that the tests of the rules can be written from this docu
   - `GET /api/boards/<file>` → today's `LoadAnswer`, plus `{ state: 'gone' }` when there is no such file.
   - `POST /api/boards/<file>/save` → today's `SaveRequest` and `SaveAnswer`; `file` in the answer is the name after any rename. A board that lies in this computer's bin answers `{ ok: false, error: 'deleted' }` (HTTP 410); that begins with step 3b. A board whose file is simply not there answers as today, `{ ok: false, error: 'conflict', outside: true }` (HTTP 409), whatever `base` it names. A new board is saved to `POST /api/boards/new/save` with `base: null`.
   - `PUT /api/assets/<id>?board=<file>` and `GET /api/assets/<file>` as today.
-  - `POST /api/boards/<file>/rename` `{ title }`, `POST /api/boards/<file>/duplicate`, `POST /api/boards/<file>/delete`, `POST /api/bin/<bin>/restore`, each answering `{ ok: true, file }` or a refusal of the kinds a save has.
+  - `POST /api/boards/<file>/rename` `{ title }`, `POST /api/boards/<file>/duplicate`, `POST /api/boards/<file>/delete`, `POST /api/bin/<bin>/restore`, each answering `{ ok: true, file }` or a refusal of the kinds a save has. *Since 8 December 2026 the first three also carry the row’s `id`: see "After the slice: the list’s actions carry the board’s id".*
 - **The bin:** a deleted board is `bin/<time> <file>` where `<time>` is `2026-12-06T22-10-05Z`; its history lies beside it under the same name. The 30 days are counted from that time.
 - **In the browser:** the last board is kept as `yuriful.last.v1.<vault key>` holding the board's id.
 - **The stand-in clock:** the server takes its clock from an option, as the tests of Slice 2 pass `at`, so that 30 days can pass in a test.
@@ -916,3 +916,25 @@ Each is the plain reading of an answer already given, or follows from one. They 
 - **The item under the pointer and the item the keyboard is on look the same, in both menus: open.** The owner will use the menus and see how it feels before deciding; they lean towards the pointer moving the focus. Nothing is built.
 - **The drawing of the Boards menu: approved.** The owner also said not to dwell on styling: one large styling pass comes when all the slices are done, and the look of every step will change then. The look notes recorded with the reviews (where the menu’s arrow sits, the save status wrapping at 800 px, the sentence about the first 50 results standing at the foot) are left for that pass.
 - **A list left showing in a second window acts on the board that has the name now: to be closed.** Each action is to carry the board’s id, and the server refuses when the file holds a different board. Rare, and taken as cheap hardening. The rules (K1 to K7) and the build are recorded under "After the slice: the list’s actions carry the board’s id" when it is merged. Restore needs none: a bin entry’s name holds the second it was deleted, so a row left on screen cannot come to name another board. The coordinator had said four routes would change; it is three.
+
+## After the slice: the list’s actions carry the board’s id
+
+Asked for by the owner on 8 December 2026 (see their answers above), to close a known limit of step 3c-2: a list left showing in one window, while in another its board is renamed and a different board takes the old name, acted on the board that has the name now.
+
+**Rules.**
+
+- K1. Rename, Duplicate and Delete are JSON whose `id` is the id the list’s row had: a string, or `null` when the row had none (a board that cannot be read, or that another program holds). Rename’s body is `{ "id": …, "title": … }`; the other two send `{ "id": … }`.
+- K2. A body that is not JSON, has no `id`, or has an `id` that is neither a string nor `null` is answered `400 bad-request` and changes nothing.
+- K3. When the id is a string, the server can read the id of the board the file holds now, and the two differ: `409 { "ok": false, "error": "other-board" }`, and nothing in the folder changes, byte for byte and time for time.
+- K4. In every other case the action does what it did before, with the same answers: equal ids; a `null` id; a file that is gone, held, unreadable or from a newer Yuriful.
+- K5. The comparison and the action are one step: nothing else the server does to that file can come between.
+- K6. The list sends the row’s id. On `other-board` it behaves as for every refusal (rows loaded again, the title field closed, the focus where a refusal puts it) and the foot says, as an alert: "“`<name>`” is a different board now. Nothing was changed."
+- K7. Nothing else changes. Restore carries no id: a bin entry’s name holds the second it was deleted, so a row left on screen cannot come to name another board.
+
+**Built** by Opus, tests first. The comparison sits in `actionTarget` in `server/vault.ts`, inside the same `serial` step as the action and on the same bytes; a differing id is caught before the board is checked against its history, so not even a history line is written for a file the server had not yet read. The three routes read a JSON body under the size limit of a save. `ActionAnswer` gains `other-board`, and `actionRefusal` now ends in a check that every kind of refusal is handled.
+
+**Tests,** each failing before the change where it should: `server/boardActionIds.rules.test.ts` (94: three actions by six kinds of id by five states of the file, the two-windows case, and a board the server had already read; 50 failed before, the 44 that expect today’s answers passed, held against a recording of the unchanged code in `server/boardActionIds.today.json`); seven in `src/persistence/listActions.rules.test.ts` (the sentence, and the id in each body); and in `e2e/boardListActions.spec.ts` three in each of the three kinds of folder (the row left on screen for Delete, Rename and Duplicate; Delete on a held and on an unreadable row sending `null`; a rename kept by following a link carrying the id). Existing helpers that call the routes now send the id a freshly read list would show; no check was weakened. Two breaks made on purpose and restored: the comparison taken out of Delete (three server tests and the browser test fail), and the list sending `null` for every row (two browser tests fail; no unit test does, since they test the sending and not the page).
+
+**Left as it was, and said by the implementer:** a Delete that waits behind a save which renames that same board still reads the board at its new name, where the id matches, and then moves the old name; if another board has taken that name in that moment, it goes to the bin, from which Restore brings it back. It needs a save and a delete of one board and a new board of the old name inside one turn of the line.
+
+Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (172 files, 4,162 passed, 48 skipped) and the whole browser suite (1,303 passed).

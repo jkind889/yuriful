@@ -865,7 +865,8 @@ describe('2. POST /api/boards/<file>/rename (rules B19 to B26, 17, W1, W2)', () 
           expect(rBinned.json).toEqual({ ok: false, error: 'deleted' })
 
           // Bad bodies -> 400 bad-request.
-          for (const badBody of ['not-json', '{}', '{"title":123}', 'null']) {
+          // A body with the board's id but no title, or a title that is not text, is still refused for its title.
+          for (const badBody of ['not-json', '{}', '{"id":"id-good"}', '{"id":"id-good","title":123}', '{"title":123}', 'null']) {
             const rBad = await renameBoard(harness, 'Good.board.jsonl', badBody)
             expect(rBad.status, badBody).toBe(400)
             expect(rBad.json?.error, badBody).toBe('bad-request')
@@ -2331,24 +2332,29 @@ interface ActionRouteSpec {
   body?: Buffer
 }
 
-function buildAll3bRoutes(boardFile: string, binFile: string): ActionRouteSpec[] {
+/** The four routes, each with the body the list sends: the board's id is `boardId` (every caller seeds `id-a`). */
+function buildAll3bRoutes(boardFile: string, binFile: string, boardId = 'id-a'): ActionRouteSpec[] {
   return [
     {
       label: 'POST /api/boards/<file>/rename',
       method: 'POST',
       path: `/api/boards/${encodeURIComponent(boardFile)}/rename`,
       headers: { 'Content-Type': 'application/json' },
-      body: Buffer.from(JSON.stringify({ title: 'Unauthorized Rename' }), 'utf8'),
+      body: Buffer.from(JSON.stringify({ id: boardId, title: 'Unauthorized Rename' }), 'utf8'),
     },
     {
       label: 'POST /api/boards/<file>/duplicate',
       method: 'POST',
       path: `/api/boards/${encodeURIComponent(boardFile)}/duplicate`,
+      headers: { 'Content-Type': 'application/json' },
+      body: Buffer.from(JSON.stringify({ id: boardId }), 'utf8'),
     },
     {
       label: 'POST /api/boards/<file>/delete',
       method: 'POST',
       path: `/api/boards/${encodeURIComponent(boardFile)}/delete`,
+      headers: { 'Content-Type': 'application/json' },
+      body: Buffer.from(JSON.stringify({ id: boardId }), 'utf8'),
     },
     {
       label: 'POST /api/bin/<bin>/restore',
@@ -2541,10 +2547,13 @@ describe('10. Rule 28 and 28d on the four new 3b routes', () => {
         }
 
         for (const goodHost of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) {
-          const dupRes = await rawLoopbackRequest(port, '/api/boards/Alpha.board.jsonl/duplicate', 'POST', {
-            Host: goodHost,
-            Authorization: `Bearer ${harness.token}`,
-          })
+          const dupRes = await rawLoopbackRequest(
+            port,
+            '/api/boards/Alpha.board.jsonl/duplicate',
+            'POST',
+            { Host: goodHost, Authorization: `Bearer ${harness.token}`, 'Content-Type': 'application/json' },
+            JSON.stringify({ id: 'id-a' }),
+          )
           expect(dupRes.status, `duplicate Host=${goodHost}`).toBe(200)
         }
       },

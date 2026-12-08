@@ -9,7 +9,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { ActionAnswer, CannotWriteAnswer } from './vaultApi.ts'
-import { actionRefusal } from './listActions.ts'
+import { VAULT_HEADER } from './vaultApi.ts'
+import { actionRefusal, sendAction } from './listActions.ts'
 
 type Refusal = Exclude<ActionAnswer, { ok: true }>
 type BoardAction = 'rename' | 'duplicate' | 'delete' | 'restore'
@@ -254,5 +255,71 @@ describe('3c-2 point 9, B34: actionRefusal', () => {
         'Record jackets, gig posters and hand-lettered zines from the nineties that still make me want to cut paper and glue it!!.board.jsonl was saved by a newer Yuriful.',
       )
     })
+  })
+})
+
+describe('each action carries the row’s id (K1, K6)', () => {
+  it('K6: other-board says the row’s board is a different board now, for rename, duplicate and delete, with the name the row showed', () => {
+    const answer = { ok: false, error: 'other-board' } as const satisfies Refusal
+    for (const action of BOARD_ACTIONS) {
+      expect(actionRefusal(answer, SHOWN(action), FOLDER), action).toBe('“Sleeves” is a different board now. Nothing was changed.')
+      expect(actionRefusal(answer, SHOWN(action, 'Broken.board.jsonl', 'Broken.board.jsonl'), FOLDER), `${action}, a file name`).toBe(
+        '“Broken.board.jsonl” is a different board now. Nothing was changed.',
+      )
+      expect(actionRefusal(answer, SHOWN(action, 'Album.board.jsonl', 'Album "Deluxe" ‘Live’'), FOLDER), `${action}, quotes`).toBe(
+        '“Album "Deluxe" ‘Live’” is a different board now. Nothing was changed.',
+      )
+    }
+  })
+
+  /** A fetch that records what it was sent and answers `answer`. */
+  function recording(answer: unknown = { ok: true, file: 'Sleeves.board.jsonl' }) {
+    const sent: Array<{ url: string; init: RequestInit }> = []
+    const fetchFn: typeof globalThis.fetch = (input, init) => {
+      sent.push({ url: String(input), init: init ?? {} })
+      return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    }
+    return { sent, fetchFn }
+  }
+
+  const ids: ReadonlyArray<string | null> = ['board-1-id', null]
+
+  for (const action of ['duplicate', 'delete'] as const) {
+    for (const id of ids) {
+      it(`K1: ${action} sends { id: ${JSON.stringify(id)} } as JSON, with keepalive`, async () => {
+        const { sent, fetchFn } = recording()
+        await sendAction({ file: 'Sleeves.board.jsonl', action, id }, 'vault-key', undefined, fetchFn)
+        expect(sent).toHaveLength(1)
+        expect(sent[0]!.url).toBe(`/api/boards/Sleeves.board.jsonl/${action}`)
+        expect(sent[0]!.init).toMatchObject({ method: 'POST', keepalive: true })
+        expect(new Headers(sent[0]!.init.headers).get('Content-Type')).toBe('application/json')
+        expect(new Headers(sent[0]!.init.headers).get(VAULT_HEADER)).toBe('vault-key')
+        expect(JSON.parse(String(sent[0]!.init.body))).toEqual({ id })
+      })
+    }
+  }
+
+  for (const id of ids) {
+    it(`K1: rename sends { id: ${JSON.stringify(id)}, title } as JSON, with keepalive`, async () => {
+      const { sent, fetchFn } = recording()
+      await sendAction({ file: 'Sleeves 2.board.jsonl', action: 'rename', id }, undefined, 'Sleeves “old”', fetchFn)
+      expect(sent[0]!.url).toBe('/api/boards/Sleeves%202.board.jsonl/rename')
+      expect(sent[0]!.init).toMatchObject({ method: 'POST', keepalive: true })
+      expect(new Headers(sent[0]!.init.headers).get('Content-Type')).toBe('application/json')
+      expect(JSON.parse(String(sent[0]!.init.body))).toEqual({ id, title: 'Sleeves “old”' })
+    })
+  }
+
+  it('K7: restore is sent as before, with no body', async () => {
+    const { sent, fetchFn } = recording()
+    await sendAction({ file: '2026-12-06T22-10-05Z Sleeves.board.jsonl', action: 'restore' }, 'vault-key', undefined, fetchFn)
+    expect(sent[0]!.url).toBe('/api/bin/2026-12-06T22-10-05Z%20Sleeves.board.jsonl/restore')
+    expect(sent[0]!.init.body).toBeUndefined()
+    expect(new Headers(sent[0]!.init.headers).get('Content-Type')).toBeNull()
+  })
+
+  it('K6: the other-board answer comes back to the list as it is', async () => {
+    const { fetchFn } = recording({ ok: false, error: 'other-board' })
+    expect(await sendAction({ file: 'Sleeves.board.jsonl', action: 'delete', id: 'board-1-id' }, undefined, undefined, fetchFn)).toEqual({ ok: false, error: 'other-board' })
   })
 })

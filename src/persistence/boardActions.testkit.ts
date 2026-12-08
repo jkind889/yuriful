@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from 'vitest'
+import { readBoardFile } from '../model/boardFile.ts'
 import type { BoardFileMeta } from '../model/boardFile.ts'
 import type { BoardState } from '../model/ops.ts'
 import type { StoredAsset } from '../model/types.ts'
@@ -43,6 +44,7 @@ export interface ClockVaultOptions {
  * "`POST /api/boards/<file>/rename` `{ title }`"
  */
 export interface RenameBoardRequest {
+  id?: string | null
   title: string
 }
 
@@ -237,7 +239,24 @@ async function postJson<T = Record<string, unknown>>(
   return { status: res.status, headers: res.headers, text, json }
 }
 
-/** Plan ("Fixed for the tests"): `POST /api/boards/<file>/rename` `{ title }`. */
+/**
+ * The id the board list's row for `file` would carry if the list were read now (`ActionRequest`):
+ * the board's id when the file can be read as a board of this format, null otherwise (no such file, held,
+ * unreadable, or from a newer Yuriful). The three actions below send it unless they are given one.
+ */
+export function listedId(folder: string, file: string): string | null {
+  try {
+    const read = readBoardFile(fs.readFileSync(path.join(folder, 'boards', file), 'utf8'))
+    return read.ok ? read.meta.id : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Plan ("Fixed for the tests"): `POST /api/boards/<file>/rename` `{ id, title }`. A body given as an
+ * object without `id` is sent with the id the list's row would have (`listedId`); a string is sent as it is.
+ */
 export function renameBoard(
   harness: VaultHarness,
   file: string,
@@ -247,31 +266,35 @@ export function renameBoard(
   return postJson(
     `${harness.url}/api/boards/${encodeURIComponent(file)}/rename`,
     headers ?? bearerHeaders(harness, { 'Content-Type': 'application/json' }),
-    typeof body === 'string' ? body : JSON.stringify(body),
+    typeof body === 'string' ? body : JSON.stringify('id' in body ? body : { id: listedId(harness.folder, file), ...body }),
   )
 }
 
-/** Plan ("Fixed for the tests"): `POST /api/boards/<file>/duplicate`. */
+/** Plan ("Fixed for the tests"): `POST /api/boards/<file>/duplicate` `{ id }`; `id` as the list's row would have it unless given. */
 export function duplicateBoard(
   harness: VaultHarness,
   file: string,
   headers?: Record<string, string>,
+  id: string | null = listedId(harness.folder, file),
 ): Promise<HttpJsonResult<Record<string, unknown>>> {
   return postJson(
     `${harness.url}/api/boards/${encodeURIComponent(file)}/duplicate`,
-    headers ?? bearerHeaders(harness),
+    headers ?? bearerHeaders(harness, { 'Content-Type': 'application/json' }),
+    JSON.stringify({ id }),
   )
 }
 
-/** Plan ("Fixed for the tests"): `POST /api/boards/<file>/delete`. */
+/** Plan ("Fixed for the tests"): `POST /api/boards/<file>/delete` `{ id }`; `id` as the list's row would have it unless given. */
 export function deleteBoard(
   harness: VaultHarness,
   file: string,
   headers?: Record<string, string>,
+  id: string | null = listedId(harness.folder, file),
 ): Promise<HttpJsonResult<Record<string, unknown>>> {
   return postJson(
     `${harness.url}/api/boards/${encodeURIComponent(file)}/delete`,
-    headers ?? bearerHeaders(harness),
+    headers ?? bearerHeaders(harness, { 'Content-Type': 'application/json' }),
+    JSON.stringify({ id }),
   )
 }
 

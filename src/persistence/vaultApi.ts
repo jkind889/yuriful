@@ -14,13 +14,15 @@
  * - `PUT  /api/assets/<id>?board=<file>` a new image, before the save that names it, for that board or
  *                                        for `new`: an `ImageUpload` as one line of JSON, a line feed,
  *                                        then the image's bytes exactly as they are.
- * - `POST /api/boards/<file>/rename`     `{ title }`: the title changed as a save, then the file follows it (B19 to B23).
- * - `POST /api/boards/<file>/duplicate`  a copy of the board as saved, under a new id (B35).
- * - `POST /api/boards/<file>/delete`     the board into this computer's bin (B27).
+ * - `POST /api/boards/<file>/rename`     `{ id, title }`: the title changed as a save, then the file follows it (B19 to B23).
+ * - `POST /api/boards/<file>/duplicate`  `{ id }`: a copy of the board as saved, under a new id (B35).
+ * - `POST /api/boards/<file>/delete`     `{ id }`: the board into this computer's bin (B27).
  * - `POST /api/bin/<bin>/restore`        a board out of the bin (B30).
  * - `GET  /api/find?q=<words>`           what the board list's search found (`FindAnswer`, Slice 4 step 4e).
  *
- * The four actions answer `ActionAnswer`.
+ * The four actions answer `ActionAnswer`. Rename, duplicate and delete carry an `ActionRequest`: the
+ * id of the board the list's row showed, so that a row left showing a file another board has taken
+ * since is refused (`other-board`) rather than acting on that board.
  *
  * `<file>` is a board file's whole name (`Moodboard.board.jsonl`), encoded as a path segment. A name
  * that is not a plain board file name is refused with 400 before anything is read.
@@ -164,8 +166,24 @@ export type SaveAnswer =
   /** B32: the board lies in this computer's bin and not in `boards/`. Nothing was written. Sent with status 410. */
   | { ok: false; error: 'deleted' }
 
-/** What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the bin), or a refusal of a save's kinds. */
-export type ActionAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+/**
+ * What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the
+ * bin), a refusal of a save's kinds, or `other-board`: the file a rename, duplicate or delete named
+ * holds a board whose id is not the request's `id`, and nothing was changed (sent with status 409).
+ */
+export type ActionAnswer =
+  | { ok: true; file: string }
+  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+  | { ok: false; error: 'other-board' }
+
+/**
+ * The body of a rename, duplicate or delete: `id` is the id the list's row had, or null when it had
+ * none (a row that is `busy` or `unreadable`). A rename's also carries the new `title`.
+ */
+export interface ActionRequest {
+  id: string | null
+  title?: string
+}
 
 /**
  * Rule W2: what stopped a write, told apart by the code the system gave: `permission` for `EACCES`,

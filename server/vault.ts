@@ -185,6 +185,10 @@ const removeQuietly = (file: string) => {
 type Current = { kind: 'none' } | { kind: 'file'; rev: string; text: string; read: ReadBoardFile }
 /** The board file could not be read: another program held it for the whole wait (rule 24). */
 type Held = { kind: 'busy' }
+/** The board file holds a board other than the one a list action named by its id. It was neither kept as read nor checked against a history. */
+type OtherBoard = { kind: 'other' }
+/** A refusal of a save's kinds that an image, an action or a save can meet alike (not `other-board`, which only a list action meets). */
+type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
 
 /** This computer's history of one board. `end` is the board it ends on, worked out when first needed. */
 interface History {
@@ -568,16 +572,25 @@ export class Vault {
     return this.opts.busyWaitMs ?? 2000
   }
 
-  /** The board file as it is now. Parsed, and checked against its history, only when its bytes changed. */
-  private async refresh(slot: Slot): Promise<Current | Held> {
+  /**
+   * The board file as it is now. Parsed, and checked against its history, only when its bytes changed.
+   * `id`, from a list action (K3): when it is a string and the file holds a board that can be read with
+   * another id, the answer is `other`, before the board is kept as read or checked against a history, so
+   * that nothing is written. A file that cannot be read, or comes from a newer Yuriful, is not compared.
+   */
+  private async refresh(slot: Slot): Promise<Current | Held>
+  private async refresh(slot: Slot, id: string | null): Promise<Current | Held | OtherBoard>
+  private async refresh(slot: Slot, id: string | null = null): Promise<Current | Held | OtherBoard> {
     const target = path.join(this.boards, slot.file)
     const bytes = this.isListed(slot.file) ? await readWaiting(target, this.waitMs) : null
     if (bytes === 'busy') return { kind: 'busy' }
     if (!bytes) return (slot.cur = { kind: 'none' })
+    const other = (read: ReadBoardFile) => typeof id === 'string' && read.ok && read.meta.id !== id
     const rev = sha256(bytes)
-    if (slot.cur.kind === 'file' && slot.cur.rev === rev) return slot.cur
+    if (slot.cur.kind === 'file' && slot.cur.rev === rev) return other(slot.cur.read) ? { kind: 'other' } : slot.cur
     const text = bytes.toString('utf8')
     const read = readBoardFile(text)
+    if (other(read)) return { kind: 'other' }
     slot.cur = { kind: 'file', rev, text, read }
     if (read.ok) {
       const hist = this.historyOf(slot, read.meta.id)
@@ -811,7 +824,7 @@ export class Vault {
   }
 
   /** What a request for a board file that is not in `boards/` answers: deleted when the bin holds it by that name (B32), otherwise changed outside (rule 35). */
-  private missing(file: string): ActionAnswer & { ok: false } {
+  private missing(file: string): SaveRefusal {
     return this.binHoldsFile(file) ? Vault.DELETED : Vault.GONE
   }
 
@@ -872,11 +885,15 @@ export class Vault {
   /**
    * The board of `slot` as an action finds it, in its turn of the board's line (B38): the board, or the
    * refusal a save to it would meet. `unreadable`: whether a board that cannot be read is taken (delete
-   * takes it, B10); otherwise it is refused as a save to it is (409, changed outside).
+   * takes it, B10); otherwise it is refused as a save to it is (409, changed outside). `id`: the id the
+   * list's row had (null when it had none). When the file holds a board that can be read with another
+   * id, the action is refused as `other-board` (K3). The id is read here, in the same turn of the
+   * board's line as the action that follows, so nothing the server does to that file comes between (K5).
    */
-  private async actionTarget(slot: Slot, unreadable: boolean): Promise<{ cur: Current & { kind: 'file' } } | { refused: ActionAnswer & { ok: false } }> {
-    const cur = await this.refresh(slot)
+  private async actionTarget(slot: Slot, unreadable: boolean, id: string | null): Promise<{ cur: Current & { kind: 'file' } } | { refused: ActionAnswer & { ok: false } }> {
+    const cur = await this.refresh(slot, id)
     if (cur.kind === 'busy') return { refused: { ok: false, error: 'busy', file: slot.file } }
+    if (cur.kind === 'other') return { refused: Vault.OTHER_BOARD }
     if (cur.kind === 'none') return { refused: this.missing(slot.file) }
     if (!cur.read.ok && cur.read.reason === 'newer') return { refused: { ok: false, error: 'newer', detail: cur.read.detail } }
     if (!cur.read.ok && !unreadable) return { refused: Vault.GONE }
@@ -887,12 +904,12 @@ export class Vault {
    * B23: the title of the board in `file` changed as it is saved in the folder, settled by the rule
    * the name field uses (`normalizeTitle`): a save of this computer with its line in the history and
    * a new revision, after which the file follows the title (B20). A title the board already has
-   * writes nothing. Answers the file's name afterwards.
+   * writes nothing. Answers the file's name afterwards. `id`: as for `actionTarget`.
    */
-  rename(file: string, title: string): Promise<ActionAnswer> {
+  rename(file: string, title: string, id: string | null): Promise<ActionAnswer> {
     const slot = this.slot(file)
     return this.serial(slot, async (): Promise<ActionAnswer> => {
-      const found = await this.actionTarget(slot, false)
+      const found = await this.actionTarget(slot, false, id)
       if ('refused' in found) return found.refused
       const { read, rev } = found.cur
       if (!read.ok) return Vault.GONE
@@ -912,11 +929,12 @@ export class Vault {
    * first, a new board id that no file and no entry of the bin holds, and the title "<title> copy"
    * ("copy 2" and so on while a board in `boards/` has it, whatever the case). Its file is named from
    * that title; nothing is written to `assets/`; its history is one line by Yuriful. Answers the copy's file.
+   * `id`: as for `actionTarget`.
    */
-  duplicate(file: string): Promise<ActionAnswer> {
+  duplicate(file: string, id: string | null): Promise<ActionAnswer> {
     const slot = this.slot(file)
     return this.serial(slot, async (): Promise<ActionAnswer> => {
-      const found = await this.actionTarget(slot, false)
+      const found = await this.actionTarget(slot, false, id)
       if ('refused' in found) return found.refused
       const { read: from, text: fromText } = found.cur
       if (!from.ok) return Vault.GONE
@@ -996,12 +1014,12 @@ export class Vault {
    * B27, B28 and B34: the board in `file` moved into this computer's bin as `<time> <file>`, with this
    * computer's history of it and its own copy beside it, and taken out of the record of histories.
    * Writes no line in the history and touches no image. A board from a newer Yuriful is refused; one
-   * that cannot be read is taken (B10). Answers the entry's name in the bin.
+   * that cannot be read is taken (B10). Answers the entry's name in the bin. `id`: as for `actionTarget`.
    */
-  delete(file: string): Promise<ActionAnswer> {
+  delete(file: string, id: string | null): Promise<ActionAnswer> {
     const slot = this.slot(file)
     return this.serial(slot, async (): Promise<ActionAnswer> => {
-      const found = await this.actionTarget(slot, true)
+      const found = await this.actionTarget(slot, true, id)
       if ('refused' in found) return found.refused
       const bin = this.bin
       // Two deletions of one name in one second (deleted, restored, deleted again) are a second apart in the bin.
@@ -1125,6 +1143,8 @@ export class Vault {
   private static readonly GONE = { ok: false, error: 'conflict', outside: true } as const
   /** B32: a board that lies in this computer's bin. */
   private static readonly DELETED = { ok: false, error: 'deleted' } as const
+  /** K3: the file a list action named holds another board now. Nothing was changed. */
+  private static readonly OTHER_BOARD = { ok: false, error: 'other-board' } as const
 
   /**
    * Rule 15: a new image, written before the save that names it, for the board file `board` or for a
@@ -1159,10 +1179,10 @@ export class Vault {
    * 35). A request without an id is taken by the file's name alone, as before, and is deleted when
    * the bin holds a board deleted under that name.
    */
-  private async forBoard<T>(file: string, rawId: unknown, work: (slot: Slot, cur?: Current) => Promise<T>): Promise<T | (ActionAnswer & { ok: false })> {
+  private async forBoard<T>(file: string, rawId: unknown, work: (slot: Slot, cur?: Current) => Promise<T>): Promise<T | SaveRefusal> {
     const id = typeof rawId === 'string' && rawId !== '' ? rawId : null
     const slot = this.slot(file)
-    const first = await this.serial(slot, async (): Promise<{ done: T | (ActionAnswer & { ok: false }) } | { to: string }> => {
+    const first = await this.serial(slot, async (): Promise<{ done: T | SaveRefusal } | { to: string }> => {
       const cur = await this.refresh(slot)
       if (cur.kind === 'busy') return { done: { ok: false, error: 'busy', file: slot.file } }
       // A board from a newer Yuriful cannot be trusted to say which board it is: refused as before.
@@ -1401,7 +1421,7 @@ export class Vault {
    * no file is: a name taken since the folder was read is passed over for the next free one. The
    * file's name, or the refusal, with `temp` removed.
    */
-  private placeNamed(temp: string, title: string): string | (ActionAnswer & { ok: false }) {
+  private placeNamed(temp: string, title: string): string | SaveRefusal {
     for (let tries = 0; tries < 20; tries++) {
       const name = boardFileName(title, new Set(listNames(this.boards)))
       try {

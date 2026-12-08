@@ -176,13 +176,27 @@ export async function fetchVaultKey(vault: VaultProcess): Promise<string> {
   return info.vault
 }
 
-/** Renames a board through `POST /api/boards/<file>/rename` `{ title }` outside any open browser tab. */
-export async function renameBoardViaApi(vault: VaultProcess, file: string, title: string): Promise<string> {
+/**
+ * The id the board list's row for `file` would carry if the list were read now: the board's id when
+ * the file reads as a board of this format, null otherwise. The helpers below that act on a board
+ * send it unless they are given one.
+ */
+export function listedBoardId(folder: string, file: string): string | null {
+  try {
+    const read = readBoardFile(fs.readFileSync(path.join(folder, 'boards', file), 'utf8'))
+    return read.ok ? read.meta.id : null
+  } catch {
+    return null
+  }
+}
+
+/** Renames a board through `POST /api/boards/<file>/rename` `{ id, title }` outside any open browser tab. */
+export async function renameBoardViaApi(vault: VaultProcess, file: string, title: string, id: string | null = listedBoardId(vault.folder, file)): Promise<string> {
   const token = readVaultToken(vault.folder)
   const res = await fetch(`${vault.url}/api/boards/${encodeURIComponent(file)}/rename`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ id, title }),
   })
   const answer = (await res.json()) as ActionAnswer
   if (!res.ok || !answer.ok) {
@@ -191,12 +205,13 @@ export async function renameBoardViaApi(vault: VaultProcess, file: string, title
   return answer.file
 }
 
-/** Moves a board into this computer's bin through `POST /api/boards/<file>/delete` outside any open tab. */
-export async function deleteBoardViaApi(vault: VaultProcess, file: string): Promise<string> {
+/** Moves a board into this computer's bin through `POST /api/boards/<file>/delete` `{ id }` outside any open tab. */
+export async function deleteBoardViaApi(vault: VaultProcess, file: string, id: string | null = listedBoardId(vault.folder, file)): Promise<string> {
   const token = readVaultToken(vault.folder)
   const res = await fetch(`${vault.url}/api/boards/${encodeURIComponent(file)}/delete`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
   })
   const answer = (await res.json()) as ActionAnswer
   if (!res.ok || !answer.ok) {

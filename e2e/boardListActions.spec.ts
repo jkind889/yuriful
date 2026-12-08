@@ -43,6 +43,7 @@ import {
   readBoardOnDisk,
   readonlyBanner,
   readonlyBoardListLink,
+  renameBoardViaApi,
   renameInput,
   restoreBoardViaApi,
   retitleBoardInPage,
@@ -1714,6 +1715,207 @@ test.describe('refusals at the foot (B34, B15, point 9)', () => {
         await expect(deletedBoardsButton(page)).toBeFocused()
         await page.unroute(restoreUrl)
 
+        expect(errors).toEqual([])
+      },
+    )
+  })
+})
+
+// =================================================================================================
+// 6b. Each action carries the row's id (the hardening of step 3c-2, K1, K3, K6)
+// =================================================================================================
+
+test.describe('each action carries the row’s id (K1, K3, K6)', () => {
+  /** The JSON bodies of the rename, duplicate and delete requests the page sends, in order. */
+  function recordActionBodies(page: Page): Array<{ action: string; body: unknown }> {
+    const sent: Array<{ action: string; body: unknown }> = []
+    page.on('request', (req) => {
+      const m = /^\/api\/boards\/[^/]+\/(rename|duplicate|delete)$/.exec(new URL(req.url()).pathname)
+      if (req.method() === 'POST' && m) sent.push({ action: m[1]!, body: req.postDataJSON() as unknown })
+    })
+    return sent
+  }
+
+  test('K3, K6: a row whose file another board has taken since the list loaded refuses Delete, Rename and Duplicate with the sentence, reloads the rows, and leaves the other board untouched; the ordinary path then works', async ({ browser }) => {
+    test.setTimeout(120_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Morning references',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 50_000 },
+          { fileName: 'Archive.board.jsonl', id: 'id-archive', title: 'Archive', mtimeMs: T_BASE + 40_000 },
+          { fileName: 'Covers.board.jsonl', id: 'id-covers', title: 'Covers', mtimeMs: T_BASE + 30_000 },
+          { fileName: 'Drafts.board.jsonl', id: 'id-drafts', title: 'Drafts', mtimeMs: T_BASE + 20_000 },
+          { fileName: 'Posters.board.jsonl', id: 'id-posters', title: 'Posters', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Liner notes.board.jsonl', id: 'id-liner', title: 'Liner notes', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        const sent = recordActionBodies(page)
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+        await expect(boardRows(page)).toHaveCount(6)
+
+        /**
+         * Behind the open list, through the API: the board `name` is renamed to "<name> old", and the board
+         * `taker` is renamed to `name`, so that it takes `<name>.board.jsonl`. The row still shows `name`.
+         */
+        const takeName = async (name: string, takerFile: string, takerId: string) => {
+          expect(await renameBoardViaApi(vault, `${name}.board.jsonl`, `${name} old`)).toBe(`${name} old.board.jsonl`)
+          expect(await renameBoardViaApi(vault, takerFile, name)).toBe(`${name}.board.jsonl`)
+          expect(readBoardOnDisk(vault.folder, `${name}.board.jsonl`).parsed.meta.id).toBe(takerId)
+          return readBoardOnDisk(vault.folder, `${name}.board.jsonl`).bytes
+        }
+        const binBefore = listVaultBinBoardFiles(vault.folder)
+
+        // 1. Delete on the stale "Sleeves" row, whose file Archive now holds.
+        const sleevesBytes = await takeName('Sleeves', 'Archive.board.jsonl', 'id-archive')
+        await rowActionsButton(page, 'Sleeves').click()
+        await actionMenuItem(page, 'Delete').click()
+        await expect(listAlert(page)).toHaveText('“Sleeves” is a different board now. Nothing was changed.')
+        await expect(listNotice(page)).toHaveCount(0)
+        // The rows as the folder holds them now: "Sleeves old" is listed, "Archive" is not, and the focus is on the Actions of the row of that file.
+        await expect(boardsList(page).getByRole('link', { name: 'Sleeves old', exact: true })).toBeVisible()
+        await expect(boardsList(page).getByRole('link', { name: 'Archive', exact: true })).toHaveCount(0)
+        await expect(rowActionsButton(page, 'Sleeves')).toBeFocused()
+        expect(readBoardOnDisk(vault.folder, 'Sleeves.board.jsonl').bytes.equals(sleevesBytes)).toBe(true)
+        expect(listVaultBinBoardFiles(vault.folder)).toEqual(binBefore)
+        expect(sent.at(-1)).toEqual({ action: 'delete', body: { id: 'id-sleeves' } })
+
+        // 2. Rename on the stale "Covers" row, whose file Drafts now holds: the field closes.
+        const coversBytes = await takeName('Covers', 'Drafts.board.jsonl', 'id-drafts')
+        await rowActionsButton(page, 'Covers').click()
+        await actionMenuItem(page, 'Rename').click()
+        await page.keyboard.type('Covers from a stale row')
+        await page.keyboard.press('Enter')
+        await expect(listAlert(page)).toHaveText('“Covers” is a different board now. Nothing was changed.')
+        await expect(renameInput(page)).toHaveCount(0)
+        await expect(boardsList(page).getByRole('link', { name: 'Covers old', exact: true })).toBeVisible()
+        await expect(boardsList(page).getByRole('link', { name: 'Drafts', exact: true })).toHaveCount(0)
+        await expect(rowActionsButton(page, 'Covers')).toBeFocused()
+        expect(readBoardOnDisk(vault.folder, 'Covers.board.jsonl').bytes.equals(coversBytes)).toBe(true)
+        expect(listVaultBoardFiles(vault.folder)).not.toContain('Covers from a stale row.board.jsonl')
+        expect(sent.at(-1)).toEqual({ action: 'rename', body: { id: 'id-covers', title: 'Covers from a stale row' } })
+
+        // 3. Duplicate on the stale "Posters" row, whose file Liner notes now holds.
+        const postersBytes = await takeName('Posters', 'Liner notes.board.jsonl', 'id-liner')
+        await rowActionsButton(page, 'Posters').click()
+        await actionMenuItem(page, 'Duplicate').click()
+        await expect(listAlert(page)).toHaveText('“Posters” is a different board now. Nothing was changed.')
+        await expect(boardsList(page).getByRole('link', { name: 'Posters old', exact: true })).toBeVisible()
+        await expect(boardsList(page).getByRole('link', { name: 'Liner notes', exact: true })).toHaveCount(0)
+        await expect(rowActionsButton(page, 'Posters')).toBeFocused()
+        expect(readBoardOnDisk(vault.folder, 'Posters.board.jsonl').bytes.equals(postersBytes)).toBe(true)
+        expect(listVaultBoardFiles(vault.folder)).not.toContain('Posters copy.board.jsonl')
+        expect(sent.at(-1)).toEqual({ action: 'duplicate', body: { id: 'id-posters' } })
+
+        // The ordinary path, now that the rows are true: each action goes to the board its row shows.
+        await rowActionsButton(page, 'Posters').click()
+        await actionMenuItem(page, 'Duplicate').click()
+        await expect(boardsList(page).getByRole('link', { name: 'Posters copy', exact: true })).toBeFocused()
+        await expect(listAlert(page)).toHaveCount(0)
+        expect(sent.at(-1)).toEqual({ action: 'duplicate', body: { id: 'id-liner' } })
+
+        await rowActionsButton(page, 'Covers').click()
+        await actionMenuItem(page, 'Rename').click()
+        await page.keyboard.type('Covers kept')
+        await page.keyboard.press('Enter')
+        await expect(boardsList(page).getByRole('link', { name: 'Covers kept', exact: true })).toBeFocused()
+        expect(readBoardOnDisk(vault.folder, 'Covers kept.board.jsonl').parsed.meta.id).toBe('id-drafts')
+        expect(sent.at(-1)).toEqual({ action: 'rename', body: { id: 'id-drafts', title: 'Covers kept' } })
+
+        await rowActionsButton(page, 'Sleeves').click()
+        await actionMenuItem(page, 'Delete').click()
+        await expect(listNotice(page)).toContainText('“Sleeves” was moved to Deleted boards.')
+        const binned = listVaultBinBoardFiles(vault.folder).filter((f) => !binBefore.includes(f))
+        expect(binned).toHaveLength(1)
+        expect(readBinBoardOnDisk(vault.folder, binned[0]!).parsed.meta.id).toBe('id-archive')
+        expect(readBoardOnDisk(vault.folder, 'Sleeves old.board.jsonl').parsed.meta.id).toBe('id-sleeves')
+        expect(sent.at(-1)).toEqual({ action: 'delete', body: { id: 'id-archive' } })
+
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
+  test('K1, K4: a busy row’s Delete and an unreadable row’s Delete send a null id and still go through', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Morning references',
+        boards: [
+          { fileName: 'Held.board.jsonl', id: 'id-held', title: 'Held', mtimeMs: T_BASE + 20_000 },
+          { kind: 'unreadable', fileName: 'Broken.board.jsonl', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        // While the page loads, "Held" is held by another program as the list reads it (a busy row has no id); it is let go before Delete. On every system.
+        let held = true
+        await page.route(
+          (url) => url.pathname === '/api/boards',
+          async (route) => {
+            const response = await route.fetch()
+            const list = (await response.json()) as BoardList
+            const boards = held ? list.boards.map((r) => (r.file === 'Held.board.jsonl' ? { ...r, id: null, title: null, state: 'busy' as const } : r)) : list.boards
+            await route.fulfill({ response, json: { ...list, boards } })
+          },
+        )
+        const sent = recordActionBodies(page)
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+
+        await expect(rowActionsButton(page, 'Held.board.jsonl')).toBeVisible()
+        held = false
+        await rowActionsButton(page, 'Held.board.jsonl').click()
+        await actionMenuItem(page, 'Delete').click()
+        await expect(listNotice(page)).toContainText('“Held.board.jsonl” was moved to Deleted boards.')
+        expect(sent.at(-1)).toEqual({ action: 'delete', body: { id: null } })
+
+        await rowActionsButton(page, 'Broken.board.jsonl').click()
+        await actionMenuItem(page, 'Delete').click()
+        await expect(listNotice(page)).toContainText('“Broken.board.jsonl” was moved to Deleted boards.')
+        expect(sent.at(-1)).toEqual({ action: 'delete', body: { id: null } })
+
+        expect(listVaultBoardFiles(vault.folder).filter((f) => !isOtherBoardFile(f))).toEqual(['Sleeves.board.jsonl'])
+        const bin = listVaultBinBoardFiles(vault.folder)
+        expect(bin.filter((f) => f.endsWith(' Held.board.jsonl'))).toHaveLength(1)
+        expect(bin.filter((f) => f.endsWith(' Broken.board.jsonl'))).toHaveLength(1)
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
+  test('K6: a rename kept by following another row’s link carries the row’s id and still arrives', async ({ browser }) => {
+    test.setTimeout(90_000)
+
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Morning references',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 10_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        const sent = recordActionBodies(page)
+        await page.goto(`${vault.url}/boards`)
+        await waitForListReady(page)
+        await rowActionsButton(page, 'Sleeves').click()
+        await actionMenuItem(page, 'Rename').click()
+        await page.keyboard.type('Sleeves as I left')
+        // The click leaves the field (which keeps) and opens Moodboard: the page goes as the rename is sent.
+        await boardsList(page).getByRole('link', { name: 'Moodboard', exact: true }).click()
+        await expect(page).toHaveURL(/\/b\/Moodboard$/)
+        await waitForBoardReady(page, 'Moodboard')
+        await expect.poll(() => listVaultBoardFiles(vault.folder).filter((f) => !isOtherBoardFile(f))).toEqual(['Moodboard.board.jsonl', 'Sleeves as I left.board.jsonl'])
+        expect(readBoardOnDisk(vault.folder, 'Sleeves as I left.board.jsonl').parsed.meta.id).toBe('id-sleeves')
+        expect(sent).toEqual([{ action: 'rename', body: { id: 'id-sleeves', title: 'Sleeves as I left' } }])
         expect(errors).toEqual([])
       },
     )

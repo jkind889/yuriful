@@ -181,7 +181,7 @@ export function BoardList(props: Props) {
     if (action === 'rename') {
       setMenu(null)
       setEditing(row.file)
-    } else void act({ file: row.file, name: rowName(row), action })
+    } else void act({ file: row.file, name: rowName(row), action, id: row.id })
   }
 
   /** Enter, or leaving the field: the title through the name field's rule; nothing is sent when it is the title already (point 4). */
@@ -192,7 +192,7 @@ export function BoardList(props: Props) {
     if (title === row.title) {
       setEditing(null)
       focusNext({ to: 'actions', file: row.file })
-    } else void act({ file: row.file, name: rowName(row), action: 'rename' }, title)
+    } else void act({ file: row.file, name: rowName(row), action: 'rename', id: row.id }, title)
   }
   const cancel = (row: BoardRow) => {
     if (ended.current) return
