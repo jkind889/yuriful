@@ -976,3 +976,16 @@ Decided by the owner on 8 December 2026 after using the menus: two items highlig
 **Decided by the implementer, taken as they are:** giving an item the focus from the pointer never scrolls the page; a finger moving over an item counts as a pointer, and a tap acts as before.
 
 Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (172 files, 4,162 passed, 48 skipped) and the whole browser suite (1,314 passed, 1 failed: `e2e/vaultCannotWrite.spec.ts:374` in the folder kind "other boards after", with `route.fetch: read ECONNRESET` in the test helper `ownBoardsOnly`, the same test and error as once before on `a77a399d`; that spec alone, three times over, passed 60 of 60. It drops an image into a folder that cannot be written and has nothing to do with menus).
+
+### Review
+
+Sol on xhigh, on `c58afe7a`, in its own copy, in one narrow round by use: 24 boards made through the app, both menus with real pointer moves and key presses at 1,280 px, at 480 px and at 200% zoom, against the parent commit. The priorities are the coordinator’s.
+
+| Finding | Priority | Why | What was done |
+| --- | --- | --- | --- |
+| A click on the narrow strip inside the menu’s border, beside the items, takes the focus off every item: none is highlighted and Enter does nothing until the pointer moves onto one. The same at the parent commit | Low | A click that just misses an item; moving the pointer puts it right and nothing is lost | Dismissed; known limit, which the README’s sentence about one highlighted item needed |
+| With the list scrolled, the menu of a row near the bottom opens upward and the list moves by 10 px. The same at the parent commit | Low | A person can meet it, but it is a small movement with nothing out of reach and nothing to do twice; taken as low and not medium, and of a kind with the look notes left for the styling pass. Moving the focus by pointer scrolled nothing | Dismissed; known limit |
+
+What held: a pointer at rest leaving the focus where the keys put it, through opening, scrolling with the wheel, resizing and zooming; a move of one pixel taking it back; the separator line, and leaving the menu, keeping the last item; Enter following the one highlight in every mix tried, also with the pointer over Rename and the focus on Delete, and the other way round; each of the ten links of the Boards menu at both widths, the unreadable board among them; plain clicks, clicks with Ctrl, Shift and the middle button, a click without a move, a press dragged off an item, a double click on the button, taps on a touch screen, Tab, Shift+Tab and Escape; the marked row; "Can’t reach Yuriful."; the Appearance menu, the Jump to… panel and the layer list looking as before; forced colours the same as before. All twelve new tests failed with the `:hover` line put back, and with `mouseenter` in place of `pointermove`.
+
+**Nothing above low: this is done.**
