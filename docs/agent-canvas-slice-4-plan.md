@@ -984,3 +984,15 @@ Checked by the coordinator on the merged tree: lint, typecheck, build and the un
 - **Opening a search result never zooms in (R43): stays.** After a result on a very large frame, a small card opens in the middle but tiny, and the person zooms in. The owner: changing it would be more effort than zooming in. It remains a known limit.
 - **The drawing of search: approved.** The owner also said not to dwell on styling: one large styling pass comes when all the slices are done, and the look of every step will change then. The look notes recorded with the reviews (where the menu’s arrow sits, the save status wrapping at 800 px, the sentence about the first 50 results standing at the foot) are left for that pass.
 - **`openWorldHint: false` on the five tools: to be added, with no review round.** The owner doubts it changes anything a person would notice, and wants to try their client without it and then with it. So it is built and held back from the branch until the owner has tried the tools as they are now: it stands as commit `066cd8ca` on the local branch `t3/add-open-world-hint`, built by Opus with the two tests of the hints changed first (both failed before, and with `find` set to `true` on purpose). The coordinator checks it on the merged tree and writes the documents when it lands.
+
+## After the slices: the second hint on the five tools
+
+Agreed by the owner on 8 December 2026, with no review round (see their answers above).
+
+**Rules.** L1. Each of the five tools, as `tools/list` answers it from the real process, carries `annotations` equal to exactly `{ readOnlyHint: true, openWorldHint: false }`. L2. Nothing else about a listed tool changes, nor what a call answers. L3. No other hint, and no `title`. L4. Stated per tool where the five are declared, by a required field, as the read-only hint is.
+
+**Built** by Opus: `ToolSpec` gains a required `openWorld`, each of the five says `false`, and `TOOLS` turns it into the hint. The two tests of the hints were changed first to expect both, and both failed before the change and with `find` set to `true` on purpose. A tool that does not say is a type error. `TOOLS` without its hints is the same byte for byte before and after.
+
+**The owner’s run before it landed:** in T3 Code with Codex CLI, on a folder of ten made-up boards, the agent listed the boards and read one through the tools and asked nothing before any call. So in that client, as it was set, there was no asking for a hint to stop; the run with the second hint can show only that nothing got worse.
+
+Checked by the coordinator on the merged tree: lint, typecheck, build and the unit tests (172 files, 4,162 passed, 48 skipped). The browser suite was not run: nothing a browser loads changed. No review, as the owner said.

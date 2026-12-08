@@ -139,7 +139,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     expect(exit.timedOut).toBe(false)
   }, 30_000)
 
-  it('Read-only hint: every tool in tools/list carries annotations exactly { readOnlyHint: true }, and its name, description and inputSchema are TOOLS’s', async () => {
+  it('Hints: every tool in tools/list carries annotations exactly { readOnlyHint: true, openWorldHint: false }, and its name, description and inputSchema are TOOLS’s', async () => {
     const dir = makeTempDir('yuriful-mcp-hint-')
     makeMcpVault(dir)
     const server = launchMcp(dir)
@@ -161,7 +161,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
         name: expected.name,
         description: expected.description,
         inputSchema: expected.inputSchema,
-        annotations: { readOnlyHint: true },
+        annotations: { readOnlyHint: true, openWorldHint: false },
       })
     }
 
