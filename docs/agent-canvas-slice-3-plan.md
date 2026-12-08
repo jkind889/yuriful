@@ -606,7 +606,15 @@ M3. Everything else stays: the address changes in place on a rename, a reload fo
 - **Left alone:** no browser test holds the canvas page's 720 px minimum; a file name made from a long title is cut at a word, which is how names were made before this step.
 - **Checked by the coordinator on the merged tree:** lint, typecheck, build, the unit tests (163 files, 3,963 passed, 48 skipped) and the whole browser suite (1,072 passed).
 
-The fix waits for its re-review, kept narrow: N1 to N3 and M1 to M3 by hand, what stands next to them, and the sentences changed. After it comes the adversarial reading of 3c-1.
+**Re-review of the fix, Sol (gpt-6.2-sol), on `292a76a6`,** by hand in its own copy. What held: at ten widths from 320 to 1920 px, and at 200% zoom, rows kept their times on one line and wrapped long titles, Japanese ones too, with file names, reasons, keyboard focus and Enter working; the canvas page measured the same as on the parent commit at 480 and 1280 px, and the list the same at 720 px and more; a retitle left `/` on the board opened later; first saves, late answers, numbered file names, later saves, a refused save and Reload, and reloads that follow a rename again and again; with both stores made to throw, opening, saving and retitling still worked.
+
+| Finding | Priority | Why | What was done |
+|---|---|---|---|
+| At 320 px the sentence "There is no board named …" runs past the right edge when the name is long and has no spaces, and the page scrolls sideways | Low | It takes a wrong or outdated address with a long unbroken name in a narrow window; the list under it stays usable. It was so before the fix | Dismissed; in the README's known limits |
+| The README said a tab that had a board open follows it after a rename, without saying: unless another board has taken the old name, which the reload then opens | Low | The address rule as settled (point 5); both boards stay whole | Clause added to the README |
+| The README said a title change does not make a board the one `/` opens; a new board named as its first edit is opened by `/` once that save is answered | Low | M1 as written; the sentence was too wide | Sentence corrected |
+
+**Nothing above low: the fix is settled.** The two README sentences were checked by the coordinator against what the reviewer saw; they get no round of their own. The narrow list drew one medium finding and then one low one; it is not an area flagged twice. The adversarial reading of 3c-1 is under way.
 
 ## Slices
 
