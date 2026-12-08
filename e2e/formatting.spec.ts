@@ -7,6 +7,7 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import {
+  SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   drag,
   editHasFocus,
@@ -68,7 +69,7 @@ async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Pro
 /** Enters editing of the text under `p` and puts the caret after `n` characters (graphemes). */
 async function caretAt(page: Page, p: { x: number; y: number }, n: number) {
   await page.mouse.dblclick(p.x, p.y)
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('ArrowLeft')
   for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight')
 }
@@ -192,7 +193,7 @@ test.describe('marks on a range while editing', () => {
     expect(byId(done, 't')).toEqual({ ...rec, spans: [{ start: 0, end: 5, bold: true, italic: true, underline: true }] })
     await expect(button(page, 'Italic')).toHaveAttribute('aria-pressed', 'true')
     // Ctrl+A, the arrows and typing are still the edit's own.
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type('!')
     await storedWhen(page, (d) => byId(d, 't').text === 'alpha beta!')
@@ -383,7 +384,7 @@ test.describe('headings while editing', () => {
     await button(page, 'H2 (Heading 2)').click()
     expect(await editHasFocus(page)).toBe(true)
     await storedWhen(page, (d) => JSON.stringify(byId(d, 't').headings) === '[0,2]')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('ArrowRight')
     await selectRight(page, 5) // "ne\ntw"
@@ -474,7 +475,7 @@ test.describe('font on a text range or at the caret', () => {
     await expect(undoButton(page)).toBeDisabled()
     await page.keyboard.type('*it* ')
     await page.keyboard.press('ArrowLeft')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.type('X')
     await page.keyboard.press('Escape')

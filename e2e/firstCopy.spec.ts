@@ -15,6 +15,7 @@ import { applyOps } from '../src/model/ops.ts'
 import { expandOps } from '../src/model/opsCompact.ts'
 import { boardFileName, imageFileName } from '../src/model/vaultNames.ts'
 import {
+  SELECT_ALL,
   APP_READY_MS,
   AUTOSAVE_QUIET_MS,
   dbVersion,
@@ -929,7 +930,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       await devPage.keyboard.press('t')
       await devPage.mouse.click(300, 300)
       await devPage.keyboard.type('must not save')
-      await devPage.keyboard.press('Control+a')
+      await devPage.keyboard.press(SELECT_ALL)
       await devPage.keyboard.press('Delete')
       await devPage.waitForTimeout(AUTOSAVE_QUIET_MS)
 

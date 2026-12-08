@@ -8,6 +8,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
+  SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   drag,
   openApp,
@@ -164,7 +165,7 @@ async function inkIn(page: Page, left: number, top: number, width: number, heigh
 /** Enters editing of the text under `p` and puts the caret after `n` characters (graphemes). */
 async function caretAt(page: Page, p: { x: number; y: number }, n: number) {
   await page.mouse.dblclick(p.x, p.y)
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('ArrowLeft')
   for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight')
 }
@@ -507,7 +508,7 @@ test.describe('pasting into a formatted text', () => {
   /** Copies the whole of the text under `p` with the editor's copy, and leaves it. */
   async function copyAllOf(page: Page, p: { x: number; y: number }) {
     await page.mouse.dblclick(p.x, p.y)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Control+c')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
@@ -588,7 +589,7 @@ test.describe('pasting into a formatted text', () => {
     await copyAllOf(page, at(130, 425))
     await caretAt(page, at(130, 112), 8) // the end of "body"
     await page.keyboard.type('!')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowLeft')
     for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight') // "BIG"
     await page.keyboard.press('Control+v')
@@ -614,7 +615,7 @@ test.describe('pasting into a formatted text', () => {
     await copyAllOf(page, at(130, 412))
     await caretAt(page, at(130, 112), 10) // the end of "body"
     await page.keyboard.type('!')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowLeft')
     for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight') // "Title"
     await page.keyboard.press('Control+v')
@@ -837,7 +838,7 @@ test.describe('a stored text with "\\r\\n" line breaks (the app never writes one
     expect(byId(moved, 't')).toEqual({ ...rec, left: 110, top: 110 })
     await page.keyboard.press('Escape')
     await page.mouse.dblclick(at(150, 140).x, at(150, 140).y)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type('!')
     const typed = await storedWhen(page, (d) => byId(d, 't').text?.endsWith('!') === true)
@@ -858,7 +859,7 @@ test.describe('IME composition', () => {
     await cdp.send('Input.insertText', { text: 'カ' })
     await page.keyboard.type('Z')
     await storedWhen(page, (d) => byId(d, 't').text === 'Title\nカZ\nplain bold')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('ArrowLeft') // between "bo" and "ld"

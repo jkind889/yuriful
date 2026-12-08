@@ -8,7 +8,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -462,7 +462,7 @@ test.describe('a multi-selection with a cropped image', () => {
   test('moved and scaled from a corner: the crop is unchanged, the scale changes by the one factor, no drift on reload', async ({ page }) => {
     const crop = { x: 30, y: 20, width: 150, height: 100 }
     const o = await openSeeded(page, [], [image('P', 200, 150, { crop }), image('Q', 500, 150, { assetId: 'q2' })], [PAT, OTHER])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('2 objects')
     await drag(page, o.at(275, 200), o.at(315, 240))
     let stored = await storedWhen(page, (d) => obj(d, 'P').left === 240)
@@ -509,7 +509,7 @@ test.describe('review fixes', () => {
     const o = await openSeeded(page, [], [image('P', 200, 150)])
     await select(page, o.at(320, 230))
     await openCrop(page)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toBe('')
     await expect(cropHelp(page)).toBeVisible()
   })

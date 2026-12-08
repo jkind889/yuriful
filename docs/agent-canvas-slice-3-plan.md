@@ -380,9 +380,23 @@ It waited until the branch could be pushed; on 7 December the owner allowed push
 | # | Finding | Priority | Why | What was done |
 | --- | --- | --- | --- | --- |
 | 1 | A save or image over the size limit is refused before the whole request is read, so on macOS the sender can see a broken connection and not the refusal. The 2 failed unit tests are this, once in each shape of the recording | Low | The limit is 64 MiB for a save and 512 MiB for an image. The next request is answered and the folder is unchanged. Already found by the Mac pass of Slice 2 and recorded there | Dismissed; known limit |
-| 2 | The 21 failed browser tests are 7 tests in 3 shapes that press Control+A to select what is in a field. In Chromium on a Mac that moves the caret to the start; Command+A selects | Not a fault of the app | The same steps with Command+A gave what each test expects | Recorded. The tests assume the Windows key; changing them to the key of the computer they run on would make a Mac run clean. Not done |
+| 2 | The 21 failed browser tests are 7 tests in 3 shapes that press Control+A to select what is in a field. In Chromium on a Mac that moves the caret to the start; Command+A selects | Not a fault of the app | The same steps with Command+A gave what each test expects | Recorded. The tests assumed the Windows key. Changed on 8 December 2026, on the owner's word: see "The select-all key in the browser tests" below |
 
 Nothing in the app above low. Two things that differ from Windows and are as the rules say: a board file another program holds open is saved over without a "busy" notice (rule 17 is about Windows), and the reading command keeps double quotes inside a frame's name when run through npm.
+
+### The select-all key in the browser tests
+
+On 8 December 2026 the owner asked for finding 2 to be fixed. Tests only, by Opus; nothing under `src/` or `server/` changed.
+
+**What changed.** `e2e/helpers.ts` names the key once: `SELECT_ALL`, which Playwright (1.65.1) presses as Control+A on Windows and Linux and as Command+A on a Mac. Every press in the browser tests that means "select all" goes through it: 98 presses name it directly, in 22 spec files, and 34 steps in the step lists of `dom-editing.spec.ts` and `text-engine-parity.spec.ts` stay written as `Control+a` and are translated where they are pressed (`asPressed`), because that written form is what the frozen references store and hash. No file under `e2e/fabric-reference/` changed. No press tested the Control key itself, so none was left as it was.
+
+**Decisions the coordinator took.** (1) The change covers every select-all press in the browser tests, not only the four behind the seven failed tests, so that the key is named in one place; on Windows every test presses what it pressed before. (2) `e2e/fabricReference.ts` says the code that performs a paired script is not to be edited. The press lines of the step runner in `dom-editing.spec.ts` were edited, to call `asPressed`. Taken as within what that sentence protects: on the system the references were recorded on, the key pressed is the same, and the inputs and their hashes are untouched.
+
+**Checks.** By the implementer: lint, typecheck, and the six spec files most touched (129 passed). With `SELECT_ALL` set on purpose to a key that selects nothing, 9 tests failed in `leaveSettles` and `vaultSizes` (3 tests in each of the 3 shapes); restored. By the coordinator on the merged tree: lint, typecheck, the unit tests (158 files, 3,831 passed, 48 skipped) and the whole browser suite (943 passed, none failed, in one run).
+
+**Not yet seen on a Mac.** The seven tests have not been run again on a Mac; that needs this branch there.
+
+**Other keys written for Windows, left as they are.** The implementer listed them by file and line: copy, cut and paste (Control+C, X, V), which on a Mac only Command triggers; undo and redo inside an edited text or a field, where the editor takes Command only on a Mac (on the canvas the app takes either key); Control+Home, End and arrows; and a click with Control held, which a Mac may take as a right-click. Apart from the folder tests, the browser suite has not been run on a Mac and is not expected to pass there. Making it pass is a larger change to the tests, and one that reaches the paired scripts; not asked for.
 
 ## Settled while 3b was built
 

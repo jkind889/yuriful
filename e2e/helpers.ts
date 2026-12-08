@@ -32,6 +32,20 @@ export const AUTOSAVE_QUIET_MS = 1500
  */
 export const APP_READY_MS = 20_000
 
+/**
+ * Select all, as pressed on the computer the tests run on: Control+A on Windows and Linux,
+ * Command+A on a Mac (Playwright resolves `ControlOrMeta`). In Chromium on a Mac, Control+A in a
+ * field or an edited text moves the caret to the start of the line instead.
+ */
+export const SELECT_ALL = 'ControlOrMeta+a'
+
+/**
+ * A key as a step list writes it, as pressed on this computer. Step lists keep select all written
+ * as `Control+a`: that written form is what the recordings in `e2e/fabric-reference/` store and
+ * hash, and what the in-page models read. Every other key is pressed as written.
+ */
+export const asPressed = (key: string): string => (key === 'Control+a' ? SELECT_ALL : key)
+
 // ---- deterministic image fixtures (no binary files in the repo) -------------------------
 
 function crc32(buf: Buffer): number {

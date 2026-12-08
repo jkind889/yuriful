@@ -7,7 +7,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -49,7 +49,7 @@ async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Pro
 /** Enters editing of the text under `p` and puts the caret at its very end (Fabric's Ctrl+End only goes to the end of the line). */
 async function editAtEnd(page: Page, p: { x: number; y: number }) {
   await page.mouse.dblclick(p.x, p.y)
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('ArrowRight')
 }
 /** Types character by character, as a person does (a keydown, the input, a keyup per character). */
@@ -172,7 +172,7 @@ test.describe('each shortcut, typed for real and stored after leaving the edit',
     await page.keyboard.press('Enter')
     await typeKeys(page, '### small')
     // back to the start of "Old" (a level 3 heading) and make it level 2
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowLeft')
     await typeKeys(page, '## ')
     expect(await edited(page)).toMatchObject({ value: 'Old\nbody\nBig\nsmall', start: 0, end: 0 })
@@ -384,7 +384,7 @@ test.describe('slice 2 follow-ups', () => {
     })
     const seen = () => page.evaluate(() => (window as unknown as { __seen: Array<[string, boolean, boolean]> }).__seen)
     await page.mouse.dblclick(at(105, 112).x, at(105, 112).y)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.down('Control')
     for (let i = 0; i < 4; i++) await page.keyboard.down('b') // the first press, then three repeats
     await page.keyboard.up('b')

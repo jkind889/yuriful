@@ -3,7 +3,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -114,7 +114,7 @@ test.describe('a locked object on the canvas', () => {
     await expect(title(page)).toHaveText('Image')
     // So does Select all.
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect.poll(() => selectedRows(page)).toEqual(['small'])
 
     // Shift-click on the locked image does not add it.

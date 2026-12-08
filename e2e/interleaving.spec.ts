@@ -3,7 +3,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { AUTOSAVE_QUIET_MS, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -433,7 +433,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await page.mouse.click(at(212, 111).x, at(212, 111).y) // the frame's label
     await page.mouse.dblclick(at(280, 430).x, at(280, 430).y) // the text
     await page.keyboard.type('nope')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Control+b')
     await page.keyboard.press('Delete')
     await page.mouse.move(at(560, 340).x, at(560, 340).y)
@@ -579,7 +579,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await gesture(await handle('mtr'), { x: (await handle('mtr')).x - 50, y: (await handle('mtr')).y + 10 }, 'image rotate', 'C', ['angle'])
     // A multi-selection of the text and both images: move, scale, rotate.
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Control+a') // frames included: rotation is locked for a selection with a frame
+    await page.keyboard.press(SELECT_ALL) // frames included: rotation is locked for a selection with a frame
     await page.keyboard.press('Escape')
     const scene = (await page.evaluate(() => window.__dom.scene())) as Scene
     const first = scene.objects.find((o) => o.id === 'M')!

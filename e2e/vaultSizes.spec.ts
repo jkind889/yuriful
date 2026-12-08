@@ -20,7 +20,7 @@ import { writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { ImageRecord, TextRecord } from '../src/model/types.ts'
 import { imageFileName } from '../src/model/vaultNames.ts'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, drag, dropImage, pngBuffer, sceneToPage } from './helpers.ts'
+import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, dropImage, pngBuffer, sceneToPage } from './helpers.ts'
 import {
   headerSaveStatus,
   ownBoardsOnly,
@@ -192,7 +192,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
       const card1 = await itemPageBox(page, id)
       await page.mouse.dblclick(card1.x + card1.width / 2, card1.y + card1.height / 2)
       await expect(proseEditor(page)).toBeVisible()
-      await page.keyboard.press('Control+a')
+      await page.keyboard.press(SELECT_ALL)
       await page.keyboard.type(
         'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty',
       )
@@ -211,7 +211,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
       const card3 = await itemPageBox(page, id)
       await page.mouse.dblclick(card3.x + card3.width / 2, card3.y + card3.height / 2)
       await expect(proseEditor(page)).toBeVisible()
-      await page.keyboard.press('Control+a')
+      await page.keyboard.press(SELECT_ALL)
       await page.keyboard.press('Backspace')
       await page.keyboard.type('One two three')
       await page.keyboard.press('Escape')

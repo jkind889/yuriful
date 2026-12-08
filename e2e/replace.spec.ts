@@ -8,7 +8,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { FileChooser, Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -224,7 +224,7 @@ test.describe('replace image', () => {
     await select(page, o.at(320, 230))
     const before = obj(await storedDoc(page), 'P')
     const chooser = await pressReplace(page)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('2 objects')
     await chooser.setFiles(picture('wide.png', 400, 100))
     const stored = await storedWhen(page, (d) => obj(d, 'P').assetId !== 'q1')

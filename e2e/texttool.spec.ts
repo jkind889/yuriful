@@ -6,7 +6,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -194,7 +194,7 @@ test.describe('dragging out a text box', () => {
     expect(ink.bottom).toBeGreaterThan(at(0, 175).y)
 
     await page.mouse.dblclick(at(110, 112).x, at(110, 112).y)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.insertText('short')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
@@ -204,7 +204,7 @@ test.describe('dragging out a text box', () => {
     await expect(page.locator('.inspector-title')).toHaveCount(0)
 
     await page.mouse.dblclick(at(110, 452).x, at(110, 452).y)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.insertText('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
     await page.keyboard.press('Escape')
     const withLegacy = await storedWhen(page, (d) => (d.objects.find((o) => o.id === 'legacy')?.width ?? 0) > 100)
@@ -464,7 +464,7 @@ test.describe('ownership and history', () => {
     await page.keyboard.press('t')
     await page.mouse.dblclick(at(110, 112).x, at(110, 112).y)
     expect(await editing(page)).toBe(true) // a double-click edits a text while the Text tool stays chosen
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type('er')
     await expect(tool(page, 'Text')).toHaveAttribute('aria-pressed', 'true')
