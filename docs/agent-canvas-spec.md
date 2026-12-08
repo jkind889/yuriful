@@ -182,6 +182,73 @@ my-vault/
 69. A note file that is deleted or renamed outside leaves its card showing "missing note" with the last known words, read-only, and a way to point it at a file again. A card is never silently removed.
 70. Short canvas text stays as it is today, stored in the board. A text becomes a note only when you choose **Turn into note** (decision D1, option A); nothing becomes a file by itself.
 
+### 10.1 What the owner settled for Slice 5 (8 December 2026)
+
+These went to the owner as worked examples and priced options. The answers are the authority for the Slice 5 plan, and the tables are the first cases its tests hold.
+
+**T1. The file's name on Turn into note: a name field, filled in for you.** The name is taken from the text's first line and made safe by the rule a board's title already uses (the same code), with `Note` when nothing usable is left and ` 2` when the name is taken. A small field shows that name before the file is made: Enter makes the file, Escape leaves the text as it was. The name is given once; a later edit to the first line does not rename the file.
+
+| First line of the text | Name offered |
+| --- | --- |
+| Sleeve ideas | `notes/Sleeve ideas.md` |
+| `## Pressing notes` (a heading) | `Pressing notes.md` |
+| **Warm grain** on the cover, like a photo left in the sun, with a thin cobalt border all the way round | `Warm grain on the cover, like a photo left in the sun, with.md` (cut at 60) |
+| Ask: gatefold / single? | `Ask gatefold  single.md` |
+| Tour dates — spring "26" | `Tour dates — spring 26.md` |
+| liner notes. | `liner notes.md` |
+| 日本語のメモ | `日本語のメモ.md` |
+| ??? | `Note.md` |
+| CON (a name Windows reserves) | `Note.md` |
+| Sleeve ideas, when `Sleeve ideas.md` exists | `Sleeve ideas 2.md` |
+
+Not chosen: naming the file silently; a file that follows the first line whenever it changes.
+
+**T2. How formatted text is written into the file.** The owner read these and found none wrong.
+
+| In the card | In the file |
+| --- | --- |
+| **Warm grain** on the cover, *not* glossy | `**Warm grain** on the cover, *not* glossy` |
+| Underlined "Final" order by Friday | `<u>Final</u> order by Friday` |
+| Struck-through "Gatefold" single sleeve | `~~Gatefold~~ single sleeve` |
+| "Tour 26" set in another font | `<span data-font="Playfair Display">Tour 26</span>` |
+| Bold and underlined "Final" | `<u>**Final**</u>` |
+| Heading 2 "Pressing notes" | `## Pressing notes` |
+| A ticked and an unticked checklist item | `- [x] Order test pressing` and `- [ ] Approve proof` |
+| Two lines made with Shift+Enter | two plain lines |
+| An empty paragraph used as spacing | one blank line |
+| Bold that ends in a space: "**Warm** grain" | `**Warm** grain` |
+
+The card's width, colour, alignment, paper and whole-card font stay in the board file (rule 63).
+
+**T3. A note changed outside while you are editing it: merged line by line.** The two sides are compared with the file as it was when you started editing. Where both changed the same line, both versions are kept. This is the exact rule; the coarse one (your edit holds the card, and one prompt asks "mine or theirs" when you stop) was not chosen.
+
+| You | Outside (an agent or Obsidian) | Result |
+| --- | --- | --- |
+| Fix a typo in line 2 | Adds a line at the end | Both; the new line appears as you type |
+| Edit line 2 | Edits line 5 | Both |
+| Change line 2 | Changes line 2 differently | Your line stays; theirs is put right under it, marked "changed outside"; you delete the one you do not want |
+| Change line 2 | Makes the same change | One line |
+| Edit line 2 | Deletes line 2 | Your line stays, marked |
+| Delete line 4 | Edits line 4 | Their line stays, marked |
+| Touch nothing in two paragraphs | Swaps them | Their order |
+| Type one word | Rewrites the whole note | Their note, with your changed line kept beside theirs, marked |
+| Caret in the middle of a word | Adds lines above | The caret stays in your word; the text moves down |
+| Undo afterwards | | Undoes your typing only; their change stays, with its restore in history |
+
+**T4. Turn into note on a text that links to a frame: the words stay, the link goes, nothing is asked.** Note files hold no links to frames until Slice 14. "See Warm sleeves for the border" keeps its words and loses the link. The owner judged a warning not worth having.
+
+**T5. Putting an existing note on a board: "Add note…".** A picker lists the files under `notes/`. This is the only gesture that places the same note a second time. Dragging a `.md` file in from the file manager is not part of the slice.
+
+**T6. Duplicate, Alt-drag and copy and paste of a note card make a new note.** Duplicating "Pressing notes" makes `Pressing notes 2.md`; changing a word in the copy leaves the first as it was, as duplicating a text does today.
+
+**T7. Deleting a note's last card asks whether to delete the file too.** A file deleted this way goes to a bin, as a deleted board does. A card that is not the last one of its note is removed and nothing is asked.
+
+**T8. A new note's file goes straight into `notes/`,** with no folder per board.
+
+**T9. A note can be renamed inside Yuriful.** Its name shows in the selection panel and can be changed there; the file is renamed and every card of that note follows, on every board. The rename refuses when the name is taken or the file is held.
+
+**Left for the plan to settle and report.** Where a note is restored from its bin; what Undo does after a delete that took the file; how a board file refers to a note, so that a rename reaches every board that shows it; the drawings of the name field, the picker and the delete prompt, which go to the owner before anything is built. One point is open with the owner: since copies are new notes (T6), nearly every note card is the last card of its note, so the prompt of T7 would appear on nearly every delete of a note card.
+
 ## 11. Images, pins and requests
 
 71. **Pins.** A pin is a note attached to a region of an image, stored in the image's own source pixels (the way a crop is), so it stays on the same part of the picture when the image is moved, resized or cropped. An agent reading the image gets each pin as the cropped region with your words.
@@ -311,9 +378,9 @@ Each option says what it adds to the work, to size the plan for whichever is cho
 
 Each of these goes to the owner as about ten before-and-after examples on realistic content, before the brief of its slice.
 
-1. How formatted text is written into a note file (Slice 5, after D2).
-2. Turn into note: the file name taken from the text, and what happens on a name that exists (Slice 5).
-3. Merging a change from outside into a note you are editing (Slice 5).
+1. How formatted text is written into a note file (Slice 5, after D2). **Settled 8 December 2026: section 10.1, T2.**
+2. Turn into note: the file name taken from the text, and what happens on a name that exists (Slice 5). **Settled 8 December 2026: section 10.1, T1.**
+3. Merging a change from outside into a note you are editing (Slice 5). **Settled 8 December 2026: section 10.1, T3.**
 4. The reading order of cards in a freeform frame as text (Slice 4).
 5. Where "below", "beside" and "wherever it fits" put a proposed item (Slice 7).
 6. What an out-of-date item shows (Slice 7).
