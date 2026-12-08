@@ -1534,3 +1534,101 @@ button:disabled {
 .link-picker .frame-nav-results {
   max-height: min(288px, calc(100vh - 200px));
 }
+
+/* ---- the board list (Slice 3, step 3c; drawn in docs/agent-canvas-board-list-drawing.html) ---- */
+.board-list-page {
+  overflow: auto;
+}
+.board-list {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 30px 20px 26px;
+}
+.board-list-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.board-list-top h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.board-list-new {
+  padding: 7px 14px;
+  border-radius: var(--radius);
+  background: var(--accent-strong);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.board-list-new:hover {
+  background: var(--accent);
+}
+.board-list-said {
+  margin: 0 0 16px;
+  padding: 9px 12px;
+  border-left: 3px solid var(--warn);
+  background: var(--surface);
+  border-radius: 0 6px 6px 0;
+}
+.board-list-empty {
+  margin: 4px 0 0;
+  font-size: 15px;
+  color: #3a4257;
+}
+.board-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+.board-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-right: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.board-row:hover {
+  background: rgba(108, 123, 242, 0.06);
+}
+.board-row-name {
+  padding: 12px 6px 12px 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The whole row opens the board (B11); the link stays the one thing focused and named. */
+.board-row-open {
+  font-size: 17px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  color: inherit;
+  text-decoration: none;
+}
+.board-row-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.board-row-file {
+  margin-left: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.board-row-why {
+  margin-left: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--warn);
+}
+.board-row-when {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

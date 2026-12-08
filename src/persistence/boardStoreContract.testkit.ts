@@ -444,8 +444,8 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         const seenByB = await tabB.load()
         expect(tokensMatch(seenByB!.token, t1)).toBe(true)
 
-        // Same title: in a folder a new title renames the file (B20), and a tab that follows a rename is step 3d.
-        const v2 = fullDoc('V1', ['a1', 'a2'])
+        // In a folder the new title renames the file (B20); the other tab finds its board by id ("For step 3c").
+        const v2 = fullDoc('V2 from A', ['a1', 'a2'])
         const t2 = await tabA.save(v2, t1, having(a2))
         const reloadedByB = await tabB.load()
         expectLoadedEqual(reloadedByB, v2, [a1, a2])

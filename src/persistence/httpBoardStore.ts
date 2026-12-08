@@ -12,10 +12,12 @@
  * Rules 28a to 28e: given the key of the folder the tab opened, it sends it with every request, and
  * a server on another folder (which refuses it) is to the tab a Yuriful that is not running.
  *
- * One store holds one board of the folder (Slice 3 plan, B37): a board file named when it is made,
- * or one chosen from the list as it first loads (the first in file-name order until boards have
- * addresses), or a new board, which its first save creates (B4) and which it holds from then on.
+ * One store holds one board of the folder (Slice 3 plan, B37): a board file named when it is made
+ * (the page names its address's board, step 3c), or one chosen from the list as it first loads, or
+ * a new board, which its first save creates (B4) and which it holds from then on. A board whose file
+ * has gone since this store held it is looked for by its id ("For step 3c").
  */
+import type { TabBoard } from '../model/boardAddress.ts'
 import { readBoardFile, writeBoardFile } from '../model/boardFile.ts'
 import { referencedAssetIds } from '../model/doc.ts'
 import { newId } from '../model/id.ts'
@@ -68,12 +70,14 @@ export interface HttpBoardStoreOptions {
    * the folder's list as it first loads (null from it: a new board). Absent: `firstInNameOrder`.
    */
   board?: string | null | BoardChoice
+  /** Told the board's id and file each time either becomes known or changes: a load, or a save whose answer names another file (point 4). */
+  onBoard?: (board: TabBoard) => void
 }
 
 /** Chooses the board a store holds from the folder's list, or null for a new board. */
 export type BoardChoice = (rows: readonly BoardRow[]) => string | null
 
-/** Until boards have addresses (Slice 3, step 3c), the tab opens the first board file in file-name order, or a new board in a folder with none. */
+/** The first board file in file-name order, or a new board in a folder with none: for a page that names no board file (a folder with none, where another tab's first copy may land). */
 export const firstInNameOrder: BoardChoice = (rows) => rows.map((r) => r.file).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))[0] ?? null
 
 const boardPath = (file: string | null) => `/api/boards/${encodeURIComponent(file ?? NEW_BOARD)}`
@@ -168,6 +172,9 @@ export class HttpBoardStore implements BoardStore {
   private readonly chooser: BoardChoice | null
   /** The id of the board chosen, as the list gave it, when it could be read. */
   private listedId: string | null = null
+  private readonly onBoard: ((board: TabBoard) => void) | null
+  /** The id and file last told to `onBoard`. */
+  private told = ''
 
   constructor(opts: HttpBoardStoreOptions = {}) {
     this.base = (opts.baseUrl ?? '').replace(/\/+$/, '')
@@ -179,6 +186,15 @@ export class HttpBoardStore implements BoardStore {
     }
     this.headers = { ...(opts.token && { Authorization: `Bearer ${opts.token}` }), ...(this.vault && { [VAULT_HEADER]: this.vault.key }) }
     this.views = opts.views ?? createViewStore()
+    this.onBoard = opts.onBoard ?? null
+  }
+
+  private tell(): void {
+    if (this.file === null || this.boardId === null || !this.onBoard) return
+    const told = JSON.stringify([this.boardId, this.file])
+    if (told === this.told) return
+    this.told = told
+    this.onBoard({ id: this.boardId, file: this.file })
   }
 
   /**
@@ -245,6 +261,12 @@ export class HttpBoardStore implements BoardStore {
       await this.choose()
       answer = this.file === null ? null : await this.getJson<LoadAnswer>(boardPath(this.file))
     }
+    // "For step 3c": the board this store held has another name now, and is found by its id.
+    if (answer?.state === 'gone' && this.boardId !== null) {
+      const id = this.boardId
+      const row = (await this.getJson<BoardList>('/api/boards')).boards.find((r) => r.id === id)
+      if (row) answer = await this.getJson<LoadAnswer>(boardPath((this.file = row.file)))
+    }
     if (answer) this.device = answer.device
     if (answer?.state === 'busy') throw new StorageBusyError(`${answer.file} is open in another program. Close it there, then Reload.`)
     if (answer?.state === 'gone') throw new BoardConflictError('This board was changed outside Yuriful.', true)
@@ -282,6 +304,7 @@ export class HttpBoardStore implements BoardStore {
     )
     // Rules 26 and 27: the view is this browser's own for this board, or the default.
     const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
+    this.tell()
     return { doc, assets, token: { kind: 'rev', rev: answer.rev } }
   }
 
@@ -366,6 +389,7 @@ export class HttpBoardStore implements BoardStore {
     this.file = answer.file // B4: a new board holds the file its first save created; B4a: or the one already holding it
     this.last = { rev: answer.rev, canonical: answer.rev }
     this.lastBoard = board
+    this.tell()
     return { kind: 'rev', rev: answer.rev }
   }
 

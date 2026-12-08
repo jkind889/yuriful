@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import net from 'node:net'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
@@ -696,6 +697,150 @@ describe('npm run vault: loopback only (rule 4)', () => {
     for (const ip of externalIps) {
       expect(await canConnectTcp(ip, port), `vault server must not listen on non-loopback ${ip}:${port}`).toBe(false)
     }
+    await proc.kill()
+  }, 60_000)
+})
+
+function rawHttpGet(
+  port: number,
+  target: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path: target, method: 'GET', headers },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          }),
+        )
+      },
+    )
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+describe('npm run vault: app page routes and rule 28 (Slice 3c-1, B1, point 8)', () => {
+  it('B1, point 8: serves the app page with Path=/ token cookies for /, /boards, /new, and every /b/… including spaces, dots, and encoded characters', async () => {
+    const parent = makeTempDir('yuriful-cmd-pages-')
+    const folder = path.join(parent, 'Page Routes Vault')
+    const port = await getFreePort()
+
+    const proc = await startVaultCommand(folder, port)
+    fs.writeFileSync(
+      path.join(folder, 'boards', 'v1.2.board.jsonl'),
+      'VAULT_SECRET_BOARD_CONTENT\n',
+      'utf8',
+    )
+
+    const browserAccept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+    const pagePaths = [
+      '/',
+      '/boards',
+      '/new',
+      '/b/Moodboard',
+      '/b/Tour%20posters',
+      '/b/v1.2',
+      '/b/Album%20rev%202.5',
+      '/b/Why%3F',
+      '/b/%E3%82%B8%E3%83%A3%E3%82%B1%E3%83%83%E3%83%88%E6%A1%88',
+    ]
+
+    let cookieFromDotBoard = ''
+    for (const target of pagePaths) {
+      const res = await rawHttpGet(port, target, {
+        Host: `127.0.0.1:${port}`,
+        Accept: browserAccept,
+      })
+      expect(res.status, `GET ${target} status`).toBe(200)
+      expect((res.headers['content-type'] ?? '').toLowerCase(), `GET ${target} content-type`).toContain('text/html')
+      expect(res.body, `GET ${target} app root`).toContain('<div id="root"></div>')
+      expect(res.body, `GET ${target} app entry`).toContain('/src/main.tsx')
+      expect(res.body, `GET ${target} must not leak vault board bytes`).not.toContain('VAULT_SECRET_BOARD_CONTENT')
+
+      const setCookies = res.headers['set-cookie'] ?? []
+      const tokenHeader = setCookies.find((c) => /^yuriful_token=[^;]+/i.test(c))
+      expect(tokenHeader, `GET ${target} must set yuriful_token cookie`).toBeDefined()
+      expect(tokenHeader, `GET ${target} cookie Path=/`).toMatch(/\bPath=\//i)
+      expect(tokenHeader, `GET ${target} cookie HttpOnly`).toMatch(/\bHttpOnly\b/i)
+      expect(tokenHeader, `GET ${target} cookie SameSite=Strict`).toMatch(/\bSameSite=Strict\b/i)
+
+      const vaultScopedCookie = setCookies.find((c) => /^yuriful_token_[0-9a-f]+=[^;]+/i.test(c))
+      expect(vaultScopedCookie, `GET ${target} must also set vault-keyed token cookie`).toBeDefined()
+      expect(vaultScopedCookie, `GET ${target} vault cookie Path=/`).toMatch(/\bPath=\//i)
+
+      if (target === '/b/v1.2') {
+        cookieFromDotBoard = tokenHeader!.split(';')[0]!.trim()
+      }
+    }
+
+    // The cookie received from /b/v1.2 authenticates /api/vault.
+    const vaultRes = await fetch(`${proc.url}/api/vault`, {
+      headers: { Cookie: cookieFromDotBoard },
+    })
+    expect(vaultRes.status).toBe(200)
+    const vaultInfo = (await vaultRes.json()) as VaultInfo
+    expect(vaultInfo.folder).toBe('Page Routes Vault')
+    await proc.kill()
+  }, 60_000)
+
+  it('point 8, rule 28: never sets token cookies for another Host or non-page requests, never serves vault files outside /api/, and still refuses cross-origin or unauthenticated API calls', async () => {
+    const parent = makeTempDir('yuriful-cmd-pages-r28-')
+    const folder = path.join(parent, 'Guarded Vault')
+    const port = await getFreePort()
+
+    const proc = await startVaultCommand(folder, port)
+    fs.writeFileSync(
+      path.join(folder, 'boards', 'Secret.board.jsonl'),
+      'VAULT_SECRET_BOARD_CONTENT\n',
+      'utf8',
+    )
+
+    // Non-self Host must never receive token cookies on any app page address.
+    for (const target of ['/', '/boards', '/new', '/b/Moodboard', '/b/v1.2']) {
+      const res = await rawHttpGet(port, target, {
+        Host: `evil.example:${port}`,
+        Accept: 'text/html,application/xhtml+xml',
+      })
+      const setCookies = res.headers['set-cookie'] ?? []
+      expect(setCookies.join(';'), `GET ${target} with non-self Host must not set token cookie`).not.toMatch(
+        /yuriful_token/i,
+      )
+    }
+
+    // A non-page asset request must not receive token cookies.
+    const scriptRes = await rawHttpGet(port, '/src/main.tsx', {
+      Host: `127.0.0.1:${port}`,
+      Accept: '*/*',
+    })
+    expect((scriptRes.headers['set-cookie'] ?? []).join(';')).not.toMatch(/yuriful_token/i)
+
+    // Requests outside /api/ targeting vault paths must never return vault board contents.
+    for (const target of ['/boards/Secret.board.jsonl', '/b/Secret.board.jsonl', '/.yuriful/local/.gitignore']) {
+      const res = await rawHttpGet(port, target, {
+        Host: `127.0.0.1:${port}`,
+        Accept: '*/*',
+      })
+      expect(res.body, `GET ${target} must not return vault board bytes`).not.toContain('VAULT_SECRET_BOARD_CONTENT')
+    }
+
+    // Rule 28 on /api/boards: unauthenticated is 401, cross-origin even with valid cookie is 403.
+    const unauthBoards = await fetch(`${proc.url}/api/boards`)
+    expect(unauthBoards.status).toBe(401)
+
+    const { tokenCookiePair } = await openPageAndQueryVault(proc.url)
+    const crossOrigin = await rawHttpGet(port, '/api/boards', {
+      Host: `127.0.0.1:${port}`,
+      Origin: 'https://evil.example',
+      Cookie: tokenCookiePair,
+    })
+    expect(crossOrigin.status).toBe(403)
     await proc.kill()
   }, 60_000)
 })

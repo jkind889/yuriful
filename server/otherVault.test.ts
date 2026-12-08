@@ -96,6 +96,7 @@ async function startTab(): Promise<HttpBoardStore> {
   openPage(running!)
   const choice = await chooseStore({ fetch: (input, init) => globalThis.fetch(`${url}${String(input)}`, init), vaultStore: (info) => new HttpBoardStore({ baseUrl: url, views: createViewStore(() => undefined as unknown as Storage), vault: { key: (info as VaultAnswer).vault, folder: info.folder }, board: ownBoardChoice }) })
   expect(choice.kind).toBe('vault')
+  if (choice.kind !== 'vault') throw new Error(choice.kind)
   return choice.store as HttpBoardStore
 }
 

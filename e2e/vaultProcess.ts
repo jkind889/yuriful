@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { addressOf } from '../src/model/boardAddress.ts'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { ReadBoardFile } from '../src/model/boardFile.ts'
 import { isOtherBoardFile, otherBoardsProblems, ownBoardFiles, seedFromTheStart, watchFolder } from '../src/persistence/testing/otherBoards.ts'
@@ -482,4 +483,17 @@ export async function headerSaveFull(page: Page): Promise<string> {
 
 export async function waitVaultSaved(page: Page, folderName: string, timeout = 15_000): Promise<void> {
   await expect(headerSaveStatus(page)).toContainText(`Saved to ${folderName}`, { timeout })
+}
+
+// ---- Opening the test's own board (Slice 3, step 3c, point 9) -----------------------------------
+
+/**
+ * The address of the test's own board: the first of its board files in name order (the one a tab
+ * opened before boards had addresses). Since step 3c, `/` in a folder that has a board shows the list
+ * unless this browser opened a board there before (B2). A folder with no board is opened at `/`, which
+ * goes to `/new` as before, without the name selected for typing that a page opened at `/new` has (B4).
+ */
+export function boardAddress(vault: VaultProcess): string {
+  const own = listVaultBoardFiles(vault.folder)[0]
+  return `${vault.url}${own === undefined ? '/' : addressOf(own)}`
 }

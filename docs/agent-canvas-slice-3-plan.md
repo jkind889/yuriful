@@ -35,7 +35,7 @@ B9. Two boards with the same title each show their file name after the title, in
 B10. A board file that cannot be read, or is from a newer Yuriful, is listed under its file name with the reason of rule 24 in a few words ("can’t be read", "saved by a newer Yuriful"). It opens read-only as today. Rename, Duplicate and Delete are not offered for it, except Delete for one that cannot be read.
 B11. A click on a row, or Enter on it, opens the board. Each row has a button that opens its actions: **Rename**, **Duplicate**, **Delete**. The row itself is a link, so "open in new tab" works.
 B12. **New board** is a button above the list and goes to `/new`.
-B13. An empty folder never shows the list by itself (B2). The list reached on purpose in an empty folder says "No boards yet." above the New board button.
+B13. An empty folder never shows the list by itself (B2). The list reached on purpose in an empty folder says "No boards yet." under the heading and the New board button, as in the drawing the owner approved on 8 December 2026 (the rule first said above the button).
 B14. The list is as fresh as its last load. It is loaded when the page opens and when the tab is shown again; nothing is pushed to it in this slice.
 B15. If Yuriful cannot be reached, the list page says "Can’t reach Yuriful. Reload to try again.", as a board does when it first opens (rule 29).
 
@@ -518,6 +518,32 @@ By the coordinator, on `d00ac986`. Step 3c is taken in two commits, because toge
 
 **For the owner,** small ones taken: capitals count in an address (point 2); a date from another year shows its year (point 1); an address that is none of Yuriful's goes to the list (point 3); a wrong board address keeps what was typed (point 3); a file another program holds is listed as "open in another program" (point 7).
 
+## Settled while 3c-1 was built
+
+Built by Opus from the tests of its rules (52, by Neon; none had to change), on `b4fff795`; brought onto the commits since with a three-way merge that needed nothing settled by hand. Checked by the coordinator on the merged tree: lint, typecheck, build, the unit tests (159 files, 3,856 passed, 48 skipped) and the whole browser suite (1,027 passed).
+
+**How it is built.** The address rules are pure functions in `src/model/boardAddress.ts`, with `routeOf(place, rows, lastId, tab)` deciding what the page does. `chooseStore` asks the list, routes, and gives the page a board's store, or the list with its rows. `src/persistence/boardMemory.ts` is what the browser remembers. The store tells the page its board's id and file whenever either is known or changes (`onBoard`), which is what changes the address in place and keeps the memory. A store whose file has gone looks for its board by id at load. The list is `src/ui/BoardList.tsx`; the header selects the name of a new board. The server gives the page at every address of B1.
+
+**The step is larger than the 1,500 lines a step is held to:** 2,374 lines added and 74 removed, of which the tests written beforehand are about 1,850 and the app about 600. The limit is there so that a review can finish in one round; the app's part is well inside it, so the coordinator took it as it is.
+
+**Decisions the implementer made.**
+
+1. **For the owner (medium): the name is selected only on a page opened at `/new`.** `/` in an empty folder lands on `/new`, as B2 says, but with the name not selected, as before this step. With it selected there too, the first key pressed in a fresh folder (T for the text tool, say) would be typed into the name. B4 read alone says the name is selected at `/new` however it was reached. Put to the owner, who chose on 8 December 2026 to have the name selected there too: B4 as written. That change is made after this step, as its own commit, before the step is reviewed.
+2. An address whose name does not decode (`/b/%E0%A4%A`) gets the app's page and goes to the list; before, the development server answered it with an error page.
+3. An address whose name holds an encoded slash (`/b/a%2Fb`) shows the sentence of B5.
+4. When the list is loaded again on coming back to the tab and Yuriful does not answer, the rows are replaced by the sentence of B15.
+5. A board with an empty title is listed under its file name.
+6. If another tab copies the browser's board into an empty folder first, a tab sitting on `/new` there opens that board at its next load and its address becomes that board's.
+7. "No boards yet." sits under the heading and the button, as drawn (B13 corrected above).
+
+**Tests changed, with the reason.** The two new browser spec files were added to the list run on folders that also hold two other boards. The contract test narrowed in 3b ("a board changed since this tab loaded / load") is restored: its second save changes the title again, and the store finds the board by id. `e2e/vaultProcess.ts` gained `boardAddress(vault)`, the test's own board's address, or `/` for a folder with no board (not `/new`, because of decision 1); the folder specs open their board through it. One line in `server/otherVault.test.ts` for the new kind of result.
+
+**Breaks made on purpose (implementer), each restored,** counted in the unit tests and the two new browser specs: `/` ignoring the board last opened fails 2 and 4; an address matching a file whatever its capitals fails 0 and 1; the reload no longer following a renamed board fails 0 and 1; the address staying put after a save that renames the file fails 0 and 4. The second and third are each held by one browser test and no unit test, because `routeOf` has no unit tests of its own.
+
+**By hand (implementer),** on a new folder: `/` went to `/new`; the first note saved and the address became `/b/Untitled%20board`; retitled "Moodboard" it became `/b/Moodboard`; New board selected the name, and "Sleeves" with a note gave `/b/Sleeves`; the list showed both, the later first; each opened from the list and stayed on reload; retitled "Album: rev 2?" the address became `/b/Album%20rev%202`; `/b/Sleves` showed the list with the sentence of B5 and kept the address; `/` opened the board last opened, and in a new browser the list.
+
+**What a person could meet that the rules do not cover,** recorded as known limits in the README: a second tab or a bookmark at a renamed board's old address gets the sentence of B5; with two files of one board id, a following reload takes the first listed; the list's "today" is worked out at load.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit. A step starts when the review of the one before is settled.
@@ -525,7 +551,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **3-0: record today's single board.** *Done.* Before anything is replaced, every test of the Slice 2 rules that starts Yuriful on a folder is run twice: on a folder that holds the one board, and on a folder that also holds two other boards. Today the second passes when the other two come later in name order (rule 22g: other board files are left alone), and it shows they are never touched. That is the recording. Step 3a then has to keep both passing with the other boards placed before and after in name order.
 - **3a: the server holds many boards** (B1's files, B8 to B10 as data, B37 to B40; the routes for list, load, save and images; history by board id, B24 and B25). *Done.*
 - **3b: rename, delete, restore, duplicate on the server** (B19 to B36 as data, the bin and its 30 days; saves that say which board they are for). *Done.*
-- **3c: addresses and the list page**, in two commits, 3c-1 and 3c-2 (see "Settled before the tests of 3c were written"). *The tests of the rules of 3c-1 are written (52, by Neon) and the owner approved the drawing of the list page on 8 December 2026; 3c-1 is being built.* (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
+- **3c: addresses and the list page**, in two commits, 3c-1 and 3c-2 (see "Settled before the tests of 3c were written"). *3c-1 is built and waits for its review; 3c-2 starts when that is settled.* (B1 to B15, B23, B27 to B36 on screen, B32). User-facing strings go through the `clean-copy` skill and the page through `frontend-design`. Also the reload that follows a renamed board by its id ("For step 3c" under "Settled before the tests of 3b were written"), with the contract test narrowed in 3b restored, and what Rename shows for a board with a missing image.
 - **3d: the menu in the header** (B16 to B18).
 
 **Review:** Sol on xhigh, in its own copy, after each commit: first by using it as a person would (make five boards, rename them, open two in two tabs, delete and restore, do it again on a Mac with the folder shared), then adversarially for 3a and 3b, which touch saving. Findings are triaged with the `review-triage` skill.

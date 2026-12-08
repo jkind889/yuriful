@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { boardLocked } from '../editor/Editor.ts'
 import type { Editor } from '../editor/Editor.ts'
@@ -35,9 +35,19 @@ export function describeSave(s: SaveState, place?: string): StatusView {
   }
 }
 
-export function Header({ editor }: { editor: Editor | null }) {
+/** `nameNew`: a new board of a folder (B4), whose name is selected and ready to type once it has opened. */
+export function Header({ editor, nameNew = false }: { editor: Editor | null; nameNew?: boolean }) {
   const state = useEditorState(editor)
   const title = state?.title ?? ''
+  const titleField = useRef<HTMLInputElement>(null)
+  const named = useRef(false)
+  const fresh = nameNew && !!state?.ready && state.save.kind === 'new' && !boardLocked(state)
+
+  useEffect(() => {
+    if (!fresh || named.current) return
+    named.current = true
+    titleField.current?.focus() // selects the name (onFocus)
+  }, [fresh])
 
   useEffect(() => {
     document.title = title ? `${title} · yuriful` : 'yuriful'
@@ -65,6 +75,7 @@ export function Header({ editor }: { editor: Editor | null }) {
         {editor && state?.ready && <FrameTour editor={editor} state={state} />}
       </div>
       <input
+        ref={titleField}
         key={title}
         className="title-input"
         aria-label="Board title"
