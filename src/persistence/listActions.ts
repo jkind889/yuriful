@@ -1,0 +1,82 @@
+/**
+ * The board list's four actions (agent canvas, Slice 3 plan, B23, B27 to B36; "Settled before the
+ * tests of 3c-2 were written", points 4 to 9): the requests, sent as the list's own request is, and
+ * the one sentence a refused action shows at the foot of the list.
+ */
+import { cannotWriteMessage, heldSentence } from './cannotWrite.ts'
+import { STARTUP_UNREACHABLE_MESSAGE } from './hydrate.ts'
+import type { ActionAnswer } from './vaultApi.ts'
+import { VAULT_HEADER } from './vaultApi.ts'
+
+export type ListAction = 'rename' | 'duplicate' | 'delete' | 'restore'
+
+/** A refusal of one of the four actions (a save's kinds). */
+export type ActionRefusal = Exclude<ActionAnswer, { ok: true }>
+
+/** What the row acted on showed: its file (for a restore, the bin entry), and the name its link or its line had. */
+export interface Shown {
+  file: string
+  name: string
+  action: ListAction
+}
+
+/** Point 12: an answer the list does not know (a folder changed under the page, rule 28d, say). */
+const NOT_DONE = 'That couldn’t be done.'
+
+/** Point 9: why the action could not be done. `answer` null: no answer at all. `folder`: the folder's name as the header shows it. */
+export function actionRefusal(answer: ActionRefusal | null, shown: Shown, folder: string): string {
+  if (answer === null) return STARTUP_UNREACHABLE_MESSAGE // B15; the rows stay
+  switch (answer.error) {
+    case 'busy':
+      return heldSentence(answer.file, 'try again')
+    case 'cannot-write':
+      return cannotWriteMessage(answer, folder, 'try again')
+    case 'conflict':
+    case 'deleted':
+      return `“${shown.name}” is no longer in ${shown.action === 'restore' ? 'Deleted boards' : folder}.`
+    case 'newer':
+      return `${shown.file} was saved by a newer Yuriful.`
+    case 'unstorable':
+      // As a refused save shows it: the folder's own reason ("An image on this board is not in assets.").
+      return answer.detail || NOT_DONE
+    default:
+      return NOT_DONE
+  }
+}
+
+const isAnswer = (v: unknown): v is ActionAnswer =>
+  typeof v === 'object' && v !== null && ((v as { ok?: unknown }).ok === true ? typeof (v as { file?: unknown }).file === 'string' : typeof (v as { error?: unknown }).error === 'string')
+
+const actionPath = (shown: Pick<Shown, 'file' | 'action'>): string =>
+  shown.action === 'restore' ? `/api/bin/${encodeURIComponent(shown.file)}/restore` : `/api/boards/${encodeURIComponent(shown.file)}/${shown.action}`
+
+/**
+ * Sends one action. Null when there is no answer at all; an answer the list does not know is taken as
+ * a request that could not be done. `title` is a rename's. Sent with `keepalive`, so that a rename kept
+ * by following a link is not dropped as the page goes (point 13 of "Settled while the tests…").
+ */
+export async function sendAction(
+  shown: Pick<Shown, 'file' | 'action'>,
+  vault: string | undefined,
+  title?: string,
+  fetchFn: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, init),
+): Promise<ActionAnswer | null> {
+  let res: Response
+  try {
+    res = await fetchFn(actionPath(shown), {
+      method: 'POST',
+      keepalive: true,
+      cache: 'no-store',
+      headers: { Accept: 'application/json', ...(title !== undefined && { 'Content-Type': 'application/json' }), ...(typeof vault === 'string' && { [VAULT_HEADER]: vault }) },
+      ...(title !== undefined && { body: JSON.stringify({ title }) }),
+    })
+  } catch {
+    return null
+  }
+  try {
+    const body: unknown = await res.json()
+    return isAnswer(body) ? body : { ok: false, error: 'bad-request', detail: '' }
+  } catch {
+    return null // cut off part way: the server went away
+  }
+}

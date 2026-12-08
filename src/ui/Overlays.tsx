@@ -6,6 +6,7 @@ import { CloseIcon } from './icons.tsx'
 import { Inspector } from './Inspector.tsx'
 import { LayerPanel } from './LayerPanel.tsx'
 import { Toolbar } from './Toolbar.tsx'
+import { BOARD_DELETED_MESSAGE } from '../persistence/boardStore.ts'
 import { useEditorState } from './useEditorState.ts'
 
 /**
@@ -17,6 +18,21 @@ function setPickerMode(input: HTMLInputElement | null, replaceFor: string | null
   input.multiple = replaceFor === null
   if (replaceFor === null) delete input.dataset.replaceFor
   else input.dataset.replaceFor = replaceFor
+}
+
+/** B32, step 3c-2 point 10: the sentence of a deleted board, its words "board list" a link to the list. */
+function DeletedSentence() {
+  const words = 'board list'
+  const at = BOARD_DELETED_MESSAGE.indexOf(words)
+  return (
+    <>
+      {BOARD_DELETED_MESSAGE.slice(0, at)}
+      <a className="banner-link" href="/boards">
+        {words}
+      </a>
+      {BOARD_DELETED_MESSAGE.slice(at + words.length)}
+    </>
+  )
 }
 
 /** Everything floating over the canvas, plus the file input and drop target. */
@@ -161,7 +177,7 @@ export function Overlays({ editor }: { editor: Editor }) {
       {readOnly !== null && (
         <div className="readonly-banner" role="status" data-testid="readonly-banner">
           <strong>Read-only</strong>
-          <span>{readOnly}</span>
+          <span>{readOnly === BOARD_DELETED_MESSAGE ? <DeletedSentence /> : readOnly}</span>
           {state?.reloadSuggested && (
             <button type="button" className="text-btn banner-btn" onClick={() => window.location.reload()}>
               Reload

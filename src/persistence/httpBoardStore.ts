@@ -40,7 +40,7 @@ import {
   tokensMatch,
 } from './boardStore.ts'
 import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from './boardStore.ts'
-import { cannotWriteMessage } from './cannotWrite.ts'
+import { cannotWriteMessage, heldSentence } from './cannotWrite.ts'
 import { textRevision } from './sha256.ts'
 import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
 import { NEW_BOARD, VAULT_HEADER } from './vaultApi.ts'
@@ -120,7 +120,7 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       // The folder's own reason (two files holding an image's id, say) is what the person reads.
       return answer.detail ? new UnstorableBoardError(answer.detail) : new UnstorableBoardError()
     case 'busy':
-      return new StorageBusyError(`${answer.file} is open in another program. Close it there, then Retry.`)
+      return new StorageBusyError(heldSentence(answer.file, 'Retry'))
     case 'cannot-write':
       // Rules W4 and W5: the state of rule 17, with what stopped the write. `place` starts with the vault folder's name.
       return new StorageBusyError(cannotWriteMessage(answer, answer.place.split('/')[0]!))
@@ -275,7 +275,7 @@ export class HttpBoardStore implements BoardStore {
       if (row) answer = await this.getJson<LoadAnswer>(boardPath((this.file = row.file)))
     }
     if (answer) this.device = answer.device
-    if (answer?.state === 'busy') throw new StorageBusyError(`${answer.file} is open in another program. Close it there, then Reload.`)
+    if (answer?.state === 'busy') throw new StorageBusyError(heldSentence(answer.file, 'Reload'))
     if (answer?.state === 'gone') throw new BoardConflictError('This board was changed outside Yuriful.', true)
     this.lost.clear()
     this.held.clear()

@@ -22,7 +22,7 @@ import { firstCopy, offerCopy, openingOf, openMovedBoard, readCopiedMark } from 
 import type { BoardOpening } from './firstCopy.ts'
 import { HttpBoardStore } from './httpBoardStore.ts'
 import type { BoardMoment, HttpBoardStoreOptions } from './httpBoardStore.ts'
-import type { BoardList, BoardRow, VaultAnswer, VaultInfo } from './vaultApi.ts'
+import type { BoardList, BoardRow, DeletedRow, VaultAnswer, VaultInfo } from './vaultApi.ts'
 import { VAULT_HEADER } from './vaultApi.ts'
 
 /**
@@ -38,7 +38,7 @@ export type Opening = (decode: (asset: StoredAsset) => Promise<unknown>) => Prom
  */
 export type StoreChoice =
   | { kind: 'vault'; store: BoardStore; folder: string; opening?: Opening; address?: string; isNew?: boolean }
-  | { kind: 'list'; folder: string; vault: string | null; rows: BoardRow[]; missing?: string; address?: string }
+  | { kind: 'list'; folder: string; vault: string | null; rows: BoardRow[]; deleted: DeletedRow[]; missing?: string; address?: string }
   | { kind: 'browser'; store: BoardStore; opening?: Opening }
   | { kind: 'unreachable'; store: BoardStore }
 
@@ -97,13 +97,13 @@ const pageStorage = (): Storage | undefined => {
   }
 }
 
-/** The vault's list of boards (B40, B8), or null when it could not be had: the tab then opens nothing. Sent with the folder's key (rule 28c). */
-export async function boardRows(fetchFn: typeof globalThis.fetch, vault: string | undefined): Promise<BoardRow[] | null> {
+/** The vault's list of boards (B40, B8) and its bin (B29), or null when it could not be had: the tab then opens nothing. Sent with the folder's key (rule 28c). */
+export async function boardList(fetchFn: typeof globalThis.fetch, vault: string | undefined): Promise<BoardList | null> {
   try {
     const res = await fetchFn('/api/boards', { headers: { Accept: 'application/json', ...(typeof vault === 'string' && { [VAULT_HEADER]: vault }) }, cache: 'no-store' })
     if (!res.ok) return null
     const list = (await res.json()) as Partial<BoardList> | null
-    return Array.isArray(list?.boards) ? list.boards : null
+    return Array.isArray(list?.boards) ? { boards: list.boards, deleted: Array.isArray(list.deleted) ? list.deleted : [] } : null
   } catch {
     return null
   }
@@ -135,8 +135,9 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
   if (res.ok && isVaultInfo(body)) {
     const info = body as VaultInfo & Partial<Pick<VaultAnswer, 'vault'>>
     // B40: whether the folder has a board is told by the list. A row in any state counts; the bin does not.
-    const rows = await boardRows(fetchFn, info.vault)
-    if (rows === null) return { kind: 'unreachable', store: unreachableStore }
+    const list = await boardList(fetchFn, info.vault)
+    if (list === null) return { kind: 'unreachable', store: unreachableStore }
+    const rows = list.boards
     const boards = rows.length
     let store: BoardStore
     let at: { address?: string; isNew?: boolean } = {}
@@ -145,7 +146,7 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
       const memory = typeof info.vault === 'string' ? opts.memory?.(info.vault) : undefined
       const route = routeOf(opts.place, rows, memory?.last() ?? null, memory?.tab() ?? null)
       if (route.address) at = { address: route.address }
-      if (route.kind === 'list') return { kind: 'list', folder: info.folder, vault: info.vault ?? null, rows, ...at, ...(route.missing !== undefined && { missing: route.missing }) }
+      if (route.kind === 'list') return { kind: 'list', folder: info.folder, vault: info.vault ?? null, rows, deleted: list.deleted, ...at, ...(route.missing !== undefined && { missing: route.missing }) }
       // Point 4: the board opened last only when a board opens; a later save that renames it is this tab's alone.
       const onBoard = (board: TabBoard, moment: BoardMoment) => {
         if (moment === 'opened') memory?.opened(board)

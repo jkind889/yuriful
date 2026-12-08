@@ -13,8 +13,18 @@ export interface CannotWrite {
   code: string
 }
 
-const PERMISSION_HINT = 'Check the folder’s permissions, then Retry.'
-const FULL_HINT = 'Free some space, then Retry.'
+/** What to do next: the tab's Retry button, a reload, or, on the board list, which has no Retry, trying again. */
+export type ThenWhat = 'Retry' | 'Reload' | 'try again'
+
+const permissionHint = (then: ThenWhat) => `Check the folder’s permissions, then ${then}.`
+const fullHint = (then: ThenWhat) => `Free some space, then ${then}.`
+const PERMISSION_HINT = permissionHint('Retry')
+const FULL_HINT = fullHint('Retry')
+
+/** Rule 17: a file another program holds, and what to do once it lets go. */
+export function heldSentence(file: string, then: ThenWhat): string {
+  return `${file} is open in another program. Close it there, then ${then}.`
+}
 
 /** The reason as a failed copy gives it (rule W6): "Yuriful isn’t allowed to write to Second/boards". `folder` names the disk that is full. */
 export function cannotWriteReason(answer: CannotWrite, folder: string): string {
@@ -34,14 +44,14 @@ export function cannotWriteSentence(answer: CannotWrite, folder: string): string
   return `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`
 }
 
-/** What the header says under "Couldn’t save" (rule W4): the sentence, and what to do before Retry. */
-export function cannotWriteMessage(answer: CannotWrite, folder: string): string {
+/** What the header says under "Couldn’t save" (rule W4): the sentence, and what to do before Retry (on the board list, which has no Retry, before trying again). */
+export function cannotWriteMessage(answer: CannotWrite, folder: string, then: ThenWhat = 'Retry'): string {
   const sentence = cannotWriteSentence(answer, folder)
   switch (answer.reason) {
     case 'permission':
-      return `${sentence} ${PERMISSION_HINT}`
+      return `${sentence} ${permissionHint(then)}`
     case 'full':
-      return `${sentence} ${FULL_HINT}`
+      return `${sentence} ${fullHint(then)}`
     case 'other':
       return sentence
   }

@@ -54,7 +54,7 @@ export default function App() {
     }
   }, [])
 
-  if (list) return 'failed' in list ? <BoardList failed /> : <BoardList folder={list.folder} vault={list.vault} rows={list.rows} missing={list.missing} />
+  if (list) return 'failed' in list ? <BoardList failed /> : <BoardList folder={list.folder} vault={list.vault} rows={list.rows} deleted={list.deleted} missing={list.missing} />
 
   const style = state?.appearance.style ?? DEFAULT_BOARD_STYLE
   // Patterns move and scale with the canvas so the workspace feels like one surface.

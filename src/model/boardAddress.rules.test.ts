@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { BoardRow } from '../persistence/vaultApi.ts'
-import { addressOf, dayOf, landing, placeOf, showsFile, whenChanged } from './boardAddress.ts'
+import { addressOf, dayOf, landing, placeOf, rowActions, showsFile, whenChanged } from './boardAddress.ts'
 
 const T0 = new Date(2026, 11, 7, 12, 0).getTime()
 
@@ -287,5 +287,39 @@ describe('point 1, B9: showsFile', () => {
       okRow('Moodboard.board.jsonl', 'id-1', 'Moodboard'),
     ]
     expect(listed(rows)).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 5. rowActions (Slice 3c-2: B10, point 1)
+// =================================================================================================
+
+describe('3c-2 point 1, B10: rowActions', () => {
+  it('B10, point 1: an ok board offers rename, duplicate, and delete in that exact order', () => {
+    expect(rowActions('ok')).toEqual(['rename', 'duplicate', 'delete'])
+  })
+
+  it('B10, point 1: a busy board offers duplicate and delete in that exact order, and not rename', () => {
+    expect(rowActions('busy')).toEqual(['duplicate', 'delete'])
+  })
+
+  it('B10, point 1: an unreadable board offers delete only', () => {
+    expect(rowActions('unreadable')).toEqual(['delete'])
+  })
+
+  it('B10, point 1: a newer board offers no actions', () => {
+    expect(rowActions('newer')).toEqual([])
+  })
+
+  it('B10, point 1: every BoardRow state maps to its exact ordered action list', () => {
+    const expected: Record<BoardRow['state'], readonly string[]> = {
+      ok: ['rename', 'duplicate', 'delete'],
+      busy: ['duplicate', 'delete'],
+      unreadable: ['delete'],
+      newer: [],
+    }
+    for (const state of ['ok', 'busy', 'unreadable', 'newer'] as const satisfies readonly BoardRow['state'][]) {
+      expect(rowActions(state), `rowActions(${state})`).toEqual(expected[state])
+    }
   })
 })

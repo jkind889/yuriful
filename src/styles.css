@@ -1593,10 +1593,10 @@ button:disabled {
 .board-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto 28px;
   align-items: center;
   gap: 12px;
-  padding-right: 6px;
+  padding-right: 4px;
   border-bottom: 1px solid var(--border);
 }
 .board-row:hover {
@@ -1635,4 +1635,206 @@ button:disabled {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+/* Step 3c-2: a row's actions (drawing, state 2). Above the link that covers the row, so a press on them opens nothing. */
+.board-row-actions {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+}
+/* The open menu lies over the rows under it, their buttons included. */
+.board-row-actions.open {
+  z-index: 3;
+}
+.board-row-more {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1;
+}
+.board-row-more:hover:not(:disabled),
+.board-row-more.on {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.board-row-more:disabled {
+  opacity: 0.45;
+}
+.board-row-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 148px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.board-row-menu.up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.board-row-menu [role='menuitem'] {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.board-row-menu [role='menuitem']:hover,
+.board-row-menu [role='menuitem']:focus {
+  background: var(--accent-soft);
+  outline: none;
+}
+.board-row-menu [role='menuitem'].danger {
+  color: var(--danger);
+}
+/* Rename in place (B23): the field takes the title's place, the hint under it. */
+.board-row.renaming:hover {
+  background: none;
+}
+.board-row.renaming {
+  align-items: start;
+}
+.board-row.renaming .board-row-name {
+  padding: 7px 0;
+}
+/* Level with the field, not with the field and its hint. */
+.board-row.renaming .board-row-when {
+  margin-top: 15px;
+}
+.board-row-field {
+  display: block;
+  height: 34px;
+  padding: 0 9px;
+  margin-left: -6px;
+  width: calc(100% + 6px);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 0;
+}
+.board-row-field:disabled {
+  color: var(--muted);
+}
+.board-row-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* Deleted boards (B29; drawing, state 3). */
+.board-bin {
+  margin-top: 22px;
+}
+.board-bin-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: #3a4257;
+  font: inherit;
+  font-weight: 600;
+}
+.board-bin-toggle::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.12s ease;
+}
+.board-bin-toggle[aria-expanded='true']::before {
+  transform: rotate(90deg);
+}
+.board-bin-rows {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.board-bin-rows li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 4px;
+  border-top: 1px solid var(--border);
+}
+.board-bin-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: #3a4257;
+  overflow-wrap: anywhere;
+}
+.board-bin-kept {
+  margin: 8px 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.board-list-link-btn {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-strong);
+  font: inherit;
+  font-weight: 600;
+}
+.board-list-link-btn:disabled {
+  opacity: 0.45;
+}
+/* The foot holds one thing at a time (points 6 and 9; drawing, states 3 and 5). */
+.board-list-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 22px;
+  padding: 10px 14px;
+  background: var(--text);
+  color: #fff;
+  border-radius: var(--radius);
+}
+.board-list-foot > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.board-list-foot .board-list-link-btn {
+  color: #c9cffb;
+}
+.board-list-foot.refused {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-bin-toggle::before {
+    transition: none;
+  }
+}
+/* B32: the words "board list" in a deleted board's sentence. */
+.banner-link {
+  color: inherit;
+  font-weight: 600;
 }

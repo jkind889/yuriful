@@ -99,3 +99,23 @@ export function showsFile(rows: readonly BoardRow[]): Set<string> {
   for (const r of rows) if (r.title !== null) count.set(r.title, (count.get(r.title) ?? 0) + 1)
   return new Set(rows.filter((r) => r.title !== null && count.get(r.title)! > 1).map((r) => r.file))
 }
+
+/** An action a row of the list offers (B11). */
+export type RowAction = 'rename' | 'duplicate' | 'delete'
+
+/**
+ * B10, step 3c-2 point 1: what a row offers, in this order. A held board (`busy`) has no Rename: the list
+ * could not read its title, and a field holding its file name would rename it by accident.
+ */
+export function rowActions(state: BoardRow['state']): RowAction[] {
+  switch (state) {
+    case 'ok':
+      return ['rename', 'duplicate', 'delete']
+    case 'busy':
+      return ['duplicate', 'delete']
+    case 'unreadable':
+      return ['delete']
+    case 'newer':
+      return []
+  }
+}

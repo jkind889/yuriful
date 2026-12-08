@@ -13,14 +13,23 @@ import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
 import { APP_READY_MS, waitSaved } from './helpers.ts'
 import { headerSaveStatus } from './vaultProcess.ts'
 import {
+  actionMenuItem,
+  actionsMenu,
   addNoteOnCanvas,
   boardsHeading,
   boardsList,
+  deletedBoardRestoreButton,
+  deletedBoardsButton,
+  deletedBoardsList,
   dispatchTabReturn,
   getPageMarker,
+  listNotice,
+  listNoticeRestoreButton,
   newBoardLink,
   readonlyBanner,
+  renameInput,
   retitleBoardInPage,
+  rowActionsButton,
   setPageMarker,
   titleInput,
   waitForBoardReady,
@@ -451,6 +460,87 @@ test.describe('the list page at any window width (B8, B12, N1, N2)', () => {
           })
           expect(widths.page[0], 'the page scrolls sideways').toBeLessThanOrEqual(widths.page[1]!)
           expect(widths.main[0], 'the list scrolls sideways').toBeLessThanOrEqual(widths.main[1]!)
+          expect(errors).toEqual([])
+        },
+      )
+    })
+  }
+})
+
+/**
+ * N1 and N2 for step 3c-2: what the row's actions add fits the window as the rows do, from 320 px up:
+ * each row's Actions button, its open menu, the rename field with its hint, the notice at the foot and
+ * Deleted boards open, with no sideways scrolling at any step.
+ */
+test.describe('the list page’s actions at any window width (N1, N2, step 3c-2)', () => {
+  const LONG_TITLE = 'Record jackets, gig posters and hand-lettered zines from the nineties that still make me want to cut paper and glue it'.padEnd(120, '!')
+  const AT = new Date(2026, 11, 1, 9, 30, 0, 0).getTime()
+
+  for (const width of [320, 480, 1280]) {
+    test(`N1, N2: at ${width} px wide, each Actions button, the open menu, the rename field and its hint, the notice and Deleted boards are inside the window, and the page does not scroll sideways`, async ({ browser }) => {
+      test.setTimeout(90_000)
+      await withBoardsVault(
+        browser,
+        {
+          folderName: 'Yuriful',
+          boards: [
+            { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: AT + 30_000 },
+            { fileName: 'Record jackets.board.jsonl', id: 'id-long', title: LONG_TITLE, mtimeMs: AT + 20_000 },
+            { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: AT + 10_000 },
+          ],
+        },
+        async ({ vault, page, errors }) => {
+          await page.setViewportSize({ width, height: 640 })
+          await page.goto(`${vault.url}/boards`)
+          await waitForListReady(page)
+
+          const inside = async (what: string, locator: ReturnType<typeof page.locator>) => {
+            await expect(locator, what).toBeVisible()
+            const box = await locator.boundingBox()
+            expect(box, what).not.toBeNull()
+            expect(box!.x, `${what}: left edge`).toBeGreaterThanOrEqual(0)
+            expect(box!.x + box!.width, `${what}: right edge at ${width} px`).toBeLessThanOrEqual(width + 0.5)
+            expect(box!.y, `${what}: top edge`).toBeGreaterThanOrEqual(0)
+          }
+          const noSideways = async (when: string) => {
+            const widths = await page.evaluate(() => {
+              const main = document.querySelector('main')!
+              return { page: [document.documentElement.scrollWidth, document.documentElement.clientWidth], main: [main.scrollWidth, main.clientWidth] }
+            })
+            expect(widths.page[0], `${when}: the page scrolls sideways`).toBeLessThanOrEqual(widths.page[1]!)
+            expect(widths.main[0], `${when}: the list scrolls sideways`).toBeLessThanOrEqual(widths.main[1]!)
+          }
+
+          for (const title of ['Sleeves', LONG_TITLE, 'Moodboard']) await inside(`Actions for ${title.slice(0, 12)}`, rowActionsButton(page, title))
+          await noSideways('the rows')
+
+          // The menu of the last row, where the list ends.
+          await rowActionsButton(page, 'Moodboard').click()
+          for (const item of ['Rename', 'Duplicate', 'Delete'] as const) await inside(`the menu's ${item}`, actionMenuItem(page, item))
+          await noSideways('the menu open')
+          await page.keyboard.press('Escape')
+          await expect(actionsMenu(page)).toHaveCount(0)
+
+          // The rename field of the long title, and its hint.
+          await rowActionsButton(page, LONG_TITLE).click()
+          await actionMenuItem(page, 'Rename').click()
+          await inside('the rename field', renameInput(page))
+          await inside('the hint', page.getByText('Enter to keep · Esc to cancel', { exact: true }))
+          await noSideways('the rename field open')
+          await page.keyboard.press('Escape')
+          await expect(renameInput(page)).toHaveCount(0)
+
+          // The notice at the foot, and Deleted boards open.
+          await rowActionsButton(page, LONG_TITLE).click()
+          await actionMenuItem(page, 'Delete').click()
+          await expect(listNotice(page)).toBeVisible()
+          await deletedBoardsButton(page).click()
+          await expect(deletedBoardsList(page)).toBeVisible()
+          await inside('Deleted boards', deletedBoardsButton(page))
+          await inside("the deleted board's Restore", deletedBoardRestoreButton(page, LONG_TITLE))
+          await inside('the notice', listNotice(page))
+          await inside("the notice's Restore", listNoticeRestoreButton(page))
+          await noSideways('the notice and Deleted boards')
           expect(errors).toEqual([])
         },
       )

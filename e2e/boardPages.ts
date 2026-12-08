@@ -6,11 +6,15 @@
  * browser context so every test works in all three recording shapes.
  */
 import { expect } from '@playwright/test'
-import type { Browser, BrowserContext, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { BOARD_FILE_FORMAT, writeBoardFile } from '../src/model/boardFile.ts'
+import { BOARD_FILE_FORMAT, readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
+import type { ReadBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
+import { imageFileName } from '../src/model/vaultNames.ts'
 import type { ActionAnswer, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { APP_READY_MS, sceneToPage, undoButton } from './helpers.ts'
 import { ownBoardsOnly, startVaultProcess } from './vaultProcess.ts'
@@ -275,4 +279,305 @@ export async function dispatchTabReturn(page: Page): Promise<void> {
     delete (document as unknown as { visibilityState?: unknown }).visibilityState
     document.dispatchEvent(new Event('visibilitychange'))
   })
+}
+
+// ---- Slice 3c-2 helpers: list actions, Deleted boards, foot notice/alert, bin & disk checks ----
+
+type QueryRoot = Page | Locator
+
+/** Every row item in the "Boards" list. */
+export const boardRows = (page: Page) => boardsList(page).getByRole('listitem')
+
+/** Point 2: the row's actions button, named "Actions for <name>". */
+export const rowActionsButton = (root: QueryRoot, name: string) =>
+  root.getByRole('button', { name: `Actions for ${name}`, exact: true })
+
+/** Point 2: the open actions menu (`role="menu"`). */
+export const actionsMenu = (page: Page) => page.getByRole('menu')
+
+/** Point 2: an item inside the open actions menu (`role="menuitem"`). */
+export const actionMenuItem = (page: Page, name: 'Rename' | 'Duplicate' | 'Delete') =>
+  actionsMenu(page).getByRole('menuitem', { name, exact: true })
+
+/** Point 4: the in-place rename field, named "Board title". */
+export const renameInput = (root: QueryRoot) => root.getByRole('textbox', { name: 'Board title', exact: true })
+
+/** Point 6: the foot delete notice (`role="status"`). */
+export const listNotice = (page: Page) => page.getByRole('status')
+
+/** Point 6: the "Restore" button inside the foot delete notice. */
+export const listNoticeRestoreButton = (page: Page) =>
+  listNotice(page).getByRole('button', { name: 'Restore', exact: true })
+
+/** Point 9: the foot refusal alert (`role="alert"`). */
+export const listAlert = (page: Page) => page.getByRole('alert')
+
+/** Point 7: the toggle button for the "Deleted boards" section. */
+export const deletedBoardsButton = (page: Page) =>
+  page.getByRole('button', { name: 'Deleted boards', exact: true })
+
+/** Point 7: the open "Deleted boards" list (`role="list"`, named "Deleted boards"). */
+export const deletedBoardsList = (page: Page) =>
+  page.getByRole('list', { name: 'Deleted boards', exact: true })
+
+/** Point 7: a deleted board's restore button, named "Restore <title>". */
+export const deletedBoardRestoreButton = (root: QueryRoot, title: string) =>
+  root.getByRole('button', { name: `Restore ${title}`, exact: true })
+
+/** Point 10: the "board list" link inside the read-only deleted-board banner. */
+export const readonlyBoardListLink = (page: Page) =>
+  readonlyBanner(page).getByRole('link', { name: 'board list', exact: true })
+
+const DAY_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
+
+/** Independent local-time formatting for Deleted boards day words (`dayOf`: "today", "19 Nov", "19 Nov 2025"). */
+export function expectedDayWords(atMs: number, now: Date): string {
+  const d = new Date(atMs)
+  if (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  ) {
+    return 'today'
+  }
+  const dayMonth = `${d.getDate()} ${DAY_MONTHS[d.getMonth()]!}`
+  return d.getFullYear() === now.getFullYear() ? dayMonth : `${dayMonth} ${d.getFullYear()}`
+}
+
+/** Finds this computer's device directory under `.yuriful/local/`. */
+export function readVaultDevice(folder: string): string {
+  const local = path.join(folder, '.yuriful', 'local')
+  const device = fs.readdirSync(local).find((n) => fs.existsSync(path.join(local, n, 'token')))
+  if (device === undefined) throw new Error(`No vault device found under ${local}.`)
+  return device
+}
+
+/** Path to this computer's bin directory (`.yuriful/local/<device>/bin`). */
+export function vaultBinDir(folder: string): string {
+  return path.join(folder, '.yuriful', 'local', readVaultDevice(folder), 'bin')
+}
+
+/** Board `.board.jsonl` entries currently in this computer's bin, sorted in code-unit order. */
+export function listVaultBinBoardFiles(folder: string): string[] {
+  const dir = vaultBinDir(folder)
+  if (!fs.existsSync(dir)) return []
+  return fs
+    .readdirSync(dir)
+    .filter((n) => n.endsWith('.board.jsonl'))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+export interface BoardFileOnDisk {
+  fileName: string
+  filePath: string
+  text: string
+  bytes: Buffer
+  parsed: Extract<ReadBoardFile, { ok: true }>
+}
+
+/** Reads and parses a named board file from `boards/`. */
+export function readBoardOnDisk(folder: string, fileName: string): BoardFileOnDisk {
+  const filePath = path.join(folder, 'boards', fileName)
+  const bytes = fs.readFileSync(filePath)
+  const text = bytes.toString('utf8')
+  const parsed = readBoardFile(text)
+  if (!parsed.ok) {
+    throw new Error(`Expected valid board file at ${filePath}, got ${parsed.reason}: ${parsed.detail}`)
+  }
+  return { fileName, filePath, text, bytes, parsed }
+}
+
+/** Reads and parses a named board file from this computer's bin. */
+export function readBinBoardOnDisk(folder: string, binFileName: string): BoardFileOnDisk {
+  const filePath = path.join(vaultBinDir(folder), binFileName)
+  const bytes = fs.readFileSync(filePath)
+  const text = bytes.toString('utf8')
+  const parsed = readBoardFile(text)
+  if (!parsed.ok) {
+    throw new Error(`Expected valid bin board file at ${filePath}, got ${parsed.reason}: ${parsed.detail}`)
+  }
+  return { fileName: binFileName, filePath, text, bytes, parsed }
+}
+
+/** Formats a timestamp as a bin filename prefix (`YYYY-MM-DDTHH-MM-SSZ`, UTC). */
+export function formatBinTime(ms: number): string {
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}-${pad(d.getUTCMinutes())}-${pad(d.getUTCSeconds())}Z`
+}
+
+/** Writes a valid board entry directly into this computer's bin at a chosen UTC timestamp. */
+export function seedBinEntry(
+  folder: string,
+  spec: { binTimeMs: number; fileName: string; id: string; title: string; note?: string },
+): string {
+  const binDir = vaultBinDir(folder)
+  fs.mkdirSync(binDir, { recursive: true })
+  const binName = `${formatBinTime(spec.binTimeMs)} ${spec.fileName}`
+  const board: BoardState = {
+    title: spec.title,
+    frames: [],
+    objects: spec.note
+      ? [
+          {
+            type: 'text',
+            id: `txt-${spec.id}`,
+            left: 140,
+            top: 160,
+            angle: 0,
+            text: spec.note,
+            fontSize: 20,
+            width: 240,
+          },
+        ]
+      : [],
+  }
+  const text = writeBoardFile(board, { id: spec.id, savedBy: 'test-seed' })
+  if (text === null) throw new Error(`Failed to serialize bin board ${spec.fileName}`)
+  fs.writeFileSync(path.join(binDir, binName), text, 'utf8')
+  return binName
+}
+
+/** Writes an image into `assets/` and a board referencing that image (and optional note) into `boards/`. */
+export function writeSeedBoardWithImage(
+  folder: string,
+  spec: {
+    fileName: string
+    id: string
+    title: string
+    note?: string
+    image: { id: string; name: string; bytes: Buffer; type?: string }
+    mtimeMs?: number
+  },
+): { boardPath: string; assetFileName: string; assetPath: string; imageObjectId: string; noteObjectId: string | null } {
+  const boardsDir = path.join(folder, 'boards')
+  const assetsDir = path.join(folder, 'assets')
+  fs.mkdirSync(boardsDir, { recursive: true })
+  fs.mkdirSync(assetsDir, { recursive: true })
+
+  const assetType = spec.image.type ?? 'image/png'
+  const assetFileName = imageFileName({ id: spec.image.id, name: spec.image.name, type: assetType })
+  const assetPath = path.join(assetsDir, assetFileName)
+  fs.writeFileSync(assetPath, spec.image.bytes)
+
+  const imageObjectId = `img-${spec.id}`
+  const noteObjectId = spec.note ? `txt-${spec.id}` : null
+  const board: BoardState = {
+    title: spec.title,
+    frames: [],
+    objects: [
+      {
+        type: 'image',
+        id: imageObjectId,
+        left: 100,
+        top: 120,
+        angle: 0,
+        assetId: spec.image.id,
+        scaleX: 1,
+        scaleY: 1,
+      },
+      ...(spec.note && noteObjectId
+        ? [
+            {
+              type: 'text' as const,
+              id: noteObjectId,
+              left: 340,
+              top: 160,
+              angle: 0,
+              text: spec.note,
+              fontSize: 20,
+              width: 240,
+            },
+          ]
+        : []),
+    ],
+  }
+  const text = writeBoardFile(board, { id: spec.id, savedBy: 'test-seed' })
+  if (text === null) throw new Error(`Failed to serialize board with image ${spec.fileName}`)
+  const boardPath = path.join(boardsDir, spec.fileName)
+  fs.writeFileSync(boardPath, text, 'utf8')
+  if (spec.mtimeMs !== undefined) {
+    const sec = spec.mtimeMs / 1000
+    fs.utimesSync(boardPath, sec, sec)
+  }
+  return { boardPath, assetFileName, assetPath, imageObjectId, noteObjectId }
+}
+
+/** Restores a bin entry through `POST /api/bin/<bin>/restore` outside any open browser tab. */
+export async function restoreBoardViaApi(vault: VaultProcess, binEntry: string): Promise<string> {
+  const token = readVaultToken(vault.folder)
+  const res = await fetch(`${vault.url}/api/bin/${encodeURIComponent(binEntry)}/restore`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const answer = (await res.json()) as ActionAnswer
+  if (!res.ok || !answer.ok) {
+    throw new Error(`POST /api/bin/${binEntry}/restore failed (${res.status}): ${JSON.stringify(answer)}`)
+  }
+  return answer.file
+}
+
+/**
+ * Makes a real directory unwritable while keeping reads working (same mechanism as
+ * `e2e/vaultCannotWrite.spec.ts`): `icacls /deny` on Windows, `chmod 0o555` on POSIX.
+ * Returns an idempotent restore function; always call it in `finally`.
+ */
+export function makeDirUnwritable(dir: string): () => void {
+  let restored = false
+  if (process.platform === 'win32') {
+    const user = process.env.USERNAME || os.userInfo().username
+    const deny = spawnSync('icacls', [dir, '/deny', `${user}:(WD,AD,WEA,WA)`], { encoding: 'utf8', windowsHide: true })
+    if (deny.status !== 0) {
+      throw new Error(`icacls /deny failed on ${dir} (${String(deny.status)}): ${deny.stdout}\n${deny.stderr}`)
+    }
+    return () => {
+      if (restored) return
+      restored = true
+      if (!fs.existsSync(dir)) return
+      const allow = spawnSync('icacls', [dir, '/remove:d', user], { encoding: 'utf8', windowsHide: true })
+      if (allow.status !== 0) {
+        throw new Error(`icacls /remove:d failed on ${dir} (${String(allow.status)}): ${allow.stdout}\n${allow.stderr}`)
+      }
+    }
+  }
+  const prevMode = fs.statSync(dir).mode & 0o777
+  fs.chmodSync(dir, 0o555)
+  return () => {
+    if (restored) return
+    restored = true
+    if (fs.existsSync(dir)) fs.chmodSync(dir, prevMode)
+  }
+}
+
+/**
+ * Windows only: holds a file the way another program does (Word, a sync tool), opened for reading with
+ * only reading shared, so that it can be neither written, replaced, moved nor deleted until released.
+ * `holdFile` of the test kit opens through Node, which shares deleting, so a held board could still be
+ * moved into the bin. Resolves once the file is held; the returned function lets go and waits for it.
+ */
+export async function holdFileLikeAnotherProgram(filePath: string): Promise<() => Promise<void>> {
+  const script = "$f = [System.IO.File]::Open($env:YURIFUL_HOLD, 'Open', 'Read', 'Read'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); [void][Console]::In.ReadLine(); $f.Close()"
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    env: { ...process.env, YURIFUL_HOLD: filePath },
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  await new Promise<void>((resolve, reject) => {
+    let out = ''
+    let err = ''
+    child.stdout.on('data', (d: Buffer) => {
+      out += d.toString()
+      if (out.includes('held')) resolve()
+    })
+    child.stderr.on('data', (d: Buffer) => (err += d.toString()))
+    child.once('exit', (code: number | null) => reject(new Error(`Could not hold ${filePath} (${String(code)}): ${err}`)))
+  })
+  let released = false
+  return async () => {
+    if (released) return
+    released = true
+    child.stdin.end('\n')
+    await exited
+  }
 }
