@@ -18,6 +18,8 @@ import { findIn, hitsToMarkdown } from '../src/model/reading/find.ts'
 import {
   asGivenOrder, makeCaption, makeDoc, makeFrame, makeImage, makeText, makeWire,
 } from '../src/model/reading/reading.testkit.ts'
+import { assertExactBoxes } from '../src/model/reading/order.testkit.ts'
+import { ORDER_BOARD_ASSETS, ORDER_BOARD_CARDS, ORDER_BOARD_FILE, orderBoardDoc } from '../src/model/reading/orderSurfaces.testkit.ts'
 import { boardsToMarkdown, countsOf, outlineOf, partOf, whichBoard } from '../src/model/reading/readingViews.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFiles, imageFileName } from '../src/model/vaultNames.ts'
@@ -168,6 +170,126 @@ describe('R21–R24, R27: boards, outline, read and find match the pure function
     expect(quotedRes.out).toContain('cp-cover')
     expect(quotedRes.out).toContain('tx-autumn')
     expect(quotedRes.out).not.toContain('tx-reversed')
+  })
+})
+
+// ---- 1b. R1–R6 through the command: read, outline and find follow the reading order --------
+
+/**
+ * The board of `orderSurfaces.testkit.ts`, which the reading order, the stand-in it replaced (top edge,
+ * then left edge) and the order the board stores its records in each read differently: in one frame,
+ * among the cards in no frame, and in the frames themselves. The tests above compare the command with
+ * the pure functions given a stand-in order, so they would pass if the command stopped using
+ * `readingOrderOf`; these do not. Every expected text is written out by hand from R2 and R4.
+ */
+describe('R1–R6, R22–R24: the command reads a board in the reading order', () => {
+  function makeOrderVault(): string {
+    const dir = makeTempDir('yuriful-cmd-order-')
+    for (const asset of ORDER_BOARD_ASSETS) writeVaultAsset(dir, imageFileName(asset))
+    const board = writeVaultBoard(dir, ORDER_BOARD_FILE, orderBoardDoc(), { id: 'board-grain' })
+    assertExactBoxes(board.doc, ORDER_BOARD_CARDS, 'order board on disk')
+    return dir
+  }
+
+  it('R2, R4, R5, R23: read <board> gives the frames in rows, and in a frame and in no frame a photo, the note under it, then the photo level with it', async () => {
+    const dir = makeOrderVault()
+    const expected = [
+      '<!-- Written by Yuriful from "Grain study.board.jsonl". Changes made to this file are not read. -->',
+      '',
+      '# Grain study',
+      '',
+      '## Sleeves',
+      '^fr-left',
+      '',
+      '![grain-sleeve-front.png](<../assets/grain-sleeve-front-aaaa0001aaaa0001aaaa0001aaaa0001.png>)',
+      '^im-a',
+      '',
+      'Grain on the front, warm under the lamp',
+      '^tx-a',
+      '',
+      '![grain-back-print.png](<../assets/grain-back-print-bbbb0002bbbb0002bbbb0002bbbb0002.png>)',
+      '^im-b',
+      '',
+      '## Scans',
+      '^fr-right',
+      '',
+      'Grain left visible in the scan',
+      '^tx-right',
+      '',
+      '## Notes',
+      '^fr-below',
+      '',
+      'Matte grain, no gloss',
+      '^tx-below',
+      '',
+      '## Not in a frame',
+      '',
+      '![grain-poster.png](<../assets/grain-poster-cccc0003cccc0003cccc0003cccc0003.png>)',
+      '^im-c',
+      '',
+      'Poster grain, coarser than the sleeve',
+      '^tx-c',
+      '',
+      '![grain-ticket.png](<../assets/grain-ticket-dddd0004dddd0004dddd0004dddd0004.png>)',
+      '^im-d',
+      '',
+    ].join('\n')
+    expect(await runInProcess(run, [dir, 'read', 'Grain study'])).toEqual({ code: 0, out: expected, err: '' })
+  })
+
+  it('R2, R4, R23: read <board> <frame> gives the frame’s cards in the reading order', async () => {
+    const dir = makeOrderVault()
+    const expected = [
+      '## Sleeves',
+      '^fr-left',
+      '',
+      '![grain-sleeve-front.png](<../assets/grain-sleeve-front-aaaa0001aaaa0001aaaa0001aaaa0001.png>)',
+      '^im-a',
+      '',
+      'Grain on the front, warm under the lamp',
+      '^tx-a',
+      '',
+      '![grain-back-print.png](<../assets/grain-back-print-bbbb0002bbbb0002bbbb0002bbbb0002.png>)',
+      '^im-b',
+      '',
+    ].join('\n')
+    expect(await runInProcess(run, [dir, 'read', 'Grain study', 'Sleeves'])).toEqual({ code: 0, out: expected, err: '' })
+  })
+
+  it('R5, R22: outline <board> lists the frames in rows: the left-hand frame before the slightly higher right-hand one, then the frame below', async () => {
+    const dir = makeOrderVault()
+    const expected = [
+      '# Grain study',
+      '',
+      '- Sleeves (^fr-left): 2 images, 1 text',
+      '- Scans (^fr-right): 0 images, 1 text',
+      '- Notes (^fr-below): 0 images, 1 text',
+      '',
+      'Not in a frame: 2 images, 1 text',
+      '',
+    ].join('\n')
+    expect(await runInProcess(run, [dir, 'outline', 'Grain study'])).toEqual({ code: 0, out: expected, err: '' })
+  })
+
+  it('R2, R4, R5, R24: find lists its hits inside a board in the reading order', async () => {
+    const dir = makeOrderVault()
+    const expected = [
+      '# Find: grain',
+      '',
+      '## Grain study (`Grain study.board.jsonl`)',
+      '',
+      '- Title: Grain study',
+      '- Image in “Sleeves” (^im-a): grain-sleeve-front.png',
+      '- Text in “Sleeves” (^tx-a): Grain on the front, warm under the lamp',
+      '- Image in “Sleeves” (^im-b): grain-back-print.png',
+      '- Text in “Scans” (^tx-right): Grain left visible in the scan',
+      '- Text in “Notes” (^tx-below): Matte grain, no gloss',
+      '- Image in no frame (^im-c): grain-poster.png',
+      '- Text in no frame (^tx-c): Poster grain, coarser than the sleeve',
+      '- Image in no frame (^im-d): grain-ticket.png',
+      '',
+    ].join('\n')
+    expect(await runInProcess(run, [dir, 'find', 'grain'])).toEqual({ code: 0, out: expected, err: '' })
   })
 })
 

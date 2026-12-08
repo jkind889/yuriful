@@ -20,6 +20,7 @@ import { answer } from '../../server/readingFolder.ts'
 import { Vault } from '../../server/vault.ts'
 import { readBoardFile } from '../model/boardFile.ts'
 import { clone, makeCompactText, makeImage } from '../model/opsRules.testkit.ts'
+import { ORDER_BOARD_ASSETS, ORDER_BOARD_FILE, orderBoardDoc } from '../model/reading/orderSurfaces.testkit.ts'
 import {
   deleteBoard,
   duplicateBoard,
@@ -1825,5 +1826,80 @@ describe('13. Point 1: a .md is Yuriful’s only when its first line is R8 for i
       expect(listOwnMdFiles(harness.folder)).toEqual(['album rev 2.md'])
       await expectReadingMatchesCommand(harness.folder, 'album rev 2.board.jsonl', 'after the next start')
     })
+  })
+})
+
+// =================================================================================================
+// 14. The file holds the board in the reading order (R1 to R6, R31)
+// =================================================================================================
+
+/**
+ * The tests above hold the file byte for byte against `answer(read)`, on boards whose cards stand in
+ * one column, so they would pass if the file and the command both stopped using `readingOrderOf`, or
+ * if the file were written in an order of its own. This one saves the board of
+ * `orderSurfaces.testkit.ts`, which the reading order, the stand-in it replaced (top edge, then left
+ * edge) and the order the board stores its records in each read differently, and holds the file it
+ * writes against a text written out by hand from R2 and R4.
+ */
+describe('14. The file beside a board holds it in the reading order (R1 to R6, R31)', () => {
+  it('R2, R4, R5, R31: a save writes the frames in rows, and in a frame and in no frame a photo, the note under it, then the photo level with it', async () => {
+    await withPreparedVault(
+      'yuriful-4c-order-',
+      (folder) => {
+        ORDER_BOARD_ASSETS.forEach((asset, i) => seedAssetFile(folder, makeAsset(asset.id, asset.name, asset.type, 10 + i, 64)))
+        fs.mkdirSync(path.join(folder, 'boards'), { recursive: true })
+      },
+      { device: 'naky' },
+      async (harness) => {
+        const { title, frames, objects } = orderBoardDoc()
+        const req = buildWholeSave({ title, frames, objects }, { id: 'id-grain', savedBy: 'naky' }, null, { at: T_BASE })
+        const saved = await saveNewBoard(harness, req)
+        expect(saved.status).toBe(200)
+        expect(saved.json).toEqual({ ok: true, rev: req.rev, file: ORDER_BOARD_FILE })
+
+        const expected = [
+          '<!-- Written by Yuriful from "Grain study.board.jsonl". Changes made to this file are not read. -->',
+          '',
+          '# Grain study',
+          '',
+          '## Sleeves',
+          '^fr-left',
+          '',
+          '![grain-sleeve-front.png](<../assets/grain-sleeve-front-aaaa0001aaaa0001aaaa0001aaaa0001.png>)',
+          '^im-a',
+          '',
+          'Grain on the front, warm under the lamp',
+          '^tx-a',
+          '',
+          '![grain-back-print.png](<../assets/grain-back-print-bbbb0002bbbb0002bbbb0002bbbb0002.png>)',
+          '^im-b',
+          '',
+          '## Scans',
+          '^fr-right',
+          '',
+          'Grain left visible in the scan',
+          '^tx-right',
+          '',
+          '## Notes',
+          '^fr-below',
+          '',
+          'Matte grain, no gloss',
+          '^tx-below',
+          '',
+          '## Not in a frame',
+          '',
+          '![grain-poster.png](<../assets/grain-poster-cccc0003cccc0003cccc0003cccc0003.png>)',
+          '^im-c',
+          '',
+          'Poster grain, coarser than the sleeve',
+          '^tx-c',
+          '',
+          '![grain-ticket.png](<../assets/grain-ticket-dddd0004dddd0004dddd0004dddd0004.png>)',
+          '^im-d',
+          '',
+        ].join('\n')
+        expect(fs.readFileSync(readingFilePath(harness.folder, ORDER_BOARD_FILE), 'utf8')).toBe(expected)
+      },
+    )
   })
 })
