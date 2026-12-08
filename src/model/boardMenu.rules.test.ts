@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { BoardRow } from '../persistence/vaultApi.ts'
-import { addressOf, menuRows } from './boardAddress.ts'
+import { addressOf, menuRows, withOpenBoard } from './boardAddress.ts'
 
 const T0 = new Date(2026, 11, 7, 12, 0).getTime()
 
@@ -353,5 +353,71 @@ describe('B16, point 3: menuRows', () => {
       ['Shared', true],
       ['Shared', true],
     ])
+  })
+})
+
+/**
+ * The menu's own row while it is open (the coordinator's rules F1 to F3, after the review of 3d): the row
+ * that was marked when the answer came is this tab's board, named as the name field has it now and linked
+ * to the page's own address now; every other row is as the answer gave it.
+ */
+describe('F1 to F3: withOpenBoard', () => {
+  const answer: BoardRow[] = [
+    okRow('Sleeves.board.jsonl', 'id-sleeves', 'Sleeves', T0 + 20_000),
+    okRow('Moodboard.board.jsonl', 'id-mood', 'Moodboard', T0 + 10_000),
+    nonOkRow('Broken.board.jsonl', 'unreadable', T0),
+  ]
+
+  it('F1: before the rename is saved, the marked row takes the name field’s name and keeps the address the page has', () => {
+    const rows = withOpenBoard(menuRows(answer, 'Sleeves.board.jsonl'), 'Sleeve edits', '/b/Sleeves')
+    expect(rows[0]).toEqual({ file: 'Sleeves.board.jsonl', name: 'Sleeve edits', address: '/b/Sleeves', current: true, showFile: false, why: null })
+  })
+
+  it('F1: once the address has followed the rename, the marked row links to it and stays marked', () => {
+    const rows = withOpenBoard(menuRows(answer, 'Sleeves.board.jsonl'), 'Sleeve edits', '/b/Sleeve%20edits')
+    expect(rows[0]).toEqual({ file: 'Sleeve edits.board.jsonl', name: 'Sleeve edits', address: '/b/Sleeve%20edits', current: true, showFile: false, why: null })
+  })
+
+  it('F1: a board whose name field is empty is named by its file now, as the list names one without a title, and never shows it twice', () => {
+    const rows = withOpenBoard(menuRows(answer, 'Sleeves.board.jsonl'), '', '/b/Sleeves')
+    expect(rows[0]!.name).toBe('Sleeves.board.jsonl')
+    expect(rows[0]!.showFile).toBe(false)
+    const shared: BoardRow[] = [okRow('Sleeves.board.jsonl', 'id-1', 'Sleeves', T0 + 1), okRow('Sleeves 2.board.jsonl', 'id-2', 'Sleeves', T0)]
+    expect(withOpenBoard(menuRows(shared, 'Sleeves.board.jsonl'), '', '/b/Sleeves')[0]!.showFile).toBe(false)
+  })
+
+  it('F2: a row that showed its file for a shared title still does, the file of the address now', () => {
+    const shared: BoardRow[] = [okRow('Sleeves.board.jsonl', 'id-1', 'Sleeves', T0 + 1), okRow('Sleeves 2.board.jsonl', 'id-2', 'Sleeves', T0)]
+    const rows = withOpenBoard(menuRows(shared, 'Sleeves.board.jsonl'), 'Sleeve edits', '/b/Sleeve%20edits')
+    expect(rows.map((r) => [r.name, r.file, r.showFile, r.current])).toEqual([
+      ['Sleeve edits', 'Sleeve edits.board.jsonl', true, true],
+      ['Sleeves', 'Sleeves 2.board.jsonl', true, false],
+    ])
+  })
+
+  it('F2: every other row is exactly as the answer gave it', () => {
+    const given = menuRows(answer, 'Sleeves.board.jsonl')
+    const rows = withOpenBoard(given, 'Sleeve edits', '/b/Sleeve%20edits')
+    expect(rows.slice(1)).toEqual(given.slice(1))
+  })
+
+  it('F3: with no row marked when the answer came, nothing changes, whatever the address is now', () => {
+    const given = menuRows(answer, null)
+    expect(withOpenBoard(given, 'Tour posters', '/b/Tour%20posters')).toEqual(given)
+    expect(withOpenBoard(given, 'Tour posters', '/new')).toEqual(given)
+  })
+
+  it('F1, F2: a marked row the answer gave a reason keeps its name, file and reason; the field of a board opened read-only holds no title of its own', () => {
+    const given = menuRows(answer, 'Broken.board.jsonl')
+    const rows = withOpenBoard(given, 'Untitled board', '/b/Broken')
+    expect(rows).toEqual(given)
+    expect(rows[2]).toEqual({ file: 'Broken.board.jsonl', name: 'Broken.board.jsonl', address: '/b/Broken', current: true, showFile: false, why: 'can’t be read' })
+  })
+
+  it('F1: does not change the rows it is given', () => {
+    const given = menuRows(answer, 'Sleeves.board.jsonl')
+    const copy = structuredClone(given)
+    withOpenBoard(given, 'Sleeve edits', '/b/Sleeve%20edits')
+    expect(given).toEqual(copy)
   })
 })

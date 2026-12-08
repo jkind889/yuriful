@@ -11,12 +11,8 @@ import type { StoreChoice } from './persistence/chooseStore.ts'
 import { BoardList } from './ui/BoardList.tsx'
 import { Header } from './ui/Header.tsx'
 import { Overlays } from './ui/Overlays.tsx'
+import { replaceAddress } from './ui/pageAddress.ts'
 import { useEditorState } from './ui/useEditorState.ts'
-
-/** Step 3c, point 6: the address changes in place, without a load. */
-function replaceAddress(address: string): void {
-  if (window.location.pathname !== address) window.history.replaceState(window.history.state, '', address)
-}
 
 type ListView = Extract<StoreChoice, { kind: 'list' }> | { kind: 'list'; failed: true }
 

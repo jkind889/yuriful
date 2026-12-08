@@ -170,3 +170,23 @@ export function menuRows(rows: readonly BoardRow[], openFile: string | null): Me
       }
     })
 }
+
+/**
+ * The open menu's rows as the tab has them now (F1 to F3, after the review of 3d). The row marked when
+ * the answer came is this tab's own board: it takes the name the header's field has now (or, with none,
+ * its file, as `rowName` names one) and the page's own address now, which follows a first save and a
+ * rename in place (step 3c, point 6). A marked row the answer gave a reason keeps the answer's name:
+ * that board opened read-only, so the field holds no title of its own and it cannot be renamed here.
+ * Every other row, and whether a row shows its file or a reason, stays as the answer gave it; with no
+ * row marked, nothing changes.
+ */
+export function withOpenBoard(rows: readonly MenuRow[], title: string, pathname: string): MenuRow[] {
+  const place = placeOf(pathname)
+  if (place.kind !== 'board') return [...rows]
+  return rows.map((row) => {
+    if (!row.current) return row
+    if (row.why !== null) return { ...row, address: pathname }
+    const name = title || place.file
+    return { ...row, file: place.file, name, address: pathname, showFile: row.showFile && name !== place.file }
+  })
+}

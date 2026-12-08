@@ -98,7 +98,7 @@ export function Header({ editor, nameNew = false, folder = null }: { editor: Edi
           onFocus={(e) => e.currentTarget.select()}
           {...{ [SETTLE_ON_LEAVE]: '' }}
         />
-        {boardMenu && <BoardMenu vault={folder.vault} disabled={!!state && (state.editingText || state.cropping)} />}
+        {boardMenu && <BoardMenu vault={folder.vault} title={title} disabled={!!state && (state.editingText || state.cropping)} />}
       </div>
       <div className="save-area">
         {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}

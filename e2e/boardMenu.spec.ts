@@ -10,7 +10,7 @@
  * without a folder.
  */
 import { expect, test } from '@playwright/test'
-import type { Dialog, Route } from '@playwright/test'
+import type { Dialog, Page, Route } from '@playwright/test'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import type { TextRecord } from '../src/model/types.ts'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
@@ -1218,6 +1218,135 @@ test.describe('keys, clicks, navigation, unsaved edits, new tabs, and self-link 
         await waitForBoardReady(page, 'Moodboard')
         expect(await getPageMarker(page)).toBeUndefined()
         await expectMenuClosed(page)
+        expect(errors).toEqual([])
+      },
+    )
+  })
+})
+
+// =================================================================================================
+// 4b. The open board's row while the menu is open (the coordinator's F1 to F3, after the review of 3d)
+// =================================================================================================
+
+/** Holds every save of the board until `release` is called; later saves go straight through. */
+async function holdSaves(page: Page): Promise<{ release: () => void; held: () => boolean }> {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let held = false
+  await page.route(
+    (url) => /^\/api\/boards\/[^/]+\/save$/.test(url.pathname),
+    async (route) => {
+      held = true
+      await gate
+      await route.continue()
+    },
+  )
+  return { release, held: () => held }
+}
+
+test.describe('the open board’s row while the menu is open (F1 to F3)', () => {
+  test('F1, F2: renamed and the menu opened at once, the marked row has the name field’s name, follows the address when the save lands, and opens the board', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [
+          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', note: 'Sleeve note', mtimeMs: T_BASE + 20_000 },
+          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE + 10_000 },
+        ],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/b/Sleeves`)
+        await waitForBoardReady(page, 'Sleeves')
+        const save = await holdSaves(page)
+
+        // Typing the new name and pressing the button leaves the field, which keeps the name.
+        await titleInput(page).fill('Sleeve edits')
+        const menu = await openBoardsMenuByClick(page)
+        const marked = menu.locator('[aria-current="page"]')
+
+        // While the save is held, the folder's answer is certainly from before the rename.
+        await expect.poll(save.held).toBe(true)
+        await expect(headerSaveStatus(page)).toContainText('Saving…')
+        await expect(page).toHaveURL(`${vault.url}/b/Sleeves`)
+        await expect(marked).toHaveCount(1)
+        await expect(marked).toHaveAccessibleName('Sleeve edits')
+        await expect(marked).toHaveAttribute('href', '/b/Sleeves')
+        await expect(boardsMenuItem(page, 'Sleeves')).toHaveCount(0)
+        // F2: the other row is as the answer gave it.
+        const other = boardsMenuItem(page, 'Moodboard')
+        await expect(other).toHaveAttribute('href', '/b/Moodboard')
+        await expect(other).not.toHaveAttribute('aria-current', 'page')
+        await expect(boardsMenuItems(page)).toHaveCount(4)
+
+        // The save lands and the address follows the file; the menu is still open on the same rows.
+        save.release()
+        await waitVaultSaved(page, vault.folderName)
+        await expect(page).toHaveURL(`${vault.url}/b/Sleeve%20edits`)
+        await expect(menu).toBeVisible()
+        await expect(boardsMenuItems(page)).toHaveCount(4)
+        await expect(marked).toHaveCount(1)
+        await expect(marked).toHaveAccessibleName('Sleeve edits')
+        await expect(marked).toContainText('✓')
+        const ownPath = new URL(page.url()).pathname
+        expect(ownPath).toBe('/b/Sleeve%20edits')
+        await expect(marked).toHaveAttribute('href', ownPath)
+        await expect(other).toHaveAttribute('href', '/b/Moodboard')
+        await expect(other).not.toHaveAttribute('aria-current', 'page')
+
+        // Following it opens the board, not the list saying there is no such board.
+        await Promise.all([page.waitForEvent('load'), marked.click()])
+        await expect(page).toHaveURL(`${vault.url}/b/Sleeve%20edits`)
+        await waitForBoardReady(page, 'Sleeve edits')
+        await expect(page.locator('.scene-layer')).toContainText('Sleeve note')
+        await expect(page.getByText('There is no board named', { exact: false })).toHaveCount(0)
+        expect(errors).toEqual([])
+      },
+    )
+  })
+
+  test('F1, F3: on a new board, the menu opened before the first save and again with it held marks no row, also once the address has followed the save', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withBoardsVault(
+      browser,
+      {
+        folderName: 'Yuriful',
+        boards: [{ fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE + 10_000 }],
+      },
+      async ({ vault, page, errors }) => {
+        await page.goto(`${vault.url}/new`)
+        await waitForBoardReady(page, 'Untitled board')
+
+        // Before any edit: no row is marked (F3; settled while the tests of 3d were written, point 4).
+        const first = await openBoardsMenuByClick(page)
+        await expect(boardsMenuItems(page)).toHaveCount(3)
+        await expect(first.locator('[aria-current="page"]')).toHaveCount(0)
+        await page.keyboard.press('Escape')
+        await expectMenuClosed(page)
+
+        // The first edit, with its save held, then the menu.
+        const save = await holdSaves(page)
+        await retitleBoardInPage(page, 'Tour posters')
+        await expect.poll(save.held).toBe(true)
+        const menu = await openBoardsMenuByClick(page)
+        await expect(page).toHaveURL(`${vault.url}/new`)
+        await expect(boardsMenuItems(page)).toHaveCount(3)
+        await expect(menu.locator('[aria-current="page"]')).toHaveCount(0)
+        await expect(boardsMenuItem(page, 'Tour posters')).toHaveCount(0)
+        await expect(boardsMenuItem(page, 'Moodboard')).toHaveAttribute('href', '/b/Moodboard')
+
+        // The board was not among the answer's boards, so nothing is marked after the save either (F3), and nothing is asked again (F2).
+        save.release()
+        await waitVaultSaved(page, vault.folderName)
+        await expect(page).toHaveURL(`${vault.url}/b/Tour%20posters`)
+        await expect(menu).toBeVisible()
+        await expect(boardsMenuItems(page)).toHaveCount(3)
+        await expect(menu.locator('[aria-current="page"]')).toHaveCount(0)
+        await expect(boardsMenuItem(page, 'Tour posters')).toHaveCount(0)
+        await expect(boardsMenuItem(page, 'Moodboard')).toHaveAttribute('href', '/b/Moodboard')
         expect(errors).toEqual([])
       },
     )

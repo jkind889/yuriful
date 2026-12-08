@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import { menuRows, placeOf } from '../model/boardAddress.ts'
+import { menuRows, placeOf, withOpenBoard } from '../model/boardAddress.ts'
 import type { MenuRow } from '../model/boardAddress.ts'
 import { boardList } from '../persistence/chooseStore.ts'
 import { menuKeyDown } from './menuKeys.ts'
+import { usePathname } from './pageAddress.ts'
 
 /** The menu's state: closed, asking for the list (still closed, B17), or open on the answer, or on none. */
 type Shown = { kind: 'closed' } | { kind: 'asking' } | { kind: 'open'; rows: MenuRow[] } | { kind: 'unreachable' }
@@ -25,8 +26,9 @@ const opensElsewhere = (e: ReactMouseEvent) => e.button !== 0 || e.ctrlKey || e.
  * points 1 to 7, and "Settled while the tests of 3d were written"). Its items are links: following one
  * is an ordinary page load (B6). It writes nothing and changes nothing on the board.
  */
-export function BoardMenu({ vault, disabled }: { vault: string | undefined; disabled: boolean }) {
+export function BoardMenu({ vault, title, disabled }: { vault: string | undefined; title: string; disabled: boolean }) {
   const [shown, setShown] = useState<Shown>({ kind: 'closed' })
+  const pathname = usePathname()
   const wrapper = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -116,9 +118,10 @@ export function BoardMenu({ vault, disabled }: { vault: string | undefined; disa
           ) : (
             <>
               {shown.kind === 'open' &&
-                shown.rows.map((row, i) => (
+                // F1: the open board's row as the tab has it now, its name and address following a rename while the menu is open.
+                withOpenBoard(shown.rows, title, pathname).map((row, i) => (
                   <a
-                    key={row.file}
+                    key={i} // the rows stay in place while the menu is open; the open board's file can change under it
                     role="menuitem"
                     tabIndex={-1}
                     href={row.address}
