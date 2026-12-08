@@ -707,13 +707,43 @@ The tests of R1 to R7 were written by Neon on `9515e394`: 64 tests in `src/model
 
 **Known limits to be written into the README with the step.** Cards in no frame are read in rows across the whole board, so two clusters far apart are read a row at a time through both; a frame keeps a cluster together. A second note under the first is not kept with the photo. A note beside a photo is read after it only because it is next in the row.
 
+## Settled while 4a-2 was built
+
+Built by Opus on `9515e394` from the 64 tests of its rules; none of them had to change, and no test elsewhere did. The 25 frames in the tests were checked box by box against `node rule.cjs frames`, and `node rule.cjs` still gives 20 of the owner's 20 picks. `readingOrderOf` in `src/model/reading/order.ts` is replaced whole (181 lines added, 16 removed) and the stand-in's test is gone. Checked by the coordinator on the merged tree, on `46befe05`: lint, typecheck, build, the unit tests (159 files, 3,919 passed, 48 skipped) and the whole browser suite (1,027 passed).
+
+**Decisions the implementer made,** all small:
+
+1. The same id handed in twice comes back once. The walk of a board never does this.
+2. A text that names an image but is not that image's caption (a second caption, or one whose image is gone) is an ordinary text, and can go with a photo by R2 or R3. The walk of a board already writes it as an ordinary text.
+3. A caption widens its image's block for R4 wherever it sits (point 3 as written). A caption dragged far from its photo can draw a neighbour into the photo's row. Rare; a known limit.
+4. An id that a frame and a card share is taken as the frame, as the stand-in took it. Only a board changed by hand has one.
+
+**Breaks made on purpose (implementer), each restored,** with the tests that then fail, all in `order.rules.test.ts`: R2 switched off, 24; R3 switched off, 11; rows replaced by top edge then left edge, 11 (where rows line up exactly the two give the same reading); the last tie-break taken from the order the ids are handed in, 5.
+
+**Measured (implementer),** the stand-in against the new order, on a frame of 200 cards and 32 captions in rows of four photos with captions, notes, paragraphs under rows and a column of notes at the side:
+
+| What | Before | After |
+|---|---|---|
+| Ordering one frame of 200 cards (median of 200) | 0.02 ms | 0.23 ms |
+| `find` over 50 boards of 200 cards, inside the process (median of 20) | 5.0 ms | 7.0 ms |
+| The `find` command from start to exit, the same 50 boards (median of 7) | 277 ms | 303 ms, and 322 ms on a second run |
+| The save of a 200-card board with its Markdown file (median of 20, three runs) | 6.55 to 6.87 ms | 6.92 to 7.28 ms |
+
+None is something a person would feel; the pass line for `find` is one second. About 25 ms of the command's added time lies outside the search and was not traced.
+
+**By hand (implementer):** a board stored in a jumbled order, with a photo and a note under it, a row of two photos with a paragraph under them, and two columns of notes, read with the command as: the photo, its note, the two photos of the row, the paragraph, then the notes a row at a time across both columns.
+
+**A gap the implementer found:** no test outside `order.rules.test.ts` depends on the order. The command, the agent's tools and the Markdown file all call `readingOrderOf`, but if one of them stopped calling it no test would fail. One test through the command, on a board the old and the new order read differently, is added after this step as a tests-only commit before the review.
+
+**Known limit added to those listed above:** a photo with a note under it is one tall block, so a card beside the note, lower than the photo, joins the photo's row. That is R4 as written. In the README with the others.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
 
 - **4a-1: a board as Markdown** (R8 to R20). *Done.* Pure functions and their tests only. The order is handed in: `boardToMarkdown` takes the function that orders a group of blocks, and its tests give it one of their own, so nothing here depends on which order is chosen. Tests: the worked board above, the literal cases for R15, and 200 random boards on which every item appears exactly once and the same board gives the same bytes. Touches nothing Slice 3 touches; starts at once.
 - **4a-0: the board says how big its cards are** (Z1 to Z11). *Done.* The model and the tab only; touches nothing Slice 3 touches. Tests of the rules first. Reviewed by using the canvas (type, resize, switch paper, paste an image, undo, save, read the file) and then adversarially, since it changes what a save writes.
-- **4a-2: the order** (R1 to R7). *The owner chose the order on 8 December 2026; the tests of its rules are written (64, by Neon) and the step is being built.* See "Settled before the tests of 4a-2 were written". Its examples are literal tests.
+- **4a-2: the order** (R1 to R7). *Built on 8 December 2026 from the order the owner chose; it waits for its review.* See also "Settled while 4a-2 was built". See "Settled before the tests of 4a-2 were written". Its examples are literal tests.
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Started after step 3b of Slice 3 was settled, since both change what a save does and what rename and delete do. Open points settled under "Settled before the tests of 4c were written". *Done.*
 - **4d: agent tools** (R40, R41). *Done.* After 4b; touches nothing Slice 3 touches.

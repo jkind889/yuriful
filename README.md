@@ -407,6 +407,13 @@ npm run --silent yuriful -- "D:\Yuriful" find warm grain
 - A board is named by its file, with or without `.board.jsonl`, or by its whole title, whatever the case. Put a name that holds spaces in quotes. A name that fits more than one board never picks one: with `Untitled board.board.jsonl` and `Untitled board 2.board.jsonl` both titled "Untitled board", asking for `Untitled board` answers `2 boards fit the name “Untitled board”. Name one by its whole file name:` and lists both. The whole file name, `.board.jsonl` included, always names that one file.
 - `--silent` keeps npm from putting two lines of its own above what is printed. A refusal is one sentence, and nothing else is printed.
 
+**The order things are read in.** The frames of a board, the cards of one frame, and the cards in no frame are each read in rows. The highest thing starts a row; everything whose middle is level with it joins the row; the row is read from left to right, however wide the gaps in it; then the same again with what is left. Two things stay together whatever stands beside them:
+
+- **A note under a photo** is read straight after the photo and its caption. It counts as under the photo when it starts below it, no further down than the photo is tall, with at least three quarters of its own width under the photo, and is no wider than one and a quarter times the photo. A photo takes one note, the nearest.
+- **A text under a row of photos** is read after the whole row. It counts when it sits under at least two photos that are level with each other, no further below each than that photo is tall, with at least half of each photo's width over it.
+
+The Markdown beside each board, the command and the agent's tools all use this order. It comes from where things sit in the saved board, so moving a card can change where it is read. A board's Markdown written by an earlier build is put in this order at the next save, opening or start.
+
 **For an agent.** A client that speaks the Model Context Protocol can start Yuriful's reading tools itself, with the command `node` and three arguments: the whole path of `server/yuriful.mjs` in this checkout, the folder, and `mcp`.
 
 ```sh
@@ -421,7 +428,7 @@ The agent then has five tools: `list_boards`, `board_outline`, `read_board`, `re
 
 What this does not do yet:
 
-- **The order cards are read in is provisional:** by top edge, then left edge. How a board should be read, in columns or rows or clusters, is not decided.
+- **The order things are read in follows rows, not clusters.** Cards in no frame are read in rows across the whole board, so two clusters far apart are read a row at a time through both; put a cluster in a frame to keep it together. A second note under the first is not kept with the photo. A note beside a photo is read after it only because it is next in the row. A photo with a note under it is one tall thing, so a card standing beside the note, lower than the photo, is read in the photo's row. A caption dragged far from its photo still counts as part of it and can draw a neighbour into the photo's row.
 - A board must be named whole. `read Essay` for a board titled `"Essay draft"` says no board has that name, and does not list the boards.
 - On Windows, started through npm, a double quote inside a name is lost. A board or frame whose name holds one is asked for by its file name or its id.
 - A frame whose name starts with `^` cannot be asked for by its name, only by its id.
