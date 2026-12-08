@@ -28,7 +28,7 @@ import {
   snapshotVaultHistory,
   startVaultProcess,
   waitVaultSaved,
-  boardAddress,
+  openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
@@ -65,8 +65,8 @@ async function withVaultBrowser(
   }
 }
 
-async function openVaultPage(page: Page, url: string): Promise<void> {
-  await page.goto(url)
+async function openVaultPage(page: Page, vault: VaultProcess): Promise<void> {
+  await openBoardAddress(page, vault)
   await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
 }
 
@@ -151,7 +151,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
   test('Z1, Z3: creating a text writes drawnHeight matching its box height in the page at 100% zoom within 1 unit', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Sizes Text Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await expect(page.locator('.zoom-readout')).toHaveText('100%')
 
       await addTextAt(page, 280, 180, 'Hello reference board')
@@ -174,7 +174,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
   test('Z6: drawnHeight grows when text wraps to 3+ lines, shrinks back to 1 line, grows when narrowed, and changes when paper is switched off and on', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultBrowser(browser, { folderName: 'Sizes Reflow Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await expect(page.locator('.zoom-readout')).toHaveText('100%')
 
       // 1. One short line.
@@ -276,7 +276,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
   test('Z1: giving a text a fixed height stores height and omits drawnHeight, and Auto height restores drawnHeight', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Sizes Fixed Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await addTextAt(page, 280, 120, 'Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6')
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0, { timeout: 15_000 }).toBe(1)
       await waitVaultSaved(page, vault.folderName)
@@ -322,7 +322,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
   test('Z2, Z3: adding an image of known size stores sourceWidth and sourceHeight, and cropping leaves them unchanged', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Sizes Image Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       const at = await sceneToPage(page, UNIT)
 
       // Add a 320×200 PNG via real DragEvent drop (same helper as `e2e/vault.spec.ts`, never the clipboard).
@@ -370,7 +370,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
   test('Z5: with three texts saved, moving one changes only that text’s line in the board file', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Sizes One Line Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await addTextAt(page, 260, 160, 'First card')
       await addTextAt(page, 560, 160, 'Second card')
       await addTextAt(page, 260, 380, 'Third card')
@@ -436,7 +436,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
         seedAssets: { [assetFile]: pngBuffer(240, 160, 2) },
       },
       async ({ vault, page, errors }) => {
-        await openVaultPage(page, boardAddress(vault))
+        await openVaultPage(page, vault)
         await waitVaultSaved(page, vault.folderName)
 
         const before = readVaultBoard(vault.folder)!
@@ -489,7 +489,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
   test('Z8: typing, undo, redo, then saving stores drawnHeight matching the text as it then is', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Sizes Undo Redo Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await addTextAt(page, 280, 180, 'Short')
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0, { timeout: 15_000 }).toBe(1)
       await waitVaultSaved(page, vault.folderName)
@@ -567,7 +567,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
       },
       async ({ vault, page, errors }) => {
         // Trigger a save as soon as the title input becomes editable, without waiting for idle layout/render frames.
-        await page.goto(boardAddress(vault), { waitUntil: 'domcontentloaded' })
+        await openBoardAddress(page, vault, { waitUntil: 'domcontentloaded' })
         const titleInput = page.getByRole('textbox', { name: 'Board title', exact: true })
         await expect(titleInput).toBeVisible({ timeout: APP_READY_MS })
         await expect(titleInput).toBeEnabled({ timeout: APP_READY_MS })

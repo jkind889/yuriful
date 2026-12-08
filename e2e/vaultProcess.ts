@@ -491,9 +491,34 @@ export async function waitVaultSaved(page: Page, folderName: string, timeout = 1
  * The address of the test's own board: the first of its board files in name order (the one a tab
  * opened before boards had addresses). Since step 3c, `/` in a folder that has a board shows the list
  * unless this browser opened a board there before (B2). A folder with no board is opened at `/`, which
- * goes to `/new` as before, without the name selected for typing that a page opened at `/new` has (B4).
+ * goes to `/new`, where the new board's name is selected and ready to type (B4, S1).
  */
 export function boardAddress(vault: VaultProcess): string {
   const own = listVaultBoardFiles(vault.folder)[0]
   return `${vault.url}${own === undefined ? '/' : addressOf(own)}`
+}
+
+/**
+ * Opens the test's own board at `boardAddress(vault)`. In a folder with no board the page opens a new
+ * board with its name selected (S1), so a key pressed next would go into the name: the name is left
+ * first, with Escape, as a person would, which changes nothing and writes nothing (S5). Where the page
+ * opens something else there (a board the first copy brought, one that cannot be edited), it is left
+ * as it opened; a folder that has a board is only opened.
+ */
+export async function openBoardAddress(page: Page, vault: VaultProcess, options?: Parameters<Page['goto']>[1]): Promise<void> {
+  const noBoard = listVaultBoardFiles(vault.folder).length === 0
+  await page.goto(boardAddress(vault), options)
+  if (noBoard) await leaveNewBoardName(page)
+}
+
+/** S5: once the board has opened, leaves the selected name of a new board with Escape; on any other board, does nothing. */
+export async function leaveNewBoardName(page: Page): Promise<void> {
+  const status = headerSaveStatus(page)
+  await expect(status).toBeVisible({ timeout: READY_TIMEOUT_MS })
+  await expect(status).not.toContainText('Loading', { timeout: READY_TIMEOUT_MS })
+  if (!((await status.textContent()) ?? '').includes('Not saved yet')) return
+  const name = page.getByRole('textbox', { name: 'Board title', exact: true })
+  await expect(name).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(name).not.toBeFocused()
 }

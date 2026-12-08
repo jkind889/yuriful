@@ -55,7 +55,7 @@ import {
   snapshotVaultHistory,
   startVaultProcess,
   waitVaultSaved,
-  boardAddress,
+  openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
@@ -143,8 +143,8 @@ async function withVaultContext(
   }
 }
 
-async function openVaultPage(page: Page, url: string): Promise<void> {
-  await page.goto(url)
+async function openVaultPage(page: Page, vault: VaultProcess): Promise<void> {
+  await openBoardAddress(page, vault)
   await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
 }
 
@@ -257,7 +257,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
   test('rules W1, W2, W4: edit into an unwritable boards/ shows "Couldn’t save" and Retry, does not retry automatically, stays editable, leaves disk untouched, and Retry saves once writable', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultContext(browser, { folderName: 'Morning references' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Before lock')
       await waitVaultSaved(page, 'Morning references')
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0).toBe(1)
@@ -334,7 +334,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
   test('rule W4: leaving the tab while it shows "Couldn’t save" for an unwritable folder raises the browser leave warning', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultContext(browser, { folderName: 'Morning references' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Saved before lock')
       await waitVaultSaved(page, 'Morning references')
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0).toBe(1)
@@ -374,7 +374,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
   test('rules W1, W2, W4: dropping an image into an unwritable assets/ shows "Couldn’t save" naming assets, does not retry automatically, leaves assets/ empty, and Retry saves once writable', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultContext(browser, { folderName: 'Morning references' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Before photo')
       await waitVaultSaved(page, 'Morning references')
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0).toBe(1)
@@ -457,7 +457,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
       const boardsDir = path.join(vault.folder, 'boards')
       let restore: (() => void) | null = makeUnwritable(boardsDir)
       try {
-        await page.goto(boardAddress(vault))
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await expect(banner(page)).toBeVisible({ timeout: 15_000 })
         await expect(bannerMessage(page)).toHaveText(
@@ -526,7 +526,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
       const rowBefore = await rawIdbRow(page)
 
       const toasts = await watchToasts(page)
-      await page.goto(boardAddress(vault))
+      await openBoardAddress(page, vault)
       await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
       await expect(strip(page)).toBeVisible({ timeout: APP_READY_MS })
       await expect(strip(page)).toContainText(PRIOR_OFFER_SENTENCE)
@@ -596,7 +596,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
   test('rule W8: stopping Yuriful still shows "Can’t reach Yuriful", retries automatically, and saves when Yuriful is back', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultContext(browser, { folderName: 'Morning references' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, boardAddress(vault))
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Before stop')
       await waitVaultSaved(page, 'Morning references')
 

@@ -152,8 +152,8 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
       }
       // A new board in a folder with none is chosen from the list at each load, so that another tab's first copy is found (rule O7).
       store = (opts.vaultStore ?? httpStoreFor)(info, { board: route.kind === 'board' ? route.file : boards === 0 ? undefined : null, onBoard })
-      // B4: the name is selected on a page opened at /new; / in an empty folder opens its empty board as before (B2).
-      if (opts.place.kind === 'new') at.isNew = true
+      // B4, S1: the name is selected on a new board: a page opened at /new, or / in a folder with no board, which lands there (B2).
+      if (route.kind === 'new') at.isNew = true
     } else store = (opts.vaultStore ?? httpStoreFor)(info)
     // Point 1: only a vault that answered it has no board looks at the browser's storage; one with a board, in any state, never does.
     if (boards > 0) return { kind: 'vault', store, folder: info.folder, ...at }

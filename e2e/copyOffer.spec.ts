@@ -56,7 +56,7 @@ import {
   readVaultBoard,
   startVaultProcess,
   waitVaultSaved,
-  boardAddress,
+  openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
@@ -376,7 +376,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
     await withVaultContext(browser, { folderName: 'Album-review' }, async ({ vault, page, errors }) => {
       const { idbBefore, versionBefore, rowBefore } = await seedMoodboardWithMark(page, vault.url)
 
-      await page.goto(vault.url)
+      await openBoardAddress(page, vault)
       await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
       await expectOfferStripVisible(page)
 
@@ -586,7 +586,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
         const toasts = await watchToasts(page)
 
-        await page.goto(boardAddress(vault))
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, 'Yuriful')
         await expect(strip(page)).toHaveCount(0)

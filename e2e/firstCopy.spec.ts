@@ -62,7 +62,7 @@ import {
   readVaultBoard,
   startVaultProcess,
   waitVaultSaved,
-  boardAddress,
+  openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
@@ -589,7 +589,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
         const toasts = await watchToasts(page)
 
-        await page.goto(boardAddress(vault))
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, vault.folderName)
         await expect(banner(page)).toHaveCount(0)
@@ -626,7 +626,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
 
         const toasts = await watchToasts(page)
-        await page.goto(boardAddress(vault))
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, vault.folderName)
         await expect(banner(page)).toHaveCount(0)
@@ -664,7 +664,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
 
         const toasts = await watchToasts(page)
-        await page.goto(boardAddress(vault))
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, vault.folderName)
         await expect(banner(page)).toHaveCount(0)
@@ -699,7 +699,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
 
         const toasts = await watchToasts(page)
-        await page.goto(boardAddress(vault))
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await expect(banner(page)).toBeVisible()
         await expect(bannerMessage(page)).toHaveText(UNREADABLE_MSG)

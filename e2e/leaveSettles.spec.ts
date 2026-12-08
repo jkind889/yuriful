@@ -9,7 +9,7 @@ import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, sceneToPage, storedDoc, undoButton, waitSaved } from './helpers.ts'
-import { boardAddress, ownBoardsOnly, readVaultBoard, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
+import { openBoardAddress, ownBoardsOnly, readVaultBoard, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
 test.describe.configure({ mode: 'default' })
@@ -134,7 +134,7 @@ test.describe('with a vault', () => {
 
   async function openVault(page: Page) {
     await ownBoardsOnly(page.context())
-    await page.goto(boardAddress(vault))
+    await openBoardAddress(page, vault)
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
   }
 
