@@ -851,6 +851,24 @@ About the look, for the owner with the drawing: the results follow it closely an
 
 **The fix’s rules.** G1. When the answer to an action comes, the focus goes where points 4 to 9 of step 3c-2 say only if the person has not meanwhile put it on something else on the page they can use: a field, a link, a button. If they have, it stays there. G2. "Not meanwhile" means the focus is on nothing, or still on the thing that started the action and is about to go or be disabled. G3. Escape in the rename field and Enter on an unchanged title put the focus on the row’s Actions button, as before. G4. Nothing else changes.
 
+### Second review, of the code read closely
+
+Sol on xhigh, on `99283ad7`, in its own copy: the code of the route, the results and the reveal read against R42 to R44, with two scripts in Chromium and one probe in Node to try what the reading suggested. Ordered because a reveal runs inside the editor, next to what a save writes. The priorities are the coordinator’s.
+
+| Finding | Priority | Why | What was done |
+| --- | --- | --- | --- |
+| With a card held in a drag, the address of the open board is changed to `#` and another card’s id: the view moves under the drag, and on release the card is saved far from where the pointer left it (140 became 931) | Low | Nothing in Yuriful changes the address of an open board, so it takes typing in the address bar with the mouse button held, or another program. One Undo puts the card back where the drag began | Dismissed; known limit |
+| A rename is kept by clicking the search field, words are typed, and the search is answered before the rename is: the results link to the board’s old file, and clicking one says "There is no board named …" | Low | A rename is answered in milliseconds and the search waits 250 ms after the last key; the rename was held back to cross them. Enter in the field puts it right. While results show, the rows and their actions are hidden, so no other action can start | Dismissed; known limit |
+| Two addresses with `#…` one straight after the other: with the board’s load held back, the first is shown and the second removed; with the frames between a selection and its move held back, the second card is shown at the zoom the first one needed | Low | Both need two navigations inside one load or inside two frames; the replies and the frames were held back to show it. Following the link again puts it right | Dismissed |
+| A card whose id holds half of a two-part character: searching for its text blanks the page of results, also after a reload; `/boards` without the words opens as usual | Low | Yuriful never makes such an id; it takes a board file written by hand or by another program. The board opens and its file is untouched | Dismissed; known limit |
+| A folder inside `boards/` whose own name ends in `.board.jsonl` is counted by search as a board that could not be read | Low | A folder named like a board file; the list leaves it out and nothing is lost | Dismissed; known limit |
+
+Measured by the reviewer and not a finding: three searches of 50 boards of 200 short cards took 122 to 231 ms each, during which the program answers nothing else, so a save sent in that moment waits that long. The size is the one the plan measures against, and a fifth of a second is not something a person would feel. A save during a search was not tried.
+
+What held: a reveal on an idle board through selection, the measuring of text and the remembered view, with the stored wrap width left alone (`keepWidth`) and a text edit or a crop under way settled as the layer list settles it; ids that name nothing, a wire, or a text with nothing in it; a reveal that comes after the board is closed; typing, Enter, clearing, leaving the page and coming back to the tab, late answers dropped; the rename field not kept twice; the checks before the folder is read, the wrong folder refused; the search reading only; matching and marking using one comparison, and the marked parts joining back into the line.
+
+**Nothing above low in the second review.** Two of its lows are about a reveal that arrives at an awkward instant (during a drag; two in a row), which is worth knowing if that part is changed again. What remains for 4e is the fix of the first review’s finding (rules G1 to G4) and its narrow re-review.
+
 ## Slices
 
 Each step is one commit under about 1,500 lines, with the tests of its rules written first (Neon) and the implementation built from them (Opus), each in its own checkout; the coordinator merges and runs the full checks on the merged commit.
@@ -861,7 +879,7 @@ Each step is one commit under about 1,500 lines, with the tests of its rules wri
 - **4b: outline, one part, find, and the command** (R21 to R30). *Done.* Starts after 4a-1; until 4a-2 lands it orders by top edge, then left edge, as stored: a stand-in that is not a decision. Measures finding a word in 50 boards of 200 cards each; the pass line is under a second on the Windows PC. Touches nothing Slice 3 touches. **After 4b the owner tries `read` on their own boards.** A change to R1 to R6 that comes of it is a change to 4a's function and tests, and to nothing stored.
 - **4c: the file beside each board, and the guide file** (R31 to R39). Started after step 3b of Slice 3 was settled, since both change what a save does and what rename and delete do. Open points settled under "Settled before the tests of 4c were written". *Done.*
 - **4d: agent tools** (R40, R41). *Done.* After 4b; touches nothing Slice 3 touches.
-- **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled. *Drawn in `docs/agent-canvas-board-search-drawing.html`, which the owner has yet to see; see "Settled before the tests of 4e were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 4e was built"); the review by use found one thing to fix, which is being fixed, and the second review is under way (see "Review of 4e").*
+- **4e: search on the board list** (R42 to R44). Starts when step 3c of Slice 3 is settled. *Drawn in `docs/agent-canvas-board-search-drawing.html`, which the owner has yet to see; see "Settled before the tests of 4e were written". The tests of its rules are written (34, by Neon) and it is built (see "Settled while 4e was built"); the review by use found one thing to fix, which is being fixed; the second review, of the code, found nothing above low (see "Review of 4e").*
 
 **Alongside Slice 3:** 4a runs beside 3-0 and 3a, 4b and 4d beside 3b, then 4c, then 3c and 3d, then 4e. At most four agents at once, as the owner approved.
 
