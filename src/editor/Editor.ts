@@ -62,6 +62,7 @@ import type { LayerDropSide, LayerOp } from '../model/layers.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
+import { stampItemCodes } from '../model/itemCodes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
 import { fitImageScale, fitViewport, revealViewport, screenToScene, zoomAround } from '../model/viewport.ts'
 import type { ClearPart, Point, Rect, Size } from '../model/viewport.ts'
@@ -530,6 +531,13 @@ export class Editor {
   private readonly scene: DomScene
   /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
   private wires: FrameWireRecord[] = []
+  /**
+   * The label code of each frame and item by id (rules L2 and L3 of the Slice 6 plan): those of the
+   * board loaded and of every save since. Kept beside the canvas, never in a history step, and laid
+   * on the board the saver is handed, so an item keeps its code across undo and redo, even
+   * one brought back after a save without it. A copy has a new id and so no code until it is saved.
+   */
+  private codes = new Map<string, string>()
   /** Currently selected visual wire, mutually exclusive with Fabric object selection. */
   private selectedWireId: string | null = null
   private hoveredWireId: string | null = null
@@ -623,8 +631,10 @@ export class Editor {
 
     this.autosaver = new Autosaver({
       store,
-      getDoc: () => this.getDoc(),
+      // The board with the codes this session knows laid on it (rules L2, L3); the save gives the rest.
+      getDoc: () => stampItemCodes(this.getDoc(), this.codes),
       measure: (next) => this.sizeMeasure(next),
+      onStored: (doc) => this.rememberCodes(doc),
       bytes: (id) => this.assets.bytes(id),
       onConflict: (message) => this.enterReadOnly(message, true),
       onStatus: (save) => {
@@ -831,6 +841,8 @@ export class Editor {
   }
 
   private showStoredBoard(doc: BoardDoc) {
+    this.codes = new Map()
+    this.rememberCodes(doc)
     this.applyRecords(doc)
     this.setState({ title: doc.title, appearance: doc.appearance ?? {} })
     this.setViewport(doc.viewport, false)
@@ -894,6 +906,11 @@ export class Editor {
     const scene = this.gesture ? this.gesture.base : this.crop ? this.crop.base : this.snapshot()
     const { appearance, title } = this.state
     return { version: DOC_VERSION, title, ...scene, viewport: this.getViewport(), ...((appearance.style || appearance.presets) && { appearance }) }
+  }
+
+  /** Keeps the label codes `doc` (a board loaded or saved) gives its frames and items (rules L2, L3). */
+  private rememberCodes(doc: BoardDoc) {
+    for (const rec of [...doc.frames, ...doc.objects]) if (rec.code !== undefined) this.codes.set(rec.id, rec.code)
   }
 
   /**
@@ -4006,6 +4023,7 @@ export class Editor {
       copiedOwners.set(rec.id, id)
       const copy = { ...rec, id, name: pasting && !names.has(rec.name) ? rec.name : copyName(rec.name) }
       delete copy.locked
+      delete copy.code // a copy gets a code of its own when it is saved (rule L3)
       return copy
     })
     // A paste leaves out an image whose picture this session does not have (Duplicate's always does).
@@ -4022,6 +4040,7 @@ export class Editor {
       // Links keep their frame ids (never a copied frame's); a link to a frame not on the board goes (rule L12).
       const copy = { ...(rec.type === 'text' ? keepLinks(rec, (frame) => boardFrames.has(frame)) : rec), id: copies.get(rec.id)! }
       delete copy.locked
+      delete copy.code
       if (copy.type === 'text' && copy.captionOf) {
         const imageId = copies.get(copy.captionOf)
         if (imageId) copy.captionOf = imageId

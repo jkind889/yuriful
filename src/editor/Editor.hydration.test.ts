@@ -1,6 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyDoc } from '../model/doc.ts'
+import { stripItemCodes } from '../model/itemCodes.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import { CONFLICT_MESSAGE } from '../persistence/autosave.ts'
 import { ABSENT, BoardConflictError, IndexedDbBoardStore } from '../persistence/boardStore.ts'
@@ -389,7 +390,7 @@ describe('Editor: a stored board with frames', () => {
 
     editor.setTitle('Edited')
     await flush()
-    expect(store.saves[0]!.doc.frames).toEqual(framedDoc().frames)
+    expect(stripItemCodes(store.saves[0]!.doc).frames).toEqual(framedDoc().frames)
     expect(store.saves[0]!.doc.objects.map((o) => o.frameId)).toEqual(['f1', 'f1', 'f1'])
   })
 

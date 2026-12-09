@@ -1,5 +1,6 @@
 import { diffBoards } from '../model/ops.ts'
 import type { BoardState, Op } from '../model/ops.ts'
+import { withItemCodes } from '../model/itemCodes.ts'
 import { withSizes } from '../model/sizes.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
@@ -17,6 +18,11 @@ export interface AutosaverOptions {
    * board as last saved; without a measurer nothing is measured and the sizes already saved are kept.
    */
   measure?: (next: BoardDoc) => SizeMeasure
+  /**
+   * Called with the board a save stored, once the store has it: the board `getDoc` gave with its
+   * sizes and label codes (rule L3 of the Slice 6 plan), so the editor can keep the codes it was given.
+   */
+  onStored?: (doc: BoardDoc) => void
   /** Original bytes of every image this session has seen; the store re-stores any that are missing. */
   bytes: AssetBytes
   onStatus: (s: SaveState) => void
@@ -210,12 +216,20 @@ export class Autosaver {
    */
   private boardToSave(): BoardDoc {
     const next = this.opts.getDoc()
+    const saved: BoardDoc | null = this.base ? { version: DOC_VERSION, ...this.base.board, viewport: next.viewport } : null
+    let out = next
     try {
-      const saved: BoardDoc | null = this.base ? { version: DOC_VERSION, ...this.base.board, viewport: next.viewport } : null
-      return withSizes(saved, next, this.opts.measure?.(next) ?? UNMEASURED)
+      out = withSizes(saved, next, this.opts.measure?.(next) ?? UNMEASURED)
     } catch {
-      return next
+      /* no new sizes */
     }
+    try {
+      // Rule L3 of the Slice 6 plan: label codes, against the same board as last saved.
+      out = withItemCodes(saved, out)
+    } catch {
+      /* no new codes */
+    }
+    return out
   }
 
   /**
@@ -244,6 +258,11 @@ export class Autosaver {
       const { store, bytes } = this.opts
       const token = entry ? await store.save(doc, this.token, bytes, entry) : await store.save(doc, this.token, bytes)
       this.token = token
+      try {
+        this.opts.onStored?.(doc)
+      } catch {
+        /* what the caller does with the stored board never fails the save */
+      }
       // Only a save that succeeded with its list worked out moves what the next entry starts from.
       // A failure, a refusal or a list that could not be worked out leaves it, so the next entry covers this change too.
       if (ops) this.base = { board: doc, revision: token }

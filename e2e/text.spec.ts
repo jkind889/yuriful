@@ -197,7 +197,7 @@ test.describe('a stored formatted text', () => {
     const at = await sceneToPage(page, UNIT)
     await drag(page, at(150, 120), at(170, 140))
     const moved = await storedWhen(page, (d) => byId(d, 'rich').left !== 100)
-    expect(moved.frames).toEqual([frame])
+    expect(withoutSizes(moved.frames)).toEqual([frame])
     expect(byId(moved, 'rich')).toEqual({ ...rich, left: 120, top: 120 })
     expect(errors).toEqual([])
   })
@@ -874,14 +874,14 @@ test.describe('IME composition', () => {
 })
 
 test.describe('a plain text', () => {
-  test('created with the Text tool is stored with exactly the old keys, then the height it is drawn at', async ({ page }) => {
+  test('created with the Text tool is stored with exactly the old keys, then the height it is drawn at and its label code', async ({ page }) => {
     const { errors, at } = await open(page, [])
     await page.keyboard.press('t')
     await page.mouse.click(at(300, 300).x, at(300, 300).y)
     await page.keyboard.type('just words')
     await page.keyboard.press('Escape')
     const done = await storedWhen(page, (d) => d.objects.length === 1)
-    expect(Object.keys(done.objects[0]!)).toEqual(['id', 'left', 'top', 'angle', 'type', 'text', 'fontSize', 'width', 'drawnHeight'])
+    expect(Object.keys(done.objects[0]!)).toEqual(['id', 'left', 'top', 'angle', 'type', 'text', 'fontSize', 'width', 'drawnHeight', 'code'])
     expect(done.objects[0]!.text).toBe('just words')
     expect(errors).toEqual([])
   })

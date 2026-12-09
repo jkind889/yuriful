@@ -306,7 +306,7 @@ describe('the DOM renderer, static (Slice 2c-i)', () => {
     const fabric = await fabricReference<{ given: BoardDoc; reopened: Scene }>('reopened', { records })
     expect(fabric.reopened.frames).toStrictEqual(fabric.given.frames)
     expect(fabric.reopened.objects).toStrictEqual(fabric.given.objects)
-    expect(saved.frames).toStrictEqual(fabric.given.frames)
+    expect(withoutSizes(saved.frames)).toStrictEqual(fabric.given.frames)
     // The reference predates the sizes a save adds (rules Z1 and Z2 of the Slice 4 plan): compared without them.
     expect(withoutSizes(saved.objects)).toStrictEqual(fabric.given.objects)
   })

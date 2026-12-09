@@ -33,6 +33,8 @@ const folded = (s: string) => s.normalize('NFC').toLowerCase()
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const cardsCounted = (c: { images: number; texts: number }) => `${counted(c.images, 'image', 'images')}, ${counted(c.texts, 'text', 'texts')}`
 const anchorOf = (id: string) => `^${anchorId(id)}`
+/** A frame as a list line names it: its name, its label code when it has one, then its anchor (rule L4 of the Slice 6 plan). */
+const frameRef = (f: FrameRecord) => `${f.code ? ` [${f.code}]` : ''} (${anchorOf(f.id)})`
 
 /** How many images and texts are written under `frame` (null: in no frame). A caption goes with its image and is not a text. */
 function cardsUnder(items: readonly ReadingItem[], frame: FrameRecord | null) {
@@ -77,7 +79,7 @@ export function outlineOf(doc: BoardDoc, { order }: { order: ReadingOrder }): st
   const title = [`# ${escapeWords(titleOf(doc.title))}`]
   if (items.some((item) => item.kind === 'empty')) return joinItems([title, ['*(empty board)*']])
   const frames = items.flatMap((item) => (item.kind === 'frame' ? [item.frame] : []))
-  const frameLines = frames.map((f) => `- ${escapeWords(frameNameOf(f))} (${anchorOf(f.id)}): ${cardsCounted(cardsUnder(items, f))}`)
+  const frameLines = frames.map((f) => `- ${escapeWords(frameNameOf(f))}${frameRef(f)}: ${cardsCounted(cardsUnder(items, f))}`)
   const loose = [`Not in a frame: ${cardsCounted(cardsUnder(items, null))}`]
   return joinItems(frameLines.length > 0 ? [title, frameLines, loose] : [title, loose])
 }
@@ -98,6 +100,22 @@ function idOf(item: ReadingItem): string | null {
   }
 }
 
+/** The label code of an item that has one of its own (rule L4 of the Slice 6 plan). */
+function codeOf(item: ReadingItem): string | undefined {
+  switch (item.kind) {
+    case 'frame':
+      return item.frame.code
+    case 'text':
+      return item.text.code
+    case 'image':
+      return item.image.code
+    case 'caption':
+      return item.caption.code
+    default:
+      return undefined
+  }
+}
+
 /** The items that make up the part of `item` (R23): a frame with everything under it, an image with its caption. */
 function partItems(items: readonly ReadingItem[], item: ReadingItem): ReadingItem[] {
   if (item.kind === 'frame') return items.filter((i) => i.frame === item.frame)
@@ -107,7 +125,9 @@ function partItems(items: readonly ReadingItem[], item: ReadingItem): ReadingIte
 
 /**
  * One frame or one card of a board (R23): exactly the part of the reading form that belongs to it,
- * found by its stored id, by its id as an anchor writes it, or for a frame by its name whatever the case.
+ * found by its stored id, by its id as an anchor writes it, by its label code whatever the case (not
+ * after a leading `^`, which means an id; rule L4 of the Slice 6 plan), or for a frame by its name
+ * whatever the case, in that order.
  */
 export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order }: BoardToMarkdownOptions): Found<{ markdown: string }> {
   const items = readingItems(doc, order)
@@ -121,13 +141,15 @@ export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order }: Boa
     return own !== null && anchorId(own) === id
   })
   if (byAnchor) return write(byAnchor)
+  const byCode = wanted.startsWith('^') || id === '' ? undefined : items.find((item) => codeOf(item)?.toUpperCase() === id.toUpperCase())
+  if (byCode) return write(byCode)
 
   const frames = items.flatMap((item) => (item.kind === 'frame' ? [item] : []))
   const named = frames.filter((item) => folded(frameNameOf(item.frame)) === folded(id))
   if (named.length === 1) return write(named[0]!)
 
   const title = titleOf(doc.title)
-  const list = frames.map((item) => `- ${frameNameOf(item.frame)} (${anchorOf(item.frame.id)})`)
+  const list = frames.map((item) => `- ${frameNameOf(item.frame)}${frameRef(item.frame)}`)
   if (named.length > 1) return { found: false, message: [`${named.length} frames on “${title}” are named “${wanted}”. Name one by its id:`, ...list].join('\n') }
   if (frames.length === 0) return { found: false, message: `Nothing on “${title}” has the id “${wanted}”, and it has no frames.` }
   return { found: false, message: [`Nothing on “${title}” has the id or the frame name “${wanted}”. Its frames:`, ...list].join('\n') }

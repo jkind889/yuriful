@@ -38,8 +38,15 @@ function withoutSizes(rec: ObjectRecord): Record<string, unknown> {
   return out
 }
 
-/** True when `b` is `a` in everything but its sizes. */
-const sameBesidesSizes = (a: ObjectRecord, b: ObjectRecord): boolean => a.type === b.type && valuesEqual(withoutSizes(a), withoutSizes(b))
+/** A record without what a save writes on its own (its sizes and its label code, `itemCodes.ts`), for comparing what a person changed. */
+function withoutSaveMarks(rec: ObjectRecord | FrameRecord): Record<string, unknown> {
+  const out: Record<string, unknown> = 'type' in rec ? withoutSizes(rec) : { ...rec }
+  delete out.code
+  return out
+}
+
+/** True when `b` is `a` in everything but its sizes and its code. */
+const sameBesidesSizes = (a: ObjectRecord, b: ObjectRecord): boolean => a.type === b.type && valuesEqual(withoutSaveMarks(a), withoutSaveMarks(b))
 
 /** A text's stored height, when it has a valid one and grows with its words. */
 const drawnHeightOf = (rec: ObjectRecord | undefined): number | undefined =>
@@ -68,12 +75,16 @@ function measuredSize(measure: SizeMeasure, assetId: string): Size | null {
   }
 }
 
-/** True when nothing on the board changed but sizes and the view: the save carries no change of yours (Z4). */
-function sameBoard(saved: BoardDoc, next: BoardDoc): boolean {
+/**
+ * True when nothing on the board changed but sizes, label codes and the view: the save carries no
+ * change of yours (Z4; rule L3 of the Slice 6 plan reuses it for codes).
+ */
+export function sameBoard(saved: BoardDoc, next: BoardDoc): boolean {
   return (
     saved.title === next.title &&
     valuesEqual(saved.appearance, next.appearance) &&
-    valuesEqual(saved.frames, next.frames) &&
+    saved.frames.length === next.frames.length &&
+    saved.frames.every((f, i) => valuesEqual(withoutSaveMarks(f), withoutSaveMarks(next.frames[i]!))) &&
     valuesEqual(saved.wires ?? [], next.wires ?? []) &&
     saved.objects.length === next.objects.length &&
     saved.objects.every((o, i) => sameBesidesSizes(o, next.objects[i]!))

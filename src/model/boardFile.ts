@@ -35,7 +35,7 @@ type Kind = 'frame' | 'object' | 'wire'
 
 const isObj = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const FIRST_KEYS = ['id', 'type', 'name', 'frameId', 'assetId', 'captionOf', 'left', 'top', 'width', 'height', 'angle', 'scaleX', 'scaleY']
+const FIRST_KEYS = ['id', 'code', 'type', 'name', 'frameId', 'assetId', 'captionOf', 'left', 'top', 'width', 'height', 'angle', 'scaleX', 'scaleY']
 const RANK = new Map(FIRST_KEYS.map((k, i) => [k, i]))
 const KINDS: readonly string[] = ['frame', 'object', 'wire']
 /** Keys no record has, and which an object read from a file must never be given. */

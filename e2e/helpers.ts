@@ -432,13 +432,15 @@ export async function storedDoc(page: Page): Promise<StoredBoard> {
   return JSON.parse((await snapshotIdb(page)).doc) as StoredBoard
 }
 
-const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight']
+const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight', 'code']
 
 /**
- * A stored value with the sizes a save measures for each card (a growing text's `drawnHeight`, an
- * image's `sourceWidth` and `sourceHeight`) taken out, at any depth: for a test of what a save stores
- * besides them, as the measured height depends on the browser's fonts. The sizes have tests of their own
- * (`src/model/sizes.rules.test.ts`, `src/editor/Editor.sizes.test.ts`, `e2e/vaultSizes.spec.ts`).
+ * A stored value with the fields a save fills in for each frame/card (a growing text's
+ * `drawnHeight`, an image's `sourceWidth` and `sourceHeight`, and an item's short label `code`)
+ * taken out, at any depth: for a test of what a save stores besides them, as measured heights
+ * depend on fonts and codes are assigned at save time. Those fields have tests of their own
+ * (`src/model/sizes.rules.test.ts`, `src/model/itemCodes.rules.test.ts`, `src/editor/Editor.sizes.test.ts`,
+ * `src/editor/Editor.codes.test.ts`, `e2e/vaultSizes.spec.ts`).
  */
 export function withoutSizes<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v: unknown) => withoutSizes(v)) as T

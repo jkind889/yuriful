@@ -7,6 +7,12 @@ export const DEFAULT_TITLE = 'Untitled board'
 export interface RecordBase {
   /** Stable identity across undo/redo and reloads. */
   id: string
+  /**
+   * The short label code (two or three characters, unique on the board) that pictures and the reading
+   * form show beside the item (rules L1 to L4 of the Slice 6 plan, `src/model/itemCodes.ts`). Given
+   * when the tab saves and kept for good; absent on a board written before codes.
+   */
+  code?: string
   /** Top-left of the object in scene coordinates (before rotation). */
   left: number
   top: number
@@ -171,6 +177,8 @@ export type ObjectRecord = ImageRecord | TextRecord
 /** A named, unrotated rectangle in scene coordinates. */
 export interface FrameRecord {
   id: string
+  /** As on content: the short label code (`RecordBase.code`). */
+  code?: string
   name: string
   left: number
   top: number

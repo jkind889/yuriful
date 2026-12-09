@@ -32,7 +32,11 @@ export interface BoardToMarkdownOptions {
 /** A card's heading is written two levels deeper than it is stored (R14). */
 const CARD_HEADING_SHIFT = 2
 
-const anchorLine = (id: string) => `^${anchorId(id)}`
+/** An item's anchor: `^<id>`, after its label code when it has one (`[K4] ^<id>`, rule L4 of the Slice 6 plan). */
+const anchorLine = (rec: { id: string; code?: string }) => `${rec.code ? `[${rec.code}] ` : ''}^${anchorId(rec.id)}`
+
+/** A frame's anchor as a reference to it (a wire's target): `^<id>`, never its code. */
+const anchorRef = (id: string) => `^${anchorId(id)}`
 
 /** The ids `order` gives back, checked to be exactly the ids it was given, each once. */
 function inOrder(ids: readonly string[], order: ReadingOrder): string[] {
@@ -51,18 +55,18 @@ function inOrder(ids: readonly string[], order: ReadingOrder): string[] {
 
 /** A text's lines and its anchor; one empty line before the anchor when the text ends in a list or a quote (R12, R16). */
 function textItem(text: TextRecord, firstLines: readonly string[] = []): string[] {
-  if (isBlankTextDoc(text)) return [...firstLines, '*(empty text)*', anchorLine(text.id)]
+  if (isBlankTextDoc(text)) return [...firstLines, '*(empty text)*', anchorLine(text)]
   const written = blocksToMarkdown(blocksOfText(text), { headingShift: CARD_HEADING_SHIFT })
-  if (written.lines.length === 0) return [...firstLines, '*(empty text)*', anchorLine(text.id)]
-  return [...firstLines, ...written.lines, ...(written.endsInListOrQuote ? [''] : []), anchorLine(text.id)]
+  if (written.lines.length === 0) return [...firstLines, '*(empty text)*', anchorLine(text)]
+  return [...firstLines, ...written.lines, ...(written.endsInListOrQuote ? [''] : []), anchorLine(text)]
 }
 
 /** An image and its anchor (R17). The path is written between `<` and `>`, so spaces survive. */
 function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | null>): string[] {
   const file = imageFiles.get(image.assetId) ?? null
-  if (file === null) return ['*(image: file missing)*', anchorLine(image.id)]
+  if (file === null) return ['*(image: file missing)*', anchorLine(image)]
   const path = `../assets/${file}`.replace(/\r\n|\r|\n/g, ' ').replace(/[\\<>]/g, '\\$&')
-  return [`![${escapeWords(imageNameOfFile(file))}](<${path}>)`, anchorLine(image.id)]
+  return [`![${escapeWords(imageNameOfFile(file))}](<${path}>)`, anchorLine(image)]
 }
 
 /** A board's title as the reading form names it: "Untitled board" stands in for one with no words. */
@@ -149,9 +153,9 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
 export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, string | null>): string[] {
   switch (item.kind) {
     case 'frame':
-      return [`## ${escapeWords(frameNameOf(item.frame))}`, anchorLine(item.frame.id)]
+      return [`## ${escapeWords(frameNameOf(item.frame))}`, anchorLine(item.frame)]
     case 'wires':
-      return item.targets.map((target) => `Wire to “${escapeWords(frameNameOf(target))}” (${anchorLine(target.id)})`)
+      return item.targets.map((target) => `Wire to “${escapeWords(frameNameOf(target))}” (${anchorRef(target.id)})`)
     case 'text':
       return textItem(item.text)
     case 'image':

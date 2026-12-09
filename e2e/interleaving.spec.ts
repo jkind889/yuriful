@@ -816,7 +816,7 @@ async function expectPaired(browser: Browser, doc: StoredBoard, steps: readonly 
     expect(d.scene.frames, `frames after ${f.step}`).toStrictEqual(f.scene.frames)
   })
   worst = Math.max(worst, expectSameRecords(dom.saved.objects as never, fabric.saved.objects as never, 'saved'))
-  expect(dom.saved.frames).toStrictEqual(fabric.saved.frames)
+  expect(withoutSizes(dom.saved.frames)).toStrictEqual(withoutSizes(fabric.saved.frames))
   expect(dom.saved.version).toBe(fabric.saved.version)
   return { worst, fabric, dom }
 }

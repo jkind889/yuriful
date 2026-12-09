@@ -17,6 +17,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readBoardFile } from '../model/boardFile.ts'
 import { createEmptyDoc } from '../model/doc.ts'
+import { stripItemCodes } from '../model/itemCodes.ts'
 import { applyOps } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
 import { boardStateEqual, makeBoard } from '../model/opsRules.testkit.ts'
@@ -121,7 +122,7 @@ const rev = (t: RevisionToken) => (t.kind === 'rev' ? t.rev : null)
 async function expectFolderHolds(harness: VaultHarness, doc: BoardDoc) {
   const board = fileBoard(harness)
   expect(board.title).toBe(doc.title)
-  expect(boardStateEqual(board, stateOf(doc))).toBe(true)
+  expect(boardStateEqual(stripItemCodes(board), stateOf(doc))).toBe(true) // besides the codes the save gave (rule L3 of the Slice 6 plan)
   const lines = await harness.history()
   let replayed = makeBoard()
   for (const line of lines) replayed = applyOps(replayed, line.ops)
