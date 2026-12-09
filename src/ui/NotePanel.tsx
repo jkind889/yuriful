@@ -86,7 +86,7 @@ function NoteName({ editor, path, disabled }: { editor: Editor; path: string; di
       el.value = stem
       return
     }
-    const why = await editor.renameNote(value.slice(value.lastIndexOf('/') + 1))
+    const why = await editor.renameNote(value)
     setError(why)
     if (why && input.current) input.current.value = stem
   }
@@ -130,12 +130,11 @@ function NoteName({ editor, path, disabled }: { editor: Editor; path: string; di
 }
 
 /** Rule 67: what changed outside, before and after, with Restore. */
-function OutsideChange({ editor, outside, canChange }: { editor: Editor; outside: NonNullable<NoteSelectionInfo['outside']>; canChange: boolean }) {
-  const [open, setOpen] = useState(false)
+function OutsideChange({ editor, outside, canChange, open }: { editor: Editor; outside: NonNullable<NoteSelectionInfo['outside']>; canChange: boolean; open: boolean }) {
   const rows = open ? lineDiff(outside.before, outside.after) : []
   return (
     <div className="note-outside">
-      <button type="button" className="note-pill" data-kind="outside" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="note-pill" data-kind="outside" aria-expanded={open} onClick={() => editor.setNoteDiffOpen(!open)}>
         Changed outside · {timeOf(outside.at)}
       </button>
       {open && (
@@ -177,7 +176,7 @@ export function NotePanel({ editor, note }: { editor: Editor; note: NoteSelectio
           </button>
         </div>
       )}
-      {!note.missing && note.outside && <OutsideChange editor={editor} outside={note.outside} canChange={note.canChange} />}
+      {!note.missing && note.outside && <OutsideChange editor={editor} outside={note.outside} canChange={note.canChange} open={note.diffOpen} />}
     </>
   )
 }

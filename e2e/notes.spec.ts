@@ -350,3 +350,166 @@ test('rule 69: a note deleted outside leaves its card read-only with Missing not
     await edit(page, 'card-gone')
   })
 })
+
+// ---- Round 1 review fixes (Step 5d) ------------------------------------------------------------
+
+test('T3: a line typed and autosaved, then saved over outside from an older copy, keeps both lines and marks the outside one', async ({ browser }) => {
+  const c = card('card-draft', { text: 'cached', noteFile: 'Draft.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [c], notes: { 'Draft.md': 'Original line\n' } }, async ({ page, notesDir, note }) => {
+    await expect(cardEl(page, 'card-draft')).toContainText('Original line')
+    await edit(page, 'card-draft')
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type(' my draft')
+    await expect.poll(() => note('Draft.md')).toBe('Original line my draft\n') // autosaved; the edit stays open
+
+    fs.writeFileSync(path.join(notesDir, 'Draft.md'), 'Outside rewrite\n', 'utf8')
+    await expect(editorEl(page)).toContainText('Outside rewrite')
+    await expect(editorEl(page)).toContainText('Original line my draft')
+    await expect(page.locator('.scene-layer .yp-changed-outside')).not.toHaveCount(0)
+    await expect.poll(() => note('Draft.md')).toBe('Original line my draft\nOutside rewrite\n')
+  })
+})
+
+test('T3: an outside save changing the paragraphs above and below the caret keeps the caret after the typing, and in-edit Undo takes back only the typing', async ({ browser }) => {
+  const c = card('card-three', { text: 'cached', noteFile: 'Three.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [c], notes: { 'Three.md': 'First line\n\nMiddle line\n\nLast line\n' } }, async ({ page, notesDir, note }) => {
+    await expect(cardEl(page, 'card-three')).toContainText('Last line')
+    await edit(page, 'card-three')
+    await page.keyboard.press('ControlOrMeta+Home')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.type('X')
+    await expect.poll(() => note('Three.md')).toBe('First line\n\nMiXddle line\n\nLast line\n')
+
+    fs.writeFileSync(path.join(notesDir, 'Three.md'), 'First line, outside\n\nMiXddle line\n\nLast line, outside\n', 'utf8')
+    await expect(editorEl(page)).toContainText('First line, outside')
+    await expect(editorEl(page)).toContainText('Last line, outside')
+    // The caret is still right after the X.
+    await page.keyboard.type('Y')
+    await expect(editorEl(page)).toContainText('MiXYddle line')
+
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(editorEl(page)).toContainText('MiXddle line')
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(editorEl(page)).toContainText('Middle line')
+    await expect(editorEl(page)).toContainText('First line, outside')
+    await expect(editorEl(page)).toContainText('Last line, outside')
+    await expect.poll(() => note('Three.md')).toBe('First line, outside\n\nMiddle line\n\nLast line, outside\n')
+  })
+})
+
+test('N17, rule 69: a note emptied outside keeps its card across a save and a reload; an emptied card writes an empty file; Add note… places an empty file', async ({ browser }) => {
+  const n = card('card-empty', { text: 'cached', noteFile: 'Blank.md' }, { left: 120, top: 120 })
+  const other = card('card-other', { text: 'Loose words' }, { left: 120, top: 400 })
+  await withNotesBoard(browser, { objects: [n, other], notes: { 'Blank.md': 'Some words\n', 'Empty.md': '' } }, async ({ page, vault, notesDir, note }) => {
+    await expect(cardEl(page, 'card-empty')).toContainText('Some words')
+    fs.writeFileSync(path.join(notesDir, 'Blank.md'), '', 'utf8')
+    await expect(cardEl(page, 'card-empty')).not.toContainText('Some words')
+
+    // An unrelated change saves the board: the empty note card is saved with it.
+    await edit(page, 'card-other')
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type(' more')
+    await page.keyboard.press('Escape')
+    await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.id === 'card-other' && o.text.includes('more')))
+    expect((await savedObjects(vault.folder)).find((o) => o.id === 'card-empty')?.noteFile).toBe('Blank.md')
+
+    await page.reload()
+    await expect(undoButton(page)).toBeVisible({ timeout: APP_READY_MS })
+    await expect(cardEl(page, 'card-other')).toContainText('Loose words more')
+    await expect(cardEl(page, 'card-empty')).toHaveCount(1)
+
+    // Emptying a note card by typing keeps the card and writes the empty file.
+    fs.writeFileSync(path.join(notesDir, 'Blank.md'), 'Back again\n', 'utf8')
+    await expect(cardEl(page, 'card-empty')).toContainText('Back again')
+    await edit(page, 'card-empty')
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Escape')
+    await expect.poll(() => note('Blank.md')).toBe('')
+    await expect(cardEl(page, 'card-empty')).toHaveCount(1)
+
+    await page.getByRole('button', { name: 'Add note…', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: 'Add note', exact: true })
+    await picker.getByRole('button', { name: /Empty\.md/ }).click()
+    await expect(picker).toHaveCount(0)
+    await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Empty.md'))
+  })
+})
+
+test('T3: a clash on a bold line is tinted in the edited card', async ({ browser }) => {
+  const c = card('card-bold', { text: 'cached', noteFile: 'Bold.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [c], notes: { 'Bold.md': '**Warm grain**\n\nLast\n' } }, async ({ page, notesDir, note }) => {
+    await expect(cardEl(page, 'card-bold')).toContainText('Warm grain')
+    await edit(page, 'card-bold')
+    await page.keyboard.press('ControlOrMeta+Home')
+    await page.keyboard.press('End')
+    await page.keyboard.type(' mine')
+    await expect.poll(() => note('Bold.md') ?? '').toContain('mine')
+
+    fs.writeFileSync(path.join(notesDir, 'Bold.md'), '**Bright grain**\n\nLast\n', 'utf8')
+    await expect(editorEl(page)).toContainText('Bright grain')
+    await expect(page.locator('.scene-layer .yp-changed-outside')).toContainText('Bright grain')
+    await expect.poll(() => note('Bold.md') ?? '').toContain('**Bright grain**')
+    await expect.poll(() => note('Bold.md') ?? '').toContain('mine')
+  })
+})
+
+test('rule 67, N20: one click on the canvas badge opens the before/after view, and Restore writes the old file back with its CRLF line endings', async ({ browser }) => {
+  const c = card('card-crlf', { text: 'cached', noteFile: 'Crlf.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [c], notes: { 'Crlf.md': 'Before words\r\nSecond\r\n' } }, async ({ page, notesDir, note }) => {
+    await expect(cardEl(page, 'card-crlf')).toContainText('Before words')
+    fs.writeFileSync(path.join(notesDir, 'Crlf.md'), 'After words\nSecond\n', 'utf8')
+    await expect(cardEl(page, 'card-crlf')).toContainText('After words')
+    await page.locator('.note-badge[data-kind="outside"]').click()
+    const diff = page.getByRole('region', { name: 'Before and after' })
+    await expect(diff).toBeVisible()
+    await expect(diff.locator('.note-diff-removed')).toHaveText('Before words')
+    await diff.getByRole('button', { name: 'Restore', exact: true }).click()
+    await expect.poll(() => note('Crlf.md')).toBe('Before words\r\nSecond\r\n')
+  })
+})
+
+test('N19: a typed file name a file cannot have is refused where it is typed, and nothing is renamed', async ({ browser }) => {
+  const c = card('card-name', { text: 'cached', noteFile: 'Sleeve.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [c], notes: { 'Sleeve.md': 'Matte sleeve\n' } }, async ({ page, vault, note }) => {
+    await expect(cardEl(page, 'card-name')).toContainText('Matte sleeve')
+    await select(page, 'card-name')
+    await fileField(page).fill('???')
+    await fileField(page).press('Enter')
+    await expect(inspector(page).getByRole('alert')).toHaveText('A file name can’t contain “?”.')
+    await expect(fileField(page)).toHaveValue('Sleeve')
+    expect(note('Sleeve.md')).toBe('Matte sleeve\n')
+    expect(note('Note.md')).toBeNull()
+    expect(fs.readdirSync(path.join(vault.folder, 'notes'))).toEqual(['Sleeve.md'])
+  })
+})
+
+test('rule 69, T4: a missing note’s words cannot be formatted from the panel or the keyboard, and a note card has no Link to frame…', async ({ browser }) => {
+  const frames: FrameRecord[] = [{ id: 'frame-sleeve', name: 'Sleeve', left: 700, top: 100, width: 300, height: 200 }]
+  const gone = card('card-gone', { text: 'cached', noteFile: 'Gone.md' }, { left: 120, top: 120 })
+  const live = card('card-live', { text: 'cached', noteFile: 'Live.md' }, { left: 120, top: 400 })
+  await withNotesBoard(browser, { objects: [gone, live], frames, notes: { 'Gone.md': 'Last known words\n', 'Live.md': 'Live words\n' } }, async ({ page, notesDir }) => {
+    await expect(cardEl(page, 'card-live')).toContainText('Live words')
+    await select(page, 'card-live')
+    await expect(inspector(page).getByRole('button', { name: 'Bold' })).toBeEnabled()
+    await expect(inspector(page).getByRole('button', { name: 'Link to frame…' })).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(page.locator('.link-picker')).toHaveCount(0)
+
+    await expect(cardEl(page, 'card-gone')).toContainText('Last known words')
+    fs.unlinkSync(path.join(notesDir, 'Gone.md'))
+    await expect(page.locator('.note-badge[data-kind="missing"]')).toHaveText('Missing note')
+    await select(page, 'card-gone')
+    await expect(inspector(page)).toContainText('Missing note')
+    for (const name of ['Bold', 'Italic', 'Inline code', 'H1 (Heading 1)', 'Bulleted list', 'Quote', 'Code block']) {
+      await expect(inspector(page).getByRole('button', { name, exact: true })).toBeDisabled()
+    }
+    await expect(inspector(page).getByRole('button', { name: 'Link to frame…' })).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+b')
+    await expect(inspector(page).getByRole('button', { name: 'Bold', exact: true })).toHaveAttribute('aria-pressed', 'false')
+    await expect(undoButton(page)).toBeDisabled()
+  })
+})

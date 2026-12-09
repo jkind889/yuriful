@@ -15,20 +15,28 @@
  *   last change, and at once when the edit ends or the page is hidden. Every other card of that note
  *   on the board then shows the same words.
  * - S3. A save refused as stale (409) is merged line by line with what the file holds now
- *   (`mergeNoteLines`, T3) and saved again over it: nothing outside is overwritten.
+ *   (`mergeNoteLines`, T3) and saved again over it: nothing outside is overwritten. The merge takes the
+ *   card's words as they are when the refusal comes back, typing done while the save was out included.
  * - S4. A note changed outside while no card of it is edited and nothing of it is waiting to be saved:
  *   every card of it shows the new words at once, and the note is marked "changed outside" with the
  *   time and the words before (rule 67), until restored or dismissed. Every step of the board's
- *   history takes the new words, so Undo never brings the old ones back to the file.
+ *   history takes the new words, so Undo never brings the old ones back to the file, and the board
+ *   stores them as its cards' last known words (rule 69) without a step of its own. Restore writes the
+ *   words before back byte for byte (line endings included).
  * - S5. A note changed outside while a card of it is edited, or with a change waiting: merged line by
- *   line against the file as last read (T3); the edited text takes the merge as a change outside its
- *   own undo history (its caret stays on its word), clashing lines are marked, and the merge is saved.
- * - S6. A note deleted outside, or renamed outside: its cards are missing (rule 69). A note renamed
- *   in a tab (`updatedBoards` given): its cards name the new path (T9).
- * - S7. A note whose last card goes from the board by a delete (or cut, or a card emptied away) goes to
+ *   line (T3); the edited text takes the merge as a change outside its own undo history (its caret
+ *   stays on its word), clashing lines are marked by their words as the card shows them, and the merge
+ *   is saved. While a card is edited, the merge's base is the file as it was when the edit began (or as
+ *   the last merge left it), not as this tab's own saves left it: a line typed and already saved still
+ *   counts as typed, so an outside save over it clashes instead of replacing it.
+ * - S6. A note deleted outside, or renamed outside: its cards are missing (rule 69), and the board
+ *   stores their words as they are. A note renamed in a tab (`updatedBoards` given): its cards name the
+ *   new path (T9).
+ * - S7. A note whose last card goes from the board by a delete (or cut) goes to
  *   the bin unless a card on another board still names it (T7), with "<name> moved to the bin" and
  *   Undo. One whose card goes by Undo or Redo goes to the bin quietly, and only when this tab made the
- *   file or binned it before (a note placed with Add note… and then undone stays in `notes/`).
+ *   file or binned it before (a note placed with Add note… and then undone stays in `notes/`). A file
+ *   that cannot go to the bin (held by another program, say) stays, and a delete says so.
  * - S8. A card that comes back (Undo, Redo) naming a note this tab binned brings the file back from
  *   the bin (T7, T10).
  * - S9. A copy of a note card (Duplicate, paste) gets a file of its own, `<name> 2.md` (T6), holding the
@@ -38,7 +46,7 @@ import { canonicalTextContent, legacyToBlocks, plainTextOf } from '../model/text
 import type { TextContent } from '../model/textDoc.ts'
 import { DEFAULT_FONT } from '../model/richText.ts'
 import type { BlockNode, FontId, TextRecord } from '../model/types.ts'
-import { blocksToNoteDoc, mergeNoteLines, noteDocToBlocks, readNoteMarkdown, writeNoteMarkdown } from '../model/notes/index.ts'
+import { blocksToNoteDoc, mergeNoteLines, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, writeNoteMarkdown } from '../model/notes/index.ts'
 import type { NoteDocument } from '../model/notes/index.ts'
 import { lcsStringMatches } from '../model/notes/noteMerge.ts'
 import type { NoteApi } from '../persistence/noteApi.ts'
@@ -112,13 +120,28 @@ export function lineDiff(before: string, after: string, context = 1): DiffRow[] 
   return out
 }
 
+const NAME_REFUSED = /[<>:"/\\|?*]/g
+
+/**
+ * N16, N19: what is wrong with a file name typed for a note (without `.md`), or null when it can be
+ * used. A character no file name may hold, or a name with nothing usable in it (dots only, a name
+ * Windows keeps for itself), is refused rather than quietly replaced.
+ */
+export function noteNameRefusal(stem: string): string | null {
+  const bad = [...new Set(stem.match(NAME_REFUSED) ?? [])]
+  if (bad.length > 0) return `A file name can’t contain ${bad.map((c) => `“${c}”`).join(' or ')}.`
+  if (sanitizeNoteName(stem) === 'Note' && stem.trim().toLowerCase() !== 'note') return 'This name can’t be used for a file.'
+  return null
+}
+
 /** The sentence a refused note request shows; `what` is what was being done. */
 export function noteRefusalSentence(answer: NoteRefusal, name: string): string {
   switch (answer.error) {
     case 'exists':
       return `${name}.md already exists.`
     case 'busy':
-      return answer.message ?? `${name}.md is open in another program.`
+      // The server names the file that is held (for a rename, the note as it is named now).
+      return answer.message ?? `${answer.path !== undefined ? noteBaseName(answer.path) : `${name}.md`} is open in another program.`
     case 'not-found':
       return `${name}.md is no longer in notes.`
     case 'bad-path':
@@ -156,6 +179,8 @@ export interface NoteSyncHost {
   mergeIntoEdit(id: string, blocks: BlockNode[], marked: readonly string[]): void
   /** Every history step's cards for which `pick` is true take `fn`'s record. */
   mapHistory(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord): void
+  /** The board stores its cards as they are now (their last known words, rule 69), with no history step. */
+  persist(): void
   /** The cards `ids` (or every card naming `from`) name `to`, in every history step too; marks the board changed when `save`. */
   repoint(from: string, to: string, ids?: readonly string[]): void
   /** Ends the edit of the card `id`, if it is edited. */
@@ -177,8 +202,24 @@ interface NoteState {
   missing: boolean
   /** Rule 67: the words before an outside change, and when it came, until restored or dismissed. */
   outside: { before: string; after: string; at: number } | null
-  /** T3: the lines a live merge marked, while a card of it is edited. */
+  /** T3: the lines a live merge marked, by their words as a card shows them, while a card of it is edited. */
   marked: string[]
+  /**
+   * S5: while a card of it is edited, the file as it was when the edit began, or as the last live merge
+   * left it: what the edit's typing is told apart from. This tab's own saves do not move it. Null when
+   * no card of it is edited.
+   */
+  editBase: string | null
+  /** Rule 67: Restore's words before, written back byte for byte while a card shows exactly them. */
+  restore: { content: string; doc: NoteDocument } | null
+}
+
+const freshState = (path: string): NoteState => ({ path, content: null, doc: null, revision: null, missing: false, outside: null, marked: [], editBase: null, restore: null })
+
+/** The words a card shows for one line of a note's Markdown (its markers and inline formatting taken off). */
+export function shownLine(line: string): string {
+  const words = plainTextOf(noteDocToBlocks(readNoteMarkdown(line))).trim()
+  return words !== '' ? words : line.trim()
 }
 
 /** Why the cards changed: an ordinary edit, a delete (or cut), or Undo or Redo. */
@@ -282,7 +323,7 @@ export class NoteSync {
 
   /** The tab knows `path` holds `content` at `revision` (it just made or read it). */
   adopt(path: string, content: string, revision: string, opts: { owned?: boolean } = {}) {
-    this.notes.set(path, { path, content, doc: readNoteMarkdown(content), revision, missing: false, outside: null, marked: [] })
+    this.notes.set(path, { ...freshState(path), content, doc: readNoteMarkdown(content), revision })
     if (opts.owned) this.owned.add(path)
   }
 
@@ -350,7 +391,15 @@ export class NoteSync {
   private differs(path: string, cards: readonly NoteCard[] = this.cardsOf(path)): boolean {
     const s = this.notes.get(path)
     if (!s || s.content === null || s.missing || !this.host.editable()) return false
-    return cards.some((c) => markdownOfBlocks(c.blocks, c.font, s.doc) !== s.content)
+    return cards.some((c) => this.markdownOf(c, s) !== s.content)
+  }
+
+  /** The Markdown a card's words write over the file as last read; Restore's words before exactly, while the card shows them. */
+  private markdownOf(card: NoteCard, s: NoteState): string {
+    const markdown = markdownOfBlocks(card.blocks, card.font, s.doc)
+    const r = s.restore
+    if (r && markdown !== s.content && markdownOfBlocks(card.blocks, card.font, r.doc) === r.content) return r.content
+    return markdown
   }
 
   private cardsOf(path: string): NoteCard[] {
@@ -370,7 +419,7 @@ export class NoteSync {
   private appeared(path: string) {
     const known = this.notes.get(path)
     if (known && known.content !== null && !this.binned.has(path)) return
-    if (!known) this.notes.set(path, { path, content: null, doc: null, revision: null, missing: false, outside: null, marked: [] })
+    if (!known) this.notes.set(path, freshState(path))
     void this.chain(path, async () => {
       const binId = this.binned.get(path)
       if (binId !== undefined && this.named.has(path) && this.host.editable()) {
@@ -406,7 +455,17 @@ export class NoteSync {
     void this.chain(path, async () => {
       if (this.named.has(path)) return // back already (an Undo straight after)
       const answer = await this.host.api.remove(path, { onlyIfUnreferenced: true, ...(this.host.boardFile() !== null && { ignoreBoard: this.host.boardFile()! }) }).catch(() => null)
-      if (!answer?.ok || !answer.binned) return
+      if (this.disposed) return
+      if (!answer?.ok) {
+        // The file stays where it is; a delete says why (Undo and Redo stay quiet).
+        if (reason === 'history' || answer?.error === 'not-found') return
+        const name = noteBaseName(path)
+        if (!answer) this.host.notify('error', `Couldn’t move ${name} to the bin: Yuriful can’t be reached.`)
+        else if (answer.error === 'busy') this.host.notify('error', `${name} is open in another program and stayed in notes/.`)
+        else this.host.notify('error', `Couldn’t move ${name} to the bin: ${noteRefusalSentence(answer, noteStem(name))}`)
+        return
+      }
+      if (!answer.binned) return
       this.binned.set(path, answer.binId)
       this.owned.add(path)
       if (reason !== 'history') this.host.notify('info', `${noteBaseName(path)} moved to the bin`, true)
@@ -424,7 +483,7 @@ export class NoteSync {
       return
     }
     if (this.disposed) return
-    const s = this.notes.get(path) ?? { path, content: null, doc: null, revision: null, missing: false, outside: null, marked: [] }
+    const s = this.notes.get(path) ?? freshState(path)
     this.notes.set(path, s)
     if (!answer.ok) {
       if (answer.error === 'not-found' || answer.error === 'bad-path') s.missing = true
@@ -434,8 +493,7 @@ export class NoteSync {
     }
     s.missing = false
     if (s.content !== null && s.revision === answer.revision) return this.host.changed()
-    const local = this.localChange(path)
-    if (local !== null && s.content !== null) return this.mergeOutside(path, answer.content, answer.revision, local)
+    if (s.content !== null && (this.localChange(path) !== null || this.editing(path))) return this.mergeOutside(path, answer.content, answer.revision)
     this.take(path, answer.content, answer.revision)
     this.host.changed()
   }
@@ -446,10 +504,23 @@ export class NoteSync {
     if (!s || s.content === null) return null
     const cards = this.cardsOf(path).sort((a, b) => Number(b.editing) - Number(a.editing))
     for (const card of cards) {
-      const markdown = markdownOfBlocks(card.blocks, card.font, s.doc)
+      const markdown = this.markdownOf(card, s)
       if (markdown !== s.content) return { markdown, card }
     }
     return null
+  }
+
+  /** A card of the note is being typed into. */
+  private editing(path: string): boolean {
+    return this.cardsOf(path).some((c) => c.editing)
+  }
+
+  /** The Markdown of the note's edited card, or else of the card that differs from its file, as the cards are now; null when none. */
+  private liveLocal(path: string): string | null {
+    const s = this.notes.get(path)
+    if (!s || s.content === null) return null
+    const edited = this.cardsOf(path).find((c) => c.editing)
+    return edited ? this.markdownOf(edited, s) : (this.localChange(path)?.markdown ?? null)
   }
 
   /** The file holds `content` at `revision`: every card of it shows that, in every history step (S1, S4). */
@@ -460,6 +531,7 @@ export class NoteSync {
     s.doc = readNoteMarkdown(content)
     s.revision = revision
     s.missing = false
+    s.restore = null
     this.show(path, s.doc)
   }
 
@@ -504,6 +576,8 @@ export class NoteSync {
     if (!s || s.content === null || s.revision === null || s.missing || this.disposed || !this.host.editable()) return
     const local = this.localChange(path)
     if (!local) return
+    // S5: the first save of an edit keeps the file as the edit found it, to tell the edit's typing apart.
+    if (s.editBase === null && this.editing(path)) s.editBase = s.content
     let answer
     try {
       answer = await this.host.api.save(path, local.markdown, s.revision)
@@ -517,6 +591,7 @@ export class NoteSync {
       s.content = local.markdown
       s.doc = readNoteMarkdown(local.markdown)
       s.revision = answer.revision
+      s.restore = null
       // Every other card of the note shows what was written.
       for (const card of this.cardsOf(path)) {
         if (card.id === local.card.id || card.editing) continue
@@ -525,7 +600,8 @@ export class NoteSync {
       if (this.differs(path)) this.scheduleSave(path)
       return
     }
-    if (answer.error === 'conflict') return this.mergeOutside(path, answer.content, answer.revision, local)
+    // S3: merged with the card's words as they are now, not as they were sent (typing while the save was out stays).
+    if (answer.error === 'conflict') return this.mergeOutside(path, answer.content, answer.revision)
     if (answer.error === 'not-found') {
       s.missing = true
       for (const card of this.cardsOf(path)) if (card.editing) this.host.endEdit(card.id)
@@ -541,17 +617,25 @@ export class NoteSync {
     if (!this.disposed) setTimeout(() => this.differs(path) && this.queueSave(path), RETRY_MS)
   }
 
-  /** S3, S5: `external` (at `revision`) merged with the local change over the file as last read, shown and saved. */
-  private mergeOutside(path: string, external: string, revision: string, local: { markdown: string } | null) {
+  /**
+   * S3, S5: `external` (at `revision`) merged with the cards' words as they are now, over the file as
+   * the edit found it (`editBase`) or else as last read, shown and saved.
+   */
+  private mergeOutside(path: string, external: string, revision: string) {
     const s = this.notes.get(path)
     if (!s || s.content === null) return
-    const merged = local ? mergeNoteLines(s.content, local.markdown, external) : null
+    const local = this.liveLocal(path)
+    const base = s.editBase ?? s.content
+    const merged = local !== null && local !== base ? mergeNoteLines(base, local, external) : null
     s.content = external
     s.doc = readNoteMarkdown(external)
     s.revision = revision
     s.missing = false
+    s.restore = null
+    // The edit's typing is now told apart from the file as this merge found it.
+    if (this.editing(path)) s.editBase = external
     const text = merged?.text ?? external
-    s.marked = merged ? merged.lines.filter((l) => l.changedOutside).map((l) => l.text) : []
+    s.marked = merged ? merged.lines.filter((l) => l.changedOutside).map((l) => shownLine(l.text)).filter((l) => l !== '') : []
     const mergedDoc = readNoteMarkdown(text)
     // History takes the outside words; the cards take the merge, which is then saved over them.
     this.show(path, mergedDoc, s.marked)
@@ -579,7 +663,10 @@ export class NoteSync {
       if (!s || s.missing) return {}
       s.missing = true
       s.outside = null
+      s.editBase = null
       for (const card of this.cardsOf(path)) if (card.editing) this.host.endEdit(card.id)
+      // Rule 69: the board keeps the words the cards show now as their last known words.
+      if (this.host.editable()) this.host.persist()
       this.host.changed()
       return {}
     }
@@ -597,12 +684,12 @@ export class NoteSync {
       return
     }
     const wasMissing = s.missing
-    const editing = this.cardsOf(path).some((c) => c.editing)
-    const local = this.localChange(path)
-    if (local || editing) return this.mergeOutside(path, content, revision, local)
+    if (this.localChange(path) || this.editing(path)) return this.mergeOutside(path, content, revision)
     const before = s.content
     this.take(path, content, revision)
     if (!wasMissing && before !== content) s.outside = { before, after: content, at: this.host.now() }
+    // Rule 69: the board stores the new words as the cards' last known ones (no history step).
+    if (this.host.editable()) this.host.persist()
     this.host.changed()
   }
 
@@ -624,6 +711,12 @@ export class NoteSync {
     return this.notes.get(path)?.outside?.before ?? null
   }
 
+  /** Rule 67: Restore is about to show the words before; while a card shows exactly them, they are written back byte for byte. */
+  restoring(path: string) {
+    const s = this.notes.get(path)
+    if (s?.outside) s.restore = { content: s.outside.before, doc: readNoteMarkdown(s.outside.before) }
+  }
+
   dismissOutside(path: string) {
     const s = this.notes.get(path)
     if (!s?.outside) return
@@ -635,7 +728,11 @@ export class NoteSync {
   editEnded(path: string) {
     const s = this.notes.get(path)
     if (s && s.marked.length > 0) s.marked = []
-    void this.flush(path)
+    // The edit's base goes once its last save is done (a save still out keeps telling its typing apart).
+    void this.flush(path).then(() => {
+      const now = this.notes.get(path)
+      if (now && !this.editing(path)) now.editBase = null
+    })
   }
 
   /** A note restored from the bin by the picker (T10): a missing card of it is read again. */

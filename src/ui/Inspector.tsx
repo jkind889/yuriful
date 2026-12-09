@@ -319,7 +319,7 @@ const CODE_PLAIN = 'Code blocks are plain text'
  * edit, its caret and its selected range, and typing carries on in the text. Only the size
  * field takes focus, as before.
  */
-function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor: Editor; selection: SelectionInfo; text: TextFormatInfo; blocks: TextBlockInfo; locked: boolean; frames: readonly FrameDestination[] }) {
+function TextPanel({ editor, selection, text, blocks, locked, wordsLocked, frames }: { editor: Editor; selection: SelectionInfo; text: TextFormatInfo; blocks: TextBlockInfo; locked: boolean; wordsLocked: boolean; frames: readonly FrameDestination[] }) {
   const id = useId()
   // Every line concerned is a code block: it holds plain text in Mono, so the marks and fonts do not apply there.
   const inCode = blocks.blocks.codeBlock === 'on'
@@ -342,7 +342,7 @@ function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor
             data-tip-side="bottom"
             className={inCode ? 'choice-btn font-btn tip-always' : 'choice-btn font-btn'}
             aria-description={inCode ? 'Code blocks are always Mono' : undefined}
-            disabled={locked || inCode}
+            disabled={wordsLocked || inCode}
             onClick={() => editor.setTextFont(f)}
           >
             Aa
@@ -369,7 +369,7 @@ function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor
               aria-pressed={text.heading === h.level}
               data-tip={text.editing ? `${h.label}: the selected lines` : `${h.label}: every line`}
               data-tip-side="bottom"
-              disabled={locked}
+              disabled={wordsLocked}
               onClick={() => editor.setHeading(h.level)}
             >
               {h.text}
@@ -391,7 +391,7 @@ function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor
                 shortcut={shortcut}
                 keys={keys}
                 pressed={fixed ? true : !inCode && pressedOf(text.marks[mark])}
-                disabled={locked || fixed || inCode}
+                disabled={wordsLocked || fixed || inCode}
                 // One tip that explains why it is greyed out (shown although the button is disabled).
                 tip={inCode ? `${label}: code blocks are plain text` : fixed ? 'Bold: headings are always bold' : undefined}
                 className={fixed || inCode ? 'tip-always' : undefined}
@@ -405,7 +405,7 @@ function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor
           <IconButton
             label="Inline code"
             pressed={!inCode && pressedOf(blocks.code)}
-            disabled={locked || inCode}
+            disabled={wordsLocked || inCode}
             tip={inCode ? 'Inline code: code blocks are plain text' : undefined}
             className={inCode ? 'tip-always' : undefined}
             aria-description={inCode ? CODE_PLAIN : undefined}
@@ -425,7 +425,7 @@ function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor
             pressed={pressedOf(blocks.blocks[kind])}
             tip={text.editing ? `${label}: the selected lines` : `${label}: every line`}
             tipSide="bottom"
-            disabled={locked}
+            disabled={wordsLocked}
             onClick={() => editor.toggleTextBlock(kind)}
           >
             <Icon />
@@ -437,7 +437,7 @@ function TextPanel({ editor, selection, text, blocks, locked, frames }: { editor
           tip={text.editing ? undefined : 'Divider: double-click the text to place one'}
           tipSide="bottom"
           className={text.editing ? undefined : 'tip-always'}
-          disabled={locked || !text.editing || blocks.blocks.codeBlock !== 'off'}
+          disabled={wordsLocked || !text.editing || blocks.blocks.codeBlock !== 'off'}
           onClick={() => editor.insertTextDivider()}
         >
           <DividerIcon />
@@ -628,7 +628,16 @@ export function Inspector({ editor, selection, cropping, onReplace, frames }: {
       {selection.kind === 'text' && selection.note && <NotePanel editor={editor} note={selection.note} />}
 
       {selection.kind === 'text' && selection.text && selection.textBlocks && (
-        <TextPanel editor={editor} selection={selection} text={selection.text} blocks={selection.textBlocks} locked={selection.locked} frames={frames} />
+        <TextPanel
+          editor={editor}
+          selection={selection}
+          text={selection.text}
+          blocks={selection.textBlocks}
+          locked={selection.locked}
+          // Rule 69: a missing note's words are read-only (and a copy's until its file is made).
+          wordsLocked={selection.locked || selection.note?.missing === true || selection.note?.pending === true}
+          frames={frames}
+        />
       )}
 
       {selection.layout && <LayoutPanel editor={editor} layout={selection.layout} />}

@@ -22,6 +22,7 @@ import { rowDistance, rowElement, rowShown, rowsOfBlock } from './marginRows.ts'
 import type { Row } from './marginRows.ts'
 import { blockText, boxOf, contentFromDoc, docFromBlocks, docFromText, plainTextOfDoc, textOffsetAt, textblocksOf } from './textSchema.ts'
 import { createEditSession, textClipboard } from './textSession.ts'
+import { mergeTransaction } from './mergeSteps.ts'
 import type { EditSession } from './textSession.ts'
 import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
 import { heldFixedHeight, innerText, paperPad, paperToggle } from '../model/paper.ts'
@@ -348,9 +349,10 @@ export class DomTextAdapter implements TextAdapter {
     return textDataOf(obj) !== undefined
   }
 
+  /** A text with no words, which is not content (left out of the scene, discarded when its edit ends). A note card never is: its file may be empty. */
   isBlank(obj: FabricObject | null | undefined): boolean {
     const td = textDataOf(obj)
-    return td !== undefined && isBlankTextDoc(td)
+    return td !== undefined && td.noteFile === undefined && isBlankTextDoc(td)
   }
 
   fontSizeOf(obj: FabricObject): number {
@@ -914,20 +916,9 @@ export class DomTextAdapter implements TextAdapter {
   mergeIntoEdit(obj: FabricObject, blocks: readonly BlockNode[]): boolean {
     const e = this.edit
     if (!e || e.target !== obj) return false
-    const state = e.session.state
-    const next = docFromBlocks(blocks)
-    const start = state.doc.content.findDiffStart(next.content)
-    if (start !== null) {
-      const end = state.doc.content.findDiffEnd(next.content)
-      let endA = end?.a ?? state.doc.content.size
-      let endB = end?.b ?? next.content.size
-      const overlap = start - Math.min(endA, endB)
-      if (overlap > 0) {
-        endA += overlap
-        endB += overlap
-      }
-      e.session.dispatch(state.tr.replace(start, endA, next.slice(start, endB)).setMeta('addToHistory', false))
-    }
+    // Only what changed, outside the edit's undo history: the caret stays on its word and Undo still undoes the typing.
+    const tr = mergeTransaction(e.session.state, docFromBlocks(blocks))
+    if (tr) e.session.dispatch(tr)
     e.session.redecorate()
     return true
   }
@@ -991,8 +982,8 @@ export class DomTextAdapter implements TextAdapter {
     // Worked out for the words' own box: inside the paper's padding, as the static card's.
     const ranges = noWrapRanges(innerText({ ...td, text: content.text, spans: content.spans, headings: content.headings, blocks: content.blocks }), this.scene.layer.root.ownerDocument)
     const out: Decoration[] = []
-    // T3: a line a note's live merge marked, matched by its words (Markdown markers taken off), until it is typed into.
-    const marked = new Set((this.host.markedLines?.(obj) ?? []).map((l) => l.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)*/, '').trim()).filter((l) => l !== ''))
+    // T3: a line a note's live merge marked, matched by its words as the card shows them (bold or a link included), until it is typed into.
+    const marked = new Set((this.host.markedLines?.(obj) ?? []).map((l) => l.trim()).filter((l) => l !== ''))
     textblocksOf(doc).forEach(({ node: block, pos }, i) => {
       const start = pos + 1
       const pieces: Array<{ from: number; to: number }> = []
@@ -1226,7 +1217,7 @@ export class DomTextAdapter implements TextAdapter {
     setTextData(active, { ...td, fontSize, ...(td.height !== undefined && { height: heldFixedHeight(td.height, fontSize, td.surface) }) })
     this.syncCard(active, { widen: 'left' })
     this.host.canvas.requestRenderAll()
-    if (isBlankTextDoc(td)) {
+    if (td.noteFile === undefined && isBlankTextDoc(td)) {
       // A text that is blank right now (new, or emptied in the middle of an edit) is not in the scene:
       // nothing is saved, but the panel shows what it has.
       this.host.syncState()
@@ -1244,6 +1235,12 @@ export class DomTextAdapter implements TextAdapter {
     if (!this.host.editable() || this.host.busy()) return null
     const active = this.host.canvas.getActiveObject()
     return active && textDataOf(active) && !isLocked(active) ? active : null
+  }
+
+  /** The text a command that changes its words acts on: not a note card that cannot be typed into (a missing note, rule 69). */
+  private wordsTarget(): FabricObject | null {
+    const obj = this.formatTarget()
+    return obj && this.host.canEditText?.(obj) !== false ? obj : null
   }
 
   /** A command on the edited text, through its session. */
@@ -1279,12 +1276,12 @@ export class DomTextAdapter implements TextAdapter {
   }
 
   toggleMark(mark: Mark | 'code') {
-    const obj = this.formatTarget()
+    const obj = this.wordsTarget()
     if (obj && !this.inEdit(obj, (s) => s.toggleMark(mark))) this.formatBox(obj, `mark-${mark}`, (tr) => toggleBoxMark(tr, mark))
   }
 
   setHeading(level: 0 | 1 | 2 | 3) {
-    const obj = this.formatTarget()
+    const obj = this.wordsTarget()
     if (obj && !this.inEdit(obj, (s) => s.setHeading(level))) this.formatBox(obj, 'heading', (tr) => setBoxLevel(tr, level))
   }
 
@@ -1293,25 +1290,27 @@ export class DomTextAdapter implements TextAdapter {
    * the text, empty ones and the last included (what `boxBlocks` reads), as an undo step of its own.
    */
   toggleBlock(kind: BlockKind) {
-    const obj = this.formatTarget()
+    const obj = this.wordsTarget()
     if (!obj || this.inEdit(obj, (s) => s.toggleBlock(kind))) return
     this.formatBox(obj, `block-${kind}`, undefined, undefined, toggleBlockKind(kind, { wholeBox: true }))
   }
 
   /** A divider at the caret while editing. A selected box has no caret, so nothing happens there. */
   insertDivider() {
-    const obj = this.formatTarget()
+    const obj = this.wordsTarget()
     if (obj && this.edit?.target === obj) this.inEdit(obj, (s) => s.insertDivider())
   }
 
   /** The font of the selection or caret while editing; outside an edit the whole box's font, every font override going. */
   setFont(font: FontId) {
-    const obj = this.formatTarget()
+    const obj = this.wordsTarget()
     if (obj && !this.inEdit(obj, (s) => s.setFont(font))) this.formatBox(obj, 'font', (tr) => clearRangeFonts(tr), (fmt) => ({ ...fmt, font }))
   }
 
   setLink(frame: string | null) {
-    const obj = this.formatTarget()
+    const obj = this.wordsTarget()
+    // T4: a note's file keeps no links to frames.
+    if (frame !== null && obj && textDataOf(obj)?.noteFile !== undefined) return
     if (obj && !this.inEdit(obj, (s) => s.setLink(frame))) this.formatBox(obj, frame === null ? 'unlink' : 'link', (tr) => setRangeLink(tr, 0, tr.doc.content.size, frame))
   }
 
@@ -1355,7 +1354,7 @@ export class DomTextAdapter implements TextAdapter {
       this.host.commit()
       return
     }
-    if (isBlankTextDoc(td)) {
+    if (td.noteFile === undefined && isBlankTextDoc(td)) {
       // A text that is blank right now is not in the scene: nothing is saved, but the panel shows what it has.
       this.host.syncState()
       return
@@ -1393,7 +1392,7 @@ export class DomTextAdapter implements TextAdapter {
       this.host.commit()
       return
     }
-    if (isBlankTextDoc(td)) {
+    if (td.noteFile === undefined && isBlankTextDoc(td)) {
       // A text that is blank right now is not in the scene: nothing is saved, but the panel shows what it has.
       this.host.syncState()
       return

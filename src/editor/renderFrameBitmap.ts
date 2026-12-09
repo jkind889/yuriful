@@ -523,8 +523,8 @@ async function decodeSvg(svg: string, doc: Document): Promise<HTMLImageElement> 
   return img
 }
 
-/** Nothing to draw: no visible character and no caption background. */
-const isBlank = (rec: TextRecord) => isBlankTextDoc(rec) && !rec.captionBackground
+/** Nothing to draw: no visible character and no caption background (a note card with an empty file is still drawn, as the canvas shows it). */
+const isBlank = (rec: TextRecord) => isBlankTextDoc(rec) && !rec.captionBackground && rec.noteFile === undefined
 
 /**
  * A decoded picture of an image asset drawn at another size than its original (`decodePreviewImage`,

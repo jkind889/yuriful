@@ -129,7 +129,7 @@ import {
 import type { CardMeasurer } from './sceneLayer.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import type { TextAdapter, TextHost } from './textAdapter.ts'
-import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName, noteRefusalSentence, noteStem, withBlocks } from './noteSync.ts'
+import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName, noteNameRefusal, noteRefusalSentence, noteStem, withBlocks } from './noteSync.ts'
 import type { NoteCard } from './noteSync.ts'
 import { NoteBadgeOverlay } from './noteBadges.ts'
 import { noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
@@ -223,6 +223,8 @@ export interface NoteSelectionInfo {
   canTurnInto: boolean
   /** The note's controls apply (the board is editable and the card unlocked). */
   canChange: boolean
+  /** Rule 67: the before/after view of the outside change is open (its badge on the canvas opens it too). */
+  diffOpen: boolean
 }
 
 /**
@@ -719,7 +721,7 @@ export class Editor {
     this.previews = store.saveFramePreview ? this.createPreviewCapture(store.saveFramePreview.bind(store)) : null
     // Rule L10: placed at each render of the canvas (`after:render`), in the same frame.
     this.labels = new LabelOverlay(host)
-    this.noteBadges = new NoteBadgeOverlay(host, (id) => this.selectLayer(id))
+    this.noteBadges = new NoteBadgeOverlay(host, (id, kind) => this.pickNoteBadge(id, kind))
     this.notes = store.notes ? this.createNoteSync(store.notes) : null
     this.labelsShown = this.getPrefs().showLabels
     this.canvas.drawWires = (ctx) => this.renderWires(ctx)
@@ -1107,7 +1109,8 @@ export class Editor {
       if (existing.length) this.canvas.remove(...existing)
       const built: FabricObject[] = scene.frames.map((rec) => this.buildFrame(rec))
       for (const rec of scene.objects) {
-        if (rec.type === 'text' && isBlankTextDoc(rec)) continue // an old board may still store a blank text: invisible, so not shown
+        // An old board may still store a blank text: invisible, so not shown. A note card whose file is empty is still the note's place.
+        if (rec.type === 'text' && rec.noteFile === undefined && isBlankTextDoc(rec)) continue
         const obj = this.build(rec, (id) => this.assets.get(id))
         if (obj) built.push(obj)
       }
@@ -1282,7 +1285,8 @@ export class Editor {
       textPaper: this.text.isText(single) ? this.text.hasPaper(single) : null,
       text: this.text.isText(single) ? this.text.formatInfo(single) : null,
       textBlocks: this.text.isText(single) ? this.text.blockInfo(single) : null,
-      textLinks: this.text.isText(single) ? this.text.linkInfo(single) : null,
+      // T4: a note's file keeps no links to frames, so a note card has no Link to frame….
+      textLinks: this.text.isText(single) && textDataOf(single)?.noteFile === undefined ? this.text.linkInfo(single) : null,
       wire: null,
       frameWires,
       note: this.noteSelection(single, locked),
@@ -4858,6 +4862,7 @@ export class Editor {
         if (obj) this.text.mergeIntoEdit(obj, blocks)
       },
       mapHistory: (pick, fn) => this.mapHistoryTexts(pick, fn),
+      persist: () => this.autosaver.markDirty(),
       repoint: (from, to, ids) => {
         if (this.repointCards(from, to, ids)) this.autosaver.markDirty()
         this.syncState()
@@ -4939,9 +4944,29 @@ export class Editor {
     const td = textDataOf(single)
     if (!td) return null
     const canChange = this.editable && !locked
-    if (td.noteFile === undefined) return { path: null, missing: false, pending: false, outside: null, canTurnInto: canChange && this.turnTarget() === single, canChange }
-    const info = this.notes.info({ id: idOf(single) ?? '', noteFile: td.noteFile })
-    return { path: info.path, missing: info.missing, pending: info.pending, outside: info.outside, canTurnInto: false, canChange }
+    if (td.noteFile === undefined) return { path: null, missing: false, pending: false, outside: null, canTurnInto: canChange && this.turnTarget() === single, canChange, diffOpen: false }
+    const id = idOf(single) ?? ''
+    const info = this.notes.info({ id, noteFile: td.noteFile })
+    // The before/after view stays open only on the card it was opened on, while its change is there.
+    if (this.noteDiffFor !== null && (this.noteDiffFor !== id || !info.outside)) this.noteDiffFor = null
+    return { path: info.path, missing: info.missing, pending: info.pending, outside: info.outside, canTurnInto: false, canChange, diffOpen: this.noteDiffFor === id }
+  }
+
+  /** The card whose before/after view is open (rule 67), or null. */
+  private noteDiffFor: string | null = null
+
+  /** Opens or closes the selected note card's before/after view (rule 67). */
+  setNoteDiffOpen(open: boolean) {
+    const card = this.selectedNoteCard()
+    this.noteDiffFor = open && card ? (idOf(card.obj) ?? null) : null
+    this.syncState()
+  }
+
+  /** N20: a badge pressed on the canvas selects its card; a "changed outside" one also opens its before/after view, in one click. */
+  private pickNoteBadge(id: string, kind: 'missing' | 'outside') {
+    this.selectLayer(id)
+    const card = this.selectedNoteCard()
+    if (kind === 'outside' && card && idOf(card.obj) === id) this.setNoteDiffOpen(true)
   }
 
   private renderNoteBadges() {
@@ -5017,7 +5042,10 @@ export class Editor {
     const notes = this.notes
     const obj = this.turnTarget()
     if (!notes || !obj || !this.editable || this.busy) return null
-    const stem = sanitizeNoteName(rawName.trim().replace(/\.md$/i, ''))
+    const typed = rawName.trim().replace(/\.md$/i, '')
+    const refused = noteNameRefusal(typed)
+    if (refused) return refused
+    const stem = sanitizeNoteName(typed)
     this.finishEditing()
     const td = textDataOf(obj)
     if (!td) return null
@@ -5064,8 +5092,8 @@ export class Editor {
     const surface = newTextSurface()
     const pad = paperPad({ fontSize, surface })
     const base: TextRecord = { id: newId(), type: 'text', text: '', fontSize, width: roundPositive(fontSize * 16 + 2 * pad.x), angle: 0, left: 0, top: 0, noteFile: answer.path, ...(surface && { surface }) }
+    // An empty file is placed too: its card is where the note's words will go.
     const rec = withBlocks(base, noteDocToBlocks(readNoteMarkdown(answer.content)))
-    if (isBlankTextDoc(rec)) return `${noteBaseName(answer.path)} is empty.`
     notes.adopt(answer.path, answer.content, answer.revision)
     this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at: this.viewCenterScene() })
     return null
@@ -5100,7 +5128,11 @@ export class Editor {
     const notes = this.notes
     const card = this.selectedNoteCard()
     if (!notes || !card || !this.editable) return null
-    const stem = sanitizeNoteName(rawName.trim().replace(/\.md$/i, ''))
+    const typed = rawName.trim().replace(/\.md$/i, '')
+    // A name that cannot be used as typed is refused, never quietly replaced (`???` does not become Note.md).
+    const refused = noteNameRefusal(typed)
+    if (refused) return refused
+    const stem = sanitizeNoteName(typed)
     const from = card.path
     const to = `${from.slice(0, from.lastIndexOf('/') + 1)}${stem}.md`
     if (to === from) return null
@@ -5125,6 +5157,8 @@ export class Editor {
     const before = card && notes?.outsideBefore(card.path)
     if (!notes || !card || before == null || !this.editable || this.busy) return
     this.finishEditing()
+    // The file gets the words before back byte for byte (its line endings included).
+    notes.restoring(card.path)
     const doc = readNoteMarkdown(before)
     for (const obj of this.canvas.getObjects()) {
       const td = this.text.isText(obj) ? textDataOf(obj) : undefined

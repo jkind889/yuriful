@@ -14,7 +14,8 @@ export interface NoteBadgeItem {
  * Slice 5, N20: the small pills that say a note card is missing its file or was changed outside,
  * sat on the top edge of the card's upright box (above it, so a press on the card's words still
  * reaches the card), the same size at every zoom, placed at each render of the canvas like the label
- * pills. Unlike those, each pill is a button: pressing it selects its card (`onPick`).
+ * pills. Unlike those, each pill is a button: pressing it selects its card, and a "changed outside"
+ * one opens its before/after view too, in one click (`onPick`).
  */
 export class NoteBadgeOverlay {
   private readonly el: HTMLDivElement
@@ -22,7 +23,7 @@ export class NoteBadgeOverlay {
 
   constructor(
     host: HTMLElement,
-    private readonly onPick: (id: string) => void,
+    private readonly onPick: (id: string, kind: NoteBadgeItem['kind']) => void,
   ) {
     this.el = document.createElement('div')
     this.el.className = 'note-badge-overlay'
@@ -36,14 +37,15 @@ export class NoteBadgeOverlay {
       if (box.right < 0 || box.bottom < 0 || box.left > size.width || box.top > size.height) continue
       let pill = this.pills.get(item.id)
       if (!pill) {
-        pill = document.createElement('button')
-        pill.type = 'button'
-        pill.className = 'note-badge'
+        const el = document.createElement('button')
+        el.type = 'button'
+        el.className = 'note-badge'
         const id = item.id
-        pill.addEventListener('mousedown', (e) => e.preventDefault()) // the canvas and any edit keep the focus
-        pill.addEventListener('click', () => this.onPick(id))
-        this.pills.set(item.id, pill)
-        this.el.append(pill)
+        el.addEventListener('mousedown', (e) => e.preventDefault()) // the canvas and any edit keep the focus
+        el.addEventListener('click', () => this.onPick(id, el.dataset.kind === 'missing' ? 'missing' : 'outside'))
+        this.pills.set(item.id, el)
+        this.el.append(el)
+        pill = el
       }
       if (pill.textContent !== item.text) pill.textContent = item.text
       pill.dataset.kind = item.kind
