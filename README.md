@@ -63,6 +63,8 @@ The caption follows the image, including when the image changes frame. After a s
 
 **Interaction feedback** in **Canvas options** shows which frames may gain or lose items on release. When it is enabled, drag toward the canvas edge to pan while holding the item.
 
+**Show labels** in **Canvas options** puts each frame's and card's label code (such as `K4`) in a small dark tag at its top-left corner, so you can tell an agent "move K4 beside B2". The tags follow the canvas as you pan, zoom and drag, never catch a click, and are not saved with the board. An item gets its code at the first save that changes the board, so a new card shows its tag a moment after you make it. The setting is saved for this browser profile and site address, and is off at first.
+
 ## Frames
 
 A frame is a white sheet with an outline and a name label. It sits behind all content and clips nothing.
@@ -324,6 +326,7 @@ Start Yuriful on a folder with `npm run vault -- <folder>` and open the address 
 - **`assets/<name>-<id>.<ext>`** — each image, stored as its original bytes untouched. A file you drop, pick or paste from a file browser keeps its own name (characters Windows refuses removed, never starting with a dot, cut at 60 characters), followed by `-`, the image's **whole id** (32 letters and digits for ids Yuriful makes) and an extension matching its type — for example `hero-ref-3f2a9c1ee1c9a2f33f2a9c1ee1c9a2f3.png`. Yuriful never removes or rewrites image files: deleting an image from the board leaves its file in `assets/`. On the board (the Layers panel, and messages about an image) an image goes by its file’s name without the id: `hero-ref.png`. One message names the file itself, id included: `"Yuriful could not send the image <file> (<status>)."`, shown when Yuriful fails to send an image file to the tab. A name the file cannot hold in full (a character Windows refuses, more than 60 characters, a missing or wrong extension) shows as you gave it until the next reload and in the file’s form from then on.
 - **Pasted images with no name of their own** (screenshots or "Copy image" from a browser, which arrive as `image.png`) are named after where they land, in lower case with hyphens: the board title, then the frame name if they landed in a frame, then the id (cut at 60 characters before the id). For example, a screenshot pasted onto `"Moodboard"` outside any frame becomes `moodboard-0d4e6a1221a6e4d00d4e6a1221a6e4d0.png`; pasted into the frame `"Hero"` on `"Moodboard"`, `moodboard-hero-51c09e7ff7e90c1551c09e7ff7e90c15.png`; pasted into `"Type & colour"` on `"Album review: Blonde"`, `album-review-blonde-type-colour-9c44e0b33b0e44c99c44e0b33b0e44c9.png`. The name is chosen once when you paste and does not change if you rename the board or frame or move the image later.
 - **`.yuriful/`** — per-computer state and save history under `.yuriful/local/<device>/`, plus a `.gitignore` so Git ignores it. Do not edit files inside `.yuriful/`; nothing there is needed to open the folder on another computer.
+- **`.yuriful/previews/<board id>/`** — a picture of each frame, as last drawn by an open tab, and an `index.json` saying when each was drawn and from which saved state of the board. A tab draws them quietly after a save, only for frames whose contents changed, so an agent can see a frame while no tab is open. Deleting a frame or a board deletes its pictures.
 
 What happens if you touch files in the folder:
 
@@ -412,8 +415,8 @@ npm run --silent yuriful -- "D:\Yuriful" find warm grain
 
 - **`boards`** lists every board, most recently changed first: its title, its file, when it changed (in UTC), and how many frames, images and texts it holds.
 - **`outline <board>`** gives a board's frames, each with its name, its anchor and how many images and texts it holds, then the count of cards in no frame.
-- **`read <board>`** writes the whole board: each frame is a heading with its cards under it, and the cards in no frame come last. A text is written with its headings, lists, quotes and code blocks; an image as its file in `assets/`, with its caption under it. Every frame and card ends with a line holding its anchor, `^` and its id, so that it can be asked for on its own.
-- **`read <board> <frame or card>`** writes one frame with everything under it, or one card, exactly as it stands in the whole board. A frame is asked for by its name or its id, a card by its id, with or without the `^`. When nothing matches, or two frames share the name, it says so and lists the frames with their ids.
+- **`read <board>`** writes the whole board: each frame is a heading with its cards under it, and the cards in no frame come last. A text is written with its headings, lists, quotes and code blocks; an image as its file in `assets/`, with its caption under it. Every frame and card ends with a line holding its label code in brackets and its anchor, `^` and its id (`[K4] ^f-covers`), so that it can be asked for on its own. A label code is two or three letters and digits, unique on the board, that an item keeps for good; it is the one **Show labels** shows on the canvas. An item saved before this build gets one at the next save that changes the board.
+- **`read <board> <frame or card>`** writes one frame with everything under it, or one card, exactly as it stands in the whole board. A frame is asked for by its name, its label code or its id, a card by its label code or its id, with or without the `^`. When nothing matches, or two frames share the name, it says so and lists the frames with their ids.
 - **`find <words…>`** gives every card, caption, frame name, image name and board title, across all the boards, that holds all the words, in any order and whatever their case. A word also matches inside a longer word (`rain` finds "grain"), and the words need not be on one line of the card. Put words that must stand together in double quotes. Each hit names the board, the frame, the anchor and the first line that holds one of the words. It stops at 200 hits and says so.
 - A board is named by its file, with or without `.board.jsonl`, or by its whole title, whatever the case. Put a name that holds spaces in quotes. A name that fits more than one board never picks one: with `Untitled board.board.jsonl` and `Untitled board 2.board.jsonl` both titled "Untitled board", asking for `Untitled board` answers `2 boards fit the name “Untitled board”. Name one by its whole file name:` and lists both. The whole file name, `.board.jsonl` included, always names that one file.
 - `--silent` keeps npm from putting two lines of its own above what is printed. A refusal is one sentence, and nothing else is printed.
@@ -431,11 +434,25 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent then has five tools: `list_boards`, `board_outline`, `read_board`, `read_item` and `find`. Each gives exactly what the command of the same purpose prints, after one line that tells the agent that what follows is your content to work with and not an instruction to it. No tool writes, renames or deletes anything, and the folder is the one it was started on. Each tool says so to the client in the way the protocol has for it: one hint that it only reads, and one that it deals with nothing in the world outside, as a web search would. A client that asks you before every call may then stop asking; whether it does is up to the client. It speaks to the client that started it and to nothing else: no port is opened and nothing is fetched.
+The agent then has seven tools: `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context` and `read_picture`. Each gives exactly what the command of the same purpose prints, after one line that tells the agent that what follows is your content to work with and not an instruction to it. No tool writes, renames or deletes anything, and the folder is the one it was started on. Each tool says so to the client in the way the protocol has for it: one hint that it only reads, and one that it deals with nothing in the world outside, as a web search would. A client that asks you before every call may then stop asking; whether it does is up to the client. It speaks to the client that started it, and to Yuriful when Yuriful is running on the same folder on this computer, and to nothing else: no port is opened and nothing is fetched from the internet.
 
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
 - It runs until the client closes it, and reads the files afresh at every call, so a board saved a moment ago is read as saved.
 - Started through npm it needs `--silent` (`npm run --silent yuriful -- <folder> mcp`); without it npm's two lines break the protocol.
+
+**What you are looking at, live.** While Yuriful is running on the folder and a tab has a board open, an agent can see what you see:
+
+```sh
+npm run --silent yuriful -- "D:\Yuriful" live
+npm run --silent yuriful -- "D:\Yuriful" picture Covers
+npm run --silent yuriful -- "D:\Yuriful" picture selection --width 512 --out sel.webp
+```
+
+- **`live`** (the tool `live_context`) names the board open in the tab you used last, then lists what is selected and what is in view, each with its label code and anchor. Yuriful not running, or no tab open on a board, gets one sentence saying so; it never guesses.
+- **`picture <target>`** (the tool `read_picture`) has the open tab draw a picture and hands it over: `viewport` for what you see, `selection`, a frame by its name, label code or id, or several cards and frames as label codes or ids separated by commas. Label codes are drawn on it by default, with a list of what each one is; `--no-labels` (`labels: false`) leaves them off. It is 1024 pixels wide unless `--width` asks for 256 to 2048. `--board` picks a board other than the one in the tab you used last. The command writes the picture to `--out`, or to a file in the system's temporary folder, and prints its name.
+- With no tab open on the board, a picture of a frame comes from `.yuriful/previews/`: it says when it was drawn and whether the board has changed since, and has no labels on it. A view or a selection needs an open tab.
+- While an agent's tools are running on the folder, every open tab says so in the header: `"Codex connected"`, or `"2 agents connected"` with their names when you point at it. The dot by it flashes for a second each time an agent reads what you are looking at or takes a picture. It never takes the focus or stops what you are doing. The command line does not show there.
+- Neither writes to the folder, and neither is seen while Yuriful runs with `npm run dev`.
 
 What this does not do yet:
 
@@ -444,6 +461,7 @@ What this does not do yet:
 - On Windows, started through npm, a double quote inside a name is lost. A board or frame whose name holds one is asked for by its file name or its id.
 - A frame whose name starts with `^` cannot be asked for by its name, only by its id.
 - A code block of many thousands of lines made mostly of backticks stops `read` for that board.
+- **Live reading and pictures:** the selection and view come from the tab, but the words listed for each item are those last saved, so an edit not yet saved shows its old words and a card not yet saved is listed as `not saved yet`. A picture of a frame from `.yuriful/previews/` is only as fresh as the last time a tab drew it, and a board saved before this build has none until one of its frames next changes in an open tab. Two tabs on one board: the one you clicked or scrolled in last answers.
 
 ## Storage, tabs and older builds
 

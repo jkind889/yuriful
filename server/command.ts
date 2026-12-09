@@ -26,11 +26,13 @@ import http from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
+import type { Duplex } from 'node:stream'
 import { createLogger, createServer as createViteServer } from 'vite'
 import type { ViteDevServer } from 'vite'
 import { cannotWriteSentence } from '../src/persistence/cannotWrite.ts'
 import { CannotWriteError } from './files.ts'
 import { addressedToSelf, createVaultHandler, tokenCookie, vaultKey, vaultTokenCookie } from './handler.ts'
+import { createLiveHub } from './liveHub.ts'
 import { deviceName, findRunning, rememberDevice, rememberedDevice, VaultError } from './local.ts'
 import { QUIET_CLIENT, VITE_CLIENT_PATH } from './quietClient.ts'
 import { Vault, vaultRefusal } from './vault.ts'
@@ -39,7 +41,8 @@ export const USAGE = 'Usage: npm run vault -- <folder> [--port <n>] [--device <n
 const DEFAULT_PORT = 5173
 
 /**
- * Hot reload in a vault. Off: the page has no live link to the server, so an edited source file
+ * Hot reload in a vault. Off: the page has no hot-reload link to the server (the live link of
+ * `liveHub.ts` never reloads a page), so an edited source file
  * does not reach an open tab until it is reloaded, and the page never reloads by itself when
  * Yuriful stops or comes back (rule 29: the save goes through by itself). On: as `npm run dev`,
  * sharing the one port, and the page reloads by itself when Yuriful comes back after a stop.
@@ -198,7 +201,12 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
     return refuse(`Yuriful could not start the app: ${e instanceof Error ? e.message : String(e)}`)
   }
 
-  const handler = createVaultHandler(vault)
+  // Slice 6 plan, L8: the live link of open tabs and agents' tools, on the same port, under rule 28 like every route.
+  const live = createLiveHub({ token: vault.token, key: vaultKey(vault.folder, vault.token) })
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    if (!live.upgrade(req, socket, head) && !HOT_RELOAD) socket.destroy()
+  })
+  const handler = createVaultHandler(vault, undefined, live)
   // Rule 28e: the token also goes in a cookie named after this folder's key, which another folder's page does not replace.
   const cookies = [tokenCookie(vault.token), vaultTokenCookie(vaultKey(vault.folder, vault.token), vault.token)]
   app = (req, res) =>
@@ -223,6 +231,7 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
       process.exit(0)
     }
     setTimeout(exit, 3000).unref() // never hang on the way out
+    live.close()
     server.close()
     server.closeAllConnections()
     // A save already under way finishes before the mark goes.

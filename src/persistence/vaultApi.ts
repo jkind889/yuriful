@@ -21,6 +21,9 @@
  * - `GET  /api/find?q=<words>`           what the board list's search found (`FindAnswer`, Slice 4 step 4e).
  * - `PUT  /api/boards/<file>/previews/<frameId>?id=<board id>`  a frame's picture (`PreviewAnswer`, Slice 6, rule L7).
  * - `GET  /api/boards/<file>/previews/<frameId>?id=<board id>`  that picture as stored.
+ * - `GET  /api/live`                     the live link of open tabs and connected agents, a WebSocket (Slice 6, rule L8).
+ * - `GET  /api/live/context`             what the most recently used tab shows (`LiveContextAnswer`).
+ * - `POST /api/live/picture`             a picture drawn by an open tab (`LivePictureRequest`, `LivePictureAnswer`).
  *
  * The four actions answer `ActionAnswer`. Rename, duplicate and delete carry an `ActionRequest`: the
  * id of the board the list's row showed, so that a row left showing a file another board has taken
@@ -249,3 +252,66 @@ export type PreviewAnswer =
   | { ok: true; file: string; width: number; height: number; updatedAt: number }
   | { ok: false; error: 'no-frame' }
   | Exclude<ImageAnswer, { ok: true }>
+
+// ---- The live link (Slice 6 plan, rules L8 to L11; spec rules 31 to 33, section 7.1 V1) ----------
+
+/**
+ * `GET /api/live` upgrades to a WebSocket, under rule 28 like every route. A tab connects with
+ * `?role=tab&board=<file>&tabId=<id>&vault=<key>`, an agent's tools with `?role=agent&name=<client name>`.
+ * A tab sends `LiveTabMessage`s and hears `LiveServerMessage`s; an agent sends nothing and only keeps
+ * the link open, so the header can say it is connected.
+ */
+export const LIVE_PATH = '/api/live'
+
+/** Names the agent asking `/api/live/context` or `/api/live/picture`, so the open tabs' headers pulse (V1). */
+export const AGENT_HEADER = 'X-Yuriful-Agent'
+
+/** What a tab shows now. `visibleIds`: the frames and items any part of which is in view, back to front. */
+export interface LiveContext {
+  boardFile: string
+  boardId: string
+  selectedIds: string[]
+  visibleIds: string[]
+  viewport: { zoom: number; panX: number; panY: number }
+  canvasSize: { width: number; height: number }
+  /** The tab's window has the focus and the page is shown. */
+  active: boolean
+  /** When the tab took this, milliseconds since the epoch. */
+  at: number
+}
+
+/** A frame or item a picture labelled, with the code drawn on it. */
+export interface LiveLegendEntry {
+  code: string
+  id: string
+  kind: 'frame' | 'image' | 'text'
+}
+
+export interface LivePictureRequest {
+  /** The board the picture is of, by file; absent: the board the most recently used tab shows. */
+  boardFile?: string
+  /** `viewport`, `selection`, a frame (id, code or name) or item ids and codes separated by commas. */
+  target: string
+  labels?: boolean
+  width?: number
+}
+
+export type LiveTabMessage =
+  | ({ type: 'context' } & LiveContext)
+  | { type: 'render-response'; requestId: string; ok: true; mimeType: string; dataBase64: string; width: number; height: number; legend: LiveLegendEntry[] }
+  | { type: 'render-response'; requestId: string; ok: false; error: string }
+
+export type LiveServerMessage =
+  | { type: 'agents'; agents: Array<{ id: string; name: string }> }
+  | { type: 'pulse'; agent: string; what: 'context' | 'picture'; at: number }
+  | { type: 'render-request'; requestId: string; target: string; labels: boolean; width: number }
+
+export type LiveContextAnswer = { ok: true; context: LiveContext } | { ok: false; reason: 'no-tab' }
+
+export type LivePictureAnswer =
+  | { ok: true; boardFile: string; mimeType: string; dataBase64: string; width: number; height: number; legend: LiveLegendEntry[] }
+  /** `no-tab`: no tab has that board open; `target`: the tab could not draw it (`message` says why); `timeout`, `tab-closed`: the tab did not answer. */
+  | { ok: false; reason: 'no-tab' | 'target' | 'timeout' | 'tab-closed' | 'bad-request'; message: string }
+
+/** The width of a live picture in pixels (L11). */
+export const PICTURE_WIDTH = { min: 256, max: 2048, default: 1024 } as const

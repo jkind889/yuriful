@@ -19,8 +19,9 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
-import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
-import { FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
+import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { findInFolder } from './readingFolder.ts'
 import { boardNameRefusal } from './vault.ts'
@@ -176,7 +177,7 @@ const sendAnswer = (res: ServerResponse, answer: SaveAnswer | ActionAnswer) => s
 /** Rule L7: a frame that is not on the board as stored (or has no picture yet) is not found. */
 const sendPreviewAnswer = (res: ServerResponse, answer: PreviewAnswer) => send(res, answer.ok ? 200 : answer.error === 'no-frame' ? 404 : STATUS[answer.error], answer)
 
-async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits): Promise<void> {
+async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
   const method = req.method ?? 'GET'
   const only = (allowed: string) => {
@@ -211,6 +212,30 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!only('GET')) return
     const found = await findInFolder(vault.folder, url.searchParams.get('q') ?? '', FIND_PAGE_LIMIT)
     send(res, 200, { ok: true, ...found } satisfies FindAnswer)
+  } else if (live && parts.length === 2 && parts[0] === 'live' && (parts[1] === 'context' || parts[1] === 'picture')) {
+    // Rules L8 and L11 of the Slice 6 plan: what an open tab shows, and a picture it draws; `AGENT_HEADER` pulses the headers (V1).
+    const named = req.headers[AGENT_HEADER.toLowerCase()]
+    const agent = typeof named === 'string' ? named : null
+    if (parts[1] === 'context') {
+      if (only('GET')) send(res, 200, live.context(agent))
+      return void req.resume()
+    }
+    if (!only('POST')) return void req.resume()
+    let ask: LivePictureRequest | null = null
+    try {
+      const body: unknown = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8'))
+      const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+      const fine =
+        typeof b.target === 'string' && b.target.trim() !== '' && b.target.length <= 2000 &&
+        (b.boardFile === undefined || (typeof b.boardFile === 'string' && boardNameRefusal(b.boardFile) === null)) &&
+        (b.labels === undefined || typeof b.labels === 'boolean') &&
+        (b.width === undefined || (typeof b.width === 'number' && Number.isInteger(b.width)))
+      if (fine) ask = { target: b.target as string, ...(b.boardFile !== undefined && { boardFile: b.boardFile as string }), ...(b.labels !== undefined && { labels: b.labels as boolean }), ...(b.width !== undefined && { width: b.width as number }) }
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, 'This request is too large.')
+    }
+    if (!ask) return send(res, 400, { ok: false, reason: 'bad-request', message: 'A picture is asked for as JSON: { "target": "…", "boardFile"?: "…", "labels"?: true, "width"?: 1024 }.' })
+    send(res, 200, await live.picture(ask, agent))
   } else if (parts.length === 4 && parts[0] === 'boards' && parts[2] === 'previews') {
     // Rule L7 of the Slice 6 plan: `/api/boards/<file>/previews/<frameId>?id=<boardId>`, a frame's picture.
     if (method !== 'GET' && method !== 'PUT') {
@@ -376,7 +401,8 @@ export interface Limits {
   preview?: number
 }
 
-export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }): VaultHandler {
+/** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */
+export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }, live?: LiveHub): VaultHandler {
   const key = vaultKey(vault.folder, vault.token)
   return (req, res, next) => {
     let url: URL
@@ -410,7 +436,7 @@ export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_L
       send(res, 409, { ok: false, error: 'other-vault', folder: vault.name, detail: `Yuriful is running on ${vault.name}, not on the folder this tab opened.` } satisfies OtherVaultAnswer)
       return
     }
-    route(vault, key, req, res, url, limits).catch((e: unknown) => {
+    route(vault, key, req, res, url, limits, live).catch((e: unknown) => {
       if (res.headersSent) res.destroy()
       else send(res, 500, { ok: false, error: 'internal', detail: e instanceof Error ? e.message : String(e) })
     })

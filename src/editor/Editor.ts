@@ -83,7 +83,10 @@ import type { CaptionSnapPreview } from './captionSnapLayer.ts'
 import { DomScene } from './domScene.ts'
 import { EdgePan } from './edgePan.ts'
 import { PreviewCapture } from './previewCapture.ts'
-import { canvasToWebpBlob, decodeRegionImages, frameBitmapSize, renderFrameToCanvas } from './renderFrameBitmap.ts'
+import { canvasToWebpBlob, decodeRegionImages, drawItemLabels, frameBitmapSize, regionBitmapSize, renderFrameToCanvas, renderSceneRegionToCanvas } from './renderFrameBitmap.ts'
+import { LabelOverlay, boxOf, sceneCorners } from './labelOverlay.ts'
+import { pictureRegion } from '../persistence/liveClient.ts'
+import type { LivePicture, LiveView } from '../persistence/liveClient.ts'
 import { CANVAS_OWNER, WheelLatch, boxHolds, pickWheelOwner } from './wheelGesture.ts'
 import type { WheelOwner } from './wheelGesture.ts'
 import { FeedbackLayer } from './feedbackLayer.ts'
@@ -541,6 +544,9 @@ export class Editor {
    * one brought back after a save without it. A copy has a new id and so no code until it is saved.
    */
   private codes = new Map<string, string>()
+  /** Rule L10: the label codes drawn over the canvas while "Show labels" is on. */
+  private readonly labels: LabelOverlay
+  private labelsShown: boolean
   /** Currently selected visual wire, mutually exclusive with Fabric object selection. */
   private selectedWireId: string | null = null
   private hoveredWireId: string | null = null
@@ -639,6 +645,8 @@ export class Editor {
       measure: (next) => this.sizeMeasure(next),
       onStored: (doc, token) => {
         this.rememberCodes(doc)
+        // Rule L10: a code the save gave shows at once.
+        if (this.labelsShown) this.canvas.requestRenderAll()
         // Rule L7: frame pictures are drawn later, never as part of the save.
         this.previews?.stored(doc, token.kind === 'rev' ? token.rev : '')
       },
@@ -654,6 +662,9 @@ export class Editor {
     })
 
     this.previews = store.saveFramePreview ? this.createPreviewCapture(store.saveFramePreview.bind(store)) : null
+    // Rule L10: placed at each render of the canvas (`after:render`), in the same frame.
+    this.labels = new LabelOverlay(host)
+    this.labelsShown = this.getPrefs().showLabels
     this.canvas.drawWires = (ctx) => this.renderWires(ctx)
     this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
     this.bindCanvasEvents()
@@ -662,7 +673,9 @@ export class Editor {
       const prefs = this.getPrefs()
       const interactionCleared = !prefs.feedback && this.feedback.clearInteraction()
       const snapCleared = !prefs.captionSnap && this.feedback.clearCaptionSnap()
-      if (interactionCleared || snapCleared) this.canvas.requestRenderAll()
+      const labelsChanged = prefs.showLabels !== this.labelsShown
+      this.labelsShown = prefs.showLabels
+      if (interactionCleared || snapCleared || labelsChanged) this.canvas.requestRenderAll()
     }))
     this.applyToolState()
     this.scene.mount()
@@ -873,6 +886,7 @@ export class Editor {
     this.autosaver.dispose()
     this.previews?.dispose()
     this.listeners.clear()
+    this.labels.dispose()
     this.scene.dispose()
     this.assets.dispose()
     void this.canvas.dispose()
@@ -1506,6 +1520,7 @@ export class Editor {
     // Crop mode: the whole image dimmed outside the crop rectangle, the box and its handles.
     c.on('after:render', ({ ctx }) => {
       if (ctx !== c.getContext()) return
+      this.renderLabels()
       this.feedback.draw(ctx, c.getObjects(), c.viewportTransform)
       const s = this.crop
       if (!s) return
@@ -4655,6 +4670,90 @@ export class Editor {
         }
       },
     })
+  }
+
+  // ---- live link (Slice 6 plan, L8 and L10) ------------------------------------------------------
+
+  /** Rule L10: the label pills of the frames and cards that have codes, where the canvas draws them now. */
+  private renderLabels() {
+    const on = this.labelsShown && this.live
+    const items = on
+      ? this.canvas.getObjects().flatMap((obj) => {
+          const id = idOf(obj)
+          const code = id === undefined ? undefined : this.codes.get(id)
+          return id !== undefined && code !== undefined && obj.visible !== false && !this.text.isBlank(obj) ? [{ id, code, corners: sceneCorners(obj) }] : []
+        })
+      : []
+    this.labels.render(on, items, this.canvas.viewportTransform, this.state.canvasSize)
+  }
+
+  /** The part of the board in view, in scene units. */
+  private viewRect(): Rect {
+    const vp = this.getViewport()
+    const { width, height } = this.state.canvasSize
+    const a = screenToScene(vp, { x: 0, y: 0 })
+    const b = screenToScene(vp, { x: width, y: height })
+    return { left: a.x, top: a.y, right: b.x, bottom: b.y }
+  }
+
+  /** Every frame and card on the canvas with its upright box in the scene, back to front. */
+  private liveItems() {
+    return this.canvas.getObjects().flatMap((obj) => {
+      const id = idOf(obj)
+      if (id === undefined || this.text.isBlank(obj)) return []
+      const kind: 'frame' | 'image' | 'text' = isFrame(obj) ? 'frame' : isImage(obj) ? 'image' : 'text'
+      const code = this.codes.get(id)
+      const name = kind === 'frame' ? frameNameOf(obj) : undefined
+      return [{ id, kind, box: boxOf(sceneCorners(obj)), ...(code !== undefined && { code }), ...(name !== undefined && { name }) }]
+    })
+  }
+
+  /** Rule L8: what this tab shows, for the live link; null until the board has opened. Reads only. */
+  liveView(): LiveView | null {
+    if (!this.live) return null
+    const view = this.viewRect()
+    const visibleIds = this.liveItems()
+      .filter(({ box }) => box.right >= view.left && box.left <= view.right && box.bottom >= view.top && box.top <= view.bottom)
+      .map(({ id }) => id)
+    return { selectedIds: this.selectedIds(), visibleIds, viewport: { ...this.getViewport() }, canvasSize: { ...this.state.canvasSize } }
+  }
+
+  /**
+   * Rules L8 and L11 (spec rule 32): a picture of `target` (`viewport`, `selection`, a frame, or ids and
+   * codes separated by commas) at `width` pixels, with each label code drawn on it when `labels`.
+   * Drawn from the board as last settled, with its photos decoded away from the page: it never touches
+   * the canvas, the history or a save, and a gesture in progress goes on. Rejects with the sentence
+   * that says why it cannot be drawn.
+   */
+  async renderLivePicture(target: string, labels: boolean, width: number): Promise<LivePicture> {
+    if (!this.live) throw new Error('The board has not opened yet.')
+    const found = pictureRegion(target, { items: this.liveItems(), selectedIds: this.selectedIds(), view: this.viewRect() })
+    if ('error' in found) throw new Error(found.error)
+    const { region } = found
+    const scene = stampItemCodes(this.history.current, this.codes)
+    const size = regionBitmapSize(region, width)
+    const bytes = (id: string) => {
+      const stored = this.assets.bytes(id)
+      return stored && new Blob([stored.bytes], { type: stored.type })
+    }
+    const images = await decodeRegionImages(scene, region, size.width / Math.max(1, region.right - region.left), { getImage: (id) => this.assets.get(id), bytes })
+    try {
+      if (this.disposed) throw new Error('The tab is closing.')
+      const dom = this.scene
+      const { canvas, boxes } = await renderSceneRegionToCanvas(scene, region, {
+        getImage: images.getImage,
+        size,
+        measurer: dom.layer.measurer,
+        cardSize: (rec) => dom.builtCardBound(rec),
+        ...(this.state.appearance.style?.background !== undefined && { background: this.state.appearance.style.background }),
+      })
+      const ctx = canvas.getContext('2d')
+      if (labels && ctx) drawItemLabels(ctx, boxes, size)
+      const legend = boxes.flatMap((b) => (b.code !== undefined ? [{ code: b.code, id: b.id, kind: b.kind }] : []))
+      return { blob: await canvasToWebpBlob(canvas, 0.8), width: size.width, height: size.height, legend }
+    } finally {
+      images.close()
+    }
   }
 
   // ---- save / notices ---------------------------------------------------------------------------
