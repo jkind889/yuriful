@@ -246,9 +246,12 @@ describe('L11: which part of the board a picture is of', () => {
   const box = (left: number, top: number, right: number, bottom: number): Rect => ({ left, top, right, bottom })
   const items: RegionItem[] = [
     { id: 'f-sleeves', kind: 'frame', box: box(0, 0, 400, 300), code: 'K4', name: 'Sleeves' },
+    { id: 'f-comma', kind: 'frame', box: box(500, 0, 900, 300), code: 'C8', name: 'Red, Blue' },
     { id: 'f-notes', kind: 'frame', box: box(0, 500, 400, 800), code: 'P3', name: 'Notes' },
     { id: 'f-dup1', kind: 'frame', box: box(1000, 0, 1100, 100), name: 'Twin' },
     { id: 'f-dup2', kind: 'frame', box: box(1200, 0, 1300, 100), name: 'twin' },
+    { id: 'f-cdup1', kind: 'frame', box: box(1400, 0, 1500, 100), name: 'Warm, Cool' },
+    { id: 'f-cdup2', kind: 'frame', box: box(1600, 0, 1700, 100), name: 'warm, cool' },
     { id: 'im.cover', kind: 'image', box: box(20, 20, 220, 220), code: 'B2' },
     { id: 'tx-1', kind: 'text', box: box(50, 600, 250, 640), code: 'Q7' },
   ]
@@ -270,6 +273,8 @@ describe('L11: which part of the board a picture is of', () => {
 
   it('a frame by its id, anchor, code or name is exactly the frame', () => {
     for (const t of ['f-sleeves', '^f-sleeves', 'K4', 'k4', 'Sleeves', 'SLEEVES']) expect(region(t), t).toEqual({ region: box(0, 0, 400, 300) })
+    expect(region('Red, Blue')).toEqual({ region: box(500, 0, 900, 300) })
+    expect(region('red, blue')).toEqual({ region: box(500, 0, 900, 300) })
   })
 
   it('cards and frames by ids and codes separated by commas are the box round them, with a margin', () => {
@@ -283,6 +288,7 @@ describe('L11: which part of the board a picture is of', () => {
     expect(region('Z9')).toEqual({ error: 'Nothing on this board has the id, label code or frame name “Z9”.' })
     expect(region('K4, Z9, ^K4')).toEqual({ error: 'Nothing on this board has the id, label code or frame name “Z9” or “^K4”.' })
     expect(region('Twin')).toEqual({ error: 'More than one frame on this board is named “Twin”. Name it by its label code or id.' })
+    expect(region('Warm, Cool')).toEqual({ error: 'More than one frame on this board is named “Warm, Cool”. Name it by its label code or id.' })
     expect(region(' , ')).toEqual({ error: 'Name what the picture is of: viewport, selection, a frame, or ids and label codes separated by commas.' })
   })
 })

@@ -4721,16 +4721,16 @@ export class Editor {
   /**
    * Rules L8 and L11 (spec rule 32): a picture of `target` (`viewport`, `selection`, a frame, or ids and
    * codes separated by commas) at `width` pixels, with each label code drawn on it when `labels`.
-   * Drawn from the board as last settled, with its photos decoded away from the page: it never touches
-   * the canvas, the history or a save, and a gesture in progress goes on. Rejects with the sentence
-   * that says why it cannot be drawn.
+   * Drawn from what the canvas shows right now (including an active text edit or a drag in progress),
+   * with its photos decoded away from the page: it never touches the canvas, the history or a save,
+   * and a gesture in progress goes on. Rejects with the sentence that says why it cannot be drawn.
    */
   async renderLivePicture(target: string, labels: boolean, width: number): Promise<LivePicture> {
     if (!this.live) throw new Error('The board has not opened yet.')
     const found = pictureRegion(target, { items: this.liveItems(), selectedIds: this.selectedIds(), view: this.viewRect() })
     if ('error' in found) throw new Error(found.error)
     const { region } = found
-    const scene = stampItemCodes(this.history.current, this.codes)
+    const scene = stampItemCodes(this.snapshot(), this.codes)
     const size = regionBitmapSize(region, width)
     const bytes = (id: string) => {
       const stored = this.assets.bytes(id)

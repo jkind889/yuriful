@@ -316,3 +316,32 @@ test('L8: a board kept in this browser opens no live link', async ({ page }) => 
   expect(links.filter((u) => u.includes('/api/live'))).toEqual([])
   await expect(page.locator('.agent-status')).toHaveCount(0)
 })
+
+test('L11: read_picture shows active text edits and mid-drag positions live', async ({ browser }) => {
+  await withLiveVault(browser, async ({ vault, page }) => {
+    await contextWhen(vault, () => true)
+    const before = await callTool(vault.folder, 'read_picture', { target: 'K4', width: 512 })
+    expect(before.isError).toBe(false)
+
+    // Double-click Q7 ("Warm grain") and type new words without leaving text editing.
+    const note = await boxOf(page, 't-note')
+    await page.mouse.dblclick(note.x + 20, note.y + 10)
+    await expect(page.locator('.ProseMirror')).toBeVisible()
+    await page.keyboard.type(' — live draft')
+    const duringEdit = await callTool(vault.folder, 'read_picture', { target: 'K4', width: 512 })
+    expect(duringEdit.isError).toBe(false)
+    expect(duringEdit.image!.data).not.toBe(before.image!.data)
+    await page.keyboard.press('Escape')
+
+    // Drag M6 ("Loose note") far away while still holding the mouse button; selection picture must still include M6.
+    const loose = await boxOf(page, 't-loose')
+    await page.mouse.move(loose.x + 20, loose.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(loose.x + 20, loose.y + 260, { steps: 6 })
+    await contextWhen(vault, sameIds(['t-loose']))
+    const midDrag = await callTool(vault.folder, 'read_picture', { target: 'selection', width: 512 })
+    await page.mouse.up()
+    expect(midDrag.isError).toBe(false)
+    expect(midDrag.text).toContain('- M6: text [M6] (^t-loose): Loose note')
+  })
+})

@@ -73,8 +73,6 @@ export function pictureRegion(target: string, ctx: { items: readonly RegionItem[
     const boxes = ctx.items.filter((i) => selected.has(i.id)).map((i) => i.box)
     return boxes.length === 0 ? { error: 'Nothing is selected in the open tab.' } : { region: union(boxes, margin) }
   }
-  const words = asked.split(',').map((w) => w.trim()).filter((w) => w !== '')
-  if (words.length === 0) return { error: 'Name what the picture is of: viewport, selection, a frame, or ids and label codes separated by commas.' }
   const find = (word: string): RegionItem | 'several' | undefined => {
     const id = word.startsWith('^') ? word.slice(1) : word
     const found = ctx.items.find((i) => i.id === id) ?? ctx.items.find((i) => anchorId(i.id) === id) ?? (word.startsWith('^') ? undefined : ctx.items.find((i) => i.code !== undefined && i.code.toUpperCase() === id.toUpperCase()))
@@ -82,6 +80,13 @@ export function pictureRegion(target: string, ctx: { items: readonly RegionItem[
     const named = ctx.items.filter((i) => i.kind === 'frame' && i.name !== undefined && folded(i.name) === folded(id))
     return named.length > 1 ? 'several' : named[0]
   }
+  if (asked === '') return { error: 'Name what the picture is of: viewport, selection, a frame, or ids and label codes separated by commas.' }
+  // Match a whole frame name (including names containing commas) or single id/code before splitting a comma list.
+  const whole = find(asked)
+  if (whole === 'several') return { error: `More than one frame on this board is named ${quoted([asked])}. Name it by its label code or id.` }
+  if (whole !== undefined) return whole.kind === 'frame' ? { region: whole.box } : { region: union([whole.box], margin) }
+  const words = asked.split(',').map((w) => w.trim()).filter((w) => w !== '')
+  if (words.length === 0) return { error: 'Name what the picture is of: viewport, selection, a frame, or ids and label codes separated by commas.' }
   const found = words.map(find)
   const several = words.filter((_, i) => found[i] === 'several')
   if (several.length > 0) return { error: `More than one frame on this board is named ${quoted(several)}. Name it by its label code or id.` }
