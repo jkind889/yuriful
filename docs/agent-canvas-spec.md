@@ -332,11 +332,17 @@ The card's width, colour, alignment, paper and whole-card font stay in the board
 
 **Left for the plan to settle and report.** How a board file refers to a note, so that a rename reaches every board that shows it; the drawings of the name field and the picker, which go to the owner before anything is built.
 
-### 10.2 Links across the vault (Slice 14): settled on 8 December 2026, and what is still open
+### 10.2 What the owner settled for Slice 14 (8 December 2026)
 
 **X1. A `[[Pressing notes]]` link on a card takes you to a card of that note, as a link in Obsidian takes you to the note.** On this board if it has one; otherwise on the board that has it, with a short list when several do. A note that is on no board offers "Add note here". It is followed by the gesture that follows a link to a frame today (Ctrl or Cmd and a click on a text that is not being edited). Not chosen: a side panel that opens and edits the note without placing it.
 
-**Still open with the owner.** What happens to links when a note or a frame is renamed inside Yuriful; whether the wire tool may join cards, and whether a wire between two cards counts as a link; what a link to a note that does not exist does; where a person sees what links to a note.
+**X2. Renaming a note or a frame inside Yuriful rewrites the links to it everywhere at once,** as Obsidian does. Only the link changes in each file (rule 66). Not chosen: leaving them to show as broken.
+
+**X3. The wire tool also joins cards, and a wire between two cards counts as a link.** Draw a wire from "Pressing notes" to "Proof schedule" and "Proof schedule" lists "Pressing notes" among the things that link to it. Nothing is written into either note's words. Not chosen: a wire that is only a drawn line; a wire that writes `[[Proof schedule]]` into the note. A switch that draws lines for links already written in the words was offered alongside and not taken up; it can be added later without breaking anything stored.
+
+**X4. A link to a note that does not exist yet is shown dimmer, and following it makes the note,** as in Obsidian. The new note's card is put beside the card you clicked. Not chosen: a broken link that does nothing.
+
+**X5. What links to a note is listed in the selection panel.** With a note card selected, "Linked from" lists each note and card that links to it, wires included (X3), and each entry takes you there. Not chosen: a list only agents can ask for.
 
 ## 11. Images, pins and requests
 
