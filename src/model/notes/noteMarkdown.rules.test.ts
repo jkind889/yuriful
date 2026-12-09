@@ -534,6 +534,255 @@ describe('Rule 66 / N6 / M3: differential saving, structural edits, CRLF, and ov
   })
 })
 
+describe('Review regressions: differential writer, nested edits, structural guards, and parser safety', () => {
+  it('1. wrapped paragraph with cross-line formatting repairs broken tags/delimiters and preserves safe sibling lines on insert', () => {
+    // Cross-line <u>
+    const origU = readNoteMarkdown('<u>Warm\ngrain</u> sleeve\n')
+    const editU = structuredClone(origU)
+    if (editU.blocks[0]!.type === 'paragraph') {
+      editU.blocks[0]!.content = [
+        { text: 'Warm', underline: true },
+        { type: 'hardBreak', style: 'newline' },
+        { text: 'paper', underline: true },
+        { text: ' sleeve' },
+      ]
+    }
+    const outU = writeNoteMarkdown(editU, origU)
+    expect(outU).toBe('<u>Warm</u>\n<u>paper</u> sleeve\n')
+    const rereadU = readNoteMarkdown(outU)
+    expect(rereadU.blocks[0]!.type).toBe('paragraph')
+    expect(canonicalNoteBlocks(rereadU.blocks)).toEqual(canonicalNoteBlocks(editU.blocks))
+
+    // Cross-line <span data-font> and **bold**
+    for (const [src, runMark] of [
+      ['<span data-font="Playfair Display">Warm\ngrain</span> sleeve\n', { font: 'display' as const }],
+      ['**Warm\ngrain** sleeve\n', { bold: true as const }],
+    ] as const) {
+      const orig = readNoteMarkdown(src)
+      const edit = structuredClone(orig)
+      if (edit.blocks[0]!.type === 'paragraph') {
+        edit.blocks[0]!.content = [
+          { text: 'Warm', ...runMark },
+          { type: 'hardBreak', style: 'newline' },
+          { text: 'paper', ...runMark },
+          { text: ' sleeve' },
+        ]
+      }
+      const out = writeNoteMarkdown(edit, orig)
+      const reread = readNoteMarkdown(out)
+      expect(reread.blocks[0]!.type).toBe('paragraph')
+      expect(canonicalNoteBlocks(reread.blocks)).toEqual(canonicalNoteBlocks(edit.blocks))
+    }
+
+    // Cross-line <u> above an untouched styled sibling line keeps the untouched sibling verbatim
+    const origMix = readNoteMarkdown('<u>Warm\ngrain</u> sleeve\nKeep _this_\n')
+    const editMix = structuredClone(origMix)
+    if (editMix.blocks[0]!.type === 'paragraph') {
+      editMix.blocks[0]!.content = [
+        { text: 'Warm', underline: true },
+        { type: 'hardBreak', style: 'newline' },
+        { text: 'paper', underline: true },
+        { text: ' sleeve' },
+        { type: 'hardBreak', style: 'newline' },
+        { text: 'Keep ' },
+        { text: 'this', italic: true },
+      ]
+    }
+    const outMix = writeNoteMarkdown(editMix, origMix)
+    expect(outMix).toBe('<u>Warm</u>\n<u>paper</u> sleeve\nKeep _this_\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outMix).blocks)).toEqual(canonicalNoteBlocks(editMix.blocks))
+
+    // Inserting a line into a wrapped paragraph keeps untouched sibling lines verbatim
+    const origIns = readNoteMarkdown('First _styled_ line\nSecond __bold__ line\n')
+    const editIns = structuredClone(origIns)
+    if (editIns.blocks[0]!.type === 'paragraph') {
+      editIns.blocks[0]!.content = [
+        { text: 'First ' },
+        { text: 'styled', italic: true },
+        { text: ' line' },
+        { type: 'hardBreak', style: 'newline' },
+        { text: 'Inserted middle' },
+        { type: 'hardBreak', style: 'newline' },
+        { text: 'Second ' },
+        { text: 'bold', bold: true },
+        { text: ' line' },
+      ]
+    }
+    const outIns = writeNoteMarkdown(editIns, origIns)
+    expect(outIns).toBe('First _styled_ line\nInserted middle\nSecond __bold__ line\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outIns).blocks)).toEqual(canonicalNoteBlocks(editIns.blocks))
+  })
+
+  it('2. CRLF code block edits produce zero \\r\\r\\n and indented code fences preserve leading indent', () => {
+    const srcCrlf = '~~~js\r\nfirst()\r\nsecond()\r\n~~~\r\n'
+    const origCrlf = readNoteMarkdown(srcCrlf)
+    const editCrlf = structuredClone(origCrlf)
+    if (editCrlf.blocks[0]!.type === 'codeBlock') {
+      editCrlf.blocks[0]!.text = editCrlf.blocks[0]!.text.replace('second()', 'third()')
+    }
+    const outCrlf = writeNoteMarkdown(editCrlf, origCrlf)
+    expect(outCrlf).toBe('~~~js\r\nfirst()\r\nthird()\r\n~~~\r\n')
+    expect(outCrlf.includes('\r\r\n')).toBe(false)
+    expect(canonicalNoteBlocks(readNoteMarkdown(outCrlf).blocks)).toEqual(canonicalNoteBlocks(editCrlf.blocks))
+
+    // Even if caller writes CRLF directly into cur.text, writer still emits clean CRLF
+    const editRawCrlf = structuredClone(origCrlf)
+    if (editRawCrlf.blocks[0]!.type === 'codeBlock') {
+      editRawCrlf.blocks[0]!.text = 'first()\r\nthird()'
+    }
+    expect(writeNoteMarkdown(editRawCrlf, origCrlf)).toBe('~~~js\r\nfirst()\r\nthird()\r\n~~~\r\n')
+
+    // Indented code fence preserves opening indent on opening line, code lines, and closing line
+    const srcIndent = '  ```js\n  first()\n   indented()\n  ```\n'
+    const origIndent = readNoteMarkdown(srcIndent)
+    const editIndent = structuredClone(origIndent)
+    if (editIndent.blocks[0]!.type === 'codeBlock') {
+      editIndent.blocks[0]!.text = 'updated()\n indented()'
+    }
+    const outIndent = writeNoteMarkdown(editIndent, origIndent)
+    expect(outIndent).toBe('  ```js\n  updated()\n   indented()\n  ```\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outIndent).blocks)).toEqual(canonicalNoteBlocks(editIndent.blocks))
+  })
+
+  it('3. checklist/list add and delete preserve untouched items and drop empty task items (N5)', () => {
+    const src = '* [X] Buy __LP__\n*  [ ] Play LP\n'
+    const orig = readNoteMarkdown(src)
+
+    // Add 3rd item: untouched items keep exact markers & formatting, new item adopts `* [ ] `
+    const added = structuredClone(orig)
+    if (added.blocks[0]!.type === 'taskList') {
+      added.blocks[0]!.items.push({ checked: false, blocks: [{ type: 'paragraph', content: [{ text: 'File receipt' }] }] })
+    }
+    const outAdded = writeNoteMarkdown(added, orig)
+    expect(outAdded).toBe('* [X] Buy __LP__\n*  [ ] Play LP\n* [ ] File receipt\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outAdded).blocks)).toEqual(canonicalNoteBlocks(added.blocks))
+
+    // Delete item 2: item 1 keeps `* [X]` and `__LP__` verbatim
+    const deleted = structuredClone(orig)
+    if (deleted.blocks[0]!.type === 'taskList') {
+      deleted.blocks[0]!.items.splice(1, 1)
+    }
+    const outDeleted = writeNoteMarkdown(deleted, orig)
+    expect(outDeleted).toBe('* [X] Buy __LP__\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outDeleted).blocks)).toEqual(canonicalNoteBlocks(deleted.blocks))
+
+    // Clearing text from a task item drops the empty item instead of writing `- [ ]`
+    const origTask = readNoteMarkdown('- [x] Buy\n- [ ] Play\n')
+    const cleared = structuredClone(origTask)
+    if (cleared.blocks[0]!.type === 'taskList') {
+      cleared.blocks[0]!.items[1]!.blocks = [{ type: 'paragraph' }]
+    }
+    const outCleared = writeNoteMarkdown(cleared, origTask)
+    expect(outCleared).toBe('- [x] Buy\n')
+    const rereadCleared = readNoteMarkdown(outCleared)
+    expect(rereadCleared.blocks).toHaveLength(1)
+    expect(rereadCleared.blocks[0]!.type).toBe('taskList')
+    if (rereadCleared.blocks[0]!.type === 'taskList') {
+      expect(rereadCleared.blocks[0]!.items).toHaveLength(1)
+    }
+
+    // Deleting item 0 of an ordered list keeps start=1 valid while preserving item formatting
+    const origOrd = readNoteMarkdown('1) First _one_\n2) Second _two_\n')
+    const delOrd = structuredClone(origOrd)
+    if (delOrd.blocks[0]!.type === 'orderedList') {
+      delOrd.blocks[0]!.items.splice(0, 1)
+    }
+    const outOrd = writeNoteMarkdown(delOrd, origOrd)
+    expect(outOrd).toBe('1) Second _two_\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outOrd).blocks)).toEqual(canonicalNoteBlocks(delOrd.blocks))
+  })
+
+  it('4. edits inside blockquotes preserve untouched nested list items and CRLF multiline HTML comments', () => {
+    // Nested list edit inside blockquote
+    const srcList = '> * One\n> * __Two__\n'
+    const origList = readNoteMarkdown(srcList)
+    const editList = structuredClone(origList)
+    if (editList.blocks[0]!.type === 'blockquote' && editList.blocks[0]!.blocks[0]!.type === 'bulletList') {
+      editList.blocks[0]!.blocks[0]!.items[0]!.blocks[0] = { type: 'paragraph', content: [{ text: 'First' }] }
+    }
+    const outList = writeNoteMarkdown(editList, origList)
+    expect(outList).toBe('> * First\n> * __Two__\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outList).blocks)).toEqual(canonicalNoteBlocks(editList.blocks))
+
+    // Deleting child in CRLF quote containing multiline HTML comment keeps comment verbatim without double `> ` or `\r\r\n`
+    const srcComment = '> Before\r\n>\r\n> <!--\r\n> note\r\n> -->\r\n>\r\n> After\r\n'
+    const origComment = readNoteMarkdown(srcComment)
+    const editComment = structuredClone(origComment)
+    if (editComment.blocks[0]!.type === 'blockquote') {
+      editComment.blocks[0]!.blocks.splice(0, 1)
+    }
+    const outComment = writeNoteMarkdown(editComment, origComment)
+    expect(outComment).toBe('> <!--\r\n> note\r\n> -->\r\n>\r\n> After\r\n')
+    expect(outComment.includes('\r\r\n')).toBe(false)
+    const rereadComment = readNoteMarkdown(outComment)
+    expect(rereadComment.blocks).toHaveLength(1)
+    expect(rereadComment.blocks[0]!.type).toBe('blockquote')
+    expect(canonicalNoteBlocks(rereadComment.blocks)).toEqual(canonicalNoteBlocks(editComment.blocks))
+  })
+
+  it('6. structural saves prevent frontmatter hijack, adjacent list merging, and unclosed fence swallowing', () => {
+    // 6A: Opening `---` divider rewritten to `***` when document is edited (e.g. appending another divider)
+    const origDiv = readNoteMarkdown('---\n\nSides A and B\n')
+    const editDiv = structuredClone(origDiv)
+    editDiv.blocks.push({ type: 'divider' })
+    const outDiv = writeNoteMarkdown(editDiv, origDiv)
+    expect(outDiv).toBe('***\n\nSides A and B\n\n---\n')
+    const rereadDiv = readNoteMarkdown(outDiv)
+    expect(rereadDiv.blocks.map((b) => b.type)).toEqual(['divider', 'paragraph', 'divider'])
+
+    // 6B: Deleting divider between two same-kind lists switches the second list's marker so they stay separate
+    const origOrd = readNoteMarkdown('1. Side _A_\n\n---\n\n1. Side _B_\n')
+    const delOrdDiv = structuredClone(origOrd)
+    delOrdDiv.blocks.splice(1, 1)
+    const outOrd = writeNoteMarkdown(delOrdDiv, origOrd)
+    expect(outOrd).toBe('1. Side _A_\n\n1) Side _B_\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outOrd).blocks)).toEqual(canonicalNoteBlocks(delOrdDiv.blocks))
+
+    const origBul = readNoteMarkdown('- Side A\n\n---\n\n- Side B\n')
+    const delBulDiv = structuredClone(origBul)
+    delBulDiv.blocks.splice(1, 1)
+    const outBul = writeNoteMarkdown(delBulDiv, origBul)
+    expect(outBul).toBe('- Side A\n\n* Side B\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outBul).blocks)).toEqual(canonicalNoteBlocks(delBulDiv.blocks))
+
+    const origTask = readNoteMarkdown('- [ ] Side A\n\n---\n\n- [ ] Side B\n')
+    const delTaskDiv = structuredClone(origTask)
+    delTaskDiv.blocks.splice(1, 1)
+    const outTask = writeNoteMarkdown(delTaskDiv, origTask)
+    expect(outTask).toBe('- [ ] Side A\n\n* [ ] Side B\n')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outTask).blocks)).toEqual(canonicalNoteBlocks(delTaskDiv.blocks))
+
+    // 6C: Appending a block after an imported unclosed code fence closes the fence before the separator
+    const origUnclosed = readNoteMarkdown('```js\ncode')
+    const editUnclosed = structuredClone(origUnclosed)
+    editUnclosed.blocks.push({ type: 'paragraph', content: [{ text: 'Review notes' }] })
+    const outUnclosed = writeNoteMarkdown(editUnclosed, origUnclosed)
+    expect(outUnclosed).toBe('```js\ncode\n```\n\nReview notes')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outUnclosed).blocks)).toEqual(canonicalNoteBlocks(editUnclosed.blocks))
+
+    // 1-line unclosed fence followed by a new paragraph
+    const origOneLine = readNoteMarkdown('```js')
+    const editOneLine = structuredClone(origOneLine)
+    editOneLine.blocks.push({ type: 'paragraph', content: [{ text: 'Review notes' }] })
+    const outOneLine = writeNoteMarkdown(editOneLine, origOneLine)
+    expect(outOneLine).toBe('```js\n```\n\nReview notes')
+    expect(canonicalNoteBlocks(readNoteMarkdown(outOneLine).blocks)).toEqual(canonicalNoteBlocks(editOneLine.blocks))
+  })
+
+  it('8. prototype-key data-font values do not crash readNoteMarkdown and fall back safely to rawBlock', () => {
+    for (const attr of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const src = `<span data-font="${attr}">Sleeve notes</span>`
+      const doc = readNoteMarkdown(src)
+      expect(doc.blocks).toHaveLength(1)
+      expect(doc.blocks[0]!.type).toBe('rawBlock')
+      if (doc.blocks[0]!.type === 'rawBlock') {
+        expect(doc.blocks[0]!.kind).toBe('inlineHtml')
+      }
+      expect(writeNoteMarkdown(doc)).toBe(src)
+    }
+  })
+})
+
 describe('M2: 200-seed round-trip property sweep', () => {
   const FONTS: readonly FontId[] = ['sans', 'serif', 'mono', 'hand', 'display']
   const WORDS = ['alpha', 'beta', 'grain', 'sleeve', '2026', 'cover', 'track', 'note', 'warm', 'matte', 'a_b', '100%']

@@ -1,8 +1,8 @@
 import type { BlockNode, FontId, InlineRun } from '../types.ts'
-import { canonicalNoteBlock, canonicalNoteBlocks, fontIdToNoteAttr, sameNoteRunFormat } from './noteMarkdown.ts'
+import { canonicalNoteBlock, canonicalNoteBlocks, fontIdToNoteAttr, readNoteMarkdown, sameNoteRunFormat } from './noteMarkdown.ts'
 import { lcsStringMatches } from './noteMerge.ts'
 import { isHardBreak } from './types.ts'
-import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline, NoteRun, NoteTaskItem } from './types.ts'
+import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline, NoteListItem, NoteRun, NoteTaskItem } from './types.ts'
 
 /** Differential Markdown writer for Yuriful notes (Spec rules 63, 65, 66, T2, T4; Plan N2–N6). */
 
@@ -20,6 +20,11 @@ function splitLinesWithEol(text: string): SourceLine[] {
 
 const joinSourceLines = (lines: readonly SourceLine[]): string => lines.map((l) => l.text + l.eol).join('')
 const stripLastEol = (s: string): string => s.replace(/(?:\r\n|\n|\r)$/, '')
+const normalizeLf = (s: string): string => s.replace(/\r\n|\r/g, '\n')
+const toEol = (s: string, eol: string): string => {
+  const lf = normalizeLf(s)
+  return eol === '\n' ? lf : lf.replace(/\n/g, eol)
+}
 const blockKey = (b: NoteBlock): string => JSON.stringify(canonicalNoteBlock(b))
 const sameBlock = (a: NoteBlock, b: NoteBlock): boolean => blockKey(a) === blockKey(b)
 const sameBlocks = (a: readonly NoteBlock[], b: readonly NoteBlock[]): boolean => a.length === b.length && a.every((v, i) => sameBlock(v, b[i]!))
@@ -209,32 +214,45 @@ function fenceForCode(text: string, char: '`' | '~' = '`', minLen = 3): string {
   return char.repeat(maxRun + 1)
 }
 
-function writeCodeBlockFresh(text: string, fence?: CodeFenceMeta): string {
-  const m = fence ? /^([ ]{0,3})(`{3,}|~{3,})(.*)$/.exec(fence.open) : null
+function closingFenceFor(fence: CodeFenceMeta, rawText: string): string {
+  const text = normalizeLf(rawText)
+  const openRaw = fence.open.replace(/\r+$/, '')
+  const m = /^([ ]{0,3})(`{3,}|~{3,})/.exec(openRaw)
+  if (!m) return fenceForCode(text)
+  const needed = fenceForCode(text, m[2]![0] as '`' | '~', m[2]!.length)
+  return `${m[1]!}${needed}`
+}
+
+function writeCodeBlockFresh(rawText: string, fence?: CodeFenceMeta, forceClose = false): string {
+  const text = normalizeLf(rawText)
+  const openRaw = fence?.open.replace(/\r+$/, '')
+  const closeRaw = fence && fence.close !== null ? fence.close.replace(/\r+$/, '') : null
+  const m = openRaw !== undefined ? /^([ ]{0,3})(`{3,}|~{3,})(.*)$/.exec(openRaw) : null
+  const indent = m ? m[1]! : ''
+  const fenceChar = (m ? m[2]![0] : '`') as '`' | '~'
+  const minLen = m ? m[2]!.length : 3
+  const needed = fenceForCode(text, fenceChar, minLen)
   const open = m
-    ? (() => {
-        const needed = fenceForCode(text, m[2]![0] as '`' | '~', m[2]!.length)
-        return needed.length === m[2]!.length ? fence!.open : `${m[1]!}${needed}${m[3]!}`
-      })()
-    : fenceForCode(text)
+    ? (needed.length === m[2]!.length ? openRaw! : `${indent}${needed}${m[3]!}`)
+    : needed
   const close = m
-    ? fence!.close !== null
-      ? (() => {
-          const needed = fenceForCode(text, m[2]![0] as '`' | '~', m[2]!.length)
-          return needed.length === m[2]!.length ? fence!.close : `${m[1]!}${needed}`
-        })()
-      : null
+    ? closeRaw !== null
+      ? (needed.length === m[2]!.length ? closeRaw : `${indent}${needed}`)
+      : forceClose
+        ? `${indent}${needed}`
+        : null
     : open
   if (text === '') return close !== null ? `${open}\n${close}` : open
   if (text === '\n') return close !== null ? `${open}\n\n\n${close}` : `${open}\n\n`
-  return close !== null ? `${open}\n${text}\n${close}` : `${open}\n${text}`
+  const body = indent ? text.split('\n').map((l) => (l === '' ? '' : indent + l)).join('\n') : text
+  return close !== null ? `${open}\n${body}\n${close}` : `${open}\n${body}`
 }
 
 const indentLines = (text: string, first: string, rest: string): string =>
   text.split('\n').map((l, i) => (i === 0 ? (l === '' ? first.trimEnd() : first + l) : l === '' ? '' : rest + l)).join('\n')
 const isUnorderedLike = (b: NoteBlock | undefined) => b?.type === 'bulletList' || b?.type === 'taskList'
 
-interface ListStyleCtx { bulletChar: '-' | '*'; orderedDelim: '.' | ')'; firstTopLevel: boolean }
+interface ListStyleCtx { bulletChar: '-' | '*'; orderedDelim: '.' | ')'; firstTopLevel: boolean; forceCloseCode?: boolean }
 
 function writeListItemFresh(marker: string, blocks: readonly NoteBlock[], isBullet: boolean, isTask: boolean): string {
   const indent = ' '.repeat(isTask ? 2 : marker.length)
@@ -245,7 +263,7 @@ function writeListItemFresh(marker: string, blocks: readonly NoteBlock[], isBull
     bTog = isUnorderedLike(blk) && isUnorderedLike(prev) ? !bTog : isUnorderedLike(blk) ? bTog : false
     oTog = blk.type === 'orderedList' && prev?.type === 'orderedList' ? !oTog : blk.type === 'orderedList' ? oTog : false
     if (idx === 0 && blk.type === 'paragraph') return writeParagraphLines(blk.content, isBullet).join('\n')
-    return writeSingleBlockFresh(blk, { bulletChar: bTog ? '*' : '-', orderedDelim: oTog ? ')' : '.', firstTopLevel: false })
+    return writeSingleBlockFresh(blk, { bulletChar: bTog ? '*' : '-', orderedDelim: oTog ? ')' : '.', firstTopLevel: false, forceCloseCode: idx < blocks.length - 1 })
   })
   if (blocks[0]?.type === 'divider' && !isTask) return `${marker.trimEnd()}\n${indentLines(rendered.join('\n\n'), indent, indent)}`
   let out = indentLines(rendered[0] ?? '', marker, indent)
@@ -257,7 +275,7 @@ function writeSingleBlockFresh(b: NoteBlock, style: ListStyleCtx): string {
   switch (b.type) {
     case 'rawBlock':
     case 'htmlComment':
-      return b.text
+      return normalizeLf(b.text)
     case 'noteImage':
       return b.raw || `![${b.alt.replace(/([[\]])/g, '\\$1')}](${formatDest(b.src)})`
     case 'paragraph':
@@ -269,7 +287,7 @@ function writeSingleBlockFresh(b: NoteBlock, style: ListStyleCtx): string {
     case 'divider':
       return style.firstTopLevel ? '***' : '---'
     case 'codeBlock':
-      return writeCodeBlockFresh(b.text, b.fence)
+      return writeCodeBlockFresh(b.text, b.fence, style.forceCloseCode)
     case 'blockquote':
       return writeBlocksFresh(b.blocks, false).split('\n').map((l) => (l === '' ? '>' : `> ${l}`)).join('\n')
     case 'bulletList': {
@@ -303,7 +321,7 @@ function writeBlocksFresh(blocks: readonly NoteBlock[], topLevel: boolean): stri
     const prev = i > 0 ? list[i - 1] : undefined
     bTog = isUnorderedLike(b) && isUnorderedLike(prev) ? !bTog : isUnorderedLike(b) ? bTog : false
     oTog = b.type === 'orderedList' && prev?.type === 'orderedList' ? !oTog : b.type === 'orderedList' ? oTog : false
-    const rendered = writeSingleBlockFresh(b, { bulletChar: bTog ? '*' : '-', orderedDelim: oTog ? ')' : '.', firstTopLevel: topLevel && i === 0 })
+    const rendered = writeSingleBlockFresh(b, { bulletChar: bTog ? '*' : '-', orderedDelim: oTog ? ')' : '.', firstTopLevel: topLevel && i === 0, forceCloseCode: i < list.length - 1 })
     if (rendered !== '') chunks.push(rendered)
   }
   return chunks.join('\n\n')
@@ -314,19 +332,169 @@ function writeBlocksFresh(blocks: readonly NoteBlock[], topLevel: boolean): stri
 const sliceBlockText = (origLines: readonly SourceLine[], b: NoteBlock): string | null =>
   b.span ? stripLastEol(joinSourceLines(origLines.slice(b.span.startLine, b.span.endLine))) : null
 
-function rewriteEditedParagraph(cur: Extract<NoteBlock, { type: 'paragraph' }>, orig: Extract<NoteBlock, { type: 'paragraph' }>, origLines: readonly SourceLine[], eol: string): string | null {
+const firstOrderedDelim = (text: string): '.' | ')' | null => {
+  const m = /^[ \t]*\d{1,9}([.)])/.exec(text)
+  return m ? (m[1] as '.' | ')') : null
+}
+const firstBulletChar = (text: string): '-' | '*' | '+' | null => {
+  const m = /^[ \t]*([-*+])(?=[ \t])/.exec(text)
+  return m ? (m[1] as '-' | '*' | '+') : null
+}
+const oppositeBullet = (ch: '-' | '*' | '+'): '-' | '*' => (ch === '-' ? '*' : '-')
+const oppositeOrdered = (ch: '.' | ')'): '.' | ')' => (ch === '.' ? ')' : '.')
+
+function switchListLineMarker(line: string, ordered: boolean, targetChar: '-' | '*' | '.' | ')', inQuote = false): string {
+  const qp = inQuote ? (/^([ \t]*>[ \t]?)/.exec(line)?.[1] ?? '') : ''
+  const rest = qp ? line.slice(qp.length) : line
+  const switched = ordered
+    ? rest.replace(/^([ \t]*\d{1,9})[.)]([ \t]+)/, `$1${targetChar}$2`)
+    : rest.replace(/^([ \t]*)[-*+]([ \t]+)/, `$1${targetChar}$2`)
+  return qp + switched
+}
+
+function switchPreservedListMarkers(
+  text: string,
+  origList: Extract<NoteBlock, { type: 'bulletList' | 'orderedList' | 'taskList' }>,
+  targetChar: '-' | '*' | '.' | ')',
+  eol: string,
+  inQuote = false,
+): string {
+  if (!origList.span) return text
+  const lines = normalizeLf(text).split('\n')
+  const baseLine = origList.span.startLine
+  const ordered = origList.type === 'orderedList'
+  for (const item of origList.items) {
+    if (!item.span) continue
+    const rel = item.span.startLine - baseLine
+    if (rel >= 0 && rel < lines.length) lines[rel] = switchListLineMarker(lines[rel]!, ordered, targetChar, inQuote)
+  }
+  return lines.join(eol)
+}
+
+interface EmittedBlock {
+  text: string
+  origIdx: number | null
+  block: NoteBlock
+}
+
+function computeListCollision(
+  curBlock: NoteBlock,
+  curOrigIdx: number | null,
+  prevEmitted: EmittedBlock | undefined,
+  inQuote: boolean,
+  firstTopLevel: boolean,
+  forceCloseCode: boolean,
+): { style: ListStyleCtx; collidePrevMarker?: '-' | '*' | '+' | '.' | ')' } {
+  let bulletChar: '-' | '*' = '-'
+  let orderedDelim: '.' | ')' = '.'
+  let collidePrevMarker: '-' | '*' | '+' | '.' | ')' | undefined
+
+  if (prevEmitted) {
+    const prevFirst = inQuote ? prevEmitted.text.replace(/^[ \t]*>[ \t]?/, '') : prevEmitted.text
+    const consecutiveOrig = prevEmitted.origIdx !== null && curOrigIdx !== null && curOrigIdx === prevEmitted.origIdx + 1
+    if (curBlock.type === 'orderedList' && prevEmitted.block.type === 'orderedList') {
+      const prevD = firstOrderedDelim(prevFirst) ?? '.'
+      orderedDelim = oppositeOrdered(prevD)
+      collidePrevMarker = prevD
+    } else if (isUnorderedLike(curBlock) && isUnorderedLike(prevEmitted.block)) {
+      const prevB = firstBulletChar(prevFirst) ?? '-'
+      bulletChar = oppositeBullet(prevB)
+      if (prevEmitted.block.type === curBlock.type || !consecutiveOrig) {
+        collidePrevMarker = prevB
+      }
+    }
+  }
+
+  return { style: { bulletChar, orderedDelim, firstTopLevel, forceCloseCode }, collidePrevMarker }
+}
+
+function matchBlockLists(
+  curBlocks: readonly NoteBlock[],
+  origBlocks: readonly NoteBlock[],
+): { exactMatch: Array<number | null>; editPair: Array<number | null> } {
+  const newKeys = curBlocks.map(blockKey)
+  const origKeys = origBlocks.map(blockKey)
+  const exactMatch = new Array<number | null>(curBlocks.length).fill(null)
+  const origUsed = new Array<boolean>(origBlocks.length).fill(false)
+
+  for (const [ni, oi] of lcsStringMatches(newKeys, origKeys)) { exactMatch[ni] = oi; origUsed[oi] = true }
+  for (let ni = 0; ni < curBlocks.length; ni++) {
+    if (exactMatch[ni] !== null) continue
+    const oi = origKeys.findIndex((k, idx) => !origUsed[idx] && k === newKeys[ni])
+    if (oi >= 0) { exactMatch[ni] = oi; origUsed[oi] = true }
+  }
+  const editPair = new Array<number | null>(curBlocks.length).fill(null)
+  for (let ni = 0; ni < curBlocks.length; ni++) {
+    if (exactMatch[ni] !== null) continue
+    let bestOi: number | null = ni < origBlocks.length && !origUsed[ni] && origBlocks[ni]!.type === curBlocks[ni]!.type ? ni : null
+    if (bestOi === null) {
+      let bestDist = Infinity
+      for (let oi = 0; oi < origBlocks.length; oi++) {
+        if (!origUsed[oi] && origBlocks[oi]!.type === curBlocks[ni]!.type && Math.abs(oi - ni) < bestDist) {
+          bestDist = Math.abs(oi - ni); bestOi = oi
+        }
+      }
+    }
+    if (bestOi !== null) { editPair[ni] = bestOi; origUsed[bestOi] = true }
+  }
+  return { exactMatch, editPair }
+}
+
+function logicalLineKey(l: LogicalLine): string {
+  return JSON.stringify([canonicalNoteBlock({ type: 'paragraph', content: l.runs }), l.breakAfter ?? 'newline'])
+}
+
+function paragraphParsesSameAs(candidateLf: string, expected: NoteBlock): boolean {
+  const parsed = readNoteMarkdown(candidateLf)
+  return parsed.blocks.length === 1 && sameBlock(parsed.blocks[0]!, expected)
+}
+
+function isSelfContainedRawLine(rawLine: string, freshLine: string, hasBreakAfter: boolean): boolean {
+  const suffix = hasBreakAfter ? '\nprobe' : ''
+  const expected = readNoteMarkdown(freshLine + suffix)
+  if (expected.blocks.length !== 1) return false
+  return paragraphParsesSameAs(rawLine + suffix, expected.blocks[0]!)
+}
+
+function rewriteEditedParagraph(
+  cur: Extract<NoteBlock, { type: 'paragraph' }>,
+  orig: Extract<NoteBlock, { type: 'paragraph' }>,
+  origLines: readonly SourceLine[],
+  eol: string,
+  inBulletFirst = false,
+): string | null {
   if (!orig.span) return null
   const origL = splitIntoLogicalLines(orig.content)
   const curL = splitIntoLogicalLines(cur.content)
   const rawSlice = origLines.slice(orig.span.startLine, orig.span.endLine)
-  if (origL.length !== rawSlice.length || curL.length !== origL.length) return null
-  return curL
-    .map((cl, idx) =>
-      JSON.stringify(cl.runs) === JSON.stringify(origL[idx]!.runs) && (cl.breakAfter ?? 'newline') === (origL[idx]!.breakAfter ?? 'newline')
-        ? rawSlice[idx]!.text
-        : writeLineRuns(cl.runs, 'paragraph', false) + breakSuffix(cl.breakAfter),
-    )
-    .join(eol)
+  if (origL.length !== rawSlice.length) return null
+
+  const freshLines = curL.map((cl, idx) => writeLineRuns(cl.runs, 'paragraph', idx === 0 && inBulletFirst) + breakSuffix(cl.breakAfter))
+  const expectedDoc = readNoteMarkdown(freshLines.join('\n'))
+  if (expectedDoc.blocks.length !== 1) return null
+  const expectedBlock = expectedDoc.blocks[0]!
+
+  const matchedOrig = new Array<number | null>(curL.length).fill(null)
+  for (const [ci, oi] of lcsStringMatches(curL.map(logicalLineKey), origL.map(logicalLineKey))) {
+    matchedOrig[ci] = oi
+  }
+
+  const candidateLines = curL.map((_, ci) => (matchedOrig[ci] !== null ? rawSlice[matchedOrig[ci]!]!.text : freshLines[ci]!))
+  if (paragraphParsesSameAs(candidateLines.join('\n'), expectedBlock)) {
+    return candidateLines.join(eol)
+  }
+
+  const repairedLines = curL.map((cl, ci) => {
+    const oi = matchedOrig[ci] ?? null
+    if (oi === null) return freshLines[ci]!
+    const raw = rawSlice[oi]!.text
+    return isSelfContainedRawLine(raw, freshLines[ci]!, cl.breakAfter !== null) ? raw : freshLines[ci]!
+  })
+  if (paragraphParsesSameAs(repairedLines.join('\n'), expectedBlock)) {
+    return repairedLines.join(eol)
+  }
+
+  return freshLines.join(eol)
 }
 
 function rewriteEditedList(
@@ -334,76 +502,243 @@ function rewriteEditedList(
   orig: Extract<NoteBlock, { type: 'bulletList' | 'orderedList' | 'taskList' }>,
   origLines: readonly SourceLine[],
   eol: string,
+  forceMarker?: '-' | '*' | '.' | ')',
 ): string | null {
-  if (!orig.span || cur.type !== orig.type || cur.items.length !== orig.items.length) return null
+  const isTask = cur.type === 'taskList'
+  const curItems: ReadonlyArray<NoteListItem | NoteTaskItem> = isTask
+    ? cur.items.filter((it) => !isEmptyTaskItem(it))
+    : cur.items
+  if (curItems.length === 0) return ''
+  if (!orig.span || cur.type !== orig.type) return null
   if (cur.type === 'orderedList' && orig.type === 'orderedList' && (cur.start ?? 1) !== (orig.start ?? 1)) return null
-  const chunks: string[] = []
-  let cursor = orig.span.startLine
-  for (let i = 0; i < cur.items.length; i++) {
-    const oItem = orig.items[i]!
-    const cItem = cur.items[i]!
-    if (!oItem.span) return null
-    if (oItem.span.startLine > cursor) chunks.push(joinSourceLines(origLines.slice(cursor, oItem.span.startLine)))
-    const itemLines = origLines.slice(oItem.span.startLine, oItem.span.endLine)
-    const isTask = cur.type === 'taskList'
-    if ((!isTask || (oItem as NoteTaskItem).checked === (cItem as NoteTaskItem).checked) && sameBlocks(cItem.blocks, oItem.blocks)) {
-      chunks.push(joinSourceLines(itemLines))
-      cursor = oItem.span.endLine
-      continue
+  if (!orig.items.every((it) => it.span)) return null
+
+  const itemKey = (it: NoteListItem | NoteTaskItem): string =>
+    isTask
+      ? JSON.stringify({ checked: (it as NoteTaskItem).checked === true, blocks: canonicalNoteBlocks(it.blocks) })
+      : JSON.stringify(canonicalNoteBlocks(it.blocks))
+
+  const curKeys = curItems.map(itemKey)
+  const origKeys = orig.items.map(itemKey)
+  const exactMatch = new Array<number | null>(curItems.length).fill(null)
+  const origUsed = new Array<boolean>(orig.items.length).fill(false)
+
+  for (const [ci, oi] of lcsStringMatches(curKeys, origKeys)) { exactMatch[ci] = oi; origUsed[oi] = true }
+  for (let ci = 0; ci < curItems.length; ci++) {
+    if (exactMatch[ci] !== null) continue
+    const oi = origKeys.findIndex((k, idx) => !origUsed[idx] && k === curKeys[ci])
+    if (oi >= 0) { exactMatch[ci] = oi; origUsed[oi] = true }
+  }
+
+  const editPair = new Array<number | null>(curItems.length).fill(null)
+  if (isTask) {
+    for (let ci = 0; ci < curItems.length; ci++) {
+      if (exactMatch[ci] !== null) continue
+      const oi = orig.items.findIndex((oIt, idx) => !origUsed[idx] && sameBlocks(curItems[ci]!.blocks, oIt.blocks))
+      if (oi >= 0) { editPair[ci] = oi; origUsed[oi] = true }
     }
-    const baseMarker = oItem.markerPrefix ?? (isTask ? '- [ ] ' : '- ')
-    const contPrefix = oItem.contPrefix ?? '  '
-    const marker = isTask ? baseMarker.replace(/\[[ xX]\]/, (cItem as NoteTaskItem).checked ? '[x]' : '[ ]') : baseMarker
-    const firstSpan = oItem.blocks[0]?.span
-    if (cItem.blocks.length === oItem.blocks.length && firstSpan && cItem.blocks.every((b, k) => k === 0 || sameBlock(b, oItem.blocks[k]!))) {
-      const fb = cItem.blocks[0]!
-      if (fb.type === 'paragraph' || fb.type === 'heading') {
-        const rendered = fb.type === 'heading' ? writeSingleBlockFresh(fb, { bulletChar: '-', orderedDelim: '.', firstTopLevel: false }) : writeParagraphLines(fb.content, cur.type === 'bulletList').join('\n')
-        chunks.push(indentLines(rendered, marker, contPrefix).replace(/\n/g, eol) + (origLines[firstSpan.endLine - 1]?.eol ?? ''))
-        if (firstSpan.endLine < oItem.span.endLine) chunks.push(joinSourceLines(origLines.slice(firstSpan.endLine, oItem.span.endLine)))
-        cursor = oItem.span.endLine
-        continue
+  }
+  for (let ci = 0; ci < curItems.length; ci++) {
+    if (exactMatch[ci] !== null || editPair[ci] !== null) continue
+    let bestOi: number | null = ci < orig.items.length && !origUsed[ci] ? ci : null
+    if (bestOi === null) {
+      let bestDist = Infinity
+      for (let oi = 0; oi < orig.items.length; oi++) {
+        if (!origUsed[oi] && Math.abs(oi - ci) < bestDist) { bestDist = Math.abs(oi - ci); bestOi = oi }
       }
     }
-    chunks.push(writeListItemFresh(marker, cItem.blocks, cur.type === 'bulletList', isTask).replace(/\n/g, eol) + (itemLines[itemLines.length - 1]?.eol ?? ''))
-    cursor = oItem.span.endLine
+    if (bestOi !== null) { editPair[ci] = bestOi; origUsed[bestOi] = true }
   }
-  if (cursor < orig.span.endLine) chunks.push(joinSourceLines(origLines.slice(cursor, orig.span.endLine)))
-  return stripLastEol(chunks.join(''))
+
+  const isLoose =
+    curItems.some((it) => it.blocks.length > 1) ||
+    orig.items.some((it, idx) => idx + 1 < orig.items.length && it.span!.endLine < orig.items[idx + 1]!.span!.startLine)
+
+  const samplePrefix = orig.items[0]?.markerPrefix ?? (cur.type === 'orderedList' ? '1. ' : isTask ? '- [ ] ' : '- ')
+  const orderedSampleMatch = /^([ \t]*)\d+([.)])([ \t]+)$/.exec(samplePrefix)
+  const adoptedOrderedDelim = forceMarker === '.' || forceMarker === ')' ? forceMarker : (orderedSampleMatch?.[2] ?? '.')
+  const adoptedUnorderedBase =
+    forceMarker === '-' || forceMarker === '*' ? samplePrefix.replace(/^([ \t]*)[-*+]/, `$1${forceMarker}`) : samplePrefix
+
+  const fixFirstLine = (text: string, idx: number): string => {
+    let out = text
+    if (cur.type === 'orderedList' && idx === 0) {
+      const start = cur.start ?? 1
+      const m = /^([ \t]*)(\d+)([.)][ \t]+)/.exec(out)
+      if (m && Number(m[2]) !== start) out = `${m[1]!}${start}${m[3]!}${out.slice(m[0].length)}`
+    }
+    if (forceMarker) {
+      const nl = out.indexOf('\n')
+      const crlf = out.indexOf('\r\n')
+      const cut = crlf >= 0 && (nl < 0 || crlf < nl) ? crlf : nl
+      if (cut < 0) out = switchListLineMarker(out, cur.type === 'orderedList', forceMarker)
+      else out = switchListLineMarker(out.slice(0, cut), cur.type === 'orderedList', forceMarker) + out.slice(cut)
+    }
+    return out
+  }
+
+  const emitted: Array<{ text: string; origIdx: number | null }> = []
+  for (let i = 0; i < curItems.length; i++) {
+    const cItem = curItems[i]!
+    const ex = exactMatch[i]!
+    if (ex !== null) {
+      const oItem = orig.items[ex]!
+      const raw = stripLastEol(joinSourceLines(origLines.slice(oItem.span!.startLine, oItem.span!.endLine)))
+      emitted.push({ text: fixFirstLine(raw, i), origIdx: ex })
+      continue
+    }
+
+    const ep = editPair[i]!
+    if (ep !== null) {
+      const oItem = orig.items[ep]!
+      if (isTask && sameBlocks(cItem.blocks, oItem.blocks)) {
+        const raw = stripLastEol(joinSourceLines(origLines.slice(oItem.span!.startLine, oItem.span!.endLine)))
+        const toggled = raw.replace(/^([ \t]*[-*+][ \t]+)\[[ xX]\]/, `$1${(cItem as NoteTaskItem).checked ? '[x]' : '[ ]'}`)
+        emitted.push({ text: fixFirstLine(toggled, i), origIdx: ep })
+        continue
+      }
+      const baseMarker = oItem.markerPrefix ?? samplePrefix
+      const contPrefix = oItem.contPrefix ?? '  '
+      const marker = isTask ? baseMarker.replace(/\[[ xX]\]/, (cItem as NoteTaskItem).checked ? '[x]' : '[ ]') : baseMarker
+      const firstSpan = oItem.blocks[0]?.span
+      if (cItem.blocks.length === oItem.blocks.length && firstSpan && cItem.blocks.every((b, k) => k === 0 || sameBlock(b, oItem.blocks[k]!))) {
+        const fb = cItem.blocks[0]!
+        if (fb.type === 'paragraph' || fb.type === 'heading') {
+          const rendered = fb.type === 'heading'
+            ? writeSingleBlockFresh(fb, { bulletChar: '-', orderedDelim: '.', firstTopLevel: false })
+            : writeParagraphLines(fb.content, cur.type === 'bulletList').join('\n')
+          let itemText = toEol(indentLines(rendered, marker, contPrefix), eol)
+          if (firstSpan.endLine < oItem.span!.endLine) {
+            itemText += (origLines[firstSpan.endLine - 1]?.eol ?? eol) + stripLastEol(joinSourceLines(origLines.slice(firstSpan.endLine, oItem.span!.endLine)))
+          }
+          emitted.push({ text: fixFirstLine(itemText, i), origIdx: ep })
+          continue
+        }
+      }
+      const rendered = toEol(writeListItemFresh(marker, cItem.blocks, cur.type === 'bulletList', isTask), eol)
+      emitted.push({ text: fixFirstLine(rendered, i), origIdx: ep })
+      continue
+    }
+
+    const newMarker = cur.type === 'orderedList'
+      ? `${orderedSampleMatch?.[1] ?? ''}${(cur.start ?? 1) + i}${adoptedOrderedDelim}${orderedSampleMatch?.[3] ?? ' '}`
+      : isTask
+        ? adoptedUnorderedBase.replace(/\[[ xX]\]/, (cItem as NoteTaskItem).checked ? '[x]' : '[ ]')
+        : adoptedUnorderedBase
+    emitted.push({ text: toEol(writeListItemFresh(newMarker, cItem.blocks, cur.type === 'bulletList', isTask), eol), origIdx: null })
+  }
+
+  const parts: string[] = []
+  for (let i = 0; i < emitted.length; i++) {
+    if (i > 0) {
+      const prevIdx = emitted[i - 1]!.origIdx
+      const curIdx = emitted[i]!.origIdx
+      if (prevIdx !== null && curIdx === prevIdx + 1) {
+        const prevEnd = orig.items[prevIdx]!.span!.endLine
+        parts.push((origLines[prevEnd - 1]?.eol ?? eol) + joinSourceLines(origLines.slice(prevEnd, orig.items[curIdx]!.span!.startLine)))
+      } else {
+        parts.push(isLoose ? eol + eol : eol)
+      }
+    }
+    parts.push(emitted[i]!.text)
+  }
+  return parts.join('')
 }
 
 function rewriteEditedBlockquote(cur: Extract<NoteBlock, { type: 'blockquote' }>, orig: Extract<NoteBlock, { type: 'blockquote' }>, origLines: readonly SourceLine[], eol: string): string | null {
-  if (!orig.span || cur.blocks.length !== orig.blocks.length) return null
-  const chunks: string[] = []
-  let cursor = orig.span.startLine
-  for (let i = 0; i < cur.blocks.length; i++) {
-    const oChild = orig.blocks[i]!
-    const cChild = cur.blocks[i]!
-    if (!oChild.span) return null
-    if (oChild.span.startLine > cursor) chunks.push(joinSourceLines(origLines.slice(cursor, oChild.span.startLine)))
-    const childLines = origLines.slice(oChild.span.startLine, oChild.span.endLine)
-    if (sameBlock(cChild, oChild)) {
-      chunks.push(joinSourceLines(childLines))
+  if (!orig.span || !orig.blocks.every((b) => b.span)) return null
+  const curBlocks = cur.blocks.filter((b) => !(b.type === 'taskList' && b.items.every(isEmptyTaskItem)))
+  if (curBlocks.length === 0) return null
+
+  const { exactMatch, editPair } = matchBlockLists(curBlocks, orig.blocks)
+  const defaultPrefix = (orig.quotePrefixes?.[0] ?? '> ').replace(/\r+$/, '')
+  const emitted: EmittedBlock[] = []
+
+  for (let i = 0; i < curBlocks.length; i++) {
+    const b = curBlocks[i]!
+    const ex = exactMatch[i]!
+    const ep = editPair[i]!
+    const curOrigIdx = ex ?? ep
+    const forceCloseCode = i < curBlocks.length - 1
+    const { style, collidePrevMarker } = computeListCollision(b, curOrigIdx, emitted[emitted.length - 1], true, false, forceCloseCode)
+
+    if (ex !== null) {
+      const oChild = orig.blocks[ex]!
+      let text = stripLastEol(joinSourceLines(origLines.slice(oChild.span!.startLine, oChild.span!.endLine)))
+      if (collidePrevMarker && (oChild.type === 'bulletList' || oChild.type === 'orderedList' || oChild.type === 'taskList')) {
+        const firstUnquoted = text.replace(/^[ \t]*>[ \t]?/, '')
+        const curMarker = oChild.type === 'orderedList' ? firstOrderedDelim(firstUnquoted) : firstBulletChar(firstUnquoted)
+        if (curMarker === collidePrevMarker) {
+          const target = oChild.type === 'orderedList' ? style.orderedDelim : style.bulletChar
+          text = switchPreservedListMarkers(text, oChild, target, eol, true)
+        }
+      }
+      if (forceCloseCode && oChild.type === 'codeBlock' && oChild.fence && oChild.fence.close === null) {
+        const qp = (orig.quotePrefixes?.[ex] ?? defaultPrefix).replace(/\r+$/, '')
+        text += eol + qp + closingFenceFor(oChild.fence, oChild.text)
+      }
+      emitted.push({ text, origIdx: ex, block: b })
+    } else if (ep !== null) {
+      const oChild = orig.blocks[ep]!
+      const prefix = (orig.quotePrefixes?.[ep] ?? defaultPrefix).replace(/\r+$/, '')
+      const strippedLines = origLines.slice()
+      for (let k = oChild.span!.startLine; k < oChild.span!.endLine && k < strippedLines.length; k++) {
+        strippedLines[k] = { text: strippedLines[k]!.text.replace(/^[ \t]*>[ \t]?/, ''), eol: strippedLines[k]!.eol }
+      }
+      let forceMarker: '-' | '*' | '.' | ')' | undefined
+      if (collidePrevMarker && (oChild.type === 'bulletList' || oChild.type === 'orderedList' || oChild.type === 'taskList')) {
+        const sample = oChild.items[0]?.markerPrefix ?? ''
+        const curMarker = oChild.type === 'orderedList' ? firstOrderedDelim(sample) : firstBulletChar(sample)
+        if (curMarker === collidePrevMarker) forceMarker = oChild.type === 'orderedList' ? style.orderedDelim : style.bulletChar
+      }
+      const inner = rewriteBlockInPlace(b, oChild, strippedLines, eol, style, forceMarker)
+      if (inner !== '') {
+        const prefixed = normalizeLf(inner).split('\n').map((l) => (l === '' ? prefix.trimEnd() : prefix + l)).join(eol)
+        emitted.push({ text: prefixed, origIdx: ep, block: b })
+      }
     } else {
-      const prefix = orig.quotePrefixes?.[i] ?? '> '
-      const rendered = writeSingleBlockFresh(cChild, { bulletChar: '-', orderedDelim: '.', firstTopLevel: false })
-      chunks.push(rendered.split('\n').map((l) => (l === '' ? prefix.trimEnd() : prefix + l)).join(eol) + (childLines[childLines.length - 1]?.eol ?? ''))
+      const inner = writeSingleBlockFresh(b, style)
+      if (inner !== '') {
+        const prefixed = normalizeLf(inner).split('\n').map((l) => (l === '' ? defaultPrefix.trimEnd() : defaultPrefix + l)).join(eol)
+        emitted.push({ text: prefixed, origIdx: null, block: b })
+      }
     }
-    cursor = oChild.span.endLine
   }
-  if (cursor < orig.span.endLine) chunks.push(joinSourceLines(origLines.slice(cursor, orig.span.endLine)))
-  return stripLastEol(chunks.join(''))
+
+  if (emitted.length === 0) return defaultPrefix.trimEnd()
+  const parts: string[] = []
+  for (let i = 0; i < emitted.length; i++) {
+    if (i > 0) {
+      const prevIdx = emitted[i - 1]!.origIdx
+      const curIdx = emitted[i]!.origIdx
+      if (prevIdx !== null && curIdx === prevIdx + 1) {
+        const prevEnd = orig.blocks[prevIdx]!.span!.endLine
+        parts.push((origLines[prevEnd - 1]?.eol ?? eol) + joinSourceLines(origLines.slice(prevEnd, orig.blocks[curIdx]!.span!.startLine)))
+      } else {
+        parts.push(eol + defaultPrefix.trimEnd() + eol)
+      }
+    }
+    parts.push(emitted[i]!.text)
+  }
+  return parts.join('')
 }
 
-function rewriteBlockInPlace(cur: NoteBlock, orig: NoteBlock, origLines: readonly SourceLine[], eol: string, style: ListStyleCtx): string {
+function rewriteBlockInPlace(
+  cur: NoteBlock,
+  orig: NoteBlock,
+  origLines: readonly SourceLine[],
+  eol: string,
+  style: ListStyleCtx,
+  forceMarker?: '-' | '*' | '.' | ')',
+): string {
   if (cur.type === 'paragraph' && orig.type === 'paragraph') { const r = rewriteEditedParagraph(cur, orig, origLines, eol); if (r !== null) return r }
-  if (cur.type === 'codeBlock' && orig.type === 'codeBlock' && orig.fence) return writeCodeBlockFresh(cur.text, orig.fence).replace(/\n/g, eol)
+  if (cur.type === 'codeBlock' && orig.type === 'codeBlock' && orig.fence) return toEol(writeCodeBlockFresh(cur.text, orig.fence, style.forceCloseCode), eol)
   if ((cur.type === 'bulletList' || cur.type === 'orderedList' || cur.type === 'taskList') && cur.type === orig.type) {
-    const r = rewriteEditedList(cur, orig as typeof cur, origLines, eol)
+    const r = rewriteEditedList(cur, orig as typeof cur, origLines, eol, forceMarker)
     if (r !== null) return r
   }
   if (cur.type === 'blockquote' && orig.type === 'blockquote') { const r = rewriteEditedBlockquote(cur, orig, origLines, eol); if (r !== null) return r }
-  return writeSingleBlockFresh(cur, style).replace(/\n/g, eol)
+  return toEol(writeSingleBlockFresh(cur, style), eol)
 }
 
 // ---- Document writer ------------------------------------------------------------------------
@@ -416,7 +751,7 @@ export function writeNoteMarkdown(doc: NoteDocument, original?: NoteDocument): s
   if (origSource !== undefined && origBlocks && sameBlocks(doc.blocks, origBlocks)) return origSource
   if (origSource === undefined || !origBlocks) {
     const md = writeBlocksFresh(doc.blocks, true)
-    return (doc.eol ?? '\n') === '\r\n' ? md.replace(/\n/g, '\r\n') : md
+    return toEol(md, doc.eol ?? '\n')
   }
 
   const eol = ref?.eol ?? (origSource.includes('\r\n') ? '\r\n' : '\n')
@@ -424,55 +759,49 @@ export function writeNoteMarkdown(doc: NoteDocument, original?: NoteDocument): s
   const newBlocks = filterTopBlocks(doc.blocks)
   if (newBlocks.length === 0) return ''
 
-  const newKeys = newBlocks.map(blockKey)
-  const origKeys = origBlocks.map(blockKey)
-  const exactMatch = new Array<number | null>(newBlocks.length).fill(null)
-  const origUsed = new Array<boolean>(origBlocks.length).fill(false)
+  const { exactMatch, editPair } = matchBlockLists(newBlocks, origBlocks)
 
-  // 1. LCS in-order exact match, 2. Reorder exact match, 3. Same-type in-place edit pairing
-  for (const [ni, oi] of lcsStringMatches(newKeys, origKeys)) { exactMatch[ni] = oi; origUsed[oi] = true }
-  for (let ni = 0; ni < newBlocks.length; ni++) {
-    if (exactMatch[ni] !== null) continue
-    const oi = origKeys.findIndex((k, idx) => !origUsed[idx] && k === newKeys[ni])
-    if (oi >= 0) { exactMatch[ni] = oi; origUsed[oi] = true }
-  }
-  const editPair = new Array<number | null>(newBlocks.length).fill(null)
-  for (let ni = 0; ni < newBlocks.length; ni++) {
-    if (exactMatch[ni] !== null) continue
-    let bestOi: number | null = ni < origBlocks.length && !origUsed[ni] && origBlocks[ni]!.type === newBlocks[ni]!.type ? ni : null
-    if (bestOi === null) {
-      let bestDist = Infinity
-      for (let oi = 0; oi < origBlocks.length; oi++) {
-        if (!origUsed[oi] && origBlocks[oi]!.type === newBlocks[ni]!.type && Math.abs(oi - ni) < bestDist) {
-          bestDist = Math.abs(oi - ni); bestOi = oi
-        }
-      }
-    }
-    if (bestOi !== null) { editPair[ni] = bestOi; origUsed[bestOi] = true }
-  }
-
-  const emitted: Array<{ text: string; origIdx: number | null }> = []
-  let bTog = false
-  let oTog = false
+  const emitted: EmittedBlock[] = []
   for (let i = 0; i < newBlocks.length; i++) {
     const b = newBlocks[i]!
-    const prev = i > 0 ? newBlocks[i - 1] : undefined
-    bTog = isUnorderedLike(b) && isUnorderedLike(prev) ? !bTog : isUnorderedLike(b) ? bTog : false
-    oTog = b.type === 'orderedList' && prev?.type === 'orderedList' ? !oTog : b.type === 'orderedList' ? oTog : false
-    const style: ListStyleCtx = { bulletChar: bTog ? '*' : '-', orderedDelim: oTog ? ')' : '.', firstTopLevel: i === 0 }
-
     const ex = exactMatch[i]!
+    const ep = editPair[i]!
+    const curOrigIdx = ex ?? ep
+    const forceCloseCode = i < newBlocks.length - 1
+    const { style, collidePrevMarker } = computeListCollision(b, curOrigIdx, emitted[emitted.length - 1], false, i === 0, forceCloseCode)
+
     if (ex !== null) {
-      let text = sliceBlockText(origLines, origBlocks[ex]!) ?? writeSingleBlockFresh(b, style).replace(/\n/g, eol)
-      if (i === 0 && ex !== 0 && b.type === 'divider' && /^---/.test(text.trim())) text = '***'
-      emitted.push({ text, origIdx: ex })
-    } else if (editPair[i] !== null) {
-      emitted.push({ text: rewriteBlockInPlace(b, origBlocks[editPair[i]!]!, origLines, eol, style), origIdx: editPair[i]! })
+      const origBlock = origBlocks[ex]!
+      let text = sliceBlockText(origLines, origBlock) ?? toEol(writeSingleBlockFresh(b, style), eol)
+      if (i === 0 && b.type === 'divider' && /^---/.test(text.trim())) text = '***'
+      if (collidePrevMarker && (origBlock.type === 'bulletList' || origBlock.type === 'orderedList' || origBlock.type === 'taskList')) {
+        const curMarker = origBlock.type === 'orderedList' ? firstOrderedDelim(text) : firstBulletChar(text)
+        if (curMarker === collidePrevMarker) {
+          const target = origBlock.type === 'orderedList' ? style.orderedDelim : style.bulletChar
+          text = switchPreservedListMarkers(text, origBlock, target, eol)
+        }
+      }
+      if (forceCloseCode && origBlock.type === 'codeBlock' && origBlock.fence && origBlock.fence.close === null) {
+        text += eol + closingFenceFor(origBlock.fence, origBlock.text)
+      }
+      emitted.push({ text, origIdx: ex, block: b })
+    } else if (ep !== null) {
+      const origBlock = origBlocks[ep]!
+      let forceMarker: '-' | '*' | '.' | ')' | undefined
+      if (collidePrevMarker && (origBlock.type === 'bulletList' || origBlock.type === 'orderedList' || origBlock.type === 'taskList')) {
+        const sample = origBlock.items[0]?.markerPrefix ?? ''
+        const curMarker = origBlock.type === 'orderedList' ? firstOrderedDelim(sample) : firstBulletChar(sample)
+        if (curMarker === collidePrevMarker) forceMarker = origBlock.type === 'orderedList' ? style.orderedDelim : style.bulletChar
+      }
+      const text = rewriteBlockInPlace(b, origBlock, origLines, eol, style, forceMarker)
+      if (text !== '') emitted.push({ text, origIdx: ep, block: b })
     } else {
-      emitted.push({ text: writeSingleBlockFresh(b, style).replace(/\n/g, eol), origIdx: null })
+      const text = toEol(writeSingleBlockFresh(b, style), eol)
+      if (text !== '') emitted.push({ text, origIdx: null, block: b })
     }
   }
 
+  if (emitted.length === 0) return ''
   const parts: string[] = []
   if (emitted[0]!.origIdx === 0 && origBlocks[0]?.span && origBlocks[0].span.startLine > 0) {
     parts.push(joinSourceLines(origLines.slice(0, origBlocks[0].span.startLine)))

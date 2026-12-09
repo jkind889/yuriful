@@ -110,6 +110,46 @@ function emitLine(out: OutBuilder, text: string, changedOutside: boolean, localI
   if (localIdx !== undefined && !out.localLineMap.has(localIdx)) out.localLineMap.set(localIdx, resIdx)
 }
 
+interface IndexedLine {
+  text: string
+  localIdx: number
+}
+
+function emitConflictingRun(
+  lSeg: readonly IndexedLine[],
+  eSeg: readonly string[],
+  pairOneToOne: boolean,
+  out: OutBuilder,
+): void {
+  const emitSub = (subL: readonly IndexedLine[], subE: readonly string[]) => {
+    if (subL.length === 0 && subE.length === 0) return
+    if (subE.length > 0) out.hasConflicts = true
+    if (pairOneToOne) {
+      const pairs = Math.min(subL.length, subE.length)
+      for (let k = 0; k < pairs; k++) {
+        emitLine(out, subL[k]!.text, false, subL[k]!.localIdx)
+        emitLine(out, subE[k]!, true)
+      }
+      for (let k = pairs; k < subL.length; k++) emitLine(out, subL[k]!.text, false, subL[k]!.localIdx)
+      for (let k = pairs; k < subE.length; k++) emitLine(out, subE[k]!, true)
+    } else {
+      for (const item of subL) emitLine(out, item.text, false, item.localIdx)
+      for (const text of subE) emitLine(out, text, true)
+    }
+  }
+
+  let li = 0
+  let ei = 0
+  const lTexts = lSeg.map((x) => x.text)
+  for (const [ml, me] of lcsStringMatches(lTexts, eSeg)) {
+    emitSub(lSeg.slice(li, ml), eSeg.slice(ei, me))
+    emitLine(out, lSeg[ml]!.text, false, lSeg[ml]!.localIdx)
+    li = ml + 1
+    ei = me + 1
+  }
+  emitSub(lSeg.slice(li), eSeg.slice(ei))
+}
+
 function resolveConflictHunk(
   baseSlice: readonly string[],
   localSlice: readonly string[],
@@ -117,19 +157,38 @@ function resolveConflictHunk(
   extSlice: readonly string[],
   out: OutBuilder,
 ): void {
-  out.hasConflicts = true
-  if (localSlice.length === 0) { for (const line of extSlice) emitLine(out, line, true); return }
-  if (extSlice.length === 0) { for (let i = 0; i < localSlice.length; i++) emitLine(out, localSlice[i]!, true, localStart + i); return }
-
   const blMatches = lcsStringMatches(baseSlice, localSlice)
   const beMatches = lcsStringMatches(baseSlice, extSlice)
+
+  // External deleted entire hunk: keep only locally edited/added lines (marked); drop untouched base lines
+  if (extSlice.length === 0) {
+    const matchedLocal = new Set(blMatches.map(([, li]) => li))
+    for (let i = 0; i < localSlice.length; i++) {
+      if (matchedLocal.has(i)) continue
+      out.hasConflicts = true
+      emitLine(out, localSlice[i]!, true, localStart + i)
+    }
+    return
+  }
+
+  // Local deleted entire hunk: keep only externally edited/added lines (marked); drop untouched base lines
+  if (localSlice.length === 0) {
+    const matchedExt = new Set(beMatches.map(([, ei]) => ei))
+    for (let i = 0; i < extSlice.length; i++) {
+      if (matchedExt.has(i)) continue
+      out.hasConflicts = true
+      emitLine(out, extSlice[i]!, true)
+    }
+    return
+  }
 
   // T3 row 8: one side rewrote the entire hunk while the other changed only a subset of lines
   if (baseSlice.length >= 2 && blMatches.length > 0 && beMatches.length === 0) {
     const matched = new Set(blMatches.map(([, li]) => li))
-    const byPos = new Map<number, Array<{ text: string; localIdx: number }>>()
+    const byPos = new Map<number, IndexedLine[]>()
     for (let li = 0; li < localSlice.length; li++) {
       if (matched.has(li)) continue
+      out.hasConflicts = true
       const pos = Math.min(extSlice.length, Math.max(0, Math.round((localSlice.length > 1 ? li / (localSlice.length - 1) : 0) * extSlice.length)))
       const bucket = byPos.get(pos) ?? []
       bucket.push({ text: localSlice[li]!, localIdx: localStart + li })
@@ -146,6 +205,7 @@ function resolveConflictHunk(
     const byPos = new Map<number, string[]>()
     for (let ei = 0; ei < extSlice.length; ei++) {
       if (matched.has(ei)) continue
+      out.hasConflicts = true
       const pos = Math.min(localSlice.length, Math.max(0, Math.round((extSlice.length > 1 ? ei / (extSlice.length - 1) : 0) * localSlice.length)))
       const bucket = byPos.get(pos) ?? []
       bucket.push(extSlice[ei]!)
@@ -158,18 +218,87 @@ function resolveConflictHunk(
     return
   }
 
-  // Overlapping / same-line clash (T3 row 3): shared lines once, local then external marked
-  let li = 0
-  let ei = 0
-  for (const [ml, me] of lcsStringMatches(localSlice, extSlice)) {
-    while (li < ml) emitLine(out, localSlice[li]!, false, localStart + li++)
-    while (ei < me) emitLine(out, extSlice[ei++]!, true)
-    emitLine(out, localSlice[ml]!, false, localStart + ml)
-    li = ml + 1
-    ei = me + 1
+  // Neither side kept any base line (or pure insertion clash): align local & external directly,
+  // pairing 1-to-1 when editing base lines (T3 row 3) and keeping runs together on pure insertions.
+  if (blMatches.length === 0 && beMatches.length === 0) {
+    const indexedLocal: IndexedLine[] = localSlice.map((text, idx) => ({ text, localIdx: localStart + idx }))
+    emitConflictingRun(indexedLocal, extSlice, baseSlice.length > 0, out)
+    return
   }
-  while (li < localSlice.length) emitLine(out, localSlice[li]!, false, localStart + li++)
-  while (ei < extSlice.length) emitLine(out, extSlice[ei++]!, true)
+
+  // Partial overlap with base anchors on one or both sides: align against base lines slot-by-slot
+  const B = baseSlice.length
+  const blByBase = new Map<number, number>(blMatches)
+  const beByBase = new Map<number, number>(beMatches)
+  const lAt: IndexedLine[][] = Array.from({ length: B }, () => [])
+  const eAt: string[][] = Array.from({ length: B }, () => [])
+  const lIns: IndexedLine[][] = Array.from({ length: B + 1 }, () => [])
+  const eIns: string[][] = Array.from({ length: B + 1 }, () => [])
+
+  let bPrev = 0
+  let lPrev = 0
+  for (const [bm, lm] of [...blMatches, [B, localSlice.length] as const]) {
+    const nB = bm - bPrev
+    const nL = lm - lPrev
+    const paired = Math.min(nB, nL)
+    for (let k = 0; k < paired; k++) lAt[bPrev + k]!.push({ text: localSlice[lPrev + k]!, localIdx: localStart + lPrev + k })
+    for (let k = paired; k < nL; k++) lIns[bm]!.push({ text: localSlice[lPrev + k]!, localIdx: localStart + lPrev + k })
+    bPrev = bm + 1
+    lPrev = lm + 1
+  }
+
+  bPrev = 0
+  let ePrev = 0
+  for (const [bm, em] of [...beMatches, [B, extSlice.length] as const]) {
+    const nB = bm - bPrev
+    const nE = em - ePrev
+    const paired = Math.min(nB, nE)
+    for (let k = 0; k < paired; k++) eAt[bPrev + k]!.push(extSlice[ePrev + k]!)
+    for (let k = paired; k < nE; k++) eIns[bm]!.push(extSlice[ePrev + k]!)
+    bPrev = bm + 1
+    ePrev = em + 1
+  }
+
+  for (let bi = 0; bi <= B; bi++) {
+    const li = lIns[bi]!
+    const ei = eIns[bi]!
+    if (li.length > 0 && ei.length === 0) {
+      for (const item of li) emitLine(out, item.text, false, item.localIdx)
+    } else if (li.length === 0 && ei.length > 0) {
+      for (const text of ei) emitLine(out, text, false)
+    } else if (li.length > 0 && ei.length > 0) {
+      if (sameSlice(li.map((x) => x.text), ei)) {
+        for (const item of li) emitLine(out, item.text, false, item.localIdx)
+      } else {
+        emitConflictingRun(li, ei, false, out)
+      }
+    }
+
+    if (bi === B) break
+    const lUnchanged = blByBase.has(bi)
+    const eUnchanged = beByBase.has(bi)
+    const lLines = lAt[bi]!
+    const eLines = eAt[bi]!
+    if (lUnchanged && eUnchanged) {
+      emitLine(out, baseSlice[bi]!, false, localStart + blByBase.get(bi)!)
+    } else if (lUnchanged) {
+      for (const text of eLines) emitLine(out, text, false)
+    } else if (eUnchanged) {
+      for (const item of lLines) emitLine(out, item.text, false, item.localIdx)
+    } else if (lLines.length > 0 && eLines.length === 0) {
+      out.hasConflicts = true
+      for (const item of lLines) emitLine(out, item.text, true, item.localIdx)
+    } else if (lLines.length === 0 && eLines.length > 0) {
+      out.hasConflicts = true
+      for (const text of eLines) emitLine(out, text, true)
+    } else if (lLines.length > 0 && eLines.length > 0) {
+      if (sameSlice(lLines.map((x) => x.text), eLines)) {
+        for (const item of lLines) emitLine(out, item.text, false, item.localIdx)
+      } else {
+        emitConflictingRun(lLines, eLines, true, out)
+      }
+    }
+  }
 }
 
 interface EditOp { bStart: number; bEnd: number; sStart: number; sEnd: number }
@@ -287,9 +416,31 @@ export function mergeNoteLines(base: string, local: string, external: string, lo
   let caret = 0
   if (localCaret !== undefined) {
     const lc = caretToLineCol(local, lSplit.lines, lSplit.eol, localCaret)
-    caret = lc.line >= lSplit.lines.length
-      ? text.length
-      : lineColToCaret(out.lines, eol, text.length, out.localLineMap.get(lc.line) ?? hunkFallbackMap.get(lc.line) ?? Math.min(lc.line, out.lines.length), lc.col)
+    if (lc.line >= lSplit.lines.length) {
+      caret = text.length
+    } else {
+      let targetLine = out.localLineMap.get(lc.line)
+      if (targetLine === undefined) {
+        const fallbackLine = hunkFallbackMap.get(lc.line) ?? Math.min(lc.line, out.lines.length)
+        const targetText = lSplit.lines[lc.line]!
+        if (targetText !== '') {
+          const claimed = new Set(out.localLineMap.values())
+          let bestIdx: number | undefined
+          let bestDist = Infinity
+          for (let idx = 0; idx < out.lines.length; idx++) {
+            if (claimed.has(idx) || out.lines[idx]!.text !== targetText) continue
+            const dist = Math.abs(idx - fallbackLine)
+            if (dist < bestDist) {
+              bestDist = dist
+              bestIdx = idx
+            }
+          }
+          targetLine = bestIdx
+        }
+        targetLine ??= fallbackLine
+      }
+      caret = lineColToCaret(out.lines, eol, text.length, targetLine, lc.col)
+    }
   }
   return { text, lines: out.lines, markedLines, hasConflicts: out.hasConflicts, caret }
 }

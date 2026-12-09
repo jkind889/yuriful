@@ -17,17 +17,17 @@ import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline
 
 /** Pure real-Markdown reader for Yuriful notes (rules N1–N6, M1–M6). */
 
-const FONT_ATTR_MAP: Readonly<Record<string, FontId>> = {
-  sans: 'sans',
-  serif: 'serif',
-  mono: 'mono',
-  hand: 'hand',
-  handwritten: 'hand',
-  display: 'display',
-  'playfair display': 'display',
-}
+const FONT_ATTR_MAP = new Map<string, FontId>([
+  ['sans', 'sans'],
+  ['serif', 'serif'],
+  ['mono', 'mono'],
+  ['hand', 'hand'],
+  ['handwritten', 'hand'],
+  ['display', 'display'],
+  ['playfair display', 'display'],
+])
 
-export const fontIdFromNoteAttr = (attr: string): FontId | undefined => FONT_ATTR_MAP[attr.trim().toLowerCase()]
+export const fontIdFromNoteAttr = (attr: string): FontId | undefined => FONT_ATTR_MAP.get(attr.trim().toLowerCase())
 export const fontIdToNoteAttr = (font: FontId): string => (font === 'display' ? 'Playfair Display' : font)
 export const isValidWebUrl = (url: string): boolean => /^https?:\/\/[^\s<>]+$/i.test(url)
 
@@ -92,14 +92,18 @@ function extractListItemPrefix(lineText: string, isTask: boolean): { markerPrefi
 
 const extractQuotePrefix = (lineText: string): string => /^([ \t]*>[ \t]?)/.exec(lineText)?.[1] ?? '> '
 
-function extractCodeFence(rawSlice: string, lang: string | null | undefined): CodeFenceMeta | undefined {
-  const lines = rawSlice.split(/\r\n|\n/)
-  if (lines.length < 2) return undefined
-  const first = lines[0]!.replace(/^(?:[ \t]*>[ \t]?)+/, '')
+function extractCodeFence(rawSlice: string, startLineText: string, lang: string | null | undefined, inList: boolean): CodeFenceMeta | undefined {
+  const rawLines = rawSlice.split(/\r\n|\n|\r/)
+  if (rawLines.length === 0) return undefined
+  const first = (inList ? rawLines[0]! : startLineText.replace(/^(?:[ \t]*>[ \t]?)+/, '')).replace(/\r+$/, '')
   const m = /^([ ]{0,3})(`{3,}|~{3,})/.exec(first)
   if (!m) return undefined
-  const last = lines[lines.length - 1]!.replace(/^(?:[ \t]*>[ \t]?)+/, '')
-  const close = new RegExp(`^[ ]{0,3}${m[2]![0]!}{${m[2]!.length},}[ \\t]*$`).test(last) ? last : null
+  if (rawLines.length === 1) return { open: first, close: null, ...(lang ? { lang } : {}) }
+  const lastStripped = rawLines[rawLines.length - 1]!.replace(/\r+$/, '').replace(/^(?:[ \t]*>[ \t]?)+/, '')
+  const lastForCheck = inList ? lastStripped.trimStart() : lastStripped
+  const close = new RegExp(`^[ ]{0,3}${m[2]![0]!}{${m[2]!.length},}[ \\t]*$`).test(lastForCheck)
+    ? (inList ? `${m[1]!}${lastForCheck}` : lastStripped)
+    : null
   return { open: first, close, ...(lang ? { lang } : {}) }
 }
 
@@ -220,10 +224,11 @@ function convertList(node: List, depth: number, ctx: ParseCtx): ConvertResult {
   for (const li of items) {
     const checked = li.checked === true ? true : li.checked === false ? false : null
     const liSpan = spanOf(li, ctx.source.length)
-    const { markerPrefix, contPrefix } = extractListItemPrefix(ctx.lines[liSpan.startLine] ?? '', checked !== null)
+    const lineWithoutQuotes = (ctx.lines[liSpan.startLine] ?? '').replace(/^(?:[ \t]*>[ \t]?)+/, '')
+    const { markerPrefix, contPrefix } = extractListItemPrefix(lineWithoutQuotes, checked !== null)
     const blocks: NoteBlock[] = []
     for (const child of li.children) {
-      const res = convertNode(child, depth + 1, ctx)
+      const res = convertNode(child, depth + 1, ctx, true)
       if (!res.ok) return res
       blocks.push(...res.blocks)
     }
@@ -231,12 +236,17 @@ function convertList(node: List, depth: number, ctx: ParseCtx): ConvertResult {
     converted.push({ checked, blocks, span: liSpan, markerPrefix, contPrefix })
   }
 
-  const listSpan = spanOf(node, ctx.source.length)
   if (node.ordered) {
     const start = node.start ?? 1
     if (!isNoteListStart(start)) return { ok: false, kind: 'listStartOutOfRange' }
     if (converted.some((i) => i.checked !== null)) return { ok: false, kind: 'orderedTaskList' }
     const listItems: NoteListItem[] = converted.map(({ blocks, span, markerPrefix, contPrefix }) => ({ blocks, span, markerPrefix, contPrefix }))
+    const listSpan: SourceSpan = {
+      startLine: converted[0]!.span.startLine,
+      endLine: converted[converted.length - 1]!.span.endLine,
+      startOffset: converted[0]!.span.startOffset,
+      endOffset: converted[converted.length - 1]!.span.endOffset,
+    }
     return { ok: true, blocks: [{ type: 'orderedList', ...(start !== 1 && { start }), items: listItems, span: listSpan }] }
   }
 
@@ -264,7 +274,7 @@ function convertList(node: List, depth: number, ctx: ParseCtx): ConvertResult {
   return { ok: true, blocks: out }
 }
 
-function convertNode(node: RootContent | BlockContent | DefinitionContent, depth: number, ctx: ParseCtx): ConvertResult {
+function convertNode(node: RootContent | BlockContent | DefinitionContent, depth: number, ctx: ParseCtx, inList = false): ConvertResult {
   const span = spanOf(node, ctx.source.length)
   const rawSlice = ctx.source.slice(span.startOffset, span.endOffset)
 
@@ -289,8 +299,9 @@ function convertNode(node: RootContent | BlockContent | DefinitionContent, depth
     case 'thematicBreak':
       return { ok: true, blocks: [{ type: 'divider', span }] }
     case 'code': {
-      const fence = extractCodeFence(rawSlice, node.lang)
-      return { ok: true, blocks: [{ type: 'codeBlock', text: node.value, ...(node.lang && { lang: node.lang }), ...(fence && { fence }), span }] }
+      const fence = extractCodeFence(rawSlice, ctx.lines[span.startLine] ?? '', node.lang, inList)
+      const text = node.value.replace(/\r\n|\r/g, '\n')
+      return { ok: true, blocks: [{ type: 'codeBlock', text, ...(node.lang && { lang: node.lang }), ...(fence && { fence }), span }] }
     }
     case 'blockquote': {
       if (depth + 1 > MAX_BLOCK_DEPTH) return { ok: false, kind: 'depthLimit' }
@@ -301,7 +312,7 @@ function convertNode(node: RootContent | BlockContent | DefinitionContent, depth
       const inner: NoteBlock[] = []
       const quotePrefixes: string[] = []
       for (const child of qNode.children) {
-        const res = convertNode(child, depth + 1, ctx)
+        const res = convertNode(child, depth + 1, ctx, inList)
         if (!res.ok) return res
         const prefix = extractQuotePrefix(ctx.lines[spanOf(child, ctx.source.length).startLine] ?? '> ')
         for (const blk of res.blocks) { inner.push(blk); quotePrefixes.push(prefix) }
@@ -374,7 +385,7 @@ export function canonicalNoteBlock(b: NoteBlock): NoteBlock {
     case 'orderedList': return { type: 'orderedList', ...(b.start !== undefined && b.start !== 1 && { start: b.start }), items: b.items.map((it) => ({ blocks: canonicalNoteBlocks(it.blocks) })) }
     case 'taskList': return { type: 'taskList', items: b.items.map((it) => ({ checked: it.checked === true, blocks: canonicalNoteBlocks(it.blocks) })) }
     case 'blockquote': return { type: 'blockquote', blocks: canonicalNoteBlocks(b.blocks) }
-    case 'codeBlock': return { type: 'codeBlock', text: b.text, ...(b.lang && { lang: b.lang }) }
+    case 'codeBlock': return { type: 'codeBlock', text: b.text.replace(/\r\n|\r/g, '\n'), ...(b.lang && { lang: b.lang }) }
     case 'divider': return { type: 'divider' }
     case 'rawBlock': return { type: 'rawBlock', kind: b.kind, text: b.text }
     case 'htmlComment': return { type: 'htmlComment', text: b.text }

@@ -146,6 +146,77 @@ describe('T3 / N7: 3-way line-by-line merge worked examples (all 10 rows)', () =
   })
 })
 
+describe('Review regressions: adjacent conflicts, untouched deletions, and reordered caret tracking', () => {
+  it('5a. adjacent line conflicts place each external line directly beneath its corresponding local line (T3)', () => {
+    const base = 'Drums soft\nBass quiet'
+    const local = 'Drums sharp\nBass loud'
+    const external = 'Drums wide\nBass heavy'
+
+    const res = mergeNoteLines(base, local, external)
+    expect(res.text).toBe('Drums sharp\nDrums wide\nBass loud\nBass heavy')
+    expect(res.lines).toEqual([
+      { text: 'Drums sharp', changedOutside: false },
+      { text: 'Drums wide', changedOutside: true },
+      { text: 'Bass loud', changedOutside: false },
+      { text: 'Bass heavy', changedOutside: true },
+    ])
+    expect(res.markedLines).toEqual([1, 3])
+    expect(res.hasConflicts).toBe(true)
+  })
+
+  it('5b. partial edit against whole-paragraph deletion drops untouched lines instead of resurrecting them', () => {
+    // External deletes whole 2-line paragraph while local edited only line 1
+    const resExtDel = mergeNoteLines('Warm drums\nQuiet bass', 'Bright drums\nQuiet bass', '')
+    expect(resExtDel.text).toBe('Bright drums')
+    expect(resExtDel.lines).toEqual([{ text: 'Bright drums', changedOutside: true }])
+    expect(resExtDel.markedLines).toEqual([0])
+    expect(resExtDel.hasConflicts).toBe(true)
+
+    // Symmetric: local deletes whole 2-line paragraph while external edited only line 1
+    const resLocDel = mergeNoteLines('Warm drums\nQuiet bass', '', 'Bright drums\nQuiet bass')
+    expect(resLocDel.text).toBe('Bright drums')
+    expect(resLocDel.lines).toEqual([{ text: 'Bright drums', changedOutside: true }])
+    expect(resLocDel.markedLines).toEqual([0])
+    expect(resLocDel.hasConflicts).toBe(true)
+
+    // Overlapping 3-line hunk with untouched outer lines on opposite sides
+    const resPartial = mergeNoteLines('A\nB\nC', 'A\nB-local\nC-local', 'A-ext\nB-ext\nC')
+    expect(resPartial.lines).toEqual([
+      { text: 'A-ext', changedOutside: false },
+      { text: 'B-local', changedOutside: false },
+      { text: 'B-ext', changedOutside: true },
+      { text: 'C-local', changedOutside: false },
+    ])
+    expect(resPartial.markedLines).toEqual([2])
+    expect(resPartial.hasConflicts).toBe(true)
+  })
+
+  it('7. caret tracks the user line across an outside paragraph reorder', () => {
+    const base = 'Warm grain\n\nQuiet guitars\n'
+    const local = base
+    const external = 'Quiet guitars\n\nWarm grain\n'
+
+    // Caret at offset 2 (`Wa|rm grain`) follows Warm grain to offset 17
+    const resFirst = mergeNoteLines(base, local, external, 2)
+    expect(resFirst.text).toBe(external)
+    expect(resFirst.caret).toBe(17)
+    expect(resFirst.text.slice(resFirst.caret - 2, resFirst.caret + 8)).toBe('Warm grain')
+
+    // Caret at offset 14 (`Qu|iet guitars`) follows Quiet guitars to offset 2
+    const resSecond = mergeNoteLines(base, local, external, 14)
+    expect(resSecond.text).toBe(external)
+    expect(resSecond.caret).toBe(2)
+    expect(resSecond.text.slice(resSecond.caret - 2, resSecond.caret + 11)).toBe('Quiet guitars')
+
+    // Duplicate line where one copy stays put and the other moves: caret follows the moved copy
+    const dupBase = 'Same line\n\nMiddle\n\nSame line\n'
+    const dupExt = 'Middle\n\nSame line\n\nSame line\n'
+    const resDup = mergeNoteLines(dupBase, dupBase, dupExt, 3)
+    expect(resDup.text).toBe(dupExt)
+    expect(resDup.text.slice(resDup.caret - 3, resDup.caret + 6)).toBe('Same line')
+  })
+})
+
 describe('N7: 200-seed randomized 3-way merge invariants (no silent data loss, caret safety)', () => {
   it('never drops a uniquely added/modified line from either side and always keeps caret in bounds and on user word', () => {
     const rng = createRng(5202)
