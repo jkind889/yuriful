@@ -285,14 +285,17 @@ export class NoteStore {
   private hasRenameCollision(fromAbs: string, toAbs: string, toDir: string, toBase: string): boolean | 'not-found' | 'busy' {
     let fromStat: fs.BigIntStats
     try {
-      fromStat = fs.statSync(fromAbs, { bigint: true })
+      fromStat = fs.lstatSync(fromAbs, { bigint: true })
     } catch (e) {
       if (errorCode(e) === 'ENOENT') return 'not-found'
       if (isHeld(e)) return 'busy'
       throw e
     }
+    const fromIsLink = fromStat.isSymbolicLink()
     let fromReal: string | null = null
-    try { fromReal = realpathNative(fromAbs) } catch { /* handled below */ }
+    if (!fromIsLink) {
+      try { fromReal = realpathNative(fromAbs) } catch { /* handled below */ }
+    }
 
     const isSameFile = (candidate: string): boolean | 'missing' => {
       let st: fs.BigIntStats
@@ -303,9 +306,9 @@ export class NoteStore {
         if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing'
         return false
       }
-      if (st.isSymbolicLink()) {
-        try { st = fs.statSync(candidate, { bigint: true }) } catch { return false }
-      }
+      // Never follow symlinks when checking file identity: renaming a symlink over its own target
+      // (or over another symlink) must always count as a collision.
+      if (fromIsLink || st.isSymbolicLink()) return false
       if (!st.isFile()) return false
       if (fromStat.ino === 0n || st.ino === 0n) return path.resolve(candidate) === path.resolve(fromAbs)
       if (st.dev !== fromStat.dev || st.ino !== fromStat.ino) return false
@@ -578,6 +581,20 @@ export class NoteStore {
           this.recordOwnWrite(fromCheck.path, rev)
           const rbDeadline = Date.now() + this.waitMs
           for (;;) {
+            const rbCollision = this.hasRenameCollision(toSafe.abs, fromSafe.abs, fromDir, path.basename(fromSafe.abs))
+            if (rbCollision === true || rbCollision === 'not-found') {
+              // Another note arrived at the old path during the hook: leave both files intact.
+              clearRenameOwnWrites()
+              return
+            }
+            if (rbCollision === 'busy') {
+              if (Date.now() < rbDeadline) {
+                await new Promise((r) => setTimeout(r, 50))
+                continue
+              }
+              clearRenameOwnWrites()
+              return
+            }
             try {
               fs.renameSync(toSafe.abs, fromSafe.abs)
               flushDir(toDir)

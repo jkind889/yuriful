@@ -378,6 +378,15 @@ describe('T7 / T9 / T10: rename, delete-to-bin, restore, and own-write reporting
     expect(fs.existsSync(origAbs)).toBe(true)
     expect(fs.existsSync(renamedAbs)).toBe(false)
     expect(fs.readFileSync(origAbs, 'utf8')).toBe('Keep intact\n')
+
+    // If a new file arrives at the old path while the hook is pending and fails, rollback never overwrites it
+    const collisionRes = await store.renameNote('Hook original.md', 'Hook renamed.md', () => {
+      fs.writeFileSync(origAbs, 'Brand new note at old path\n', 'utf8')
+      return { ok: false, error: 'busy', message: 'board file locked' }
+    })
+    expect(collisionRes).toMatchObject({ ok: false, error: 'busy' })
+    expect(fs.readFileSync(origAbs, 'utf8')).toBe('Brand new note at old path\n')
+    expect(fs.readFileSync(renamedAbs, 'utf8')).toBe('Keep intact\n')
   })
 
   it('T7 / T10: moves deleted note to note-bin with metadata, lists it, and restores to original path or next free " 2" name', async () => {
