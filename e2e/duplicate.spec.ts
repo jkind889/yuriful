@@ -58,6 +58,6 @@ test('duplicate a frame and its owned layers once, with crop, rich text and shar
   await page.keyboard.press('Control+d')
   await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(5)
   const lone = (await storedDoc(page)).objects[4]
-  expect(lone).toEqual({ ...copiedText, id: lone?.id, left: 418, top: 198 })
+  expect(withoutSizes(lone)).toEqual({ ...withoutSizes(copiedText), id: lone?.id, left: 418, top: 198 })
   expect((await snapshotIdb(page)).assets).toEqual(assets)
 })

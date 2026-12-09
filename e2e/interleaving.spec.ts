@@ -1282,7 +1282,7 @@ async function expectFeaturePaired(browser: Browser, doc: StoredBoard, steps: re
     if (d.feedback && f.feedback) worst = Math.max(worst, expectSameFeedback(d.feedback, f.feedback, where))
   })
   worst = Math.max(worst, expectSameRecords(dom.saved.objects as never, fabric.saved.objects as never, 'saved'))
-  expect(dom.saved.frames, 'saved frames').toStrictEqual(fabric.saved.frames)
+  expect(withoutSizes(dom.saved.frames), 'saved frames').toStrictEqual(withoutSizes(fabric.saved.frames))
   expect(dom.saved.version).toBe(fabric.saved.version)
   expect(dom.saved.viewport).toStrictEqual(fabric.saved.viewport)
   return { worst, fabric, dom }

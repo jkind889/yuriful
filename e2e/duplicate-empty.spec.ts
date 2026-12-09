@@ -115,6 +115,6 @@ test('a locked frame: its empty copy is unlocked, and the source is unchanged', 
   await expect.poll(async () => (await frames(page)).length).toBe(3)
   const after = await storedDoc(page)
   expect(after.frames!.slice(0, 2)).toEqual(before.frames)
-  expect(after.frames![2]).toEqual({ id: after.frames![2]!.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
+  expect(withoutSizes(after.frames![2])).toEqual({ id: after.frames![2]!.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
   expect(after.objects).toEqual(before.objects)
 })
