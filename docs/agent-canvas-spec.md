@@ -177,6 +177,23 @@ my-vault/
 
 **P8. Several items given the same place in one proposal are placed one after another,** each against the ones already placed, so three cards "below B" stack downward in the order given. Not chosen: a row under B.
 
+**P9. What an out-of-date item shows** (rule 43; section 16, item 6). It went to the owner as this table on 8 December 2026, and no row was marked wrong.
+
+| The agent proposed | Since then you | The item shows |
+| --- | --- | --- |
+| Move photo B into "Sleeves" | resized B | Out of date: "B was resized since." Accept is off. |
+| Fix a typo in "Pressing notes" | changed the card's colour | Still fine; you can accept. |
+| Fix a typo in "Pressing notes" | edited the same text | Out of date, with your words now beside the words it proposed. |
+| Delete photo C | moved C | Out of date: "C was moved since." |
+| Move photo B | deleted B | Out of date: "B is gone." |
+| Add a card below B | moved B | Still fine; drawn below B's new place. |
+| Put A and B into "Sleeves" | deleted "Sleeves" | Out of date: "The frame is gone." |
+| Add a caption to B | wrote a caption on B yourself | Out of date, with your caption beside the proposed one. |
+
+**P10. A card proposed "below B" or "beside B" can still be accepted after you delete B.** It falls back to "wherever it fits" (P7) and carries a line saying B is gone, so you see where it will land before you accept. Not chosen: out of date. The coordinator reads the same for a card proposed "in Sleeves" once that frame is gone; a change to B itself, or putting existing items into a frame that is gone, stays out of date as rule 43 and the table say.
+
+**P11. A proposal waiting on a board that is not open shows in two places:** a count on that board's row in the Boards list, and a dot on the Boards button of whichever board you are in. Not chosen: the count alone.
+
 ## 9. Agent-made boards and frames with layout
 
 **Agent-made boards**
@@ -215,6 +232,22 @@ Each of these went to the owner as drawings of every candidate, with the positio
 **F7. In masonry and grid, dragging an item's side handle makes it span two columns,** and the rest flow round it. Not chosen: no size handles at all; a resize that takes the item out of the layout.
 
 **What follows from these, for the plan to hold and report.** A text card alone in the last justified row is stretched to the frame's width, letters and all (F5 with F6). Column and justified rows have no columns to span, so there the layout sets every size and an item shows no size handles. F4 holds for a drag inside one frame as well (rule 57). The scale F6 gives a text card stays when layout is turned off, since that leaves everything where it is (rule 58).
+
+### 9.2 What the owner settled for Slice 9 (8 December 2026)
+
+The first four went to the owner as drawings of every candidate ([the script that draws them](agent-canvas-outline-questions/make.cjs)). A `##` heading is a frame (rule 51); these are about the rest of an outline.
+
+**O1. A smaller heading and what is under it make one card.** `### Why matte` with its two paragraphs is one card; the words between the `##` heading and the first smaller heading are a card too. A long section becomes one tall card. Not chosen: every heading and paragraph a card of its own; the heading split off as a label card.
+
+**O2. A list is one card,** however long its items are. Not chosen: a card for every item; deciding by what the items hold.
+
+**O3. The frames stand in one row with their tops in line,** left to right in the order they were written. A long outline makes a wide board. Not chosen: rows of three; one under another.
+
+**O4. An agent may name a frame's layout, and Yuriful chooses when it does not.** A line `layout: masonry` under the heading sets it. Without one, a frame that is mostly pictures gets masonry and any other gets column. "Mostly pictures" is kept coarse, since a wrong guess is seen at once and changed from the frame's layout setting: more than half of the frame's items are pictures (the coordinator's choice of threshold). Not chosen: always column; the guess alone; the agent's word alone.
+
+**O5. The words in a picture's brackets become its description, and an italic line directly under the picture becomes its caption.** `![Warm, low sun](sun.jpg)` followed by `*Shot for the inner sleeve*` gives a photo described as "Warm, low sun" with the caption "Shot for the inner sleeve". Not chosen: the bracketed words as the caption; no captions from an outline.
+
+**What follows from these, for the plan to hold and report.** A picture is always an item of its own, so words written after a picture start a new card. With O2 a list cannot hold pictures as items of their own; what becomes of a picture written inside a list item is for the plan. So are words written before the first `##` heading, and how wide each frame is made.
 
 ## 10. Notes as files
 
@@ -299,6 +332,12 @@ The card's width, colour, alignment, paper and whole-card font stay in the board
 
 **Left for the plan to settle and report.** How a board file refers to a note, so that a rename reaches every board that shows it; the drawings of the name field and the picker, which go to the owner before anything is built.
 
+### 10.2 Links across the vault (Slice 14): settled on 8 December 2026, and what is still open
+
+**X1. A `[[Pressing notes]]` link on a card takes you to a card of that note, as a link in Obsidian takes you to the note.** On this board if it has one; otherwise on the board that has it, with a short list when several do. A note that is on no board offers "Add note here". It is followed by the gesture that follows a link to a frame today (Ctrl or Cmd and a click on a text that is not being edited). Not chosen: a side panel that opens and edits the note without placing it.
+
+**Still open with the owner.** What happens to links when a note or a frame is renamed inside Yuriful; whether the wire tool may join cards, and whether a wire between two cards counts as a link; what a link to a note that does not exist does; where a person sees what links to a note.
+
 ## 11. Images, pins and requests
 
 71. **Pins.** A pin is a note attached to a region of an image, stored in the image's own source pixels (the way a crop is), so it stays on the same part of the picture when the image is moved, resized or cropped. An agent reading the image gets each pin as the cropped region with your words.
@@ -307,6 +346,14 @@ The card's width, colour, alignment, paper and whole-card font stay in the board
 74. A claimed request shows which agent has it. An answer's words attach to the request directly and are shown under your question with the agent's name and the time (decision D7, option A). Answers are stored beside the board, like proposals: they are not undo steps, and deleting the request deletes them. Anything the agent wants to change on the board comes as a proposal linked from the request.
 75. An agent can pin a question back, with choices, beside the thing it is unsure about. Your answer is delivered to that agent the next time it asks.
 76. **Descriptions.** The agents you already run write image descriptions (decision D5, option A). Yuriful keeps a standing request listing the images that have none; any connected agent can take a batch, and a scheduled task can clear the backlog nightly. The server itself calls no model for descriptions and stores no provider key. Until an image has a description, its reading form says "no description yet" and gives the file path; it never invents one. Search by likeness needs a small image model running beside the server, whichever way descriptions are written; whether one runs well enough without a graphics card is measured in the Slice 11 spike.
+
+### 11.1 What the owner settled for Slice 10 (8 December 2026)
+
+Both went to the owner as drawings of every candidate ([the script that draws them](agent-canvas-outline-questions/make.cjs)).
+
+**R1. A pin whose part of the picture has been cropped away stays, dimmed, on the nearest edge of the crop,** level with its region, and its note still opens. Widening the crop puts it back where it was, since a pin is stored on the original picture (rule 71). An agent reading the picture is still given the pin, marked as outside the crop. Not chosen: hiding it behind a count on the picture.
+
+**R2. A request is a card of its own, joined by a line to what it is about.** You put the card anywhere, and the line stretches when either end moves. Not chosen: a card docked to the frame's corner; a mark on the target that opens the words. This needs a line from a card to a frame, a selection or a region of a picture, which wires do not do today. How the line meets a selection of several items is drawn with the slice plan.
 
 ## 12. Inbox, capture and hosting
 
@@ -323,6 +370,12 @@ The card's width, colour, alignment, paper and whole-card font stay in the board
 - **Reaching the vault while the computer is off.** The server is a program and the vault is a folder, so both have to be on a machine that stays on. The owner already runs an always-on computer, which is a candidate for "where it runs" in rule 81.
 - **Two ways an agent connects.** An agent on the same computer starts the tools as a local program and talks to it directly; no port is opened (Slice 4, as built). An agent anywhere else needs an address to connect to, and sign-in (rule 79). The protocol library added in step 4d of Slice 4 already carries the parts for that, unused today; this is why it was kept when speaking the protocol by hand was considered.
 - **Not worked out:** how a hosted copy fits with a folder that a sync tool carries between computers. Which machine's server is in charge of a board (section 6), and what each computer's own history and bin mean on the hosted machine. Also whether the reading tools alone, which only read and need no running Yuriful, could be offered over the network before the rest of hosting.
+
+### 12.1 What the owner settled for Slice 12 (8 December 2026)
+
+**I1. An inbox item dragged onto a board behaves exactly as the same picture or words dragged in from outside Yuriful.** On a freeform board it lands where you drop it and joins the frame its centre is in; on a layout frame things make room and it takes that place (section 9.1, F4); on empty canvas it is loose. No new rule is added.
+
+**I2. A captured link becomes the page's preview picture, with the page's title as its caption, linking to the page.** A page with no picture becomes a text card holding the title as a link. The page and its picture are fetched under the limits of rule 83. Not chosen: the address alone as a text card.
 
 ## 13. Safety
 
@@ -433,11 +486,11 @@ Each of these goes to the owner as about ten before-and-after examples on realis
 3. Merging a change from outside into a note you are editing (Slice 5). **Settled 8 December 2026: section 10.1, T3.**
 4. The reading order of cards in a freeform frame as text (Slice 4).
 5. Where "below", "beside" and "wherever it fits" put a proposed item (Slice 7). **Settled 8 December 2026: section 8.1, P3 to P8.**
-6. What an out-of-date item shows (Slice 7).
+6. What an out-of-date item shows (Slice 7). **Shown 8 December 2026: section 8.1, P9 and P10.**
 7. Layout frames: a rotated item, an item wider than a column, the frame's height, a drag between two layout frames (Slice 8). **Settled 8 December 2026: section 9.1,** with the two rules decision D9 added (F5 and F6) and resizing inside a layout frame (F7).
-8. How an outline becomes a board: what makes a frame, a card, a wire (Slice 9).
-9. A pin whose region has been cropped out of view (Slice 10).
-10. What happens to an inbox item dropped on a layout frame, on a freeform frame and on empty canvas (Slice 12).
+8. How an outline becomes a board: what makes a frame, a card, a wire (Slice 9). **Settled 8 December 2026: section 9.2.**
+9. A pin whose region has been cropped out of view (Slice 10). **Settled 8 December 2026: section 11.1, R1.**
+10. What happens to an inbox item dropped on a layout frame, on a freeform frame and on empty canvas (Slice 12). **Settled 8 December 2026: section 12.1, I1.**
 
 ## 17. When a slice is done
 

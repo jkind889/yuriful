@@ -2,7 +2,8 @@
 // item 8) and Slice 10 (a pin cropped out of view, section 16 item 9; where a request card sits, rule 73).
 // Usage: node make.cjs <out dir>   (writes outline-questions-1.html, outline-questions-2.html and pin-questions.html there)
 //
-// Put to the owner on 8 December 2026. Not answered yet: nothing here is decided.
+// Put to the owner on 8 December 2026. Their picks: 1 B, 2 A, 3 A, 4 D, 5 B (kept at the nearest edge), 6 B.
+// Recorded in the spec as O1 to O4 (section 9.2) and R1, R2 (section 11.1).
 const fs = require('fs')
 const path = require('path')
 const outDir = process.argv[2]
