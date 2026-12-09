@@ -121,12 +121,21 @@ import {
   setLocked,
   setOwner,
   shownCropOf,
+  setTextData,
+  textDataOf,
   toFrameRecord,
   toRecord,
 } from './objects.ts'
 import type { CardMeasurer } from './sceneLayer.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import type { TextAdapter, TextHost } from './textAdapter.ts'
+import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName, noteRefusalSentence, noteStem, withBlocks } from './noteSync.ts'
+import type { NoteCard } from './noteSync.ts'
+import { NoteBadgeOverlay } from './noteBadges.ts'
+import { noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
+import { foldCase } from '../model/vaultNames.ts'
+import type { BoardState } from '../model/ops.ts'
+import type { LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
 
 export type Tool = 'select' | 'hand' | 'text' | 'frame' | 'wire'
 export type { LayerItem } from './layerList.ts'
@@ -196,6 +205,24 @@ export interface SelectionInfo {
   wire: WireInfo | null
   /** Only for a single selected frame: visual wires attached to it. */
   frameWires: readonly FrameWireSummary[] | null
+  /** Slice 5: the note of the one selected text, on a board kept in a folder; null otherwise. */
+  note: NoteSelectionInfo | null
+}
+
+/** What the selection panel shows of notes for the one selected text (N16, N19, N20). */
+export interface NoteSelectionInfo {
+  /** The note the card shows (a path under `notes/`); null for a text that is not a note. */
+  path: string | null
+  /** Rule 69: the file is not there; the card is read-only. */
+  missing: boolean
+  /** A copy whose file is being made (T6). */
+  pending: boolean
+  /** Rule 67: changed outside, with the words before and after, and when. */
+  outside: { before: string; after: string; at: number } | null
+  /** Turn into note applies: an unlocked text that is not a note or a caption, on an editable board. */
+  canTurnInto: boolean
+  /** The note's controls apply (the board is editable and the card unlocked). */
+  canChange: boolean
 }
 
 /**
@@ -231,6 +258,8 @@ export interface Notice {
   id: number
   kind: 'error' | 'info'
   message: string
+  /** T7: the line offers Undo (the step it tells of is the last one). */
+  undo?: boolean
 }
 
 export interface FrameTourSession {
@@ -275,6 +304,10 @@ export interface EditorState {
    * its sentence, and whether the copy is running (the board cannot be edited meanwhile, rule O5).
    */
   copyOffer: { message: string; copying: boolean } | null
+  /** Slice 5: the board is kept in a folder, which has notes. */
+  notes: boolean
+  /** The note picker that is open: Add note… (`place`) or Choose file… for a missing note (`relink`). */
+  notePicker: 'place' | 'relink' | null
 }
 
 /** Nothing on the board may be changed: it is read-only, or the offered copy is running (rule O5). */
@@ -533,6 +566,11 @@ export class Editor {
   private editLinkPress: { frame: string; x: number; y: number } | null = null
   /** Everything the editor does with text (see `textAdapter.ts`). */
   private readonly text: TextAdapter
+  /** Slice 5: note cards and their files, on a board kept in a folder; null on the browser's own storage. */
+  private readonly notes: NoteSync | null
+  private readonly noteBadges: NoteBadgeOverlay
+  /** A delete or cut is being recorded: a note it takes the last card of goes to the bin with a line saying so (T7). */
+  private deleting = false
   /** What draws the board: the scene layer under the canvas, kept in step with the canvas's proxies. */
   private readonly scene: DomScene
   /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
@@ -600,7 +638,22 @@ export class Editor {
       isNew: (obj) => !this.history.current.objects.some((o) => o.id === idOf(obj)),
       frameRecords: () => this.frameRecords(),
       commit: (coalesceKey) => this.commit(coalesceKey),
-      markDirty: () => this.autosaver.markDirty(),
+      markDirty: () => {
+        this.autosaver.markDirty()
+        this.notes?.cardsChanged('edit')
+      },
+      canEditText: (obj) => {
+        const td = textDataOf(obj)
+        return !this.notes || td?.noteFile === undefined || !this.notes.readOnly({ id: idOf(obj) ?? '', noteFile: td.noteFile })
+      },
+      markedLines: (obj) => {
+        const file = textDataOf(obj)?.noteFile
+        return file === undefined || !this.notes ? [] : this.notes.marked(file)
+      },
+      editEnded: (obj) => {
+        const file = textDataOf(obj)?.noteFile
+        if (file !== undefined) this.notes?.editEnded(file)
+      },
       syncState: () => this.syncState(),
       syncSelection: () => this.syncSelection(),
       syncCaptions: (edited) => this.syncCaptions(edited),
@@ -636,6 +689,8 @@ export class Editor {
       appearance: {},
       notice: null,
       copyOffer: null,
+      notes: store.notes !== undefined,
+      notePicker: null,
     }
 
     this.autosaver = new Autosaver({
@@ -664,6 +719,8 @@ export class Editor {
     this.previews = store.saveFramePreview ? this.createPreviewCapture(store.saveFramePreview.bind(store)) : null
     // Rule L10: placed at each render of the canvas (`after:render`), in the same frame.
     this.labels = new LabelOverlay(host)
+    this.noteBadges = new NoteBadgeOverlay(host, (id) => this.selectLayer(id))
+    this.notes = store.notes ? this.createNoteSync(store.notes) : null
     this.labelsShown = this.getPrefs().showLabels
     this.canvas.drawWires = (ctx) => this.renderWires(ctx)
     this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
@@ -778,6 +835,7 @@ export class Editor {
     this.setState({ ready: true, copyOffer: this.offer ? { message: this.offer.message, copying: false } : null })
     this.applyToolState()
     this.syncState()
+    this.notes?.opened()
     if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
   }
 
@@ -887,6 +945,8 @@ export class Editor {
     this.previews?.dispose()
     this.listeners.clear()
     this.labels.dispose()
+    this.notes?.dispose()
+    this.noteBadges.dispose()
     this.scene.dispose()
     this.assets.dispose()
     void this.canvas.dispose()
@@ -967,7 +1027,12 @@ export class Editor {
   private commit(coalesceKey?: string) {
     if (this.applying || !this.editable || this.gesture || this.crop) return
     this.syncCaptions()
-    if (this.history.push(this.snapshot(), coalesceKey)) this.autosaver.markDirty()
+    if (this.history.push(this.snapshot(), coalesceKey)) {
+      this.autosaver.markDirty()
+      // T7: a line offering Undo offers it for the last step only.
+      if (this.state.notice?.undo) this.setState({ notice: null })
+    }
+    this.notes?.cardsChanged(this.deleting ? 'delete' : 'edit')
     this.syncState()
   }
 
@@ -1147,6 +1212,7 @@ export class Editor {
         text: null,
         textBlocks: null,
         textLinks: null,
+        note: null,
         wire: {
           id: wire.id,
           fromFrameId: wire.fromFrameId,
@@ -1219,6 +1285,7 @@ export class Editor {
       textLinks: this.text.isText(single) ? this.text.linkInfo(single) : null,
       wire: null,
       frameWires,
+      note: this.noteSelection(single, locked),
     }
   }
 
@@ -1521,6 +1588,7 @@ export class Editor {
     c.on('after:render', ({ ctx }) => {
       if (ctx !== c.getContext()) return
       this.renderLabels()
+      this.renderNoteBadges()
       this.feedback.draw(ctx, c.getObjects(), c.viewportTransform)
       const s = this.crop
       if (!s) return
@@ -2262,6 +2330,7 @@ export class Editor {
       settleFocusedField() // rule L1: a title or name being typed is taken first, so the save below carries it
       this.feedback.edgePan.pause()
       this.autosaver.hide() // rule 36: a vault's closing save leaves from here, at once
+      void this.notes?.flush()
     }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       settleFocusedField() // rule L2: before deciding whether anything is unsaved
@@ -3317,7 +3386,12 @@ export class Editor {
     this.canvas.discardActiveObject()
     this.canvas.remove(...doomed)
     this.canvas.requestRenderAll()
-    this.commit()
+    this.deleting = true
+    try {
+      this.commit()
+    } finally {
+      this.deleting = false
+    }
   }
 
   /** Selects everything that is not locked. */
@@ -4010,7 +4084,7 @@ export class Editor {
     if (!this.editable || this.busy || this.selectionLocked() || this.canvas.getActiveObjects().length === 0) return
     this.finishEditing()
     const offset = 24 / this.getViewport().zoom
-    this.addCopies(this.copySource(), { dx: offset, dy: offset })
+    this.copyingNotes(() => this.addCopies(this.copySource(), { dx: offset, dy: offset }))
   }
 
   /**
@@ -4271,7 +4345,7 @@ export class Editor {
       if (this.keyRepeating) return
       const read = decodeBoardClipboard(raw)
       if (!read) return
-      this.addCopies(read, { at: this.pasteTargetPoint() })
+      this.copyingNotes(() => this.addCopies(read, { at: this.pasteTargetPoint() }))
       return
     }
     const images = clipboardImageFiles(data)
@@ -4473,6 +4547,8 @@ export class Editor {
   private restoreHistory(scene: Scene) {
     this.applyRecords(scene)
     this.autosaver.markDirty()
+    if (this.state.notice?.undo) this.setState({ notice: null })
+    this.notes?.cardsChanged('history')
     this.syncState()
   }
 
@@ -4764,19 +4840,341 @@ export class Editor {
     }
   }
 
+  // ---- notes (Slice 5, Step 5d: N16 to N20) ------------------------------------------------------
+
+  private createNoteSync(api: NonNullable<BoardStore['notes']>): NoteSync {
+    return new NoteSync({
+      api,
+      boardFile: () => this.store.boardFile?.() ?? null,
+      editable: () => this.editable,
+      cards: () => this.noteCards(),
+      showBlocks: (id, blocks) => {
+        const obj = this.objectById(id)
+        const td = obj && textDataOf(obj)
+        if (obj && td) this.text.showContent(obj, contentOfBlocks(blocks, td))
+      },
+      mergeIntoEdit: (id, blocks) => {
+        const obj = this.objectById(id)
+        if (obj) this.text.mergeIntoEdit(obj, blocks)
+      },
+      mapHistory: (pick, fn) => this.mapHistoryTexts(pick, fn),
+      repoint: (from, to, ids) => {
+        if (this.repointCards(from, to, ids)) this.autosaver.markDirty()
+        this.syncState()
+      },
+      endEdit: (id) => {
+        if (this.text.isEditing(this.objectById(id))) this.finishEditing()
+      },
+      notify: (kind, message, undo) => this.notify(kind, message, { undo: undo === true }),
+      changed: () => {
+        this.syncState()
+        this.canvas.requestRenderAll()
+      },
+      now: () => Date.now(),
+    })
+  }
+
+  private objectById(id: string): FabricObject | undefined {
+    return this.canvas.getObjects().find((o) => idOf(o) === id)
+  }
+
+  /** Every note card on the canvas, the one being typed into included (even blank). */
+  private noteCards(): NoteCard[] {
+    const out: NoteCard[] = []
+    for (const obj of this.canvas.getObjects()) {
+      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+      const id = idOf(obj)
+      if (!td || td.noteFile === undefined || id === undefined) continue
+      out.push({ id, noteFile: td.noteFile, ...(td.font && { font: td.font }), blocks: blocksOfText(td), editing: this.text.isEditing(obj) })
+    }
+    return out
+  }
+
+  private mapHistoryTexts(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord) {
+    this.history.map((scene) => {
+      let changed = false
+      const objects = scene.objects.map((o) => {
+        if (o.type !== 'text' || !pick(o)) return o
+        const next = fn(o)
+        if (next !== o) changed = true
+        return next
+      })
+      return changed ? { ...scene, objects } : scene
+    })
+  }
+
+  /** T9: the cards naming `from` (only `ids` when given) name `to`, in every history step too. True when any card on the canvas changed. */
+  private repointCards(from: string, to: string, ids?: readonly string[]): boolean {
+    const key = foldCase(from)
+    const names = (file: string | undefined, id: string | undefined) => file !== undefined && foldCase(file) === key && (!ids || (id !== undefined && ids.includes(id)))
+    let changed = false
+    for (const obj of this.canvas.getObjects()) {
+      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+      if (!td || !names(td.noteFile, idOf(obj))) continue
+      setTextData(obj, { ...td, noteFile: to })
+      changed = true
+    }
+    this.mapHistoryTexts((rec) => names(rec.noteFile, rec.id), (rec) => ({ ...rec, noteFile: to }))
+    return changed
+  }
+
+  /** The one selected text that is a note card, with its file. */
+  private selectedNoteCard(): { obj: FabricObject; path: string } | null {
+    const objs = this.canvas.getActiveObjects()
+    const obj = objs.length === 1 ? objs[0] : undefined
+    const path = obj && this.text.isText(obj) ? textDataOf(obj)?.noteFile : undefined
+    return obj && path !== undefined ? { obj, path } : null
+  }
+
+  /** The one selected text Turn into note applies to (N16). */
+  private turnTarget(): FabricObject | null {
+    const objs = this.canvas.getActiveObjects()
+    const obj = objs.length === 1 ? objs[0] : undefined
+    if (!obj || !this.text.isText(obj) || isLocked(obj) || captionOf(obj) !== undefined || this.text.isBlank(obj)) return null
+    return textDataOf(obj)?.noteFile === undefined ? obj : null
+  }
+
+  private noteSelection(single: FabricObject | undefined, locked: boolean): NoteSelectionInfo | null {
+    if (!this.notes || !single || !this.text.isText(single)) return null
+    const td = textDataOf(single)
+    if (!td) return null
+    const canChange = this.editable && !locked
+    if (td.noteFile === undefined) return { path: null, missing: false, pending: false, outside: null, canTurnInto: canChange && this.turnTarget() === single, canChange }
+    const info = this.notes.info({ id: idOf(single) ?? '', noteFile: td.noteFile })
+    return { path: info.path, missing: info.missing, pending: info.pending, outside: info.outside, canTurnInto: false, canChange }
+  }
+
+  private renderNoteBadges() {
+    const notes = this.notes
+    const items = notes && this.live
+      ? this.canvas.getObjects().flatMap((obj) => {
+          const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+          const id = idOf(obj)
+          const badge = td?.noteFile !== undefined ? notes.badge(td.noteFile) : null
+          if (!badge || id === undefined || obj.visible === false || this.text.isEditing(obj)) return []
+          const at = badge === 'outside' ? notes.info({ id, noteFile: td!.noteFile! }).outside?.at : undefined
+          return [{ id, kind: badge, text: badge === 'missing' ? 'Missing note' : `Changed outside · ${noteTime(at ?? Date.now())}`, corners: sceneCorners(obj) }]
+        })
+      : []
+    this.noteBadges.render(items, this.canvas.viewportTransform, this.state.canvasSize)
+  }
+
+  /** Runs a Duplicate or a paste; each note card it adds gets a file of its own (T6). */
+  private copyingNotes(add: () => boolean) {
+    const before = new Set(this.canvas.getObjects().map((o) => idOf(o)))
+    if (!add() || !this.notes) return
+    const ids = this.noteCards().filter((c) => !before.has(c.id)).map((c) => c.id)
+    if (ids.length > 0) void this.notes.fork(ids)
+  }
+
+  /** The live link heard of a note (N14, T9). */
+  noteEvent(message: LiveNoteMessage) {
+    const heard = this.notes?.heard(message)
+    if (heard?.renamed) void this.followNoteRename(heard.renamed.from, heard.renamed.to, heard.renamed.updatedBoards)
+  }
+
+  /**
+   * T9: the note `from` is now `to`, and the server has rewritten the board files `updatedBoards`.
+   * The cards follow; when this board's file was one of them, its new revision is taken as this tab's
+   * own, so the next save is no conflict. A board whose file was not rewritten saves the new name.
+   */
+  private async followNoteRename(from: string, to: string, updatedBoards: readonly string[]) {
+    if (!this.notes || this.disposed) return
+    this.notes.renamed(from, to)
+    if (!this.repointCards(from, to)) return
+    this.syncState()
+    const file = this.store.boardFile?.() ?? null
+    const token = (await this.store.followNoteRename?.(from, to, updatedBoards).catch(() => null)) ?? null
+    if (this.disposed) return
+    const key = foldCase(from)
+    const follow = (board: BoardState): BoardState => ({ ...board, objects: board.objects.map((o) => (o.type === 'text' && o.noteFile !== undefined && foldCase(o.noteFile) === key ? { ...o, noteFile: to } : o)) })
+    if (token && this.autosaver.adopt(token, follow)) return
+    if (file === null || !updatedBoards.includes(file)) this.autosaver.markDirty()
+  }
+
+  /** N16, T1: the name Turn into note offers: the text's first line made safe, with " 2" when `notes/` has it. */
+  async suggestNoteName(): Promise<string> {
+    const obj = this.turnTarget()
+    const td = obj ? textDataOf(obj) : undefined
+    if (!td || !this.notes) return 'Note'
+    let taken = new Set<string>()
+    try {
+      const list = await this.store.notes!.list()
+      taken = new Set(list.notes.filter((n) => !n.path.includes('/')).map((n) => n.path))
+    } catch {
+      /* offered without the check; the server still refuses a taken name */
+    }
+    return suggestNoteName(td.text, taken)
+  }
+
+  /**
+   * N16, T1, T4, T8: the selected text becomes a note card of a new file `notes/<name>.md`, holding its
+   * words as Markdown (links to frames become plain words), in one undo step. Undo puts the text back
+   * as it was and the file in the bin; Redo brings both back. Gives the sentence to show when the file
+   * could not be made (the name taken, say), or null.
+   */
+  async turnIntoNote(rawName: string): Promise<string | null> {
+    const notes = this.notes
+    const obj = this.turnTarget()
+    if (!notes || !obj || !this.editable || this.busy) return null
+    const stem = sanitizeNoteName(rawName.trim().replace(/\.md$/i, ''))
+    this.finishEditing()
+    const td = textDataOf(obj)
+    if (!td) return null
+    const content = markdownOfBlocks(blocksOfText(td), td.font)
+    let answer
+    try {
+      answer = await this.store.notes!.create(stem, content, false)
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+    if (!answer.ok) return noteRefusalSentence(answer, stem)
+    const now = textDataOf(obj)
+    if (this.disposed || !this.editable || !now || now.noteFile !== undefined || !this.canvas.getObjects().includes(obj)) {
+      void this.store.notes!.remove(answer.path).catch(() => {})
+      return null
+    }
+    this.finishEditing()
+    notes.adopt(answer.path, content, answer.revision, { owned: true })
+    setTextData(obj, { ...now, noteFile: answer.path })
+    this.text.showContent(obj, contentOfBlocks(noteDocToBlocks(readNoteMarkdown(content), now.font), now))
+    this.commit()
+    return null
+  }
+
+  /** N17, T5, T10: the notes in `notes/` and the recently deleted ones. */
+  listNotes(): Promise<NoteListAnswer> {
+    return this.store.notes ? this.store.notes.list() : Promise.resolve({ ok: true, notes: [], deleted: [] })
+  }
+
+  /** N17, T5: a card of the note `path` in the middle of the view (staggered off one already there), selected, as one undo step. Gives a sentence when it could not be read. */
+  async placeNote(path: string): Promise<string | null> {
+    const notes = this.notes
+    if (!notes || !this.editable) return null
+    let answer
+    try {
+      answer = await this.store.notes!.read(path)
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+    if (!answer.ok) return noteRefusalSentence(answer, noteStem(noteBaseName(path)))
+    if (!this.editable || this.busy) return null
+    this.finishEditing()
+    const fontSize = this.newTextFontSize()
+    const surface = newTextSurface()
+    const pad = paperPad({ fontSize, surface })
+    const base: TextRecord = { id: newId(), type: 'text', text: '', fontSize, width: roundPositive(fontSize * 16 + 2 * pad.x), angle: 0, left: 0, top: 0, noteFile: answer.path, ...(surface && { surface }) }
+    const rec = withBlocks(base, noteDocToBlocks(readNoteMarkdown(answer.content)))
+    if (isBlankTextDoc(rec)) return `${noteBaseName(answer.path)} is empty.`
+    notes.adopt(answer.path, answer.content, answer.revision)
+    this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at: this.viewCenterScene() })
+    return null
+  }
+
+  /** Rule 69: the selected missing note card shows the note `path` and can be edited again, as one undo step. */
+  async relinkNote(path: string): Promise<string | null> {
+    const notes = this.notes
+    const card = this.selectedNoteCard()
+    if (!notes || !card || !this.editable) return null
+    let answer
+    try {
+      answer = await this.store.notes!.read(path)
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+    if (!answer.ok) return noteRefusalSentence(answer, noteStem(noteBaseName(path)))
+    const td = textDataOf(card.obj)
+    if (!td || !this.editable || this.busy || !this.canvas.getObjects().includes(card.obj)) return null
+    notes.adopt(answer.path, answer.content, answer.revision)
+    setTextData(card.obj, { ...td, noteFile: answer.path })
+    this.text.showContent(card.obj, contentOfBlocks(noteDocToBlocks(readNoteMarkdown(answer.content), td.font), td))
+    this.commit()
+    return null
+  }
+
+  /**
+   * N19, T9: the selected card's note renamed to `rawName` (made safe, in the same folder), with every
+   * card of it on every board following. Gives the sentence to show when it is refused, or null.
+   */
+  async renameNote(rawName: string): Promise<string | null> {
+    const notes = this.notes
+    const card = this.selectedNoteCard()
+    if (!notes || !card || !this.editable) return null
+    const stem = sanitizeNoteName(rawName.trim().replace(/\.md$/i, ''))
+    const from = card.path
+    const to = `${from.slice(0, from.lastIndexOf('/') + 1)}${stem}.md`
+    if (to === from) return null
+    this.finishEditing()
+    await notes.flush(from)
+    await this.autosaver.flush()
+    let answer
+    try {
+      answer = await this.store.notes!.rename(from, to)
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+    if (!answer.ok) return noteRefusalSentence(answer, stem)
+    await this.followNoteRename(answer.from, answer.to, answer.updatedBoards)
+    return null
+  }
+
+  /** Rule 67: the selected note's words before the outside change come back, as an edit (Undo takes the outside words back). */
+  restoreOutsideChange() {
+    const notes = this.notes
+    const card = this.selectedNoteCard()
+    const before = card && notes?.outsideBefore(card.path)
+    if (!notes || !card || before == null || !this.editable || this.busy) return
+    this.finishEditing()
+    const doc = readNoteMarkdown(before)
+    for (const obj of this.canvas.getObjects()) {
+      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+      if (td?.noteFile === card.path) this.text.showContent(obj, contentOfBlocks(noteDocToBlocks(doc, td.font), td))
+    }
+    notes.dismissOutside(card.path)
+    this.commit()
+  }
+
+  dismissOutsideChange() {
+    const card = this.selectedNoteCard()
+    if (card) this.notes?.dismissOutside(card.path)
+  }
+
+  /** T10: a binned note back in `notes/`; a missing card of it is read again. Gives a sentence when refused. */
+  async restoreBinnedNote(binId: string): Promise<string | null> {
+    if (!this.store.notes) return null
+    try {
+      const answer = await this.store.notes.restore(binId)
+      if (!answer.ok) return noteRefusalSentence(answer, 'This note')
+      this.notes?.revive(answer.path)
+      return null
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+  }
+
+  openNotePicker(mode: 'place' | 'relink') {
+    if (!this.notes) return
+    this.finishEditing()
+    this.setState({ notePicker: mode })
+  }
+
+  closeNotePicker() {
+    if (this.state.notePicker !== null) this.setState({ notePicker: null })
+  }
+
   // ---- save / notices ---------------------------------------------------------------------------
 
   retrySave() {
     void this.autosaver.retry()
   }
 
-  notify(kind: Notice['kind'], message: string) {
+  notify(kind: Notice['kind'], message: string, opts: { undo?: boolean } = {}) {
     if (this.noticeTimer) clearTimeout(this.noticeTimer)
     const id = ++this.noticeSeq
-    this.setState({ notice: { id, kind, message } })
+    this.setState({ notice: { id, kind, message, ...(opts.undo && { undo: true }) } })
     this.noticeTimer = setTimeout(() => {
       if (this.state.notice?.id === id) this.setState({ notice: null })
-    }, kind === 'error' ? 10000 : 5000)
+    }, kind === 'error' || opts.undo ? 10000 : 5000)
   }
 
   dismissNotice() {
@@ -4806,6 +5204,11 @@ const sameCrop = (a: CropRect | undefined, b: CropRect | undefined) =>
 
 const sameViewport = (a: Viewport, b: Viewport) =>
   a.zoom === b.zoom && a.panX === b.panX && a.panY === b.panY
+
+/** When a note was changed outside, as its badge says it: the time of day, in hours and minutes. */
+function noteTime(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
 
 /** Corner (and side) scaling, as opposed to moving, rotating or changing a text's wrap width. */
 function isScaleAction(transform: Transform): boolean {

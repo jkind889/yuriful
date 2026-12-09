@@ -515,11 +515,13 @@ async function noteRoute(vault: Vault, req: IncomingMessage, res: ServerResponse
       return sendNote(res, renamed)
     }
     if (action === 'delete') {
-      const form = 'A note’s delete is JSON: { "path": "<path>.md" }.'
+      const form = 'A note’s delete is JSON: { "path": "<path>.md", "onlyIfUnreferenced"?: true, "ignoreBoard"?: "<board file>" }.'
       const body = await noteBody(req, res, 64 * 1024, form)
       if (body === null) return
-      if (typeof body.path !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: form })
-      return sendNote(res, await vault.deleteNote(body.path))
+      if (typeof body.path !== 'string' || (body.onlyIfUnreferenced !== undefined && typeof body.onlyIfUnreferenced !== 'boolean') || (body.ignoreBoard !== undefined && typeof body.ignoreBoard !== 'string')) {
+        return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+      }
+      return sendNote(res, await vault.deleteNote(body.path, { ...(body.onlyIfUnreferenced === true && { onlyIfUnreferenced: true }), ...(typeof body.ignoreBoard === 'string' && { ignoreBoard: body.ignoreBoard }) }))
     }
     const form = 'A note’s restore is JSON: { "binId": "…" }.'
     const body = await noteBody(req, res, 64 * 1024, form)

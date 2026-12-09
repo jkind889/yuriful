@@ -301,10 +301,62 @@ export type LiveTabMessage =
   | { type: 'render-response'; requestId: string; ok: true; mimeType: string; dataBase64: string; width: number; height: number; legend: LiveLegendEntry[] }
   | { type: 'render-response'; requestId: string; ok: false; error: string }
 
+/**
+ * N14 and T9 of the Slice 5 plan: a change to a note, told to every open tab. `note-changed` and
+ * `note-deleted` come from the watcher of `notes/` (changes made outside Yuriful; Yuriful's own writes
+ * are not told); `note-renamed` comes from the watcher (renamed outside, no `updatedBoards`) or from a
+ * rename made in a tab (`updatedBoards`: the board files whose cards now name `to`).
+ */
+export type LiveNoteMessage =
+  | { type: 'note-changed'; path: string; revision: string; content: string; mtimeMs: number }
+  | { type: 'note-deleted'; path: string }
+  | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
+
 export type LiveServerMessage =
   | { type: 'agents'; agents: Array<{ id: string; name: string }> }
   | { type: 'pulse'; agent: string; what: 'context' | 'picture'; at: number }
   | { type: 'render-request'; requestId: string; target: string; labels: boolean; width: number }
+  | LiveNoteMessage
+
+// ---- Notes (Slice 5 plan, N12 and N13, T1 and T5 to T10) -----------------------------------------
+
+/** A note in `notes/` (`GET /api/notes`): its path relative to `notes/`, its first line, when it last changed. */
+export interface NoteRow {
+  path: string
+  firstLine: string
+  modifiedAt: number
+  size: number
+}
+
+/** A note in this computer's note bin. */
+export interface DeletedNoteRow {
+  id: string
+  path: string
+  deletedAt: number
+}
+
+export interface NoteListAnswer {
+  ok: true
+  notes: NoteRow[]
+  deleted: DeletedNoteRow[]
+}
+
+/** What the note routes refuse with: `exists` (a name taken), `not-found`, `busy` (held), `conflict` (a stale save), `bad-path`, `cannot-write`. */
+export type NoteRefusal =
+  | { ok: false; error: 'bad-path'; detail?: string }
+  | { ok: false; error: 'not-found' | 'busy' | 'exists'; path?: string; message?: string }
+  | { ok: false; error: 'conflict'; path: string; content: string; revision: string }
+  | (CannotWriteAnswer & { message?: string })
+
+export type NoteReadAnswer = { ok: true; path: string; content: string; revision: string; size: number; modifiedAt: number } | NoteRefusal
+export type NoteWriteAnswer = { ok: true; path: string; revision: string; modifiedAt: number; size: number } | NoteRefusal
+export type NoteRenameAnswer = { ok: true; from: string; to: string; revision: string | null; updatedBoards: string[] } | NoteRefusal
+/**
+ * T7: a note into the bin. With `onlyIfUnreferenced`, the server first looks for a card of the note on
+ * any board in `boards/` but `ignoreBoard`; when there is one, nothing is moved (`binned: false`).
+ */
+export type NoteDeleteAnswer = { ok: true; binned: true; binId: string; path: string } | { ok: true; binned: false; path: string } | NoteRefusal
+export type NoteRestoreAnswer = { ok: true; path: string; binId: string; revision: string | null } | NoteRefusal
 
 export type LiveContextAnswer = { ok: true; context: LiveContext } | { ok: false; reason: 'no-tab' }
 

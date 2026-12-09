@@ -5,6 +5,7 @@ import { BoardMap } from './BoardMap.tsx'
 import { CloseIcon } from './icons.tsx'
 import { Inspector } from './Inspector.tsx'
 import { LayerPanel } from './LayerPanel.tsx'
+import { NotePicker } from './NotePicker.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import { BOARD_DELETED_MESSAGE } from '../persistence/boardStore.ts'
 import { useEditorState } from './useEditorState.ts'
@@ -200,6 +201,7 @@ export function Overlays({ editor }: { editor: Editor }) {
       )}
 
       {state?.ready && <Toolbar editor={editor} state={state} onAddImage={openPicker} />}
+      {state?.ready && state.notePicker && !locked && <NotePicker key={state.notePicker} editor={editor} mode={state.notePicker} />}
       {state?.ready && <HistoryControls editor={editor} state={state} />}
       {state?.ready && <BoardMap editor={editor} state={state} />}
       {state?.ready && <ZoomControls editor={editor} state={state} />}
@@ -231,6 +233,11 @@ export function Overlays({ editor }: { editor: Editor }) {
       {notice && (
         <div className={`toast toast-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
           <span>{notice.message}</span>
+          {notice.undo && (
+            <button type="button" className="text-btn toast-action" onClick={() => editor.undo()}>
+              Undo
+            </button>
+          )}
           <button type="button" className="toast-close" aria-label="Dismiss message" onClick={() => editor.dismissNotice()}>
             <CloseIcon />
           </button>

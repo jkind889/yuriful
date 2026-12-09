@@ -71,6 +71,7 @@ export default function App() {
             view: () => opened.liveView(),
             render: (target, labels, width) => opened.renderLivePicture(target, labels, width),
             subscribe: opened.subscribe,
+            onNote: (message) => opened.noteEvent(message),
           },
         })
         link = live

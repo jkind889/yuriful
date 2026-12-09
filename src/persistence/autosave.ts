@@ -131,6 +131,18 @@ export class Autosaver {
     this.setStatus(token.kind === 'absent' ? { kind: 'new' } : { kind: 'saved', at: this.now() })
   }
 
+  /**
+   * The store holds a new revision of the board that this saver did not write, made from the board
+   * last saved by `change` (T9: a note renamed, its cards following, in the file). The next save is
+   * made against it, and its entry starts from it. Changes nothing else, and nothing while a save is on its way.
+   */
+  adopt(token: RevisionToken, change: (board: BoardState) => BoardState): boolean {
+    if (this.disabled || this.disposed || !this.armed || this.inFlight) return false
+    this.token = token
+    if (this.base) this.base = { board: change(this.base.board), revision: token }
+    return true
+  }
+
   /** Saving is impossible; keeps the reason visible and never touches storage. */
   disable(message: string) {
     this.disabled = true

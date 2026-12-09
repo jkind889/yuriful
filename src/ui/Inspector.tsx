@@ -9,6 +9,7 @@ import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
 import type { FrameDestination } from '../model/frameDestinations.ts'
 import { FontSizeField } from './FontSizeField.tsx'
 import { LinkRow } from './LinkRow.tsx'
+import { NotePanel } from './NotePanel.tsx'
 import { IconButton } from './IconButton.tsx'
 import {
   AlignCenterIcon,
@@ -37,7 +38,7 @@ import {
 } from './icons.tsx'
 
 const kindHeading = (s: SelectionInfo) =>
-  s.kind === 'multiple' ? `${s.count} objects` : s.kind === 'text' ? 'Text' : s.kind === 'frame' ? 'Frame' : s.kind === 'wire' ? 'Wire' : 'Image'
+  s.kind === 'multiple' ? `${s.count} objects` : s.kind === 'text' ? (s.note?.path != null ? 'Note' : 'Text') : s.kind === 'frame' ? 'Frame' : s.kind === 'wire' ? 'Wire' : 'Image'
 const heading = (s: SelectionInfo) => (s.locked ? `${kindHeading(s)} · Locked` : kindHeading(s))
 
 const itemCount = (n: number) => (n === 0 ? 'Nothing yet' : n === 1 ? '1 item' : `${n} items`)
@@ -623,6 +624,8 @@ export function Inspector({ editor, selection, cropping, onReplace, frames }: {
           Make caption
         </button>
       )}
+
+      {selection.kind === 'text' && selection.note && <NotePanel editor={editor} note={selection.note} />}
 
       {selection.kind === 'text' && selection.text && selection.textBlocks && (
         <TextPanel editor={editor} selection={selection} text={selection.text} blocks={selection.textBlocks} locked={selection.locked} frames={frames} />

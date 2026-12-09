@@ -15,7 +15,7 @@
 import type { Viewport } from '../model/types.ts'
 import type { Rect } from '../model/viewport.ts'
 import { anchorId } from '../model/vaultNames.ts'
-import type { LiveContext, LiveLegendEntry, LiveServerMessage, LiveTabMessage } from './vaultApi.ts'
+import type { LiveContext, LiveLegendEntry, LiveNoteMessage, LiveServerMessage, LiveTabMessage } from './vaultApi.ts'
 import { LIVE_PATH } from './vaultApi.ts'
 
 /** What the tab shows, from the editor (`Editor.liveView`). */
@@ -150,6 +150,8 @@ export interface LiveTab {
   render(target: string, labels: boolean, width: number): Promise<LivePicture>
   /** Called back whenever what the tab shows may have changed. */
   subscribe(listener: () => void): () => void
+  /** A note changed, went or was renamed (Slice 5, N14, T9): told as it is heard. */
+  onNote?(message: LiveNoteMessage): void
 }
 
 /** The page the link lives on; the browser's own by default. */
@@ -272,6 +274,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     if (m.type === 'agents' && Array.isArray(m.agents)) agents.set({ agents: m.agents.filter((a) => typeof a?.name === 'string' && typeof a.id === 'string') })
     else if (m.type === 'pulse') agents.pulse()
     else if (m.type === 'render-request' && typeof m.requestId === 'string') void draw(m)
+    else if (m.type === 'note-changed' || m.type === 'note-deleted' || m.type === 'note-renamed') opts.tab.onNote?.(m)
   }
 
   const connect = () => {

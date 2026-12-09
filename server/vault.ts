@@ -91,7 +91,7 @@ import {
 } from './files.ts'
 import { deviceName, markRunning, openLocal, VaultError } from './local.ts'
 import type { Running } from './local.ts'
-import { noteKey, NoteStore } from './notes.ts'
+import { normalizeNotePath, noteKey, NoteStore } from './notes.ts'
 import type { BoardsUpdateResult, CreateNoteInput, CreateNoteResult, DeleteNoteResult, NoteListResult, ReadNoteResult, RenameNoteResult, RestoreNoteResult, SaveNoteResult } from './notes.ts'
 import { NoteWatcher } from './noteWatcher.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
@@ -106,6 +106,9 @@ export type SaveStep = 'image' | 'temp' | 'move' | 'history' | 'answer'
 export type VaultRenameNoteResult =
   | (Extract<RenameNoteResult, { ok: true }> & { revision: string | null; updatedBoards: string[] })
   | Exclude<RenameNoteResult, { ok: true }>
+
+/** T7: a note into the bin (`binned: true`), or left where it is because another board still shows it (`binned: false`). */
+export type VaultDeleteNoteResult = (Extract<DeleteNoteResult, { ok: true }> & { binned: true }) | { ok: true; binned: false; path: string } | Exclude<DeleteNoteResult, { ok: true }>
 
 /** T10: a note put back from the bin, with its revision as restored (null when it could not be read straight after). */
 export type VaultRestoreNoteResult = (Extract<RestoreNoteResult, { ok: true }> & { revision: string | null }) | Exclude<RestoreNoteResult, { ok: true }>
@@ -1636,9 +1639,28 @@ export class Vault {
     return this.notes.saveNote(notePath, content, baseRevision)
   }
 
-  /** T7: a note into this computer's note bin. Cards that name it are left to the tab. */
-  deleteNote(notePath: string): Promise<DeleteNoteResult> {
-    return this.notes.deleteNote(notePath)
+  /**
+   * T7: a note into this computer's note bin. Cards that name it are left to the tab. With
+   * `onlyIfUnreferenced`, the boards of `boards/` (all but `ignoreBoard`, the board the asking tab has
+   * open, whose own cards the tab has counted) are read first, in one step no board save can come
+   * between: when any of them still has a card of the note, nothing is moved (`binned: false`).
+   */
+  async deleteNote(notePath: string, opts: { onlyIfUnreferenced?: boolean; ignoreBoard?: string } = {}): Promise<VaultDeleteNoteResult> {
+    const binned = (d: DeleteNoteResult): VaultDeleteNoteResult => (d.ok ? { ...d, binned: true } : d)
+    if (!opts.onlyIfUnreferenced) return binned(await this.notes.deleteNote(notePath))
+    return this.serialAllBoards(async (): Promise<VaultDeleteNoteResult> => {
+      const check = normalizeNotePath(notePath)
+      if (!check.ok) return check
+      const key = noteKey(check.path)
+      for (const file of this.boardFiles()) {
+        if (file === opts.ignoreBoard) continue
+        const bytes = await readWaiting(path.join(this.boards, file), this.waitMs)
+        if (bytes === 'busy') return { ok: false, error: 'busy', path: check.path }
+        const looked = bytes === null ? null : readBoardFile(bytes.toString('utf8'))
+        if (looked?.ok && looked.board.objects.some((o) => o.type === 'text' && o.noteFile !== undefined && noteKey(o.noteFile) === key)) return { ok: true, binned: false, path: check.path }
+      }
+      return binned(await this.notes.deleteNote(check.path))
+    })
   }
 
   /** T10: a binned note back in `notes/`, under its own path or the next free name beside it. */

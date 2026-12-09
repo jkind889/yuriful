@@ -5,7 +5,7 @@ import { Decoration, DecorationSet } from 'prosemirror-view'
 import type { EditorView } from 'prosemirror-view'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clamp, round, roundPositive } from '../model/doc.ts'
 import { ownerAfterManipulation } from '../model/frames.ts'
-import type { FrameRecord, FontId, TextRecord } from '../model/types.ts'
+import type { BlockNode, FrameRecord, FontId, TextRecord } from '../model/types.ts'
 import { DEFAULT_TEXT_COLOR, fontOfRange, formatOfText, splitGraphemes } from '../model/richText.ts'
 import type { Mark, TextAlign, TextFormatting } from '../model/richText.ts'
 import { snapPreview } from './captionSnapLayer.ts'
@@ -20,7 +20,7 @@ import type { BlockKind, LinkReadout } from './textRules.ts'
 import { noWrapRanges } from './sceneLayer.ts'
 import { rowDistance, rowElement, rowShown, rowsOfBlock } from './marginRows.ts'
 import type { Row } from './marginRows.ts'
-import { blockText, boxOf, contentFromDoc, docFromText, plainTextOfDoc, textOffsetAt, textblocksOf } from './textSchema.ts'
+import { blockText, boxOf, contentFromDoc, docFromBlocks, docFromText, plainTextOfDoc, textOffsetAt, textblocksOf } from './textSchema.ts'
 import { createEditSession, textClipboard } from './textSession.ts'
 import type { EditSession } from './textSession.ts'
 import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
@@ -57,6 +57,12 @@ export interface TextHost {
   openLinkPicker(): void
   /** A release that follows a link (a Ctrl/Cmd+click on linked words): the editor follows it; true when it does, and the click starts no edit. */
   followsLinkClick(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): boolean
+  /** Slice 5: false for a text that cannot be typed into (a missing note, rule 69, or a copy whose file is being made). */
+  canEditText?(obj: FabricObject): boolean
+  /** T3: the lines of the edited text marked as changed outside (its note's live merge). */
+  markedLines?(obj: FabricObject): readonly string[]
+  /** The edit of this text has ended and been recorded. */
+  editEnded?(obj: FabricObject): void
 }
 
 /** A point on the page (a mouse event's `clientX` and `clientY`); `extend`: a Shift-press, which selects from the caret the text kept. */
@@ -135,6 +141,14 @@ export interface TextAdapter {
   strayPressInEdit(e: MouseEvent): boolean
   /** The editor is being disposed: an edit in progress ends without committing anything. */
   dispose(): void
+  /** A text not being edited shows `content` (a note's file changed): its card's data takes it and the proxy is sized from it. Records and saves nothing. */
+  showContent(obj: FabricObject, content: TextContent): void
+  /**
+   * The edited text takes `blocks` as a change outside its own undo history (T3): only the part that
+   * differs is replaced, so the caret stays on its word and Undo still steps back the typing. False
+   * when this text is not the one edited.
+   */
+  mergeIntoEdit(obj: FabricObject, blocks: readonly BlockNode[]): boolean
   setFontSize(size: number): void
   toggleMark(mark: Mark | 'code'): void
   setHeading(level: 0 | 1 | 2 | 3): void
@@ -566,6 +580,7 @@ export class DomTextAdapter implements TextAdapter {
     const c = this.host.canvas
     if (this.edit?.target === obj) return
     if (!this.host.editable() || this.host.busy() || this.host.cropping() || isLocked(obj) || !textDataOf(obj) || !c.getObjects().includes(obj)) return
+    if (this.host.canEditText?.(obj) === false) return
     this.finishEditing()
     const td = textDataOf(obj)
     const id = idOf(obj)
@@ -690,6 +705,7 @@ export class DomTextAdapter implements TextAdapter {
       }
       this.host.commit()
     }
+    this.host.editEnded?.(obj)
     this.host.syncState()
   }
 
@@ -887,6 +903,35 @@ export class DomTextAdapter implements TextAdapter {
     this.finishEditing() // the board is no longer editable: nothing is committed
   }
 
+  showContent(obj: FabricObject, content: TextContent) {
+    const td = textDataOf(obj)
+    if (!td || this.edit?.target === obj) return
+    setTextData(obj, withContent(td, content))
+    this.syncCard(obj, { widen: alignAnchor(td.align) })
+    this.host.canvas.requestRenderAll()
+  }
+
+  mergeIntoEdit(obj: FabricObject, blocks: readonly BlockNode[]): boolean {
+    const e = this.edit
+    if (!e || e.target !== obj) return false
+    const state = e.session.state
+    const next = docFromBlocks(blocks)
+    const start = state.doc.content.findDiffStart(next.content)
+    if (start !== null) {
+      const end = state.doc.content.findDiffEnd(next.content)
+      let endA = end?.a ?? state.doc.content.size
+      let endB = end?.b ?? next.content.size
+      const overlap = start - Math.min(endA, endB)
+      if (overlap > 0) {
+        endA += overlap
+        endB += overlap
+      }
+      e.session.dispatch(state.tr.replace(start, endA, next.slice(start, endB)).setMeta('addToHistory', false))
+    }
+    e.session.redecorate()
+    return true
+  }
+
   /**
    * The edited text changed (typing, a paste, a command, in-edit undo...): the card's data takes
    * the canonical content, then, unless the edit is ending, the proxy is sized from the card (flush
@@ -946,6 +991,8 @@ export class DomTextAdapter implements TextAdapter {
     // Worked out for the words' own box: inside the paper's padding, as the static card's.
     const ranges = noWrapRanges(innerText({ ...td, text: content.text, spans: content.spans, headings: content.headings, blocks: content.blocks }), this.scene.layer.root.ownerDocument)
     const out: Decoration[] = []
+    // T3: a line a note's live merge marked, matched by its words (Markdown markers taken off), until it is typed into.
+    const marked = new Set((this.host.markedLines?.(obj) ?? []).map((l) => l.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)*/, '').trim()).filter((l) => l !== ''))
     textblocksOf(doc).forEach(({ node: block, pos }, i) => {
       const start = pos + 1
       const pieces: Array<{ from: number; to: number }> = []
@@ -963,6 +1010,8 @@ export class DomTextAdapter implements TextAdapter {
       }
       const text = blockText(block)
       for (let k = text.indexOf('\t'); k >= 0; k = text.indexOf('\t', k + 1)) out.push(Decoration.inline(start + k, start + k + 1, { class: 'yp-tab' }))
+      // A clash kept as two lines of one paragraph (a line break between them) marks the paragraph.
+      if (marked.size > 0 && text.split('\n').some((line) => marked.has(line.trim()))) out.push(Decoration.node(pos, pos + block.nodeSize, { class: 'yp-changed-outside', title: 'Changed outside' }))
     })
     return DecorationSet.create(doc, out)
   }

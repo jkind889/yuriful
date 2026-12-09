@@ -1,0 +1,352 @@
+/**
+ * Real-browser tests for Step 5d of the Slice 5 plan (notes as files: N16 to N20, T1 to T11, spec
+ * rules 64 to 69). Every test runs its own `npm run vault` process on a temporary folder and a free
+ * port (`e2e/vaultProcess.ts`) and drives the files in `notes/` from the file system, as Obsidian or
+ * another editor would. Synthetic album-sleeve notes only.
+ */
+import { expect, test } from '@playwright/test'
+import type { Browser, BrowserContext, Page } from '@playwright/test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { writeBoardFile } from '../src/model/boardFile.ts'
+import type { BoardState } from '../src/model/ops.ts'
+import type { FrameRecord, ObjectRecord, TextRecord } from '../src/model/types.ts'
+import { APP_READY_MS, undoButton } from './helpers.ts'
+import { newVaultContext } from './boardPages.ts'
+import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
+import type { VaultProcess } from './vaultProcess.ts'
+
+test.describe.configure({ mode: 'default' })
+
+const RICH = [
+  '---',
+  'tags: [sleeve]',
+  '---',
+  '',
+  '# Pressing notes',
+  '',
+  '#### Kept as it is',
+  '',
+  '| Side | Tracks |',
+  '|------|--------|',
+  '| A    | 5      |',
+  '',
+  '<!-- ask the plant -->',
+  '',
+  'Last line',
+  '',
+].join('\n')
+
+interface NotesBoard {
+  vault: VaultProcess
+  context: BrowserContext
+  page: Page
+  errors: string[]
+  notesDir: string
+  note(name: string): string | null
+}
+
+const card = (id: string, extra: Partial<TextRecord> & { text: string }, at: { left: number; top: number }): TextRecord => ({
+  type: 'text',
+  id,
+  left: at.left,
+  top: at.top,
+  angle: 0,
+  fontSize: 20,
+  width: 320,
+  ...extra,
+})
+
+/** A vault with `boards/Notes.board.jsonl` holding `objects` and `frames`, and `notes/` holding `notes`, open in a page. */
+async function withNotesBoard(
+  browser: Browser,
+  seed: { objects: ObjectRecord[]; frames?: FrameRecord[]; notes?: Record<string, string> },
+  run: (env: NotesBoard) => Promise<void>,
+): Promise<void> {
+  const board: BoardState = { title: 'Notes', frames: seed.frames ?? [], objects: seed.objects }
+  const text = writeBoardFile(board, { id: 'board-notes-5d', savedBy: 'test-seed' })
+  if (!text) throw new Error('writeBoardFile failed')
+  const vault = await startVaultProcess({ folderName: 'Studio', seedBoardFile: { fileName: 'Notes.board.jsonl', text } })
+  const notesDir = path.join(vault.folder, 'notes')
+  fs.mkdirSync(notesDir, { recursive: true })
+  for (const [name, content] of Object.entries(seed.notes ?? {})) fs.writeFileSync(path.join(notesDir, name), content, 'utf8')
+  const context = await newVaultContext(browser)
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: vault.url })
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const note = (name: string) => {
+    const p = path.join(notesDir, name)
+    return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null
+  }
+  try {
+    await openBoardAddress(page, vault)
+    await expect(undoButton(page)).toBeVisible({ timeout: APP_READY_MS })
+    await run({ vault, context, page, errors, notesDir, note })
+    expect(errors).toEqual([])
+  } finally {
+    try {
+      await context.close()
+    } finally {
+      await vault.cleanup()
+    }
+  }
+}
+
+const cardEl = (page: Page, id: string) => page.locator(`.scene-layer [data-id="${id}"]`)
+const editorEl = (page: Page) => page.locator('.scene-layer [contenteditable="true"].ProseMirror')
+const inspector = (page: Page) => page.getByRole('complementary', { name: 'Selection' })
+const fileField = (page: Page) => page.getByRole('textbox', { name: 'File', exact: true })
+
+async function centre(page: Page, id: string) {
+  const box = await cardEl(page, id).boundingBox()
+  if (!box) throw new Error(`card ${id} is not on screen`)
+  return { x: box.x + Math.min(40, box.width / 2), y: box.y + Math.min(14, box.height / 2) }
+}
+
+async function select(page: Page, id: string) {
+  const at = await centre(page, id)
+  await page.mouse.click(at.x, at.y)
+}
+
+async function edit(page: Page, id: string) {
+  const at = await centre(page, id)
+  await page.mouse.dblclick(at.x, at.y)
+  await expect(editorEl(page)).toBeVisible()
+}
+
+/** The board as saved in the folder, once a save has written what `ready` waits for. */
+async function savedObjects(folder: string): Promise<TextRecord[]> {
+  return (readVaultBoard(folder)?.parsed.board.objects ?? []).filter((o): o is TextRecord => o.type === 'text')
+}
+
+async function waitSavedBoard(folder: string, ready: (objects: TextRecord[]) => boolean) {
+  await expect.poll(async () => ready(await savedObjects(folder)), { timeout: 15_000 }).toBe(true)
+}
+
+test('N16, T1, T4, T8: Turn into note names the file from the first line, drops frame links quietly, and Undo brings the text back as it was', async ({ browser }) => {
+  const frames: FrameRecord[] = [{ id: 'frame-sleeve', name: 'Sleeve', left: 700, top: 100, width: 300, height: 200 }]
+  const plain = card('card-plain', { text: 'Pressing plan\nAsk about Sleeve', spans: [{ start: 24, end: 30, link: 'frame-sleeve' }] }, { left: 120, top: 140 })
+  await withNotesBoard(browser, { objects: [plain], frames }, async ({ page, vault, note }) => {
+    await select(page, 'card-plain')
+    await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
+    const name = page.getByRole('textbox', { name: 'Note name', exact: true })
+    await expect(name).toHaveValue('Pressing plan')
+    await expect(name).toBeFocused()
+
+    // Escape leaves without a file.
+    await name.press('Escape')
+    await expect(name).toHaveCount(0)
+    expect(fs.readdirSync(path.join(vault.folder, 'notes'))).toEqual([])
+
+    await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Note name', exact: true }).press('Enter')
+    await expect.poll(() => note('Pressing plan.md')).toBe('Pressing plan\n\nAsk about Sleeve')
+    await expect(fileField(page)).toHaveValue('Pressing plan')
+    await waitSavedBoard(vault.folder, (objs) => objs.find((o) => o.id === 'card-plain')?.noteFile === 'Pressing plan.md')
+    const turned = (await savedObjects(vault.folder)).find((o) => o.id === 'card-plain')!
+    expect(JSON.stringify(turned)).not.toContain('frame-sleeve')
+
+    await undoButton(page).click()
+    await expect.poll(() => note('Pressing plan.md')).toBeNull()
+    await waitSavedBoard(vault.folder, (objs) => {
+      const o = objs.find((x) => x.id === 'card-plain')
+      return !!o && o.noteFile === undefined && JSON.stringify(o).includes('frame-sleeve')
+    })
+    await expect(cardEl(page, 'card-plain')).toContainText('Ask about Sleeve')
+
+    await page.getByRole('button', { name: 'Redo', exact: true }).click()
+    await expect.poll(() => note('Pressing plan.md')).toBe('Pressing plan\n\nAsk about Sleeve')
+
+    // A name already taken is refused in the field.
+    await undoButton(page).click()
+    await expect.poll(() => note('Pressing plan.md')).toBeNull()
+    fs.writeFileSync(path.join(vault.folder, 'notes', 'Pressing plan.md'), 'Someone else’s\n', 'utf8')
+    await select(page, 'card-plain')
+    await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
+    // The name it offers steps round the taken one; typed in, the taken name is refused.
+    await expect(page.getByRole('textbox', { name: 'Note name', exact: true })).toHaveValue('Pressing plan 2')
+    await page.getByRole('textbox', { name: 'Note name', exact: true }).fill('Pressing plan')
+    await page.getByRole('textbox', { name: 'Note name', exact: true }).press('Enter')
+    await expect(inspector(page).getByRole('alert')).toBeVisible()
+    await expect(fileField(page)).toHaveCount(0)
+    expect(note('Pressing plan.md')).toBe('Someone else’s\n')
+  })
+})
+
+test('rule 66, N18: editing a note on the canvas writes only the changed line; front matter, H4, table and comment stay byte for byte', async ({ browser }) => {
+  const n = card('card-note', { text: 'cached', noteFile: 'Pressing notes.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [n], notes: { 'Pressing notes.md': RICH } }, async ({ page, note }) => {
+    await expect(cardEl(page, 'card-note')).toContainText('Last line')
+    await expect(cardEl(page, 'card-note')).not.toContainText('cached')
+    expect(note('Pressing notes.md')).toBe(RICH) // opening wrote nothing
+    await edit(page, 'card-note')
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type(', edited')
+    await page.keyboard.press('Escape')
+    await expect(editorEl(page)).toHaveCount(0)
+    await expect.poll(() => note('Pressing notes.md')).toBe(RICH.replace('Last line', 'Last line, edited'))
+  })
+})
+
+test('N17, T5, T10: Add note… places a note from notes/, and Recently deleted brings a binned one back', async ({ browser }) => {
+  const other = card('card-other', { text: 'Loose words' }, { left: 80, top: 80 })
+  await withNotesBoard(browser, { objects: [other], notes: { 'Tracklist.md': 'Side A\n\nOne\n' } }, async ({ page, vault, note }) => {
+    await page.getByRole('button', { name: 'Add note…', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: 'Add note', exact: true })
+    await picker.getByRole('searchbox', { name: 'Filter notes' }).fill('track')
+    await picker.getByRole('button', { name: /Tracklist\.md/ }).click()
+    await expect(picker).toHaveCount(0)
+    await expect(page.locator('.scene-layer')).toContainText('Side A')
+    await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Tracklist.md'))
+
+    // Deleting its only card bins the file, with Undo on the line that says so.
+    // The placed card is selected already (a click on it now would start editing).
+    await page.keyboard.press('Delete')
+    await expect(page.locator('.toast')).toContainText('Tracklist.md moved to the bin')
+    await expect.poll(() => note('Tracklist.md')).toBeNull()
+
+    await page.getByRole('button', { name: 'Add note…', exact: true }).click()
+    const again = page.getByRole('dialog', { name: 'Add note', exact: true })
+    await again.getByRole('button', { name: 'Recently deleted (1)' }).click()
+    await again.getByRole('button', { name: 'Restore Tracklist.md' }).click()
+    await expect.poll(() => note('Tracklist.md')).toBe('Side A\n\nOne\n')
+  })
+})
+
+test('T6, T7: duplicate and paste make files of their own; the last card bins its file with Undo; one of two placements leaves it', async ({ browser }) => {
+  const a = card('card-a', { text: 'cached', noteFile: 'Sleeve.md' }, { left: 100, top: 100 })
+  const s1 = card('card-s1', { text: 'cached', noteFile: 'Shared.md' }, { left: 100, top: 400 })
+  const s2 = card('card-s2', { text: 'cached', noteFile: 'Shared.md' }, { left: 600, top: 400 })
+  await withNotesBoard(browser, { objects: [a, s1, s2], notes: { 'Sleeve.md': 'Matte sleeve\n', 'Shared.md': 'Both places\n' } }, async ({ page, vault, note }) => {
+    await expect(cardEl(page, 'card-a')).toContainText('Matte sleeve')
+    await select(page, 'card-a')
+    await page.getByRole('button', { name: 'Duplicate', exact: true }).click()
+    await expect.poll(() => note('Sleeve 2.md')).toBe('Matte sleeve\n')
+    await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Sleeve 2.md'))
+
+    await select(page, 'card-a')
+    await page.keyboard.press('ControlOrMeta+c')
+    await page.keyboard.press('ControlOrMeta+v')
+    await expect.poll(() => note('Sleeve 3.md')).toBe('Matte sleeve\n')
+    await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Sleeve 3.md'))
+    expect(note('Sleeve.md')).toBe('Matte sleeve\n')
+
+    // One of two placements: the file stays, nothing is said.
+    await expect(cardEl(page, 'card-s1')).toContainText('Both places')
+    await select(page, 'card-s1')
+    await page.keyboard.press('Delete')
+    await waitSavedBoard(vault.folder, (objs) => !objs.some((o) => o.id === 'card-s1'))
+    expect(note('Shared.md')).toBe('Both places\n')
+    await expect(page.locator('.toast-action')).toHaveCount(0)
+
+    // The last one: binned, and Undo brings file and card back.
+    await select(page, 'card-s2')
+    await page.keyboard.press('Delete')
+    await expect(page.locator('.toast')).toContainText('Shared.md moved to the bin')
+    await expect.poll(() => note('Shared.md')).toBeNull()
+    await page.locator('.toast-action').click()
+    await expect.poll(() => note('Shared.md')).toBe('Both places\n')
+    await expect(cardEl(page, 'card-s2')).toContainText('Both places')
+  })
+})
+
+test('N19, T9: renaming in the panel renames the file and every card of it; a taken name is refused where it is typed', async ({ browser }) => {
+  const c1 = card('card-1', { text: 'cached', noteFile: 'Old name.md' }, { left: 100, top: 100 })
+  const c2 = card('card-2', { text: 'cached', noteFile: 'Old name.md' }, { left: 600, top: 100 })
+  await withNotesBoard(browser, { objects: [c1, c2], notes: { 'Old name.md': 'Words\n', 'Taken.md': 'Other\n' } }, async ({ page, vault, note }) => {
+    await expect(cardEl(page, 'card-1')).toContainText('Words')
+    await select(page, 'card-1')
+    await fileField(page).fill('New name')
+    await fileField(page).press('Enter')
+    await expect.poll(() => note('New name.md')).toBe('Words\n')
+    expect(note('Old name.md')).toBeNull()
+    await waitSavedBoard(vault.folder, (objs) => objs.filter((o) => o.noteFile === 'New name.md').length === 2)
+    await expect(page.locator('.save-status')).not.toContainText('changed')
+
+    await select(page, 'card-2')
+    await expect(fileField(page)).toHaveValue('New name')
+    await fileField(page).fill('Taken')
+    await fileField(page).press('Enter')
+    await expect(inspector(page).getByRole('alert')).toBeVisible()
+    await expect(fileField(page)).toHaveValue('New name')
+    expect(note('Taken.md')).toBe('Other\n')
+  })
+})
+
+test('rule 67: a note changed outside while not edited shows the new words, the Changed outside pill and the change, and Restore writes the old words back', async ({ browser }) => {
+  const c = card('card-out', { text: 'cached', noteFile: 'Outside.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [c], notes: { 'Outside.md': 'Before words\n' } }, async ({ page, notesDir, note }) => {
+    await expect(cardEl(page, 'card-out')).toContainText('Before words')
+    fs.writeFileSync(path.join(notesDir, 'Outside.md'), 'After words\n', 'utf8')
+    await expect(cardEl(page, 'card-out')).toContainText('After words')
+    await expect(page.locator('.note-badge[data-kind="outside"]')).toContainText('Changed outside')
+
+    await select(page, 'card-out')
+    await inspector(page).getByRole('button', { name: /Changed outside/ }).click()
+    const diff = page.getByRole('region', { name: 'Before and after' })
+    await expect(diff.locator('.note-diff-removed')).toHaveText('Before words')
+    await expect(diff.locator('.note-diff-added')).toHaveText('After words')
+    await diff.getByRole('button', { name: 'Restore', exact: true }).click()
+    await expect.poll(() => note('Outside.md')).toBe('Before words\n')
+    await expect(cardEl(page, 'card-out')).toContainText('Before words')
+    await expect(page.locator('.note-badge')).toHaveCount(0)
+  })
+})
+
+test('T3: a note changed outside while edited merges a new line in without moving the caret, and marks a line both changed', async ({ browser }) => {
+  const c = card('card-live', { text: 'cached', noteFile: 'Live.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [c], notes: { 'Live.md': 'First line\n\nSecond line\n' } }, async ({ page, notesDir, note }) => {
+    await expect(cardEl(page, 'card-live')).toContainText('Second line')
+    await edit(page, 'card-live')
+    await page.keyboard.press('ControlOrMeta+Home')
+    await page.keyboard.press('End')
+    await page.keyboard.type(' mine')
+    await expect.poll(() => note('Live.md')).toBe('First line mine\n\nSecond line\n')
+
+    fs.writeFileSync(path.join(notesDir, 'Live.md'), 'First line mine\n\nSecond line\n\nThird line\n', 'utf8')
+    await expect(editorEl(page)).toContainText('Third line')
+    await page.keyboard.type(' again')
+    await expect(editorEl(page)).toContainText('First line mine again')
+    await expect.poll(() => note('Live.md')).toBe('First line mine again\n\nSecond line\n\nThird line\n')
+
+    // Undo in the edit takes back the person's typing and keeps the line that came from outside.
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(editorEl(page)).not.toContainText('mine again')
+    await expect(editorEl(page)).toContainText('Third line')
+    await expect.poll(() => note('Live.md')).toBe('First line mine\n\nSecond line\n\nThird line\n')
+
+    // Both change the second line: their words and the person's are both kept, and the line is marked.
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('End')
+    await page.keyboard.type(' typed')
+    fs.writeFileSync(path.join(notesDir, 'Live.md'), 'First line mine\n\nSecond line theirs\n\nThird line\n', 'utf8')
+    await expect(page.locator('.scene-layer .yp-changed-outside')).not.toHaveCount(0)
+    await expect.poll(() => note('Live.md') ?? '').toContain('Second line theirs')
+    await expect.poll(() => note('Live.md') ?? '').toContain('typed')
+    await expect(editorEl(page)).toBeVisible()
+  })
+})
+
+test('rule 69: a note deleted outside leaves its card read-only with Missing note, and Choose file… links it to another note', async ({ browser }) => {
+  const c = card('card-gone', { text: 'cached', noteFile: 'Gone.md' }, { left: 120, top: 120 })
+  await withNotesBoard(browser, { objects: [c], notes: { 'Gone.md': 'Last known words\n', 'Other.md': 'Other words\n' } }, async ({ page, vault, notesDir }) => {
+    await expect(cardEl(page, 'card-gone')).toContainText('Last known words')
+    fs.unlinkSync(path.join(notesDir, 'Gone.md'))
+    await expect(page.locator('.note-badge[data-kind="missing"]')).toHaveText('Missing note')
+    await expect(cardEl(page, 'card-gone')).toContainText('Last known words')
+
+    const at = await centre(page, 'card-gone')
+    await page.mouse.dblclick(at.x, at.y)
+    await expect(editorEl(page)).toHaveCount(0)
+
+    await select(page, 'card-gone')
+    await expect(inspector(page)).toContainText('Missing note')
+    await inspector(page).getByRole('button', { name: 'Choose file…', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Choose file', exact: true }).getByRole('button', { name: /Other\.md/ }).click()
+    await expect(cardEl(page, 'card-gone')).toContainText('Other words')
+    await expect(page.locator('.note-badge')).toHaveCount(0)
+    await waitSavedBoard(vault.folder, (objs) => objs.find((o) => o.id === 'card-gone')?.noteFile === 'Other.md')
+    await edit(page, 'card-gone')
+  })
+})
