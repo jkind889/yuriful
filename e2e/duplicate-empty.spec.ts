@@ -39,7 +39,7 @@ test('a populated frame, twice: two empty copies in a row beside it, nothing mov
   await duplicateEmpty(page).click()
   await expect.poll(async () => (await frames(page)).length).toBe(3)
   const first = (await frames(page))[2]!
-  expect(first).toEqual({ id: first.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
+  expect(withoutSizes(first)).toEqual({ id: first.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
   await expect(row(page, first.id)).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('frame-item-count')).toHaveText('Nothing yet')
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(initial.objects)) // the loose note under the copy stays loose

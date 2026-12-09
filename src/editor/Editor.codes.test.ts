@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyDoc } from '../model/doc.ts'
 import { isValidItemCode } from '../model/itemCodes.ts'
 import type { BoardDoc, FrameRecord, ObjectRecord, Scene, StoredAsset } from '../model/types.ts'
+import { Autosaver } from '../persistence/autosave.ts'
+import { VaultUnreachableError } from '../persistence/boardStore.ts'
+import type { BoardStore, RevisionToken } from '../persistence/boardStore.ts'
 import { BOARD_CLIPBOARD_TYPE } from './boardClipboard.ts'
 import { Editor } from './Editor.ts'
 import { idOf } from './objects.ts'
@@ -155,5 +158,80 @@ describe('L3: what a save stores for codes', () => {
     const pasted = last()!.objects.find((o) => !['p', 'n'].includes(o.id))!
     expect(isValidItemCode(pasted.code)).toBe(true)
     expect(pasted.code).not.toBe('X9Y')
+  })
+
+  it('L3: a retry after a lost reply and a closing save while a save is in flight send the exact same codes', async () => {
+    const initial: BoardDoc = { ...createEmptyDoc(), title: 'Codes', frames: [frame], objects: [pic, note] }
+    const current: BoardDoc = { ...initial, title: 'Edited' }
+    const sent: BoardDoc[] = []
+    const closing: BoardDoc[] = []
+    let releaseFirst: (() => void) | null = null
+    let attempt = 0
+    const store: BoardStore = {
+      load: async () => ({ doc: initial, assets: new Map(), token: { kind: 'rev', rev: 'r1' } }),
+      save: async (doc) => {
+        sent.push(doc)
+        attempt++
+        if (attempt === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve
+          })
+          throw new VaultUnreachableError('lost reply')
+        }
+        return { kind: 'rev', rev: `r${attempt + 1}` }
+      },
+      sendClosing: (doc) => {
+        closing.push(doc)
+        return true
+      },
+      pruneAssets: async () => {},
+    }
+    const saver = new Autosaver({ store, getDoc: () => current, bytes: () => undefined, onStatus: () => {} })
+    const r1: RevisionToken = { kind: 'rev', rev: 'r1' }
+    saver.markLoaded(r1, initial)
+    saver.markDirty()
+    const firstFlush = saver.flush()
+    // While save 1 is in flight, the tab hides and sends a closing save.
+    saver.hide()
+    expect(closing).toHaveLength(1)
+    expect(sent).toHaveLength(1)
+    const codesOf = (d: BoardDoc) => [...d.frames, ...d.objects].map((r) => [r.id, r.code])
+    expect(codesOf(closing[0]!)).toEqual(codesOf(sent[0]!))
+    expect(codesOf(sent[0]!).every(([, c]) => isValidItemCode(c))).toBe(true)
+
+    // Save 1 fails with a lost reply; retry sends the exact same codes.
+    releaseFirst!()
+    await firstFlush
+    await saver.retry()
+    expect(sent).toHaveLength(2)
+    expect(codesOf(sent[1]!)).toEqual(codesOf(sent[0]!))
+
+    // A quiet view-only save after reverting an unsaved change before any save succeeded adds no codes.
+    let quietCurrent: BoardDoc = { ...initial, title: 'Temp' }
+    const quietSent: BoardDoc[] = []
+    let failNext = true
+    const quietStore: BoardStore = {
+      load: async () => ({ doc: initial, assets: new Map(), token: r1 }),
+      save: async (doc) => {
+        quietSent.push(doc)
+        if (failNext) {
+          failNext = false
+          throw new VaultUnreachableError('offline')
+        }
+        return { kind: 'rev', rev: 'r2' }
+      },
+      pruneAssets: async () => {},
+    }
+    const quietSaver = new Autosaver({ store: quietStore, getDoc: () => quietCurrent, bytes: () => undefined, onStatus: () => {} })
+    quietSaver.markLoaded(r1, initial)
+    quietSaver.markDirty()
+    await quietSaver.flush()
+    expect(quietSent).toHaveLength(1)
+    quietCurrent = { ...initial, viewport: { zoom: 1.5, panX: 10, panY: 20 } }
+    await quietSaver.retry()
+    expect(quietSent).toHaveLength(2)
+    expect([...quietSent[1]!.frames, ...quietSent[1]!.objects].every((r) => r.code === undefined)).toBe(true)
+    saver.dispose()
+    quietSaver.dispose()
   })
 })

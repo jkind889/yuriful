@@ -49,7 +49,10 @@ export interface ToolResult {
 /** What each argument is, in the words its refusal and its schema use. */
 const ARGUMENTS = {
   board: { what: 'a board’s file name or its title', schema: 'The board’s file name, with or without .board.jsonl, or its title, whatever the case.' },
-  item: { what: 'a frame’s name, or the id of a frame or card', schema: 'The id of a frame or card, with or without its leading ^, or a frame’s name, whatever the case.' },
+  item: {
+    what: 'a frame’s name, a short label code, or the id of a frame or card',
+    schema: 'The id of a frame or card (with or without its leading ^), its short label code (e.g. K4, whatever the case), or a frame’s name, whatever the case.',
+  },
   query: { what: 'the words to look for', schema: 'The words to look for, separated by spaces. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together.' },
 } as const
 
@@ -94,7 +97,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'read_item',
-    lead: 'Reads one frame, with everything under it, or one card of a board, exactly as it stands in read_board, found by its id or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
+    lead: 'Reads one frame, with everything under it, or one card of a board, exactly as it stands in read_board, found by its id, its short label code (e.g. K4) or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
     args: ['board', 'item'],
     readOnly: true,
     openWorld: false,
