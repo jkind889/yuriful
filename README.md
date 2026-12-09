@@ -49,7 +49,7 @@ There are two ways to start Yuriful:
 - Autosave to a folder on your computer (`npm run vault -- <folder>`) or to this browser's IndexedDB (`npm run dev`), including the original image bytes. The header always says what the save state really is, including failures.
 - Fail-closed loading: nothing is editable or saved until the stored board has loaded. If it cannot be fully restored (an image fails to decode, the document is unreadable, or storage is unavailable) the board opens **read-only** with a visible reason, pan/zoom still work, and the stored document and image bytes are never rewritten or deleted.
 
-Out of scope for now: published projects, guest viewing, mobile and touch, auth, any remote backend, frames inside frames, clipping content to a frame, rotating a frame, watching a folder for live external edits, and removing unused image files.
+Out of scope for now: published projects, guest viewing, mobile and touch, auth, any remote backend, frames inside frames, clipping content to a frame, rotating a frame, watching board files for live external edits (notes under `notes/` are watched live), and removing unused image files.
 
 ## Image captions
 
