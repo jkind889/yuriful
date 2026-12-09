@@ -1084,6 +1084,8 @@ export interface SceneLayerOptions {
    * width the box was built with, and from then on only the formatted text widens it.
    */
   cardWidth?: (rec: CardSource, doc: Document) => number
+  /** Called when an idle card's measured height changes asynchronously (e.g. a `noteImage` loads or falls back). */
+  onItemResized?(id: string): void
 }
 
 interface ItemState {
@@ -1184,6 +1186,7 @@ export class SceneLayer {
   private readonly onFontsLoaded = () => this.refreshTypography()
   private readonly followFonts: boolean
   private readonly cardWidth: (rec: CardSource, doc: Document) => number
+  private readonly onItemResized?: (id: string) => void
 
   constructor(opts: SceneLayerOptions) {
     this.doc = opts.document ?? document
@@ -1192,6 +1195,7 @@ export class SceneLayer {
     this.measurer = opts.measurer ?? new DomCardMeasurer()
     this.followFonts = opts.followFonts ?? true
     this.cardWidth = opts.cardWidth ?? effectiveCardWidth
+    this.onItemResized = opts.onItemResized
     const div = (cls: string) => {
       const el = this.doc.createElement('div')
       el.className = cls
@@ -1977,7 +1981,11 @@ export class SceneLayer {
         renderCardBody(body, inner, ranges)
         for (const img of Array.from(body.querySelectorAll('.yp-note-image img'))) {
           const onSettle = () => {
-            if (!this.disposed && !item.editing && this.items.get(rec.id) === item) this.remeasure(item)
+            if (this.disposed || item.editing || this.items.get(rec.id) !== item) return
+            const prev = item.h
+            this.remeasure(item)
+            this.fixHeight(item, body, rec)
+            if (item.h !== prev) this.onItemResized?.(rec.id)
           }
           img.addEventListener('load', onSettle, { once: true })
           img.addEventListener('error', onSettle, { once: true })

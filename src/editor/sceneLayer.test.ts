@@ -384,6 +384,54 @@ describe('a card body', () => {
       resetTypography()
     }
   })
+
+  it('notifies onItemResized when a noteImage finishes loading and changes the card height', () => {
+    let measuredHeight = 97
+    const resized: string[] = []
+    const host = document.body.appendChild(document.createElement('div'))
+    const layer = new SceneLayer({
+      getImage: () => undefined,
+      measurer: {
+        measureHeight: () => measuredHeight,
+        measureMinWidth: () => 40,
+      },
+      onItemResized: (id) => resized.push(id),
+    })
+    try {
+      layer.mount(host)
+      layer.setRecords({
+        frames: [],
+        objects: [
+          {
+            id: 't-img',
+            type: 'text',
+            left: 10,
+            top: 20,
+            angle: 0,
+            text: 'Above\nCover\nBelow',
+            fontSize: 16,
+            width: 240,
+            blocks: [
+              { type: 'paragraph', content: [{ text: 'Above' }] },
+              { type: 'noteImage', raw: '![Cover](assets/cover.png)', alt: 'Cover', src: 'assets/cover.png' },
+              { type: 'paragraph', content: [{ text: 'Below' }] },
+            ],
+          },
+        ],
+      })
+      expect(layer.heightOf('t-img')).toBe(97)
+      expect(resized).toEqual([])
+      const img = layer.elementOf('t-img')?.querySelector('.yp-note-image img')
+      expect(img).not.toBeNull()
+      measuredHeight = 217
+      img!.dispatchEvent(new Event('load'))
+      expect(layer.heightOf('t-img')).toBe(217)
+      expect(resized).toEqual(['t-img'])
+    } finally {
+      layer.dispose()
+      host.remove()
+    }
+  })
 })
 
 describe('the prose rules', () => {

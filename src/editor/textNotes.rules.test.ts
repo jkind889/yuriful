@@ -3,7 +3,8 @@ import { DOMParser as PMDOMParser } from 'prosemirror-model'
 import { NodeSelection, TextSelection } from 'prosemirror-state'
 import { htmlToBlocks } from './pasteHtml.ts'
 import { contentFromDoc, docFromText, renderStatic, textSchema } from './textSchema.ts'
-import { setRangeWebLink } from './textRules.ts'
+import { selectAllText, setRangeWebLink } from './textRules.ts'
+import { textClipboard } from './textSession.ts'
 import { open, press, type } from './testing/textHarness.ts'
 import type { BlockNode } from '../model/types.ts'
 
@@ -377,5 +378,39 @@ describe('Clipboard copy/cut/paste of note blocks and Shift+Enter hardBreaks', (
     expect(htmlToBlocks('<ul><li>Alpha<br>Beta</li></ul>').blocks).toStrictEqual(listBlocks)
     expect(htmlToBlocks('<blockquote><p>Alpha<br>Beta</p></blockquote>').blocks).toStrictEqual(quoteBlocks)
     expect(htmlToBlocks('<p><br></p>').blocks).toStrictEqual([{ type: 'paragraph' }])
+  })
+
+  it('Select All includes leading and trailing noteImage blocks on copy, cut, and whole-card clipboard', () => {
+    const blocks: BlockNode[] = [
+      { type: 'noteImage', raw: '![Top](assets/top.png)', alt: 'Top', src: 'assets/top.png' },
+      { type: 'paragraph', content: [{ text: 'Middle' }] },
+      { type: 'noteImage', raw: '![Bottom](assets/bottom.png)', alt: 'Bottom', src: 'assets/bottom.png' },
+    ]
+    const s = open({ text: '', blocks })
+    const el = document.body.appendChild(document.createElement('div'))
+    let copy: { html: string; text: string }
+    try {
+      s.mount(el)
+      expect(s.run(selectAllText)).toBe(true)
+      const clip = s.view!.serializeForClipboard(s.state.selection.content())
+      copy = { html: clip.dom.innerHTML, text: clip.text }
+      // Deleting/cutting the Select All selection clears both edge images too.
+      s.dispatch(s.state.tr.deleteSelection())
+      expect(s.content().text).toBe('')
+      expect(s.content().blocks).toBeUndefined()
+    } finally {
+      s.finish()
+      el.remove()
+    }
+
+    expect(copy.text).toBe('![Top](assets/top.png)\nMiddle\n![Bottom](assets/bottom.png)')
+    const dest = open({ text: '' })
+    dest.paste({ html: copy.html, text: copy.text })
+    // Pasting onto an empty line keeps the trailing empty paragraph after a leaf block so the caret has a line to land on.
+    expect(dest.content().blocks).toStrictEqual([...blocks, { type: 'paragraph' }])
+
+    // Whole-card copy from the board includes leading and trailing noteImages too.
+    const whole = textClipboard([{ text: '', blocks }])
+    expect(whole?.text).toBe('![Top](assets/top.png)\nMiddle\n![Bottom](assets/bottom.png)')
   })
 })

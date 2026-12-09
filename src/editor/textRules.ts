@@ -705,8 +705,17 @@ function characterEdge(doc: PMNode, pos: number, dir: -1 | 1): number {
   return pos
 }
 
-/** All the text: from the start of the first line to the end of the last (never ProseMirror's `AllSelection`); null with no line at all. */
-export function allText(doc: PMNode): TextSelection | null {
+/** True when the document starts or ends with a standalone `noteImage` block (which a TextSelection cannot span). */
+export const hasEdgeNoteImage = (doc: PMNode): boolean =>
+  doc.firstChild?.type === nodes.noteImage || doc.lastChild?.type === nodes.noteImage
+
+/**
+ * All the content: from the start of the first line to the end of the last (`TextSelection`), or
+ * `AllSelection` when the document begins or ends with a standalone `noteImage` so Select All
+ * copies and cuts leading/trailing images too; null with no selectable content.
+ */
+export function allText(doc: PMNode): Selection | null {
+  if (hasEdgeNoteImage(doc)) return new AllSelection(doc)
   const tbs = textblocksOf(doc)
   const first = tbs[0]
   const last = tbs[tbs.length - 1]
@@ -716,7 +725,8 @@ export function allText(doc: PMNode): TextSelection | null {
 /**
  * Keeps every selection on whole characters, whatever made it (a command, in-edit undo or
  * redo, the browser): a whole-document selection (`AllSelection`) becomes the selection of
- * all the text, as the canvas's select-all is; a caret inside a character (as a redo can
+ * all the text, as the canvas's select-all is (except when leading/trailing `noteImage` blocks
+ * require `AllSelection` to stay included); a caret inside a character (as a redo can
  * restore it, inside a skin-toned emoji or an accented letter) moves to the end of the
  * character, where the edit that made it left the caret; a range grows to whole characters.
  * Nothing while `busy` (an IME composition is open): the next transaction after it is
@@ -729,9 +739,10 @@ export function selectionOnCharacters(opts: { busy?: () => boolean } = {}): Plug
       if (opts.busy?.()) return null
       const sel = state.selection
       const doc = state.doc
-      let next: TextSelection | null = null
-      if (sel instanceof AllSelection) next = allText(doc)
-      else if (sel instanceof TextSelection) {
+      let next: Selection | null = null
+      if (sel instanceof AllSelection) {
+        if (!hasEdgeNoteImage(doc)) next = allText(doc)
+      } else if (sel instanceof TextSelection) {
         if (sel.empty) {
           const at = characterEdge(doc, sel.head, 1)
           if (at !== sel.head) next = TextSelection.create(doc, at)

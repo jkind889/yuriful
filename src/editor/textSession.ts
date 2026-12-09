@@ -28,6 +28,7 @@ import type { TextSource } from './textSchema.ts'
 import {
   META,
   allText,
+  hasEdgeNoteImage,
   linkCommand,
   marksOverSelection,
   selectionLinks,
@@ -462,7 +463,7 @@ export function textClipboard(sources: readonly TextSource[]): { html: string; t
   const read: Array<NonNullable<ReturnType<typeof docFromText>>> = []
   for (const source of sources) {
     const r = docFromText(source)
-    if (r && textblocksOf(r.doc).length > 0) read.push(r)
+    if (r && (textblocksOf(r.doc).length > 0 || hasEdgeNoteImage(r.doc))) read.push(r)
   }
   if (read.length === 0) return null
   const only = read.length === 1 ? read[0] : undefined
