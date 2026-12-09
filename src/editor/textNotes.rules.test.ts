@@ -413,4 +413,56 @@ describe('Clipboard copy/cut/paste of note blocks and Shift+Enter hardBreaks', (
     const whole = textClipboard([{ text: '', blocks }])
     expect(whole?.text).toBe('![Top](assets/top.png)\nMiddle\n![Bottom](assets/bottom.png)')
   })
+
+  it('Backspace, Delete, typing, Enter, Shift+Enter, Cut, and Paste over Select All with edge noteImages never throw', () => {
+    const blocks: BlockNode[] = [
+      { type: 'noteImage', raw: '![Top](assets/top.png)', alt: 'Top', src: 'assets/top.png' },
+      { type: 'paragraph', content: [{ text: 'Middle' }] },
+      { type: 'noteImage', raw: '![Bottom](assets/bottom.png)', alt: 'Bottom', src: 'assets/bottom.png' },
+    ]
+    const divBlocks: BlockNode[] = [
+      { type: 'divider' },
+      { type: 'paragraph', content: [{ text: 'Middle' }] },
+      { type: 'noteImage', raw: '![Bottom](assets/bottom.png)', alt: 'Bottom', src: 'assets/bottom.png' },
+    ]
+
+    for (const key of ['Backspace', 'Delete'] as const) {
+      const s = open({ text: '', blocks })
+      expect(s.run(selectAllText)).toBe(true)
+      press(s, key)
+      expect(s.content().text, key).toBe('')
+      expect(s.content().blocks, key).toBeUndefined()
+      s.finish()
+    }
+
+    // Typing over Select All replaces everything cleanly.
+    const sType = open({ text: '', blocks })
+    expect(sType.run(selectAllText)).toBe(true)
+    type(sType, 'Fresh')
+    expect(sType.content().text).toBe('Fresh')
+    expect(sType.content().blocks).toBeUndefined()
+    sType.finish()
+
+    // Enter over Select All clears cleanly without throwing.
+    const sEnter = open({ text: '', blocks })
+    expect(sEnter.run(selectAllText)).toBe(true)
+    press(sEnter, 'Enter')
+    expect(sEnter.content().blocks).toBeUndefined()
+    sEnter.finish()
+
+    // Cut (`uiEvent: 'cut'`) on `[divider, paragraph, image]` clears cleanly without throwing.
+    const sCut = open({ text: '', blocks: divBlocks })
+    expect(sCut.run(selectAllText)).toBe(true)
+    sCut.dispatch(sCut.state.tr.deleteSelection().setMeta('uiEvent', 'cut'))
+    expect(sCut.content().text).toBe('')
+    expect(sCut.content().blocks).toBeUndefined()
+    sCut.finish()
+
+    // Paste over Select All replaces everything cleanly.
+    const sPaste = open({ text: '', blocks })
+    expect(sPaste.run(selectAllText)).toBe(true)
+    sPaste.paste({ text: 'Replaced' })
+    expect(sPaste.content().text).toBe('Replaced')
+    sPaste.finish()
+  })
 })

@@ -11,6 +11,7 @@ import {
   SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   drag,
+  editedText,
   openApp,
   openBlank,
   pagePixels,
@@ -883,6 +884,95 @@ test.describe('a plain text', () => {
     const done = await storedWhen(page, (d) => d.objects.length === 1)
     expect(Object.keys(done.objects[0]!)).toEqual(['id', 'left', 'top', 'angle', 'type', 'text', 'fontSize', 'width', 'drawnHeight', 'code'])
     expect(done.objects[0]!.text).toBe('just words')
+    expect(errors).toEqual([])
+  })
+})
+
+test.describe('Select All with leading and trailing note images', () => {
+  const TINY_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+    'base64',
+  )
+
+  test('Ctrl+A copies, cuts, deletes, types over, and pastes over edge note images without errors', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.route('**/api/notes-assets/**', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG }))
+    const imgBlocks = [
+      { type: 'noteImage', raw: '![Top](assets/top.png)', alt: 'Top', src: 'assets/top.png' },
+      { type: 'paragraph', content: [{ text: 'Middle' }] },
+      { type: 'noteImage', raw: '![Bottom](assets/bottom.png)', alt: 'Bottom', src: 'assets/bottom.png' },
+    ]
+    const divBlocks = [
+      { type: 'divider' },
+      { type: 'paragraph', content: [{ text: 'Middle' }] },
+      { type: 'noteImage', raw: '![Bottom](assets/bottom.png)', alt: 'Bottom', src: 'assets/bottom.png' },
+    ]
+    const n1 = textRec('n1', 80, 80, 'Top\nMiddle\nBottom', { blocks: imgBlocks, width: 260 })
+    const n2 = textRec('n2', 420, 80, '\nMiddle\nBottom', { blocks: divBlocks, width: 260 })
+    const dest = textRec('dest', 80, 320, 'Dest', { width: 260 })
+    const { errors, at } = await open(page, [n1, n2, dest])
+
+    // Seed clipboard with distinct stale text first.
+    await page.evaluate(() => navigator.clipboard.writeText('STALE CLIPBOARD'))
+
+    // 1. Open [image, Middle, image], Ctrl+A, Ctrl+C -> paste into dest must bring both images and Middle.
+    await page.mouse.dblclick(at(120, 110).x, at(120, 110).y)
+    await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Control+c')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('![Top](assets/top.png)\nMiddle\n![Bottom](assets/bottom.png)')
+    await page.keyboard.press('Escape')
+
+    await page.mouse.dblclick(at(120, 332).x, at(120, 332).y)
+    await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Control+v')
+    const pasted = await storedWhen(page, (d) => Array.isArray(byId(d, 'dest').blocks))
+    expect((byId(pasted, 'dest').blocks as Array<{ type: string }>).map((b) => b.type)).toEqual(['noteImage', 'paragraph', 'noteImage', 'paragraph'])
+    expect(byId(pasted, 'dest').text).toContain('Middle')
+    expect(byId(pasted, 'dest').text).not.toContain('STALE')
+    await page.keyboard.press('Escape')
+
+    // 2. Open [image, Middle, image], Ctrl+A -> Backspace, Undo, Delete, Undo, type 'Fresh', Undo, Ctrl+X.
+    await page.mouse.dblclick(at(120, 110).x, at(120, 110).y)
+    await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Backspace')
+    expect((await editedText(page))?.value).toBe('')
+    await page.keyboard.press('Control+z')
+
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Delete')
+    expect((await editedText(page))?.value).toBe('')
+    await page.keyboard.press('Control+z')
+
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.type('Fresh')
+    expect((await editedText(page))?.value).toBe('Fresh')
+    await page.keyboard.press('Control+z')
+
+    await page.evaluate(() => navigator.clipboard.writeText('Pasted over'))
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Control+v')
+    expect((await editedText(page))?.value).toBe('Pasted over')
+    await page.keyboard.press('Control+z')
+
+    await page.evaluate(() => navigator.clipboard.writeText('STALE AGAIN'))
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Control+x')
+    expect((await editedText(page))?.value).toBe('')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('![Top](assets/top.png)\nMiddle\n![Bottom](assets/bottom.png)')
+    await page.keyboard.press('Escape')
+
+    // 3. Open [divider, Middle, image], Ctrl+A, Ctrl+X -> clears cleanly with no error.
+    await page.mouse.dblclick(at(460, 110).x, at(460, 110).y)
+    await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Control+x')
+    expect((await editedText(page))?.value).toBe('')
+    await page.keyboard.press('Escape')
+
     expect(errors).toEqual([])
   })
 })

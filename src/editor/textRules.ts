@@ -1881,6 +1881,23 @@ export function settleReplacement(state: EditorState, tr: Transaction, input: Re
   if (sel.empty || !tr.docChanged || isCompactDoc(state.doc)) return tr
   const divider = selectedDivider(state)
   if (divider) return replaceDivider(state, divider, input, valid)
+  if (sel instanceof AllSelection) {
+    const fresh = state.tr.replaceWith(0, state.doc.content.size, nodes.paragraph.create())
+    fresh.setSelection(TextSelection.create(fresh.doc, 1))
+    if (input.kind === 'text' && input.text) {
+      fresh.insert(1, textSchema.text(input.text))
+      const end = 1 + input.text.length
+      fresh.setSelection(TextSelection.create(fresh.doc, end)).setMeta(META.inputRange, { from: 1, to: end })
+    } else if (input.kind === 'slice') {
+      fresh.replaceSelection(input.slice)
+      const tbs = textblocksOf(fresh.doc)
+      if (tbs.length > 0 && !fresh.selection.empty) {
+        const last = tbs[tbs.length - 1]!
+        fresh.setSelection(TextSelection.create(fresh.doc, last.pos + 1 + last.node.content.size))
+      }
+    }
+    return valid(fresh.doc) && !breakOutsideCode(fresh.doc) ? fresh : null
+  }
   const range = replacedRange(state, '')
   // Where the selection started: its line's kind (a code block or not: a heading's level follows the
   // line-level rule, `lineLevels`) and the blocks around it, with a checklist item's tick and a
@@ -2722,6 +2739,12 @@ export const deleteCharForward: Command = (state, dispatch) => {
  */
 export const insertHardBreak: Command = (state, dispatch) => {
   const { $from, $to, empty } = state.selection
+  if (state.selection instanceof AllSelection) {
+    if (!dispatch) return true
+    const tr = state.tr.replaceWith(0, state.doc.content.size, nodes.paragraph.create(null, nodes.hardBreak.create()))
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, 2)).setMeta(META.levelsSet, true).scrollIntoView())
+    return true
+  }
   if ($from.parent.type.spec.code && $from.sameParent($to)) return newlineInCode(state, dispatch)
   if ($from.parent.type !== nodes.paragraph) return false
   if (!dispatch) return true
@@ -2986,7 +3009,7 @@ const enterAnywhere: Command = chainCommands(enterOverNoteImage, enterOverDivide
 function enterOverItems(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
   const { $from, $to, empty } = state.selection
   // Over a selection across lines in a text with blocks (in a text without them, only from or into a list item, which it never has).
-  if (empty || $from.sameParent($to) || (!itemAround($from) && !itemAround($to) && isCompactDoc(state.doc))) return false
+  if (empty || ($from.sameParent($to) && !(state.selection instanceof AllSelection)) || (!itemAround($from) && !itemAround($to) && isCompactDoc(state.doc))) return false
   if (!dispatch) return true
   const tr = settleReplacement(state, state.tr.deleteSelection(), { kind: 'delete' }, (doc) => !exceedsBounds(doc, DEFAULT_FONT))
   if (!tr) return true // the deletion cannot be stored: Enter changes nothing

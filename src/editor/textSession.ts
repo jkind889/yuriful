@@ -2,7 +2,7 @@ import { closeHistory, history, isHistoryTransaction, redo, redoDepth, undo, und
 import { keydownHandler } from 'prosemirror-keymap'
 import { DOMParser as PMDOMParser, DOMSerializer, Fragment, Slice } from 'prosemirror-model'
 import type { Mark as PMMark, Node as PMNode, ParseOptions, ResolvedPos } from 'prosemirror-model'
-import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection } from 'prosemirror-state'
+import { AllSelection, EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection } from 'prosemirror-state'
 import type { Command, Transaction } from 'prosemirror-state'
 import { ReplaceStep } from 'prosemirror-transform'
 import { DecorationSet, EditorView } from 'prosemirror-view'
@@ -513,7 +513,7 @@ export class EditSession {
   private readonly hooks: EditSessionHooks
   /** The record as the session found it: its content stands until the document or a box setting changes. */
   private readonly initial: { doc: PMNode; box: TextFormatting; content: TextContent }
-  private mounted: { view: EditorView; el: HTMLElement; attrs: Array<[string, string]> } | null = null
+  private mounted: { view: EditorView; el: HTMLElement; attrs: Array<[string, string]>; onClipboard: (e: ClipboardEvent) => void } | null = null
   private done = false
   /** True while ProseMirror serializes a drag's slice (`dragstart`), which is not a copy. */
   private draggingOut = false
@@ -2061,7 +2061,39 @@ export class EditSession {
         },
       },
     )
-    this.mounted = { view, el, attrs }
+    // In Chromium, an AllSelection whose first and last children are non-editable leaf blocks (e.g.
+    // noteImage) can dispatch copy/cut/paste on `document.body` while the editor still holds focus,
+    // bypassing ProseMirror's own listener on `el`. Handle that fallback directly on the document.
+    const onClipboard = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || this.done || !this.mounted) return
+      if (!(this.current.selection instanceof AllSelection)) return
+      const active = el.ownerDocument.activeElement
+      if (!active || (active !== el && !el.contains(active))) return
+      const data = e.clipboardData
+      if (!data) return
+      if (e.type === 'copy' || e.type === 'cut') {
+        const { dom, text } = view.serializeForClipboard(this.current.selection.content())
+        e.preventDefault()
+        data.clearData()
+        data.setData('text/html', dom.innerHTML)
+        data.setData('text/plain', text)
+        if (e.type === 'cut' && this.editable) {
+          this.dispatch(this.current.tr.deleteSelection().scrollIntoView().setMeta('uiEvent', 'cut'))
+        }
+        return
+      }
+      if (e.type === 'paste' && this.editable) {
+        const html = data.getData('text/html')
+        const text = data.getData('text/plain')
+        e.preventDefault()
+        if (!html && !text) return
+        this.paste({ text, ...(html ? { html } : {}) })
+      }
+    }
+    el.ownerDocument.addEventListener('copy', onClipboard)
+    el.ownerDocument.addEventListener('cut', onClipboard)
+    el.ownerDocument.addEventListener('paste', onClipboard)
+    this.mounted = { view, el, attrs, onClipboard }
     return view
   }
 
@@ -2080,6 +2112,9 @@ export class EditSession {
     // record and the static HTML are final.
     if (m) {
       m.el.ownerDocument.removeEventListener('selectionchange', this.keepMoveToStart)
+      m.el.ownerDocument.removeEventListener('copy', m.onClipboard)
+      m.el.ownerDocument.removeEventListener('cut', m.onClipboard)
+      m.el.ownerDocument.removeEventListener('paste', m.onClipboard)
       m.view.destroy()
       for (const a of Array.from(m.el.attributes)) if (!m.attrs.some(([name]) => name === a.name)) m.el.removeAttribute(a.name)
       for (const [name, value] of m.attrs) m.el.setAttribute(name, value)
