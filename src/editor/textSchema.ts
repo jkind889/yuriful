@@ -602,6 +602,19 @@ export function renderStatic(doc: PMNode, ownerDocument: Document = document): D
     const el = els[i]
     if (el && (node.content.size === 0 || node.lastChild?.type === nodes.hardBreak || /\n$/.test(node.textContent))) el.appendChild(ownerDocument.createElement('br'))
   })
+  // Missing/broken note images on idle cards fall back to their raw Markdown line (Spike 1 Q5, N10).
+  for (const wrap of Array.from(frag.querySelectorAll('.yp-note-image'))) {
+    const img = wrap.querySelector('img')
+    if (!img) continue
+    const raw = wrap.getAttribute('data-raw') || `![${wrap.getAttribute('data-alt') ?? ''}](${wrap.getAttribute('data-src') ?? ''})`
+    img.addEventListener(
+      'error',
+      () => {
+        wrap.replaceChildren(ownerDocument.createTextNode(raw))
+      },
+      { once: true },
+    )
+  }
   return frag
 }
 

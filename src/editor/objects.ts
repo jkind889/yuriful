@@ -125,7 +125,7 @@ const lockMeta = (rec: { locked?: true }): { locked?: true } => (rec.locked === 
 // what it draws changes, so the editor can tell by identity which items the layer must draw again.
 
 /** What a text proxy's card shows: the record's text, size, wrap width, fixed height (if any) and canonical formatting. */
-export type TextData = Pick<TextRecord, 'text' | 'fontSize' | 'width' | 'minHeight' | 'height' | 'font' | 'align' | 'color' | 'spans' | 'headings' | 'blocks' | 'captionBackground' | 'surface'>
+export type TextData = Pick<TextRecord, 'text' | 'fontSize' | 'width' | 'minHeight' | 'height' | 'font' | 'align' | 'color' | 'spans' | 'headings' | 'blocks' | 'captionBackground' | 'surface' | 'noteFile'>
 
 /** What an image proxy shows: the picture's own size and the crop's top-left (its size is the proxy's). */
 export interface ImageData {
@@ -221,6 +221,7 @@ export function textDataFrom(rec: TextRecord): TextData {
     ...fmt,
     ...(rec.captionBackground && { captionBackground: rec.captionBackground }),
     ...(rec.surface === 'card' && { surface: 'card' as const }),
+    ...(rec.noteFile !== undefined && { noteFile: rec.noteFile }),
   }
 }
 
@@ -315,6 +316,7 @@ function proxyTextRecord(td: TextData, m: Meta, base: { id: string; left: number
     }),
     ...(td.captionBackground && { captionBackground: td.captionBackground }),
     ...(td.surface === 'card' && { surface: 'card' as const }),
+    ...(td.noteFile !== undefined && { noteFile: td.noteFile }),
   }
 }
 

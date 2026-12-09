@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { normalizeNotePath } from '../../server/notes.ts'
 import { readBoardFile, writeBoardFile } from './boardFile.ts'
 import { DEFAULT_VIEWPORT, isLoadableDoc, parseDoc, serializeDoc } from './doc.ts'
 import { blocksToNoteDoc, noteDocToBlocks, readNoteMarkdown, writeNoteMarkdown } from './notes/index.ts'
@@ -338,5 +339,46 @@ describe('NoteDocument <-> BlockNode[] bridge (N9, T4)', () => {
     expect(blocks).toStrictEqual([{ type: 'paragraph' }])
     expect(parseBlocks(blocks)).toStrictEqual([{ type: 'paragraph' }])
     expect(writeNoteMarkdown(blocksToNoteDoc(blocks))).toBe('')
+  })
+
+  it('aligns isValidNoteFile with server normalizeNotePath (case-insensitive .md, forbidden chars, trailing dot/space, Windows reserved names)', () => {
+    const valid = [
+      'Pressing notes.md',
+      'sub/Sketch.MD',
+      'Notes.Md',
+      'a/b/c.mD',
+      'console.md',
+      'com0.md',
+    ]
+    const invalid = [
+      'bad<name>.md',
+      'bad:name.md',
+      'bad"name.md',
+      'bad|name.md',
+      'bad?name.md',
+      'bad*name.md',
+      'dir /note.md',
+      'dir./note.md',
+      'note .md',
+      'note..md',
+      'CON.md',
+      'prn.MD',
+      'sub/aux.md',
+      'NUL.md',
+      'com1.md',
+      'COM9.md',
+      'lpt1.md',
+      'LPT9.MD',
+      'con/note.md',
+      'aux.extra.md',
+    ]
+    for (const p of valid) {
+      expect(isValidNoteFile(p), `valid: ${p}`).toBe(true)
+      expect(normalizeNotePath(p).ok, `server valid: ${p}`).toBe(true)
+    }
+    for (const p of invalid) {
+      expect(isValidNoteFile(p), `invalid: ${p}`).toBe(false)
+      expect(normalizeNotePath(p).ok, `server invalid: ${p}`).toBe(false)
+    }
   })
 })

@@ -26,9 +26,65 @@ const toEol = (s: string, eol: string): string => {
   const lf = normalizeLf(s)
   return eol === '\n' ? lf : lf.replace(/\n/g, eol)
 }
-const blockKey = (b: NoteBlock): string => JSON.stringify(canonicalNoteBlock(b))
-const sameBlock = (a: NoteBlock, b: NoteBlock): boolean => blockKey(a) === blockKey(b)
-const sameBlocks = (a: readonly NoteBlock[], b: readonly NoteBlock[]): boolean => a.length === b.length && a.every((v, i) => sameBlock(v, b[i]!))
+function stripBreakStyles(b: NoteBlock): NoteBlock {
+  const c = canonicalNoteBlock(b)
+  switch (c.type) {
+    case 'paragraph':
+      return c.content
+        ? { type: 'paragraph', content: c.content.map((item) => (isHardBreak(item) ? { type: 'hardBreak' } : item)) }
+        : c
+    case 'blockquote':
+      return { type: 'blockquote', blocks: c.blocks.map(stripBreakStyles) }
+    case 'bulletList':
+      return { type: 'bulletList', items: c.items.map((it) => ({ blocks: it.blocks.map(stripBreakStyles) })) }
+    case 'orderedList':
+      return {
+        type: 'orderedList',
+        ...(c.start !== undefined && { start: c.start }),
+        items: c.items.map((it) => ({ blocks: it.blocks.map(stripBreakStyles) })),
+      }
+    case 'taskList':
+      return { type: 'taskList', items: c.items.map((it) => ({ checked: it.checked, blocks: it.blocks.map(stripBreakStyles) })) }
+    default:
+      return c
+  }
+}
+
+const looseBlockKey = (b: NoteBlock): string => JSON.stringify(stripBreakStyles(b))
+const looseSameBlock = (a: NoteBlock, b: NoteBlock): boolean => looseBlockKey(a) === looseBlockKey(b)
+
+/**
+ * True when every `hardBreak` in `cur` is compatible with the corresponding `hardBreak` in `orig`:
+ * a `hardBreak` with `style: undefined` (as produced by `blocksToNoteDoc`) matches any original
+ * syntax (`'newline' | 'two-spaces' | 'backslash'`), while an explicit `style` must match `orig`.
+ */
+function breakStylesCompatible(cur: NoteBlock, orig: NoteBlock): boolean {
+  if (cur.type !== orig.type) return false
+  if (cur.type === 'paragraph' && orig.type === 'paragraph') {
+    const cb = (cur.content ?? []).filter(isHardBreak)
+    const ob = (orig.content ?? []).filter(isHardBreak)
+    if (cb.length !== ob.length) return false
+    return cb.every((b, i) => b.style === undefined || b.style === (ob[i]!.style ?? 'newline'))
+  }
+  if (cur.type === 'blockquote' && orig.type === 'blockquote') {
+    return cur.blocks.length === orig.blocks.length && cur.blocks.every((b, i) => breakStylesCompatible(b, orig.blocks[i]!))
+  }
+  if ((cur.type === 'bulletList' || cur.type === 'orderedList' || cur.type === 'taskList') && cur.type === orig.type) {
+    return (
+      cur.items.length === orig.items.length &&
+      cur.items.every(
+        (it, i) =>
+          it.blocks.length === orig.items[i]!.blocks.length &&
+          it.blocks.every((b, k) => breakStylesCompatible(b, orig.items[i]!.blocks[k]!)),
+      )
+    )
+  }
+  return true
+}
+
+const matchesBlock = (cur: NoteBlock, orig: NoteBlock): boolean => looseSameBlock(cur, orig) && breakStylesCompatible(cur, orig)
+const matchesBlocks = (cur: readonly NoteBlock[], orig: readonly NoteBlock[]): boolean =>
+  cur.length === orig.length && cur.every((v, i) => matchesBlock(v, orig[i]!))
 
 // ---- Quiet tidying (Spike 1 Q9, N5, T2) -----------------------------------------------------
 
@@ -189,18 +245,25 @@ function writeLineRuns(runs: readonly NoteRun[], kind: 'paragraph' | 'heading', 
   return escapeLineBoundaries(raw, kind, inBulletFirst, isRaw(tidied[0]!), isRaw(tidied[tidied.length - 1]!))
 }
 
-interface LogicalLine { runs: NoteRun[]; breakAfter: HardBreakStyle | null }
+type LineBreakStyle = HardBreakStyle | 'unspecified' | null
+interface LogicalLine { runs: NoteRun[]; breakAfter: LineBreakStyle }
 
 function splitIntoLogicalLines(content: readonly NoteInline[] | undefined): LogicalLine[] {
   const lines: LogicalLine[] = [{ runs: [], breakAfter: null }]
   for (const item of content ?? []) {
-    if (isHardBreak(item)) { lines[lines.length - 1]!.breakAfter = item.style ?? 'newline'; lines.push({ runs: [], breakAfter: null }) }
+    if (isHardBreak(item)) { lines[lines.length - 1]!.breakAfter = item.style ?? 'unspecified'; lines.push({ runs: [], breakAfter: null }) }
     else lines[lines.length - 1]!.runs.push(item)
   }
   return lines
 }
 
-const breakSuffix = (style: HardBreakStyle | null): string => (style === 'two-spaces' ? '  ' : style === 'backslash' ? '\\' : '')
+const breakSuffix = (style: LineBreakStyle): string => (style === 'two-spaces' ? '  ' : style === 'backslash' ? '\\' : '')
+
+const lineBreakCompatible = (cur: LineBreakStyle, orig: LineBreakStyle): boolean => {
+  if ((cur !== null) !== (orig !== null)) return false
+  if (cur === null || cur === 'unspecified') return true
+  return cur === (orig === 'unspecified' ? 'newline' : orig)
+}
 
 function writeParagraphLines(content: readonly NoteInline[] | undefined, inBulletFirst = false): string[] {
   return splitIntoLogicalLines(content).map((l, idx) => writeLineRuns(l.runs, 'paragraph', idx === 0 && inBulletFirst) + breakSuffix(l.breakAfter))
@@ -413,15 +476,17 @@ function matchBlockLists(
   curBlocks: readonly NoteBlock[],
   origBlocks: readonly NoteBlock[],
 ): { exactMatch: Array<number | null>; editPair: Array<number | null> } {
-  const newKeys = curBlocks.map(blockKey)
-  const origKeys = origBlocks.map(blockKey)
+  const newKeys = curBlocks.map(looseBlockKey)
+  const origKeys = origBlocks.map(looseBlockKey)
   const exactMatch = new Array<number | null>(curBlocks.length).fill(null)
   const origUsed = new Array<boolean>(origBlocks.length).fill(false)
 
-  for (const [ni, oi] of lcsStringMatches(newKeys, origKeys)) { exactMatch[ni] = oi; origUsed[oi] = true }
+  for (const [ni, oi] of lcsStringMatches(newKeys, origKeys)) {
+    if (matchesBlock(curBlocks[ni]!, origBlocks[oi]!)) { exactMatch[ni] = oi; origUsed[oi] = true }
+  }
   for (let ni = 0; ni < curBlocks.length; ni++) {
     if (exactMatch[ni] !== null) continue
-    const oi = origKeys.findIndex((k, idx) => !origUsed[idx] && k === newKeys[ni])
+    const oi = origKeys.findIndex((k, idx) => !origUsed[idx] && k === newKeys[ni] && matchesBlock(curBlocks[ni]!, origBlocks[idx]!))
     if (oi >= 0) { exactMatch[ni] = oi; origUsed[oi] = true }
   }
   const editPair = new Array<number | null>(curBlocks.length).fill(null)
@@ -442,12 +507,12 @@ function matchBlockLists(
 }
 
 function logicalLineKey(l: LogicalLine): string {
-  return JSON.stringify([canonicalNoteBlock({ type: 'paragraph', content: l.runs }), l.breakAfter ?? 'newline'])
+  return JSON.stringify([canonicalNoteBlock({ type: 'paragraph', content: l.runs }), l.breakAfter !== null])
 }
 
 function paragraphParsesSameAs(candidateLf: string, expected: NoteBlock): boolean {
   const parsed = readNoteMarkdown(candidateLf)
-  return parsed.blocks.length === 1 && sameBlock(parsed.blocks[0]!, expected)
+  return parsed.blocks.length === 1 && looseSameBlock(parsed.blocks[0]!, expected)
 }
 
 function isSelfContainedRawLine(rawLine: string, freshLine: string, hasBreakAfter: boolean): boolean {
@@ -477,7 +542,7 @@ function rewriteEditedParagraph(
 
   const matchedOrig = new Array<number | null>(curL.length).fill(null)
   for (const [ci, oi] of lcsStringMatches(curL.map(logicalLineKey), origL.map(logicalLineKey))) {
-    matchedOrig[ci] = oi
+    if (lineBreakCompatible(curL[ci]!.breakAfter, origL[oi]!.breakAfter)) matchedOrig[ci] = oi
   }
 
   const candidateLines = curL.map((_, ci) => (matchedOrig[ci] !== null ? rawSlice[matchedOrig[ci]!]!.text : freshLines[ci]!))
@@ -516,18 +581,20 @@ function rewriteEditedList(
 
   const itemKey = (it: NoteListItem | NoteTaskItem): string =>
     isTask
-      ? JSON.stringify({ checked: (it as NoteTaskItem).checked === true, blocks: canonicalNoteBlocks(it.blocks) })
-      : JSON.stringify(canonicalNoteBlocks(it.blocks))
+      ? JSON.stringify({ checked: (it as NoteTaskItem).checked === true, blocks: it.blocks.map(stripBreakStyles) })
+      : JSON.stringify(it.blocks.map(stripBreakStyles))
 
   const curKeys = curItems.map(itemKey)
   const origKeys = orig.items.map(itemKey)
   const exactMatch = new Array<number | null>(curItems.length).fill(null)
   const origUsed = new Array<boolean>(orig.items.length).fill(false)
 
-  for (const [ci, oi] of lcsStringMatches(curKeys, origKeys)) { exactMatch[ci] = oi; origUsed[oi] = true }
+  for (const [ci, oi] of lcsStringMatches(curKeys, origKeys)) {
+    if (matchesBlocks(curItems[ci]!.blocks, orig.items[oi]!.blocks)) { exactMatch[ci] = oi; origUsed[oi] = true }
+  }
   for (let ci = 0; ci < curItems.length; ci++) {
     if (exactMatch[ci] !== null) continue
-    const oi = origKeys.findIndex((k, idx) => !origUsed[idx] && k === curKeys[ci])
+    const oi = origKeys.findIndex((k, idx) => !origUsed[idx] && k === curKeys[ci] && matchesBlocks(curItems[ci]!.blocks, orig.items[idx]!.blocks))
     if (oi >= 0) { exactMatch[ci] = oi; origUsed[oi] = true }
   }
 
@@ -535,7 +602,7 @@ function rewriteEditedList(
   if (isTask) {
     for (let ci = 0; ci < curItems.length; ci++) {
       if (exactMatch[ci] !== null) continue
-      const oi = orig.items.findIndex((oIt, idx) => !origUsed[idx] && sameBlocks(curItems[ci]!.blocks, oIt.blocks))
+      const oi = orig.items.findIndex((oIt, idx) => !origUsed[idx] && matchesBlocks(curItems[ci]!.blocks, oIt.blocks))
       if (oi >= 0) { editPair[ci] = oi; origUsed[oi] = true }
     }
   }
@@ -592,7 +659,7 @@ function rewriteEditedList(
     const ep = editPair[i]!
     if (ep !== null) {
       const oItem = orig.items[ep]!
-      if (isTask && sameBlocks(cItem.blocks, oItem.blocks)) {
+      if (isTask && matchesBlocks(cItem.blocks, oItem.blocks)) {
         const raw = stripLastEol(joinSourceLines(origLines.slice(oItem.span!.startLine, oItem.span!.endLine)))
         const toggled = raw.replace(/^([ \t]*[-*+][ \t]+)\[[ xX]\]/, `$1${(cItem as NoteTaskItem).checked ? '[x]' : '[ ]'}`)
         emitted.push({ text: fixFirstLine(toggled, i), origIdx: ep })
@@ -602,12 +669,29 @@ function rewriteEditedList(
       const contPrefix = oItem.contPrefix ?? '  '
       const marker = isTask ? baseMarker.replace(/\[[ xX]\]/, (cItem as NoteTaskItem).checked ? '[x]' : '[ ]') : baseMarker
       const firstSpan = oItem.blocks[0]?.span
-      if (cItem.blocks.length === oItem.blocks.length && firstSpan && cItem.blocks.every((b, k) => k === 0 || sameBlock(b, oItem.blocks[k]!))) {
+      if (cItem.blocks.length === oItem.blocks.length && firstSpan && cItem.blocks.every((b, k) => k === 0 || matchesBlock(b, oItem.blocks[k]!))) {
         const fb = cItem.blocks[0]!
+        const ob = oItem.blocks[0]!
         if (fb.type === 'paragraph' || fb.type === 'heading') {
-          const rendered = fb.type === 'heading'
-            ? writeSingleBlockFresh(fb, { bulletChar: '-', orderedDelim: '.', firstTopLevel: false })
-            : writeParagraphLines(fb.content, cur.type === 'bulletList').join('\n')
+          let rendered: string | null = null
+          if (fb.type === 'paragraph' && ob.type === 'paragraph') {
+            const firstRaw = origLines[firstSpan.startLine]?.text ?? ''
+            if (firstRaw.startsWith(baseMarker)) {
+              const stripped = origLines.slice()
+              stripped[firstSpan.startLine] = { text: firstRaw.slice(baseMarker.length), eol: origLines[firstSpan.startLine]!.eol }
+              for (let k = firstSpan.startLine + 1; k < firstSpan.endLine && k < stripped.length; k++) {
+                const rawLine = stripped[k]!.text
+                const strippedText = rawLine.startsWith(contPrefix) ? rawLine.slice(contPrefix.length) : rawLine.replace(/^[ \t]+/, '')
+                stripped[k] = { text: strippedText, eol: stripped[k]!.eol }
+              }
+              rendered = rewriteEditedParagraph(fb, ob, stripped, '\n', cur.type === 'bulletList')
+            }
+          }
+          if (rendered === null) {
+            rendered = fb.type === 'heading'
+              ? writeSingleBlockFresh(fb, { bulletChar: '-', orderedDelim: '.', firstTopLevel: false })
+              : writeParagraphLines(fb.content, cur.type === 'bulletList').join('\n')
+          }
           let itemText = toEol(indentLines(rendered, marker, contPrefix), eol)
           if (firstSpan.endLine < oItem.span!.endLine) {
             itemText += (origLines[firstSpan.endLine - 1]?.eol ?? eol) + stripLastEol(joinSourceLines(origLines.slice(firstSpan.endLine, oItem.span!.endLine)))
@@ -749,7 +833,7 @@ export function writeNoteMarkdown(doc: NoteDocument, original?: NoteDocument): s
   const origSource = ref?.source
   const origBlocks = ref?.originalBlocks ?? ref?.blocks
 
-  if (origSource !== undefined && origBlocks && sameBlocks(doc.blocks, origBlocks)) return origSource
+  if (origSource !== undefined && origBlocks && matchesBlocks(doc.blocks, origBlocks)) return origSource
   if (origSource === undefined || !origBlocks) {
     const md = writeBlocksFresh(doc.blocks, true)
     return toEol(md, doc.eol ?? '\n')

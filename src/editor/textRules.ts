@@ -2059,7 +2059,14 @@ export function pasteBlocks(state: EditorState, pasted: Fragment, opts: { inline
   const tr = state.tr
   const single = pasted.childCount === 1 && pasted.firstChild!.type === nodes.paragraph
   if (single || opts.inline) {
-    const content = Fragment.from(pasted.firstChild ? pasted.firstChild.content : Fragment.empty)
+    let content = Fragment.from(pasted.firstChild ? pasted.firstChild.content : Fragment.empty)
+    if ($c.parent.type === nodes.heading) {
+      const cleaned: PMNode[] = []
+      content.forEach((child) => {
+        cleaned.push(child.type === nodes.hardBreak ? textSchema.text(' ') : child)
+      })
+      content = Fragment.fromArray(cleaned)
+    }
     tr.insert($c.pos, content)
     return tr.setSelection(TextSelection.create(tr.doc, $c.pos + content.size))
   }
@@ -2753,9 +2760,38 @@ export function openNoteImageAt(pos: number): Command {
     const tr = state.tr.replaceWith(pos, pos + node.nodeSize, para)
     tr.setSelection(TextSelection.create(tr.doc, pos + 1 + raw.length))
     tr.setMeta(noteImageEditKey, pos).setMeta(META.levelsSet, true)
-    dispatch?.(tr.scrollIntoView())
+    dispatch?.(closeHistory(tr.scrollIntoView()))
     return true
   }
+}
+
+/** Finds a paragraph in `tr.doc` that replaced a `noteImage` from `oldDoc` during a history transaction. */
+function findRestoredNoteImagePara(tr: Transaction, oldDoc: PMNode): number | null {
+  let curOld = oldDoc
+  for (let i = 0; i < tr.steps.length; i++) {
+    const step = tr.steps[i]!
+    const map = step.getMap()
+    const tail = tr.mapping.slice(i + 1)
+    let found: number | null = null
+    map.forEach((oldStart, oldEnd, newStart) => {
+      if (found !== null) return
+      let hadImage = false
+      curOld.nodesBetween(oldStart, Math.min(oldEnd, curOld.content.size), (node) => {
+        if (node.type === nodes.noteImage) {
+          hadImage = true
+          return false
+        }
+        return true
+      })
+      if (!hadImage) return
+      const mapped = tail.map(newStart, 1)
+      const candidate = tr.doc.nodeAt(mapped)
+      if (candidate?.type === nodes.paragraph) found = mapped
+    })
+    if (found !== null) return found
+    curOld = tr.docs[i + 1] ?? tr.doc
+  }
+  return null
 }
 
 /** Commits an open raw `noteImage` paragraph (e.g. when leaving the edit session). */
@@ -2775,22 +2811,28 @@ export const commitNoteImageEdit: Command = (state, dispatch) => {
 /**
  * Watches an open raw `noteImage` paragraph: as soon as the caret/selection leaves that paragraph,
  * converts it back to `noteImage` if it still matches a standalone vault image line, or leaves it
- * as an ordinary paragraph otherwise (Spike 1 Q5).
+ * as an ordinary paragraph otherwise (Spike 1 Q5). Keeps tracking across in-edit Undo/Redo inside
+ * that paragraph and restores tracking when history reverts a `noteImage` back to its raw paragraph.
  */
 export function noteImageEditPlugin(): Plugin<number | null> {
   return new Plugin<number | null>({
     key: noteImageEditKey,
     state: {
       init: () => null,
-      apply(tr, value) {
+      apply(tr, value, oldState) {
         const meta = tr.getMeta(noteImageEditKey) as number | null | undefined
         if (meta !== undefined) return meta
-        if (value === null) return null
-        if (isHistoryTransaction(tr)) return null
-        const mapped = tr.mapping.mapResult(value, 1)
-        if (mapped.deleted) return null
-        const node = tr.doc.nodeAt(mapped.pos)
-        return node?.type === nodes.paragraph ? mapped.pos : null
+        if (value !== null) {
+          const mapped = tr.mapping.mapResult(value, 1)
+          if (!mapped.deleted) {
+            const node = tr.doc.nodeAt(mapped.pos)
+            if (node?.type === nodes.paragraph) return mapped.pos
+          }
+        }
+        if (isHistoryTransaction(tr) && tr.docChanged) {
+          return findRestoredNoteImagePara(tr, oldState.doc)
+        }
+        return null
       },
     },
     appendTransaction(trs, _oldState, newState) {

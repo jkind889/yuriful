@@ -54,7 +54,7 @@ import type { Layout } from '../model/layout.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
 import type { BlockKind } from './textRules.ts'
 export type { BlockKind } from './textRules.ts'
-import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
+import { isBlankTextDoc, isWebUrl, keepLinks } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
 import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
@@ -3775,16 +3775,21 @@ export class Editor {
    * press; nothing is remembered.
    */
   private followsLinkClick(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): boolean {
-    const frame = this.linkClicked(opt)
-    if (!frame) return false
+    const clicked = this.linkClicked(opt)
+    if (!clicked) return false
+    if ('url' in clicked) {
+      window.open(clicked.url, '_blank', 'noopener,noreferrer')
+      this.pressFollowedLink = true
+      return true
+    }
     // Once Fabric and the editor have finished with the release: the click has selected the card.
     queueMicrotask(() => {
-      if (this.followLink(frame)) this.pressFollowedLink = true
+      if (this.followLink(clicked.frame)) this.pressFollowedLink = true
     })
     return true
   }
 
-  private linkClicked(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): string | null {
+  private linkClicked(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): { frame: string } | { url: string } | null {
     const { e, transform } = opt
     if (!(e instanceof MouseEvent) || e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !opt.isClick) return null
     if (!this.editable || this.state.tool !== 'select' || this.state.handActive || this.crop) return null
@@ -3794,7 +3799,10 @@ export class Editor {
     if (target !== opt.target || !this.text.isText(target) || isLocked(target) || this.text.isEditing(target)) return null
     // Something locked lying over the words lets the press through, but hides them: nothing is followed.
     if (!this.uncoveredAt(target, e)) return null
-    return this.text.linkAt(target, e.clientX, e.clientY)
+    const frame = this.text.linkAt(target, e.clientX, e.clientY)
+    if (frame) return { frame }
+    const url = this.text.webLinkAt(target, e.clientX, e.clientY)
+    return url && isWebUrl(url) ? { url } : null
   }
 
   /** Ctrl/Cmd+K: the picker opens when Link to frame… is enabled; otherwise the key does nothing. */

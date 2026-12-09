@@ -64,16 +64,24 @@ export const isWebUrl = (v: unknown): v is string => typeof v === 'string' && /^
 export const isVaultImageSrc = (v: unknown): v is string =>
   typeof v === 'string' && v !== '' && !/\p{Cc}/u.test(v) && !/^([/\\]|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(v)
 
-/** Valid forward-slash relative path under `notes/` ending in `.md`, with no traversal, backslashes, control chars or hidden segments. */
+const FORBIDDEN_NOTE_CHARS = /[<>:"/\\|?*\p{Cc}]/u
+const RESERVED_WIN_NOTE_NAME = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i
+const isReservedNoteSegment = (seg: string): boolean => RESERVED_WIN_NOTE_NAME.test((seg.split('.')[0] ?? '').trimEnd())
+
+/** Valid forward-slash relative path under `notes/` ending in `.md` (case-insensitive), matching `server/notes.ts` `normalizeNotePath`. */
 export function isValidNoteFile(v: unknown): v is string {
-  if (typeof v !== 'string' || v.length <= 3 || v.length > 512) return false
+  if (typeof v !== 'string' || v.length <= 3 || v.length > 512 || v.trim() === '') return false
   if (/\p{Cc}/u.test(v) || v.includes('\\') || v.startsWith('/') || v.endsWith('/') || /^[a-zA-Z]:/.test(v)) return false
-  if (!v.endsWith('.md')) return false
   const segments = v.split('/')
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!
     if (seg === '' || seg === '.' || seg === '..' || seg.startsWith('.')) return false
-    if (i === segments.length - 1 && seg.slice(0, -3) === '') return false
+    if (FORBIDDEN_NOTE_CHARS.test(seg) || /[. ]$/.test(seg) || isReservedNoteSegment(seg)) return false
+    if (i === segments.length - 1) {
+      if (!/\.md$/i.test(seg)) return false
+      const stem = seg.slice(0, -3)
+      if (stem === '' || /[. ]$/.test(stem) || isReservedNoteSegment(stem)) return false
+    }
   }
   return true
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DOMParser as PMDOMParser } from 'prosemirror-model'
-import { NodeSelection } from 'prosemirror-state'
+import { NodeSelection, TextSelection } from 'prosemirror-state'
+import { htmlToBlocks } from './pasteHtml.ts'
 import { contentFromDoc, docFromText, renderStatic, textSchema } from './textSchema.ts'
 import { setRangeWebLink } from './textRules.ts'
 import { open, press, type } from './testing/textHarness.ts'
@@ -249,5 +250,132 @@ describe('rawBlock, htmlComment, and inline noteImage click-to-edit (Spike 1 Q3,
     expect(press(s, 'Enter')).toBe(true)
     expect(s.state.doc.child(1).type.name).toBe('paragraph')
     expect(s.state.doc.child(1).textContent).toBe('![Sleeve](assets/cover.png)')
+  })
+
+  it('re-converts an opened noteImage back to noteImage after editing, Ctrl+Z undo, and leaving or finishing', () => {
+    const initial: BlockNode[] = [
+      { type: 'paragraph', content: [{ text: 'Above' }] },
+      { type: 'noteImage', raw: '![Cover](assets/cover.png)', alt: 'Cover', src: 'assets/cover.png' },
+      { type: 'paragraph', content: [{ text: 'Below' }] },
+    ]
+    const s = open({ text: '', blocks: initial })
+    const imgPos = s.state.doc.child(0).nodeSize
+    expect(s.openNoteImage(imgPos)).toBe(true)
+
+    // Replace the line with non-image text, then press Ctrl+Z (Undo) to restore the raw image line.
+    s.select(6, 32)
+    type(s, 'plain replacement')
+    expect(s.state.doc.child(1).textContent).toBe('plain replacement')
+
+    expect(press(s, 'z', { ctrlKey: true })).toBe(true)
+    expect(s.state.doc.child(1).type.name).toBe('paragraph')
+    expect(s.state.doc.child(1).textContent).toBe('![Cover](assets/cover.png)')
+
+    // Click another paragraph -> must convert back to noteImage (not literal paragraph).
+    s.select(0)
+    expect(s.content().blocks).toStrictEqual(initial)
+
+    // Also verify Ctrl+Z then direct finish() converts back to noteImage.
+    const s2 = open({ text: '', blocks: initial })
+    expect(s2.openNoteImage(imgPos)).toBe(true)
+    s2.select(6, 32)
+    type(s2, 'temporary text')
+    expect(press(s2, 'z', { ctrlKey: true })).toBe(true)
+    s2.finish()
+    expect(s2.content().blocks).toStrictEqual(initial)
+  })
+
+  it('falls back to raw Markdown text when a noteImage fails to load on an idle/static card', () => {
+    const blocks: BlockNode[] = [
+      { type: 'noteImage', raw: '![Missing](assets/missing.png)', alt: 'Missing', src: 'assets/missing.png' },
+    ]
+    const read = docFromText({ text: '', blocks })!
+    const host = document.createElement('div')
+    host.appendChild(renderStatic(read.doc))
+    const wrap = host.querySelector('.yp-note-image')!
+    const img = wrap.querySelector('img')!
+    expect(img).not.toBeNull()
+    img.dispatchEvent(new Event('error'))
+    expect(wrap.querySelector('img')).toBeNull()
+    expect(wrap.textContent).toBe('![Missing](assets/missing.png)')
+  })
+})
+
+describe('Clipboard copy/cut/paste of note blocks and Shift+Enter hardBreaks', () => {
+  function copyDocRange(blocks: BlockNode[], from: number, to: number): { html: string; text: string } {
+    const s = open({ text: '', blocks })
+    const el = document.body.appendChild(document.createElement('div'))
+    try {
+      s.mount(el)
+      s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc, from, to)))
+      const clip = s.view!.serializeForClipboard(s.state.selection.content())
+      return { html: clip.dom.innerHTML, text: clip.text }
+    } finally {
+      s.finish()
+      el.remove()
+    }
+  }
+
+  it('preserves noteImage, rawBlock, and htmlComment on internal copy/paste and includes raw image Markdown in plain text', () => {
+    const blocks: BlockNode[] = [
+      { type: 'paragraph', content: [{ text: 'Intro' }] },
+      { type: 'noteImage', raw: '![Cover](assets/cover.png)', alt: 'Cover', src: 'assets/cover.png' },
+      { type: 'rawBlock', text: '#### Plan' },
+      { type: 'htmlComment', text: '<!-- Comment -->' },
+    ]
+    const s = open({ text: '', blocks })
+    const el = document.body.appendChild(document.createElement('div'))
+    let copy: { html: string; text: string }
+    try {
+      s.mount(el)
+      const from = 1
+      const to = s.state.doc.content.size - 1
+      s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc, from, to)))
+      const clip = s.view!.serializeForClipboard(s.state.selection.content())
+      copy = { html: clip.dom.innerHTML, text: clip.text }
+    } finally {
+      s.finish()
+      el.remove()
+    }
+
+    expect(copy.text).toBe('Intro\n![Cover](assets/cover.png)\n#### Plan\n<!-- Comment -->')
+
+    const dest = open({ text: '' })
+    dest.paste({ html: copy.html, text: copy.text })
+    expect(dest.content().blocks).toStrictEqual(blocks)
+
+    // External (non-Yuriful) HTML cannot forge rawBlock, htmlComment, or noteImage.
+    const ext = htmlToBlocks('<div class="yp-note-image" data-src="a.png" data-raw="![](a.png)"><img src="x"></div><pre data-raw-block="true">raw</pre><pre data-html-comment="true">&lt;!-- c --&gt;</pre>')
+    expect(ext.blocks.some((b) => b.type === 'noteImage' || b.type === 'rawBlock' || b.type === 'htmlComment')).toBe(false)
+  })
+
+  it('emits newline in plain text and preserves inline hardBreak and list/quote wrappers on rich paste', () => {
+    const paraBlocks: BlockNode[] = [
+      { type: 'paragraph', content: [{ text: 'Alpha' }, { type: 'hardBreak' }, { text: 'Beta' }] },
+    ]
+    const listBlocks: BlockNode[] = [
+      { type: 'bulletList', items: [{ blocks: paraBlocks }] },
+    ]
+    const quoteBlocks: BlockNode[] = [
+      { type: 'blockquote', blocks: paraBlocks },
+    ]
+
+    for (const [label, blocks, from, to] of [
+      ['paragraph', paraBlocks, 1, 11],
+      ['bulletList', listBlocks, 3, 13],
+      ['blockquote', quoteBlocks, 2, 12],
+    ] as const) {
+      const clip = copyDocRange(blocks, from, to)
+      expect(clip.text, `${label} plain text`).toBe('Alpha\nBeta')
+      const dest = open({ text: '' })
+      dest.paste({ html: clip.html, text: clip.text })
+      expect(dest.content().blocks, `${label} rich paste`).toStrictEqual(blocks)
+    }
+
+    // External HTML <br> inside paragraph, list item, and quote becomes inline hardBreak, while empty <p><br></p> stays empty paragraph.
+    expect(htmlToBlocks('<p>Alpha<br>Beta</p>').blocks).toStrictEqual(paraBlocks)
+    expect(htmlToBlocks('<ul><li>Alpha<br>Beta</li></ul>').blocks).toStrictEqual(listBlocks)
+    expect(htmlToBlocks('<blockquote><p>Alpha<br>Beta</p></blockquote>').blocks).toStrictEqual(quoteBlocks)
+    expect(htmlToBlocks('<p><br></p>').blocks).toStrictEqual([{ type: 'paragraph' }])
   })
 })

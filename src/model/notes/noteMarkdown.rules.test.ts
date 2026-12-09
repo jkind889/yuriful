@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createRng } from '../opsRules.testkit.ts'
 import type { BlockNode, FontId } from '../types.ts'
 import { canonicalNoteBlocks, readNoteMarkdown } from './noteMarkdown.ts'
-import { blocksToNoteDoc, stripFrameLinks, writeNoteMarkdown } from './noteWrite.ts'
+import { blocksToNoteDoc, noteDocToBlocks, stripFrameLinks, writeNoteMarkdown } from './noteWrite.ts'
 import { MAX_NOTE_BYTES, isHardBreak } from './types.ts'
 import type { NoteBlock, NoteDocument, NoteInline, NoteRun } from './types.ts'
 
@@ -862,5 +862,77 @@ describe('M2: 200-seed round-trip property sweep', () => {
       // Second write must be byte-identical to first write (idempotent)
       expect(writeNoteMarkdown(reread), `seed=${seed} idempotent`).toBe(md)
     }
+  })
+
+  it('preserves untouched two-spaces and backslash hard breaks across noteDocToBlocks -> blocksToNoteDoc round-trips (paragraphs, quotes, lists)', () => {
+    const src = [
+      'First line  ',
+      'Second',
+      '',
+      'Backslash line\\',
+      'After slash',
+      '',
+      '> Quote one  ',
+      '> Quote two',
+      '',
+      '- Item one  ',
+      '  Item two',
+      '- Item three\\',
+      '  Item four',
+      '',
+      'Other paragraph',
+    ].join('\r\n') + '\r\n'
+
+    const orig = readNoteMarkdown(src)
+    const blocks = noteDocToBlocks(orig)
+
+    // Unedited round-trip through BlockNode[] keeps exact original bytes (including CRLF and break markers).
+    expect(writeNoteMarkdown(blocksToNoteDoc(blocks), orig)).toBe(src)
+
+    // Editing a separate paragraph leaves every untouched two-spaces and backslash break marker intact.
+    const editedOther = structuredClone(blocks)
+    editedOther[editedOther.length - 1] = { type: 'paragraph', content: [{ text: 'Edited paragraph' }] }
+    expect(writeNoteMarkdown(blocksToNoteDoc(editedOther), orig)).toBe(
+      src.replace('Other paragraph', 'Edited paragraph'),
+    )
+
+    // Editing one line inside a paragraph, quote, and list item preserves untouched break markers on other lines,
+    // while a brand-new Shift+Enter break created in Yuriful writes as a plain newline (N3).
+    const editedLines = structuredClone(blocks)
+    editedLines[0] = {
+      type: 'paragraph',
+      content: [{ text: 'First line' }, { type: 'hardBreak' }, { text: 'Second edited' }, { type: 'hardBreak' }, { text: 'Third new' }],
+    }
+    editedLines[2] = {
+      type: 'blockquote',
+      blocks: [{ type: 'paragraph', content: [{ text: 'Quote one' }, { type: 'hardBreak' }, { text: 'Quote two edited' }] }],
+    }
+    editedLines[3] = {
+      type: 'bulletList',
+      items: [
+        { blocks: [{ type: 'paragraph', content: [{ text: 'Item one' }, { type: 'hardBreak' }, { text: 'Item two edited' }] }] },
+        { blocks: [{ type: 'paragraph', content: [{ text: 'Item three' }, { type: 'hardBreak' }, { text: 'Item four' }] }] },
+      ],
+    }
+    expect(writeNoteMarkdown(blocksToNoteDoc(editedLines), orig)).toBe(
+      [
+        'First line  ',
+        'Second edited',
+        'Third new',
+        '',
+        'Backslash line\\',
+        'After slash',
+        '',
+        '> Quote one  ',
+        '> Quote two edited',
+        '',
+        '- Item one  ',
+        '  Item two edited',
+        '- Item three\\',
+        '  Item four',
+        '',
+        'Other paragraph',
+      ].join('\r\n') + '\r\n',
+    )
   })
 })

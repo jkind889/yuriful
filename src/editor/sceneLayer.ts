@@ -10,7 +10,7 @@ import { FONT_STACKS } from './fonts.ts'
 import { canScroll } from './wheelGesture.ts'
 import { innerText, paperPad } from '../model/paper.ts'
 import type { PaperPad } from '../model/paper.ts'
-import { docFromText, isListType, nodes, renderStatic, textblocksOf } from './textSchema.ts'
+import { blockText, docFromText, isListType, nodes, renderStatic, textblocksOf } from './textSchema.ts'
 
 /**
  * The board drawn as DOM: frame paper, images and text cards, in one layer that sits beneath a
@@ -364,7 +364,7 @@ function cardLines(rec: CardSource): CardLines | null {
       blocks,
       keys: blocks.map((b) => JSON.stringify([b.toJSON(), font, rec.fontSize])),
       indents: tbs.map((t) => lineIndent(read.doc, t.pos) * rec.fontSize),
-      code: blocks.map((b) => b.type === nodes.codeBlock),
+      code: blocks.map((b) => b.type.spec.code === true),
     }
   }
   lastLines = { key, lines }
@@ -375,7 +375,7 @@ function cardLines(rec: CardSource): CardLines | null {
 function wordKey(block: PMNode, start: number, end: number, font: FontId, fontSize: number): string | undefined {
   let key: string | undefined
   block.forEach((child, offset) => {
-    if (key === undefined && offset <= start && offset + child.nodeSize >= end) {
+    if (key === undefined && child.isText && offset <= start && offset + child.nodeSize >= end) {
       key = JSON.stringify([font, fontSize, block.type.name, block.attrs.level ?? 0, child.marks.map((m) => m.toJSON()), child.text?.slice(start - offset, end - offset)])
     }
   })
@@ -442,7 +442,7 @@ function measureLines(rec: CardSource, doc: Document): LineMeasure[] | null {
   out.forEach((hit, i) => {
     if (hit) return
     const block = lines.blocks[i]!
-    const text = block.textContent
+    const text = blockText(block)
     const words = wordRanges(text).map(({ start, end }) => {
       const t: MeasuredToken = { start, end, width: 0, breakable: false }
       const key = wordKey(block, start, end, lines.font, rec.fontSize)
@@ -649,7 +649,7 @@ function fabricFont(block: PMNode, offset: number, font: FontId, fontSize: numbe
 
 /** The graphemes of `[start, end)` of a line as the Fabric renderer's drawn box measured them; undefined without a 2D canvas. */
 function fabricGraphemes(block: PMNode, start: number, end: number, font: FontId, fontSize: number, doc: Document): MeasuredToken['graphemes'] {
-  const text = block.textContent
+  const text = blockText(block)
   const out: NonNullable<MeasuredToken['graphemes']> = []
   let offset = start
   let prev: { g: string; decl: string } | undefined
@@ -949,15 +949,23 @@ interface TextIndex {
   segments(start: number, end: number): Array<{ node: Text; from: number; to: number }>
 }
 
-/** The text of an element, with ways back from UTF-16 offsets in it to its text nodes. */
+/** The text of an element (with `<br class="yp-br">` counted as `'\n'`, matching `blockText`), with ways back from UTF-16 offsets in it to its text nodes. */
 function textIndex(root: Element): TextIndex {
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const nodes: Array<{ node: Text; start: number }> = []
   let text = ''
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    nodes.push({ node: n as Text, start: text.length })
-    text += (n as Text).data
+  const visit = (node: Node) => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        nodes.push({ node: child as Text, start: text.length })
+        text += (child as Text).data
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const el = child as Element
+        if (el.localName === 'br' && el.classList.contains('yp-br')) text += '\n'
+        else visit(el)
+      }
+    }
   }
+  visit(root)
   /** The first node that ends after the offset (or at it, with bias -1); the last node at the very end. */
   const find = (offset: number, bias: 1 | -1): number => {
     let lo = 0
@@ -1967,6 +1975,13 @@ export class SceneLayer {
       const shown = JSON.stringify([cardLook(inner), ranges])
       if (item.shown !== shown) {
         renderCardBody(body, inner, ranges)
+        for (const img of Array.from(body.querySelectorAll('.yp-note-image img'))) {
+          const onSettle = () => {
+            if (!this.disposed && !item.editing && this.items.get(rec.id) === item) this.remeasure(item)
+          }
+          img.addEventListener('load', onSettle, { once: true })
+          img.addEventListener('error', onSettle, { once: true })
+        }
         item.shown = shown
       }
       applyCardHeight(body, inner)

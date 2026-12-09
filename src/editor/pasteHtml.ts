@@ -1,5 +1,5 @@
 import { FONT_IDS, isLinkTarget } from '../model/richText.ts'
-import { MAX_BLOCK_DEPTH, isListStart, isOrderedListStart, isWebUrl } from '../model/textDoc.ts'
+import { MAX_BLOCK_DEPTH, isListStart, isOrderedListStart, isVaultImageSrc, isWebUrl } from '../model/textDoc.ts'
 import { isHardBreakInline } from '../model/types.ts'
 import type { BlockNode, FontId, InlineNode, InlineRun } from '../model/types.ts'
 
@@ -130,6 +130,28 @@ function taskOf(li: Element, inTaskList: boolean): { checked: boolean } | null {
   return inTaskList ? { checked: false } : null
 }
 
+/** True when `el` is followed by meaningful inline content inside the same enclosing block (distinguishes inline `<br>` from empty/trailing sentinel `<br>`). */
+function hasFollowingInline(el: Element): boolean {
+  let cur: Element | null = el
+  while (cur) {
+    for (let sib = cur.nextSibling; sib; sib = sib.nextSibling) {
+      if (sib.nodeType === 3) {
+        if ((sib.nodeValue ?? '').replace(/[ \t\n\r\f]+/g, '') !== '') return true
+      } else if (sib.nodeType === 1) {
+        const s = sib as Element
+        const tag = s.localName
+        if (DROPPED.has(tag)) continue
+        if (BLOCKS.has(tag)) return false
+        return true
+      }
+    }
+    const parent: Element | null = cur.parentElement
+    if (!parent || BLOCKS.has(parent.localName) || parent.localName === 'body') break
+    cur = parent
+  }
+  return false
+}
+
 /** Reads pasted HTML into blocks (see the module comment). */
 export function htmlToBlocks(html: string): PastedHtml {
   const inert = new DOMParser().parseFromString(html, 'text/html')
@@ -144,7 +166,7 @@ export function htmlToBlocks(html: string): PastedHtml {
     out: BlockNode[]
     depth: number
     /** The line being written into, or null between lines. */
-    line: { runs: InlineRun[]; heading: 1 | 2 | 3 | null } | null
+    line: { runs: InlineNode[]; heading: 1 | 2 | 3 | null } | null
   }
   const close = (lv: Level) => {
     lv.line = null
@@ -156,7 +178,7 @@ export function htmlToBlocks(html: string): PastedHtml {
     }
     return lv.line
   }
-  const push = (lv: Level, runs: InlineRun[], text: string, marks: Marks) => {
+  const push = (lv: Level, runs: InlineNode[], text: string, marks: Marks) => {
     if (!text) return
     const run: InlineRun = { text, ...marks }
     if (lv.line?.heading) delete run.bold // a heading never stores bold
@@ -187,9 +209,35 @@ export function htmlToBlocks(html: string): PastedHtml {
       if (DROPPED.has(tag)) return
       if (tag === 'input') return // a checkbox is read with its list item
       if (tag === 'br') {
-        ensureLine(lv)
-        close(lv)
+        if (lv.line?.heading) {
+          close(lv)
+          return
+        }
+        if (el.classList.contains('yp-br')) {
+          ensureLine(lv).runs.push({ type: 'hardBreak' })
+          return
+        }
+        if (hasFollowingInline(el)) {
+          ensureLine(lv).runs.push({ type: 'hardBreak' })
+          return
+        }
+        if (!para) {
+          ensureLine(lv)
+          close(lv)
+        } else if (lv.line === null) {
+          ensureLine(lv)
+        }
         return
+      }
+      if (own && tag === 'div' && el.classList.contains('yp-note-image')) {
+        const src = el.getAttribute('data-src') ?? ''
+        if (isVaultImageSrc(src)) {
+          close(lv)
+          const alt = el.getAttribute('data-alt') ?? ''
+          const raw = el.getAttribute('data-raw') || `![${alt}](${src})`
+          lv.out.push({ type: 'noteImage', raw, alt, src })
+          return
+        }
       }
       if (HEADINGS.has(tag)) {
         close(lv)
@@ -218,7 +266,10 @@ export function htmlToBlocks(html: string): PastedHtml {
             }
           })
         read(el)
-        lv.out.push({ type: 'codeBlock', text: text.replace(/\r\n?/g, '\n') })
+        const normalized = text.replace(/\r\n?/g, '\n')
+        if (own && el.hasAttribute('data-raw-block')) lv.out.push({ type: 'rawBlock', text: normalized })
+        else if (own && el.hasAttribute('data-html-comment')) lv.out.push({ type: 'htmlComment', text: normalized })
+        else lv.out.push({ type: 'codeBlock', text: normalized })
         return
       }
       const room = lv.depth < MAX_BLOCK_DEPTH
@@ -286,13 +337,15 @@ export function htmlToBlocks(html: string): PastedHtml {
   const slice = /^(\d+) (\d+)/.exec(inert.body.querySelector('[data-pm-slice]')?.getAttribute('data-pm-slice') ?? '')
   const lines = leaves(blocks)
   let inline = false
-  const oneCodeLine = (b: BlockNode | undefined) => b?.type === 'codeBlock' && !b.text.includes('\n')
+  const isCodeLike = (b: BlockNode | undefined) => b?.type === 'codeBlock' || b?.type === 'rawBlock' || b?.type === 'htmlComment'
+  const oneCodeLine = (b: BlockNode | undefined) => isCodeLike(b) && !b.text.includes('\n')
+  const hasBreak = (b: BlockNode | undefined) => b?.type === 'paragraph' && (b.content ?? []).some(isHardBreakInline)
   if (blocks.length === 1 && blocks[0]!.type === 'paragraph') inline = true
-  else if (slice && Number(slice[1]) > 0 && Number(slice[2]) > 0 && lines.length === 1 && (lines[0]!.type !== 'codeBlock' || oneCodeLine(lines[0])) && leafCount(blocks) === 1) {
+  else if (slice && Number(slice[1]) > 0 && Number(slice[2]) > 0 && lines.length === 1 && (!isCodeLike(lines[0]) || oneCodeLine(lines[0])) && !hasBreak(lines[0]) && leafCount(blocks) === 1) {
     inline = true
     fromHeading = lines[0]!.type === 'heading'
   }
-  const plain = !own && blocks.every((b) => b.type === 'paragraph' && (b.content ?? []).every((r) => Object.keys(r).length === 1))
+  const plain = !own && blocks.every((b) => b.type === 'paragraph' && (b.content ?? []).every((r) => !isHardBreakInline(r) && Object.keys(r).length === 1))
   return { blocks, inline, fromHeading, plain, own, openStart: own && edges.includes('open-start'), openEnd: own && edges.includes('open-end') }
 }
 

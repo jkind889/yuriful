@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FrameRecord, ImageRecord, Scene } from '../model/types.ts'
 import {
   LABEL_PILL,
+  PROSE_CSS,
   canvasToWebpBlob,
   cropInPicture,
   decodePreviewImage,
@@ -250,5 +253,21 @@ describe('L5: pictures are encoded with toBlob, as WebP at 0.8, never toDataURL'
     expect(asked).toEqual(['image/webp', 0.8])
     const empty = { toBlob: (done: (b: Blob | null) => void) => done(null) } as unknown as HTMLCanvasElement
     await expect(canvasToWebpBlob(empty)).rejects.toThrow()
+  })
+})
+
+describe('PROSE_CSS parity with src/styles.css and N10 note block styles', () => {
+  it('matches the prose:start..prose:end block in src/styles.css byte-for-byte and styles yp-comment, yp-raw, yp-weblink, and yp-note-image', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8')
+    const match = css.match(/\/\* prose:start[^\n]*\r?\n([\s\S]*?)\/\* prose:end \*\//)
+    expect(match?.[1]).toBeDefined()
+    const stylesBlock = match![1]!.replace(/\r\n/g, '\n')
+    expect(PROSE_CSS.replace(/^\n/, '')).toBe(stylesBlock)
+
+    expect(PROSE_CSS).toContain('.yuriful-prose pre.yp-raw')
+    expect(PROSE_CSS).toContain('.yuriful-prose pre.yp-comment')
+    expect(PROSE_CSS).toMatch(/\.yuriful-prose pre\.yp-comment\s*\{[^}]*opacity\s*:/)
+    expect(PROSE_CSS).toContain('.yuriful-prose .yp-weblink')
+    expect(PROSE_CSS).toContain('.yuriful-prose .yp-note-image')
   })
 })

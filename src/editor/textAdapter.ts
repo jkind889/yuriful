@@ -183,6 +183,7 @@ function withContent(td: TextData, c: TextContent): TextData {
     ...(c.blocks !== undefined && { blocks: c.blocks }),
     ...(td.captionBackground && { captionBackground: td.captionBackground }),
     ...(td.surface === 'card' && { surface: 'card' as const }),
+    ...(td.noteFile !== undefined && { noteFile: td.noteFile }),
   }
 }
 

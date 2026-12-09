@@ -23,7 +23,7 @@ import type { PastedHtml } from './pasteHtml.ts'
 function copyKey(read: PastedHtml): string {
   return JSON.stringify([read.blocks, read.inline, read.openStart, read.openEnd])
 }
-import { blockOf, boxOf, contentFromDoc, docFromBlocks, docFromText, exceedsBounds, fontOf, isCompactDoc, marks, nodes, noteImageDOM, plainTextOfDoc, posAtTextOffset, renderStaticInto, taskItemDOM, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
+import { blockOf, blockText, boxOf, contentFromDoc, docFromBlocks, docFromText, exceedsBounds, fontOf, isCompactDoc, marks, nodes, noteImageDOM, plainTextOfDoc, posAtTextOffset, renderStaticInto, taskItemDOM, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
 import type { TextSource } from './textSchema.ts'
 import {
   META,
@@ -382,9 +382,9 @@ export function clipboardSlice(slice: Slice, selection: Selection, baseFont: Fon
   const shown = marks.font.create({ font: baseFont })
   slice = new Slice(withShownFonts(slice.content, baseFont), slice.openStart, slice.openEnd)
   const { $from, $to } = selection
-  // Inside a code block each code line is a line: a selection over code lines is a copy across lines.
-  const overCodeLines = $from.parent.type.spec.code === true && $from.sameParent($to) && $from.parent.textBetween($from.parentOffset, $to.parentOffset).includes('\n')
-  if ($from.parent.isTextblock && $from.sameParent($to) && !overCodeLines) return slice
+  // Inside a code block or paragraph with hardBreaks, each line is a line: a selection spanning a break is a copy across lines.
+  const overLines = $from.parent.isTextblock && $from.sameParent($to) && blockText($from.parent).slice($from.parentOffset, $to.parentOffset).includes('\n')
+  if ($from.parent.isTextblock && $from.sameParent($to) && !overLines) return slice
   if (slice.openStart !== $from.depth) return slice // not a selection's own content (with its parents): left as it is
   let unstorable = false
   const edge = (frag: Fragment, d: number): Fragment => {
@@ -419,13 +419,13 @@ export function clipboardSlice(slice: Slice, selection: Selection, baseFont: Fon
     })
     return new Slice(Fragment.fromArray(lines), 0, 0)
   }
-  // An edge inside its line (a code line, in a code block) is open.
+  // An edge inside its line (a code line, in a code block, or around a hardBreak) is open.
   const inside = ($p: ResolvedPos, start: boolean) => {
     if (!$p.parent.isTextblock) return false
-    const text = $p.parent.textContent
+    const text = blockText($p.parent)
     const offset = $p.parentOffset
-    if (start ? offset === 0 : offset === text.length) return false
-    return !$p.parent.type.spec.code || text[start ? offset - 1 : offset] !== '\n'
+    if (start ? offset === 0 : offset === $p.parent.content.size) return false
+    return (!$p.parent.type.spec.code && !text.includes('\n')) || text[start ? offset - 1 : offset] !== '\n'
   }
   const open = [inside($from, true) ? 'open-start' : '', inside($to, false) ? 'open-end' : ''].filter(Boolean)
   copyEdges = open.join(' ')
@@ -443,8 +443,13 @@ function withShownFonts(frag: Fragment, baseFont: FontId, code = false): Fragmen
   return Fragment.fromArray(out)
 }
 
-/** The plain words a copy puts on the clipboard: a line per line. */
-const copiedText = (slice: Slice): string => slice.content.textBetween(0, slice.content.size, '\n')
+/** The plain words a copy puts on the clipboard: a line per line, with `\n` for `hardBreak` and raw Markdown for `noteImage`. */
+const copiedText = (slice: Slice): string =>
+  slice.content.textBetween(0, slice.content.size, '\n', (node) => {
+    if (node.type === nodes.hardBreak) return '\n'
+    if (node.type === nodes.noteImage) return (node.attrs.raw as string) || `![${node.attrs.alt as string}](${node.attrs.src as string})`
+    return ''
+  })
 
 /**
  * What copying whole cards from the board puts on the clipboard as text (`text/html` and

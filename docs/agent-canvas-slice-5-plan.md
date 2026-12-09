@@ -66,7 +66,7 @@
   - `TextRecord`: add optional `noteFile?: string` (relative path under `notes/`, normalized forward slashes, no `..`, must end in `.md`).
   - `DOC_VERSION` / `StoredDoc`: boards with note cards (`noteFile`) or new block kinds remain valid through `parseDoc`/`serializeDoc`/`boardFile`/`ops`/`opsCompact`; older IndexedDB format stays unchanged when unused.
 - **N10. ProseMirror editing rules:**
-  - `Shift+Enter` inserts a `hardBreak` inside paragraphs, headings, list items and quotes (both canvas texts and notes).
+  - `Shift+Enter` inserts a `hardBreak` inside paragraphs, list items and quotes (both canvas texts and notes).
   - Clicking a `noteImage` enters raw-line edit mode for that line; clicking away re-parses it (still an image -> renders vault image; otherwise -> ordinary text; missing file or external URL -> stays text).
   - `rawBlock` renders in monospace/plain text and preserves its lines verbatim.
   - `htmlComment` renders dimmed and preserves its lines verbatim.

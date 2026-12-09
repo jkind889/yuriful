@@ -1,5 +1,5 @@
 import { ActiveSelection, Rect } from 'fabric'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_TEXT_COLOR, HEADING_SCALE } from '../model/richText.ts'
 import type { TextRecord } from '../model/types.ts'
 import { FONT_STACKS } from './fonts.ts'
@@ -15,8 +15,11 @@ import { CODE_PAD_X_EM, LIST_INDENT_EM, QUOTE_INDENT_EM,
   drawnNoWrapRanges,
   isOffscreen,
   matrixCss,
+  measureDrawnTokens,
+  minCardWidth,
   projectMatrix,
   recordMatrix,
+  resetTypography,
   noWrapRanges,
   renderCardBody,
   visibleScene,
@@ -323,6 +326,63 @@ describe('a card body', () => {
       [[{ start: 0, end: 3 }], []],
     )
     expect(body.innerHTML).toBe('<ul><li><p><span class="yp-nowrap">a<span class="yp-tab">\t</span>b</span></p></li></ul><hr><pre><code>c</code></pre>')
+  })
+
+  it('treats hardBreak as a word separator in word measurement and minCardWidth (not concatenating across Shift+Enter)', () => {
+    resetTypography()
+    const origGetComputedStyle = window.getComputedStyle
+    const origGetBoundingClientRect = Element.prototype.getBoundingClientRect
+    const origGetClientRects = Range.prototype.getClientRects
+    try {
+      // Simulate CSS layout: `.yuriful-prose` has display:flow-root, non-zero height, and 10px per character.
+      vi.spyOn(window, 'getComputedStyle').mockImplementation(((el: Element) => {
+        const base = origGetComputedStyle(el)
+        if (el.classList.contains('yuriful-prose')) return { ...base, display: 'flow-root', lineHeight: '20px' } as CSSStyleDeclaration
+        return { ...base, lineHeight: '20px' } as CSSStyleDeclaration
+      }) as typeof window.getComputedStyle)
+      Element.prototype.getBoundingClientRect = function () {
+        return { x: 0, y: 0, left: 0, top: 0, right: 200, bottom: 20, width: 200, height: 20, toJSON() {} } as DOMRect
+      }
+      Range.prototype.getClientRects = function () {
+        const len = this.toString().length
+        const rect = { x: 0, y: 0, left: 0, top: 0, right: len * 10, bottom: 20, width: len * 10, height: 20, toJSON() {} } as DOMRect
+        return Object.assign([rect], { item: (i: number) => (i === 0 ? rect : null) }) as unknown as DOMRectList
+      }
+
+      const rec: Pick<TextRecord, 'text' | 'fontSize' | 'width' | 'blocks'> = {
+        text: 'Firstword\nNextword',
+        fontSize: 16,
+        width: 50,
+        blocks: [{ type: 'paragraph', content: [{ text: 'Firstword' }, { type: 'hardBreak' }, { text: 'Nextword' }] }],
+      }
+      const tokens = measureDrawnTokens(rec, document)
+      expect(tokens).toHaveLength(1)
+      expect(tokens[0]!.map(({ start, end, width }) => ({ start, end, width }))).toEqual([
+        { start: 0, end: 9, width: 90 },
+        { start: 10, end: 18, width: 80 },
+      ])
+      expect(minCardWidth(rec, document)).toBe(90)
+
+      // Wrapping a breakable word on line 2 after a hardBreak wraps the right word (no off-by-one shift).
+      const body = document.createElement('div')
+      renderCardBody(
+        body,
+        {
+          text: 'Firstword\nNext-word',
+          fontSize: 16,
+          width: 120,
+          blocks: [{ type: 'paragraph', content: [{ text: 'Firstword' }, { type: 'hardBreak' }, { text: 'Next-word' }] }],
+        },
+        [[{ start: 10, end: 19 }]],
+      )
+      expect(body.innerHTML).toBe('<p>Firstword<br class="yp-br"><span class="yp-nowrap">Next-word</span></p>')
+    } finally {
+      window.getComputedStyle = origGetComputedStyle
+      Element.prototype.getBoundingClientRect = origGetBoundingClientRect
+      Range.prototype.getClientRects = origGetClientRects
+      vi.restoreAllMocks()
+      resetTypography()
+    }
   })
 })
 

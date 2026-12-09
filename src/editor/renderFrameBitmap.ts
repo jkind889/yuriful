@@ -283,6 +283,48 @@ export const PROSE_CSS = `
 .yuriful-prose .yp-link u {
   text-decoration-line: none;
 }
+/* A web link: subtle accent underline while keeping ink readable on light and dark paper */
+.yuriful-prose .yp-weblink {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, #6c7bf2 75%, currentColor);
+  text-decoration-thickness: max(1px, 0.05em);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.1em;
+  cursor: pointer;
+}
+.yuriful-prose .yp-weblink u {
+  text-decoration-line: none;
+}
+/* Raw Markdown blocks (H4-H6, tables, frontmatter, footnotes) and HTML comments: plain monospace, no code-block panel */
+.yuriful-prose pre.yp-raw,
+.yuriful-prose pre.yp-comment {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-family: Consolas, "Cascadia Mono", Menlo, Monaco, "Courier New", monospace;
+}
+.yuriful-prose pre.yp-comment {
+  opacity: 0.5;
+}
+/* A standalone vault image in a note card: fits the card's width, never cropped or stretched */
+.yuriful-prose .yp-note-image {
+  position: relative;
+  margin: 0.4em 0;
+}
+.yuriful-prose .yp-note-image:first-child {
+  margin-top: 0;
+}
+.yuriful-prose .yp-note-image:last-child {
+  margin-bottom: 0;
+}
+.yuriful-prose .yp-note-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.2em;
+}
 .yuriful-prose .yp-nowrap {
   white-space: nowrap;
 }
