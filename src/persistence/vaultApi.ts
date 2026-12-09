@@ -19,6 +19,8 @@
  * - `POST /api/boards/<file>/delete`     `{ id }`: the board into this computer's bin (B27).
  * - `POST /api/bin/<bin>/restore`        a board out of the bin (B30).
  * - `GET  /api/find?q=<words>`           what the board list's search found (`FindAnswer`, Slice 4 step 4e).
+ * - `PUT  /api/boards/<file>/previews/<frameId>?id=<board id>`  a frame's picture (`PreviewAnswer`, Slice 6, rule L7).
+ * - `GET  /api/boards/<file>/previews/<frameId>?id=<board id>`  that picture as stored.
  *
  * The four actions answer `ActionAnswer`. Rename, duplicate and delete carry an `ActionRequest`: the
  * id of the board the list's row showed, so that a row left showing a file another board has taken
@@ -226,3 +228,24 @@ export const TOKEN_COOKIE = 'yuriful_token'
  * one stays, and a tab left open reaches its own folder again when Yuriful runs on it.
  */
 export const vaultTokenCookieName = (key: string) => `${TOKEN_COOKIE}_${key}`
+
+/**
+ * Rule L7 of the Slice 6 plan: a frame's picture, drawn by the tab after a save is written.
+ *
+ * - `PUT /api/boards/<file>/previews/<frameId>?id=<boardId>`: the picture's bytes (`image/webp`, or
+ *   `image/png` from a browser that cannot encode WebP), at most `PREVIEW_UPLOAD_LIMIT`, with the board
+ *   revision it was drawn from in `PREVIEW_REVISION_HEADER` (absent: not known). Answers `PreviewAnswer`.
+ * - `GET /api/boards/<file>/previews/<frameId>?id=<boardId>`: the picture as stored, with when it was
+ *   drawn (`PREVIEW_UPDATED_HEADER`, milliseconds since the epoch) and its revision; 404 when there is none.
+ *
+ * `id` is the board's own id, as in `SaveRequest`. A frame that is not on the board as stored is refused
+ * (`no-frame`, 404): a picture never outlives its frame.
+ */
+export const PREVIEW_REVISION_HEADER = 'X-Yuriful-Revision'
+export const PREVIEW_UPDATED_HEADER = 'X-Yuriful-Updated-At'
+export const PREVIEW_UPLOAD_LIMIT = 16 * 1024 * 1024
+
+export type PreviewAnswer =
+  | { ok: true; file: string; width: number; height: number; updatedAt: number }
+  | { ok: false; error: 'no-frame' }
+  | Exclude<ImageAnswer, { ok: true }>

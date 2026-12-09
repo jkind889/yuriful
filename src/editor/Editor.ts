@@ -82,7 +82,8 @@ import { CROP_HIT_TOLERANCE, cropCursor, cropOverlay, drawCropOverlay } from './
 import type { CaptionSnapPreview } from './captionSnapLayer.ts'
 import { DomScene } from './domScene.ts'
 import { EdgePan } from './edgePan.ts'
-import { renderFrameToCanvas } from './renderFrameBitmap.ts'
+import { PreviewCapture } from './previewCapture.ts'
+import { canvasToWebpBlob, decodeRegionImages, frameBitmapSize, renderFrameToCanvas } from './renderFrameBitmap.ts'
 import { CANVAS_OWNER, WheelLatch, boxHolds, pickWheelOwner } from './wheelGesture.ts'
 import type { WheelOwner } from './wheelGesture.ts'
 import { FeedbackLayer } from './feedbackLayer.ts'
@@ -470,6 +471,8 @@ export class Editor {
   private readonly history = new History<Scene>(EMPTY_SCENE, { equals: sceneEqual })
   private readonly feedback: FeedbackLayer
   private readonly autosaver: Autosaver
+  /** Rule L7: the frame pictures drawn after each save, on a store that keeps them (a vault). */
+  private readonly previews: PreviewCapture | null
   private readonly listeners = new Set<() => void>()
   private readonly cleanups: Array<() => void> = []
   private state: EditorState
@@ -634,7 +637,11 @@ export class Editor {
       // The board with the codes this session knows laid on it (rules L2, L3); the save gives the rest.
       getDoc: () => stampItemCodes(this.getDoc(), this.codes),
       measure: (next) => this.sizeMeasure(next),
-      onStored: (doc) => this.rememberCodes(doc),
+      onStored: (doc, token) => {
+        this.rememberCodes(doc)
+        // Rule L7: frame pictures are drawn later, never as part of the save.
+        this.previews?.stored(doc, token.kind === 'rev' ? token.rev : '')
+      },
       bytes: (id) => this.assets.bytes(id),
       onConflict: (message) => this.enterReadOnly(message, true),
       onStatus: (save) => {
@@ -646,6 +653,7 @@ export class Editor {
       },
     })
 
+    this.previews = store.saveFramePreview ? this.createPreviewCapture(store.saveFramePreview.bind(store)) : null
     this.canvas.drawWires = (ctx) => this.renderWires(ctx)
     this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
     this.bindCanvasEvents()
@@ -863,6 +871,7 @@ export class Editor {
     this.text.dispose() // an edit in progress ends; nothing is committed (the board is no longer editable)
     for (const c of this.cleanups.splice(0)) c()
     this.autosaver.dispose()
+    this.previews?.dispose()
     this.listeners.clear()
     this.scene.dispose()
     this.assets.dispose()
@@ -4615,6 +4624,37 @@ export class Editor {
         return preview
       },
     }
+  }
+
+  /**
+   * Rule L7 (Spike 0 S4): each changed frame drawn at half scale, at most 1600 pixels on its longer side,
+   * its photos decoded away from the page at that size, encoded as WebP with `toBlob`. Waits while a
+   * gesture, a text edit, a crop or a photo still decoding is under way. A frame with a photo that has
+   * neither its decoded image nor its bytes is drawn after a later save.
+   */
+  private createPreviewCapture(save: (frameId: string, blob: Blob, revision: string) => Promise<void>): PreviewCapture {
+    return new PreviewCapture({
+      save,
+      isBusy: () => this.disposed || this.gesture !== null || this.pan !== null || this.crop !== null || this.state.editingText || this.pendingImageDecodes > 0,
+      render: async (scene, frame) => {
+        if (this.disposed) return null
+        const size = frameBitmapSize(frame, 1600, 0.5)
+        const area = { left: frame.left, top: frame.top, right: frame.left + frame.width, bottom: frame.top + frame.height }
+        const bytes = (id: string) => {
+          const stored = this.assets.bytes(id)
+          return stored && new Blob([stored.bytes], { type: stored.type })
+        }
+        const images = await decodeRegionImages(scene, area, size.width / frame.width, { getImage: (id) => this.assets.get(id), bytes })
+        try {
+          if (images.missing > 0 || this.disposed) return null
+          const dom = this.scene
+          const canvas = await renderFrameToCanvas(scene, frame.id, { getImage: images.getImage, size, measurer: dom.layer.measurer, cardSize: (rec) => dom.builtCardBound(rec) })
+          return await canvasToWebpBlob(canvas, 0.8)
+        } finally {
+          images.close()
+        }
+      },
+    })
   }
 
   // ---- save / notices ---------------------------------------------------------------------------

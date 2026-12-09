@@ -20,9 +20,10 @@ export interface AutosaverOptions {
   measure?: (next: BoardDoc) => SizeMeasure
   /**
    * Called with the board a save stored, once the store has it: the board `getDoc` gave with its
-   * sizes and label codes (rule L3 of the Slice 6 plan), so the editor can keep the codes it was given.
+   * sizes and label codes (rule L3 of the Slice 6 plan), so the editor can keep the codes it was given,
+   * and the revision that now holds it (for the frame pictures drawn after the save, rule L7).
    */
-  onStored?: (doc: BoardDoc) => void
+  onStored?: (doc: BoardDoc, token: RevisionToken) => void
   /** Original bytes of every image this session has seen; the store re-stores any that are missing. */
   bytes: AssetBytes
   onStatus: (s: SaveState) => void
@@ -271,7 +272,7 @@ export class Autosaver {
       const token = entry ? await store.save(doc, this.token, bytes, entry) : await store.save(doc, this.token, bytes)
       this.token = token
       try {
-        this.opts.onStored?.(doc)
+        this.opts.onStored?.(doc, token)
       } catch {
         /* what the caller does with the stored board never fails the save */
       }

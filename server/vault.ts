@@ -14,6 +14,7 @@
  *     boards/<key>.board.jsonl         the board as this computer last wrote it (rule 21)
  *     bin/<time> <name>.board.jsonl    a deleted board (B27), with its history and its own copy beside it
  *                                      as `<time> <name>.history.jsonl` and `<time> <name>.copy.jsonl`
+ *   .yuriful/previews/<board id>/      each frame's last picture and `index.json` (Slice 6, rule L7; see `previews.ts`)
  *
  * One `Vault` serves one folder and every board in it. Per folder: the token, the running mark,
  * `assets/` and the record of histories. Per board file: a waiting line for its requests (rule 14b),
@@ -61,6 +62,7 @@ import type {
   ImageAnswer,
   ImageUpload,
   LoadAnswer,
+  PreviewAnswer,
   SaveAnswer,
   SaveRequest,
   VaultInfo,
@@ -86,6 +88,8 @@ import {
 } from './files.ts'
 import { deviceName, markRunning, openLocal, VaultError } from './local.ts'
 import type { Running } from './local.ts'
+import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
+import type { PreviewEntry, PreviewType } from './previews.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 
 /** The steps of a save, in order (the grid "A save cut short"). */
@@ -1060,6 +1064,9 @@ export class Vault {
         }
       }
       removeReading(this.boards, file, this.device) // point 6 of 4c: Yuriful's, and not into the bin
+      // Rule L7: its frame pictures go too (not into the bin); a restored board draws them again at its next save.
+      const boardId = found.cur.read.ok ? found.cur.read.meta.id : idInText(found.cur.text)
+      if (boardId !== null) removeBoardPreviews(this.folder, boardId)
       flushDir(bin)
       flushDir(this.boards)
       return { ok: true, file: entry }
@@ -1167,6 +1174,52 @@ export class Vault {
       if (refused) return refused as ImageAnswer
       return this.writeImage(asset, upload)
     })
+  }
+
+  /**
+   * Rule L7: `bytes`, a WebP or PNG picture of the frame `frameId`, stored as that frame's picture for the
+   * board file `file` (followed by the board's id `id`, as a save is). `revision`: the board revision it
+   * was drawn from, or ''. Taken in the board's line, so it never lands between a save and the removal of
+   * a frame that save made: a frame not on the board as stored now is refused, and nothing is written.
+   */
+  putPreview(file: string, id: unknown, frameId: string, bytes: Uint8Array, revision: string): Promise<PreviewAnswer> {
+    if (previewIdRefusal(frameId) !== null || pictureInfo(bytes) === null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'A frame picture is a WebP or PNG image for a frame id.' })
+    return this.forBoard(file, id, async (slot, known): Promise<PreviewAnswer> => {
+      const found = await this.previewBoard(slot, known, frameId)
+      if ('refused' in found) return found.refused
+      let entry: PreviewEntry | 'busy'
+      try {
+        entry = await writePreview(this.folder, found.boardId, frameId, bytes, { revision, now: this.now(), owner: this.device, waitMs: this.waitMs })
+      } catch (e) {
+        const refused = asCannotWrite(e, path.join(this.folder, '.yuriful'))
+        if (refused instanceof CannotWriteError) return this.cannotWrite(refused)
+        throw e
+      }
+      if (entry === 'busy') return { ok: false, error: 'busy', file: slot.file }
+      return { ok: true, file: entry.file, width: entry.width, height: entry.height, updatedAt: entry.updatedAt }
+    })
+  }
+
+  /** Rule L7: the stored picture of the frame `frameId` of the board file `file` (followed by `id`), or the refusal. Writes nothing but what reading a board writes. */
+  preview(file: string, id: unknown, frameId: string): Promise<{ ok: true; bytes: Buffer; type: PreviewType; entry: PreviewEntry } | Exclude<PreviewAnswer, { ok: true }>> {
+    if (previewIdRefusal(frameId) !== null) return Promise.resolve({ ok: false, error: 'no-frame' })
+    return this.forBoard(file, id, async (slot, known) => {
+      const found = await this.previewBoard(slot, known, frameId)
+      if ('refused' in found) return found.refused
+      const stored = readPreview(this.folder, found.boardId, frameId)
+      return stored ? { ok: true as const, ...stored } : { ok: false as const, error: 'no-frame' as const }
+    })
+  }
+
+  /** The id of the board of `slot` as read now, when it holds the frame `frameId` and its id can name a preview folder. */
+  private async previewBoard(slot: Slot, known: Current | undefined, frameId: string): Promise<{ boardId: string } | { refused: Exclude<PreviewAnswer, { ok: true }> }> {
+    const cur = known ?? (await this.refresh(slot))
+    if (cur.kind === 'busy') return { refused: { ok: false, error: 'busy', file: slot.file } }
+    if (cur.kind === 'none') return { refused: this.missing(slot.file) }
+    if (!cur.read.ok) return { refused: cur.read.reason === 'newer' ? { ok: false, error: 'newer', detail: cur.read.detail } : Vault.GONE }
+    if (previewIdRefusal(cur.read.meta.id) !== null) return { refused: { ok: false, error: 'bad-request', detail: 'This board’s id cannot name a folder of pictures.' } }
+    if (!cur.read.board.frames.some((f) => f.id === frameId)) return { refused: { ok: false, error: 'no-frame' } }
+    return { boardId: cur.read.meta.id }
   }
 
   /**
@@ -1412,6 +1465,8 @@ export class Vault {
     // Point 6: a rename takes Yuriful's reading file from the old name first (a change of case is the same file on Windows and macOS).
     if (file !== before) removeReading(this.boards, before, this.device)
     this.putReadingRight(file, { ok: true, board, meta })
+    // Rule L7: the pictures of frames this save removed go with them. Tried once: a held index never holds up the save.
+    await prunePreviews(this.folder, meta.id, new Set(board.frames.map((f) => f.id)), { owner: this.device, waitMs: 0 })
     await this.step('answer')
     return { ok: true, rev: req.rev, file }
   }

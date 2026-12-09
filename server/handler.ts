@@ -19,8 +19,9 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
-import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
-import { FIND_PAGE_LIMIT, NEW_BOARD, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
+import { FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { findInFolder } from './readingFolder.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
@@ -172,6 +173,9 @@ function tooLarge(res: ServerResponse, detail: string): void {
 
 const sendAnswer = (res: ServerResponse, answer: SaveAnswer | ActionAnswer) => send(res, answer.ok ? 200 : STATUS[answer.error], answer)
 
+/** Rule L7: a frame that is not on the board as stored (or has no picture yet) is not found. */
+const sendPreviewAnswer = (res: ServerResponse, answer: PreviewAnswer) => send(res, answer.ok ? 200 : answer.error === 'no-frame' ? 404 : STATUS[answer.error], answer)
+
 async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
   const method = req.method ?? 'GET'
@@ -207,6 +211,60 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!only('GET')) return
     const found = await findInFolder(vault.folder, url.searchParams.get('q') ?? '', FIND_PAGE_LIMIT)
     send(res, 200, { ok: true, ...found } satisfies FindAnswer)
+  } else if (parts.length === 4 && parts[0] === 'boards' && parts[2] === 'previews') {
+    // Rule L7 of the Slice 6 plan: `/api/boards/<file>/previews/<frameId>?id=<boardId>`, a frame's picture.
+    if (method !== 'GET' && method !== 'PUT') {
+      req.resume()
+      res.setHeader('Allow', 'GET, PUT')
+      return send(res, 405, { ok: false, error: 'bad-request', detail: 'Use GET or PUT.' })
+    }
+    const name = boardName(parts[1]!, false)
+    if (name === null) return void req.resume()
+    let frameId = ''
+    try {
+      frameId = decodeURIComponent(parts[3]!)
+    } catch {
+      /* refused below */
+    }
+    const idRefused = previewIdRefusal(frameId)
+    if (idRefused !== null) {
+      req.resume()
+      return send(res, 400, { ok: false, error: 'bad-request', detail: idRefused })
+    }
+    const id = url.searchParams.get('id') ?? undefined
+    if (method === 'GET') {
+      req.resume()
+      const found = await vault.preview(name, id, frameId)
+      if (!found.ok) return sendPreviewAnswer(res, found)
+      res.writeHead(200, {
+        'Content-Type': found.type,
+        'Content-Length': found.bytes.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        [PREVIEW_UPDATED_HEADER]: String(found.entry.updatedAt),
+        [PREVIEW_REVISION_HEADER]: found.entry.revision,
+      })
+      return void res.end(found.bytes)
+    }
+    const type = (req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase()
+    const revision = req.headers[PREVIEW_REVISION_HEADER.toLowerCase()] ?? ''
+    if (type !== 'image/webp' && type !== 'image/png') {
+      req.resume()
+      return send(res, 415, { ok: false, error: 'bad-request', detail: 'A frame picture is sent as image/webp or image/png.' })
+    }
+    if (!isPreviewRevision(revision)) {
+      req.resume()
+      return send(res, 400, { ok: false, error: 'bad-request', detail: `${PREVIEW_REVISION_HEADER} is a board revision (a SHA-256 hash).` })
+    }
+    let body: Buffer
+    try {
+      body = await readBody(req, limits.preview ?? PREVIEW_LIMIT)
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, 'This picture is too large.')
+      throw e
+    }
+    if (pictureInfo(body)?.type !== type) return send(res, 415, { ok: false, error: 'bad-request', detail: `This is not an ${type} picture.` })
+    sendPreviewAnswer(res, await vault.putPreview(name, id, frameId, body, revision))
   } else if (parts.length >= 3 && parts[0] === 'boards' && parts[parts.length - 1] === 'save') {
     // `/api/boards/<file>/save`; a raw slash in the name makes it more than one segment, and is refused as a name.
     if (!only('POST')) return
@@ -314,6 +372,8 @@ export type VaultHandler = (req: IncomingMessage, res: ServerResponse, next?: (e
 export interface Limits {
   save: number
   image: number
+  /** A frame picture (rule L7); `PREVIEW_LIMIT` when absent. */
+  preview?: number
 }
 
 export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }): VaultHandler {

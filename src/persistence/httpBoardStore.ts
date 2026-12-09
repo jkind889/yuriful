@@ -43,7 +43,7 @@ import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from
 import { cannotWriteMessage, heldSentence } from './cannotWrite.ts'
 import { textRevision } from './sha256.ts'
 import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
-import { NEW_BOARD, VAULT_HEADER } from './vaultApi.ts'
+import { NEW_BOARD, PREVIEW_REVISION_HEADER, VAULT_HEADER } from './vaultApi.ts'
 import { createViewStore, viewFor } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
 
@@ -508,4 +508,18 @@ export class HttpBoardStore implements BoardStore {
 
   /** Rule 13: an image stays in `assets/` when the board stops using it. Nothing is sent. */
   async pruneAssets(): Promise<void> {}
+
+  /**
+   * Rule L7 of the Slice 6 plan: a frame's picture, for the board this store holds (followed by its id
+   * through a rename, as a save is). Sends nothing before the board has a file. Rejects when the vault
+   * does not take it; the caller tries again after a later save.
+   */
+  async saveFramePreview(frameId: string, blob: Blob, revision: string): Promise<void> {
+    if (this.file === null) return
+    const id = this.boardId === null ? '' : `?id=${encodeURIComponent(this.boardId)}`
+    const headers: Record<string, string> = { 'Content-Type': blob.type || 'image/webp' }
+    if (revision) headers[PREVIEW_REVISION_HEADER] = revision
+    const res = await this.request(`${boardPath(this.file)}/previews/${encodeURIComponent(frameId)}${id}`, { method: 'PUT', headers, body: blob })
+    if (!res.ok) throw new Error(`Yuriful did not keep the frame picture (${res.status}).`)
+  }
 }

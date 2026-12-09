@@ -184,6 +184,13 @@ export interface BoardStore {
    * point 7 and rule O7) makes it with the same id, and the one that lands second is refused (B4a).
    */
   setNewBoardId?(id: string): void
+  /**
+   * Present only on a store that keeps frame pictures beside the board (a vault, Slice 6 plan, rule L7).
+   * Stores `blob` (WebP, or PNG) as the picture of the frame `frameId` of the board this store has open,
+   * drawn from the board of revision `revision` ('' when not known). Called after a save is written,
+   * never as part of one; a rejection changes nothing of the board or its saving.
+   */
+  saveFramePreview?(frameId: string, blob: Blob, revision: string): Promise<void>
 }
 
 const DB_NAME = 'yuriful'
