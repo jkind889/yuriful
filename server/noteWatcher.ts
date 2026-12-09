@@ -32,10 +32,13 @@ export interface NoteWatcherOptions {
 }
 
 interface ReadDiskNote { sha256: string; content: string; mtimeMs: number; actualRel?: string }
+interface NotesDirIdentity { real: string; dev: bigint; ino: bigint }
 
 const normalizeRel = (raw: string): string => raw.split('\\').join('/').replace(/^\/+|\/+$/g, '')
 const hasHiddenSegment = (rel: string): boolean => rel.split('/').some((seg) => seg === '' || seg.startsWith('.'))
 const isNoteRelPath = (rel: string): boolean => rel !== '' && /\.md$/i.test(rel) && !hasHiddenSegment(rel)
+const sameDir = (a: NotesDirIdentity | null, b: NotesDirIdentity | null): boolean =>
+  a !== null && b !== null && a.real === b.real && a.dev === b.dev && a.ino === b.ino
 
 export class NoteWatcher {
   private readonly folder: string
@@ -48,9 +51,10 @@ export class NoteWatcher {
   private readonly known = new Map<string, NoteSnapshotEntry>()
   private readonly pending = new Map<string, number>()
   private readonly heldRetries = new Map<string, number>()
-  private readonly ownWrites = new Map<string, Array<{ sha256: string | null; expiresAt: number }>>()
+  private readonly ownWrites = new Map<string, { sha256: string | null; expiresAt: number }>()
 
   private notesWatcher: fs.FSWatcher | null = null
+  private watchedNotesId: NotesDirIdentity | null = null
   private rootWatcher: fs.FSWatcher | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private flushChain: Promise<void> = Promise.resolve()
@@ -68,23 +72,36 @@ export class NoteWatcher {
 
   start(): void {
     if (this.closed || this.notesWatcher || this.rootWatcher) return
-    const realNotes = this.realNotesDir()
-    if (realNotes !== null) {
-      for (const f of walkSafeNotesDir(realNotes)) {
+    const notesId = this.inspectNotesDir()
+    if (notesId !== null) {
+      for (const f of walkSafeNotesDir(notesId.real)) {
         try { this.known.set(f.rel, { sha256: noteRevision(fs.readFileSync(f.real)), mtimeMs: f.stat.mtimeMs }) } catch { /* held on start */ }
       }
-      this.attachNotesWatcher()
-    } else this.attachRootWatcher()
+      this.attachNotesWatcher(notesId)
+    }
+    this.attachRootWatcher()
   }
 
-  recordOwnWrite(relPath: string, sha256: string | null): void {
+  recordOwnWrite(relPath: string, sha256: string | null | undefined): void {
+    if (sha256 === undefined) {
+      this.clearOwnWrite(relPath)
+      return
+    }
     const rel = normalizeRel(relPath)
     if (!isNoteRelPath(rel)) return
-    const key = foldCase(rel)
-    const now = Date.now()
-    const list = (this.ownWrites.get(key) ?? []).filter((r) => r.expiresAt > now)
-    list.push({ sha256, expiresAt: now + this.ownWriteTtlMs })
-    this.ownWrites.set(key, list)
+    const lower = rel.toLowerCase()
+    for (const [k, entry] of [...this.ownWrites.entries()]) {
+      if (k !== rel && k.toLowerCase() === lower && (entry.sha256 === null) === (sha256 === null)) {
+        this.ownWrites.delete(k)
+      }
+    }
+    this.ownWrites.set(rel, { sha256, expiresAt: Date.now() + this.ownWriteTtlMs })
+  }
+
+  clearOwnWrite(relPath: string): void {
+    const rel = normalizeRel(relPath)
+    if (!isNoteRelPath(rel)) return
+    this.ownWrites.delete(rel)
   }
 
   rescan(reason: NoteRescanReason = 'manual'): Promise<void> {
@@ -103,26 +120,70 @@ export class NoteWatcher {
   close(): void {
     this.closed = true
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null }
-    this.notesWatcher?.close(); this.notesWatcher = null
-    this.rootWatcher?.close(); this.rootWatcher = null
+    this.closeNotesWatcher()
+    const root = this.rootWatcher
+    this.rootWatcher = null
+    root?.close()
     this.pending.clear()
     this.heldRetries.clear()
     this.ownWrites.clear()
   }
 
-  private realNotesDir(): string | null {
+  private inspectNotesDir(): NotesDirIdentity | null {
     try {
       const realVault = realpathNative(this.folder)
       const realNotes = realpathNative(this.notesDir)
-      return isStrictlyInside(realNotes, realVault) && fs.statSync(realNotes).isDirectory() ? realNotes : null
+      if (!isStrictlyInside(realNotes, realVault)) return null
+      const stat = fs.statSync(realNotes, { bigint: true })
+      if (!stat.isDirectory()) return null
+      return { real: realNotes, dev: stat.dev, ino: stat.ino }
     } catch { return null }
   }
 
-  private attachNotesWatcher(): void {
+  private isWatchedNotesDirIntact(): boolean {
+    if (this.watchedNotesId === null) return false
+    try {
+      const stat = fs.statSync(this.notesDir, { bigint: true })
+      return stat.isDirectory() && stat.dev === this.watchedNotesId.dev && stat.ino === this.watchedNotesId.ino
+    } catch { return false }
+  }
+
+  private closeNotesWatcher(): void {
+    const prev = this.notesWatcher
+    this.notesWatcher = null
+    this.watchedNotesId = null
+    prev?.close()
+  }
+
+  private reconcileNotesWatcher(forceReattach = false, fromError = false): void {
+    if (this.closed) return
+    const current = this.inspectNotesDir()
+    const hadWatcher = this.notesWatcher !== null
+    if (!forceReattach && hadWatcher && sameDir(this.watchedNotesId, current)) return
+
+    if (hadWatcher) this.closeNotesWatcher()
+
+    if (current !== null) {
+      this.attachNotesWatcher(current)
+      this.onRescan?.(fromError ? 'error' : 'notes-created')
+      this.needsRescan = true
+      this.schedule(Date.now() + this.settleMs)
+    } else if (hadWatcher || fromError || this.known.size > 0) {
+      this.onRescan?.('error')
+      this.needsRescan = true
+      this.schedule(Date.now() + this.settleMs)
+    }
+  }
+
+  private attachNotesWatcher(notesId: NotesDirIdentity): void {
     if (this.closed || this.notesWatcher !== null) return
     try {
       const watcher = fs.watch(this.notesDir, { recursive: true }, (_type, filename) => {
-        if (this.closed) return
+        if (this.closed || this.notesWatcher !== watcher) return
+        if (!this.isWatchedNotesDirIntact()) {
+          this.reconcileNotesWatcher(false, true)
+          return
+        }
         if (!filename) { this.needsRescan = true; this.onRescan?.('overflow'); this.schedule(Date.now() + this.settleMs); return }
         const rel = normalizeRel(String(filename))
         if (isNoteRelPath(rel)) { this.pending.set(rel, Date.now() + this.settleMs); this.schedule(); return }
@@ -134,33 +195,33 @@ export class NoteWatcher {
           if (affectsKnown || isDir) { this.needsRescan = true; this.schedule(Date.now() + this.settleMs) }
         }
       })
-      watcher.on('error', () => {
-        if (this.closed) return
-        this.notesWatcher?.close(); this.notesWatcher = null
-        this.onRescan?.('error')
-        if (this.realNotesDir() !== null) this.attachNotesWatcher()
-        else this.attachRootWatcher()
-        this.needsRescan = true
-        this.schedule(Date.now() + this.settleMs)
-      })
+      const onWatcherEnded = (): void => {
+        if (this.closed || this.notesWatcher !== watcher) return
+        this.reconcileNotesWatcher(true, true)
+      }
+      watcher.on('error', onWatcherEnded)
+      watcher.on('close', onWatcherEnded)
       this.notesWatcher = watcher
-    } catch { this.attachRootWatcher() }
+      this.watchedNotesId = notesId
+    } catch {
+      this.closeNotesWatcher()
+    }
   }
 
   private attachRootWatcher(): void {
     if (this.closed || this.rootWatcher !== null) return
     try {
       const watcher = fs.watch(this.folder, (_type, filename) => {
-        if (this.closed) return
+        if (this.closed || this.rootWatcher !== watcher) return
         if (filename && foldCase(String(filename)) !== 'notes') return
-        if (this.realNotesDir() === null) return
-        this.rootWatcher?.close(); this.rootWatcher = null
-        this.attachNotesWatcher()
-        this.needsRescan = true
-        this.onRescan?.('notes-created')
-        this.schedule(Date.now() + this.settleMs)
+        this.reconcileNotesWatcher(false, false)
       })
-      watcher.on('error', () => { if (!this.closed) { this.rootWatcher?.close(); this.rootWatcher = null } })
+      watcher.on('error', () => {
+        if (!this.closed && this.rootWatcher === watcher) {
+          this.rootWatcher = null
+          watcher.close()
+        }
+      })
       this.rootWatcher = watcher
     } catch { /* vault root vanished */ }
   }
@@ -183,21 +244,23 @@ export class NoteWatcher {
   }
 
   private consumeOwnWrite(relPath: string, sha256: string | null): boolean {
-    const key = foldCase(relPath)
-    const entries = this.ownWrites.get(key)
-    if (!entries || entries.length === 0) return false
+    const rel = normalizeRel(relPath)
     const now = Date.now()
-    const fresh = entries.filter((e) => e.expiresAt > now)
-    const idx = fresh.findIndex((e) => e.sha256 === sha256)
-    if (idx < 0) {
-      if (fresh.length === 0) this.ownWrites.delete(key)
-      else this.ownWrites.set(key, fresh)
-      return false
+    const exact = this.ownWrites.get(rel)
+    if (exact !== undefined) {
+      this.ownWrites.delete(rel)
+      return exact.expiresAt > now && exact.sha256 === sha256
     }
-    fresh.splice(idx, 1)
-    if (fresh.length === 0) this.ownWrites.delete(key)
-    else this.ownWrites.set(key, fresh)
-    return true
+
+    const lower = rel.toLowerCase()
+    for (const [k, entry] of [...this.ownWrites.entries()]) {
+      if (entry.expiresAt <= now) { this.ownWrites.delete(k); continue }
+      if (k.toLowerCase() === lower && entry.sha256 === sha256) {
+        this.ownWrites.delete(k)
+        return true
+      }
+    }
+    return false
   }
 
   private async readDiskNote(realNotes: string, rel: string): Promise<ReadDiskNote | null | 'held'> {
@@ -226,12 +289,19 @@ export class NoteWatcher {
 
   private async flush(flushAll: boolean): Promise<void> {
     if (this.closed) return
-    const realNotes = this.realNotesDir()
+    const notesId = this.inspectNotesDir()
+    const realNotes = notesId?.real ?? null
     const paths = new Set<string>()
     const now = Date.now()
 
     if (this.needsRescan || flushAll) {
       this.needsRescan = false
+      if (notesId === null) {
+        if (this.notesWatcher !== null) this.closeNotesWatcher()
+      } else if (this.notesWatcher === null || !sameDir(this.watchedNotesId, notesId)) {
+        this.closeNotesWatcher()
+        this.attachNotesWatcher(notesId)
+      }
       for (const rel of this.known.keys()) paths.add(rel)
       for (const rel of this.pending.keys()) paths.add(rel)
       this.pending.clear()

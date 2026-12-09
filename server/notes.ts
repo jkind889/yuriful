@@ -49,7 +49,14 @@ export type SaveNoteResult =
   | { ok: false; error: 'conflict'; path: string; content: string; revision: string } | CannotWriteAnswer
 export type RenameNoteResult =
   | { ok: true; from: string; to: string }
-  | BadPathError | { ok: false; error: 'not-found' | 'exists' | 'busy'; path: string } | CannotWriteAnswer
+  | BadPathError
+  | { ok: false; error: 'not-found' | 'exists' | 'busy'; path: string; message?: string }
+  | (CannotWriteAnswer & { message?: string })
+export type BoardsUpdateResult =
+  | void
+  | { ok: true }
+  | { ok: false; error: 'busy'; message?: string }
+  | { ok: false; error: 'cannot-write'; reason?: CannotWriteAnswer['reason']; place?: string; code?: string; message?: string }
 export type DeleteNoteResult =
   | { ok: true; binId: string; path: string }
   | BadPathError | { ok: false; error: 'not-found' | 'busy'; path: string } | CannotWriteAnswer
@@ -59,7 +66,7 @@ export type RestoreNoteResult =
 export type ResolveVaultImageResult =
   | { ok: true; fullPath: string; mimeType: string }
   | { ok: false; reason: 'bad-path' | 'not-found' | 'unsupported-type' }
-export type OwnWriteListener = (relPath: string, sha256: string | null) => void
+export type OwnWriteListener = (relPath: string, sha256: string | null | undefined) => void
 
 export interface NoteStoreOptions {
   folder: string
@@ -218,6 +225,11 @@ export class NoteStore {
     for (const listener of this.ownWriteListeners) listener(normalized, sha256)
   }
 
+  clearOwnWrite(relPath: string): void {
+    const normalized = relPath.split('\\').join('/')
+    for (const listener of this.ownWriteListeners) listener(normalized, undefined)
+  }
+
   private serial<T>(work: () => Promise<T>): Promise<T> {
     const run = this.queue.then(work, work)
     this.queue = run.catch(() => {})
@@ -268,6 +280,47 @@ export class NoteStore {
       }
     }
     return { ok: true, abs }
+  }
+
+  private hasRenameCollision(fromAbs: string, toAbs: string, toDir: string, toBase: string): boolean | 'not-found' | 'busy' {
+    let fromStat: fs.BigIntStats
+    try {
+      fromStat = fs.statSync(fromAbs, { bigint: true })
+    } catch (e) {
+      if (errorCode(e) === 'ENOENT') return 'not-found'
+      if (isHeld(e)) return 'busy'
+      throw e
+    }
+    let fromReal: string | null = null
+    try { fromReal = realpathNative(fromAbs) } catch { /* handled below */ }
+
+    const isSameFile = (candidate: string): boolean | 'missing' => {
+      let st: fs.BigIntStats
+      try {
+        st = fs.lstatSync(candidate, { bigint: true })
+      } catch (e) {
+        const code = errorCode(e)
+        if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing'
+        return false
+      }
+      if (st.isSymbolicLink()) {
+        try { st = fs.statSync(candidate, { bigint: true }) } catch { return false }
+      }
+      if (!st.isFile()) return false
+      if (fromStat.ino === 0n || st.ino === 0n) return path.resolve(candidate) === path.resolve(fromAbs)
+      if (st.dev !== fromStat.dev || st.ino !== fromStat.ino) return false
+      if (fromReal === null) return false
+      try { return realpathNative(candidate) === fromReal } catch { return false }
+    }
+
+    if (isSameFile(toAbs) === false) return true
+
+    const foldedTo = foldCase(toBase)
+    for (const name of listNames(toDir)) {
+      if (foldCase(name) !== foldedTo) continue
+      if (isSameFile(path.join(toDir, name)) === false) return true
+    }
+    return false
   }
 
   private ensureSafeDir(targetDir: string): BadPathError | CannotWriteAnswer | null {
@@ -378,15 +431,22 @@ export class NoteStore {
         }
         const absTarget = path.resolve(this.notesDir, ...finalRel.split('/'))
         const temp = tempPath(targetDir, this.device)
+        let recorded = false
         try {
           writingIn(targetDir, () => writeFlushed(temp, bytes))
           this.recordOwnWrite(finalRel, revision)
+          recorded = true
           if (!writingIn(targetDir, () => placeNew(temp, absTarget))) {
+            this.clearOwnWrite(finalRel)
             removeQuietly(temp)
             if (!input.unique) return { ok: false, error: 'exists', path: finalRel }
             continue
           }
-        } catch (e) { removeQuietly(temp); return this.catchWrite(e, targetDir) }
+        } catch (e) {
+          if (recorded) this.clearOwnWrite(finalRel)
+          removeQuietly(temp)
+          return this.catchWrite(e, targetDir)
+        }
         flushDir(targetDir)
         return { ok: true, path: finalRel, revision, modifiedAt: fs.statSync(absTarget).mtimeMs, size: bytes.byteLength }
       }
@@ -419,14 +479,25 @@ export class NoteStore {
       }
 
       let outcome: 'moved' | 'busy' | 'changed'
+      let recorded = false
       try {
         writingIn(targetDir, () => writeFlushed(temp, newBytes))
         this.recordOwnWrite(check.path, newRev)
+        recorded = true
         outcome = await replaceWithRetry(temp, safe.abs, this.waitMs, unchanged)
-      } catch (e) { removeQuietly(temp); return this.catchWrite(e, targetDir) }
+      } catch (e) {
+        if (recorded) this.clearOwnWrite(check.path)
+        removeQuietly(temp)
+        return this.catchWrite(e, targetDir)
+      }
 
-      if (outcome === 'busy') { removeQuietly(temp); return { ok: false, error: 'busy', path: check.path } }
+      if (outcome === 'busy') {
+        this.clearOwnWrite(check.path)
+        removeQuietly(temp)
+        return { ok: false, error: 'busy', path: check.path }
+      }
       if (outcome === 'changed') {
+        this.clearOwnWrite(check.path)
         removeQuietly(temp)
         const latest = await readWaiting(safe.abs, this.waitMs)
         if (latest === null) return { ok: false, error: 'not-found', path: check.path }
@@ -438,7 +509,11 @@ export class NoteStore {
     })
   }
 
-  renameNote(fromPath: string, toPath: string, onBoardsUpdate?: (fromPath: string, toPath: string) => void | Promise<void>): Promise<RenameNoteResult> {
+  renameNote(
+    fromPath: string,
+    toPath: string,
+    onBoardsUpdate?: (fromPath: string, toPath: string) => BoardsUpdateResult | Promise<BoardsUpdateResult>,
+  ): Promise<RenameNoteResult> {
     return this.serial(async (): Promise<RenameNoteResult> => {
       const fromCheck = normalizeNotePath(fromPath)
       if (!fromCheck.ok) return fromCheck
@@ -451,10 +526,11 @@ export class NoteStore {
       if (!toSafe.ok) return toSafe.error === 'bad-path' ? toSafe : badPath('Invalid destination path.')
       if (fromCheck.path === toCheck.path) return { ok: true, from: fromCheck.path, to: toCheck.path }
 
-      const isCaseOnly = foldCase(fromCheck.path) === foldCase(toCheck.path)
       const toDir = path.dirname(toSafe.abs)
       const toBase = path.posix.basename(toCheck.path)
-      if (!isCaseOnly && listNames(toDir).some((n) => foldCase(n) === foldCase(toBase))) return { ok: false, error: 'exists', path: toCheck.path }
+      const preCollision = this.hasRenameCollision(fromSafe.abs, toSafe.abs, toDir, toBase)
+      if (preCollision === 'not-found') return { ok: false, error: 'not-found', path: fromCheck.path }
+      if (preCollision === true) return { ok: false, error: 'exists', path: toCheck.path }
 
       const bytes = await readWaiting(fromSafe.abs, this.waitMs)
       if (bytes === 'busy') return { ok: false, error: 'busy', path: fromCheck.path }
@@ -463,25 +539,92 @@ export class NoteStore {
       const dirErr = this.ensureSafeDir(toDir)
       if (dirErr) return dirErr
 
+      const rev = noteRevision(bytes)
+      const clearRenameOwnWrites = (): void => {
+        this.clearOwnWrite(fromCheck.path)
+        this.clearOwnWrite(toCheck.path)
+      }
       this.recordOwnWrite(fromCheck.path, null)
-      this.recordOwnWrite(toCheck.path, noteRevision(bytes))
+      this.recordOwnWrite(toCheck.path, rev)
 
       const deadline = Date.now() + this.waitMs
       for (;;) {
-        if (!isCaseOnly && listNames(toDir).some((n) => foldCase(n) === foldCase(toBase))) return { ok: false, error: 'exists', path: toCheck.path }
+        const collision = this.hasRenameCollision(fromSafe.abs, toSafe.abs, toDir, toBase)
+        if (collision === 'not-found') { clearRenameOwnWrites(); return { ok: false, error: 'not-found', path: fromCheck.path } }
+        if (collision === true) { clearRenameOwnWrites(); return { ok: false, error: 'exists', path: toCheck.path } }
+        if (collision === 'busy') {
+          if (Date.now() >= deadline) { clearRenameOwnWrites(); return { ok: false, error: 'busy', path: fromCheck.path } }
+          await new Promise((r) => setTimeout(r, 50))
+          continue
+        }
         try { fs.renameSync(fromSafe.abs, toSafe.abs); break } catch (e) {
-          if (errorCode(e) === 'ENOENT') return { ok: false, error: 'not-found', path: fromCheck.path }
+          if (errorCode(e) === 'ENOENT') { clearRenameOwnWrites(); return { ok: false, error: 'not-found', path: fromCheck.path } }
           if (isHeld(e)) {
-            if (Date.now() >= deadline) return { ok: false, error: 'busy', path: fromCheck.path }
+            if (Date.now() >= deadline) { clearRenameOwnWrites(); return { ok: false, error: 'busy', path: fromCheck.path } }
             await new Promise((r) => setTimeout(r, 50))
             continue
           }
+          clearRenameOwnWrites()
           return this.catchWrite(e, toDir)
         }
       }
-      flushDir(path.dirname(fromSafe.abs))
-      if (toDir !== path.dirname(fromSafe.abs)) flushDir(toDir)
-      if (onBoardsUpdate) await onBoardsUpdate(fromCheck.path, toCheck.path)
+      const fromDir = path.dirname(fromSafe.abs)
+      flushDir(fromDir)
+      if (toDir !== fromDir) flushDir(toDir)
+
+      if (onBoardsUpdate) {
+        const rollbackRename = async (): Promise<void> => {
+          this.recordOwnWrite(toCheck.path, null)
+          this.recordOwnWrite(fromCheck.path, rev)
+          const rbDeadline = Date.now() + this.waitMs
+          for (;;) {
+            try {
+              fs.renameSync(toSafe.abs, fromSafe.abs)
+              flushDir(toDir)
+              if (toDir !== fromDir) flushDir(fromDir)
+              return
+            } catch (rbErr) {
+              if (isHeld(rbErr) && Date.now() < rbDeadline) {
+                await new Promise((r) => setTimeout(r, 50))
+                continue
+              }
+              clearRenameOwnWrites()
+              return
+            }
+          }
+        }
+
+        let hookOutcome: BoardsUpdateResult
+        try {
+          hookOutcome = await onBoardsUpdate(fromCheck.path, toCheck.path)
+        } catch (e) {
+          await rollbackRename()
+          const message = e instanceof Error ? e.message : String(e)
+          if (errorCode(e) === 'EBUSY' || (e as { error?: unknown } | null)?.error === 'busy') {
+            return { ok: false, error: 'busy', path: fromCheck.path, message }
+          }
+          const refused = asCannotWrite(e, this.folder)
+          if (refused instanceof CannotWriteError) {
+            return { ...this.catchWrite(refused, this.folder), message }
+          }
+          return { ok: false, error: 'cannot-write', reason: 'other', place: this.name, code: 'BOARD_UPDATE_FAILED', message }
+        }
+
+        if (hookOutcome && typeof hookOutcome === 'object' && hookOutcome.ok === false) {
+          await rollbackRename()
+          if (hookOutcome.error === 'busy') {
+            return { ok: false, error: 'busy', path: fromCheck.path, ...(hookOutcome.message ? { message: hookOutcome.message } : {}) }
+          }
+          return {
+            ok: false,
+            error: 'cannot-write',
+            reason: hookOutcome.reason ?? 'other',
+            place: hookOutcome.place ?? this.name,
+            code: hookOutcome.code ?? 'BOARD_UPDATE_FAILED',
+            ...(hookOutcome.message ? { message: hookOutcome.message } : {}),
+          }
+        }
+      }
       return { ok: true, from: fromCheck.path, to: toCheck.path }
     })
   }
@@ -503,9 +646,13 @@ export class NoteStore {
       this.recordOwnWrite(check.path, null)
       let moved: string | 'busy'
       try { moved = await moveWithRetry(safe.abs, () => binMdPath, this.waitMs) } catch (e) {
+        this.clearOwnWrite(check.path)
         return errorCode(e) === 'ENOENT' ? { ok: false, error: 'not-found', path: check.path } : this.catchWrite(e, this.binDir)
       }
-      if (moved === 'busy') return { ok: false, error: 'busy', path: check.path }
+      if (moved === 'busy') {
+        this.clearOwnWrite(check.path)
+        return { ok: false, error: 'busy', path: check.path }
+      }
 
       const meta: BinMetadata = { id: binId, originalPath: check.path, deletedAt }
       const tempMeta = tempPath(this.binDir, this.device)
@@ -513,7 +660,11 @@ export class NoteStore {
         writingIn(this.binDir, () => { writeFlushed(tempMeta, `${JSON.stringify(meta)}\n`); fs.renameSync(tempMeta, binMetaPath) })
       } catch (e) {
         removeQuietly(tempMeta)
-        try { fs.renameSync(binMdPath, safe.abs) } catch { /* best effort rollback */ }
+        let rollbackRev: string | null = null
+        try { rollbackRev = noteRevision(fs.readFileSync(binMdPath)) } catch { /* best effort */ }
+        if (rollbackRev !== null) this.recordOwnWrite(check.path, rollbackRev)
+        else this.clearOwnWrite(check.path)
+        try { fs.renameSync(binMdPath, safe.abs) } catch { this.clearOwnWrite(check.path) }
         return this.catchWrite(e, this.binDir)
       }
       flushDir(this.binDir)
@@ -556,14 +707,20 @@ export class NoteStore {
       try {
         moved = await moveWithRetry(binMdPath, () => {
           const fileName = nextUniqueFileName(origStem, listNames(targetDir))
-          chosenRel = origDir === '.' ? fileName : `${origDir}/${fileName}`
+          const nextRel = origDir === '.' ? fileName : `${origDir}/${fileName}`
+          if (chosenRel !== '' && chosenRel !== nextRel) this.clearOwnWrite(chosenRel)
+          chosenRel = nextRel
           this.recordOwnWrite(chosenRel, rev)
           return path.join(targetDir, fileName)
         }, this.waitMs)
       } catch (e) {
+        if (chosenRel !== '') this.clearOwnWrite(chosenRel)
         return errorCode(e) === 'ENOENT' ? { ok: false, error: 'not-found', binId } : this.catchWrite(e, targetDir)
       }
-      if (moved === 'busy') return { ok: false, error: 'busy', binId }
+      if (moved === 'busy') {
+        if (chosenRel !== '') this.clearOwnWrite(chosenRel)
+        return { ok: false, error: 'busy', binId }
+      }
 
       removeQuietly(binMetaPath)
       try { const sec = this.now() / 1000; fs.utimesSync(moved, sec, sec) } catch { /* ignore */ }

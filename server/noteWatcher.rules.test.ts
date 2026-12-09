@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { NoteStore, noteRevision } from './notes.ts'
 import { NoteWatcher } from './noteWatcher.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
-import { removeDir, tempDir } from './testing.ts'
+import { holdExclusively, removeDir, tempDir } from './testing.ts'
 
 const dirs: string[] = []
 const watchers: NoteWatcher[] = []
@@ -283,6 +283,205 @@ describe('N14 / Spike 0 S8: NoteWatcher real filesystem events', () => {
       to: 'titlecase.md',
       content: 'Stable content\n',
       revision: noteRevision('Stable content\n'),
+    })
+  })
+
+  it('re-attaches cleanly when notes/ is moved aside or deleted and recreated, and still watches subsequent edits', async () => {
+    const { root, notesDir } = makeVault(true)
+    const draftPath = path.join(notesDir, 'Draft.md')
+    fs.writeFileSync(draftPath, 'Original draft\n', 'utf8')
+
+    const events: NoteWatchEvent[] = []
+    const rescans: string[] = []
+    const watcher = new NoteWatcher({
+      folder: root,
+      settleMs: 50,
+      onEvent: (e) => events.push(e),
+      onRescan: (reason) => rescans.push(reason),
+    })
+    watchers.push(watcher)
+    watcher.start()
+
+    // 1. Move notes/ aside and recreate notes/ with New.md
+    const asideDir = path.join(root, 'notes-aside')
+    fs.renameSync(notesDir, asideDir)
+    fs.mkdirSync(notesDir, { recursive: true })
+    const newNotePath = path.join(notesDir, 'New.md')
+    fs.writeFileSync(newNotePath, 'Fresh note\n', 'utf8')
+
+    await waitFor(() => events.find((e) => e.type === 'deleted' && e.path === 'Draft.md'))
+    const evNew = await waitFor(() => events.find((e) => e.type === 'created' && e.path === 'New.md'))
+    expect(evNew).toMatchObject({
+      type: 'created',
+      path: 'New.md',
+      content: 'Fresh note\n',
+      revision: noteRevision('Fresh note\n'),
+    })
+
+    // Editing the old moved-aside folder must NOT emit anything
+    events.length = 0
+    fs.writeFileSync(path.join(asideDir, 'Draft.md'), 'Moved aside edit\n', 'utf8')
+    await sleep(140)
+    expect(events).toEqual([])
+
+    // Subsequent edit to New.md in the recreated notes/ MUST fire changed
+    fs.writeFileSync(newNotePath, 'Fresh note edited\n', 'utf8')
+    const evEdited = await waitFor(() => events.find((e) => e.type === 'changed' && e.path === 'New.md'))
+    expect(evEdited).toMatchObject({
+      type: 'changed',
+      path: 'New.md',
+      content: 'Fresh note edited\n',
+      revision: noteRevision('Fresh note edited\n'),
+    })
+
+    // 2. Delete notes/ completely, verify New.md deleted, then recreate notes/ later and edit
+    events.length = 0
+    fs.rmSync(notesDir, { recursive: true, force: true })
+    await waitFor(() => events.find((e) => e.type === 'deleted' && e.path === 'New.md'))
+
+    events.length = 0
+    fs.mkdirSync(notesDir, { recursive: true })
+    const rebornPath = path.join(notesDir, 'Reborn.md')
+    fs.writeFileSync(rebornPath, 'Back again\n', 'utf8')
+    await waitFor(() => events.find((e) => e.type === 'created' && e.path === 'Reborn.md'))
+
+    events.length = 0
+    fs.writeFileSync(rebornPath, 'Back again edited\n', 'utf8')
+    const evRebornEdit = await waitFor(() => events.find((e) => e.type === 'changed' && e.path === 'Reborn.md'))
+    expect(evRebornEdit).toMatchObject({
+      type: 'changed',
+      path: 'Reborn.md',
+      content: 'Back again edited\n',
+      revision: noteRevision('Back again edited\n'),
+    })
+    expect(rescans.length).toBeGreaterThan(0)
+    expect(rescans.length).toBeLessThan(10)
+  })
+
+  it('does not swallow an external revert back to an earlier own-write hash (v1 -> v2 -> external v1)', async () => {
+    const { root, notesDir } = makeVault(true)
+    const events: NoteWatchEvent[] = []
+    const watcher = new NoteWatcher({
+      folder: root,
+      settleMs: 50,
+      onEvent: (e) => events.push(e),
+    })
+    watchers.push(watcher)
+    watcher.start()
+
+    const store = new NoteStore({
+      folder: root,
+      device: 'test-pc',
+      onOwnWrite: (relPath, rev) => watcher.recordOwnWrite(relPath, rev),
+    })
+
+    const created = await store.createNote({ name: 'RevertTarget', content: 'seed' })
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    await sleep(140)
+    expect(events).toEqual([])
+
+    // Save "first own" then "second own" back-to-back within one settle window
+    const s1 = await store.saveNote('RevertTarget.md', 'first own', created.revision)
+    expect(s1.ok).toBe(true)
+    if (!s1.ok) return
+    const s2 = await store.saveNote('RevertTarget.md', 'second own', s1.revision)
+    expect(s2.ok).toBe(true)
+
+    await sleep(180)
+    expect(events).toEqual([])
+
+    // External editor restores "first own" -> MUST emit changed, NOT be swallowed by stale v1 hash
+    fs.writeFileSync(path.join(notesDir, 'RevertTarget.md'), 'first own', 'utf8')
+    const ev = await waitFor(() => events.find((e) => e.type === 'changed' && e.path === 'RevertTarget.md'))
+    expect(ev).toMatchObject({
+      type: 'changed',
+      path: 'RevertTarget.md',
+      content: 'first own',
+      revision: noteRevision('first own'),
+    })
+  })
+
+  it('clears own-delete suppression when deleteNote fails with busy so a later external delete is detected', async ({ skip }) => {
+    if (process.platform !== 'win32') skip('exclusive file lock refusal is Windows-specific')
+    const { root, notesDir } = makeVault(true)
+    const events: NoteWatchEvent[] = []
+    const watcher = new NoteWatcher({
+      folder: root,
+      settleMs: 50,
+      onEvent: (e) => events.push(e),
+    })
+    watchers.push(watcher)
+    watcher.start()
+
+    const store = new NoteStore({
+      folder: root,
+      device: 'test-pc',
+      busyWaitMs: 200,
+      onOwnWrite: (relPath, rev) => watcher.recordOwnWrite(relPath, rev),
+    })
+
+    const created = await store.createNote({ name: 'Held', content: 'held body' })
+    expect(created.ok).toBe(true)
+    await sleep(140)
+    expect(events).toEqual([])
+
+    const abs = path.join(notesDir, 'Held.md')
+    const release = await holdExclusively(abs)
+    try {
+      expect(await store.deleteNote('Held.md')).toEqual({ ok: false, error: 'busy', path: 'Held.md' })
+    } finally {
+      await release()
+    }
+
+    // Now delete externally immediately after release -> MUST emit deleted
+    fs.rmSync(abs)
+    const ev = await waitFor(() => events.find((e) => e.type === 'deleted' && e.path === 'Held.md'))
+    expect(ev).toEqual({ type: 'deleted', path: 'Held.md' })
+  })
+
+  it('suppresses own case-only rename and failed onBoardsUpdate rollback without emitting spurious external events', async () => {
+    const { root, notesDir } = makeVault(true)
+    const events: NoteWatchEvent[] = []
+    const watcher = new NoteWatcher({
+      folder: root,
+      settleMs: 50,
+      onEvent: (e) => events.push(e),
+    })
+    watchers.push(watcher)
+    watcher.start()
+
+    const store = new NoteStore({
+      folder: root,
+      device: 'test-pc',
+      onOwnWrite: (relPath, rev) => watcher.recordOwnWrite(relPath, rev),
+    })
+
+    const created = await store.createNote({ name: 'Alpha', content: 'body\n' })
+    expect(created.ok).toBe(true)
+    await sleep(140)
+    expect(events).toEqual([])
+
+    // Own case-only rename must remain suppressed
+    expect(await store.renameNote('Alpha.md', 'alpha.md')).toEqual({ ok: true, from: 'Alpha.md', to: 'alpha.md' })
+    await sleep(160)
+    expect(events).toEqual([])
+
+    // Failed onBoardsUpdate rollback must leave no spurious events and keep subsequent external edits visible
+    const failed = await store.renameNote('alpha.md', 'Beta.md', () => {
+      throw new Error('board held')
+    })
+    expect(failed.ok).toBe(false)
+    await sleep(160)
+    expect(events).toEqual([])
+
+    fs.writeFileSync(path.join(notesDir, 'alpha.md'), 'external after rollback\n', 'utf8')
+    const ev = await waitFor(() => events.find((e) => e.type === 'changed' && e.path === 'alpha.md'))
+    expect(ev).toMatchObject({
+      type: 'changed',
+      path: 'alpha.md',
+      content: 'external after rollback\n',
+      revision: noteRevision('external after rollback\n'),
     })
   })
 })

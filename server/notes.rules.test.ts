@@ -309,6 +309,77 @@ describe('T7 / T9 / T10: rename, delete-to-bin, restore, and own-write reporting
     expect(await store.readNote('albums/Alpha Final.md')).toMatchObject({ ok: true, content: 'Alpha body' })
   })
 
+  it('T9 regression: refuses rename when foldCase matches a distinct existing file (Straße.md vs Strasse.md)', async () => {
+    const { root, store } = makeVault()
+    const notesDir = path.join(root, 'notes')
+    fs.mkdirSync(notesDir, { recursive: true })
+    const sharpS = path.join(notesDir, 'Straße.md')
+    const doubleS = path.join(notesDir, 'Strasse.md')
+    fs.writeFileSync(sharpS, 'Straße original body\n', 'utf8')
+    fs.writeFileSync(doubleS, 'Strasse distinct body\n', 'utf8')
+
+    // Confirm the filesystem keeps both as distinct files
+    const stA = fs.statSync(sharpS, { bigint: true })
+    const stB = fs.statSync(doubleS, { bigint: true })
+    expect(stA.ino).not.toBe(stB.ino)
+
+    // Renaming Straße.md -> Strasse.md must refuse with exists and leave both files untouched
+    expect(await store.renameNote('Straße.md', 'Strasse.md')).toEqual({
+      ok: false,
+      error: 'exists',
+      path: 'Strasse.md',
+    })
+    expect(fs.readFileSync(sharpS, 'utf8')).toBe('Straße original body\n')
+    expect(fs.readFileSync(doubleS, 'utf8')).toBe('Strasse distinct body\n')
+
+    // Reverse direction must also refuse and leave both untouched
+    expect(await store.renameNote('Strasse.md', 'Straße.md')).toEqual({
+      ok: false,
+      error: 'exists',
+      path: 'Straße.md',
+    })
+    expect(fs.readFileSync(sharpS, 'utf8')).toBe('Straße original body\n')
+    expect(fs.readFileSync(doubleS, 'utf8')).toBe('Strasse distinct body\n')
+  })
+
+  it('T9 regression: rolls back disk rename and returns typed refusal when onBoardsUpdate throws or refuses', async () => {
+    const { root, store } = makeVault()
+    const created = await store.createNote({ name: 'Hook original', content: 'Keep intact\n' })
+    expect(created.ok).toBe(true)
+
+    const origAbs = path.join(root, 'notes', 'Hook original.md')
+    const renamedAbs = path.join(root, 'notes', 'Hook renamed.md')
+
+    // Hook throws a plain error -> rolled back on disk + typed cannot-write refusal
+    const thrownRes = await store.renameNote('Hook original.md', 'Hook renamed.md', () => {
+      throw new Error('board held')
+    })
+    expect(thrownRes).toMatchObject({
+      ok: false,
+      error: 'cannot-write',
+      message: 'board held',
+    })
+    expect(fs.existsSync(origAbs)).toBe(true)
+    expect(fs.existsSync(renamedAbs)).toBe(false)
+    expect(fs.readFileSync(origAbs, 'utf8')).toBe('Keep intact\n')
+
+    // Hook returns typed busy refusal -> rolled back on disk + typed busy refusal
+    const busyRes = await store.renameNote('Hook original.md', 'Hook renamed.md', () => ({
+      ok: false,
+      error: 'busy',
+      message: 'board file locked',
+    }))
+    expect(busyRes).toEqual({
+      ok: false,
+      error: 'busy',
+      path: 'Hook original.md',
+      message: 'board file locked',
+    })
+    expect(fs.existsSync(origAbs)).toBe(true)
+    expect(fs.existsSync(renamedAbs)).toBe(false)
+    expect(fs.readFileSync(origAbs, 'utf8')).toBe('Keep intact\n')
+  })
+
   it('T7 / T10: moves deleted note to note-bin with metadata, lists it, and restores to original path or next free " 2" name', async () => {
     const { root, store } = makeVault()
     await store.createNote({ name: 'albums/Pressing notes', content: 'Keep this safe' })
@@ -357,7 +428,7 @@ describe('T7 / T9 / T10: rename, delete-to-bin, restore, and own-write reporting
 
   it('notifies own-write listeners on create, save, rename, delete, and restore', async () => {
     const { store } = makeVault()
-    const events: Array<{ path: string; sha256: string | null }> = []
+    const events: Array<{ path: string; sha256: string | null | undefined }> = []
     store.onOwnWrite((relPath, rev) => events.push({ path: relPath, sha256: rev }))
 
     const c = await store.createNote({ name: 'Track', content: 'v1' })
