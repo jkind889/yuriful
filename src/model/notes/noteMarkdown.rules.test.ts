@@ -345,7 +345,7 @@ describe('N4 / N5 / T4: preserved constructs, quiet tidying, and Turn into note'
     const stripped = stripFrameLinks(blocks)
     expect(stripped).toEqual([{ type: 'paragraph', content: [{ text: 'See Warm sleeves for the border' }] }])
     // Original blocks untouched
-    expect((blocks[0] as Extract<BlockNode, { type: 'paragraph' }>).content![1]!.link).toBe('frame-1')
+    expect(((blocks[0] as Extract<BlockNode, { type: 'paragraph' }>).content![1]! as { link?: string }).link).toBe('frame-1')
 
     const noteDoc = blocksToNoteDoc(blocks, 'sans')
     expect(writeNoteMarkdown(noteDoc)).toBe('See Warm sleeves for the border')

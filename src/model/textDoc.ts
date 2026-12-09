@@ -1,6 +1,7 @@
 import { DEFAULT_FONT, FONT_IDS, MARKS, canonicalHeadings, canonicalSpans, canonicalTextFormatting, isHeadingLevel, isLinkTarget, paragraphsOf } from './richText.ts'
 import type { TextFormatting } from './richText.ts'
-import type { BlockNode, FontId, InlineRun, ListItemNode, ObjectRecord, TaskItemNode, TextMark, TextRecord, TextSpan } from './types.ts'
+import { isHardBreakInline } from './types.ts'
+import type { BlockNode, FontId, InlineNode, InlineRun, ListItemNode, ObjectRecord, TaskItemNode, TextMark, TextRecord, TextSpan } from './types.ts'
 
 /**
  * The rich form of a text (`blocks`), as the document stores it. Pure: no Fabric, no DOM,
@@ -50,8 +51,32 @@ const RUN_MARKS: readonly TextMark[] = [...MARKS, 'code']
  */
 export const MAX_LIST_START = 999_999_999
 
-/** A numbered list may start at any whole number from 1 to `MAX_LIST_START` (stored only when above 1; any other start is read as 1). */
+/** A numbered list typed or pasted via shortcut starts from 1 to `MAX_LIST_START`. */
 export const isListStart = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= MAX_LIST_START
+
+/** A stored numbered list may start at 0 or any whole number up to `MAX_LIST_START` (omitted when 1). */
+export const isOrderedListStart = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= MAX_LIST_START
+
+/** Valid web URL for an inline web link (`http://` or `https://`, no whitespace, angle brackets or control chars). */
+export const isWebUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\/[^\s<>]+$/i.test(v) && !/\p{Cc}/u.test(v)
+
+/** Valid vault-relative image source for a `noteImage` block (never external URLs, absolute paths, backslashes or control chars). */
+export const isVaultImageSrc = (v: unknown): v is string =>
+  typeof v === 'string' && v !== '' && !/\p{Cc}/u.test(v) && !/^([/\\]|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(v)
+
+/** Valid forward-slash relative path under `notes/` ending in `.md`, with no traversal, backslashes, control chars or hidden segments. */
+export function isValidNoteFile(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length <= 3 || v.length > 512) return false
+  if (/\p{Cc}/u.test(v) || v.includes('\\') || v.startsWith('/') || v.endsWith('/') || /^[a-zA-Z]:/.test(v)) return false
+  if (!v.endsWith('.md')) return false
+  const segments = v.split('/')
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!
+    if (seg === '' || seg === '.' || seg === '..' || seg.startsWith('.')) return false
+    if (i === segments.length - 1 && seg.slice(0, -3) === '') return false
+  }
+  return true
+}
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isFont = (v: unknown): v is FontId => FONT_IDS.includes(v as FontId)
@@ -70,15 +95,16 @@ function spend(budget: Budget, nodes: number, chars = 0): boolean {
   return budget.nodes <= MAX_NODES && budget.chars <= MAX_TEXT_LENGTH
 }
 
-const sameFormat = (a: InlineRun, b: InlineRun) => RUN_MARKS.every((m) => a[m] === b[m]) && a.font === b.font && a.link === b.link
+const sameFormat = (a: InlineRun, b: InlineRun) => RUN_MARKS.every((m) => a[m] === b[m]) && a.font === b.font && a.link === b.link && a.url === b.url
 
 /** One run in canonical key order, or undefined when it is empty. */
-function canonicalRun(text: string, raw: Partial<Record<TextMark, unknown>> & { font?: unknown; link?: unknown }, inHeading: boolean, baseFont: FontId): InlineRun | undefined {
+function canonicalRun(text: string, raw: Partial<Record<TextMark, unknown>> & { font?: unknown; link?: unknown; url?: unknown }, inHeading: boolean, baseFont: FontId): InlineRun | undefined {
   if (text === '') return undefined
   const run: InlineRun = { text }
   for (const m of RUN_MARKS) if (raw[m] === true && !(m === 'bold' && inHeading)) run[m] = true
   if (isFont(raw.font) && raw.font !== baseFont) run.font = raw.font
   if (isLinkTarget(raw.link)) run.link = raw.link
+  else if (isWebUrl(raw.url)) run.url = raw.url
   return run
 }
 
@@ -90,8 +116,41 @@ function pushRun(out: InlineRun[], run: InlineRun | undefined) {
   else out.push(run)
 }
 
-/** A paragraph's or heading's runs; null when `raw` is not a list of runs. */
-function parseContent(raw: unknown, inHeading: boolean, budget: Budget): InlineRun[] | null {
+/** Appends an inline item to paragraph content, merging adjacent runs with identical formatting. */
+function pushInline(out: InlineNode[], item: InlineNode | undefined) {
+  if (!item) return
+  if (isHardBreakInline(item)) {
+    out.push(item)
+    return
+  }
+  const last = out[out.length - 1]
+  if (last && !isHardBreakInline(last) && sameFormat(last, item)) last.text += item.text
+  else out.push(item)
+}
+
+/** A paragraph's inline items (runs and hard breaks); null when `raw` is malformed. */
+function parseParagraphContent(raw: unknown, budget: Budget): InlineNode[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.length > MAX_NODES) return null
+  const out: InlineNode[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const r: unknown = raw[i]
+    if (!isObj(r)) return null
+    if (r.type === 'hardBreak') {
+      if (!spend(budget, 1)) return null
+      out.push({ type: 'hardBreak' })
+      continue
+    }
+    // The budget first, so that an oversized run is rejected without being scanned.
+    if (typeof r.text !== 'string' || !spend(budget, 1, r.text.length) || r.text.includes('\n')) return null
+    if (isLinkTarget(r.link) && isWebUrl(r.url)) return null
+    pushInline(out, canonicalRun(r.text, r, false, budget.baseFont))
+  }
+  return out
+}
+
+/** A heading's runs (hard breaks are not allowed in headings); null when `raw` is malformed. */
+function parseHeadingContent(raw: unknown, budget: Budget): InlineRun[] | null {
   if (raw === undefined) return []
   if (!Array.isArray(raw) || raw.length > MAX_NODES) return null
   const out: InlineRun[] = []
@@ -99,7 +158,8 @@ function parseContent(raw: unknown, inHeading: boolean, budget: Budget): InlineR
     const r: unknown = raw[i]
     // The budget first, so that an oversized run is rejected without being scanned.
     if (!isObj(r) || typeof r.text !== 'string' || !spend(budget, 1, r.text.length) || r.text.includes('\n')) return null
-    pushRun(out, canonicalRun(r.text, r, inHeading, budget.baseFont))
+    if (isLinkTarget(r.link) && isWebUrl(r.url)) return null
+    pushRun(out, canonicalRun(r.text, r, true, budget.baseFont))
   }
   return out
 }
@@ -130,18 +190,18 @@ function parseTaskItems(raw: unknown, depth: number, budget: Budget): TaskItemNo
   return out
 }
 
-const withContent = (content: InlineRun[]) => (content.length > 0 ? { content } : {})
+const withContent = <T extends InlineNode>(content: T[]) => (content.length > 0 ? { content } : {})
 
 function parseBlock(raw: unknown, depth: number, budget: Budget): BlockNode | null {
   if (!isObj(raw) || !spend(budget, 1)) return null
   switch (raw.type) {
     case 'paragraph': {
-      const content = parseContent(raw.content, false, budget)
+      const content = parseParagraphContent(raw.content, budget)
       return content && { type: 'paragraph', ...withContent(content) }
     }
     case 'heading': {
       if (!isHeadingLevel(raw.level)) return null
-      const content = parseContent(raw.content, true, budget)
+      const content = parseHeadingContent(raw.content, budget)
       return content && { type: 'heading', level: raw.level, ...withContent(content) }
     }
     case 'bulletList': {
@@ -151,7 +211,7 @@ function parseBlock(raw: unknown, depth: number, budget: Budget): BlockNode | nu
     case 'orderedList': {
       const items = parseItems(raw.items, depth, budget)
       const start = raw.start
-      return items && { type: 'orderedList', ...(isListStart(start) && start > 1 && { start }), items }
+      return items && { type: 'orderedList', ...(isOrderedListStart(start) && start !== 1 && { start }), items }
     }
     case 'taskList': {
       const items = parseTaskItems(raw.items, depth, budget)
@@ -166,6 +226,16 @@ function parseBlock(raw: unknown, depth: number, budget: Budget): BlockNode | nu
       return { type: 'codeBlock', text: raw.text }
     case 'divider':
       return { type: 'divider' }
+    case 'rawBlock':
+      if (typeof raw.text !== 'string' || !spend(budget, 0, raw.text.length)) return null
+      return { type: 'rawBlock', text: raw.text }
+    case 'htmlComment':
+      if (typeof raw.text !== 'string' || !spend(budget, 0, raw.text.length)) return null
+      return { type: 'htmlComment', text: raw.text }
+    case 'noteImage':
+      if (typeof raw.raw !== 'string' || typeof raw.alt !== 'string' || !isVaultImageSrc(raw.src)) return null
+      if (!spend(budget, 0, Math.max(raw.raw.length, raw.alt.length + raw.src.length))) return null
+      return { type: 'noteImage', raw: raw.raw, alt: raw.alt, src: raw.src }
     default:
       return null // an unknown block is never dropped: the whole text is unreadable
   }
@@ -193,17 +263,22 @@ export function parseBlocks(raw: unknown, baseFont: FontId = DEFAULT_FONT): Bloc
 
 // ---- projections ----------------------------------------------------------------------------
 
-const runsText = (content: readonly InlineRun[] | undefined) => (content ?? []).map((r) => r.text).join('')
+const inlinesText = (content: readonly InlineNode[] | undefined) => (content ?? []).map((item) => (isHardBreakInline(item) ? '\n' : item.text)).join('')
 
 function collectLines(blocks: readonly BlockNode[], out: string[]) {
   for (const b of blocks) {
     switch (b.type) {
       case 'paragraph':
       case 'heading':
-        out.push(runsText(b.content))
+        out.push(inlinesText(b.content))
         break
       case 'codeBlock':
+      case 'rawBlock':
+      case 'htmlComment':
         out.push(b.text)
+        break
+      case 'noteImage':
+        out.push(b.alt || b.raw)
         break
       case 'divider':
         break
@@ -244,12 +319,20 @@ function someBlock(blocks: readonly BlockNode[], test: (b: BlockNode) => boolean
 export function isBlankTextDoc(rec: Pick<TextRecord, 'text' | 'blocks'>): boolean {
   if (!rec.blocks) return rec.text.trim() === ''
   if (plainTextOf(rec.blocks).trim() !== '') return false
-  return !someBlock(rec.blocks, (b) => b.type === 'divider', (i) => i.checked)
+  return !someBlock(
+    rec.blocks,
+    (b) => b.type === 'divider' || b.type === 'rawBlock' || b.type === 'htmlComment' || b.type === 'noteImage',
+    (i) => i.checked,
+  )
 }
 
-/** True when the blocks are only top-level paragraphs and headings with no `code` mark. */
+/** True when the blocks are only top-level paragraphs and headings with no `code`, `url` or `hardBreak`. */
 function isCompact(blocks: readonly BlockNode[]): boolean {
-  return blocks.every((b) => (b.type === 'paragraph' || b.type === 'heading') && !(b.content ?? []).some((r) => r.code))
+  return blocks.every(
+    (b) =>
+      (b.type === 'paragraph' || b.type === 'heading') &&
+      !(b.content ?? []).some((item) => isHardBreakInline(item) || item.code || item.url !== undefined),
+  )
 }
 
 // ---- legacy (compact) conversion ------------------------------------------------------------
@@ -301,6 +384,7 @@ export function blocksToLegacy(blocks: readonly BlockNode[], baseFont: FontId = 
     levels.push(b.type === 'heading' ? b.level : 0)
     if (b.type !== 'paragraph' && b.type !== 'heading') return
     for (const run of b.content ?? []) {
+      if (isHardBreakInline(run)) continue
       const span: TextSpan = { start: text.length, end: text.length + run.text.length }
       text += run.text
       for (const m of MARKS) if (run[m]) span[m] = true
@@ -366,7 +450,11 @@ export function canonicalTextContent(raw: Record<string, unknown>): TextContent 
 function mapRuns(blocks: readonly BlockNode[], fn: (run: InlineRun) => InlineRun): BlockNode[] {
   return blocks.map((b): BlockNode => {
     switch (b.type) {
-      case 'paragraph':
+      case 'paragraph': {
+        const content: InlineNode[] = []
+        for (const item of b.content ?? []) pushInline(content, isHardBreakInline(item) ? item : fn({ ...item }))
+        return { ...b, ...withContent(content) }
+      }
       case 'heading': {
         const content: InlineRun[] = []
         for (const run of b.content ?? []) pushRun(content, fn({ ...run }))
@@ -405,7 +493,7 @@ export function linkTargets(rec: Pick<TextRecord, 'spans' | 'blocks'>): string[]
   const out = new Set<string>()
   const walk = (blocks: readonly BlockNode[]) => {
     for (const b of blocks) {
-      if (b.type === 'paragraph' || b.type === 'heading') for (const r of b.content ?? []) if (r.link) out.add(r.link)
+      if (b.type === 'paragraph' || b.type === 'heading') for (const r of b.content ?? []) if (!isHardBreakInline(r) && r.link) out.add(r.link)
       if (b.type === 'blockquote') walk(b.blocks)
       if (b.type === 'bulletList' || b.type === 'orderedList' || b.type === 'taskList') for (const i of b.items) walk(i.blocks)
     }
@@ -434,9 +522,9 @@ function richFieldsOf(rec: TextRecord): RichField[] {
   return RICH_FIELDS.filter((f) => rec[f] !== undefined)
 }
 
-/** True when any text uses `blocks`, `height` or `surface`: the board must be stored as wire version 3. */
+/** True when any text uses `blocks`, `height`, `surface` or `noteFile`: the board must be stored as wire version 3. */
 export function needsRichFence(doc: { objects: readonly ObjectRecord[] }): boolean {
-  return doc.objects.some((o) => o.type === 'text' && richFieldsOf(o).length > 0)
+  return doc.objects.some((o) => o.type === 'text' && (richFieldsOf(o).length > 0 || o.noteFile !== undefined))
 }
 
 /** The rich fields the board uses that a build which edits `editable` cannot edit (by default this build's, `EDITABLE_RICH_FIELDS`). */

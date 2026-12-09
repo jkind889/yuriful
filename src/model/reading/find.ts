@@ -1,3 +1,4 @@
+import { noteDocToPlainText, readNoteMarkdown } from '../notes/index.ts'
 import { plainTextOf } from '../textDoc.ts'
 import type { BoardDoc, TextRecord } from '../types.ts'
 import { anchorId, imageNameOfFile } from '../vaultNames.ts'
@@ -34,6 +35,8 @@ export interface FindBoard {
   changed: number
   doc: BoardDoc
   imageFiles: ReadonlyMap<string, string | null>
+  /** Optional fresh note contents keyed by `noteFile` so note cards are searched against disk. */
+  noteContents?: ReadonlyMap<string, string>
 }
 
 export interface FindOptions {
@@ -84,7 +87,12 @@ export function parseQuery(q: string): string[] {
 }
 
 /** A text's lines as words, with no Markdown in them: its paragraphs, headings, list items and the lines of its code. */
-const linesOfText = (text: TextRecord): string[] => plainTextOf(blocksOfText(text)).split(/\r\n|\r|\n/)
+const linesOfText = (text: TextRecord, noteContents?: ReadonlyMap<string, string>): string[] => {
+  if (text.noteFile !== undefined && noteContents?.has(text.noteFile)) {
+    return noteDocToPlainText(readNoteMarkdown(noteContents.get(text.noteFile)!)).split(/\r\n|\r|\n/)
+  }
+  return plainTextOf(blocksOfText(text)).split(/\r\n|\r|\n/)
+}
 
 /** `line` whole when it is short enough, else cut to `LINE_LIMIT` characters around `at`, with `…` at each cut end. */
 function cutAround(line: string, at: number, length: number): string {
@@ -198,7 +206,7 @@ export function findIn(boards: readonly FindBoard[], q: string, { orderOf, limit
     for (const item of readingItems(board.doc, orderOf(board.doc))) {
       const frame = item.frame ? frameNameOf(item.frame) : null
       if (item.kind === 'frame') things.push({ kind: 'frame', id: item.frame.id, code: item.frame.code, frame, lines: () => [frame!] })
-      else if (item.kind === 'text') things.push({ kind: 'text', id: item.text.id, code: item.text.code, frame, lines: () => linesOfText(item.text) })
+      else if (item.kind === 'text') things.push({ kind: 'text', id: item.text.id, code: item.text.code, frame, lines: () => linesOfText(item.text, board.noteContents) })
       else if (item.kind === 'caption') things.push({ kind: 'caption', id: item.caption.id, code: item.caption.code, frame, lines: () => linesOfText(item.caption) })
       else if (item.kind === 'image') {
         const file = board.imageFiles.get(item.image.assetId) ?? null

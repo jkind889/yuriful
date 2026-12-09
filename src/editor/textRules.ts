@@ -8,10 +8,12 @@ import type { Command, Transaction } from 'prosemirror-state'
 import { AddMarkStep, RemoveMarkStep, Transform, canJoin, findWrapping, liftTarget } from 'prosemirror-transform'
 import { DEFAULT_FONT, MARKS, canonicalTextFormatting, diffText, headingsAfterEdit, isHeadingLevel, markMask, paragraphsOf, spansFromCharStyles, splitGraphemes, textAfterEdit, withPendingMarks } from '../model/richText.ts'
 import type { CharStyle, HeadingLevel, Mark, MarkState, PendingTextStyle, RangeFormat, TextFormatting } from '../model/richText.ts'
-import { RUN_MARKS, blockOf, blockTypeFor, boxOf, contentFromDoc, docFromText, exceedsBounds, fontOf, isCompactDoc, isItemType, isListType, levelOf, linkOf, marks, marksOfRun, nodes, plainTextOfDoc, posAtTextOffset, runKey, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
+import { RUN_MARKS, blockOf, blockText, blockTypeFor, boxOf, contentFromDoc, docFromText, exceedsBounds, fontOf, isCompactDoc, isItemType, isListType, levelOf, linkOf, marks, marksOfRun, nodes, plainTextOfDoc, posAtTextOffset, runKey, textOffsetAt, textSchema, textblocksOf, urlOf } from './textSchema.ts'
 import type { TextSource } from './textSchema.ts'
+import { readNoteMarkdown } from '../model/notes/index.ts'
 import type { TextContent } from '../model/textDoc.ts'
-import { blocksToLegacy, isListStart, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
+import { blocksToLegacy, isListStart, isOrderedListStart, isWebUrl, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
+import { isHardBreakInline } from '../model/types.ts'
 import type { FontId, InlineRun, TextSpan } from '../model/types.ts'
 
 /**
@@ -437,7 +439,7 @@ function levelsOf(doc: PMNode): number[] {
  */
 function levelText(doc: PMNode): string {
   return textblocksOf(doc)
-    .map((t) => (t.node.type.spec.code ? t.node.textContent.replace(/\n/g, ' ') : t.node.textContent))
+    .map((t) => blockText(t.node).replace(/\n/g, ' '))
     .join('\n')
 }
 
@@ -454,13 +456,18 @@ export function levelsAfterEdit(oldDoc: PMNode, newDoc: PMNode, caret: number): 
   return Array.from({ length: textblocksOf(newDoc).length }, (_, i) => next?.[i] ?? 0)
 }
 
-/** Sets the level of every paragraph or heading line `levelAt` gives a level for, where it differs (a code block keeps its kind). True when anything changed. */
+/** Sets the level of every paragraph or heading line `levelAt` gives a level for, where it differs (code/raw/comment blocks keep their kind). True when anything changed. */
 function applyLevels(tr: Transaction, levelAt: (index: number) => number | undefined): boolean {
   let changed = false
-  // Changing a block's type keeps every position, so the positions of `doc` stay valid.
+  // Changing a block's type keeps every position (replacing any hardBreak with a single space keeps size 1).
   textblocksOf(tr.doc).forEach(({ node, pos }, index) => {
     const want = levelAt(index)
     if (want === undefined || want === levelOf(node) || node.type.spec.code) return
+    if (want > 0 && node.type === nodes.paragraph) {
+      node.forEach((child, offset) => {
+        if (child.type === nodes.hardBreak) tr.replaceWith(pos + 1 + offset, pos + 1 + offset + 1, textSchema.text(' '))
+      })
+    }
     const { type, attrs } = blockTypeFor(want)
     tr.setNodeMarkup(pos, type, attrs)
     changed = true
@@ -504,6 +511,10 @@ function runsOfUnits(text: string, units: ReadonlyArray<readonly PMMark[]>): Inl
     if (font) run.font = font
     const link = linkOf(units[start]!)
     if (link) run.link = link
+    else {
+      const url = urlOf(units[start]!)
+      if (url) run.url = url
+    }
     out.push(run)
     start = i
   }
@@ -513,7 +524,9 @@ function runsOfUnits(text: string, units: ReadonlyArray<readonly PMMark[]>): Inl
 /** Replaces the marks of a block's text with `runs` (same text) where they differ. True when anything changed. */
 export function imposeRuns(tr: Transaction, block: PMNode, contentStart: number, runs: readonly InlineRun[]): boolean {
   const current = blockOf(block)
-  const ownRuns = current.type === 'paragraph' || current.type === 'heading' ? (current.content ?? []) : []
+  const raw = current.type === 'paragraph' || current.type === 'heading' ? (current.content ?? []) : []
+  if (raw.some(isHardBreakInline)) return false
+  const ownRuns = raw as InlineRun[]
   if (runs.length === ownRuns.length && runs.every((r, i) => r.text === ownRuns[i]!.text && runKey(r) === runKey(ownRuns[i]!))) return false
   let at = contentStart
   for (const run of runs) {
@@ -525,31 +538,36 @@ export function imposeRuns(tr: Transaction, block: PMNode, contentStart: number,
   return true
 }
 
-/**
- * Makes a block's runs canonical, like loading a record does: a heading stores no bold, a
- * font override equal to the box font is dropped, and a character (grapheme cluster) is
- * never half marked. A cluster that text was just inserted into (an accent composed onto a
- * letter, a skin tone typed after an emoji) takes the marks of what was inserted, as the
- * canvas gives the whole character the typed character's style and the pending choices;
- * any other half-marked cluster counts as marked. Only marks change, so no position moves.
- * Runs without inline code go through the compact form's canonicalization, exactly as before rich
- * blocks; runs with it through the rich form's (`parseBlocks`). A code block holds no marks.
- * True when anything changed.
- */
-function canonicalizeBlock(tr: Transaction, block: PMNode, contentStart: number, baseFont: FontId, inserted: ReadonlyArray<{ from: number; to: number }>): boolean {
-  if (block.type.spec.code) return false
-  const text = block.textContent
-  const units: Array<readonly PMMark[]> = []
-  block.forEach((child) => {
-    for (let i = 0; i < (child.text ?? '').length; i++) units.push(child.marks)
-  })
+function imposeSegmentRuns(tr: Transaction, segStart: number, currentRuns: readonly InlineRun[], targetRuns: readonly InlineRun[]): boolean {
+  if (targetRuns.length === currentRuns.length && targetRuns.every((r, i) => r.text === currentRuns[i]!.text && runKey(r) === runKey(currentRuns[i]!))) return false
+  let at = segStart
+  for (const run of targetRuns) {
+    const end = at + run.text.length
+    tr.removeMark(at, end)
+    for (const m of marksOfRun(run)) tr.addMark(at, end, m)
+    at = end
+  }
+  return true
+}
+
+function canonicalizeSegment(
+  tr: Transaction,
+  text: string,
+  units: Array<readonly PMMark[]>,
+  segStart: number,
+  level: number,
+  baseFont: FontId,
+  inserted: ReadonlyArray<{ from: number; to: number }>,
+): boolean {
+  if (text.length === 0) return false
+  const before = runsOfUnits(text, units)
   let at = 0
   for (const g of splitGraphemes(text)) {
     const end = at + g.length
     if (g.length > 1 && !units.slice(at, end).every((u) => PMMark.sameSet(u, units[at]!))) {
       let picked = false
       for (let i = end - 1; i >= at; i--) {
-        const pos = contentStart + i
+        const pos = segStart + i
         if (!inserted.some((r) => pos >= r.from && pos < r.to)) continue
         const pick = units[i]!
         for (let k = at; k < end; k++) units[k] = pick
@@ -557,39 +575,76 @@ function canonicalizeBlock(tr: Transaction, block: PMNode, contentStart: number,
         break
       }
       // Not just inserted: the whole character has every mark any part of it has, and the first
-      // font and link, as the compact form's canonical spans give them (`canonicalSpans`).
+      // font and link/webLink, as the compact form's canonical spans give them (`canonicalSpans`).
       if (!picked) {
         let set: readonly PMMark[] = []
         let font: PMMark | undefined
         let link: PMMark | undefined
+        let webLink: PMMark | undefined
         for (let k = at; k < end; k++) {
           for (const m of units[k]!) {
             if (m.type === marks.font) font ??= m
             else if (m.type === marks.link) link ??= m
+            else if (m.type === marks.webLink) webLink ??= m
             else set = m.addToSet(set)
           }
         }
         if (font) set = font.addToSet(set)
         if (link) set = link.addToSet(set)
+        else if (webLink) set = webLink.addToSet(set)
         for (let k = at; k < end; k++) units[k] = set
       }
     }
     at = end
   }
   const own = runsOfUnits(text, units)
-  const level = levelOf(block)
   const raw = isHeadingLevel(level) ? { type: 'heading' as const, level, content: own } : { type: 'paragraph' as const, content: own }
   let runs: readonly InlineRun[]
-  if (own.some((r) => r.code)) {
+  if (own.some((r) => r.code || r.url !== undefined)) {
     const parsed = parseBlocks([raw], baseFont)?.[0]
-    runs = parsed && (parsed.type === 'paragraph' || parsed.type === 'heading') ? (parsed.content ?? []) : own
+    runs = parsed && (parsed.type === 'paragraph' || parsed.type === 'heading') ? ((parsed.content ?? []) as InlineRun[]) : own
   } else {
     const compact = blocksToLegacy([raw], baseFont)
     if (!compact) return false
     const canonical = legacyToBlocks(compact.text, compact, baseFont)[0]
-    runs = canonical && (canonical.type === 'paragraph' || canonical.type === 'heading') ? (canonical.content ?? []) : []
+    runs = canonical && (canonical.type === 'paragraph' || canonical.type === 'heading') ? ((canonical.content ?? []) as InlineRun[]) : []
   }
-  return imposeRuns(tr, block, contentStart, runs)
+  return imposeSegmentRuns(tr, segStart, before, runs)
+}
+
+/**
+ * Makes a block's runs canonical, like loading a record does: a heading stores no bold, a
+ * font override equal to the box font is dropped, and a character (grapheme cluster) is
+ * never half marked. Handles paragraphs containing `hardBreak` nodes by canonicalizing each
+ * contiguous text segment between breaks at its exact document position.
+ * True when anything changed.
+ */
+function canonicalizeBlock(tr: Transaction, block: PMNode, contentStart: number, baseFont: FontId, inserted: ReadonlyArray<{ from: number; to: number }>): boolean {
+  if (block.type.spec.code) return false
+  const level = levelOf(block)
+  let changed = false
+  let segStart = contentStart
+  let segText = ''
+  let segUnits: Array<readonly PMMark[]> = []
+  let offset = 0
+  const flush = () => {
+    if (segText.length > 0 && canonicalizeSegment(tr, segText, segUnits, segStart, level, baseFont, inserted)) changed = true
+    segText = ''
+    segUnits = []
+  }
+  block.forEach((child) => {
+    if (child.isText) {
+      if (segText.length === 0) segStart = contentStart + offset
+      const t = child.text ?? ''
+      segText += t
+      for (let i = 0; i < t.length; i++) segUnits.push(child.marks)
+    } else {
+      flush()
+    }
+    offset += child.nodeSize
+  })
+  flush()
+  return changed
 }
 
 /** Makes the textblocks a range touches canonical, with `inserted` the text just inserted. True when anything changed. */
@@ -641,7 +696,7 @@ function characterEdge(doc: PMNode, pos: number, dir: -1 | 1): number {
   if (!$p.parent.isTextblock) return pos
   const off = $p.parentOffset
   let at = 0
-  for (const g of splitGraphemes($p.parent.textContent)) {
+  for (const g of splitGraphemes(blockText($p.parent))) {
     const end = at + g.length
     if (off > at && off < end) return dir < 0 ? pos - (off - at) : pos + (end - off)
     if (end > off) break
@@ -832,7 +887,7 @@ function wholeCharacters(doc: PMNode, from: number, to: number): { from: number;
     if (!$p.parent.isTextblock) return pos
     const off = $p.parentOffset
     let at = 0
-    for (const g of splitGraphemes($p.parent.textContent)) {
+    for (const g of splitGraphemes(blockText($p.parent))) {
       const end = at + g.length
       if (off > at && off < end) return dir < 0 ? pos - (off - at) : pos + (end - off)
       if (end > off) break
@@ -1160,19 +1215,38 @@ export function marksOverSelection(doc: PMNode, from: number, to: number): reado
   }
   const first = charAt(from)
   if (!first?.isText) return []
-  const link = marks.link.isInSet(first.marks)
+  const link = marks.link.isInSet(first.marks) ?? marks.webLink.isInSet(first.marks)
   if (!link) return first.marks
   const after = charAt(to)
   return after?.isText && link.isInSet(after.marks) ? first.marks : link.removeFromSet(first.marks)
 }
 
-/** Links every character of a range outside code blocks to `frame`, replacing any link it had (null: removes their links). True when anything changed. */
+/** Links every character of a range outside code blocks to `frame`, replacing any link or webLink it had (null: removes frame links). True when anything changed. */
 export function setRangeLink(tr: Transaction, from: number, to: number, frame: string | null): boolean {
   let changed = false
   for (const s of segments(tr.doc, from, to)) {
     if ((linkOf(s.marks) ?? null) === frame) continue
     tr.removeMark(s.from, s.to, marks.link)
-    if (frame !== null) tr.addMark(s.from, s.to, marks.link.create({ frame }))
+    if (frame !== null) {
+      tr.removeMark(s.from, s.to, marks.webLink)
+      tr.addMark(s.from, s.to, marks.link.create({ frame }))
+    }
+    changed = true
+  }
+  return changed
+}
+
+/** Links every character of a range outside code blocks to a web URL (`http://` or `https://`), replacing any frame or web link (null: removes web links). True when anything changed. */
+export function setRangeWebLink(tr: Transaction, from: number, to: number, url: string | null): boolean {
+  if (url !== null && !isWebUrl(url)) return false
+  let changed = false
+  for (const s of segments(tr.doc, from, to)) {
+    if ((urlOf(s.marks) ?? null) === url) continue
+    tr.removeMark(s.from, s.to, marks.webLink)
+    if (url !== null) {
+      tr.removeMark(s.from, s.to, marks.link)
+      tr.addMark(s.from, s.to, marks.webLink.create({ url }))
+    }
     changed = true
   }
   return changed
@@ -1368,7 +1442,7 @@ function rebuild(leaves: readonly Leaf[], pinned?: ReadonlySet<number>): PMNode[
           let start = items[0]!.frame.number ?? counted.get(f.id) ?? f.start
           let part: PMNode[] = []
           const close = () => {
-            if (!isListStart(start)) throw new UnstorableStart()
+            if (!isOrderedListStart(start)) throw new UnstorableStart()
             out.push(nodes.orderedList.create({ start }, part))
           }
           items.forEach((it, n) => {
@@ -1998,7 +2072,7 @@ export function pasteBlocks(state: EditorState, pasted: Fragment, opts: { inline
   const L = leaves[li]!
   const leafAt: number[] = []
   state.doc.descendants((n, pos) => {
-    if (n.isTextblock || n.type === nodes.divider) {
+    if (n.isTextblock || n.type === nodes.divider || n.type === nodes.noteImage) {
       leafAt.push(pos)
       return false
     }
@@ -2595,22 +2669,152 @@ export function backspaceLength(before: string): number {
   return isEmojiTail(tail) ? last.length : tail.length
 }
 
-/** Backspace inside a line, as the canvas does it (`backspaceLength`). */
+/** Backspace inside a line, as the canvas does it (`backspaceLength`), deleting a preceding `hardBreak` in one step. */
 export const deleteCharBackward: Command = (state, dispatch) => {
   const $c = caretOf(state)
   if (!$c || $c.parentOffset === 0) return false
-  const n = backspaceLength($c.parent.textBetween(0, $c.parentOffset))
+  if ($c.nodeBefore?.type === nodes.hardBreak) {
+    dispatch?.(state.tr.delete($c.pos - 1, $c.pos).scrollIntoView())
+    return true
+  }
+  const n = backspaceLength($c.parent.textBetween(0, $c.parentOffset, undefined, '\n'))
   dispatch?.(state.tr.delete($c.pos - n, $c.pos).scrollIntoView())
   return true
 }
 
-/** Delete inside a line: deletes the whole character (grapheme cluster) after the caret. */
+/** Delete inside a line: deletes a following `hardBreak` or the whole character (grapheme cluster) after the caret. */
 export const deleteCharForward: Command = (state, dispatch) => {
   const $c = caretOf(state)
   if (!$c || $c.parentOffset === $c.parent.content.size) return false
-  const first = splitGraphemes($c.parent.textBetween($c.parentOffset, $c.parent.content.size))[0] ?? ''
+  if ($c.nodeAfter?.type === nodes.hardBreak) {
+    dispatch?.(state.tr.delete($c.pos, $c.pos + 1).scrollIntoView())
+    return true
+  }
+  const first = splitGraphemes($c.parent.textBetween($c.parentOffset, $c.parent.content.size, undefined, '\n'))[0] ?? ''
   dispatch?.(state.tr.delete($c.pos, $c.pos + first.length).scrollIntoView())
   return true
+}
+
+// ---- hard line breaks (Shift+Enter, Spike 1 Q2) and inline noteImage click-to-edit (Spike 1 Q5) ----
+
+/**
+ * Inserts a `hardBreak` node inside a paragraph (including inside lists and blockquotes).
+ * Inside code/raw/comment blocks, inserts a literal newline. Returns false inside headings
+ * so `Shift-Enter` falls back to splitting the line (no `hardBreak` in headings).
+ */
+export const insertHardBreak: Command = (state, dispatch) => {
+  const { $from, $to, empty } = state.selection
+  if ($from.parent.type.spec.code && $from.sameParent($to)) return newlineInCode(state, dispatch)
+  if ($from.parent.type !== nodes.paragraph) return false
+  if (!dispatch) return true
+  const tr = state.tr
+  if (!empty && !$from.sameParent($to)) {
+    if (!deleteAcrossLines(tr, state.selection.from, state.selection.to)) return false
+    const at = tr.selection.from
+    tr.insert(at, nodes.hardBreak.create())
+    tr.setSelection(TextSelection.create(tr.doc, at + 1))
+  } else {
+    tr.replaceSelectionWith(nodes.hardBreak.create(), false)
+  }
+  dispatch(tr.setMeta(META.levelsSet, true).scrollIntoView())
+  return true
+}
+
+/** Parses a single plain-text line into a standalone vault-relative `noteImage`, or null. */
+export function parseStandaloneNoteImage(line: string): { raw: string; alt: string; src: string } | null {
+  if (line.includes('\n') || line.includes('\r')) return null
+  const trimmed = line.trim()
+  if (!trimmed.startsWith('![') || !trimmed.includes('](')) return null
+  const doc = readNoteMarkdown(line)
+  if (doc.blocks.length !== 1) return null
+  const b = doc.blocks[0]!
+  return b.type === 'noteImage' ? { raw: b.raw, alt: b.alt, src: b.src } : null
+}
+
+/** Tracks the document position of a `noteImage` currently opened as an editable raw paragraph. */
+export const noteImageEditKey = new PluginKey<number | null>('yuriful-note-image-edit')
+
+function paragraphAsPlainNoteImage(node: PMNode): { raw: string; alt: string; src: string } | null {
+  if (node.type !== nodes.paragraph) return null
+  let plain = true
+  node.forEach((child) => {
+    if (!child.isText || child.marks.length > 0) plain = false
+  })
+  return plain ? parseStandaloneNoteImage(node.textContent) : null
+}
+
+/** Replaces a `noteImage` at `pos` with an editable paragraph holding its raw Markdown line. */
+export function openNoteImageAt(pos: number): Command {
+  return (state, dispatch) => {
+    const node = state.doc.nodeAt(pos)
+    if (!node || node.type !== nodes.noteImage) return false
+    const raw = node.attrs.raw as string
+    const para = nodes.paragraph.create(null, raw ? textSchema.text(raw) : null)
+    const tr = state.tr.replaceWith(pos, pos + node.nodeSize, para)
+    tr.setSelection(TextSelection.create(tr.doc, pos + 1 + raw.length))
+    tr.setMeta(noteImageEditKey, pos).setMeta(META.levelsSet, true)
+    dispatch?.(tr.scrollIntoView())
+    return true
+  }
+}
+
+/** Commits an open raw `noteImage` paragraph (e.g. when leaving the edit session). */
+export const commitNoteImageEdit: Command = (state, dispatch) => {
+  const pos = noteImageEditKey.getState(state) ?? null
+  if (pos === null) return false
+  const node = state.doc.nodeAt(pos)
+  const tr = state.tr.setMeta(noteImageEditKey, null).setMeta(META.levelsSet, true)
+  const parsed = node ? paragraphAsPlainNoteImage(node) : null
+  if (node && parsed) {
+    tr.replaceWith(pos, pos + node.nodeSize, nodes.noteImage.create(parsed))
+  }
+  dispatch?.(tr)
+  return true
+}
+
+/**
+ * Watches an open raw `noteImage` paragraph: as soon as the caret/selection leaves that paragraph,
+ * converts it back to `noteImage` if it still matches a standalone vault image line, or leaves it
+ * as an ordinary paragraph otherwise (Spike 1 Q5).
+ */
+export function noteImageEditPlugin(): Plugin<number | null> {
+  return new Plugin<number | null>({
+    key: noteImageEditKey,
+    state: {
+      init: () => null,
+      apply(tr, value) {
+        const meta = tr.getMeta(noteImageEditKey) as number | null | undefined
+        if (meta !== undefined) return meta
+        if (value === null) return null
+        if (isHistoryTransaction(tr)) return null
+        const mapped = tr.mapping.mapResult(value, 1)
+        if (mapped.deleted) return null
+        const node = tr.doc.nodeAt(mapped.pos)
+        return node?.type === nodes.paragraph ? mapped.pos : null
+      },
+    },
+    appendTransaction(trs, _oldState, newState) {
+      if (trs.some(isHistoryTransaction)) return null
+      const pos = noteImageEditKey.getState(newState) ?? null
+      if (pos === null) return null
+      const node = newState.doc.nodeAt(pos)
+      if (!node || node.type !== nodes.paragraph) return newState.tr.setMeta(noteImageEditKey, null)
+      const sel = newState.selection
+      const inside = sel.from >= pos + 1 && sel.to <= pos + node.nodeSize - 1
+      if (inside) return null
+      const tr = newState.tr.setMeta(noteImageEditKey, null).setMeta(META.levelsSet, true)
+      const parsed = paragraphAsPlainNoteImage(node)
+      if (parsed) tr.replaceWith(pos, pos + node.nodeSize, nodes.noteImage.create(parsed))
+      return tr
+    },
+  })
+}
+
+/** Enter on a NodeSelected `noteImage` opens its raw line for editing rather than deleting it. */
+const enterOverNoteImage: Command = (state, dispatch) => {
+  const sel = state.selection
+  if (!(sel instanceof NodeSelection) || sel.node.type !== nodes.noteImage) return false
+  return openNoteImageAt(sel.from)(state, dispatch)
 }
 
 /** Ctrl/Cmd+A: all the text, from the start of the first line to the end of the last (never ProseMirror's `AllSelection`). */
@@ -2718,7 +2922,7 @@ const deleteDividerAfter: Command = (state, dispatch) => {
  * block (wherever it sits, a list item too), a list item or an empty line of a quote, as those
  * blocks do (`codeEnter` before `listEnter`, `quoteEnter`); everywhere else a line break as before.
  */
-const enterAnywhere: Command = chainCommands(enterOverDivider, createParagraphNear, enterOverItems, codeEnter, listEnter, quoteEnter, enterKey)
+const enterAnywhere: Command = chainCommands(enterOverNoteImage, enterOverDivider, createParagraphNear, enterOverItems, codeEnter, listEnter, quoteEnter, enterKey)
 
 /**
  * Enter over a selection that reaches into a list item from another line (across items, or from a
@@ -2745,7 +2949,7 @@ const backspace: Command = chainCommands(deleteSelected, blockStartBackspace, jo
 
 export const editKeys: Readonly<Record<string, Command>> = {
   Enter: enterAnywhere,
-  'Shift-Enter': enterAnywhere,
+  'Shift-Enter': chainCommands(insertHardBreak, enterAnywhere),
   Backspace: backspace,
   'Shift-Backspace': backspace,
   Delete: chainCommands(deleteSelected, deleteDividerAfter, joinForward, deleteCharForward),

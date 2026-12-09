@@ -20,7 +20,7 @@ import type { BlockKind, LinkReadout } from './textRules.ts'
 import { noWrapRanges } from './sceneLayer.ts'
 import { rowDistance, rowElement, rowShown, rowsOfBlock } from './marginRows.ts'
 import type { Row } from './marginRows.ts'
-import { boxOf, contentFromDoc, docFromText, plainTextOfDoc, textOffsetAt, textblocksOf } from './textSchema.ts'
+import { blockText, boxOf, contentFromDoc, docFromText, plainTextOfDoc, textOffsetAt, textblocksOf } from './textSchema.ts'
 import { createEditSession, textClipboard } from './textSession.ts'
 import type { EditSession } from './textSession.ts'
 import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
@@ -118,6 +118,10 @@ export interface TextAdapter {
   linkAt(obj: FabricObject, clientX: number, clientY: number): string | null
   /** The frame linked from the words a press in the edited text lands on (its own target); null elsewhere. */
   linkInEdit(target: EventTarget | null): string | null
+  /** The web URL linked from the words of a card (not being edited) at a point on the page; null off its web links. */
+  webLinkAt(obj: FabricObject, clientX: number, clientY: number): string | null
+  /** The web URL linked from the words a press in the edited text lands on (its own target); null elsewhere. */
+  webLinkInEdit(target: EventTarget | null): string | null
   /**
    * Undo or Redo while a text is edited: a step of the edit's own history, the edit staying open
    * (true), or false when no text is edited and undo belongs to the board.
@@ -530,6 +534,27 @@ export class DomTextAdapter implements TextAdapter {
     return link && root?.contains(link) ? link.getAttribute('data-link') : null
   }
 
+  webLinkAt(obj: FabricObject, clientX: number, clientY: number): string | null {
+    const id = idOf(obj)
+    const card = id === undefined ? undefined : this.scene.layer.elementOf(id)
+    if (!card || this.edit?.target === obj || typeof document.elementsFromPoint !== 'function') return null
+    const was = card.style.pointerEvents
+    card.style.pointerEvents = 'auto'
+    try {
+      const hit = document.elementsFromPoint(clientX, clientY).find((el) => card.contains(el))
+      const link = hit?.closest('[data-url]')
+      return link && card.contains(link) ? link.getAttribute('data-url') : null
+    } finally {
+      card.style.pointerEvents = was
+    }
+  }
+
+  webLinkInEdit(target: EventTarget | null): string | null {
+    const root = this.edit?.session.view?.dom
+    const link = root && target instanceof Element ? target.closest('[data-url]') : null
+    return link && root?.contains(link) ? link.getAttribute('data-url') : null
+  }
+
   /**
    * Starts editing a text: an edit session on its card data, its view mounted into the card's
    * body, the caret at the pressed point (`at`), at the end (`'end'`) or, for a new blank text,
@@ -925,9 +950,8 @@ export class DomTextAdapter implements TextAdapter {
       const pieces: Array<{ from: number; to: number }> = []
       let at = 0
       block.forEach((child) => {
-        const length = child.text?.length ?? 0
-        pieces.push({ from: at, to: at + length })
-        at += length
+        if (child.isText) pieces.push({ from: at, to: at + child.nodeSize })
+        at += child.nodeSize
       })
       for (const r of ranges[i] ?? []) {
         const parts = pieces.filter((p) => p.to > r.start && p.from < r.end).map((p) => ({ from: Math.max(p.from, r.start), to: Math.min(p.to, r.end) }))
@@ -936,7 +960,7 @@ export class DomTextAdapter implements TextAdapter {
           out.push(Decoration.inline(start + p.from, start + p.to, { class: cls }))
         })
       }
-      const text = block.textContent
+      const text = blockText(block)
       for (let k = text.indexOf('\t'); k >= 0; k = text.indexOf('\t', k + 1)) out.push(Decoration.inline(start + k, start + k + 1, { class: 'yp-tab' }))
     })
     return DecorationSet.create(doc, out)

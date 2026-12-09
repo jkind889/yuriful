@@ -131,7 +131,8 @@ describe('parseBlocks: strict structure', () => {
 describe('parseBlocks: lenient values', () => {
   it('cleans an ordered list start, a task checkbox and unknown properties', () => {
     const ordered = (start: unknown) => (parseBlocks([{ type: 'orderedList', start, items: [{ blocks: [p()] }] }])?.[0] ?? null) as Record<string, unknown> | null
-    for (const start of [0, 1, -4, 2.5, '3', null, Number.NaN, Number.POSITIVE_INFINITY]) expect(ordered(start)).not.toHaveProperty('start')
+    for (const start of [1, -4, 2.5, '3', null, Number.NaN, Number.POSITIVE_INFINITY]) expect(ordered(start)).not.toHaveProperty('start')
+    expect(ordered(0)).toStrictEqual({ type: 'orderedList', start: 0, items: [{ blocks: [{ type: 'paragraph' }] }] })
     expect(ordered(3)).toStrictEqual({ type: 'orderedList', start: 3, items: [{ blocks: [{ type: 'paragraph' }] }] })
     for (const checked of ['yes', 1, null, undefined]) {
       expect(parseBlocks([{ type: 'taskList', items: [{ checked, blocks: [p()] }] }])).toStrictEqual([{ type: 'taskList', items: [{ checked: false, blocks: [{ type: 'paragraph' }] }] }])

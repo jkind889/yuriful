@@ -1,5 +1,6 @@
-import type { BlockNode, FontId, InlineRun } from '../types.ts'
-import { canonicalNoteBlock, canonicalNoteBlocks, fontIdToNoteAttr, readNoteMarkdown, sameNoteRunFormat } from './noteMarkdown.ts'
+import { isHardBreakInline } from '../types.ts'
+import type { BlockNode, FontId, InlineNode, InlineRun } from '../types.ts'
+import { canonicalNoteBlock, canonicalNoteBlocks, fontIdToNoteAttr, isValidWebUrl, isVaultRelativeImageSrc, readNoteMarkdown, sameNoteRunFormat } from './noteMarkdown.ts'
 import { lcsStringMatches } from './noteMerge.ts'
 import { isHardBreak } from './types.ts'
 import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline, NoteListItem, NoteRun, NoteTaskItem } from './types.ts'
@@ -833,7 +834,24 @@ export function writeNoteMarkdown(doc: NoteDocument, original?: NoteDocument): s
 // ---- Turn into note helpers (Spec T4, N5) ---------------------------------------------------
 
 const sameBoardRun = (a: InlineRun, b: InlineRun): boolean =>
-  a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.strike === b.strike && a.code === b.code && a.font === b.font && a.link === b.link
+  a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.strike === b.strike && a.code === b.code && a.font === b.font && a.link === b.link && a.url === b.url
+
+function stripParagraphLinks(content: readonly InlineNode[] | undefined): InlineNode[] | undefined {
+  if (!content || content.length === 0) return undefined
+  const out: InlineNode[] = []
+  for (const item of content) {
+    if (isHardBreakInline(item)) {
+      out.push({ type: 'hardBreak' })
+      continue
+    }
+    const copy: InlineRun = { ...item }
+    delete copy.link
+    const last = out[out.length - 1]
+    if (last && !isHardBreakInline(last) && sameBoardRun(last, copy)) last.text += copy.text
+    else out.push(copy)
+  }
+  return out.length > 0 ? out : undefined
+}
 
 function stripRunsLinks(runs: readonly InlineRun[] | undefined): InlineRun[] | undefined {
   if (!runs || runs.length === 0) return undefined
@@ -850,7 +868,7 @@ function stripRunsLinks(runs: readonly InlineRun[] | undefined): InlineRun[] | u
 
 export function stripFrameLinks(blocks: readonly BlockNode[]): BlockNode[] {
   return blocks.map((b): BlockNode => {
-    if (b.type === 'paragraph') { const c = stripRunsLinks(b.content); return c ? { type: 'paragraph', content: c } : { type: 'paragraph' } }
+    if (b.type === 'paragraph') { const c = stripParagraphLinks(b.content); return c ? { type: 'paragraph', content: c } : { type: 'paragraph' } }
     if (b.type === 'heading') { const c = stripRunsLinks(b.content); return c ? { type: 'heading', level: b.level, content: c } : { type: 'heading', level: b.level } }
     if (b.type === 'blockquote') return { type: 'blockquote', blocks: stripFrameLinks(b.blocks) }
     if (b.type === 'bulletList') return { type: 'bulletList', items: b.items.map((it) => ({ blocks: stripFrameLinks(it.blocks) })) }
@@ -868,21 +886,130 @@ function toNoteRun(r: InlineRun, baseFont?: FontId): NoteRun {
   if (r.strike) out.strike = true
   if (r.code) out.code = true
   if (r.font && r.font !== baseFont) out.font = r.font
+  if (r.url && isValidWebUrl(r.url)) out.url = r.url
   return out
 }
 
+function toNoteInline(item: InlineNode, baseFont?: FontId): NoteInline {
+  return isHardBreakInline(item) ? { type: 'hardBreak' } : toNoteRun(item, baseFont)
+}
+
 function toNoteBlock(b: BlockNode, baseFont?: FontId): NoteBlock {
-  if (b.type === 'paragraph') { const c = b.content?.map((r) => toNoteRun(r, baseFont)); return c?.length ? { type: 'paragraph', content: c } : { type: 'paragraph' } }
-  if (b.type === 'heading') { const c = b.content?.map((r) => toNoteRun(r, baseFont)); return c?.length ? { type: 'heading', level: b.level, content: c } : { type: 'heading', level: b.level } }
-  if (b.type === 'bulletList') return { type: 'bulletList', items: b.items.map((it) => ({ blocks: it.blocks.map((c) => toNoteBlock(c, baseFont)) })) }
-  if (b.type === 'orderedList') return { type: 'orderedList', ...(b.start !== undefined && b.start !== 1 && { start: b.start }), items: b.items.map((it) => ({ blocks: it.blocks.map((c) => toNoteBlock(c, baseFont)) })) }
-  if (b.type === 'taskList') return { type: 'taskList', items: b.items.map((it) => ({ checked: it.checked, blocks: it.blocks.map((c) => toNoteBlock(c, baseFont)) })) }
-  if (b.type === 'blockquote') return { type: 'blockquote', blocks: b.blocks.map((c) => toNoteBlock(c, baseFont)) }
-  return b.type === 'codeBlock' ? { type: 'codeBlock', text: b.text } : { type: 'divider' }
+  switch (b.type) {
+    case 'paragraph': {
+      const c = b.content?.map((r) => toNoteInline(r, baseFont))
+      return c?.length ? { type: 'paragraph', content: c } : { type: 'paragraph' }
+    }
+    case 'heading': {
+      const c = b.content?.map((r) => toNoteRun(r, baseFont))
+      return c?.length ? { type: 'heading', level: b.level, content: c } : { type: 'heading', level: b.level }
+    }
+    case 'bulletList':
+      return { type: 'bulletList', items: b.items.map((it) => ({ blocks: it.blocks.map((c) => toNoteBlock(c, baseFont)) })) }
+    case 'orderedList':
+      return { type: 'orderedList', ...(b.start !== undefined && b.start !== 1 && { start: b.start }), items: b.items.map((it) => ({ blocks: it.blocks.map((c) => toNoteBlock(c, baseFont)) })) }
+    case 'taskList':
+      return { type: 'taskList', items: b.items.map((it) => ({ checked: it.checked, blocks: it.blocks.map((c) => toNoteBlock(c, baseFont)) })) }
+    case 'blockquote':
+      return { type: 'blockquote', blocks: b.blocks.map((c) => toNoteBlock(c, baseFont)) }
+    case 'codeBlock':
+      return { type: 'codeBlock', text: b.text }
+    case 'divider':
+      return { type: 'divider' }
+    case 'rawBlock':
+      return { type: 'rawBlock', kind: 'raw', text: b.text }
+    case 'htmlComment':
+      return { type: 'htmlComment', text: b.text }
+    case 'noteImage':
+      return { type: 'noteImage', raw: b.raw, alt: b.alt, src: b.src }
+  }
 }
 
 export function blocksToNoteDoc(blocks: readonly BlockNode[], font?: FontId): NoteDocument {
   return { blocks: canonicalNoteBlocks(stripFrameLinks(blocks).map((b) => toNoteBlock(b, font))) }
+}
+
+function fromNoteRun(r: NoteRun, inHeading: boolean, baseFont?: FontId): InlineRun | null {
+  if (r.text === '') return null
+  const out: InlineRun = { text: r.text }
+  if (r.bold && !inHeading) out.bold = true
+  if (r.italic) out.italic = true
+  if (r.underline) out.underline = true
+  if (r.strike) out.strike = true
+  if (r.code) out.code = true
+  if (r.font && r.font !== baseFont) out.font = r.font
+  if (r.url && isValidWebUrl(r.url)) out.url = r.url
+  return out
+}
+
+function fromNoteParagraphContent(inlines: readonly NoteInline[] | undefined, baseFont?: FontId): InlineNode[] | undefined {
+  if (!inlines || inlines.length === 0) return undefined
+  const out: InlineNode[] = []
+  for (const item of inlines) {
+    if (isHardBreak(item)) {
+      out.push({ type: 'hardBreak' })
+      continue
+    }
+    const run = fromNoteRun(item, false, baseFont)
+    if (!run) continue
+    const last = out[out.length - 1]
+    if (last && !isHardBreakInline(last) && sameBoardRun(last, run)) last.text += run.text
+    else out.push(run)
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function fromNoteHeadingContent(inlines: readonly NoteInline[] | undefined, baseFont?: FontId): InlineRun[] | undefined {
+  if (!inlines || inlines.length === 0) return undefined
+  const out: InlineRun[] = []
+  for (const item of inlines) {
+    if (isHardBreak(item)) continue
+    const run = fromNoteRun(item, true, baseFont)
+    if (!run) continue
+    const last = out[out.length - 1]
+    if (last && sameBoardRun(last, run)) last.text += run.text
+    else out.push(run)
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function fromNoteBlock(b: NoteBlock, baseFont?: FontId): BlockNode {
+  switch (b.type) {
+    case 'paragraph': {
+      const content = fromNoteParagraphContent(b.content, baseFont)
+      return content ? { type: 'paragraph', content } : { type: 'paragraph' }
+    }
+    case 'heading': {
+      const content = fromNoteHeadingContent(b.content, baseFont)
+      return content ? { type: 'heading', level: b.level, content } : { type: 'heading', level: b.level }
+    }
+    case 'bulletList':
+      return { type: 'bulletList', items: b.items.map((it) => ({ blocks: it.blocks.map((c) => fromNoteBlock(c, baseFont)) })) }
+    case 'orderedList':
+      return { type: 'orderedList', ...(b.start !== undefined && b.start !== 1 && { start: b.start }), items: b.items.map((it) => ({ blocks: it.blocks.map((c) => fromNoteBlock(c, baseFont)) })) }
+    case 'taskList':
+      return { type: 'taskList', items: b.items.map((it) => ({ checked: it.checked === true, blocks: it.blocks.map((c) => fromNoteBlock(c, baseFont)) })) }
+    case 'blockquote':
+      return { type: 'blockquote', blocks: b.blocks.map((c) => fromNoteBlock(c, baseFont)) }
+    case 'codeBlock':
+      return { type: 'codeBlock', text: b.text.replace(/\r\n|\r/g, '\n') }
+    case 'divider':
+      return { type: 'divider' }
+    case 'rawBlock':
+      return { type: 'rawBlock', text: b.text }
+    case 'htmlComment':
+      return { type: 'htmlComment', text: b.text }
+    case 'noteImage':
+      return isVaultRelativeImageSrc(b.src)
+        ? { type: 'noteImage', raw: b.raw, alt: b.alt, src: b.src }
+        : { type: 'rawBlock', text: b.raw }
+  }
+}
+
+/** Converts a parsed `NoteDocument` into canonical `BlockNode[]` suitable for a card's `blocks` (empty note -> one empty paragraph). */
+export function noteDocToBlocks(doc: NoteDocument, baseFont?: FontId): BlockNode[] {
+  if (doc.blocks.length === 0) return [{ type: 'paragraph' }]
+  return doc.blocks.map((b) => fromNoteBlock(b, baseFont))
 }
 
 export function noteDocToPlainText(doc: NoteDocument): string {

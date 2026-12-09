@@ -1,6 +1,7 @@
 import { FONT_IDS, isLinkTarget } from '../model/richText.ts'
-import { MAX_BLOCK_DEPTH, isListStart } from '../model/textDoc.ts'
-import type { BlockNode, FontId, InlineRun } from '../model/types.ts'
+import { MAX_BLOCK_DEPTH, isListStart, isOrderedListStart, isWebUrl } from '../model/textDoc.ts'
+import { isHardBreakInline } from '../model/types.ts'
+import type { BlockNode, FontId, InlineNode, InlineRun } from '../model/types.ts'
 
 /**
  * Pasted HTML read into blocks (plan Section 11, the expanded structural allowlist of Slice 3b).
@@ -97,6 +98,8 @@ function marksOf(el: Element, inherited: Marks, fonts: boolean): Marks {
   // frame is on the board (`keepLinks`), so a forged marker gains no more than a link to a frame there.
   const link = fonts && el.localName === 'span' ? el.getAttribute('data-link') : null
   if (isLinkTarget(link)) m.link = link
+  const url = fonts && el.localName === 'a' ? el.getAttribute('data-url') : null
+  if (isWebUrl(url) && !m.link) m.url = url
   return m
 }
 
@@ -239,7 +242,8 @@ export function htmlToBlocks(html: string): PastedHtml {
         })
         if (items.length === 0) return
         // Ordinary items stay ordinary: where they and checklist items change, the list is split, in order.
-        const start = Number(el.getAttribute('start') ?? '1')
+        const rawStart = el.getAttribute('start')
+        const start = rawStart !== null && rawStart.trim() !== '' ? Number(rawStart) : 1
         let at = 0
         while (at < items.length) {
           const tasks = items[at]!.checked !== null
@@ -249,7 +253,8 @@ export function htmlToBlocks(html: string): PastedHtml {
           if (tasks) lv.out.push({ type: 'taskList', items: run.map((it) => ({ checked: it.checked === true, blocks: it.blocks })) })
           else if (tag === 'ol') {
             const first = start + at
-            lv.out.push({ type: 'orderedList', ...(isListStart(first) && first !== 1 ? { start: first } : {}), items: run.map((it) => ({ blocks: it.blocks })) })
+            const validStart = own ? isOrderedListStart : isListStart
+            lv.out.push({ type: 'orderedList', ...(validStart(first) && first !== 1 ? { start: first } : {}), items: run.map((it) => ({ blocks: it.blocks })) })
           } else lv.out.push({ type: 'bulletList', items: run.map((it) => ({ blocks: it.blocks })) })
           at = end
         }
@@ -294,11 +299,13 @@ export function htmlToBlocks(html: string): PastedHtml {
 /** Empty runs and empty content arrays go (a paragraph with no text has no `content`). */
 function clean(b: BlockNode): BlockNode {
   switch (b.type) {
-    case 'paragraph':
+    case 'paragraph': {
+      const content: InlineNode[] = (b.content ?? []).filter((r) => isHardBreakInline(r) || r.text !== '')
+      return content.length > 0 ? { type: 'paragraph', content } : { type: 'paragraph' }
+    }
     case 'heading': {
       const content = (b.content ?? []).filter((r) => r.text !== '')
-      if (b.type === 'heading') return content.length > 0 ? { type: 'heading', level: b.level, content } : { type: 'heading', level: b.level }
-      return content.length > 0 ? { type: 'paragraph', content } : { type: 'paragraph' }
+      return content.length > 0 ? { type: 'heading', level: b.level, content } : { type: 'heading', level: b.level }
     }
     case 'bulletList':
     case 'orderedList':
@@ -312,12 +319,12 @@ function clean(b: BlockNode): BlockNode {
   }
 }
 
-/** The lines (paragraphs, headings, code blocks) of blocks, in order. */
+/** The lines (paragraphs, headings, code blocks, raw blocks, HTML comments) of blocks, in order. */
 function leaves(blocks: readonly BlockNode[]): BlockNode[] {
   return blocks.flatMap((b): BlockNode[] => {
-    if (b.type === 'paragraph' || b.type === 'heading' || b.type === 'codeBlock') return [b]
+    if (b.type === 'paragraph' || b.type === 'heading' || b.type === 'codeBlock' || b.type === 'rawBlock' || b.type === 'htmlComment') return [b]
     if (b.type === 'blockquote') return leaves(b.blocks)
-    if (b.type === 'divider') return []
+    if (b.type === 'divider' || b.type === 'noteImage') return []
     return b.items.flatMap((it) => leaves(it.blocks))
   })
 }

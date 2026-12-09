@@ -1,6 +1,6 @@
 import { boardAppearance } from './appearance.ts'
 import { isValidItemCode } from './codeAlphabet.ts'
-import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, keepLinks, needsRichFence } from './textDoc.ts'
+import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, isValidNoteFile, keepLinks, needsRichFence } from './textDoc.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
 import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
 import { isFrameEdge, pruneWires, sameWireEndpoints } from './wires.ts'
@@ -97,6 +97,7 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
   if (type === 'text') {
     const { text, fontSize, width, minHeight } = raw
     if (!isStr(text) || !isNum(fontSize) || !isNum(width) || fontSize <= 0 || width <= 0) return null
+    if (raw.noteFile !== undefined && !isValidNoteFile(raw.noteFile)) return null
     if (reading === 'check') return isReadableTextContent(raw) ? { type, id, left, top, angle, text, fontSize, width } : null
     // Formatting is read leniently, like a dangling owner: whatever is malformed is dropped
     // or trimmed, and the text itself still loads. Rich `blocks` are the exception: a tree
@@ -106,6 +107,7 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
     const { text: words, ...formatting } = content
     const floor = isNum(minHeight) && minHeight >= 0 ? { minHeight } : {}
     const fixed = canonicalHeight(raw.height)
+    const noteFile = raw.noteFile !== undefined ? { noteFile: raw.noteFile } : {}
     return {
       type,
       id,
@@ -123,6 +125,7 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
       ...canonicalSurface(raw.surface),
       ...lockOf(raw),
       ...captionFields(raw),
+      ...noteFile,
     }
   }
   return null
@@ -271,7 +274,7 @@ function storable<T extends ObjectRecord | FrameRecord>(rec: T): T {
  */
 function writable(rec: ObjectRecord): ObjectRecord {
   const out = storable(rec)
-  if (out.type !== 'text' || (out.blocks === undefined && out.height === undefined && out.surface === undefined)) return out
+  if (out.type !== 'text' || (out.blocks === undefined && out.height === undefined && out.surface === undefined && out.noteFile === undefined)) return out
   const canonical = parseObject(out)
   if (!canonical) return out
   if (out.frameId !== undefined) canonical.frameId = out.frameId

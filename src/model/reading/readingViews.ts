@@ -129,10 +129,10 @@ function partItems(items: readonly ReadingItem[], item: ReadingItem): ReadingIte
  * after a leading `^`, which means an id; rule L4 of the Slice 6 plan), or for a frame by its name
  * whatever the case, in that order.
  */
-export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order }: BoardToMarkdownOptions): Found<{ markdown: string }> {
+export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order, noteContents }: BoardToMarkdownOptions): Found<{ markdown: string }> {
   const items = readingItems(doc, order)
   const id = wanted.startsWith('^') ? wanted.slice(1) : wanted
-  const write = (item: ReadingItem) => ({ found: true as const, markdown: joinItems(partItems(items, item).map((i) => itemLines(i, imageFiles))) })
+  const write = (item: ReadingItem) => ({ found: true as const, markdown: joinItems(partItems(items, item).map((i) => itemLines(i, imageFiles, noteContents))) })
 
   const byStored = items.find((item) => idOf(item) === id)
   if (byStored) return write(byStored)

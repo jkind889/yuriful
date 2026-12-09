@@ -11,9 +11,10 @@ import { resolveEditingShortcut, typedCharacter } from '../input/shortcuts.ts'
 import type { KeyEventLike } from '../input/shortcuts.ts'
 import { DEFAULT_FONT, canonicalTextFormatting, splitGraphemes } from '../model/richText.ts'
 import type { Mark, TextFormatting } from '../model/richText.ts'
-import { isListStart, keepLinks, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
+import { isOrderedListStart, keepLinks, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
 import { markdownToBlocks } from '../model/markdownPaste.ts'
 import type { TextContent } from '../model/textDoc.ts'
+import { isHardBreakInline } from '../model/types.ts'
 import type { BlockNode, FontId } from '../model/types.ts'
 import { DROPPED, YURIFUL_COPY, htmlToBlocks } from './pasteHtml.ts'
 import type { PastedHtml } from './pasteHtml.ts'
@@ -22,7 +23,7 @@ import type { PastedHtml } from './pasteHtml.ts'
 function copyKey(read: PastedHtml): string {
   return JSON.stringify([read.blocks, read.inline, read.openStart, read.openEnd])
 }
-import { blockOf, boxOf, contentFromDoc, docFromBlocks, docFromText, exceedsBounds, fontOf, isCompactDoc, marks, nodes, plainTextOfDoc, posAtTextOffset, renderStaticInto, taskItemDOM, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
+import { blockOf, boxOf, contentFromDoc, docFromBlocks, docFromText, exceedsBounds, fontOf, isCompactDoc, marks, nodes, noteImageDOM, plainTextOfDoc, posAtTextOffset, renderStaticInto, taskItemDOM, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
 import type { TextSource } from './textSchema.ts'
 import {
   META,
@@ -33,6 +34,7 @@ import {
   applyPending,
   canonicalGuard,
   canonicalizeDoc,
+  commitNoteImageEdit,
   completesShortcut,
   deleteSelected,
   editKeys,
@@ -42,6 +44,8 @@ import {
   insertDivider,
   insertedRanges,
   lineLevels,
+  noteImageEditPlugin,
+  openNoteImageAt,
   outdentItem,
   linesOfSelection,
   normalPending,
@@ -268,6 +272,74 @@ class TaskItemView implements NodeView {
 }
 
 /**
+ * A standalone vault note image in the live editor (Spike 1 Q5): renders the image via `noteImageDOM`,
+ * falls back to raw Markdown text if the image fails to load, and clicking it switches the block into
+ * an editable raw paragraph (`open`).
+ */
+class NoteImageView implements NodeView {
+  dom: HTMLElement
+  private img: HTMLImageElement | null
+  private raw: string
+  constructor(
+    node: PMNode,
+    private readonly getPos: () => number | undefined,
+    private readonly open: (pos: number) => void,
+  ) {
+    this.raw = node.attrs.raw as string
+    const { dom } = DOMSerializer.renderSpec(document, noteImageDOM(this.raw, node.attrs.alt as string, node.attrs.src as string))
+    this.dom = dom as HTMLElement
+    this.img = this.dom.querySelector('img')
+    this.img?.addEventListener('error', this.onError)
+    this.dom.addEventListener('mousedown', this.onPress)
+  }
+
+  private readonly onPress = (e: MouseEvent) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const pos = this.getPos()
+    if (pos !== undefined) this.open(pos)
+  }
+
+  private readonly onError = () => {
+    this.dom.replaceChildren(document.createTextNode(this.raw))
+    this.img = null
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type !== nodes.noteImage) return false
+    const raw = node.attrs.raw as string
+    const alt = node.attrs.alt as string
+    const src = node.attrs.src as string
+    if (raw === this.raw && this.dom.getAttribute('data-src') === src && this.dom.getAttribute('data-alt') === alt) return true
+    this.raw = raw
+    this.img?.removeEventListener('error', this.onError)
+    const { dom } = DOMSerializer.renderSpec(document, noteImageDOM(raw, alt, src))
+    const next = dom as HTMLElement
+    this.dom.setAttribute('data-raw', raw)
+    this.dom.setAttribute('data-alt', alt)
+    this.dom.setAttribute('data-src', src)
+    this.dom.replaceChildren(...Array.from(next.childNodes))
+    this.img = this.dom.querySelector('img')
+    this.img?.addEventListener('error', this.onError)
+    return true
+  }
+
+  stopEvent(e: Event): boolean {
+    return e.type === 'mousedown' || e.type === 'click'
+  }
+
+  ignoreMutation(): boolean {
+    return true
+  }
+
+  destroy() {
+    this.dom.removeEventListener('mousedown', this.onPress)
+    this.img?.removeEventListener('error', this.onError)
+  }
+}
+
+/**
  * `offset` moved off the middle of a character (a surrogate pair or any grapheme cluster) to
  * before it, as the canvas maps an offset to its character positions: a caret is never inside
  * a character, and Backspace never leaves half a surrogate pair.
@@ -322,7 +394,7 @@ export function clipboardSlice(slice: Slice, selection: Selection, baseFont: Fon
     let attrs = first.attrs
     if (first.type === nodes.orderedList && ancestor.type === nodes.orderedList) {
       const painted = (ancestor.attrs.start as number) + $from.index(d)
-      if (isListStart(painted)) attrs = { ...attrs, start: painted }
+      if (isOrderedListStart(painted)) attrs = { ...attrs, start: painted }
       else unstorable = true
     }
     return frag.replaceChild(0, first.type.create(attrs, edge(first.content, d + 1), first.marks))
@@ -535,6 +607,7 @@ export class EditSession {
         canonicalGuard({ baseFont: () => this.baseFont, busy: () => this.busy }),
         pendingMarks({ baseFont: () => this.baseFont, afterHistory: (redone, depth) => (redone ? (this.conversions.get(depth) ?? null) : null), busy: () => this.busy }),
         selectionOnCharacters({ busy: () => this.busy }),
+        noteImageEditPlugin(),
         this.boundsPlugin(),
         ...(opts.decorate ? [this.decorationsPlugin(opts.decorate)] : []),
       ],
@@ -1213,6 +1286,11 @@ export class EditSession {
     return this.unlessComposing(() => this.runStep(toggleTaskAt(pos)))
   }
 
+  /** Opens a `noteImage` at `pos` as an editable raw Markdown paragraph (Spike 1 Q5). */
+  openNoteImage(pos: number): boolean {
+    return this.unlessComposing(() => this.runStep(openNoteImageAt(pos)))
+  }
+
   /**
    * A block command (a list, quote, code block, divider, checkbox, indent or outdent) as an in-edit
    * undo step of its own: never merged with typing before it, a command just before it, or typing
@@ -1416,9 +1494,9 @@ export class EditSession {
       // HTML that carries nothing a paste keeps (as a code editor puts on the clipboard): its plain text goes
       // through the Markdown converter, but its characters still arrive as HTML's do (own marks only, never
       // the place's). HTML with no words at all is pasted as before (a blank line, whatever the plain text).
-      const words = read.blocks.some((b) => b.type === 'paragraph' && (b.content ?? []).some((r) => r.text !== ''))
+      const words = read.blocks.some((b) => b.type === 'paragraph' && (b.content ?? []).some((r) => !isHardBreakInline(r) && r.text !== ''))
       if (read.plain && data.text && words) return this.pastePlainText(data.text, true)
-      const structural = read.blocks.some((b) => b.type !== 'paragraph' || (b.content ?? []).some((r) => r.font !== undefined || r.code === true))
+      const structural = read.blocks.some((b) => b.type !== 'paragraph' || (b.content ?? []).some((r) => isHardBreakInline(r) || r.font !== undefined || r.code === true || r.url !== undefined))
       // (Yuriful's own copy always follows the copy-and-paste rule, even lines with no marks at all.)
       if (structural || read.own) return this.pasteHtmlBlocks(read, data)
       // Only lines with bold, italic, underline or strikethrough: as before (never takes the place's link).
@@ -1663,7 +1741,7 @@ export class EditSession {
     let changed = false
     doc.forEach((block, offset, i) => {
       const b = blockOf(expected.child(i))
-      const runs = b.type === 'paragraph' || b.type === 'heading' ? (b.content ?? []) : []
+      const runs = b.type === 'paragraph' || b.type === 'heading' ? (b.content ?? []).filter((x): x is Extract<typeof x, { text: string }> => !isHardBreakInline(x)) : []
       if (imposeRuns(tr, block, offset + 1, runs)) changed = true
     })
     return changed
@@ -1971,7 +2049,10 @@ export class EditSession {
       {
         state: this.current,
         dispatchTransaction: (tr) => this.dispatch(tr),
-        nodeViews: { taskItem: (node, _view, getPos) => new TaskItemView(node, getPos, (pos) => this.toggleTask(pos)) },
+        nodeViews: {
+          taskItem: (node, _view, getPos) => new TaskItemView(node, getPos, (pos) => this.toggleTask(pos)),
+          noteImage: (node, _view, getPos) => new NoteImageView(node, getPos, (pos) => this.openNoteImage(pos)),
+        },
       },
     )
     this.mounted = { view, el, attrs }
@@ -1999,6 +2080,10 @@ export class EditSession {
     }
     this.compositionEnded()
     this.followUp()
+    commitNoteImageEdit(this.current, (tr) => {
+      if (this.editable) this.dispatch(tr)
+      else this.current = this.current.apply(tr)
+    })
     this.done = true
     this.revert = null
     this.typed = null
