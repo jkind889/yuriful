@@ -602,11 +602,12 @@ export class Vault {
    * lands between a note's rename and the cards that follow it.
    */
   private serialAllBoards<T>(work: () => Promise<T>): Promise<T> {
-    const slots = this.boardFiles().map((file) => this.slot(file))
-    const before = Promise.all([this.newQueue, ...slots.map((s) => s.queue)])
+    const slots = [...new Set([...this.slots.values(), ...this.boardFiles().map((file) => this.slot(file))])]
+    const before = Promise.all([this.newQueue, this.binQueue, ...slots.map((s) => s.queue)])
     const run = before.then(work, work)
     const settled = run.catch(() => {})
     this.newQueue = settled
+    this.binQueue = settled
     for (const s of slots) s.queue = settled
     return run
   }
@@ -1353,15 +1354,26 @@ export class Vault {
    * `new` (B4) creates a board file named from the title, with `base: null`; when a file already holds
    * the id of the board sent (B4a, a first save whose answer was lost), it is a save to that file.
    */
-  save(board: string, req: SaveRequest): Promise<SaveAnswer> {
+  async save(board: string, req: SaveRequest): Promise<SaveAnswer> {
     if (board !== NEW_BOARD) return this.forBoard(board, req.id, (slot, cur) => this.saveNow(slot, req, cur))
-    if (req.base !== null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'A new board is saved expecting no board (base: null).' })
-    return this.serialNew(async () => {
+    if (req.base !== null) return { ok: false, error: 'bad-request', detail: 'A new board is saved expecting no board (base: null).' }
+    const first = await this.serialNew(async (): Promise<{ done: SaveAnswer } | { held: string } | { arrived: string }> => {
       const id = typeof req.text === 'string' ? idInText(req.text) : null
       const held = id === null ? null : this.fileHolding(id)
-      if (held === null) return this.saveNow(null, req)
-      const slot = this.slot(held)
-      return this.serial(slot, () => this.saveNow(slot, req))
+      if (held !== null) return { held }
+      let arrived: string | null = null
+      const done = await this.saveNow(null, req, undefined, (file) => {
+        arrived = file
+      })
+      return arrived !== null ? { arrived } : { done }
+    })
+    if ('done' in first) return first.done
+    if ('held' in first) return this.forBoard(first.held, req.id, (slot, cur) => this.saveNow(slot, req, cur))
+    const mine = Array.isArray(req.mine) ? req.mine.filter((m) => typeof m === 'string') : []
+    const there = this.slot(first.arrived)
+    return this.serial(there, async () => {
+      const now = await this.refresh(there)
+      return (now.kind === 'file' ? this.mismatch(there, now, null, mine) : null) ?? { ok: false, error: 'conflict', outside: true }
     })
   }
 
@@ -1382,7 +1394,7 @@ export class Vault {
   }
 
   /** A save, to the board of `slot`, or to a new board file when `slot` is null. `known`: the board file as just read in this turn of the slot's line. */
-  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current): Promise<SaveAnswer> {
+  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void): Promise<SaveAnswer> {
     const bad = (detail: string): SaveAnswer => ({ ok: false, error: 'bad-request', detail })
     const mine = Array.isArray(req.mine) ? req.mine.filter(isRev) : []
     if ((req.base !== null && typeof req.base !== 'string') || !isRev(req.rev)) return bad('A save names the revision it expects as a SHA-256 hash.')
@@ -1481,6 +1493,10 @@ export class Vault {
       const arrived = this.fileHolding(meta.id)
       if (arrived !== null) {
         removeQuietly(temp)
+        if (onArrived) {
+          onArrived(arrived)
+          return { ok: false, error: 'conflict', outside: true }
+        }
         const there = this.slot(arrived)
         return this.serial(there, async () => {
           const now = await this.refresh(there)

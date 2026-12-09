@@ -530,6 +530,50 @@ describe('T9: renaming a note renames the file and every card of it on every boa
     expect(saved).toMatchObject({ ok: false, error: 'conflict' })
     expect(noteFilesIn(r.dir, 'Alpha notes.board.jsonl')).toEqual(['Renamed.md'])
   })
+
+  it('a retried first save (save("new")) overlapping a note rename never deadlocks', async () => {
+    let releaseFirstNew!: () => void
+    const firstNewPaused = new Promise<void>((resolve) => {
+      releaseFirstNew = resolve
+    })
+    let inFirstNew!: () => void
+    const enteredFirstNew = new Promise<void>((resolve) => {
+      inFirstNew = resolve
+    })
+    let pauseNext = false
+    const r = await setUp(async (step) => {
+      if (!pauseNext || step !== 'temp') return
+      pauseNext = false
+      inFirstNew()
+      await firstNewPaused
+    })
+    const before = fs.readFileSync(path.join(r.dir, 'boards', 'Alpha notes.board.jsonl'), 'utf8')
+    const read = readBoardFile(before)
+    if (!read.ok) throw new Error('unreadable')
+
+    // Hold `newQueue` briefly with an unrelated new board save so the retried first save and rename queue together.
+    pauseNext = true
+    const brandNewText = writeBoardFile({ title: 'Side board', frames: [], objects: [] }, { id: 'b-side', savedBy: 'naky' })!
+    const creating = r.vault.save('new', { base: null, rev: sha(brandNewText), text: brandNewText, id: 'b-side' })
+    await enteredFirstNew
+
+    const retryText = writeBoardFile({ ...read.board, objects: [...read.board.objects, makeText('a2', 'Retried', { left: 500 })] }, { id: read.meta.id, savedBy: 'naky' })!
+    const retrying = r.vault.save('new', { base: null, rev: sha(retryText), text: retryText, id: read.meta.id })
+    const renaming = r.vault.renameNote('Pressing notes.md', 'Renamed.md')
+    releaseFirstNew()
+
+    const outcome = await Promise.race([
+      Promise.all([creating, retrying, renaming]).then((res) => ({ stalled: false as const, res })),
+      pause(1500).then(() => ({ stalled: true as const })),
+    ])
+    expect(outcome.stalled).toBe(false)
+    if (outcome.stalled) return
+    const [created, retried, renamed] = outcome.res
+    expect(created).toMatchObject({ ok: true })
+    expect(retried).toMatchObject({ ok: false, error: 'conflict' })
+    expect(renamed).toMatchObject({ ok: true, updatedBoards: ['Alpha notes.board.jsonl', 'Beta notes.board.jsonl'] })
+    expect(noteFilesIn(r.dir, 'Alpha notes.board.jsonl')).toEqual(['Renamed.md'])
+  })
 })
 
 // ---- N14: changes made outside Yuriful ----------------------------------------------------------------
