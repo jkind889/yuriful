@@ -152,6 +152,49 @@ export function walkSafeNotesDir(realNotes: string): WalkedNoteFile[] {
   return out
 }
 
+/** The largest note file read for its words outside the canvas (T11 readings and `find`): larger ones are left out. */
+export const NOTE_READ_LIMIT = 256 * 1024
+
+/**
+ * How two note paths are compared: whatever the case where the disk ignores case (Windows and macOS),
+ * exactly elsewhere. A board's `noteFile` and a file in `notes/` are the same note when their keys meet.
+ */
+export const noteKey = (relPath: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? foldCase(relPath) : relPath)
+
+/** The real path of `<folder>/notes` when it is a folder inside the vault folder, else null. Never throws. */
+export function realNotesFolder(folder: string): string | null {
+  try {
+    const root = path.resolve(folder)
+    const realVault = realpathNative(root)
+    const real = realpathNative(path.join(root, 'notes'))
+    return isStrictlyInside(real, realVault) && fs.statSync(real).isDirectory() ? real : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The words of `notes/<relPath>` as they are on disk now, read once: null when the path is not a
+ * note's, the file is missing, held, not a file, reached through a link leaving `notes/`, or larger
+ * than `maxBytes`. `realNotes` is what `realNotesFolder` gives. Writes nothing and never throws.
+ */
+export function readSafeNoteFile(realNotes: string, relPath: string, maxBytes = NOTE_READ_LIMIT): string | null {
+  const check = normalizeNotePath(relPath)
+  if (!check.ok) return null
+  try {
+    const abs = path.resolve(realNotes, ...check.path.split('/'))
+    if (!isStrictlyInside(abs, realNotes)) return null
+    const real = realpathNative(abs)
+    if (!isStrictlyInside(real, realNotes)) return null
+    const stat = fs.statSync(real)
+    if (!stat.isFile() || stat.size > maxBytes) return null
+    const bytes = fs.readFileSync(real)
+    return bytes.byteLength > maxBytes ? null : bytes.toString('utf8')
+  } catch {
+    return null
+  }
+}
+
 const validateBinId = (binId: string): string | null =>
   typeof binId !== 'string' || binId === '' || binId.includes('/') || binId.includes('\\') || binId.includes('..') || binId.startsWith('.') || FORBIDDEN_CHARS.test(binId)
     ? 'Bin id is invalid.'

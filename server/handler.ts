@@ -30,6 +30,21 @@ import type { Vault } from './vault.ts'
 /** A whole board, with long texts, stays far below this; an image may be large. */
 const SAVE_LIMIT = 64 * 1024 * 1024
 const IMAGE_LIMIT = 512 * 1024 * 1024
+/** A note's Markdown, sent to be created or saved (N13). A note over 256 KB already opens as one raw block. */
+export const NOTE_LIMIT = 16 * 1024 * 1024
+
+/** The answers of the note routes (N13) by their error. */
+const NOTE_STATUS: Record<string, number> = {
+  'bad-path': 400,
+  'not-found': 404,
+  exists: 409,
+  conflict: 409,
+  busy: 503,
+  'cannot-write': 507,
+}
+
+/** The note actions, by the last segment of `/api/notes/<action>`; a note's own path always ends in `.md`. */
+const NOTE_ACTIONS = new Set(['rename', 'delete', 'restore'])
 
 /** `VAULT_HEADER` as Node names it. */
 const VAULT_KEY_HEADER = VAULT_HEADER.toLowerCase()
@@ -340,6 +355,8 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!only('GET')) return
     const name = boardName(parts.slice(1).join('/'), false)
     if (name !== null) send(res, 200, await vault.load(name))
+  } else if (parts[0] === 'notes' || parts[0] === 'notes-assets') {
+    await noteRoute(vault, req, res, url, parts, limits, live, method)
   } else if (parts.length === 2 && parts[0] === 'assets') {
     let name: string
     try {
@@ -390,6 +407,141 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   }
 }
 
+/** A note route's answer, with the status its error has (N13). */
+const sendNote = (res: ServerResponse, answer: { ok: boolean; error?: string }, okStatus = 200) =>
+  send(res, answer.ok ? okStatus : (NOTE_STATUS[answer.error ?? ''] ?? 500), answer)
+
+/** The JSON object a note request carries, or null once a refusal is sent (413 too large, 400 not an object). */
+async function noteBody(req: IncomingMessage, res: ServerResponse, limit: number, form: string): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = JSON.parse((await readBody(req, limit)).toString('utf8'))
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+  } catch (e) {
+    if (e instanceof TooLarge) {
+      tooLarge(res, 'This note is too large.')
+      return null
+    }
+  }
+  send(res, 400, { ok: false, error: 'bad-request', detail: form })
+  return null
+}
+
+/**
+ * A path under `notes/` (or the vault folder) from the segments of an address, each decoded on its own
+ * and joined with `/`, or null once a refusal is sent: a segment that cannot be decoded, or that holds
+ * a slash or backslash once decoded (`%2f`, `%5c`), is a bad path. `notes.ts` checks the rest.
+ */
+function pathOfSegments(res: ServerResponse, segments: readonly string[]): string | null {
+  const decoded: string[] = []
+  for (const raw of segments) {
+    let seg: string
+    try {
+      seg = decodeURIComponent(raw)
+    } catch {
+      seg = '/'
+    }
+    if (seg.includes('/') || seg.includes('\\')) {
+      send(res, 400, { ok: false, error: 'bad-path', detail: 'This path cannot be read.' })
+      return null
+    }
+    decoded.push(seg)
+  }
+  return decoded.join('/')
+}
+
+/**
+ * The note routes (Slice 5, N13), after rule 28 and the folder's key like every route:
+ *
+ * - `GET  /api/notes`                  every note and the recently deleted ones
+ * - `POST /api/notes`                  `{ name, content, unique? }`: a new note (201)
+ * - `POST /api/notes/rename`           `{ from, to }`: a note renamed, its cards following (T9); tabs are told
+ * - `POST /api/notes/delete`           `{ path }`: a note into the bin (T7)
+ * - `POST /api/notes/restore`          `{ binId }`: a note out of the bin (T10)
+ * - `GET  /api/notes/<path>`           a note's Markdown and revision
+ * - `PUT  /api/notes/<path>`           `{ content, baseRevision }`: a note saved over the revision it was edited from
+ * - `GET  /api/notes-assets/<path>`    an image a note shows (`?note=<note path>` for a path relative to that note)
+ */
+async function noteRoute(vault: Vault, req: IncomingMessage, res: ServerResponse, url: URL, parts: readonly string[], limits: Limits, live: LiveHub | undefined, method: string): Promise<void> {
+  const allow = (allowed: string) => {
+    req.resume()
+    res.setHeader('Allow', allowed)
+    send(res, 405, { ok: false, error: 'bad-request', detail: `Use ${allowed.split(', ').join(' or ')}.` })
+  }
+  const limit = limits.note ?? NOTE_LIMIT
+  if (parts[0] === 'notes-assets') {
+    if (method !== 'GET') return allow('GET')
+    req.resume()
+    const assetPath = parts.length >= 2 ? pathOfSegments(res, parts.slice(1)) : ''
+    if (assetPath === null) return
+    const found = await vault.readNoteAsset(assetPath, url.searchParams.get('note'))
+    if (!found.ok) {
+      const status = found.reason === 'not-found' ? 404 : found.reason === 'busy' ? 503 : found.reason === 'unsupported-type' ? 415 : 400
+      return send(res, status, { ok: false, error: found.reason, detail: found.reason === 'not-found' ? 'No such image.' : found.reason === 'busy' ? 'This image is held by another program.' : 'Only images inside this folder can be shown.' })
+    }
+    res.writeHead(200, {
+      'Content-Type': found.mimeType,
+      'Content-Length': found.bytes.length,
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
+    })
+    return void res.end(found.bytes)
+  }
+
+  if (parts.length === 1) {
+    if (method === 'GET') {
+      req.resume()
+      return send(res, 200, await vault.listNotes())
+    }
+    if (method !== 'POST') return allow('GET, POST')
+    const form = 'A new note is JSON: { "name": "…", "content": "…", "unique"?: true }.'
+    const body = await noteBody(req, res, limit, form)
+    if (body === null) return
+    if (typeof body.name !== 'string' || typeof body.content !== 'string' || (body.unique !== undefined && typeof body.unique !== 'boolean')) return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+    return sendNote(res, await vault.createNote({ name: body.name, content: body.content, ...(body.unique === true && { unique: true }) }), 201)
+  }
+
+  if (parts.length === 2 && NOTE_ACTIONS.has(parts[1]!)) {
+    if (method !== 'POST') return allow('POST')
+    const action = parts[1]!
+    if (action === 'rename') {
+      const form = 'A note’s rename is JSON: { "from": "<path>.md", "to": "<path>.md" }.'
+      const body = await noteBody(req, res, 64 * 1024, form)
+      if (body === null) return
+      if (typeof body.from !== 'string' || typeof body.to !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+      const renamed = await vault.renameNote(body.from, body.to)
+      // T9: open tabs follow the rename, and reload the boards whose cards were changed.
+      if (renamed.ok && renamed.from !== renamed.to) live?.broadcastNote({ type: 'note-renamed', from: renamed.from, to: renamed.to, updatedBoards: renamed.updatedBoards })
+      return sendNote(res, renamed)
+    }
+    if (action === 'delete') {
+      const form = 'A note’s delete is JSON: { "path": "<path>.md" }.'
+      const body = await noteBody(req, res, 64 * 1024, form)
+      if (body === null) return
+      if (typeof body.path !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+      return sendNote(res, await vault.deleteNote(body.path))
+    }
+    const form = 'A note’s restore is JSON: { "binId": "…" }.'
+    const body = await noteBody(req, res, 64 * 1024, form)
+    if (body === null) return
+    if (typeof body.binId !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+    return sendNote(res, await vault.restoreNote(body.binId))
+  }
+
+  if (method !== 'GET' && method !== 'PUT') return allow('GET, PUT')
+  const notePath = pathOfSegments(res, parts.slice(1))
+  if (notePath === null) return void req.resume()
+  if (method === 'GET') {
+    req.resume()
+    return sendNote(res, await vault.readNote(notePath))
+  }
+  const form = 'A note is saved as JSON: { "content": "…", "baseRevision": "<revision it was edited from>" }.'
+  const body = await noteBody(req, res, limit, form)
+  if (body === null) return
+  if (typeof body.content !== 'string' || typeof body.baseRevision !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+  sendNote(res, await vault.writeNote(notePath, { content: body.content, baseRevision: body.baseRevision }))
+}
+
 export type VaultHandler = (req: IncomingMessage, res: ServerResponse, next?: (err?: unknown) => void) => void
 
 /** Answers every request under `/api/`; anything else goes to `next` (the dev server), or is not found. */
@@ -399,6 +551,8 @@ export interface Limits {
   image: number
   /** A frame picture (rule L7); `PREVIEW_LIMIT` when absent. */
   preview?: number
+  /** A note's Markdown (N13); `NOTE_LIMIT` when absent. */
+  note?: number
 }
 
 /** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */

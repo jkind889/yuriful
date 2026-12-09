@@ -15,6 +15,9 @@
  *     bin/<time> <name>.board.jsonl    a deleted board (B27), with its history and its own copy beside it
  *                                      as `<time> <name>.history.jsonl` and `<time> <name>.copy.jsonl`
  *   .yuriful/previews/<board id>/      each frame's last picture and `index.json` (Slice 6, rule L7; see `previews.ts`)
+ *   notes/<path>.md                    notes, plain Markdown files, freely nested (Slice 5, N12; see `notes.ts`),
+ *                                      watched while anyone listens (`onNoteEvent`, N14; see `noteWatcher.ts`)
+ *   .yuriful/local/<device>/note-bin/  this computer's deleted notes (T7, T10)
  *
  * One `Vault` serves one folder and every board in it. Per folder: the token, the running mark,
  * `assets/` and the record of histories. Per board file: a waiting line for its requests (rule 14b),
@@ -88,12 +91,27 @@ import {
 } from './files.ts'
 import { deviceName, markRunning, openLocal, VaultError } from './local.ts'
 import type { Running } from './local.ts'
+import { noteKey, NoteStore } from './notes.ts'
+import type { BoardsUpdateResult, CreateNoteInput, CreateNoteResult, DeleteNoteResult, NoteListResult, ReadNoteResult, RenameNoteResult, RestoreNoteResult, SaveNoteResult } from './notes.ts'
+import { NoteWatcher } from './noteWatcher.ts'
+import type { NoteWatchEvent } from './noteWatcher.ts'
 import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
 import type { PreviewEntry, PreviewType } from './previews.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 
 /** The steps of a save, in order (the grid "A save cut short"). */
 export type SaveStep = 'image' | 'temp' | 'move' | 'history' | 'answer'
+
+/** T9: a rename of a note, with the note's revision under its new name and the board files whose cards now name it. */
+export type VaultRenameNoteResult =
+  | (Extract<RenameNoteResult, { ok: true }> & { revision: string | null; updatedBoards: string[] })
+  | Exclude<RenameNoteResult, { ok: true }>
+
+/** T10: a note put back from the bin, with its revision as restored (null when it could not be read straight after). */
+export type VaultRestoreNoteResult = (Extract<RestoreNoteResult, { ok: true }> & { revision: string | null }) | Exclude<RestoreNoteResult, { ok: true }>
+
+/** N13: an image a note shows, read from inside the vault folder. */
+export type NoteAssetResult = { ok: true; bytes: Buffer; mimeType: string } | { ok: false; reason: 'bad-path' | 'not-found' | 'unsupported-type' | 'busy' }
 
 export interface VaultOptions {
   /** Rule 22: the device's name; this computer's own when absent. */
@@ -393,6 +411,12 @@ export class Vault {
   /** This computer's histories, by key, while the server runs: one object per history, whichever file follows it. */
   private readonly histories = new Map<string, History>()
   private index: HistoryIndex
+  /** The notes of the folder (Slice 5, N12, N13, T7 to T10). */
+  private readonly notes: NoteStore
+  /** N14: the watcher of `notes/`, started when the first listener comes (`onNoteEvent`) and closed with the vault. */
+  private noteWatcher: NoteWatcher | null = null
+  private readonly noteListeners = new Set<(event: NoteWatchEvent) => void>()
+  private closed = false
 
   private constructor(
     readonly folder: string,
@@ -406,6 +430,14 @@ export class Vault {
     this.boards = path.join(folder, 'boards')
     this.assets = path.join(folder, 'assets')
     this.index = readIndex(local)
+    this.notes = new NoteStore({
+      folder,
+      device,
+      busyWaitMs: opts.busyWaitMs,
+      now: () => this.now(),
+      // Yuriful's own note writes are not told back to the tabs as changes made outside (N14).
+      onOwnWrite: (relPath, sha) => this.noteWatcher?.recordOwnWrite(relPath, sha),
+    })
   }
 
   /** The server's clock (`VaultOptions.now`). */
@@ -506,12 +538,22 @@ export class Vault {
 
   /** Yuriful stops and tidies up: the running mark goes. */
   close(): void {
+    this.stopWatchingNotes()
     this.running.release()
   }
 
   /** As if the process died: the mark stays on disk, and no longer counts. */
   abandon(): void {
+    this.stopWatchingNotes()
     this.running.abandon()
+  }
+
+  private stopWatchingNotes(): void {
+    this.closed = true
+    this.noteListeners.clear()
+    const watcher = this.noteWatcher
+    this.noteWatcher = null
+    watcher?.close()
   }
 
   /** Settles once the work already queued (a save under way, on any board) has finished. */
@@ -551,6 +593,21 @@ export class Vault {
   private serialBin<T>(work: () => Promise<T>): Promise<T> {
     const run = this.binQueue.then(work, work)
     this.binQueue = run.catch(() => {})
+    return run
+  }
+
+  /**
+   * T9: runs `work` once every request already waiting on any board of `boards/`, and every save of a
+   * new board, has finished; each of those boards' requests that comes after waits for it. No save
+   * lands between a note's rename and the cards that follow it.
+   */
+  private serialAllBoards<T>(work: () => Promise<T>): Promise<T> {
+    const slots = this.boardFiles().map((file) => this.slot(file))
+    const before = Promise.all([this.newQueue, ...slots.map((s) => s.queue)])
+    const run = before.then(work, work)
+    const settled = run.catch(() => {})
+    this.newQueue = settled
+    for (const s of slots) s.queue = settled
     return run
   }
 
@@ -1511,5 +1568,168 @@ export class Vault {
     this.moveSlot(slot, name)
     this.follow(hist.key, hist.id, name)
     return name
+  }
+
+  // ----- notes (Slice 5, N12 to N14, T7 to T10) ---------------------------------------------------
+
+  /**
+   * N14: `listener` hears every change made to `notes/` outside Yuriful (Yuriful's own writes are not
+   * told). The watcher starts with the first listener and stops when the vault closes. Gives the
+   * function that stops this listener.
+   */
+  onNoteEvent(listener: (event: NoteWatchEvent) => void): () => void {
+    if (this.closed) return () => {}
+    this.noteListeners.add(listener)
+    if (this.noteWatcher === null) {
+      this.noteWatcher = new NoteWatcher({
+        folder: this.folder,
+        onEvent: (event) => {
+          for (const l of [...this.noteListeners]) {
+            try {
+              l(event)
+            } catch (e) {
+              console.error('Yuriful could not pass on a change to a note:', e)
+            }
+          }
+        },
+      })
+      this.noteWatcher.start()
+    }
+    return () => {
+      this.noteListeners.delete(listener)
+    }
+  }
+
+  /** N13: every note in `notes/`, most recently changed first, and this computer's recently deleted notes. Writes nothing but the bin's expiry. */
+  async listNotes(): Promise<{ ok: true } & NoteListResult> {
+    return { ok: true, ...(await this.notes.listNotes()) }
+  }
+
+  /** N13: a note's Markdown exactly as on disk, with its revision. */
+  readNote(notePath: string): Promise<ReadNoteResult> {
+    return this.notes.readNote(notePath)
+  }
+
+  /** N13, T1: a new note; refused when its name is taken unless `unique` asks for the next free one. */
+  createNote(input: CreateNoteInput): Promise<CreateNoteResult> {
+    return this.notes.createNote(input)
+  }
+
+  /** N12, N13: a note saved, only over the revision it was edited from. */
+  writeNote(notePath: string, { content, baseRevision }: { content: string; baseRevision: string }): Promise<SaveNoteResult> {
+    return this.notes.saveNote(notePath, content, baseRevision)
+  }
+
+  /** T7: a note into this computer's note bin. Cards that name it are left to the tab. */
+  deleteNote(notePath: string): Promise<DeleteNoteResult> {
+    return this.notes.deleteNote(notePath)
+  }
+
+  /** T10: a binned note back in `notes/`, under its own path or the next free name beside it. */
+  async restoreNote(binId: string): Promise<VaultRestoreNoteResult> {
+    const restored = await this.notes.restoreNote(binId)
+    if (!restored.ok) return restored
+    const read = await this.notes.readNote(restored.path)
+    return { ...restored, revision: read.ok ? read.revision : null }
+  }
+
+  /**
+   * T9: a note renamed, and every card on every board in `boards/` that names it following it, in one
+   * step that no board save can come between. A board whose cards cannot follow (held, refused by the
+   * folder, changed meanwhile) refuses the whole rename: the boards already written are put back and
+   * the file keeps its name. Gives the board files that were written, for open tabs to reload.
+   */
+  async renameNote(from: string, to: string): Promise<VaultRenameNoteResult> {
+    let updatedBoards: string[] = []
+    const renamed = await this.serialAllBoards(() =>
+      this.notes.renameNote(from, to, async (fromPath, toPath): Promise<BoardsUpdateResult> => {
+        const followed = await this.repointNoteCards(fromPath, toPath)
+        if (!followed.ok) return followed.refusal
+        updatedBoards = followed.updated
+        return { ok: true }
+      }),
+    )
+    if (!renamed.ok) return renamed
+    const read = await this.notes.readNote(renamed.to)
+    return { ...renamed, revision: read.ok ? read.revision : null, updatedBoards }
+  }
+
+  /**
+   * T9, inside `serialAllBoards`: every card whose `noteFile` is `from` (compared as `noteKey` does)
+   * made to name `to`, saved as this computer's save of each board that has one. All the boards are
+   * read before any is written; a write that fails puts the ones already written back.
+   */
+  private async repointNoteCards(from: string, to: string): Promise<{ ok: true; updated: string[] } | { ok: false; refusal: Exclude<BoardsUpdateResult, void | { ok: true }> }> {
+    const key = noteKey(from)
+    const names = (o: BoardState['objects'][number]) => o.type === 'text' && o.noteFile !== undefined && noteKey(o.noteFile) === key
+    const plan: Array<{ slot: Slot; cur: Current & { kind: 'file' }; text: string; ids: Set<string> }> = []
+    const held = (file: string) => ({ ok: false as const, refusal: { ok: false as const, error: 'busy' as const, message: `${file} is held by another program.` } })
+    for (const file of this.boardFiles()) {
+      // Read without keeping anything first: a board with no card of this note gains no history by it.
+      const bytes = await readWaiting(path.join(this.boards, file), this.waitMs)
+      if (bytes === 'busy') return held(file)
+      const looked = bytes === null ? null : readBoardFile(bytes.toString('utf8'))
+      if (!looked?.ok || !looked.board.objects.some(names)) continue // gone, unreadable, newer, or no card of this note
+      const slot = this.slot(file)
+      const cur = await this.refresh(slot)
+      if (cur.kind === 'busy') return held(file)
+      if (cur.kind === 'none' || !cur.read.ok) continue
+      const { board, meta } = cur.read
+      const ids = new Set(board.objects.filter(names).map((o) => o.id))
+      if (ids.size === 0) continue
+      const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: to } : o)) }, { id: meta.id, savedBy: this.device })
+      if (text === null) return { ok: false, refusal: { ok: false, error: 'cannot-write', reason: 'other', place: `${this.name}/boards/${file}`, code: 'BOARD_UPDATE_FAILED', message: `${file} cannot be written with the new name.` } }
+      plan.push({ slot, cur, text, ids })
+    }
+    const done: Array<{ slot: Slot; ids: Set<string> }> = []
+    for (const step of plan) {
+      const file = step.slot.file
+      let answer: SaveAnswer
+      try {
+        answer = await this.saveNow(step.slot, { base: step.cur.rev, rev: sha256(step.text), text: step.text }, step.cur)
+      } catch (e) {
+        // Cut short part way: this board may already hold the new name, so it is put back with the others.
+        await this.putNoteCardsBack([...done, { slot: step.slot, ids: step.ids }], from)
+        throw e
+      }
+      if (answer.ok) {
+        done.push({ slot: step.slot, ids: step.ids })
+        continue
+      }
+      await this.putNoteCardsBack(done, from)
+      if (answer.error === 'cannot-write') return { ok: false, refusal: { ...answer, message: `${file} cannot be written.` } }
+      if (answer.error === 'busy' || answer.error === 'conflict') return { ok: false, refusal: { ok: false, error: 'busy', message: `${file} is held or changed while the note was renamed.` } }
+      return { ok: false, refusal: { ok: false, error: 'cannot-write', reason: 'other', place: `${this.name}/boards/${file}`, code: 'BOARD_UPDATE_FAILED', message: `${file} cannot be saved now.` } }
+    }
+    return { ok: true, updated: done.map((d) => d.slot.file) }
+  }
+
+  /** T9, when a rename is refused part way: the cards `repointNoteCards` changed name `from` again, board by board. Best effort. */
+  private async putNoteCardsBack(done: ReadonlyArray<{ slot: Slot; ids: Set<string> }>, from: string): Promise<void> {
+    for (const { slot, ids } of [...done].reverse()) {
+      try {
+        const cur = await this.refresh(slot)
+        if (cur.kind !== 'file' || !cur.read.ok) continue
+        const { board, meta } = cur.read
+        const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: from } : o)) }, { id: meta.id, savedBy: this.device })
+        if (text !== null) await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text }, cur)
+      } catch (e) {
+        console.error(`Yuriful could not put back the note cards of ${slot.file}:`, e)
+      }
+    }
+  }
+
+  /**
+   * N13, Spike 1 Q5: the bytes of an image a note shows, `assetPath` being its path relative to the
+   * note `notePath` (when given) or to the vault folder. Only PNG, JPEG, WebP, GIF and AVIF files inside
+   * the vault folder, never under a hidden folder nor reached through a link leading out of it.
+   */
+  async readNoteAsset(assetPath: string, notePath?: string | null): Promise<NoteAssetResult> {
+    const found = this.notes.resolveVaultImagePath(notePath ?? null, assetPath)
+    if (!found.ok) return found
+    const bytes = await readWaiting(found.fullPath, this.waitMs)
+    if (bytes === 'busy') return { ok: false, reason: 'busy' }
+    if (bytes === null) return { ok: false, reason: 'not-found' }
+    return { ok: true, bytes, mimeType: found.mimeType }
   }
 }

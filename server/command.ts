@@ -32,7 +32,7 @@ import type { ViteDevServer } from 'vite'
 import { cannotWriteSentence } from '../src/persistence/cannotWrite.ts'
 import { CannotWriteError } from './files.ts'
 import { addressedToSelf, createVaultHandler, tokenCookie, vaultKey, vaultTokenCookie } from './handler.ts'
-import { createLiveHub } from './liveHub.ts'
+import { createLiveHub, linkNotes } from './liveHub.ts'
 import { deviceName, findRunning, rememberDevice, rememberedDevice, VaultError } from './local.ts'
 import { QUIET_CLIENT, VITE_CLIENT_PATH } from './quietClient.ts'
 import { Vault, vaultRefusal } from './vault.ts'
@@ -206,6 +206,9 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (!live.upgrade(req, socket, head) && !HOT_RELOAD) socket.destroy()
   })
+  // Slice 5 plan, N14: a note changed, deleted or renamed outside Yuriful is told to every open tab.
+  // The watcher stops with the vault (`vault.close()`).
+  linkNotes(vault, live)
   const handler = createVaultHandler(vault, undefined, live)
   // Rule 28e: the token also goes in a cookie named after this folder's key, which another folder's page does not replace.
   const cookies = [tokenCookie(vault.token), vaultTokenCookie(vaultKey(vault.folder, vault.token), vault.token)]

@@ -13,6 +13,10 @@
  * - An agent's tools (`?role=agent&name=<client>`) only keep the link open, so every tab's header can
  *   say which agents are connected. Each tab hears the list as it connects and whenever it changes.
  *
+ * - Every tab hears what changed in `notes/` (Slice 5, N14, T9): a note changed or created, deleted or
+ *   renamed outside Yuriful (`linkNotes`), or renamed in it (`POST /api/notes/rename`, with the boards
+ *   whose cards followed).
+ *
  * Nothing here reads or writes the folder, and nothing an agent asks is answered from anything but
  * what an open tab said: with no tab, the answer says so.
  */
@@ -25,6 +29,7 @@ import type { WebSocket } from 'ws'
 import type { LiveContext, LiveContextAnswer, LiveLegendEntry, LivePictureAnswer, LivePictureRequest, LiveServerMessage } from '../src/persistence/vaultApi.ts'
 import { LIVE_PATH, PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { refusal } from './handler.ts'
+import type { NoteWatchEvent } from './noteWatcher.ts'
 
 // Required, not imported: `command.ts` is loaded through Vite's module runner (see `mcp.ts`).
 const require = createRequire(import.meta.url)
@@ -42,6 +47,28 @@ export interface LiveHubOptions {
   renderTimeoutMs?: number
 }
 
+/**
+ * What every open tab hears when a note changes (N14, T9). `note-changed`: its Markdown now, also for a
+ * note that appeared. `note-renamed`: `updatedBoards` names the board files whose cards Yuriful made
+ * follow (an in-app rename only; after a rename outside, cards keep the old name and show it missing).
+ */
+export type LiveNoteMessage =
+  | { type: 'note-changed'; path: string; revision: string; content: string; mtimeMs: number }
+  | { type: 'note-deleted'; path: string }
+  | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
+
+/** The message every tab hears for a change the watcher of `notes/` saw outside Yuriful. */
+export function noteMessageOf(event: NoteWatchEvent): LiveNoteMessage {
+  if (event.type === 'deleted') return { type: 'note-deleted', path: event.path }
+  if (event.type === 'renamed') return { type: 'note-renamed', from: event.from, to: event.to }
+  return { type: 'note-changed', path: event.path, revision: event.revision, content: event.content, mtimeMs: event.mtimeMs }
+}
+
+/** N14: every change the vault's watcher of `notes/` sees, told to every open tab. Gives the function that stops it. */
+export function linkNotes(vault: { onNoteEvent(listener: (event: NoteWatchEvent) => void): () => void }, live: Pick<LiveHub, 'broadcastNote'>): () => void {
+  return vault.onNoteEvent((event) => live.broadcastNote(noteMessageOf(event)))
+}
+
 export interface LiveHub {
   /** Answers an upgrade to `/api/live`; false for any other address, which is left to whoever else listens. */
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean
@@ -50,6 +77,8 @@ export interface LiveHub {
   /** A picture drawn by a tab that has the board open. */
   picture(ask: LivePictureRequest, agent?: string | null): Promise<LivePictureAnswer>
   agents(): Array<{ id: string; name: string }>
+  /** Tells every open tab that a note changed (N14, T9). */
+  broadcastNote(message: LiveNoteMessage): void
   /** Ends every link; for a server that stops. */
   close(): void
 }
@@ -122,7 +151,7 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
   /** Increasing even when two moments share a millisecond, so the last one used always wins. */
   const tick = () => (clock = Math.max(clock + 1, Date.now()))
 
-  const send = (socket: WebSocket, message: LiveServerMessage) => {
+  const send = (socket: WebSocket, message: LiveServerMessage | LiveNoteMessage) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
   const agentList = () => [...agents.values()].map((a) => ({ ...a }))
@@ -249,6 +278,10 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
     },
 
     agents: agentList,
+
+    broadcastNote(message) {
+      for (const tab of tabs.values()) send(tab.socket, message)
+    },
 
     close() {
       clearInterval(pinger)

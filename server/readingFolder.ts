@@ -10,8 +10,10 @@
  * It reads the folder's files directly, whether or not Yuriful is running on it, and writes nothing
  * at all (R28): no board, no history, no mark, nothing under `.yuriful/`, no temporary file. It
  * never opens the folder as a vault (`Vault.open` makes folders and takes the device's name); it
- * lists `boards/` and `assets/` and reads each board file once, as it is on disk now (R30). Nothing
- * is kept from one answer to the next.
+ * lists `boards/` and `assets/` and reads each board file once, as it is on disk now (R30). Reading a
+ * board, or one part of it, also reads the notes its cards name, and `find` reads every note in
+ * `notes/` (Slice 5, N11, T11), never following a link out of `notes/`. Nothing is kept from one
+ * answer to the next.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -27,6 +29,7 @@ import type { BoardState } from '../src/model/ops.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFiles } from '../src/model/vaultNames.ts'
 import { listNames, readWaiting } from './files.ts'
+import { noteKey, readSafeNoteFile, realNotesFolder, walkSafeNotesDir } from './notes.ts'
 
 /** What is asked of a folder. `board` is named as R25 names one, `item` as R23 does, `query` is the words of R24 as one string. */
 export type Reading =
@@ -102,8 +105,10 @@ const optionsOf = (file: string, doc: BoardDoc, assets: readonly string[]) => ({
 
 /**
  * What a board gives (R8 to R19): the reading form of the board `doc` held in the board file `file`,
- * `assets` being the names in `assets/`. The one copy of it: `read <board>` prints it, and the vault
- * writes it as the board's reading file (R31, `readingFile.ts`), so the two cannot drift apart.
+ * `assets` being the names in `assets/`. The one copy of it: the vault writes it as the board's reading
+ * file (R31, `readingFile.ts`), and `read <board>` prints it with each note card's words read now added
+ * (T11). In the reading file a note card stays one line naming its file and its first line, so the file
+ * is never out of date after a note is edited while Yuriful is closed.
  */
 export function markdownOf(file: string, doc: BoardDoc, assets: readonly string[]): string {
   return boardToMarkdown(doc, optionsOf(file, doc, assets))
@@ -120,18 +125,100 @@ function chosen(boards: readonly Board[], wanted: string): Extract<Board, { stat
   return board
 }
 
-/** R24 over the boards of `folder` as read: at most `limit` hits, and the files that could not be read, in file-name order. */
+const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+/** The `noteFile` of every note card of `docs` (T11). */
+const noteFilesOf = (docs: readonly BoardDoc[]): string[] =>
+  docs.flatMap((doc) => doc.objects.flatMap((o) => (o.type === 'text' && o.noteFile !== undefined ? [o.noteFile] : [])))
+
+/**
+ * T11: the words of every note the cards of `docs` name, read from `notes/` now, by `noteFile`. A note
+ * that is missing, held, larger than 256 KB or reached through a link leading out of `notes/` is left
+ * out, and its card is read from the words it last showed. Writes nothing.
+ */
+export function noteContentsOf(folder: string, docs: readonly BoardDoc[]): Map<string, string> {
+  const contents = new Map<string, string>()
+  const realNotes = realNotesFolder(folder)
+  if (realNotes === null) return contents
+  for (const noteFile of noteFilesOf(docs)) {
+    if (contents.has(noteFile)) continue
+    const text = readSafeNoteFile(realNotes, noteFile)
+    if (text !== null) contents.set(noteFile, text)
+  }
+  return contents
+}
+
+/** A note in `notes/` that no card of a readable board names, whose words or path hold all the terms (N11). */
+export interface NoteHit {
+  /** Its path under `notes/`. */
+  path: string
+  /** The first line of its words that holds one of the terms, as R26 writes a hit's line; empty when only its path holds them all. */
+  line: string
+}
+
+/** The note card each note on no board is searched as, so that a note is found by the same rule as a card. */
+function noteSearchBoard(rel: string, changed: number, content: string): FindBoard {
+  const card: BoardDoc['objects'][number] = { type: 'text', id: 'note', left: 0, top: 0, angle: 0, text: '', fontSize: 16, width: 200, noteFile: rel }
+  return { file: rel, id: rel, changed, doc: { ...createEmptyDoc(), title: rel.replace(/\.md$/i, ''), objects: [card] }, imageFiles: new Map(), noteContents: new Map([[rel, content]]) }
+}
+
+/**
+ * N11: the notes in `notes/` that no readable board places, searched by the rule of R24 (through
+ * `findIn`, as a card holding the note and titled with its path): most recently changed first, one
+ * hit per note, its words preferred to its path. At most `limit`. Writes nothing.
+ */
+function findInLooseNotes(folder: string, placed: readonly string[], query: string, limit: number): { hits: NoteHit[]; more: boolean } {
+  const realNotes = realNotesFolder(folder)
+  if (realNotes === null) return { hits: [], more: false }
+  const onBoards = new Set(placed.map(noteKey))
+  const searched: FindBoard[] = []
+  for (const f of walkSafeNotesDir(realNotes)) {
+    if (onBoards.has(noteKey(f.rel))) continue
+    const content = readSafeNoteFile(realNotes, f.rel)
+    if (content !== null) searched.push(noteSearchBoard(f.rel, f.stat.mtimeMs, content))
+  }
+  const found = findIn(searched, query, { orderOf: readingOrderOf, limit: Number.MAX_SAFE_INTEGER })
+  // findIn gives a note's path (its "title") before its words; the words win.
+  const byNote = new Map<string, NoteHit>()
+  for (const hit of found.hits) {
+    if (hit.kind === 'text') byNote.set(hit.file, { path: hit.file, line: hit.line })
+    else if (!byNote.has(hit.file)) byNote.set(hit.file, { path: hit.file, line: '' })
+  }
+  const hits = [...byNote.values()]
+  return { hits: hits.slice(0, limit), more: hits.length > limit }
+}
+
+/**
+ * The hits of `find` as text (R26): the boards' hits as `hitsToMarkdown` writes them, and then, before
+ * its closing lines, the notes on no board under `## Notes on no board`.
+ */
+function findText(query: string, found: FoundHits, notSearched: readonly string[], loose: { hits: NoteHit[]; more: boolean }): string {
+  const text = hitsToMarkdown(query, found, notSearched)
+  if (loose.hits.length === 0) return text
+  const parts = text.replace(/\n$/, '').split('\n\n').filter((p) => p !== '*(nothing found)*')
+  const closing = parts.findIndex((p) => p.startsWith('More than ') || p.startsWith('Not searched, because'))
+  const at = closing < 0 ? parts.length : closing
+  const lines = loose.hits.map((h) => `- Note \`notes/${h.path}\`${h.line === '' ? '' : `: ${h.line}`}`)
+  const section = ['## Notes on no board', [...lines, ...(loose.more ? [`More than ${loose.hits.length} notes found. Add a word to narrow it.`] : [])].join('\n')]
+  parts.splice(at, 0, ...section)
+  return `${parts.join('\n\n')}\n`
+}
+
+/** R24 over the boards of `folder` as read: at most `limit` hits, and the files that could not be read, in file-name order. Note cards are searched by their note's words now (T11). */
 function findAmong(folder: string, boards: readonly Board[], query: string, limit: number): FoundHits & { notSearched: string[] } {
   const assets = listNames(path.join(folder, 'assets'))
-  const readable = boards.flatMap((b): FindBoard[] => (b.state === 'ok' ? [{ file: b.file, id: b.id, changed: b.changed, doc: b.doc, imageFiles: imageFilesOf(b.doc, assets) }] : []))
-  const notSearched = boards.flatMap((b) => (b.state === 'ok' ? [] : [b.file])).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const ok = boards.filter((b): b is Extract<Board, { state: 'ok' }> => b.state === 'ok')
+  const noteContents = noteContentsOf(folder, ok.map((b) => b.doc))
+  const readable = ok.map((b): FindBoard => ({ file: b.file, id: b.id, changed: b.changed, doc: b.doc, imageFiles: imageFilesOf(b.doc, assets), noteContents }))
+  const notSearched = boards.flatMap((b) => (b.state === 'ok' ? [] : [b.file])).sort(byName)
   return { ...findIn(readable, query, { orderOf: readingOrderOf, limit }), notSearched }
 }
 
 /**
  * What the board list's search asks (step 4e, point 1): `find` over the folder as it is now, through
- * the code the command's `find` goes through, with `limit` hits at most. Words that give no term read
- * nothing at all. Writes nothing (R28).
+ * the code the command's `find` goes through, with `limit` hits at most. Note cards are found by their
+ * note's words now; a note on no board has nowhere to open in the list and is not given. Words that
+ * give no term read nothing at all. Writes nothing (R28).
  */
 export async function findInFolder(folder: string, query: string, limit: number): Promise<FoundHits & { notSearched: string[] }> {
   if (parseQuery(query).length === 0) return { hits: [], more: false, notSearched: [] }
@@ -150,14 +237,18 @@ async function textOf(given: string, asked: Reading): Promise<string> {
 
   if (asked.command === 'find') {
     const { notSearched, ...found } = findAmong(folder, boards, asked.query, FIND_LIMIT)
-    return hitsToMarkdown(asked.query, found, notSearched)
+    const placed = noteFilesOf(boards.flatMap((b) => (b.state === 'ok' ? [b.doc] : [])))
+    const loose = parseQuery(asked.query).length === 0 ? { hits: [], more: false } : findInLooseNotes(folder, placed, asked.query, FIND_LIMIT)
+    return findText(asked.query, found, notSearched, loose)
   }
 
   const board = chosen(boards, asked.board)
   if (asked.command === 'outline') return outlineOf(board.doc, { order: readingOrderOf(board.doc) })
   const assets = listNames(path.join(folder, 'assets'))
-  if (asked.item === undefined) return markdownOf(board.file, board.doc, assets)
-  const part = partOf(board.doc, asked.item, optionsOf(board.file, board.doc, assets))
+  // T11: a note card is read with its note's words as they are on disk now (the reading file keeps one line).
+  const options = { ...optionsOf(board.file, board.doc, assets), noteContents: noteContentsOf(folder, [board.doc]) }
+  if (asked.item === undefined) return boardToMarkdown(board.doc, options)
+  const part = partOf(board.doc, asked.item, options)
   if (!part.found) throw new Refusal(part.message)
   return part.markdown
 }

@@ -48,6 +48,7 @@ export const OTHER_BOARDS_FILES: readonly string[] = [
   'server/boardGone.test.ts',
   'server/findRoute.rules.test.ts',
   'server/handler.test.ts',
+  'server/notesRoutes.rules.test.ts',
   'server/otherVault.test.ts',
   'server/previews.rules.test.ts',
   'server/vault.test.ts',

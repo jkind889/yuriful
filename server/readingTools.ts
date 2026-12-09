@@ -124,7 +124,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'read_board',
-    lead: 'Reads a whole board as Markdown: each frame is a heading with its cards under it in reading order, every frame and card ends with a line holding its anchor (^id), and the cards in no frame come last.',
+    lead: 'Reads a whole board as Markdown: each frame is a heading with its cards under it in reading order, every frame and card ends with a line holding its anchor (^id), and the cards in no frame come last. A note card gives its file under notes/ and the note’s words as they are on disk now.',
     args: ['board'],
     readOnly: true,
     openWorld: false,
@@ -132,7 +132,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'read_item',
-    lead: 'Reads one frame, with everything under it, or one card of a board, exactly as it stands in read_board, found by its id, its short label code (e.g. K4) or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
+    lead: 'Reads one frame, with everything under it, or one card of a board, exactly as it stands in read_board (a note card with its note’s words as they are on disk now), found by its id, its short label code (e.g. K4) or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
     args: ['board', 'item'],
     readOnly: true,
     openWorld: false,
@@ -140,7 +140,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'find',
-    lead: 'Finds every card, caption, frame name, image name and board title, across all boards, that holds all the given words, in any order and whatever their case. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together. Each hit gives the board, the frame, the anchor (^id) and the first line of it that holds one of the words.',
+    lead: 'Finds every card, caption, frame name, image name and board title, across all boards, that holds all the given words, in any order and whatever their case; a note card is searched by its note’s words on disk now, and notes under notes/ that are on no board are listed after the boards. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together. Each hit gives the board, the frame, the anchor (^id) and the first line of it that holds one of the words.',
     args: ['query'],
     readOnly: true,
     openWorld: false,
