@@ -224,6 +224,22 @@ describe('L7: never in the person’s way', () => {
     await wait()
     expect(other.rendered).toEqual([])
   })
+
+  it('forgets a deleted frame immediately on stored(), so Delete -> Save -> Undo before the delay re-captures it', async () => {
+    const h = harness()
+    h.capture.stored(scene({ frames: [frameA], objects: [inA] }), 'r1')
+    await wait()
+    expect(h.saved).toEqual([{ frameId: 'A', revision: 'r1' }])
+
+    // Delete frame A and save, then Undo and save again before the 1.5s preview delay runs.
+    h.capture.stored(scene({ frames: [], objects: [inA] }), 'r2')
+    h.capture.stored(scene({ frames: [frameA], objects: [inA] }), 'r3')
+    await wait()
+    expect(h.saved).toEqual([
+      { frameId: 'A', revision: 'r1' },
+      { frameId: 'A', revision: 'r3' },
+    ])
+  })
 })
 
 describe('L7: the frame signature', () => {

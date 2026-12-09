@@ -87,6 +87,10 @@ export class PreviewCapture {
   /** A save stored `scene` as revision `revision`. Only remembers it and sets the timer: it never throws and does no work now. */
   stored(scene: Scene, revision: string): void {
     if (this.disposed) return
+    // The server prunes previews of frames absent from a stored board right away, so forget them
+    // immediately rather than waiting for the delayed run (otherwise Delete -> Save -> Undo skips re-capture).
+    const ids = new Set(scene.frames.map((f) => f.id))
+    for (const id of [...this.captured.keys()]) if (!ids.has(id)) this.captured.delete(id)
     this.job = { scene, revision }
     this.schedule()
   }
@@ -135,7 +139,7 @@ export class PreviewCapture {
         if (blob) {
           try {
             await this.deps.save(frame.id, blob, job.revision)
-            this.captured.set(frame.id, signature)
+            if (!this.disposed && this.job === job) this.captured.set(frame.id, signature)
           } catch {
             /* tried again after the next save */
           }
