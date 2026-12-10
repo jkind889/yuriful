@@ -1,0 +1,172 @@
+# Agent canvas, Slice 7: proposals
+
+**Status:** owner decisions settled (spec rules 39 to 50, section 8.1 rules P1 to P12, decisions D8 and D10). **Base:** `spike/agent-canvas-0` at `76468372`. **Reads with:** [the specification](agent-canvas-spec.md) (sections 4.1, 6, 8, 8.1 and 13), [the placement drawings](agent-canvas-placement-questions/make.cjs), [the Slice 6 plan](agent-canvas-slice-6-plan.md) (the live link and the tools this adds to) and [the Slice 5 plan](agent-canvas-slice-5-plan.md) (note cards).
+
+"Spec rule 43" means a rule of the specification. "P4" means a settled rule of spec section 8.1. Plan rules below are A1 to A40.
+
+## What changes for the person using the canvas
+
+- **An agent can suggest changes to your board.** In T3 or a terminal you ask an agent to tidy a frame, fix a typo or add reference cards. Nothing on your board changes. The suggestion appears as a pending layer on the canvas: new cards ghosted where they would go, moves outlined at their destination, removals marked.
+- **A list beside the canvas names each suggestion and why it was made.** You accept or reject one item or the whole proposal. Each accept is one undo step, exactly as if you had made the change yourself.
+- **A suggestion that no longer fits says so.** If you resized a photo the agent wanted to move, that item reads "B was resized since" and cannot be accepted; the rest of the proposal still can.
+- **Proposals wait for you.** They survive a reload, and a board with proposals waiting shows a count in the Boards list and a dot on the Boards button.
+- **An agent is told when a note's file is missing** (P12).
+
+## Decisions made in this plan (reported to the owner; small unless marked)
+
+1. **An agent can propose only while Yuriful is running on the folder.** Otherwise the tool answers `Yuriful is not running on <folder>. Start it to propose changes.` The proposal goes through the server (spec rule 14), so an open tab shows it at once. Writing the file directly while Yuriful is closed can be added later.
+2. **An image is given as a file on this computer.** An agent that has an address downloads the picture first. Fetching from an address by the server arrives with Slice 9, which owns that safety rule (spec rules 54 and 83).
+3. **"Put items in a frame" is a move whose destination is a frame.** The ten kinds of D8 are offered as nine kinds of change; nothing an agent could do is lost.
+4. **"Delete an item" covers images and texts** (a caption goes with its image, a note's last card bins its file, as when you delete by hand). Deleting a frame or a wire is not proposable in the first version.
+5. **A text card may be added as a note card** by naming an existing file under `notes/`, since you can do that by hand with "Add note…".
+6. **The canvas shows marks and numbers; the buttons are in the list.** Each pending item carries a small number on the canvas that matches its row. Accept and Reject are in the list, not on the canvas. Proposed words are read in the list, beside the words that are there now.
+7. **Accept acts on one item or on all that can still be accepted.** There are no tick boxes for picking several; accepting three one by one is three undo steps.
+8. **Undo after Accept takes the change off the board and does not bring the item back as pending.** The proposal's record says accepted.
+9. **An item that needs something another item adds is accepted with it.** A card proposed "in" a frame the same proposal adds reads "Accept with the frame", and both land in one undo step. If that frame was rejected, the card falls back as P10 says.
+10. **A changed line is taken as Markdown reads it.** When an agent changes a text's words, every line it left alone keeps all its formatting; a line it changed loses underline and a font on part of the line, which Markdown cannot hold (spec rule 9). Known limit.
+
+## Rules
+
+### What a proposal is (Step 7a)
+
+- **A1. Stored form (spec rules 39, 49, 50).** One JSON file per proposal at `.yuriful/proposals/<board id>/<proposal id>.json`, outside `local/` so it travels with the folder:
+  `{ v: 1, id, board, author: { kind: 'agent', name }, run, at, reason, base, items }`. `board` is the board's stable id, `run` the id of the agent's session, `at` milliseconds, `reason` one line of 1 to 200 characters, `base` the board's revision when the proposal arrived. An item is `{ n, kind, …, outcome? }` with `n` counted from 1 and `outcome: { state: 'accepted' | 'rejected', at }` once you have decided. A file is rewritten whole and atomically (`server/files.ts`).
+- **A2. The nine kinds of item** and what each stores:
+
+  | Kind | Fields | What the agent saw (`saw`) |
+  | --- | --- | --- |
+  | `add-text` | `words` (Markdown) or `note` (a file under `notes/`), `place?`, `name?` | |
+  | `add-image` | `asset` (file name in `assets/`), `sourceWidth`, `sourceHeight`, `caption?`, `place?`, `name?` | |
+  | `add-frame` | `title`, `width?`, `height?`, `place?`, `name?` | |
+  | `add-wire` | `from`, `to` (frames), `arrow?` | |
+  | `move` | `items` (ids), `place` | each item's position group |
+  | `resize` | `item`, and `times` (0.1 to 10) or `width` (board units) | the item's position group |
+  | `words` | `item` (a text), `words` (Markdown) | the text's words as Markdown |
+  | `delete` | `item` (an image or a text) | the whole record |
+  | `caption` | `image`, `words` | the caption's words, or none |
+
+  `place` is one of `{ in: frame }`, `{ in: frame, after: item }`, `{ below: item }`, `{ beside: item }`, or absent for "wherever it fits" (spec rule 46). A reference is a stored id, or `#name` for something an earlier item of the same proposal adds.
+- **A3. A proposal changes nothing (spec rule 40).** Receiving, listing, showing and rejecting a proposal never change the saved board, the undo history or the save state. Only Accept does, through the editor.
+- **A4. What an agent may send (spec rule 45).** `readDraft(draft, board, lookup)` turns the agent's request into stored items or a list of refusal sentences; one bad item refuses the whole proposal, and every bad item is named. Refused: no changes or more than 100; an unknown kind or field; a target that is not on the board, or a name that fits two frames; a locked target; `move` of a caption alone (`A caption moves with its picture.`); `resize` of a caption, or one that would pass the editor's size limits; `words` on something that is not a text, on a missing note (`<file> is missing, so its words cannot be changed.`, P12), or words the note reader cannot hold (over `MAX_TEXT_LENGTH`); `delete` of a frame or wire; `caption` on something that is not an image; a wire that joins a frame to itself, or one that already exists; an image file that is missing, not an image the editor can import, or over the upload limit. Targets are named as `read_item` names them (`partOf`: id, label code, frame name).
+- **A5. Words are Markdown.** `words` is read by the note reader of Slice 5 (`readNoteMarkdown`, `noteDocToBlocks`), the same grammar the reading tools write. For `words` on an existing text, lines are compared with the text's current Markdown (`lcsStringMatches`): an unchanged line keeps its blocks exactly, a changed or new line is what the reader gives (decision 10).
+
+### Out of date (Step 7a; spec rule 43, P9, P10)
+
+- **A6. Groups of stored fields.** *Position:* `left`, `top`, `angle`; a text's `width`, `height`, `minHeight`, `fontSize`; an image's `scaleX`, `scaleY`, `crop`; a frame's `width`, `height`. *Words:* a text's `text`, `blocks`, `spans`, `headings`, `noteFile`, and for a note card the words of its file. *Look:* `color`, `font`, `align`, `surface`. *Picture:* `assetId`. *Caption:* `captionOf`, `captionSide`, `captionPosition`, `captionBackground`. In no group, never compared: `id`, `code`, `frameId`, `drawnHeight`, `sourceWidth`, `sourceHeight`. `locked` is its own check (A8).
+- **A7. `statusOf(item, board, proposal)`** gives `pending`, `accepted`, `rejected`, or `out-of-date` with one sentence. It is pure, and the tab calls it on its live board, so an edit you have not saved yet counts.
+
+  | Kind | Out of date when | Sentence |
+  | --- | --- | --- |
+  | `move`, `resize` | a target is gone | `B is gone.` |
+  | | a target's position group differs from `saw` | `B was moved since.`, `B was resized since.` or `B was turned since.` (the first that applies of size, then angle, then position) |
+  | `move` into or beside something | that frame or item is gone | `The frame is gone.` / `B is gone.` |
+  | `words` | the text is gone; its words differ from `saw` | `B is gone.` / `B was edited since.`, with your words beside the proposed ones |
+  | `delete` | the item is gone; any compared field differs | `C is gone.` / the sentence of the first group that differs (`C was moved since.`, `C was edited since.`, `C was restyled since.`, `C's picture was replaced since.`) |
+  | `caption` | the image is gone; its caption's words differ from `saw` | `B is gone.` / `B's caption was changed since.`, with yours beside the proposed one |
+  | `add-wire` | a frame is gone; the same wire now exists | `The frame is gone.` / `These frames are already joined.` |
+  | `add-text`, `add-image`, `add-frame` | never | (A9) |
+
+  A change in another group does not put an item out of date: a typo fix survives a colour change, a move survives an edit of the words. A thing the place refers to having moved is not out of date: the item is drawn against its new place.
+- **A8. Locked since.** A target you locked after the proposal arrived is out of date: `B was locked since.`
+- **A9. An addition whose place is gone falls back (P10).** A card proposed below, beside or in something that no longer exists, or that the same proposal offered and you rejected, is placed "wherever it fits" and its row says so: `B is gone, so this goes beside everything else.` It can still be accepted.
+- **A10. How a thing is named in a sentence.** A frame by its name in quotes; a text by its first line, cut at 30 characters, in quotes; an image by its caption's first line, else its file name; with the label code after it when the item has one: `“Pressing notes” (GQ)`.
+
+### Where a proposed item goes (Step 7a; spec rules 46, 47, P3 to P8)
+
+- **A11. One set of pure functions,** in `src/model/proposals/placement.ts`, ported from the prototype the owner chose from ([make.cjs](agent-canvas-placement-questions/make.cjs): `near`, `clear`, `slide`, `firstInReadingOrder`). The scenes drawn for the owner are test fixtures: each function gives the position the chosen drawing shows.
+- **A12. Sizes.** Below B: B's width (P3); a text is wrapped to it and an image scaled to it. Elsewhere a text takes the width new texts get today and an image is scaled as an imported one is at 100% zoom (`fitImageScale`, longest side 480). In a frame, anything wider than the frame's inside is brought down to it. A text's height at a width is measured by the tab (`DomScene.measureRecord`); the pure functions take it as a callback.
+- **A13. The rules.** Below B with the space free: left edges in line, one gap under B (P3). Below B with something there: the first free place going down B's column (P4). Beside B: right of B, tops in line, further right until clear (P5). In a frame: the first gap it fits reading left to right, top to bottom; a full frame keeps its height and the item runs past the bottom edge (P6). Wherever it fits: right of everything on the board, level with the board's top (P7). Several items with the same place are placed one after another, each against those already placed (P8). The gap is one constant, `PLACE_GAP` (24 board units), for the styling pass to tune.
+- **A14. A moved item keeps its size** and is placed by A13 with the board as it would be without it. A `move` of several items places them in the order given (P8).
+- **A15. A wire's ends** are the facing edges: from the right edge to the left edge when the frames are further apart across than down, else bottom to top, turned round when the second frame is to the left or above.
+- **A16. A new frame** is `DEFAULT_FRAME_SCREEN` (640 by 480) unless the agent gives a width and height, each held to the editor's limits.
+- **A17. Positions are worked out when the layer is drawn and fixed when you accept (spec rule 46).** A pending item's position follows the board until then: move B and the card proposed below B follows.
+- **A18. Ownership (spec rule 47).** An accepted addition or move is owned by the frame the existing rule gives it at that moment (`ownerAfterManipulation` on its centre), as if you had put it there. A frame the proposal adds owns nothing by being drawn; cards proposed "in" it are placed inside it and so are owned by it.
+- **A19. In a frame with layout** "below B" and "beside B" mean next after B in the order, and "in" means at the end (spec 8.1). This rule is built in Step 7e, after Slice 8's Step 8b.
+
+### Accepting (Step 7a for the pure part, 7c in the editor; spec rules 42, 44, 45)
+
+- **A20. `acceptItems(scene, items, resolved)`** is pure: it returns the scene with the items applied, given each addition's new id, size and position. What it returns always reads back through `serializeDoc` and `parseDoc` unchanged (spec rules 4 and 45).
+- **A21. One accept action is one undo step,** made in your tab by the editor's own `commit`. Accept all applies every item that can still be accepted, in order, as one step.
+- **A22. Like every command (spec rule 42)** Accept finishes a text edit first, and does nothing before the board has loaded, on a read-only board, while a gesture is unsettled or while a crop is open.
+- **A23. Words on a note card** are saved to the note's file exactly as your own edit would be (spec rule 64).
+- **A24. What each kind does** is what the same action by hand does: a deleted image takes its caption with it; a deleted note card that was the note's last bins the file with the Undo line (T7); a new text is a card on paper as new texts are; a new image keeps its original bytes; a caption is added on the side new captions take.
+- **A25. Proposals do not build on each other (spec rule 44).** Each is checked against the real board. Accepting one may put an item of another out of date by A7.
+- **A26. Dependent items (decision 9).** An item that refers to `#name` of a pending addition is accepted together with it. If that addition was rejected: an addition falls back (A9); a `move` into it, or a wire to it, is out of date (`The frame was not added.`).
+- **A27. The outcome is told to the server** as soon as the step is made (`accepted`) or Reject is pressed (`rejected`). Reject changes nothing on the board and is not an undo step.
+
+### The server and the tools (Step 7b; spec rules 14, 34, 39, 49, 50, 82, P2, P11, P12)
+
+- **A28. Routes,** under the guard every route has: `POST /api/boards/<file>/proposals` takes an agent's draft and answers the stored proposal or the refusal sentences; `GET /api/boards/<file>/proposals?state=pending|all` lists them; `POST /api/boards/<file>/proposals/<id>/outcomes` records `[{ n, state }]` from the tab. A decided item cannot be decided again.
+- **A29. Arrival is announced, not pushed into the board (spec rules 22, 48).** The live link sends every tab `{ type: 'proposals', boardFile }` when a board's proposals change; the tab then asks for the list. Nothing is sent that could reach the board's records.
+- **A30. The Boards list (P11).** Each row of `GET /api/boards` carries `pending`: how many proposals of that board have an undecided item.
+- **A31. Tools.** `propose_changes { board, reason, changes }` and `list_proposals { board?, state? }` in MCP; `propose <board> --reason <line> --file <changes.json>` and `proposals [board] [--all]` on the command line. Both go through the same functions. `propose_changes` is the first tool with `readOnlyHint: false`; its description says that it changes nothing until the owner accepts. An image is given as `file`: a path on this computer, which the tool reads and stores in `assets/` through the existing upload route before it proposes.
+- **A32. What an agent hears (P2).** `list_proposals` gives each item's state: pending, accepted, rejected or out of date with its sentence, worked out by A7 on the saved board. There is nowhere to type a reason for a rejection.
+- **A33. Runs (spec rule 50).** An MCP session makes one run id when it starts and every proposal of that session carries it. Each command-line call is its own run. The author's name is the client's name, as the header shows it (`Codex`), or `Command line`.
+- **A34. A missing note is named as missing (P12)** in `live_context`, `read_board`, `read_item`, `find` and the list under a picture: `Note: notes/Pressing notes.md (missing; last known words)`. The Markdown file beside the board is unchanged.
+- **A35. Content, not instruction (spec rules 34, 82).** Everything `list_proposals` returns carries the content notice. A proposal's reason and words are shown as text and never rendered as HTML or run.
+
+### The pending layer and the list (Steps 7c and 7d; spec rules 41, 48, 49)
+
+- **A36. The layer is drawn over the canvas and is never part of it.** No pending item is a canvas object, a record, a history entry or part of a save, a picture or the reading form. It cannot be selected, dragged or edited (P1), and a press on it goes to whatever is under it. It follows pan, zoom and drags as the label overlay does.
+- **A37. What each kind looks like** (its look is for the styling pass; what is shown is fixed here): an addition is drawn as it will be, faded, at its place; a move as an outline at the destination with a line from the item; a resize as an outline of the new box; a change of words and a caption as a mark on the item; a removal as a crossed mark on the item; a wire as a dashed curve. Each carries its number. An out-of-date item is drawn greyed.
+- **A38. It never interrupts (spec rule 48).** The layer and the list update between gestures and never while a text is being edited; they take no focus and move no selection.
+- **A39. The list** is a panel opened from a button in the header that shows how many items wait on this board. Per proposal: the agent's name, the time, the reason, Accept all, Reject all. Per item: its number, a sentence saying what it does, the proposed words beside the present ones where it changes words, its out-of-date or fallback sentence, Accept, Reject. Pressing a row brings the item into view and highlights its mark; nothing is selected. A switch in the panel hides the layer on the canvas. Decided items leave the list.
+
+  | Input | On a row | On Accept | On Reject |
+  | --- | --- | --- | --- |
+  | Click, Enter or Space | brings the item into view | A21 | A27 |
+  | Board read-only, loading, mid-gesture, mid-crop | brings it into view | does nothing; the button is off | does nothing; the button is off |
+  | Item out of date | brings it into view | off | rejects |
+  | Escape with the panel focused | closes the panel; the focus goes to its button | | |
+
+- **A40. The Boards button (P11)** shows a dot while another board has proposals waiting; the Boards list shows the count beside that board's name.
+
+## Steps (each under about 1,500 lines, each reviewed before the next builds on it)
+
+| Step | Scope | Key files | Depends on |
+| --- | --- | --- | --- |
+| **7a** | Pure model: stored form, `readDraft`, `statusOf`, placement, `acceptItems`, sentences. Tests of rules A1 to A26 first, swept over 200 seeds. | `src/model/proposals/*` | none (alongside 8a) |
+| **7b** | Server store and routes, the live announcement, `pending` on board rows, the two tools in MCP and on the command line, image intake, runs, P12. | `server/proposals.ts`, `server/handler.ts`, `server/vault.ts`, `server/liveHub.ts`, `server/readingTools.ts`, `server/readingCommand.ts`, `server/readingFolder.ts`, `src/persistence/vaultApi.ts` | 7a |
+| **7c** | The tab: fetching and the live message, pending state in the editor, measuring and placing, the layer, Accept and Reject. | `src/persistence/proposalsClient.ts`, `src/editor/Editor.ts`, `src/editor/pendingLayer.ts` | 7a, 7b |
+| **7d** | The panel, the header button and dot, the count in the Boards list, README and Expected behaviour, `e2e/proposals.spec.ts`. | `src/ui/ProposalPanel.tsx`, `src/ui/Header.tsx`, `src/ui/BoardList.tsx`, `src/ui/BoardMenu.tsx`, docs | 7c |
+| **7e** | A19: placing into a frame with layout. | `src/model/proposals/placement.ts`, `src/editor/Editor.ts` | 7d and Slice 8's 8b |
+
+### Step 7a: the functions the tests are written against
+
+All in `src/model/proposals/`, exported from `index.ts`, with no DOM, Fabric or Node import.
+
+```ts
+// types.ts
+export type Place = { in: string; after?: string } | { below: string } | { beside: string }
+export type ProposalItem = /* the nine kinds of A2, each with n and outcome? */
+export interface Proposal { v: 1; id: string; board: string; author: { kind: 'agent'; name: string }; run: string; at: number; reason: string; base: string; items: ProposalItem[] }
+export type ItemStatus = { state: 'pending'; note?: string } | { state: 'accepted' | 'rejected' } | { state: 'out-of-date'; why: string; yours?: string }
+
+// draft.ts
+export interface DraftContext { board: BoardDoc; noteWords(file: string): string | null; images: ReadonlyMap<string, { asset: string; width: number; height: number }> }
+export function readDraft(draft: unknown, ctx: DraftContext): { ok: true; items: ProposalItem[] } | { ok: false; refusals: string[] }
+export function parseProposal(raw: unknown): Proposal | null            // strict; an unreadable file is skipped, never rewritten
+
+// status.ts
+export function statusOf(item: ProposalItem, proposal: Proposal, board: BoardState, noteWords: (file: string) => string | null): ItemStatus
+export function nameOf(record: FrameRecord | ObjectRecord, board: BoardState): string   // A10
+
+// placement.ts
+export const PLACE_GAP = 24
+export function placeBelow(target: Rect, size: Size, others: readonly Rect[]): Point
+export function placeBeside(target: Rect, size: Size, others: readonly Rect[]): Point
+export function placeInFrame(frame: Rect, size: Size, others: readonly Rect[]): Point
+export function placeAnywhere(size: Size, others: readonly Rect[]): Point
+export function wireEdges(from: Rect, to: Rect): { fromEdge: FrameEdge; toEdge: FrameEdge }
+export interface Sizer { textHeight(draft: TextRecord): number }
+export function resolveItems(items: readonly ProposalItem[], proposal: Proposal, board: BoardState, sizer: Sizer, newId: () => string): ResolvedItem[]   // A12 to A18, A9, A26
+
+// accept.ts
+export function acceptItems(board: BoardState, resolved: readonly ResolvedItem[]): BoardState   // A20, A24
+```
+
+The properties the seeded tests hold, over the boards of `opsRules.testkit.ts`: `readDraft` then `statusOf` on the same board is `pending` for every item; after a random edit, exactly the items whose group that edit touched are out of date; `acceptItems` of any pending items reads back through `serializeDoc` and `parseDoc` unchanged and changes no record the items do not name; no placed rectangle comes within `PLACE_GAP` of another on a freeform board; every function is deterministic.
+
+## Stopping rule
+
+A step is done when the full gate passes on the merged commit (`lint`, `typecheck`, `test`, `build`, and `test:e2e` for a step the browser sees) and review reports nothing above low priority. The first reviewer uses the product: a real agent is asked to tidy a real frame, and half of what it proposes is accepted (spec section 17). The second reads the code for anything that can change a board without an accept, lose an outcome or write a board that will not load. What remains is recorded under "Known limits" in the README.

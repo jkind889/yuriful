@@ -1,0 +1,125 @@
+# Agent canvas, Slice 8: frames with layout
+
+**Status:** rules F1 to F7 settled (spec section 9.1, 8 December 2026). Three sizing questions are with the owner (see "Waiting for the owner"); Steps 8a and 8b do not depend on them. **Base:** `spike/agent-canvas-0` at `76468372`. **Reads with:** [the specification](agent-canvas-spec.md) (section 9, rules 56 to 61, and 9.1), [the layout drawings](agent-canvas-layout-questions/make.cjs), [Expected behaviour](expected-behavior.md) (frames, ownership, transforms) and [the engineering reference](engineering-reference.md).
+
+"Spec rule 57" means a rule of the specification. "F4" means a settled rule of spec section 9.1. Plan rules below are Y1 to Y40.
+
+## What changes for the person using the canvas
+
+- **A frame can keep its contents arranged.** Select a frame and choose Column, Grid, Masonry or Rows. What it owns is put in order where it stands, as one undo step, and stays arranged from then on. Freeform stays the default, and a freeform frame behaves exactly as today.
+- **You reorder by dragging.** Drag a card inside the frame and the others make room before you let go. Drag one in from outside and it takes the place it is held over; drag one out and the rest close up.
+- **The frame decides sizes.** A card in a column is as wide as the column. A tilted card keeps its tilt. In masonry and grid, pulling a card's side handle makes it two columns wide.
+- **The frame keeps the height you gave it.** Contents that outgrow it run past the bottom edge; nothing under the frame is pushed.
+
+## Waiting for the owner (drawn and sent 10 December 2026)
+
+1. How many columns a grid or masonry frame has: a number you set, or as many as fit the frame's width.
+2. How tall the rows of a Rows frame are: one height, or a choice of sizes.
+3. What a grid's cells are: equal squares, or rows as tall as their tallest card.
+
+Until they are answered the engine takes the number of columns and the row height as inputs, Grid is not offered, and Step 8c does not start.
+
+## Decisions made in this plan (reported to the owner; small unless marked)
+
+1. **The order of a layout frame's contents is their stacking order.** No second order is stored. Cards in a layout frame never overlap, so the stacking order among them shows nowhere else; the layer list shows them in the order they are arranged.
+2. **A card that runs past the frame's bottom edge still belongs to the frame** (F3). In a layout frame a card leaves only when you drag it out or delete it; in a freeform frame the existing rule is unchanged.
+3. **Arranged positions are stored like card sizes are:** opening a board writes nothing, and a position that differs on this computer (another font, a board an agent made) is corrected on screen and stored with the next save that changes the board.
+4. **A locked card in a layout frame is arranged like the others.** It still cannot be dragged.
+5. **Align and distribute are off** for a selection that holds a card in a layout frame, since the frame would put the cards straight back.
+6. **A layout frame is read in its own order** by the reading tools and the Markdown beside the board, not by rows of where things sit.
+7. **Nothing moves with an animation yet.** Cards jump to their places; easing is for the styling pass.
+
+## Rules
+
+### What is stored (Step 8b; spec rules 56, 57)
+
+- **Y1.** A frame has an optional `layout`: `'column'`, `'grid'`, `'masonry'` or `'rows'`. Absent means freeform. A value this build does not know is dropped on load and the frame is freeform; the board is never refused for it.
+- **Y2.** An image or a text has an optional `span: 2` (F7). It is dropped on load when it is anything else.
+- **Y3. Order.** A layout frame's contents are arranged in the order they stand in `objects`, first to last. A caption is not counted; it goes with its image (spec rule 60).
+- **Y4.** Both fields follow the path `locked` follows: `types.ts`, `parseFrame` and `parseObject` in `doc.ts`, `storable`, the editor's `Meta`, `createFrameProxy` and `toFrameRecord` in `objects.ts`, duplicate and paste, `makeFrame` in the test kit. Operations and the board file need no change (they carry every key). A frame's preview signature includes its `layout`.
+
+### The arrangement (Step 8a, pure; spec rule 56, F1, F2, F5, F6, F7)
+
+- **Y5. One pure function arranges a frame.** `arrange(frame, settings, pieces, fit)` returns a rectangle for each piece, in order. It knows nothing of images, text or captions: `fit(id, width)` gives the size a piece's place takes when its item is fitted to a slot that wide. The editor supplies `fit`; the tests supply a table.
+- **Y6. Inside edge and gaps.** Places start `LAYOUT_PAD` (16) inside the frame's left, top and right edges and are `LAYOUT_GAP` (12) apart. Both are single constants for the styling pass.
+- **Y7. Column.** Every place is as wide as the frame's inside. Places are stacked top to bottom in order.
+- **Y8. Masonry.** `columns` equal columns. Each piece in turn goes to the shortest column, the leftmost when two are equal, under what is already there. A piece with `span: 2` goes to the pair of neighbouring columns whose taller side is lowest, the leftmost pair when equal, and both columns continue under it. With one column, `span` is ignored. This is the prototype the owner chose from ([make.cjs](agent-canvas-layout-questions/make.cjs), `masonry`), and its drawn scenes are test fixtures.
+- **Y9. Rows (F5).** Each piece has an `aspect` (width over height). Pieces fill a row in order at `rowHeight`; the row closes with the piece that brings its width to the frame's inside width or past it. Every row, the last one too, is then scaled so that it fills the inside width exactly, which changes its height. A single leftover piece fills the width by itself. Adding a piece at the end changes only the last row.
+- **Y10. Grid** is added in Step 8c, after the owner's answer.
+- **Y11. A tilted item (F1).** `fitTilted(size, angle, slotWidth)` gives the scale at which the box around the tilted item is exactly `slotWidth` wide, and that box. The item keeps its angle; its place is the box.
+- **Y12. Where a drop lands.** `indexAt(placed, layout, point)` gives the place in the order for something dropped at `point`: before the place that holds the point when the point is in its first half (the upper half in column and masonry, the left half in rows and grid), after it otherwise; when no place holds the point, by the nearest place and the same halves; `0` in an empty frame.
+- **Y13. The frame's reach.** `reachOf(frame, placed)` is the frame's rectangle with its bottom moved down to the bottom of the last place plus `LAYOUT_PAD`, when that is lower. Joining and leaving are judged against the reach (decision 2).
+- **Y14. Arranging twice changes nothing.** `arrange` of its own result, with the same `fit`, gives the same rectangles to the last bit, so undo, redo and loading never drift.
+- **Y15. A side handle's span (F7).** `spanFromWidth(columnWidth, draggedWidth)` is 2 when the dragged width passes one and a half columns, else 1.
+
+### Turning layout on and off (Step 8b; spec rule 58)
+
+- **Y16. On.** The frame's contents are put in the reading order of where they sit now (`readingOrderOf`, the order the reading tools already use), restacked into that order within the stack places they already hold, and arranged. One undo step. Nothing outside the frame moves.
+- **Y17. Off.** The field is removed and nothing moves. One undo step. Sizes, tilts and spans stay as they are.
+- **Y18. From one layout to another.** The order is kept and the contents are arranged again. One undo step.
+- **Y19. The control** is in the frame's panel: Freeform, Column, Masonry, Rows (and Grid from Step 8c). It follows every guard a frame command has: nothing before the board has loaded, on a read-only board, on a locked frame, mid-gesture or mid-crop, and it finishes a text edit first.
+
+### Staying arranged (Step 8b; spec rules 57, 59, 60, F2, F3)
+
+- **Y20. One mechanism.** Every undo step is recorded already arranged: `commit` arranges each layout frame before it takes its snapshot. No command or gesture arranges by itself. By Y14 this costs nothing when nothing changed.
+- **Y21. What `fit` does in the editor.** A text is wrapped to the slot's width, at its own letter size, and its height is measured as cards are measured today (F2); a text with a fixed height keeps that height. An image is scaled to the slot's width. An image with a caption is scaled so that the two together are the slot's width, and they take one place (spec rule 60). A tilted item goes through Y11.
+- **Y22. While a text is edited,** a card that grows moves the ones after it at the points where cards are measured today, without a history step; the step recorded when the edit ends holds them.
+- **Y23. Joining (spec rule 59).** When a drag settles and the existing rule makes a layout frame the owner (judged against the reach, Y13), the item takes the place `indexAt` gives for its centre. Several items dropped together keep their order and go in at that place. A frame moved over loose items still picks nothing up.
+- **Y24. New things.** A text made by clicking in the frame, a paste, a dropped or imported file, each joins at the place `indexAt` gives for where it would have gone. A duplicate goes straight after its source.
+- **Y25. Leaving.** An item dragged so that its centre is outside the reach leaves by the existing rule. It keeps the size and tilt the frame gave it (F2), loses its `span`, and the rest close up in the same step.
+- **Y26. Reordering.** A drag that ends inside the same frame moves the item to the place `indexAt` gives. One undo step.
+- **Y27. Resizing the frame.** The height is the one you set (F3). A change of width arranges the contents again in the same step. A layout frame never releases a member because the member's centre is outside it.
+- **Y28. Deleting a member** closes the rest up in the same step. Deleting the frame leaves its contents where they are, loose, as today.
+- **Y29. Handles (F7 and section 9.1).** A member of a column or rows frame shows no size handles. A member of a masonry or grid frame shows its two side handles only; dragging one sets `span` by Y15 when the drag settles. The turn handle stays on every member, and a turned member is arranged again when the turn settles (Y11).
+- **Y30. A selection of several things** that holds a layout member can be moved; scaling it leaves the layout members at the sizes the frame gives them.
+- **Y31. Loading.** A layout frame is arranged when the board opens, with no history step and without marking the board changed (decision 3). A late font load arranges again under the conditions cards are laid out again today.
+- **Y32. Esc, a lost window, the board going read-only** during any of these gestures put everything back, as `cancelGesture` does today. Undo and redo restore snapshots and arrange nothing.
+- **Y33. Reading (decision 6).** `readingItems` reads a layout frame's cards in stored order.
+
+### Making room while you drag (Step 8c; F4)
+
+- **Y34.** While one or more items are dragged and the dragged centre is over a layout frame's reach, that frame's other members are drawn where they would be if the drag ended now. A layout frame the items came from is drawn closed up.
+- **Y35. Only a preview.** Records, history and saving see none of it: `getDoc` still gives the board as it was when the drag began.
+- **Y36. No flicker.** The place is worked out against the frame arranged without the dragged items, not against the preview, so it changes only when the pointer crosses into another place's half.
+- **Y37.** The dragged items follow the pointer at their own size until release, then take the frame's (Y21).
+- **Y38.** Dragging a frame makes no room anywhere. A locked item cannot be dragged, so it starts none of this.
+- **Y39. The side handles of Y29** are built here, with Grid.
+
+### Rows and scaled text (Step 8d; F5, F6)
+
+- **Y40.** A text gains an optional `scale` (a positive number, absent meaning 1), stored like `span`. In a rows frame a text card is a tile: it keeps its shape and is drawn at the scale its row gives it, letters and all (F6). The scale stays when layout is turned off or the card leaves (spec 9.1). A text card alone in the last row is stretched to the frame's width (F5 with F6). Everything that measures, draws, hits or pictures a text card takes the scale into account; that list is written into the step's brief from the code before it starts.
+
+## Steps (each under about 1,500 lines, each reviewed before the next builds on it)
+
+| Step | Scope | Key files | Depends on |
+| --- | --- | --- | --- |
+| **8a** | Pure arrangement: `arrange` for column, masonry and rows, `fitTilted`, `indexAt`, `reachOf`, `spanFromWidth`. Tests of rules Y5 to Y15 first, swept over 200 seeds, with the owner's drawn scenes as fixtures. | `src/model/frameLayout.ts` | none (alongside 7a) |
+| **8b** | The `layout` and `span` fields, the control, on and off, staying arranged, joining, leaving, reordering at release, handles hidden, loading, reading order. Column and Masonry are offered. | `src/model/types.ts`, `doc.ts`, `frames.ts`, `reading/boardToMarkdown.ts`, `src/editor/objects.ts`, `Editor.ts`, `domScene.ts`, `previewCapture.ts`, `src/ui/Inspector.tsx`, `e2e/frameLayout.spec.ts` | 8a |
+| **8c** | Making room while dragging, side handles and span, Grid, the column and row-height settings as the owner answers. | `src/editor/Editor.ts`, `feedbackLayer.ts`, `objects.ts`, `src/model/frameLayout.ts`, `src/ui/Inspector.tsx` | 8b, the owner's three answers |
+| **8d** | Rows, and the scale on text cards. README and Expected behaviour for the whole slice. | `src/model/types.ts`, `doc.ts`, `sizes.ts`, `src/editor/sceneLayer.ts`, `domScene.ts`, `objects.ts`, `textAdapter.ts`, `renderFrameBitmap.ts`, docs | 8c |
+
+### Step 8a: the functions the tests are written against
+
+All in `src/model/frameLayout.ts` (the existing `layout.ts` is align and distribute and is left alone), with no DOM or Fabric import.
+
+```ts
+export type FrameLayout = 'column' | 'grid' | 'masonry' | 'rows'
+export const LAYOUT_PAD = 16
+export const LAYOUT_GAP = 12
+export interface LayoutSettings { layout: FrameLayout; columns: number; rowHeight: number }
+export interface LayoutPiece { id: string; span?: 2; aspect: number }
+export type Fit = (id: string, width: number) => Size
+export interface Placed { id: string; left: number; top: number; width: number; height: number }
+
+export function arrange(frame: Rect, settings: LayoutSettings, pieces: readonly LayoutPiece[], fit: Fit): Placed[]
+export function fitTilted(size: Size, angle: number, slotWidth: number): { scale: number; box: Size }
+export function indexAt(placed: readonly Placed[], layout: FrameLayout, point: Point): number
+export function reachOf(frame: Rect, placed: readonly Placed[]): Rect
+export function spanFromWidth(columnWidth: number, draggedWidth: number): 1 | 2
+```
+
+`arrange` with `layout: 'grid'` throws until Step 8c. The properties the seeded tests hold: places never overlap and are never closer than `LAYOUT_GAP`; every place lies between the frame's inside left and right edges; the order of places read by the layout's own rule is the order given; `arrange` is deterministic and idempotent (Y14); removing the last piece changes no other place in column and masonry, and only the last row in rows; `indexAt` at the centre of place `i` is `i` or `i + 1`, and inserting at the index it gives and arranging again puts the piece where the point was or beside it.
+
+## Stopping rule
+
+A step is done when the full gate passes on the merged commit (`lint`, `typecheck`, `test`, `build`, and `test:e2e` for a step the browser sees) and review reports nothing above low priority. The first reviewer uses the product: builds a real moodboard frame, switches it through the layouts, drags cards in, out and around, undoes and reloads. The second reads the code for a member moved twice, a frame gaining a member by being moved or resized, a save that can see a half-finished drag, and a board that drifts on reload. What remains is recorded under "Known limits" in the README.
