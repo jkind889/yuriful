@@ -657,11 +657,20 @@ export function randomEdit(rng: Rng, board: BoardState, forcedGroup?: A6Group): 
 
 // ---- Seeded draft generator over opsRules boards -------------------------------------------
 
+/** The thing an object belongs to under T15: a caption's picture, else itself. */
+function thingIds(board: BoardState, id: string): string[] {
+  const rec = board.objects.find((o) => o.id === id)
+  if (rec?.type === 'text' && rec.captionOf !== undefined) return [id, rec.captionOf]
+  const cap = board.objects.find((o) => o.type === 'text' && o.captionOf === id)
+  return cap ? [id, cap.id] : [id]
+}
+
 /**
- * Generates a guaranteed-valid `DraftChange[]` against `board` for seeded property tests.
- * Targets are kept disjoint from deleted items so accepting the whole batch is always well-defined.
- * With `overlap`, rows also overlap (F6): two or more rows on one item (a move, then a resize, then words or
- * two captions), and a move of a frame followed by a card placed below something in that frame.
+ * Generates a guaranteed-valid `DraftChange[]` against `board` for seeded property tests. It obeys T15:
+ * each thing (a picture with its caption) is changed by one row at most, nothing moves with a frame that
+ * also moves, and nothing is placed against a thing a row deletes. With `overlap`, rows also refer to things
+ * other rows change, which T15 allows: a card placed below a picture another row resizes, a frame moved with
+ * a card placed below something in it, its words changed and a wire drawn to it, and two cards with one place.
  */
 export function generateValidDraft(
   rng: Rng,
@@ -678,6 +687,9 @@ export function generateValidDraft(
   for (const o of board.objects) if (o.type === 'text' && o.captionOf) captionByImage.set(o.captionOf, o)
 
   const usedTargets = new Set<string>()
+  const claim = (id: string) => {
+    for (const t of thingIds(board, id)) usedTargets.add(t)
+  }
   const pickPlace = (allowFrame = true): Place | undefined => {
     const opts: Array<() => Place | undefined> = [() => undefined]
     if (allowFrame && board.frames.length > 0) opts.push(() => ({ in: rng.pick(board.frames).id }))
@@ -717,19 +729,20 @@ export function generateValidDraft(
   }
 
   // Wire between two frames not yet joined
+  const wired = new Set((board.wires ?? []).map((w) => `${w.fromFrameId}\u0000${w.toFrameId}`))
   if (board.frames.length >= 2 && rng.chance(0.6)) {
-    const existing = board.wires ?? []
     for (let tries = 0; tries < 8; tries++) {
       const a = rng.pick(board.frames)
       const b = rng.pick(board.frames)
-      if (a.id === b.id) continue
-      if (existing.some((w) => w.fromFrameId === a.id && w.toFrameId === b.id)) continue
+      if (a.id === b.id || wired.has(`${a.id}\u0000${b.id}`)) continue
+      wired.add(`${a.id}\u0000${b.id}`)
       changes.push({ kind: 'add-wire', from: a.id, to: b.id, ...(rng.chance(0.5) && { arrow: true as const }) })
       break
     }
   }
 
   // Move one unlocked non-caption item
+  const moved: string[] = []
   const movable = unlockedNonCaptions.filter((o) => !usedTargets.has(o.id))
   if (movable.length > 0 && rng.chance(0.75)) {
     const target = rng.pick(movable)
@@ -743,7 +756,8 @@ export function generateValidDraft(
             : { beside: rng.pick(refPool).id }
           : null
     if (place) {
-      usedTargets.add(target.id)
+      claim(target.id)
+      moved.push(target.id)
       changes.push({ kind: 'move', items: [target.id], place })
     }
   }
@@ -755,13 +769,15 @@ export function generateValidDraft(
   ]
   if (resizable.length > 0 && rng.chance(0.75)) {
     const target = rng.pick(resizable)
-    usedTargets.add(target.id)
     if (!('type' in target)) {
+      usedTargets.add(target.id)
       changes.push({ kind: 'resize', item: target.id, times: 1.25 })
     } else if (target.type === 'text') {
+      claim(target.id)
       const safeTimes = target.fontSize * 1.2 <= MAX_FONT_SIZE && target.fontSize * 1.2 >= MIN_FONT_SIZE ? 1.2 : 1
       changes.push({ kind: 'resize', item: target.id, times: safeTimes })
     } else {
+      claim(target.id)
       changes.push({ kind: 'resize', item: target.id, times: 1.25 })
     }
   }
@@ -770,82 +786,159 @@ export function generateValidDraft(
   const editableTexts = unlockedTexts.filter((t) => !usedTargets.has(t.id))
   if (editableTexts.length > 0 && rng.chance(0.75)) {
     const target = rng.pick(editableTexts)
-    usedTargets.add(target.id)
+    claim(target.id)
     changes.push({ kind: 'words', item: target.id, words: `Updated **note** ${rng.int(1, 999)}` })
   }
 
   // Caption on one unlocked image (whose caption, if any, is also unlocked)
-  const captionable = unlockedImages.filter((im) => {
-    if (usedTargets.has(im.id)) return false
-    const cap = captionByImage.get(im.id)
-    return !cap || (!cap.locked && !usedTargets.has(cap.id))
-  })
+  const captionable = unlockedImages.filter((im) => !usedTargets.has(im.id) && !captionByImage.get(im.id)?.locked)
   if (captionable.length > 0 && rng.chance(0.75)) {
     const target = rng.pick(captionable)
-    usedTargets.add(target.id)
-    const cap = captionByImage.get(target.id)
-    if (cap) usedTargets.add(cap.id)
+    claim(target.id)
     changes.push({ kind: 'caption', image: target.id, words: `Caption ${rng.int(1, 999)}` })
   }
 
   if (opts.overlap) {
     const isCaption = (o: ObjectRecord) => o.type === 'text' && o.captionOf !== undefined
-    // Several rows on one item: a move, a resize, then words (a text) or two captions (a picture)
+    // A card placed below a picture or card that another row resizes
     const fresh = unlockedNonCaptions.filter((o) => !usedTargets.has(o.id))
     if (fresh.length > 0) {
-      const x = rng.pick(fresh)
-      const refs = board.objects.filter((o) => o.id !== x.id && !isCaption(o))
-      usedTargets.add(x.id)
-      const cap = x.type === 'image' ? captionByImage.get(x.id) : undefined
-      if (cap) usedTargets.add(cap.id)
-      if (refs.length > 0) changes.push({ kind: 'move', items: [x.id], place: rng.chance(0.5) ? { below: rng.pick(refs).id } : { beside: rng.pick(refs).id } })
-      const times = x.type === 'text' ? (x.fontSize * 1.2 <= MAX_FONT_SIZE ? 1.2 : 1) : 1.25
-      changes.push({ kind: 'resize', item: x.id, times })
-      if (x.type === 'text' && !x.noteFile) changes.push({ kind: 'words', item: x.id, words: `Twice **edited** ${rng.int(1, 999)}` })
-      if (x.type === 'image' && (!cap || !cap.locked)) {
-        changes.push({ kind: 'caption', image: x.id, words: `First caption ${rng.int(1, 999)}` })
-        changes.push({ kind: 'caption', image: x.id, words: `Second caption ${rng.int(1, 999)}` })
+      const k = rng.pick(fresh)
+      claim(k.id)
+      const times = k.type === 'text' ? (k.fontSize * 1.2 <= MAX_FONT_SIZE ? 1.2 : 1) : 1.25
+      if (rng.chance(0.5)) {
+        changes.push({ kind: 'add-text', words: `Under ${rng.int(1, 999)}`, place: { below: k.id } })
+        changes.push({ kind: 'resize', item: k.id, times })
+      } else {
+        changes.push({ kind: 'resize', item: k.id, times })
+        changes.push({ kind: 'add-text', words: `Under ${rng.int(1, 999)}`, place: { below: k.id } })
       }
     }
-    // A frame moved away, and a card placed below something that was in it
-    const held = unlockedFrames.filter((f) => !usedTargets.has(f.id) && board.objects.some((o) => o.frameId === f.id && !isCaption(o)))
+    // A frame moved away, a card placed below something in it, words changed inside it and a wire drawn to it
+    const held = unlockedFrames.filter(
+      (f) => !usedTargets.has(f.id) && !moved.some((id) => board.objects.find((o) => o.id === id)?.frameId === f.id) && board.objects.some((o) => o.frameId === f.id && !isCaption(o)),
+    )
     if (held.length > 0) {
       const f = rng.pick(held)
       const outside = board.objects.filter((o) => o.frameId !== f.id && !isCaption(o))
       if (outside.length > 0) {
         usedTargets.add(f.id)
         const member = rng.pick(board.objects.filter((o) => o.frameId === f.id && !isCaption(o)))
-        usedTargets.add(member.id)
         changes.push({ kind: 'move', items: [f.id], place: { beside: rng.pick(outside).id } })
         changes.push({ kind: 'add-text', words: `Below ${rng.int(1, 999)}`, place: { below: member.id } })
+        const inside = unlockedTexts.filter((t) => t.frameId === f.id && !usedTargets.has(t.id))
+        if (inside.length > 0 && rng.chance(0.7)) {
+          const t = rng.pick(inside)
+          claim(t.id)
+          changes.push({ kind: 'words', item: t.id, words: `Inside **moved** ${rng.int(1, 999)}` })
+        }
+        const from = board.frames.find((g) => g.id !== f.id && !wired.has(`${g.id}\u0000${f.id}`))
+        if (from && rng.chance(0.7)) {
+          wired.add(`${from.id}\u0000${f.id}`)
+          changes.push({ kind: 'add-wire', from: from.id, to: f.id })
+        }
       }
+    }
+    // Two cards with one place (P8)
+    const nonCap = board.objects.filter((o) => !isCaption(o))
+    if (nonCap.length > 0) {
+      const ref = rng.pick(nonCap).id
+      changes.push({ kind: 'add-text', words: `Twin A ${rng.int(1, 99)}`, place: { below: ref } })
+      changes.push({ kind: 'add-text', words: `Twin B ${rng.int(1, 99)}`, place: { below: ref } })
     }
   }
 
-  // Delete one unlocked image or text not touched by earlier changes
-  const deletable = board.objects.filter((o) => {
-    if (o.locked || usedTargets.has(o.id)) return false
-    if (o.type === 'image') {
-      const cap = captionByImage.get(o.id)
-      if (cap && usedTargets.has(cap.id)) return false
-    }
-    // Avoid deleting a place reference used by an earlier move in this same draft
-    return !changes.some(
-      (c) =>
-        'place' in c &&
-        c.place !== undefined &&
-        (('below' in c.place && c.place.below === o.id) ||
-          ('beside' in c.place && c.place.beside === o.id) ||
-          ('after' in c.place && c.place.after === o.id)),
-    )
-  })
+  // Delete one unlocked image or text not touched by earlier changes, and nothing a row is placed against
+  const placedAgainst = new Set<string>()
+  for (const c of changes) {
+    if (!('place' in c) || c.place === undefined) continue
+    const p = c.place
+    if ('below' in p) placedAgainst.add(p.below)
+    if ('beside' in p) placedAgainst.add(p.beside)
+    if ('after' in p && p.after !== undefined) placedAgainst.add(p.after)
+  }
+  const deletable = board.objects.filter((o) => !o.locked && thingIds(board, o.id).every((t) => !usedTargets.has(t) && !placedAgainst.has(t)))
   if (deletable.length > 0 && rng.chance(0.6)) {
     const target = rng.pick(deletable)
-    usedTargets.add(target.id)
+    claim(target.id)
     changes.push({ kind: 'delete', item: target.id })
   }
 
   return changes
+}
+
+/**
+ * A draft that breaks T15 on purpose, built on a valid one (`generateValidDraft`), with the numbers of the
+ * rows that break it: a second row on a thing a row already changes (T15a), a card moved with the frame it is
+ * in (T15b), and a card placed against a thing a row deletes (T15c). Null when the board allows none of these.
+ */
+export function generateT15BreakingDraft(
+  rng: Rng,
+  board: BoardState,
+  images: ReadonlyMap<string, { asset: string; width: number; height: number }>,
+): { draft: DraftChange[]; offending: number[] } | null {
+  const draft = generateValidDraft(rng, board, images)
+  const offending: number[] = []
+  const append = (c: DraftChange, bad: boolean) => {
+    draft.push(c)
+    if (bad) offending.push(draft.length)
+  }
+  const isCaption = (o: ObjectRecord) => o.type === 'text' && o.captionOf !== undefined
+  const targets = new Set<string>()
+  const deleted = new Set<string>()
+  for (const c of draft) {
+    const ids = c.kind === 'move' ? c.items : c.kind === 'resize' || c.kind === 'words' || c.kind === 'delete' ? [c.item] : c.kind === 'caption' ? [c.image] : []
+    for (const id of ids) for (const t of thingIds(board, id)) targets.add(t)
+    if (c.kind === 'delete') {
+      deleted.add(c.item)
+      const cap = board.objects.find((o) => o.type === 'text' && o.captionOf === c.item)
+      if (cap && !cap.locked) deleted.add(cap.id)
+    }
+  }
+  const movedOwners = new Set(draft.flatMap((c) => (c.kind === 'move' ? c.items.map((id) => board.objects.find((o) => o.id === id)?.frameId) : [])))
+
+  // T15b: a card moved while its frame moves
+  if (rng.chance(0.6)) {
+    const frames = board.frames.filter((f) => !f.locked && !targets.has(f.id) && !movedOwners.has(f.id))
+    const start = frames.length > 0 ? rng.int(0, frames.length - 1) : 0
+    for (const f of [...frames.slice(start), ...frames.slice(0, start)]) {
+      const members = board.objects.filter((o) => o.frameId === f.id && !o.locked && !isCaption(o) && thingIds(board, o.id).every((t) => !targets.has(t)))
+      const outside = board.objects.filter((o) => o.frameId !== f.id && !isCaption(o) && !deleted.has(o.id))
+      if (members.length === 0 || outside.length === 0) continue
+      const x = rng.pick(members)
+      const away = outside.filter((o) => o.id !== x.id)
+      if (away.length === 0) continue
+      targets.add(f.id)
+      for (const t of thingIds(board, x.id)) targets.add(t)
+      append({ kind: 'move', items: [f.id], place: { beside: rng.pick(outside).id } }, false)
+      append({ kind: 'move', items: [x.id], place: { below: rng.pick(away).id } }, true)
+      break
+    }
+  }
+
+  // T15a: a second row on a thing a row already changes
+  const changed = [...targets].map((id) => board.frames.find((f) => f.id === id) ?? board.objects.find((o) => o.id === id)).filter((r) => r !== undefined)
+  if (changed.length > 0 && rng.chance(0.7)) {
+    const t = rng.pick(changed)
+    if (!('type' in t)) append({ kind: 'resize', item: t.id, times: 1.25 }, true)
+    else if (t.type === 'image') {
+      const cap = board.objects.find((o) => o.type === 'text' && o.captionOf === t.id)
+      const roll = rng.int(0, 3)
+      if (cap?.locked || roll < 2) append({ kind: 'resize', item: t.id, times: 1.25 }, true)
+      else if (cap && roll === 2) append({ kind: 'words', item: cap.id, words: `Caption again ${rng.int(1, 99)}` }, true)
+      else append({ kind: 'caption', image: t.id, words: `Caption again ${rng.int(1, 99)}` }, true)
+    } else if (t.type === 'text' && t.captionOf === undefined) {
+      if (t.noteFile === undefined && rng.chance(0.5)) append({ kind: 'words', item: t.id, words: `Again ${rng.int(1, 99)}` }, true)
+      else append({ kind: 'resize', item: t.id, times: 1 }, true)
+    }
+  }
+
+  // T15c: a card placed against a thing a row deletes
+  if (deleted.size > 0 && (offending.length === 0 || rng.chance(0.5))) {
+    append({ kind: 'add-text', words: `Next to the deleted ${rng.int(1, 99)}`, place: rng.chance(0.5) ? { below: rng.pick([...deleted]) } : { beside: rng.pick([...deleted]) } }, true)
+  }
+
+  return offending.length > 0 ? { draft, offending } : null
 }
 
 // ---- Rubbish for "never throws" tests ------------------------------------------------------

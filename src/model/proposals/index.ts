@@ -40,5 +40,5 @@ export { nameOf, statusOf } from './status.ts'
 export { PLACE_GAP, placeAnywhere, placeBelow, placeBeside, placeInFrame, resolveItems, wireEdges } from './placement.ts'
 export type { Sizer } from './placement.ts'
 
-export { acceptItems, acceptRows } from './accept.ts'
+export { acceptRows } from './accept.ts'
 export type { AcceptResult } from './accept.ts'

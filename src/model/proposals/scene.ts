@@ -12,9 +12,10 @@ import type { ResizePatch } from './types.ts'
 
 /**
  * The board as proposal rows are applied to it, one row at a time (agent canvas Slice 7, rules A12 to A14,
- * A17, A18, A20, A24, F4 to F6). Resolving every pending row and accepting some of them both go through
- * these operations, so "where each record is after the earlier rows" has one description: a later row
- * sees an earlier resize's caption, a moved frame's members once each, and a text's new height.
+ * A17, A18, A20, A24, T12, T15, T17). Resolving rows goes through these operations, so "where each record is
+ * after the earlier rows" has one description: a later row sees an earlier resize's caption, a moved frame's
+ * members, and a text's new height. One proposal changes a thing once (T15), so no operation has to give
+ * meaning to two changes of one thing.
  *
  * Each operation does what the same action by hand does in the editor (A24): ownership after a move or a
  * resize is `ownerAfterManipulation` on the centre (rule O1), a frame resized alone lets go of the members
@@ -24,6 +25,8 @@ import type { ResizePatch } from './types.ts'
  */
 
 const centreOf = (r: Rect): Point => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
+/** No frame is moved together with a card it owns in one row (T15b), so none counts as co-transformed (O1). */
+const NO_FRAMES: ReadonlySet<string> = new Set()
 
 /** A text's height as the tab measures it, or one line of its size when the measure is not a size (A12). */
 export function measureText(sizer: Sizer, rec: TextRecord): number {
@@ -115,9 +118,9 @@ export class Scene {
   }
 
   /** A18: the frame named by "in", while it is on the board; else ownership as by hand (O1) for `box`. */
-  private ownerFor(current: string | undefined, box: Rect, coTransformed: ReadonlySet<string>, placedIn: string | undefined): string | undefined {
+  private ownerFor(current: string | undefined, box: Rect, placedIn: string | undefined): string | undefined {
     if (placedIn !== undefined && this.hasFrame(placedIn)) return placedIn
-    return ownerAfterManipulation(current, centreOf(box), this.frames, coTransformed)
+    return ownerAfterManipulation(current, centreOf(box), this.frames, NO_FRAMES)
   }
 
   /** A caption ends with its picture's owner (`Editor.syncCaptions`). */
@@ -126,6 +129,26 @@ export class Scene {
     const cap = this.captionOf(imageId)
     if (!image || !cap || cap.frameId === image.frameId) return
     this.put(this.withOwner(cap, image.frameId))
+  }
+
+  /**
+   * T17: a picture's caption laid out by the editor's rule (`Editor.positionCaption`): placed with
+   * `captionPlacement`, rewrapped to the width that gives, measured again at that width, and placed again with
+   * the height measured. Called whenever a row changes a caption's words or its picture's box.
+   */
+  private layCaption(imageId: string): void {
+    const image = this.object(imageId)
+    const cap = this.captionOf(imageId)
+    if (!image || !cap) return
+    const bounds = this.boxOf(image)
+    const was = this.boxOf(cap)
+    const box = { width: cap.width, height: was.bottom - was.top, fontSize: cap.fontSize }
+    const first = captionPlacement(bounds, cap.captionSide, box, cap.captionPosition)
+    const rewrapped: TextRecord = { ...cap, width: first.width }
+    const height = cap.height ?? this.measure(rewrapped)
+    const placed = captionPlacement(bounds, cap.captionSide, { ...box, width: first.width, height }, cap.captionPosition)
+    this.put({ ...cap, ...placed })
+    if (cap.height === undefined) this.heights.set(cap.id, height)
   }
 
   private setHeight(rec: TextRecord, height?: number): void {
@@ -139,22 +162,20 @@ export class Scene {
     if (this.taken(rec.id)) return 'It is already on the board.'
     const draft = this.withOwner(copyJson(rec), undefined)
     this.heights.set(draft.id, height)
-    const owned = this.withOwner(draft, this.ownerFor(undefined, this.boxOf(draft), new Set(), placedIn))
+    const owned = this.withOwner(draft, this.ownerFor(undefined, this.boxOf(draft), placedIn))
     this.objects.push(owned)
     return null
   }
 
-  /** A new picture, with its caption under it (a new caption, as `Editor.editCaption` places one). */
-  addImage(rec: ImageRecord, caption: TextRecord | undefined, captionHeight: number | undefined, placedIn: string | undefined): string | null {
+  /** A new picture, with its caption under it (a new caption, as `Editor.editCaption` places one, laid out by T17). */
+  addImage(rec: ImageRecord, caption: TextRecord | undefined, placedIn: string | undefined): string | null {
     if (this.taken(rec.id) || (caption && this.taken(caption.id))) return 'It is already on the board.'
     const draft = this.withOwner(copyJson(rec), undefined)
-    const image = this.withOwner(draft, this.ownerFor(undefined, this.boxOf(draft), new Set(), placedIn))
+    const image = this.withOwner(draft, this.ownerFor(undefined, this.boxOf(draft), placedIn))
     this.objects.push(image)
     if (caption) {
-      const placed = captionPlacement(this.boxOf(image), undefined, { fontSize: caption.fontSize, width: 0, height: 0 })
-      const cap: TextRecord = this.withOwner({ ...copyJson(caption), ...placed, captionOf: image.id }, image.frameId)
-      this.objects.push(cap)
-      this.setHeight(cap, captionHeight)
+      this.objects.push(this.withOwner({ ...copyJson(caption), captionOf: image.id }, image.frameId))
+      this.layCaption(image.id)
     }
     return null
   }
@@ -176,17 +197,17 @@ export class Scene {
 
   /**
    * One thing of a move to (`left`, `top`), as a drag by hand (A14, A24): a frame takes its members and their
-   * captions, each once; a picture takes its caption. `direct` are the things moved in the same row (they are
-   * placed themselves, never carried); `coTransformed` the frames among them, for ownership (O1).
+   * captions, each once; a picture takes its caption. Nothing a row moves is in a frame it also moves (T15b),
+   * so nothing is both placed and carried.
    */
-  moveOne(id: string, left: number, top: number, direct: ReadonlySet<string>, coTransformed: ReadonlySet<string>, placedIn: string | undefined): string | null {
+  moveOne(id: string, left: number, top: number, placedIn: string | undefined): string | null {
     const rec = this.record(id)
     if (!rec) return 'Something it moves is gone.'
     const dx = left - rec.left
     const dy = top - rec.top
     const carried = new Set<string>()
     const carry = (o: ObjectRecord) => {
-      if (carried.has(o.id) || direct.has(o.id)) return
+      if (carried.has(o.id)) return
       carried.add(o.id)
       this.put({ ...o, left: round(o.left + dx), top: round(o.top + dy) })
     }
@@ -199,16 +220,18 @@ export class Scene {
         if (o.type === 'image') {
           const cap = this.captionOf(o.id)
           if (cap) carry(cap)
+          this.layCaption(o.id)
           this.syncCaption(o.id)
         }
       }
       return null
     }
     const moved = { ...rec, left, top } as ObjectRecord
-    this.put(this.withOwner(moved, this.ownerFor(rec.frameId, this.boxOf(moved), coTransformed, placedIn)))
+    this.put(this.withOwner(moved, this.ownerFor(rec.frameId, this.boxOf(moved), placedIn)))
     if (rec.type === 'image') {
       const cap = this.captionOf(id)
       if (cap) carry(cap)
+      this.layCaption(id)
       this.syncCaption(id)
     }
     return null
@@ -236,21 +259,15 @@ export class Scene {
     }
     if (rec.type === 'image') {
       const next: ImageRecord = { ...rec, ...(patch.scaleX !== undefined && { scaleX: patch.scaleX }), ...(patch.scaleY !== undefined && { scaleY: patch.scaleY }) }
-      const owned = this.withOwner(next, this.ownerFor(rec.frameId, this.boxOf(next), new Set(), undefined))
-      this.put(owned)
-      const cap = this.captionOf(id)
-      if (cap) {
-        const capBox = this.boxOf(cap)
-        const placed = captionPlacement(this.boxOf(owned), cap.captionSide, { width: cap.width, height: capBox.bottom - capBox.top, fontSize: cap.fontSize }, cap.captionPosition)
-        this.put({ ...cap, ...placed })
-      }
+      this.put(this.withOwner(next, this.ownerFor(rec.frameId, this.boxOf(next), undefined)))
+      this.layCaption(id)
       this.syncCaption(id)
       return null
     }
     const next: TextRecord = { ...rec }
     for (const k of ['width', 'height', 'minHeight', 'fontSize'] as const) if (patch[k] !== undefined) next[k] = patch[k]!
     this.setHeight(next)
-    this.put(this.withOwner(next, this.ownerFor(rec.frameId, this.boxOf(next), new Set(), undefined)))
+    this.put(this.withOwner(next, this.ownerFor(rec.frameId, this.boxOf(next), undefined)))
     return null
   }
 
@@ -261,6 +278,7 @@ export class Scene {
     const next = withWords(rec, words, this.frames)
     this.setHeight(next)
     this.put(next)
+    if (next.captionOf !== undefined) this.layCaption(next.captionOf)
     return null
   }
 
@@ -283,35 +301,22 @@ export class Scene {
 
   /**
    * A caption's words (A5): the picture's caption as it is here gets them; a picture with none gets a new
-   * caption with the id `newId` (F6: whether a caption exists is decided by this board, not by other rows).
+   * caption with the id `newId`.
    */
   caption(imageId: string, words: string, newId: string | undefined): string | null {
     const image = this.object(imageId)
     if (!image || image.type !== 'image') return 'The picture is gone.'
     const existing = this.captionOf(imageId)
     if (existing) {
-      const next = withWords(existing, words, this.frames)
-      this.setHeight(next)
-      this.put(next)
+      this.put(withWords(existing, words, this.frames))
+      this.layCaption(imageId)
       this.syncCaption(imageId)
       return null
     }
     if (newId === undefined || this.taken(newId)) return 'The caption could not be made.'
-    const cap = newCaption(newId, image, this.boxOf(image), words, this.frames)
-    this.objects.splice(this.objects.indexOf(image) + 1, 0, cap)
-    this.setHeight(cap)
+    this.objects.splice(this.objects.indexOf(image) + 1, 0, newCaption(newId, image, this.boxOf(image), words, this.frames))
+    this.layCaption(imageId)
     return null
-  }
-
-  /** Where frames and objects are now, for `reset` (heights are untouched by a move). */
-  mark(): { frames: FrameRecord[]; objects: ObjectRecord[] } {
-    return { frames: this.frames.slice(), objects: this.objects.slice() }
-  }
-
-  /** Frames and objects back where `mark` found them. */
-  reset(m: { frames: FrameRecord[]; objects: ObjectRecord[] }): void {
-    this.frames.splice(0, this.frames.length, ...m.frames)
-    this.objects = m.objects.slice()
   }
 
   /** The board as it is here; title and appearance as on `board`. */

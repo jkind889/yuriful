@@ -659,7 +659,7 @@ describe('F5: later rows see what earlier rows did', () => {
     const resolved = resolveAll(board, [
       { kind: 'resize', item: 'im', times: 2 },
       { kind: 'add-text', words: 'Under the caption', place: { below: 'cap' } },
-    ])
+    ], makeSizer(30)) // T17: the caption is measured again; the sizer says 30, as stored
     const card = resolved[1] as ResolvedAddText
     // The caption sits under the doubled picture: 200 tall, then the caption gap
     expect(card.box.top).toBeGreaterThan(200 + 30)
@@ -677,7 +677,7 @@ describe('F5: later rows see what earlier rows did', () => {
     const resolved = resolveAll(board, [
       { kind: 'move', items: ['f'], place: { beside: 'q' } },
       { kind: 'add-text', words: 'Under the caption', place: { below: 'c' } },
-    ])
+    ], makeSizer(30)) // T17: the caption is measured again; the sizer says 30, as stored
     const moved = (resolved[0] as ResolvedMove).moves[0]!
     const dx = moved.left - 0
     const dy = moved.top - 0

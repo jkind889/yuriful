@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { parseDoc, serializeDoc, valuesEqual } from '../doc.ts'
-import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
+import { blocksToNoteDoc, noteDocToBlocks, readNoteMarkdown, writeNoteMarkdown } from '../notes/index.ts'
 import type { BoardState } from '../ops.ts'
 import {
   assertValidBoard,
@@ -24,9 +24,10 @@ import { blocksOfText, blocksToMarkdown } from '../reading/blocksToMarkdown.ts'
 import { lcsStringMatches } from '../notes/noteMerge.ts'
 import { withBlocks } from '../textDoc.ts'
 import type { ImageRecord, TextRecord } from '../types.ts'
-import { acceptItems, acceptRows } from './accept.ts'
+import { acceptRows } from './accept.ts'
 import { parseProposal, readDraft } from './draft.ts'
 import {
+  PLACE_GAP,
   placeAnywhere,
   placeBelow,
   placeBeside,
@@ -45,10 +46,15 @@ import {
   rectOf,
 } from './proposals.testkit.ts'
 import { nameOf, statusOf } from './status.ts'
-import { captionOfImage as captionOf, findRecord } from './shared.ts'
+import { additionNamed, captionOfImage as captionOf, findRecord, referencesOf } from './shared.ts'
 import { ownerAfterManipulation } from '../frames.ts'
 import { boxOf } from '../sizes.ts'
-import type { DraftChange, ProposalItem, ResolvedAddFrame, ResolvedAddText, ResolvedItem } from './types.ts'
+import type { DraftChange, Proposal, ProposalItem, ResolvedAddFrame, ResolvedAddText, ResolvedItem } from './types.ts'
+
+/** Accepts `items` of `proposal` (all by default) as the editor does, and returns the next board. */
+function acceptAll(board: BoardState, proposal: Proposal, items: readonly ProposalItem[] = proposal.items, sizer = makeSizer(), newId = makeIdGen()): BoardState {
+  return acceptRows(board, proposal, items.map((i) => i.n), sizer, newId).board
+}
 
 function applyDraft(board: BoardState, draft: DraftChange[], notes: ReadonlyMap<string, string> = new Map(), images: ReadonlyMap<string, { asset: string; width: number; height: number }> = new Map()) {
   const read = readDraft(draft, makeDraftContext(board, notes, images))
@@ -56,8 +62,8 @@ function applyDraft(board: BoardState, draft: DraftChange[], notes: ReadonlyMap<
   if (!read.ok) throw new Error(read.refusals.join('; '))
   const proposal = makeProposal(read.items)
   const resolved = resolveItems(proposal.items, proposal, board, makeSizer(), makeIdGen())
-  const next = acceptItems(board, resolved)
-  assertValidBoard(next, 'acceptItems round-trip')
+  const next = acceptAll(board, proposal)
+  assertValidBoard(next, 'acceptRows round-trip')
   return { proposal, resolved, next }
 }
 
@@ -152,9 +158,9 @@ describe('A5: words replacement preserves unchanged lines and parses changed lin
   })
 })
 
-// ---- A20, A24, A18, A26: every kind applied by acceptItems ---------------------------------
+// ---- A20, A24, A18, A26: every kind applied by acceptRows ---------------------------------
 
-describe('A20/A24: acceptItems applies every proposal kind and round-trips through serializeDoc/parseDoc', () => {
+describe('A20/A24: acceptRows applies every proposal kind and round-trips through serializeDoc/parseDoc', () => {
   it('A20/A24: add-text with note creates a note card with noteFile on paper', () => {
     const { board, notes, images } = makeProposalBoard()
     const { next } = applyDraft(board, [{ kind: 'add-text', note: 'Existing note.md', place: { in: 'f2' } }], notes, images)
@@ -201,8 +207,7 @@ describe('A20/A24: acceptItems applies every proposal kind and round-trips throu
     const proposal = makeProposal(read.items)
 
     // Accept ONLY item 2 (dependent on #refs) -> pulls in item 1 (A26)
-    const resolved = resolveItems([proposal.items[1]!], proposal, board, makeSizer(60), makeIdGen())
-    const next = acceptItems(board, resolved)
+    const next = acceptAll(board, proposal, [proposal.items[1]!], makeSizer(60))
     assertValidBoard(next, 'dependent add-frame + add-text')
 
     const frame = next.frames.find((f) => f.name === 'References')!
@@ -224,19 +229,17 @@ describe('A20/A24: acceptItems applies every proposal kind and round-trips throu
 
   it('A20/A24: move moves an image together with its caption and updates both frameIds', () => {
     const { board, notes, images } = makeProposalBoard()
-    const i1Before = board.objects.find((o) => o.id === 'i1') as ImageRecord
     const c1Before = board.objects.find((o) => o.id === 'c1') as TextRecord
 
     const { next } = applyDraft(board, [{ kind: 'move', items: ['i1'], place: { in: 'f2' } }], notes, images)
     const i1After = next.objects.find((o) => o.id === 'i1') as ImageRecord
     const c1After = next.objects.find((o) => o.id === 'c1') as TextRecord
 
-    const dx = i1After.left - i1Before.left
-    const dy = i1After.top - i1Before.top
     expect(i1After.frameId).toBe('f2')
     expect(c1After.frameId).toBe('f2')
-    expect(c1After.left).toBeCloseTo(c1Before.left + dx, 1)
-    expect(c1After.top).toBeCloseTo(c1Before.top + dy, 1)
+    // T17: the caption is laid out under the picture's new box by the editor's rule (captionPlacement)
+    expect(c1Before.top).toBe(250)
+    expect({ left: c1After.left, top: c1After.top, width: c1After.width }).toEqual({ left: i1After.left, top: i1After.top + 200 + 6, width: 300 })
   })
 
   it('A20/A24: resize updates image scale, text size/width, and frame size', () => {
@@ -307,7 +310,7 @@ describe('A20/A24: acceptItems applies every proposal kind and round-trips throu
     expect(c2!.frameId).toBe('f1')
   })
 
-  it('A3: acceptItems never mutates its input board or resolved list', () => {
+  it('A3: acceptRows never mutates its input board or proposal', () => {
     const { board, notes, images } = makeProposalBoard()
     const read = readDraft(
       [
@@ -320,13 +323,12 @@ describe('A20/A24: acceptItems applies every proposal kind and round-trips throu
     expect(read.ok).toBe(true)
     if (!read.ok) return
     const proposal = makeProposal(read.items)
-    const resolved = resolveItems(proposal.items, proposal, board, makeSizer(), makeIdGen())
     const boardSnap = clone(board)
-    const resolvedSnap = clone(resolved)
+    const proposalSnap = clone(proposal)
 
-    acceptItems(board, resolved)
+    acceptAll(board, proposal)
     expect(board).toEqual(boardSnap)
-    expect(resolved).toEqual(resolvedSnap)
+    expect(proposal).toEqual(proposalSnap)
   })
 })
 
@@ -393,10 +395,10 @@ function touchedExistingIds(board: BoardState, resolved: readonly ResolvedItem[]
   return touched
 }
 
-describe('Seeded properties (200 seeds): acceptItems round-trip, isolation and full determinism', () => {
+describe('Seeded properties (200 seeds): acceptRows round-trip, isolation and full determinism', () => {
   const images = new Map([['/tmp/a.png', { asset: 'a-1234.png', width: 800, height: 600 }]])
 
-  it('A20/A24: acceptItems reads back through serializeDoc/parseDoc unchanged and changes no unreferenced record (200 seeds)', () => {
+  it('A20/A24: acceptRows reads back through serializeDoc/parseDoc unchanged and changes no unreferenced record (200 seeds)', () => {
     for (let seed = 1; seed <= 200; seed++) {
       const rng = createRng(seed + 30_000)
       const seq = generateSequence(seed, 4)
@@ -408,7 +410,7 @@ describe('Seeded properties (200 seeds): acceptItems round-trip, isolation and f
 
       const proposal = makeProposal(read.items)
       const resolved = resolveItems(proposal.items, proposal, board, makeSizer(), makeIdGen(`s${seed}`))
-      const next = acceptItems(board, resolved)
+      const next = acceptAll(board, proposal, proposal.items, makeSizer(), makeIdGen(`s${seed}`))
 
       // Reads back through serializeDoc -> parseDoc unchanged
       const roundTripped = parseDoc(serializeDoc(toBoardDoc(next)))
@@ -474,9 +476,9 @@ describe('Seeded properties (200 seeds): acceptItems round-trip, isolation and f
       const res2 = resolveItems(prop.items, prop, board, makeSizer(), makeIdGen('det'))
       expect(res1, `seed=${seed}: resolveItems`).toEqual(res2)
 
-      const acc1 = acceptItems(board, res1)
-      const acc2 = acceptItems(board, res2)
-      expect(acc1, `seed=${seed}: acceptItems`).toEqual(acc2)
+      const acc1 = acceptRows(board, prop, prop.items.map((i) => i.n), makeSizer(), makeIdGen('det'))
+      const acc2 = acceptRows(board, prop, prop.items.map((i) => i.n), makeSizer(), makeIdGen('det'))
+      expect(acc1, `seed=${seed}: acceptRows`).toEqual(acc2)
 
       // Unused type check: confirm ResolvedAddFrame compiles cleanly when narrowed
       const framesAdded = res1.filter((x): x is ResolvedAddFrame => x.kind === 'add-frame')
@@ -490,8 +492,8 @@ describe('Seeded properties (200 seeds): acceptItems round-trip, isolation and f
 describe('A20 over subsets (200 seeds) and T3: accepting part of a proposal', () => {
   const images = new Map([['/tmp/a.png', { asset: 'a-1234.png', width: 800, height: 600 }]])
 
-  it('A20/F6: accepting any subset of rows drawn together gives each accepted row its effect and no other row any (200 seeds, overlapping rows)', () => {
-    let overlapping = 0
+  it('A20/T12: accepting any subset gives what a proposal holding only those rows gives; each row has its effect and no other row any (200 seeds)', () => {
+    let referring = 0
     for (let seed = 1; seed <= 200; seed++) {
       const rng = createRng(seed + 50_000)
       const seq = generateSequence(seed, 4)
@@ -500,45 +502,61 @@ describe('A20 over subsets (200 seeds) and T3: accepting part of a proposal', ()
       if (!read.ok) throw new Error(`seed=${seed}: ${read.refusals.join('; ')}`)
       const proposal = makeProposal(read.items)
       const sizer = makeSizer()
-      const resolved = resolveItems(proposal.items, proposal, board, sizer, makeIdGen(`u${seed}`))
-      const targets = resolved.flatMap((r) => (r.kind === 'move' ? r.moves.map((m) => m.id) : r.kind === 'resize' || r.kind === 'words' ? [r.id] : r.kind === 'caption' ? [r.imageId] : []))
-      if (new Set(targets).size < targets.length) overlapping++
-      const accept = resolved.map((r) => r.n).filter(() => rng.chance(0.5))
-      const byN = new Map(resolved.map((r) => [r.n, r]))
+      const accept = proposal.items.map((i) => i.n).filter(() => rng.chance(0.5))
       const wanted = new Set<number>()
-      const pull = (n: number) => {
-        if (wanted.has(n)) return
-        wanted.add(n)
-        for (const d of byN.get(n)!.dependsOn ?? []) pull(d)
+      const pull = (item: ProposalItem) => {
+        if (wanted.has(item.n)) return
+        wanted.add(item.n)
+        for (const ref of referencesOf(item)) {
+          const dep = additionNamed(proposal, ref)
+          if (dep && !dep.outcome) pull(dep)
+        }
       }
-      for (const n of accept) pull(n)
+      for (const n of accept) pull(proposal.items.find((i) => i.n === n)!)
       const order = [...wanted].sort((a, b) => a - b)
-      const result = acceptRows(board, resolved, accept, sizer)
+      const ids = () => makeIdGen(`x${seed}`)
+      const result = acceptRows(board, proposal, accept, sizer, ids())
       const at = `seed=${seed} accept=[${accept}]`
 
+      // T12: the same as accepting everything of a proposal that holds only those rows and their dependencies
+      const only = makeProposal(proposal.items.filter((i) => wanted.has(i.n)))
+      const alone = acceptRows(board, only, only.items.map((i) => i.n), sizer, ids())
+      expect(result.board, `${at}: the same board as the proposal of those rows alone`).toEqual(alone.board)
+      expect(result.applied, `${at}: the same rows applied`).toEqual(alone.applied)
       // Every accepted row (and each #name addition it needs) is applied or reported; no other row is.
       expect([...result.applied, ...result.notApplied.map((x) => x.n)].sort((a, b) => a - b), `${at}: accounted`).toEqual(order)
       expect(result.notApplied, `${at}: every row applies`).toEqual([])
 
+      const rows = resolveItems(proposal.items.filter((i) => wanted.has(i.n)), proposal, board, sizer, ids())
+      const changed = new Set(rows.flatMap((r) => (r.kind === 'move' ? r.moves.map((m) => m.id) : r.kind === 'resize' || r.kind === 'words' ? [r.id] : r.kind === 'caption' ? [r.imageId] : [])))
+      if (proposal.items.some((i) => wanted.has(i.n) && 'place' in i && i.place && Object.values(i.place).some((ref) => changed.has(ref as string)))) referring++
+      const inFrameOf = (item: ProposalItem): string | undefined => {
+        const place = 'place' in item ? item.place : undefined
+        if (!place || !('in' in place)) return undefined
+        if (!place.in.startsWith('#')) return place.in
+        const added = additionNamed(proposal, place.in)
+        const row = rows.find((r) => r.n === added?.n)
+        return row?.kind === 'add-frame' ? row.record.id : undefined
+      }
+
       // Each row's effect, on the board with the accepted rows before it applied
-      const prefix = (k: number) => acceptRows(board, resolved, order.filter((n) => n <= k), sizer).board
       let before = board
-      for (const n of order) {
-        const r = byN.get(n)!
-        const after = prefix(n)
+      for (const r of rows) {
+        const item = proposal.items.find((i) => i.n === r.n)!
+        const after = acceptRows(board, proposal, order.filter((n) => n <= r.n), sizer, ids()).board
         const obj = (id: string) => after.objects.find((o) => o.id === id)
-        const hasFrame = (id: string | undefined) => id !== undefined && before.frames.some((f) => f.id === id)
-        const ownerByHand = (current: string | undefined, box: { left: number; top: number; right: number; bottom: number }, co: ReadonlySet<string>) =>
-          ownerAfterManipulation(current, { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, after.frames, co)
-        const row = `${at} row ${n} (${r.kind})`
+        const live = (id: string | undefined) => id !== undefined && before.frames.some((f) => f.id === id)
+        const ownerByHand = (current: string | undefined, box: { left: number; top: number; right: number; bottom: number }) =>
+          ownerAfterManipulation(current, { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, after.frames, new Set())
+        const row = `${at} row ${r.n} (${r.kind})`
         switch (r.kind) {
           case 'add-text':
           case 'add-image': {
             const rec = obj(r.record.id)!
             expect(rec, `${row}: made`).toBeDefined()
-            expect({ left: rec.left, top: rec.top }, `${row}: at its drawn place`).toEqual({ left: r.record.left, top: r.record.top })
-            const owner = r.placedIn !== undefined && hasFrame(r.placedIn) ? r.placedIn : ownerByHand(undefined, r.box, new Set())
-            expect(rec.frameId, `${row}: owner`).toBe(owner)
+            expect({ left: rec.left, top: rec.top }, `${row}: at its place`).toEqual({ left: r.record.left, top: r.record.top })
+            const placedIn = inFrameOf(item)
+            expect(rec.frameId, `${row}: owner`).toBe(live(placedIn) ? placedIn : ownerByHand(undefined, r.box))
             if (r.kind === 'add-text') expect(markdownOfText(rec as TextRecord), `${row}: words`).toBe(markdownOfText(r.record))
             if (r.kind === 'add-image' && r.caption) expect(captionOf(after, rec.id)?.text, `${row}: caption`).toBe(r.caption.text)
             break
@@ -550,14 +568,13 @@ describe('A20 over subsets (200 seeds) and T3: accepting part of a proposal', ()
             expect((after.wires ?? []).find((w) => w.id === r.record.id), `${row}: made`).toEqual(r.record)
             break
           case 'move': {
-            const co = new Set(r.moves.filter((m) => hasFrame(m.id)).map((m) => m.id))
             for (const m of r.moves) {
               const rec = obj(m.id) ?? after.frames.find((f) => f.id === m.id)!
-              expect({ left: rec.left, top: rec.top }, `${row}: ${m.id} at its drawn place`).toEqual({ left: m.left, top: m.top })
+              expect({ left: rec.left, top: rec.top }, `${row}: ${m.id} at its place`).toEqual({ left: m.left, top: m.top })
               if (!('type' in rec)) continue
               const was = before.objects.find((o) => o.id === m.id)!
-              const owner = r.placedIn !== undefined && hasFrame(r.placedIn) ? r.placedIn : ownerByHand(was.frameId, boxOf(rec, toBoardDoc(after)), co)
-              expect(rec.frameId, `${row}: ${m.id} owner`).toBe(owner)
+              const placedIn = inFrameOf(item)
+              expect(rec.frameId, `${row}: ${m.id} owner`).toBe(live(placedIn) ? placedIn : ownerByHand(was.frameId, boxOf(rec, toBoardDoc(after))))
             }
             break
           }
@@ -598,14 +615,12 @@ describe('A20 over subsets (200 seeds) and T3: accepting part of a proposal', ()
             : r.kind === 'caption' && r.newCaptionId !== undefined
               ? [r.newCaptionId]
               : []
-      const appliedRows = resolved.filter((r) => wanted.has(r.n))
-      const allowedNew = new Set(appliedRows.flatMap(madeBy))
-      const ids = [...next.frames, ...next.objects, ...(next.wires ?? [])].map((x) => x.id)
-      for (const id of ids) {
+      const allowedNew = new Set(rows.flatMap(madeBy))
+      for (const id of [...next.frames, ...next.objects, ...(next.wires ?? [])].map((x) => x.id)) {
         if (findRecord(board, id) || (board.wires ?? []).some((w) => w.id === id)) continue
         expect(allowedNew.has(id), `${at}: ${id} made only by an accepted row`).toBe(true)
       }
-      const touched = touchedExistingIds(board, appliedRows)
+      const touched = touchedExistingIds(board, rows)
       for (const o of board.objects) if (!touched.has(o.id)) expect(next.objects.find((x) => x.id === o.id), `${at}: untouched ${o.id}`).toEqual(o)
       for (const f of board.frames) if (!touched.has(f.id)) expect(next.frames.find((x) => x.id === f.id), `${at}: untouched ${f.id}`).toEqual(f)
 
@@ -613,7 +628,7 @@ describe('A20 over subsets (200 seeds) and T3: accepting part of a proposal', ()
       expect(back, `${at}: parseDoc`).not.toBeNull()
       expect(boardStateEqual(back!, next), `${at}: round-trip equality`).toBe(true)
     }
-    expect(overlapping, 'drafts with two rows on one item').toBeGreaterThan(50)
+    expect(referring, 'accepted subsets with a row placed against a thing another accepted row changes').toBeGreaterThan(30)
   })
 
   it('T3: an item accepted after its #name frame was accepted lands in the frame that addition made', () => {
@@ -628,14 +643,14 @@ describe('A20 over subsets (200 seeds) and T3: accepting part of a proposal', ()
     if (!read.ok) throw new Error(read.refusals.join('; '))
     const proposal = makeProposal(read.items)
     const frameOnly = resolveItems([proposal.items[0]!], proposal, board, makeSizer(60), makeIdGen('a'))
-    const afterFrame = acceptItems(board, frameOnly)
+    const afterFrame = acceptAll(board, proposal, [proposal.items[0]!], makeSizer(60), makeIdGen('a'))
     const made = (frameOnly[0] as ResolvedAddFrame).record.id
     const later = makeProposal(
       proposal.items.map((item) => (item.n === 1 ? { ...item, outcome: { state: 'accepted' as const, at: 1_765_000_001_000, made } } : item)),
     )
     const text = resolveItems([later.items[1]!], later, afterFrame, makeSizer(60), makeIdGen('b'))
     expect(text.map((r) => r.kind)).toEqual(['add-text'])
-    const next = acceptItems(afterFrame, text)
+    const next = acceptAll(afterFrame, later, [later.items[1]!], makeSizer(60), makeIdGen('b'))
     expect(next.frames.map((f) => f.id)).toEqual([made])
     expect(next.objects.find((o) => o.type === 'text')!.frameId).toBe(made)
   })
@@ -816,7 +831,7 @@ describe('T11: underline and a font on part of a line survive an agent’s edit'
       if (!read.ok) throw new Error(`seed=${seed}: ${read.refusals.join('; ')}`)
       const proposal = makeProposal(read.items)
       const board = makeBoard({ objects: [rec] })
-      const next = acceptItems(board, resolveItems(proposal.items, proposal, board, makeSizer(), makeIdGen()))
+      const next = acceptAll(board, proposal)
       const back = parseDoc(serializeDoc(toBoardDoc(next)))
       expect(back, `seed=${seed}: parseDoc`).not.toBeNull()
       expect(boardStateEqual(back!, next), `seed=${seed}: round trip`).toBe(true)
@@ -882,14 +897,14 @@ describe('A24: delete of an image whose caption is locked', () => {
     const later = clone(board)
     ;(later.objects[1] as TextRecord).locked = true
     expect(statusOf(proposal.items[0]!, proposal, later, () => null)).toEqual({ state: 'out-of-date', why: "“Caption cap”'s caption was locked since." })
-    const next = acceptItems(later, resolveItems(proposal.items, proposal, later, makeSizer(), makeIdGen()))
+    const next = acceptAll(later, proposal)
     expect(next.objects.map((o) => [o.id, o.type === 'text' ? o.captionOf : 'image'])).toEqual([['cap', undefined]])
   })
 })
 
-// ---- Fix round: F3 links in an agent's words, F9 blank paragraphs ----------------------------
+// ---- Fix round: F3 links in an agent's words (blank paragraphs: S5/T16 below) ------------------
 
-describe('F3/F9: links and blank paragraphs survive an agent’s edit', () => {
+describe('F3: links survive an agent’s edit', () => {
   const frame = makeFrame('f1', { name: 'Sleeves', left: 0, top: 0, width: 400, height: 300 })
   const accept = (rec: TextRecord, words: string) => {
     const { next } = applyDraft(makeBoard({ frames: [frame], objects: [rec] }), [{ kind: 'words', item: rec.id, words }])
@@ -938,13 +953,6 @@ describe('F3/F9: links and blank paragraphs survive an agent’s edit', () => {
     })
   })
 
-  it('F9: blank paragraphs between unchanged lines are kept when a line elsewhere changes', () => {
-    const rec = makeCompactText('t', { text: 'One\n\nTwo\nThree', left: 600, width: 300 })
-    expect(markdownOfText(rec)).toBe('One\n\nTwo\n\nThree')
-    expect(accept(rec, 'One\n\nTwo\n\nFour').text).toBe('One\n\nTwo\nFour')
-    // A blank paragraph next to a line the agent removed goes with it
-    expect(accept(rec, 'One\n\nThree').text).toBe('One\nThree')
-  })
 })
 
 // ---- Fix round: F4 one owner for a picture and its caption; F6 accepting some rows -------------
@@ -971,63 +979,274 @@ describe('F4: resizing keeps a picture and its caption with one owner, by the ru
   })
 })
 
-describe('F6: accepting some rows does what those rows say, whatever the others were', () => {
-  const resolveAll = (board: BoardState, draft: DraftChange[]) => {
-    const read = readDraft(draft, makeDraftContext(board))
-    if (!read.ok) throw new Error(read.refusals.join('; '))
-    const proposal = makeProposal(read.items)
-    return resolveItems(proposal.items, proposal, board, makeSizer(), makeIdGen())
+describe('S2/T12: accepting some rows gives what a proposal holding only those rows would give', () => {
+  const read = (board: BoardState, draft: DraftChange[]) => {
+    const res = readDraft(draft, makeDraftContext(board))
+    if (!res.ok) throw new Error(res.refusals.join('; '))
+    return makeProposal(res.items)
   }
 
-  it('F6: of two caption rows on an uncaptioned picture, accepting only the second makes a caption with its words; both: the later wins', () => {
-    const im = makeImage('im', { left: 0, top: 0, sourceWidth: 200, sourceHeight: 100 })
-    const board = makeBoard({ objects: [im] })
-    const resolved = resolveAll(board, [
-      { kind: 'caption', image: 'im', words: 'First words' },
-      { kind: 'caption', image: 'im', words: 'Second words' },
+  it('T12: a card proposed below K, accepted without the resize of K, goes below K as K is, not below the bottom the resize would give it', () => {
+    const k = makeImage('k', { left: 0, top: 0, sourceWidth: 200, sourceHeight: 100 })
+    const board = makeBoard({ objects: [k] })
+    const proposal = read(board, [
+      { kind: 'resize', item: 'k', times: 2 },
+      { kind: 'add-text', words: 'Under K', place: { below: 'k' } },
     ])
-    const second = acceptRows(board, resolved, [2], makeSizer())
-    expect(second.applied).toEqual([2])
-    expect(second.notApplied).toEqual([])
-    const captions = second.board.objects.filter((o): o is TextRecord => o.type === 'text' && o.captionOf === 'im')
-    expect(captions.map((c) => c.text)).toEqual(['Second words'])
-    const both = acceptRows(board, resolved, [1, 2], makeSizer())
-    expect(both.applied).toEqual([1, 2])
-    expect(both.board.objects.filter((o): o is TextRecord => o.type === 'text' && o.captionOf === 'im').map((c) => c.text)).toEqual(['Second words'])
+    const drawn = resolveItems(proposal.items, proposal, board, makeSizer(), makeIdGen('d'))[1] as ResolvedAddText
+    expect(drawn.record.top).toBe(200 + PLACE_GAP) // drawn below K as the resize would leave it
+    const result = acceptRows(board, proposal, [2], makeSizer(), makeIdGen('a'))
+    expect(result.applied).toEqual([2])
+    expect(result.notApplied).toEqual([])
+    const card = result.board.objects.find((o) => o.type === 'text')!
+    expect({ left: card.left, top: card.top }).toEqual({ left: 0, top: 100 + PLACE_GAP })
   })
 
-  it('F6: a card accepted without the row that moved a frame away keeps its drawn place and is owned as the board now is', () => {
-    const f = makeFrame('f', { name: 'Spread', left: 0, top: 0, width: 600, height: 400 })
-    const anchor = makeImage('a', { left: 40, top: -120, sourceWidth: 200, sourceHeight: 100 })
-    const far = makeImage('far', { left: 2000, top: 0, sourceWidth: 100, sourceHeight: 100 })
-    const board = makeBoard({ frames: [f], objects: [anchor, far] })
-    const resolved = resolveAll(board, [
-      { kind: 'move', items: ['f'], place: { beside: 'far' } },
-      { kind: 'add-text', words: 'Under the anchor', place: { below: 'a' } },
+  it('T12: of two cards proposed below B, the second accepted alone goes straight below B', () => {
+    const b = makeImage('b', { left: 0, top: 0, sourceWidth: 200, sourceHeight: 100 })
+    const board = makeBoard({ objects: [b] })
+    const proposal = read(board, [
+      { kind: 'add-text', words: 'First under B', place: { below: 'b' } },
+      { kind: 'add-text', words: 'Second under B', place: { below: 'b' } },
     ])
-    const drawn = resolved[1] as ResolvedAddText
-    expect(drawn.record.frameId).toBeUndefined() // drawn with the frame moved away
-    const result = acceptRows(board, resolved, [2], makeSizer())
-    expect(result.applied).toEqual([2])
-    const card = result.board.objects.find((o) => o.id === drawn.record.id)!
-    expect({ left: card.left, top: card.top }).toEqual({ left: drawn.record.left, top: drawn.record.top })
+    const all = resolveItems(proposal.items, proposal, board, makeSizer(), makeIdGen('d'))
+    expect((all[1] as ResolvedAddText).record.top).toBeGreaterThan((all[0] as ResolvedAddText).box.bottom) // drawn below the first
+    const result = acceptRows(board, proposal, [2], makeSizer(), makeIdGen('a'))
+    const card = result.board.objects.find((o) => o.type === 'text')!
+    expect(card.text).toBe('Second under B')
+    expect({ left: card.left, top: card.top }).toEqual({ left: 0, top: 100 + PLACE_GAP })
+  })
+
+  it('T12: a card accepted without the row that moved a frame away is placed and owned as the board is', () => {
+    const f = makeFrame('f', { name: 'Spread', left: 0, top: 0, width: 600, height: 400 })
+    const inside = makeImage('a', { frameId: 'f', left: 40, top: 40, sourceWidth: 200, sourceHeight: 100 })
+    const far = makeImage('far', { left: 2000, top: 0, sourceWidth: 100, sourceHeight: 100 })
+    const board = makeBoard({ frames: [f], objects: [inside, far] })
+    const proposal = read(board, [
+      { kind: 'move', items: ['f'], place: { beside: 'far' } },
+      { kind: 'add-text', words: 'Under the picture', place: { below: 'a' } },
+    ])
+    const result = acceptRows(board, proposal, [2], makeSizer(), makeIdGen('a'))
+    const card = result.board.objects.find((o) => o.type === 'text')!
+    expect({ left: card.left, top: card.top }).toEqual({ left: 40, top: 140 + PLACE_GAP })
     expect(card.frameId).toBe('f')
     expect(result.board.frames[0]).toEqual(f)
   })
 
-  it('F6: an accepted row that cannot be applied is reported, never dropped silently', () => {
+  it('T12/A26: a #name addition an accepted row depends on is accepted with it', () => {
+    const board = makeBoard({ objects: [makeImage('b', { left: 0, top: 0, sourceWidth: 200, sourceHeight: 100 })] })
+    const proposal = read(board, [
+      { kind: 'add-frame', title: 'Moodboard', name: 'mood' },
+      { kind: 'add-text', words: 'Loose' },
+      { kind: 'add-text', words: 'Inside', place: { in: '#mood' } },
+    ])
+    const result = acceptRows(board, proposal, [3], makeSizer(), makeIdGen('a'))
+    expect(result.applied).toEqual([1, 3])
+    expect(result.board.frames.map((fr) => fr.name)).toEqual(['Moodboard'])
+    expect(result.board.objects.find((o) => o.type === 'text')!.frameId).toBe(result.board.frames[0]!.id)
+  })
+
+  it('T12: an accepted row that cannot be applied is reported, never dropped silently', () => {
     const im = makeImage('im', { left: 0, top: 0, sourceWidth: 200, sourceHeight: 100 })
     const t = makeCompactText('t', { left: 400, top: 0 })
     const board = makeBoard({ objects: [im, t] })
-    const resolved = resolveAll(board, [
+    const proposal = read(board, [
       { kind: 'delete', item: 't' },
       { kind: 'caption', image: 'im', words: 'Words' },
     ])
     const gone = clone(board)
     gone.objects = gone.objects.filter((o) => o.id !== 't')
-    const result = acceptRows(gone, resolved, [1, 2, 7], makeSizer())
+    const result = acceptRows(gone, proposal, [1, 2, 7], makeSizer(), makeIdGen('a'))
     expect(result.applied).toEqual([2])
-    expect(result.notApplied.map((x) => x.n)).toEqual([1, 7])
-    for (const x of result.notApplied) expect(x.why.length).toBeGreaterThan(0)
+    expect(result.notApplied).toEqual([
+      { n: 1, why: 'It is already gone.' },
+      { n: 7, why: 'The proposal has no change 7.' },
+    ])
+  })
+})
+
+describe('S3/T17: a caption is laid out by the editor’s own rule', () => {
+  const read = (board: BoardState, draft: DraftChange[]) => {
+    const res = readDraft(draft, makeDraftContext(board))
+    if (!res.ok) throw new Error(res.refusals.join('; '))
+    return makeProposal(res.items)
+  }
+
+  it('T17: a caption above a picture that grows with new words keeps its bottom where it was and stays clear of the picture', () => {
+    const im = makeImage('im', { left: 0, top: 40, sourceWidth: 200, sourceHeight: 100 })
+    const cap = makeCaption('cap', 'im', { captionSide: 'top', left: 0, top: 14, width: 200, fontSize: 16, text: 'Short', drawnHeight: 20 })
+    const board = makeBoard({ objects: [im, cap] })
+    const sizer = { textHeight: (t: TextRecord) => (t.text.startsWith('Long') ? 215.6 : 20) }
+    const proposal = read(board, [{ kind: 'caption', image: 'im', words: 'Long words about the sleeve' }])
+    const next = acceptRows(board, proposal, [1], sizer, makeIdGen()).board
+    const after = next.objects.find((o) => o.id === 'cap')!
+    expect({ left: after.left, top: after.top }).toEqual({ left: 0, top: -181.6 })
+    expect(after.top + 215.6 + 6).toBe(40) // its bottom, a caption gap above the picture
+  })
+
+  it('T17: a picture resized narrower rewraps its caption, measured again, and a card placed below the caption clears it', () => {
+    const k = makeImage('k', { left: 0, top: 0, scaleX: 1, scaleY: 1, sourceWidth: 240, sourceHeight: 160 })
+    const cap = makeCaption('cap', 'k', { left: 0, top: 166, width: 240, fontSize: 16, text: 'Matte blue and white cover with liner notes', drawnHeight: 40 })
+    const board = makeBoard({ objects: [k, cap] })
+    const sizer = { textHeight: (t: TextRecord) => (t.captionOf !== undefined ? (t.width <= 120 ? 160 : 40) : 30) }
+    const proposal = read(board, [
+      { kind: 'resize', item: 'k', width: 120 },
+      { kind: 'add-text', words: 'Pressing notes', place: { below: 'cap' } },
+    ])
+    const next = acceptRows(board, proposal, [1, 2], sizer, makeIdGen()).board
+    const after = next.objects.find((o) => o.id === 'cap') as TextRecord
+    expect({ left: after.left, top: after.top, width: after.width }).toEqual({ left: 0, top: 80 + 6, width: 120 })
+    const card = next.objects.find((o) => o.type === 'text' && o.captionOf === undefined)!
+    expect(card.top).toBe(after.top + 160 + PLACE_GAP)
+    // What the layer draws is the same
+    const drawn = resolveItems(proposal.items, proposal, board, sizer, makeIdGen())[1] as ResolvedAddText
+    expect(drawn.record.top).toBe(card.top)
+  })
+
+  it('T17: changing a caption’s words with a words row lays it out the same way', () => {
+    const im = makeImage('im', { left: 0, top: 40, sourceWidth: 200, sourceHeight: 100 })
+    const cap = makeCaption('cap', 'im', { captionSide: 'top', left: 0, top: 14, width: 200, fontSize: 16, text: 'Short', drawnHeight: 20 })
+    const board = makeBoard({ objects: [im, cap] })
+    const sizer = { textHeight: (t: TextRecord) => (t.text.startsWith('Long') ? 215.6 : 20) }
+    const proposal = read(board, [{ kind: 'words', item: 'cap', words: 'Long words about the sleeve' }])
+    const after = acceptRows(board, proposal, [1], sizer, makeIdGen()).board.objects.find((o) => o.id === 'cap')!
+    expect(after.top).toBe(-181.6)
+  })
+})
+
+describe('S4/T17: a note card’s words are read the way its file is read', () => {
+  const frame = makeFrame('f1', { name: 'Sleeves', left: 0, top: 0, width: 400, height: 300 })
+  const written = (rec: TextRecord) => writeNoteMarkdown(blocksToNoteDoc(blocksOfText(rec), rec.font))
+
+  it('T17: on a note card a [text](#^id) link stays Obsidian’s block link, as the note reader without frame links reads it', () => {
+    const card = makeCompactText('n', { text: 'Old words', noteFile: 'Liner.md', left: 600, width: 300 })
+    const words = 'See [Sleeves](#^f1)'
+    const { next } = applyDraft(makeBoard({ frames: [frame], objects: [card] }), [{ kind: 'words', item: 'n', words }], new Map([['Liner.md', 'Old words']]))
+    const out = next.objects.find((o) => o.id === 'n') as TextRecord
+    expect(out).toEqual(withBlocks(card, noteDocToBlocks(readNoteMarkdown(words))))
+    expect(JSON.stringify(blocksOfText(out))).not.toMatch(/"link":/)
+    expect(written(out)).toBe(written(withBlocks(card, noteDocToBlocks(readNoteMarkdown(words)))))
+    expect(written(out)).toBe(words)
+  })
+
+  it('T17: on a note card a #^ link that names no frame is accepted and kept as written', () => {
+    const card = makeCompactText('n', { text: 'Old words', noteFile: 'Liner.md', left: 600, width: 300 })
+    const words = 'Back to [the draft](#^x)'
+    const { next } = applyDraft(makeBoard({ frames: [frame], objects: [card] }), [{ kind: 'words', item: 'n', words }], new Map([['Liner.md', 'Old words']]))
+    expect(written(next.objects.find((o) => o.id === 'n') as TextRecord)).toBe(words)
+  })
+
+  it('T17: on a card that is not a note, the same two still make a frame link and are refused', () => {
+    const card = makeCompactText('t', { text: 'Old words', left: 600, width: 300 })
+    const { next } = applyDraft(makeBoard({ frames: [frame], objects: [card] }), [{ kind: 'words', item: 't', words: 'See [Sleeves](#^f1)' }])
+    expect(blocksOfText(next.objects.find((o) => o.id === 't') as TextRecord)).toEqual([{ type: 'paragraph', content: [{ text: 'See ' }, { text: 'Sleeves', link: 'f1' }] }])
+    expect(readDraft([{ kind: 'words', item: 't', words: 'Back to [the draft](#^x)' }], makeDraftContext(makeBoard({ frames: [frame], objects: [card] })))).toEqual({
+      ok: false,
+      refusals: ['Change 1: the link to “#^x” names no frame on the board.'],
+    })
+  })
+})
+
+describe('S5/T16: a blank line stays with the paragraph after it', () => {
+  const accept = (text: string, words: string) => {
+    const rec = makeCompactText('t', { text, left: 600, width: 300 })
+    const { next } = applyDraft(makeBoard({ objects: [rec] }), [{ kind: 'words', item: 't', words }])
+    return (next.objects.find((o) => o.id === 't') as TextRecord).text
+  }
+
+  it('T16: the blank line above a paragraph the agent changed stays above it', () => {
+    expect(accept('Cover design\n\nMatte sleve\nUK issue', 'Cover design\n\nMatte sleeve\n\nUK issue')).toBe('Cover design\n\nMatte sleeve\nUK issue')
+  })
+
+  it('T16: last round’s case still holds', () => {
+    expect(accept('One\n\nTwo\nThree', 'One\n\nTwo\n\nFour')).toBe('One\n\nTwo\nFour')
+    expect(accept('One\n\nTwo\nThree', 'One\n\nThree')).toBe('One\nThree')
+  })
+
+  it('T16: two blank lines in a row stay above the changed paragraph after them', () => {
+    expect(accept('Cover\n\n\nMatte sleve\nUK issue', 'Cover\n\nMatte sleeve\n\nUK issue')).toBe('Cover\n\n\nMatte sleeve\nUK issue')
+  })
+
+  it('T16: when the agent removes the paragraph after a blank line, the blank line goes with it', () => {
+    expect(accept('Cover\nInsert\n\nUK issue', 'Cover\n\nInsert')).toBe('Cover\nInsert')
+  })
+
+  it('T16: a paragraph the agent adds before a blank-led paragraph gets no blank line; the blank stays with its paragraph', () => {
+    expect(accept('Cover\n\nUK issue', 'Cover\n\nPressing plant\n\nUK issue')).toBe('Cover\nPressing plant\n\nUK issue')
+  })
+
+  it('T16: blank lines at the very end stay at the end', () => {
+    expect(accept('Cover\nUK issue\n\n', 'Cover art\n\nUK issue')).toBe('Cover art\nUK issue\n\n')
+    expect(accept('Cover\nUK issue\n\n', 'Cover')).toBe('Cover\n\n')
+  })
+
+  it('T16: a blank line before a list whose middle item changes stays above the list', () => {
+    const rec = makeBlocksText('b', [
+      { type: 'paragraph', content: [{ text: 'Tracks' }] },
+      { type: 'paragraph' },
+      { type: 'bulletList', items: [
+        { blocks: [{ type: 'paragraph', content: [{ text: 'Intro' }] }] },
+        { blocks: [{ type: 'paragraph', content: [{ text: 'Midle' }] }] },
+        { blocks: [{ type: 'paragraph', content: [{ text: 'Outro' }] }] },
+      ] },
+    ], { left: 600, width: 300 })
+    const { next } = applyDraft(makeBoard({ objects: [rec] }), [{ kind: 'words', item: 'b', words: 'Tracks\n\n- Intro\n- Middle\n- Outro' }])
+    expect(blocksOfText(next.objects[0] as TextRecord)).toEqual([
+      { type: 'paragraph', content: [{ text: 'Tracks' }] },
+      { type: 'paragraph' },
+      { type: 'bulletList', items: [
+        { blocks: [{ type: 'paragraph', content: [{ text: 'Intro' }] }] },
+        { blocks: [{ type: 'paragraph', content: [{ text: 'Middle' }] }] },
+        { blocks: [{ type: 'paragraph', content: [{ text: 'Outro' }] }] },
+      ] },
+    ])
+  })
+
+  it('T16: for any text with blank lines and any edit that keeps paragraph P, changed or not, the blank lines directly above P are as many as before (300 seeds)', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const rng = createRng(seed + 90_000)
+      const count = rng.int(2, 7)
+      const blanks = Array.from({ length: count }, () => (rng.chance(0.5) ? rng.int(1, 2) : 0))
+      const trailing = rng.chance(0.3) ? rng.int(1, 2) : 0
+      // Each paragraph is kept, changed or removed, and a new one may follow it; no two of these touch, so each
+      // change stands between paragraphs the agent left alone.
+      type Op = { kind: 'keep' | 'change' | 'remove'; i: number } | { kind: 'add'; label: string }
+      const ops: Op[] = []
+      for (let i = 0; i < count; i++) {
+        const last = ops[ops.length - 1]
+        const free = !last || last.kind === 'keep'
+        const roll = rng.int(0, 9)
+        ops.push({ kind: free && roll < 2 ? 'change' : free && roll < 3 ? 'remove' : 'keep', i })
+        if (ops[ops.length - 1]!.kind === 'keep' && rng.chance(0.15)) ops.push({ kind: 'add', label: `Added ${i}` })
+      }
+      // An add must be followed by a paragraph left alone, or by nothing.
+      for (let k = 0; k + 1 < ops.length; k++) if (ops[k]!.kind === 'add' && ops[k + 1]!.kind !== 'keep') ops[k + 1] = { kind: 'keep', i: (ops[k + 1] as { i: number }).i }
+      const lines: string[] = []
+      for (let i = 0; i < count; i++) {
+        for (let b = 0; b < blanks[i]!; b++) lines.push('')
+        lines.push(`Line ${i} of the sleeve`)
+      }
+      for (let b = 0; b < trailing; b++) lines.push('')
+      const sent = ops.flatMap((op) => (op.kind === 'add' ? [op.label] : op.kind === 'keep' ? [`Line ${op.i} of the sleeve`] : op.kind === 'change' ? [`Line ${op.i} of the cover`] : []))
+      if (sent.length === 0) continue
+      const out = accept(lines.join('\n'), sent.join('\n\n')).split('\n')
+      const at = `seed=${seed} text=${JSON.stringify(lines)} sent=${JSON.stringify(sent)}`
+      for (const op of ops) {
+        if (op.kind !== 'keep' && op.kind !== 'change') continue
+        const line = op.kind === 'keep' ? `Line ${op.i} of the sleeve` : `Line ${op.i} of the cover`
+        const k = out.indexOf(line)
+        expect(k, `${at}: ${line} kept`).toBeGreaterThanOrEqual(0)
+        let above = 0
+        while (k - above - 1 >= 0 && out[k - above - 1] === '') above++
+        expect(above, `${at}: blank lines above ${line}`).toBe(blanks[op.i])
+      }
+      for (const op of ops) if (op.kind === 'add') {
+        const k = out.indexOf(op.label)
+        expect(k > 0 ? out[k - 1] : 'start', `${at}: no blank line above ${op.label}`).not.toBe('')
+      }
+      let end = 0
+      while (end < out.length && out[out.length - 1 - end] === '') end++
+      expect(end, `${at}: blank lines at the end`).toBe(trailing)
+    }
   })
 })

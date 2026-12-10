@@ -8,7 +8,6 @@ import { withBlocks } from '../textDoc.ts'
 import type { FrameRecord, ImageRecord, TextRecord } from '../types.ts'
 import type { Point, Rect, Size } from '../viewport.ts'
 import { fitImageScale } from '../viewport.ts'
-import { applyRow } from './accept.ts'
 import { PLACE_GAP, placeAnywhere, placeBelow, placeBeside, placeInFrame, wireEdges } from './placement.ts'
 import type { Sizer } from './placement.ts'
 import { Scene } from './scene.ts'
@@ -16,7 +15,6 @@ import {
   NEW_TEXT_FONT_SIZE,
   additionName,
   additionNamed,
-  captionOfImage,
   cardBlocks,
   findRecord,
   isFrameRecord,
@@ -48,9 +46,10 @@ import type {
 
 /**
  * Proposed items resolved against the live board: sizes, positions, owners, wire edges, fallbacks and
- * `#name` dependencies (agent canvas Slice 7, rules A9, A11 to A18, A26, P3 to P8, T3, T5, T6, T9, T10, F5).
- * Each row is worked out against a `Scene` holding the board as the rows before it left it, and then applied
- * to that scene with `applyRow`, the very step accepting uses. Pure: nothing given is changed.
+ * `#name` dependencies (agent canvas Slice 7, rules A9, A11 to A18, A26, P3 to P8, T3, T5, T6, T9, T10, T12).
+ * Each row is worked out against a `Scene` holding the board as the rows before it left it, and applied to it.
+ * Drawing every pending row and accepting some of them are the same work on different rows (T12). Pure:
+ * nothing given is changed.
  */
 
 /** A new text wraps at ten font sizes (`Editor.addTextAt`), a new note card at sixteen (`Editor.addNote`). */
@@ -175,11 +174,8 @@ function pendingDependencies(proposal: Proposal, item: ProposalItem): Addition[]
   return out
 }
 
-/** `r` applied to the scene; the row as drawn, with the owners the scene gave. */
-function applied<T extends ResolvedItem>(ctx: Context, r: T): T {
-  applyRow(ctx.scene, r)
-  return r
-}
+/** A row that could not be resolved on the board as the rows before it left it: why, for `acceptRows`. */
+type Unresolved = { why: string }
 
 function resolveAddText(ctx: Context, item: Extract<ProposalItem, { kind: 'add-text' }>, base: Base): ResolvedAddText {
   const note = item.note !== undefined
@@ -202,17 +198,15 @@ function resolveAddText(ctx: Context, item: Extract<ProposalItem, { kind: 'add-t
   const size = { width: draft.width, height: ctx.scene.measure(draft) }
   const placed = position(ctx, item, item.place, size, { isFrame: false, fallBack: true })!
   const record: TextRecord = { ...draft, left: round(placed.at.x), top: round(placed.at.y) }
-  const box = rectAt(record.left, record.top, size)
-  const r = applied(ctx, {
-    ...base,
-    kind: 'add-text' as const,
-    record,
-    box,
-    ...(placed.owner !== undefined && { placedIn: placed.owner }),
-    ...(placed.note !== undefined && { fallbackNote: placed.note }),
-  })
+  ctx.scene.addText(record, size.height, placed.owner)
   if (item.name !== undefined) ctx.made.set(`#${item.name}`, record.id)
-  return { ...r, record: ctx.scene.object(record.id) as TextRecord }
+  return {
+    ...base,
+    kind: 'add-text',
+    record: ctx.scene.object(record.id) as TextRecord,
+    box: rectAt(record.left, record.top, size),
+    ...(placed.note !== undefined && { fallbackNote: placed.note }),
+  }
 }
 
 function resolveAddImage(ctx: Context, item: Extract<ProposalItem, { kind: 'add-image' }>, base: Base): ResolvedAddImage {
@@ -235,18 +229,16 @@ function resolveAddImage(ctx: Context, item: Extract<ProposalItem, { kind: 'add-
   const footprint = caption ? { width: imageSize.width, height: imageSize.height + captionGap(NEW_TEXT_FONT_SIZE) + captionHeight! } : imageSize
   const placed = position(ctx, item, item.place, footprint, { isFrame: false, fallBack: true })!
   const record: ImageRecord = { ...image, left: round(placed.at.x), top: round(placed.at.y) }
-  const r = applied(ctx, {
-    ...base,
-    kind: 'add-image' as const,
-    record,
-    ...(caption && { caption, captionHeight }),
-    box: captionImageBounds(record, source),
-    ...(placed.owner !== undefined && { placedIn: placed.owner }),
-    ...(placed.note !== undefined && { fallbackNote: placed.note }),
-  })
+  ctx.scene.addImage(record, caption, placed.owner)
   if (item.name !== undefined) ctx.made.set(`#${item.name}`, id)
-  const shown = ctx.scene.object(id) as ImageRecord
-  return { ...r, record: shown, ...(caption && { caption: ctx.scene.object(caption.id) as TextRecord }) }
+  return {
+    ...base,
+    kind: 'add-image',
+    record: ctx.scene.object(id) as ImageRecord,
+    ...(caption && { caption: ctx.scene.object(caption.id) as TextRecord }),
+    box: captionImageBounds(record, source),
+    ...(placed.note !== undefined && { fallbackNote: placed.note }),
+  }
 }
 
 function resolveAddFrame(ctx: Context, item: Extract<ProposalItem, { kind: 'add-frame' }>, base: Base): ResolvedAddFrame {
@@ -257,25 +249,22 @@ function resolveAddFrame(ctx: Context, item: Extract<ProposalItem, { kind: 'add-
   }
   const placed = position(ctx, item, item.place, size, { isFrame: true, fallBack: true })!
   const record: FrameRecord = { id: ctx.newId(), name: normalizeFrameName(item.title), left: round(placed.at.x), top: round(placed.at.y), ...size }
-  const r = applied(ctx, { ...base, kind: 'add-frame' as const, record, box: rectAt(record.left, record.top, size), ...(placed.note !== undefined && { fallbackNote: placed.note }) })
+  ctx.scene.addFrame(record)
   if (item.name !== undefined) ctx.made.set(`#${item.name}`, record.id)
-  return r
+  return { ...base, kind: 'add-frame', record, box: rectAt(record.left, record.top, size), ...(placed.note !== undefined && { fallbackNote: placed.note }) }
 }
 
-function resolveAddWire(ctx: Context, item: Extract<ProposalItem, { kind: 'add-wire' }>, base: Base): ResolvedAddWire | null {
+function resolveAddWire(ctx: Context, item: Extract<ProposalItem, { kind: 'add-wire' }>, base: Base): ResolvedAddWire | Unresolved {
   const from = target(ctx, item, item.from)
   const to = target(ctx, item, item.to)
-  if (from.kind !== 'live' || to.kind !== 'live' || !from.isFrame || !to.isFrame || from.id === to.id) return null
-  if (ctx.scene.wires.some((w) => w.fromFrameId === from.id && w.toFrameId === to.id)) return null
+  if (from.kind !== 'live' || to.kind !== 'live' || !from.isFrame || !to.isFrame || from.id === to.id) return { why: 'The frame is gone.' }
   const edges = wireEdges(from.box, to.box)
-  return applied(ctx, {
-    ...base,
-    kind: 'add-wire' as const,
-    record: { id: ctx.newId(), fromFrameId: from.id, fromEdge: edges.fromEdge, toFrameId: to.id, toEdge: edges.toEdge, ...(item.arrow && { arrow: true as const }) },
-  })
+  const record = { id: ctx.newId(), fromFrameId: from.id, fromEdge: edges.fromEdge, toFrameId: to.id, toEdge: edges.toEdge, ...(item.arrow && { arrow: true as const }) }
+  const why = ctx.scene.addWire(record)
+  return why === null ? { ...base, kind: 'add-wire', record } : { why }
 }
 
-/** Everything that goes along when `id` moves: an image's caption, a frame's members and their captions, each once. */
+/** Everything that goes along when `id` moves: an image's caption, a frame's members and their captions. */
 function followersOf(scene: Scene, id: string): string[] {
   const out = new Set<string>()
   const rec = scene.record(id)
@@ -296,46 +285,36 @@ function followersOf(scene: Scene, id: string): string[] {
   return [...out]
 }
 
-function resolveMove(ctx: Context, item: Extract<ProposalItem, { kind: 'move' }>, base: Base): ResolvedMove | null {
+function resolveMove(ctx: Context, item: Extract<ProposalItem, { kind: 'move' }>, base: Base): ResolvedMove | Unresolved {
   const { scene } = ctx
-  if (item.items.some((id) => !scene.record(id))) return null
-  if (target(ctx, item, placeTarget(item.place).ref).kind !== 'live') return null
-  const direct = new Set(item.items)
-  const followers = new Map(item.items.map((id) => [id, followersOf(scene, id).filter((f) => !direct.has(f))]))
-  const moving = new Set<string>([...item.items, ...[...followers.values()].flat()])
-  const coFrames = new Set(item.items.filter((id) => isFrameRecord(scene.record(id)!)))
-  // A move whose place cannot be used for one of its things changes nothing.
-  const before = scene.mark()
+  if (item.items.some((id) => !scene.record(id))) return { why: 'Something it moves is gone.' }
+  const where = target(ctx, item, placeTarget(item.place).ref)
+  if (where.kind !== 'live' || ('in' in item.place && !where.isFrame)) return { why: 'The place it moves things to is gone.' }
+  // Things on their way somewhere in this move are no obstacle to each other (A14).
+  const moving = new Set<string>(item.items.flatMap((id) => [id, ...followersOf(scene, id)]))
   const moves: ResolvedMoveTarget[] = []
-  let placedIn: string | undefined
   for (const id of item.items) {
     const rec = scene.record(id)!
     const own = scene.boxOf(rec)
     // A moved image is placed with its caption, as a new one is.
     const cap = !isFrameRecord(rec) && rec.type === 'image' ? scene.captionOf(id) : undefined
     const footprint = cap ? union(own, scene.boxOf(cap)) : own
-    const placed = position(ctx, item, item.place, sizeOf(footprint), { isFrame: isFrameRecord(rec), fallBack: false, except: moving })
-    if (!placed) {
-      scene.reset(before)
-      return null
-    }
-    placedIn = placed.owner
+    const placed = position(ctx, item, item.place, sizeOf(footprint), { isFrame: isFrameRecord(rec), fallBack: false, except: moving })!
     const left = round(placed.at.x - footprint.left + rec.left)
     const top = round(placed.at.y - footprint.top + rec.top)
-    scene.moveOne(id, left, top, direct, coFrames, placed.owner)
-    moving.delete(id)
-    for (const f of followers.get(id)!) moving.delete(f)
+    scene.moveOne(id, left, top, placed.owner)
+    for (const f of [id, ...followersOf(scene, id)]) moving.delete(f)
     const now = scene.record(id)!
-    const target: ResolvedMoveTarget = { id, left, top, box: scene.boxOf(now) }
-    if (!isFrameRecord(now) && now.frameId !== undefined) target.frameId = now.frameId
-    moves.push(target)
+    const moved: ResolvedMoveTarget = { id, left, top, box: scene.boxOf(now) }
+    if (!isFrameRecord(now) && now.frameId !== undefined) moved.frameId = now.frameId
+    moves.push(moved)
   }
-  return { ...base, kind: 'move', moves, ...(placedIn !== undefined && { placedIn }) }
+  return { ...base, kind: 'move', moves }
 }
 
-function resolveResize(ctx: Context, item: Extract<ProposalItem, { kind: 'resize' }>, base: Base): ResolvedResize | null {
+function resolveResize(ctx: Context, item: Extract<ProposalItem, { kind: 'resize' }>, base: Base): ResolvedResize | Unresolved {
   const rec = ctx.scene.record(item.item)
-  if (!rec) return null
+  if (!rec) return { why: 'What it resizes is gone.' }
   const patch: ResizePatch = {}
   if (isFrameRecord(rec)) {
     const f = item.times ?? item.width! / rec.width
@@ -354,39 +333,105 @@ function resolveResize(ctx: Context, item: Extract<ProposalItem, { kind: 'resize
   } else {
     patch.width = roundPositive(item.width!)
   }
-  const r = applied(ctx, { ...base, kind: 'resize' as const, id: rec.id, patch, box: ctx.scene.boxOf(rec) })
-  return { ...r, box: ctx.scene.box(rec.id)! }
+  ctx.scene.resize(rec.id, patch)
+  return { ...base, kind: 'resize', id: rec.id, patch, box: ctx.scene.box(rec.id)! }
 }
 
-function resolveWords(ctx: Context, item: Extract<ProposalItem, { kind: 'words' }>, base: Base): ResolvedWords | null {
-  if (ctx.scene.object(item.item)?.type !== 'text') return null
-  const r = applied(ctx, { ...base, kind: 'words' as const, id: item.item, words: item.words })
-  return { ...r, box: ctx.scene.box(item.item)! }
+function resolveWords(ctx: Context, item: Extract<ProposalItem, { kind: 'words' }>, base: Base): ResolvedWords | Unresolved {
+  const why = ctx.scene.setWords(item.item, item.words)
+  if (why !== null) return { why }
+  return { ...base, kind: 'words', id: item.item, words: item.words, box: ctx.scene.box(item.item)! }
 }
 
-function resolveDelete(ctx: Context, item: Extract<ProposalItem, { kind: 'delete' }>, base: Base): ResolvedDelete | null {
-  if (!ctx.scene.object(item.item)) return null
-  return applied(ctx, { ...base, kind: 'delete' as const, id: item.item })
+function resolveDelete(ctx: Context, item: Extract<ProposalItem, { kind: 'delete' }>, base: Base): ResolvedDelete | Unresolved {
+  const why = ctx.scene.remove(item.item)
+  return why === null ? { ...base, kind: 'delete', id: item.item } : { why }
 }
 
-function resolveCaption(ctx: Context, item: Extract<ProposalItem, { kind: 'caption' }>, base: Base): ResolvedCaption | null {
+function resolveCaption(ctx: Context, item: Extract<ProposalItem, { kind: 'caption' }>, base: Base): ResolvedCaption | Unresolved {
   const image = ctx.scene.object(item.image)
-  if (!image || image.type !== 'image') return null
-  // F6: a picture with no caption on the board gets an id for one, whichever rows are accepted with this one.
-  const newCaptionId = captionOfImage(ctx.board, image.id) ? undefined : ctx.newId()
-  const r = applied(ctx, { ...base, kind: 'caption' as const, imageId: image.id, words: item.words, ...(newCaptionId !== undefined && { newCaptionId }) })
-  const cap = ctx.scene.captionOf(image.id)
-  return cap && newCaptionId !== undefined ? { ...r, captionBox: ctx.scene.boxOf(cap) } : r
+  if (!image || image.type !== 'image') return { why: 'The picture is gone.' }
+  const newCaptionId = ctx.scene.captionOf(image.id) ? undefined : ctx.newId()
+  const why = ctx.scene.caption(image.id, item.words, newCaptionId)
+  if (why !== null) return { why }
+  const r: ResolvedCaption = { ...base, kind: 'caption', imageId: image.id, words: item.words }
+  return newCaptionId === undefined ? r : { ...r, newCaptionId, captionBox: ctx.scene.box(newCaptionId)! }
+}
+
+/** What resolving some rows of a proposal gives: each row resolved, each that could not be with why, and the board after. */
+export interface Resolution {
+  resolved: ResolvedItem[]
+  unresolved: Array<{ n: number; why: string }>
+  board: BoardState
 }
 
 /**
- * Resolves positions, sizes, ownership, wire edges, fallbacks and `#name` dependencies for `items`
- * against the live `board` (rules A9, A11 to A18, A26, P3 to P8, T3, T5, T6, T9, F5).
- *
- * A pending addition that a given item refers to by `#name` is resolved with it, before it (A26).
- * Items are placed in proposal order, each against the board as the items before it leave it (P8, F5). An item
- * that cannot be resolved (its target is gone, or a move or wire whose frame was not added) is left out:
- * `statusOf` says why. `noteWords` gives a proposed note card its file's words (T6).
+ * Resolves `items` of `proposal` together on `board`, in proposal order, each on the board as the items before it
+ * left it (rules A9, A11 to A18, A26, P3 to P8, T3, T5, T6, T9, T12). A pending addition that a given item
+ * refers to by `#name` is resolved with it, before it (A26). `noteWords` gives a proposed note card its file's
+ * words (T6).
+ */
+export function resolveRows(
+  items: readonly ProposalItem[],
+  proposal: Proposal,
+  board: BoardState,
+  sizer: Sizer,
+  newId: () => string,
+  noteWords?: (file: string) => string | null,
+): Resolution {
+  const wanted = new Map<number, ProposalItem>()
+  const pull = (item: ProposalItem) => {
+    if (wanted.has(item.n)) return
+    wanted.set(item.n, item)
+    for (const dep of pendingDependencies(proposal, item)) pull(dep)
+  }
+  for (const item of items) pull(item)
+  const ctx: Context = { proposal, board, scene: new Scene(board, sizer), newId, made: new Map(), ...(noteWords && { noteWords }) }
+  const resolved: ResolvedItem[] = []
+  const unresolved: Array<{ n: number; why: string }> = []
+  for (const item of [...wanted.values()].sort((a, b) => a.n - b.n)) {
+    const deps = pendingDependencies(proposal, item).map((d) => d.n).filter((n) => wanted.has(n))
+    const base: Base = { n: item.n, ...(deps.length > 0 && { dependsOn: deps }) }
+    let r: ResolvedItem | Unresolved
+    switch (item.kind) {
+      case 'add-text':
+        r = resolveAddText(ctx, item, base)
+        break
+      case 'add-image':
+        r = resolveAddImage(ctx, item, base)
+        break
+      case 'add-frame':
+        r = resolveAddFrame(ctx, item, base)
+        break
+      case 'add-wire':
+        r = resolveAddWire(ctx, item, base)
+        break
+      case 'move':
+        r = resolveMove(ctx, item, base)
+        break
+      case 'resize':
+        r = resolveResize(ctx, item, base)
+        break
+      case 'words':
+        r = resolveWords(ctx, item, base)
+        break
+      case 'delete':
+        r = resolveDelete(ctx, item, base)
+        break
+      case 'caption':
+        r = resolveCaption(ctx, item, base)
+        break
+    }
+    if ('why' in r) unresolved.push({ n: item.n, why: r.why })
+    else resolved.push(r)
+  }
+  return { resolved, unresolved, board: ctx.scene.state(board) }
+}
+
+/**
+ * What the layer draws (rules A9, A11 to A18, A26, P3 to P8, T3, T5, T6, T9, T12): `items` resolved together
+ * on the live `board`, as it would be if all were accepted. An item that cannot be resolved (its target is
+ * gone, or a move or wire whose frame was not added) is left out: `statusOf` says why.
  */
 export function resolveItems(
   items: readonly ProposalItem[],
@@ -396,49 +441,5 @@ export function resolveItems(
   newId: () => string,
   noteWords?: (file: string) => string | null,
 ): ResolvedItem[] {
-  const wanted = new Map<number, ProposalItem>()
-  const pull = (item: ProposalItem) => {
-    if (wanted.has(item.n)) return
-    wanted.set(item.n, item)
-    for (const dep of pendingDependencies(proposal, item)) pull(dep)
-  }
-  for (const item of items) pull(item)
-  const ctx: Context = { proposal, board, scene: new Scene(board, sizer), newId, made: new Map(), ...(noteWords && { noteWords }) }
-  const out: ResolvedItem[] = []
-  for (const item of [...wanted.values()].sort((a, b) => a.n - b.n)) {
-    const deps = pendingDependencies(proposal, item).map((d) => d.n).filter((n) => wanted.has(n))
-    const base: Base = { n: item.n, ...(deps.length > 0 && { dependsOn: deps }) }
-    let resolved: ResolvedItem | null
-    switch (item.kind) {
-      case 'add-text':
-        resolved = resolveAddText(ctx, item, base)
-        break
-      case 'add-image':
-        resolved = resolveAddImage(ctx, item, base)
-        break
-      case 'add-frame':
-        resolved = resolveAddFrame(ctx, item, base)
-        break
-      case 'add-wire':
-        resolved = resolveAddWire(ctx, item, base)
-        break
-      case 'move':
-        resolved = resolveMove(ctx, item, base)
-        break
-      case 'resize':
-        resolved = resolveResize(ctx, item, base)
-        break
-      case 'words':
-        resolved = resolveWords(ctx, item, base)
-        break
-      case 'delete':
-        resolved = resolveDelete(ctx, item, base)
-        break
-      case 'caption':
-        resolved = resolveCaption(ctx, item, base)
-        break
-    }
-    if (resolved) out.push(resolved)
-  }
-  return out
+  return resolveRows(items, proposal, board, sizer, newId, noteWords).resolved
 }

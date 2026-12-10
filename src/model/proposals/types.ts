@@ -224,19 +224,13 @@ export interface ResolvedAddText extends ResolvedItemBase {
   kind: 'add-text'
   record: TextRecord
   box: Rect
-  /** The frame its place named with "in" (A18): it belongs to that frame however the board is when accepted. */
-  placedIn?: string
 }
 
 export interface ResolvedAddImage extends ResolvedItemBase {
   kind: 'add-image'
   record: ImageRecord
   caption?: TextRecord
-  /** The caption's measured height (F5, F6). */
-  captionHeight?: number
   box: Rect
-  /** The frame its place named with "in" (A18). */
-  placedIn?: string
 }
 
 export interface ResolvedAddFrame extends ResolvedItemBase {
@@ -253,8 +247,6 @@ export interface ResolvedAddWire extends ResolvedItemBase {
 export interface ResolvedMove extends ResolvedItemBase {
   kind: 'move'
   moves: ResolvedMoveTarget[]
-  /** The frame its place named with "in" (A18). */
-  placedIn?: string
 }
 
 export interface ResolvedResize extends ResolvedItemBase {
@@ -286,7 +278,7 @@ export interface ResolvedCaption extends ResolvedItemBase {
   captionBox?: Rect
 }
 
-/** Output of `resolveItems` and input to `acceptItems` (rules A9, A12–A18, A20, A24, A26). */
+/** Output of `resolveItems`: what the layer draws (rules A9, A12–A18, A20, A24, A26, T12). */
 export type ResolvedItem =
   | ResolvedAddText
   | ResolvedAddImage

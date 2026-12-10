@@ -316,14 +316,16 @@ describe('A6/A7/A8: out-of-date field-group grid and exact sentences', () => {
       [
         { kind: 'delete', item: 'i1' },
         { kind: 'delete', item: 't1' },
-        { kind: 'delete', item: 'c1' },
         { kind: 'delete', item: 'tNote' },
       ],
       makeDraftContext(board, notes, images),
     )
-    expect(read.ok).toBe(true)
-    if (!read.ok) return
-    const [delImg, delText, delCap, delNote] = read.items as [DeleteItem, DeleteItem, DeleteItem, DeleteItem]
+    // T15: the caption is one thing with its picture, so its own delete is read in a proposal of its own.
+    const capRead = readDraft([{ kind: 'delete', item: 'c1' }], makeDraftContext(board, notes, images))
+    expect(read.ok && capRead.ok).toBe(true)
+    if (!read.ok || !capRead.ok) return
+    const [delImg, delText, delNote] = read.items as [DeleteItem, DeleteItem, DeleteItem]
+    const delCap = capRead.items[0] as DeleteItem
     const proposal = makeProposal(read.items)
     const noteLookup = (f: string) => notes.get(f) ?? null
 

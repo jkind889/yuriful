@@ -217,14 +217,39 @@ export function cardBlocks(words: string, font: FontId | undefined, frames: read
 }
 
 /**
- * A5 and T11: the blocks a text gets when its words become the Markdown `words`. Each block's Markdown is
+ * The blocks Markdown `words` make on `card` (A5, T17). A note card reads them as its file is read, so a
+ * `[words](#^id)` link stays Obsidian's link to a block, kept as written; any other card reads such a link
+ * as a link to a frame of `frames` (`cardBlocks`), and an anchor that names none is pushed to `missed`.
+ */
+export function wordsBlocks(words: string, card: Pick<TextRecord, 'font' | 'noteFile'>, frames: readonly Pick<FrameRecord, 'id'>[], missed?: string[]): BlockNode[] {
+  return card.noteFile !== undefined ? noteDocToBlocks(readNoteMarkdown(words), card.font) : cardBlocks(words, card.font, frames, missed)
+}
+
+/**
+ * A5, T11 and T16: the blocks a text gets when its words become the Markdown `words`. Each block's Markdown is
  * compared with the text's current blocks (`lcsStringMatches`): a block left as it was keeps its blocks
  * exactly. The changed or new blocks between two kept ones are what the note reader gives, with underline
  * and fonts carried word by word from the blocks they stand in for (`carryLooks`).
+ *
+ * T16: an agent never sees blank lines (empty paragraphs), so they are set aside before comparing and each
+ * goes back directly above the paragraph that followed it, changed or not. Where a run of old blocks is
+ * replaced by a run of new ones, they are paired in order, first to first: a new block takes the blank lines
+ * of the old block it is paired with; new blocks beyond the old ones get none; old blocks beyond the new ones
+ * are removed with their blank lines. Blank lines at the very end stay at the end.
  */
 export function mergedBlocks(rec: TextRecord, words: string, frames: readonly Pick<FrameRecord, 'id'>[]): BlockNode[] {
-  const current = blocksOfText(rec)
-  const proposed = cardBlocks(words, rec.font, frames)
+  const current: BlockNode[] = []
+  const blanksAbove: BlockNode[][] = []
+  let blanks: BlockNode[] = []
+  for (const block of blocksOfText(rec)) {
+    if (isBlankParagraph(block)) blanks.push(block)
+    else {
+      current.push(block)
+      blanksAbove.push(blanks)
+      blanks = []
+    }
+  }
+  const proposed = wordsBlocks(words, rec, frames)
   const key = (b: BlockNode) => blocksToMarkdown([b], { headingShift: 0 }).lines.join('\n')
   const matches = lcsStringMatches(current.map(key), proposed.map(key))
   const out: BlockNode[] = []
@@ -233,11 +258,16 @@ export function mergedBlocks(rec: TextRecord, words: string, frames: readonly Pi
     const [c0, p0] = bounds[k - 1]!
     const [c1, p1] = bounds[k]!
     const was = current.slice(c0 + 1, c1)
-    if (p1 > p0 + 1) out.push(...carryLooks(was, proposed.slice(p0 + 1, p1)))
-    // F9: blank paragraphs between lines the agent left alone are not in the Markdown it read; keep them.
-    else if (was.every(isBlankParagraph)) out.push(...was)
-    if (k < bounds.length - 1) out.push(current[c1]!)
+    const now = proposed.slice(p0 + 1, p1)
+    if (now.length > 0) {
+      carryLooks(was, now).forEach((block, i) => {
+        if (i < was.length) out.push(...blanksAbove[c0 + 1 + i]!)
+        out.push(block)
+      })
+    }
+    if (k < bounds.length - 1) out.push(...blanksAbove[c1]!, current[c1]!)
   }
+  out.push(...blanks)
   return out
 }
 

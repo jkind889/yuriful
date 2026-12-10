@@ -5,8 +5,8 @@ import { readingItems } from '../reading/boardToMarkdown.ts'
 import type { ReadingItem } from '../reading/boardToMarkdown.ts'
 import { findReadingItem } from '../reading/readingViews.ts'
 import { MAX_TEXT_LENGTH, isBlankTextDoc, isValidNoteFile, strictContentOfBlocks } from '../textDoc.ts'
-import type { BoardDoc, FontId, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
-import { cardBlocks, copyJson, isFrameRecord, markdownOfText, nameOf, placeTarget, positionSawOf, shownWidthOf } from './shared.ts'
+import type { BoardDoc, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
+import { copyJson, isFrameRecord, markdownOfText, nameOf, placeTarget, positionSawOf, shownWidthOf, wordsBlocks } from './shared.ts'
 import type {
   AddFrameItem,
   AddImageItem,
@@ -103,13 +103,15 @@ const refuse = (why: string): never => {
 // ---- words (A5) ---------------------------------------------------------------------------------
 
 /**
- * True when Markdown `words` read by the note reader make a text Yuriful can store, in a box of `font`:
- * within `MAX_TEXT_LENGTH` and the bounds of `parseBlocks`. Blank words are refused apart.
+ * Why Markdown `words` read by the note reader make no text Yuriful can store on `card` (`MAX_TEXT_LENGTH` and
+ * the bounds of `parseBlocks`, blank words apart), or null when they do. A note card reads them as its file is
+ * read (T17), so only another card's `#^` links must name a frame.
  */
-function wordsProblem(words: string, frames: readonly FrameRecord[], font?: FontId): string | null {
+function wordsProblem(words: string, frames: readonly FrameRecord[], card: Pick<TextRecord, 'font' | 'noteFile'> = {}): string | null {
   if (words.length > MAX_TEXT_LENGTH) return 'the words are longer than a text can hold.'
   const missed: string[] = []
-  const content = strictContentOfBlocks(cardBlocks(words, font, frames, missed), { font })
+  const font = card.font
+  const content = strictContentOfBlocks(wordsBlocks(words, card, frames, missed), { font })
   // F3: a link to a frame must name one on the board; anything else would be kept as written, link and all.
   if (missed.length > 0) return `the link to ${quoted(`#^${missed[0]!}`)} names no frame on the board.`
   if (!content) return 'the words are more than a text can hold.'
@@ -180,9 +182,9 @@ function readString(raw: Rec, field: string): string {
   return v as string
 }
 
-function readWords(r: Reading, raw: Rec, field: string, font?: FontId): string {
+function readWords(r: Reading, raw: Rec, field: string, card?: Pick<TextRecord, 'font' | 'noteFile'>): string {
   const words = readString(raw, field)
-  const problem = wordsProblem(words, r.state.ctx.board.frames, font)
+  const problem = wordsProblem(words, r.state.ctx.board.frames, card)
   if (problem) refuse(problem)
   return words
 }
@@ -405,7 +407,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       const { rec } = lookupRef(r, raw.item, 'item')
       if (isFrameRecord(rec) || rec.type !== 'text') return refuse(`${nameIt(r, rec)} is not a text.`)
       if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
-      const words = readWords(r, raw, 'words', rec.font)
+      const words = readWords(r, raw, 'words', rec)
       if (rec.noteFile !== undefined) {
         const fileWords = safeNoteWords(ctx, rec.noteFile)
         if (fileWords === null) return refuse(`${rec.noteFile} is missing, so its words cannot be changed.`)
@@ -435,7 +437,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
       const caption = board.objects.find((o): o is TextRecord => o.type === 'text' && o.captionOf === rec.id)
       if (caption?.locked) refuse(`${nameIt(r, rec)}'s caption is locked.`)
-      const words = readWords(r, raw, 'words', caption?.font)
+      const words = readWords(r, raw, 'words', caption)
       return { n, kind, image: rec.id, words, saw: caption ? markdownOfText(caption) : null } satisfies CaptionItem
     }
   }
@@ -457,6 +459,132 @@ function safeNoteWords(ctx: DraftContext, file: string): string | null {
   }
 }
 
+// ---- one change per thing (T15) ------------------------------------------------------------------
+
+/** What T15 needs to know of the board: which things are one, who owns what, and what goes with a delete. */
+interface ThingLook {
+  /** The thing a record belongs to: a caption's picture, else the record itself. */
+  thingOf(id: string): string
+  /** The frame that owns a card, if any. */
+  ownerOf(id: string): string | undefined
+  /** What deleting `id` removes: it, and a picture's caption unless that is locked. */
+  deletedWith(id: string): string[]
+}
+
+type OneChangeProblem =
+  | { n: number; why: 'twice'; thing: string; by: number }
+  | { n: number; why: 'in-moved'; id: string; frame: string }
+  | { n: number; why: 'deleted'; id: string; by: number }
+
+/** The things a row changes (T15): what it moves, resizes, rewords, deletes or captions. */
+function targetsOf(item: ProposalItem): string[] {
+  switch (item.kind) {
+    case 'move':
+      return item.items
+    case 'resize':
+    case 'words':
+    case 'delete':
+      return [item.item]
+    case 'caption':
+      return [item.image]
+    default:
+      return []
+  }
+}
+
+/** The things a row is placed against or wired to (T15c). */
+function placedAgainst(item: ProposalItem): string[] {
+  if (item.kind === 'add-wire') return [item.from, item.to]
+  const place = 'place' in item ? item.place : undefined
+  if (!place) return []
+  const t = placeTarget(place)
+  return [t.ref, ...(t.after !== undefined ? [t.after] : [])]
+}
+
+/**
+ * T15: one change per thing. A row is refused when (a) a thing it changes is changed by an earlier row (a
+ * picture and its caption are one thing), else (b) it moves a card whose frame a move also moves, else (c)
+ * it is placed against, or wired to, a thing another row deletes. At most one problem per row, in row order.
+ */
+function oneChangeProblems(items: readonly ProposalItem[], look: ThingLook): OneChangeProblem[] {
+  const problems = new Map<number, OneChangeProblem>()
+  const claimed = new Map<string, number>()
+  for (const item of items) {
+    const things = targetsOf(item).map((id) => look.thingOf(id))
+    const earlier = things.find((t) => claimed.has(t))
+    if (earlier !== undefined) problems.set(item.n, { n: item.n, why: 'twice', thing: earlier, by: claimed.get(earlier)! })
+    else for (const t of things) claimed.set(t, item.n)
+  }
+  const movedFrames = new Set(items.flatMap((item) => (item.kind === 'move' ? item.items : [])))
+  for (const item of items) {
+    if (item.kind !== 'move' || problems.has(item.n)) continue
+    for (const id of item.items) {
+      const frame = look.ownerOf(id)
+      if (frame !== undefined && movedFrames.has(frame)) {
+        problems.set(item.n, { n: item.n, why: 'in-moved', id, frame })
+        break
+      }
+    }
+  }
+  const deleted = new Map<string, number>()
+  for (const item of items) if (item.kind === 'delete') for (const id of look.deletedWith(item.item)) if (!deleted.has(id)) deleted.set(id, item.n)
+  for (const item of items) {
+    if (problems.has(item.n)) continue
+    const id = placedAgainst(item).find((ref) => deleted.has(ref) && deleted.get(ref) !== item.n)
+    if (id !== undefined) problems.set(item.n, { n: item.n, why: 'deleted', id, by: deleted.get(id)! })
+  }
+  return [...problems.values()].sort((a, b) => a.n - b.n)
+}
+
+/** T15 on the board an agent's draft is read against. */
+function boardLook(board: BoardDoc): ThingLook {
+  const byId = new Map<string, FrameRecord | ObjectRecord>([...board.frames, ...board.objects].map((r) => [r.id, r]))
+  const captionOf = (imageId: string) => board.objects.find((o): o is TextRecord => o.type === 'text' && o.captionOf === imageId)
+  return {
+    thingOf(id) {
+      const rec = byId.get(id)
+      return rec && !isFrameRecord(rec) && rec.type === 'text' && rec.captionOf !== undefined && byId.has(rec.captionOf) ? rec.captionOf : id
+    },
+    ownerOf(id) {
+      const rec = byId.get(id)
+      return rec && !isFrameRecord(rec) && rec.frameId !== undefined && byId.has(rec.frameId) ? rec.frameId : undefined
+    },
+    deletedWith(id) {
+      const cap = captionOf(id)
+      return cap && !cap.locked ? [id, cap.id] : [id]
+    },
+  }
+}
+
+/** T15 on a stored proposal, which carries no board: ids alone, and the caption each delete saw. */
+function storedLook(items: readonly ProposalItem[]): ThingLook {
+  const captions = new Map<string, string>()
+  for (const item of items) if (item.kind === 'delete' && item.sawCaption) captions.set(item.sawCaption.id, item.item)
+  return {
+    thingOf: (id) => captions.get(id) ?? id,
+    ownerOf: () => undefined,
+    deletedWith: (id) => [id, ...[...captions].filter(([, image]) => image === id).map(([cap]) => cap)],
+  }
+}
+
+/** The sentence for a T15 problem, naming things by A10. */
+function oneChangeSentence(p: OneChangeProblem, ctx: DraftContext): string {
+  const name = (id: string) => {
+    const rec = findRecordIn(ctx.board, id)
+    return rec ? nameOf(rec, ctx.board, ctx.imageFiles) : quoted(id)
+  }
+  switch (p.why) {
+    case 'twice':
+      return `${name(p.thing)} is already changed by change ${p.by}. One proposal changes a thing once.`
+    case 'in-moved':
+      return `${name(p.id)} is in ${name(p.frame)} and moves with it.`
+    case 'deleted':
+      return `${name(p.id)} is deleted by change ${p.by}.`
+  }
+}
+
+const findRecordIn = (board: BoardDoc, id: string): FrameRecord | ObjectRecord | undefined => board.frames.find((f) => f.id === id) ?? board.objects.find((o) => o.id === id)
+
 /**
  * Validates an agent's draft changes against `ctx` and turns them into stored `ProposalItem[]`, or
  * returns every refusal sentence if any change is refused (rules A2, A3, A4, A5, P12, T1, T4, T5).
@@ -470,14 +598,17 @@ export function readDraft(draft: unknown, ctx: DraftContext): ReadDraftResult {
     if (draft.length > MAX_PROPOSAL_ITEMS) return { ok: false, refusals: [`There are ${draft.length} changes; a proposal holds at most ${MAX_PROPOSAL_ITEMS}.`] }
     const state: DraftState = { ctx, items: readingItems(ctx.board, (ids) => [...ids]), names: new Map(), wires: new Set() }
     const items: ProposalItem[] = []
-    const refusals: string[] = []
+    const refused: Array<{ n: number; why: string }> = []
     draft.forEach((raw: unknown, i) => {
       try {
         items.push(readChange(raw, i + 1, state))
       } catch (e) {
-        refusals.push(`Change ${i + 1}: ${e instanceof Refused ? e.why : 'it could not be read.'}`)
+        refused.push({ n: i + 1, why: e instanceof Refused ? e.why : 'it could not be read.' })
       }
     })
+    // T15: of the rows that read, one change per thing.
+    for (const p of oneChangeProblems(items, boardLook(ctx.board))) refused.push({ n: p.n, why: oneChangeSentence(p, ctx) })
+    const refusals = refused.sort((a, b) => a.n - b.n).map((r) => `Change ${r.n}: ${r.why}`)
     return refusals.length > 0 ? { ok: false, refusals } : { ok: true, items }
   } catch {
     return { ok: false, refusals: ['The changes could not be read.'] }
@@ -741,6 +872,8 @@ export function parseProposal(raw: unknown): Proposal | null {
       if (!item) return null
       out.push(item)
     }
+    // T15: a stored file can hold what readDraft refuses; it is skipped like any other unreadable one.
+    if (oneChangeProblems(out, storedLook(out)).length > 0) return null
     return { v: 1, id, board, author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out }
   } catch {
     return null

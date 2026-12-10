@@ -5,13 +5,13 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../doc.ts'
 import { MIN_FRAME_SIZE } from '../frames.ts'
-import { clone, createRng, makeBoard, makeCaption, makeCompactText, makeFrame, makeImage } from '../opsRules.testkit.ts'
+import { clone, createRng, generateSequence, makeBoard, makeCaption, makeCompactText, makeFrame, makeImage } from '../opsRules.testkit.ts'
 import { MAX_TEXT_LENGTH } from '../textDoc.ts'
 import { paperPad } from '../paper.ts'
-import type { TextRecord } from '../types.ts'
+import type { ObjectRecord, TextRecord } from '../types.ts'
 import { parseProposal, readDraft } from './draft.ts'
 import type { DraftImage } from './draft.ts'
-import { makeDraftContext, makeProposal, makeProposalBoard, markdownOfText, positionSawOf, rubbish, withRubbishAt } from './proposals.testkit.ts'
+import { generateT15BreakingDraft, generateValidDraft, makeDraftContext, makeProposal, makeProposalBoard, markdownOfText, positionSawOf, rubbish, withRubbishAt } from './proposals.testkit.ts'
 import type { DraftChange, Proposal } from './types.ts'
 
 // ---- A1: strict stored proposal parsing (`parseProposal`) ----------------------------------
@@ -91,21 +91,24 @@ describe('A2/A4: reading valid drafts into stored proposal items', () => {
   it('A2: reads each of the nine kinds from a valid draft into its stored form with exact saw snapshots', () => {
     const { board, notes, images } = makeProposalBoard()
     const ctx = makeDraftContext(board, notes, images)
-    const i2 = board.objects.find((o) => o.id === 'i2')!
+    const tMissing = board.objects.find((o) => o.id === 'tMissing')!
+    const tNote = board.objects.find((o) => o.id === 'tNote')!
+    const b1 = board.objects.find((o) => o.id === 'b1')!
     const t1 = board.objects.find((o) => o.id === 't1') as TextRecord
     const f1 = board.frames.find((f) => f.id === 'f1')!
 
+    // T15: one change per thing, so each row changes a different thing.
     const draft: DraftChange[] = [
       { kind: 'add-frame', title: 'New Spread', width: 520, height: 360, name: 'spread' },
       { kind: 'add-text', words: '## Idea\n\nCheck **paper** stock', place: { in: '#spread' }, name: 'idea' },
       { kind: 'add-text', note: 'Existing note.md', place: { below: '#idea' } },
       { kind: 'add-image', file: '/tmp/hero.png', caption: 'Front sleeve', place: { beside: 'i1' }, name: 'hero' },
       { kind: 'add-wire', from: 'f1', to: '#spread', arrow: true },
-      { kind: 'move', items: ['i2'], place: { in: 'f1' } },
+      { kind: 'move', items: ['tMissing'], place: { in: 'f1' } },
       { kind: 'resize', item: 'f1', times: 1.25 },
-      { kind: 'resize', item: 't1', width: 320 },
+      { kind: 'resize', item: 'b1', width: 320 },
       { kind: 'words', item: 't1', words: 'Pressing notes\nUpdated sleeve weight' },
-      { kind: 'delete', item: 'i2' },
+      { kind: 'delete', item: 'tNote' },
       { kind: 'caption', image: 'i1', words: 'Updated blue sleeve' },
       { kind: 'caption', image: 'i2', words: 'Brand new caption' },
     ]
@@ -129,11 +132,11 @@ describe('A2/A4: reading valid drafts into stored proposal items', () => {
       name: 'hero',
     })
     expect(res.items[4]).toMatchObject({ n: 5, kind: 'add-wire', from: 'f1', to: '#spread', arrow: true })
-    expect(res.items[5]).toMatchObject({ n: 6, kind: 'move', items: ['i2'], place: { in: 'f1' }, saw: { i2: positionSawOf(i2) } })
+    expect(res.items[5]).toMatchObject({ n: 6, kind: 'move', items: ['tMissing'], place: { in: 'f1' }, saw: { tMissing: positionSawOf(tMissing) } })
     expect(res.items[6]).toMatchObject({ n: 7, kind: 'resize', item: 'f1', times: 1.25, saw: positionSawOf(f1) })
-    expect(res.items[7]).toMatchObject({ n: 8, kind: 'resize', item: 't1', width: 320, saw: positionSawOf(t1) })
+    expect(res.items[7]).toMatchObject({ n: 8, kind: 'resize', item: 'b1', width: 320, saw: positionSawOf(b1) })
     expect(res.items[8]).toMatchObject({ n: 9, kind: 'words', item: 't1', words: 'Pressing notes\nUpdated sleeve weight', saw: markdownOfText(t1) })
-    expect(res.items[9]).toMatchObject({ n: 10, kind: 'delete', item: 'i2', saw: i2 })
+    expect(res.items[9]).toMatchObject({ n: 10, kind: 'delete', item: 'tNote', saw: tNote, sawNoteWords: notes.get('Liner draft.md') })
     expect(res.items[10]).toMatchObject({ n: 11, kind: 'caption', image: 'i1', words: 'Updated blue sleeve', saw: 'Blue sleeve' })
     expect(res.items[11]).toMatchObject({ n: 12, kind: 'caption', image: 'i2', words: 'Brand new caption', saw: null })
 
@@ -161,7 +164,7 @@ describe('A2/A4: reading valid drafts into stored proposal items', () => {
     const ctx = makeDraftContext(board, notes, images)
     const draft: DraftChange[] = [
       { kind: 'add-frame', title: 'Drafts', name: 'drafts' },
-      { kind: 'move', items: ['^i2'], place: { in: 'sleeves' } }, // ^id + frame name (lowercase)
+      { kind: 'move', items: ['^tMissing'], place: { in: 'sleeves' } }, // ^id + frame name (lowercase)
       { kind: 'resize', item: 'k4', times: 1.2 }, // label code lowercase -> i1
       { kind: 'words', item: 'gq', words: 'Pressing notes\nEdited by code' }, // label code -> t1
       { kind: 'caption', image: 'M7', words: 'Back cover' }, // label code uppercase -> i2
@@ -171,7 +174,7 @@ describe('A2/A4: reading valid drafts into stored proposal items', () => {
     const res = readDraft(draft, ctx)
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    expect(res.items[1]).toMatchObject({ kind: 'move', items: ['i2'], place: { in: 'f1' } })
+    expect(res.items[1]).toMatchObject({ kind: 'move', items: ['tMissing'], place: { in: 'f1' } })
     expect(res.items[2]).toMatchObject({ kind: 'resize', item: 'i1' })
     expect(res.items[3]).toMatchObject({ kind: 'words', item: 't1' })
     expect(res.items[4]).toMatchObject({ kind: 'caption', image: 'i2' })
@@ -479,9 +482,9 @@ describe('T1–T5: labels, image files, made, image refusals and "after"', () =>
       [
         { kind: 'move', items: ['i1', 'GQ'], place: { below: 'b1' } },
         { kind: 'add-text', words: 'Inside', place: { in: 'Sleeves' } },
-        { kind: 'delete', item: 'i2' },
+        { kind: 'delete', item: 'tNote' },
         { kind: 'add-wire', from: 'f2', to: 'f1' },
-        { kind: 'caption', image: 'i1', words: 'New words' },
+        { kind: 'caption', image: 'i2', words: 'New words' },
       ],
       makeDraftContext(board, notes, images),
     )
@@ -493,9 +496,9 @@ describe('T1–T5: labels, image files, made, image refusals and "after"', () =>
       b1: '“First point” (R6)',
     })
     expect(read.items[1]!.labels).toEqual({ f1: '“Sleeves” (F3)' })
-    expect(read.items[2]!.labels).toEqual({ i2: 'back.jpg (M7)' })
+    expect(read.items[2]!.labels).toEqual({ tNote: '“Liner draft” (N3)' })
     expect(read.items[3]!.labels).toEqual({ f2: '“Notes” (F4)', f1: '“Sleeves” (F3)' })
-    expect(read.items[4]!.labels).toEqual({ i1: '“Blue sleeve” (K4)' })
+    expect(read.items[4]!.labels).toEqual({ i2: 'back.jpg (M7)' })
   })
 
   it('T1: an addition placed beside a #name of this draft keeps no label for it', () => {
@@ -582,8 +585,8 @@ describe('Never throws: readDraft and parseProposal on rubbish (seeded)', () => 
         { kind: 'add-frame', title: 'Moodboard', name: 'mood' },
         { kind: 'add-text', words: 'Hi', place: { in: '#mood' } },
         { kind: 'move', items: ['i1'], place: { beside: 'b1' } },
-        { kind: 'delete', item: 'i2' },
-        { kind: 'caption', image: 'i1', words: 'x' },
+        { kind: 'delete', item: 'tNote' },
+        { kind: 'caption', image: 'i2', words: 'x' },
       ],
       ctx,
     )
@@ -701,5 +704,224 @@ describe('F7/F8: the editor’s size limits, and wires', () => {
     for (const [change, sentence] of cases) {
       expect(readDraft([change], ctx), change.kind).toEqual({ ok: false, refusals: [`Change 1: ${sentence}`] })
     }
+  })
+})
+
+// ---- S1 (T15): one change per thing ----------------------------------------------------------
+
+describe('S1/T15: a proposal changes a thing once', () => {
+  const ctxOf = () => {
+    const { board, notes, images } = makeProposalBoard()
+    return makeDraftContext(board, notes, images)
+  }
+  const refusals = (draft: DraftChange[]) => {
+    const res = readDraft(draft, ctxOf())
+    return res.ok ? [] : res.refusals
+  }
+  const accepted = (draft: DraftChange[]) => {
+    const res = readDraft(draft, ctxOf())
+    expect(res.ok ? [] : res.refusals, JSON.stringify(draft)).toEqual([])
+  }
+  const ONCE = 'One proposal changes a thing once.'
+
+  it('T15a: two rows on one thing are refused, the later naming the earlier; a picture and its caption are one thing', () => {
+    expect(refusals([
+      { kind: 'move', items: ['t1'], place: { below: 'i2' } },
+      { kind: 'words', item: 't1', words: 'Pressing notes' },
+    ])).toEqual([`Change 2: “Pressing notes” (GQ) is already changed by change 1. ${ONCE}`])
+    expect(refusals([
+      { kind: 'delete', item: 'i1' },
+      { kind: 'caption', image: 'i1', words: 'Green sleeve' },
+    ])).toEqual([`Change 2: “Blue sleeve” (K4) is already changed by change 1. ${ONCE}`])
+    expect(refusals([
+      { kind: 'words', item: 'c1', words: 'Green sleeve' },
+      { kind: 'resize', item: 'i1', times: 2 },
+    ])).toEqual([`Change 2: “Blue sleeve” (K4) is already changed by change 1. ${ONCE}`])
+    expect(refusals([
+      { kind: 'caption', image: 'i1', words: 'One' },
+      { kind: 'add-text', words: 'Between' },
+      { kind: 'caption', image: 'i1', words: 'Two' },
+    ])).toEqual([`Change 3: “Blue sleeve” (K4) is already changed by change 1. ${ONCE}`])
+    expect(refusals([
+      { kind: 'resize', item: 'i1', times: 2 },
+      { kind: 'resize', item: 'i1', times: 0.5 },
+      { kind: 'move', items: ['i2', 'i1'], place: { in: 'f2' } },
+    ])).toEqual([`Change 2: “Blue sleeve” (K4) is already changed by change 1. ${ONCE}`, `Change 3: “Blue sleeve” (K4) is already changed by change 1. ${ONCE}`])
+  })
+
+  it('T15b: a thing moved while its frame is moved, in one row or in two, is refused on the row that moves the thing', () => {
+    expect(refusals([{ kind: 'move', items: ['f1', 'i1'], place: { beside: 'i2' } }])).toEqual(['Change 1: “Blue sleeve” (K4) is in “Sleeves” (F3) and moves with it.'])
+    expect(refusals([
+      { kind: 'move', items: ['i1'], place: { below: 'i2' } },
+      { kind: 'move', items: ['f1'], place: { beside: 'f2' } },
+    ])).toEqual(['Change 1: “Blue sleeve” (K4) is in “Sleeves” (F3) and moves with it.'])
+    expect(refusals([
+      { kind: 'move', items: ['f1'], place: { beside: 'f2' } },
+      { kind: 'move', items: ['b1', 'i2'], place: { below: 't1' } },
+    ])).toEqual(['Change 2: “First point” (R6) is in “Sleeves” (F3) and moves with it.'])
+  })
+
+  it('T15c: a row placed against, or wired to, a thing another row deletes is refused, before or after the delete', () => {
+    expect(refusals([
+      { kind: 'delete', item: 'i2' },
+      { kind: 'add-text', words: 'Under it', place: { below: 'i2' } },
+    ])).toEqual(['Change 2: back.jpg (M7) is deleted by change 1.'])
+    expect(refusals([
+      { kind: 'move', items: ['t1'], place: { beside: 'i2' } },
+      { kind: 'delete', item: 'i2' },
+    ])).toEqual(['Change 1: back.jpg (M7) is deleted by change 2.'])
+    expect(refusals([
+      { kind: 'add-text', words: 'After it', place: { in: 'f1', after: 'b1' } },
+      { kind: 'delete', item: 'b1' },
+    ])).toEqual(['Change 1: “First point” (R6) is deleted by change 2.'])
+    // The caption goes with its picture, so it is deleted too.
+    expect(refusals([
+      { kind: 'delete', item: 'i1' },
+      { kind: 'add-image', file: '/tmp/hero.png', place: { below: 'c1' } },
+    ])).toEqual(['Change 2: “Blue sleeve” (C7) is deleted by change 1.'])
+  })
+
+  it('T15: referring to a thing another row changes without deleting it, wires to moved or resized frames, shared places and #name chains are accepted', () => {
+    accepted([
+      { kind: 'resize', item: 'i1', times: 2 },
+      { kind: 'add-text', words: 'Below the bigger sleeve', place: { below: 'i1' } },
+    ])
+    accepted([
+      { kind: 'move', items: ['f1'], place: { beside: 'f2' } },
+      { kind: 'add-wire', from: 'f2', to: 'f1' },
+      { kind: 'resize', item: 'f2', times: 1.5 },
+    ])
+    accepted([
+      { kind: 'add-text', words: 'One', place: { below: 'i2' } },
+      { kind: 'add-text', words: 'Two', place: { below: 'i2' } },
+      { kind: 'add-image', file: '/tmp/square.jpg', place: { below: 'i2' } },
+    ])
+    accepted([
+      { kind: 'add-frame', title: 'Refs', name: 'refs' },
+      { kind: 'add-text', words: 'First', place: { in: '#refs' }, name: 'first' },
+      { kind: 'add-text', words: 'Second', place: { below: '#first' }, name: 'second' },
+      { kind: 'add-text', words: 'Third', place: { in: '#refs', after: '#first' } },
+      { kind: 'add-text', words: 'Fourth', place: { beside: '#second' } },
+    ])
+    // Moving a frame with a change to something inside it
+    accepted([
+      { kind: 'move', items: ['f1'], place: { beside: 'f2' } },
+      { kind: 'words', item: 'b1', words: '- First point\n- Third' },
+      { kind: 'caption', image: 'i1', words: 'Green sleeve' },
+    ])
+    accepted([{ kind: 'move', items: ['f1'], place: { beside: 'f2' } }, { kind: 'delete', item: 'i1' }])
+    accepted([{ kind: 'resize', item: 'b1', times: 1.2 }, { kind: 'move', items: ['f1'], place: { beside: 'f2' } }])
+  })
+
+  it('T15: the six examples the owner was shown', () => {
+    // (1) move card A + words on card B
+    accepted([{ kind: 'move', items: ['b1'], place: { below: 'i2' } }, { kind: 'words', item: 't1', words: 'Pressing notes' }])
+    // (2) add a frame, three cards in it, a wire from it
+    accepted([
+      { kind: 'add-frame', title: 'Tracklist', name: 'tl' },
+      { kind: 'add-text', words: 'Side A', place: { in: '#tl' } },
+      { kind: 'add-text', words: 'Side B', place: { in: '#tl' } },
+      { kind: 'add-text', words: 'Credits', place: { in: '#tl' } },
+      { kind: 'add-wire', from: '#tl', to: 'f2' },
+    ])
+    // (3) add a card below picture K + resize K
+    accepted([{ kind: 'add-text', words: 'Note on K4', place: { below: 'i1' } }, { kind: 'resize', item: 'i1', times: 1.5 }])
+    // (4) move card A + words on card A
+    expect(refusals([{ kind: 'move', items: ['t1'], place: { below: 'i2' } }, { kind: 'words', item: 't1', words: 'Pressing notes' }])).toEqual([
+      `Change 2: “Pressing notes” (GQ) is already changed by change 1. ${ONCE}`,
+    ])
+    // (5) delete picture K + change K's caption
+    expect(refusals([{ kind: 'delete', item: 'i1' }, { kind: 'words', item: 'c1', words: 'Green sleeve' }])).toEqual([
+      `Change 2: “Blue sleeve” (K4) is already changed by change 1. ${ONCE}`,
+    ])
+    // (6) move frame F and picture K which is in F
+    expect(refusals([{ kind: 'move', items: ['f1'], place: { beside: 'f2' } }, { kind: 'move', items: ['i1'], place: { below: 'i2' } }])).toEqual([
+      'Change 2: “Blue sleeve” (K4) is in “Sleeves” (F3) and moves with it.',
+    ])
+  })
+
+  it('A4/T15: every bad row is named in one answer, with the rows refused for other reasons', () => {
+    expect(refusals([
+      { kind: 'delete', item: 'i2' }, // 1: ok
+      { kind: 'words', item: 't1', words: 'Pressing notes' }, // 2: ok
+      { kind: 'resize', item: 't1', times: 1.2 }, // 3: (a)
+      { kind: 'delete', item: 'f1' }, // 4: refused on its own
+      { kind: 'add-text', words: 'Under', place: { beside: 'i2' } }, // 5: (c)
+      { kind: 'move', items: ['f1'], place: { beside: 'f2' } }, // 6: ok
+      { kind: 'move', items: ['b1'], place: { below: 't1' } }, // 7: (b)
+    ])).toEqual([
+      `Change 3: “Pressing notes” (GQ) is already changed by change 2. ${ONCE}`,
+      'Change 4: A frame cannot be deleted in a proposal.',
+      'Change 5: back.jpg (M7) is deleted by change 1.',
+      'Change 7: “First point” (R6) is in “Sleeves” (F3) and moves with it.',
+    ])
+  })
+
+  it('T15: parseProposal returns null for a stored proposal that changes a thing twice or refers to a thing it deletes', () => {
+    const { board } = makeProposalBoard()
+    const rec = (id: string) => clone([...board.frames, ...board.objects].find((x) => x.id === id)!)
+    const t1 = rec('t1') as TextRecord
+    const i2 = rec('i2') as ObjectRecord
+    const i1 = rec('i1') as ObjectRecord
+    const c1 = rec('c1') as TextRecord
+    const words = { kind: 'words' as const, item: 't1', words: 'Hello', saw: markdownOfText(t1) }
+    const twice = makeProposal([
+      { n: 1, ...words },
+      { n: 2, kind: 'resize', item: 't1', times: 1.2, saw: positionSawOf(t1) },
+    ])
+    expect(parseProposal(JSON.parse(JSON.stringify(twice)))).toBeNull()
+    const againstDeleted = makeProposal([
+      { n: 1, kind: 'delete', item: 'i2', saw: i2, sawCaption: null },
+      { n: 2, kind: 'add-text', words: 'Under', place: { below: 'i2' } },
+    ])
+    expect(parseProposal(JSON.parse(JSON.stringify(againstDeleted)))).toBeNull()
+    // The delete stores the caption it saw, so a later row on that caption is the same thing.
+    const onDeletedCaption = makeProposal([
+      { n: 1, kind: 'delete', item: 'i1', saw: i1, sawCaption: c1 },
+      { n: 2, kind: 'words', item: 'c1', words: 'Green', saw: markdownOfText(c1) },
+    ])
+    expect(parseProposal(JSON.parse(JSON.stringify(onDeletedCaption)))).toBeNull()
+    const fine = makeProposal([
+      { n: 1, ...words },
+      { n: 2, kind: 'add-text', words: 'Under', place: { below: 't1' } },
+    ])
+    expect(parseProposal(JSON.parse(JSON.stringify(fine)))).toEqual(fine)
+  })
+})
+
+describe('S1/T15 over generated drafts (seeded)', () => {
+  const images = new Map([['/tmp/a.png', { asset: 'a-1234.png', width: 800, height: 600 }]])
+
+  it('T15: every generated valid draft is accepted, with and without rows that refer to things other rows change (200 seeds)', () => {
+    let referring = 0
+    for (let seed = 1; seed <= 200; seed++) {
+      const board = generateSequence(seed, 4).steps.at(-1)!.after
+      for (const overlap of [false, true]) {
+        const draft = generateValidDraft(createRng(seed + 70_000), board, images, { overlap })
+        const res = readDraft(draft, makeDraftContext(board, new Map(), images))
+        expect(res.ok ? [] : res.refusals, `seed=${seed} overlap=${overlap}`).toEqual([])
+        if (!res.ok || !overlap) continue
+        const changed = new Set(res.items.flatMap((it) => (it.kind === 'move' ? it.items : it.kind === 'resize' || it.kind === 'words' ? [it.item] : it.kind === 'caption' ? [it.image] : [])))
+        const against = res.items.flatMap((it) => ('place' in it && it.place ? Object.values(it.place) : it.kind === 'add-wire' ? [it.from, it.to] : []))
+        if (against.some((id) => changed.has(id as string))) referring++
+      }
+    }
+    expect(referring, 'overlap drafts that refer to a thing another row changes').toBeGreaterThan(100)
+  })
+
+  it('T15: every generated draft that breaks T15 is refused, naming exactly the rows that break it (300 seeds)', () => {
+    let made = 0
+    for (let seed = 1; seed <= 300; seed++) {
+      const board = generateSequence(seed, 4).steps.at(-1)!.after
+      const broken = generateT15BreakingDraft(createRng(seed + 80_000), board, images)
+      if (!broken) continue
+      made++
+      const res = readDraft(broken.draft, makeDraftContext(board, new Map(), images))
+      expect(res.ok, `seed=${seed}`).toBe(false)
+      if (res.ok) continue
+      const named = res.refusals.map((r) => Number(/^Change (\d+):/.exec(r)![1]))
+      expect(named, `seed=${seed}: ${res.refusals.join(' | ')}`).toEqual(broken.offending)
+    }
+    expect(made).toBeGreaterThan(200)
   })
 })
