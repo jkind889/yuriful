@@ -3,7 +3,8 @@
 // Every position is worked out by a small version of each candidate rule, so the drawings are true.
 // Usage: node make.cjs <out dir>   (writes layout-drop-questions.html there)
 //
-// Put to the owner on 10 December 2026. Not answered yet: nothing here is decided.
+// Put to the owner on 10 December 2026 and answered the same day: 1 C (into the column you point at),
+// 2 B (fewer columns while it is narrow). Recorded in the spec, section 9.1, F11 and F12.
 // you choose), 3 A (squares, and a tall note stretches its row). Recorded in the spec, section 9.1, F8 to F10.
 const fs = require('fs')
 const path = require('path')

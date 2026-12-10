@@ -243,6 +243,14 @@ Each of these went to the owner as drawings of every candidate, with the positio
 
 **F10. A grid's cells are squares, and a tall note stretches its row.** A photo is fitted inside its square. A note taller than a square makes every cell of its row that tall. Not chosen: each row as tall as its tallest card; squares always, with a tall note cut to its cell and scrolling.
 
+**Two rules the reviews of the layout arithmetic raised, settled 10 December 2026** from drawings of each candidate ([make.cjs](agent-canvas-layout-drop-questions/make.cjs)).
+
+**F11. In a masonry frame every item remembers its column.** An item dropped into the frame goes into the column under the pointer, at the height pointed at, and only that column moves. Not chosen: before or after the item pointed at, dealt to the shortest column (it could land across the frame); the turn in the order that lands nearest the pointer.
+
+**F12. A frame too narrow for its columns shows fewer of them while it is narrow.** The number you set stays; widen the frame and the columns come back. Not chosen: columns at their smallest width running past the right edge; a frame that cannot be dragged narrower than its columns need.
+
+What happens to an item whose column is added or goes away was drawn the same day ([make.cjs](agent-canvas-layout-columns-questions/make.cjs)) and is with the owner.
+
 ### 9.2 What the owner settled for Slice 9 (8 December 2026)
 
 The first four went to the owner as drawings of every candidate ([the script that draws them](agent-canvas-outline-questions/make.cjs)). A `##` heading is a frame (rule 51); these are about the rest of an outline.
