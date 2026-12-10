@@ -109,7 +109,14 @@ export class DomScene {
   ) {
     // The layer does not follow font loads by itself: they wait for a gesture to settle (see `onFontsLoaded`).
     // Cards are drawn at the live width: a proxy's record holds the width it was built with (see `CardSync.build`).
-    this.layer = new SceneLayer({ getImage: (id) => assets.get(id), getStill: (id) => this.still(id), measurer: opts.measurer, followFonts: false, cardWidth: liveCardWidth })
+    this.layer = new SceneLayer({
+      getImage: (id) => assets.get(id),
+      getStill: (id) => this.still(id),
+      measurer: opts.measurer,
+      followFonts: false,
+      cardWidth: liveCardWidth,
+      onItemResized: (id) => this.onItemResized(id),
+    })
     // The canvas, transparent, lies over the layer, so handles, frame outlines and labels are
     // drawn crisp over every item. The host keeps both stacked inside it, under the overlays.
     host.style.isolation = 'isolate'
@@ -620,6 +627,21 @@ export class DomScene {
       return
     }
     this.applyFonts()
+  }
+
+  /** An idle card's height changed asynchronously (e.g. a `noteImage` finished loading): bring its proxy into step. */
+  private onItemResized(id: string) {
+    if (this.disposed) return
+    if (this.opts.gestureActive()) {
+      this.fontsPending = true
+      return
+    }
+    const obj = this.canvas.getObjects().find((o) => idOf(o) === id)
+    if (!obj || !textDataOf(obj)) return
+    this.syncCard(obj, { keepWidth: true, hold: { x: 'left', y: 'top' } })
+    const active = this.canvas.getActiveObject()
+    if (active instanceof ActiveSelection) active.triggerLayout?.()
+    this.canvas.requestRenderAll()
   }
 
   private applyFonts() {

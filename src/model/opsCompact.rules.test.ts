@@ -177,6 +177,7 @@ describe('rule 23: pass lines for 5,000-word plain and rich cards (< 1,000 chars
       const blk = blocks[targetIdx]!
       if (blk.type !== 'paragraph' || !blk.content) throw new Error('expected paragraph block')
       const lastRun = blk.content[blk.content.length - 1]!
+      if ('type' in lastRun) throw new Error('expected text run')
       lastRun.text = edit(lastRun.text)
       rec.text = plainTextOf(blocks)
       assertValidBoard(b, label)
@@ -282,7 +283,8 @@ describe('rule 23: expandOps refusals', () => {
     const recB = richB.objects[0] as TextRecord
     const lastBlock = recB.blocks![recB.blocks!.length - 1]!
     if (lastBlock.type === 'paragraph' && lastBlock.content) {
-      lastBlock.content[lastBlock.content.length - 1]!.text += ' added rich tail words'
+      const last = lastBlock.content[lastBlock.content.length - 1]!
+      if (!('type' in last)) last.text += ' added rich tail words'
     }
     recB.text = plainTextOf(recB.blocks!)
     const richCompact = compactOps(diffBoards(richA, richB))

@@ -26,7 +26,7 @@ import type { BoardState } from '../model/ops.ts'
 import { compactOps } from '../model/opsCompact.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, StoredAsset, Viewport } from '../model/types.ts'
-import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
+import { foldCase, imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
   BoardConflictError,
   BoardDeletedError,
@@ -41,9 +41,11 @@ import {
 } from './boardStore.ts'
 import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from './boardStore.ts'
 import { cannotWriteMessage, heldSentence } from './cannotWrite.ts'
+import { createNoteApi } from './noteApi.ts'
+import type { NoteApi } from './noteApi.ts'
 import { textRevision } from './sha256.ts'
 import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
-import { NEW_BOARD, VAULT_HEADER } from './vaultApi.ts'
+import { NEW_BOARD, PREVIEW_REVISION_HEADER, VAULT_HEADER } from './vaultApi.ts'
 import { createViewStore, viewFor } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
 
@@ -194,6 +196,35 @@ export class HttpBoardStore implements BoardStore {
     this.headers = { ...(opts.token && { Authorization: `Bearer ${opts.token}` }), ...(this.vault && { [VAULT_HEADER]: this.vault.key }) }
     this.views = opts.views ?? createViewStore()
     this.onBoard = opts.onBoard ?? null
+    this.notes = createNoteApi((path, init) => this.request(path, init))
+  }
+
+  /** The note routes of this folder (Slice 5), through this store's requests. */
+  readonly notes: NoteApi
+
+  boardFile(): string | null {
+    return this.file
+  }
+
+  /** T9: see `BoardStore.followNoteRename`. Asks the server for the board file and changes nothing unless it is exactly the expected board. */
+  async followNoteRename(from: string, to: string, updatedBoards: readonly string[]): Promise<RevisionToken | null> {
+    const file = this.file
+    if (file === null || !updatedBoards.includes(file) || !this.last || !this.lastBoard || this.boardId === null || this.pending || this.lost.size > 0) return null
+    const before = this.last
+    let answer: LoadAnswer
+    try {
+      answer = await this.getJson<LoadAnswer>(boardPath(file))
+    } catch {
+      return null
+    }
+    if (answer.state !== 'ok' || this.file !== file || this.last !== before || this.pending || !this.lastBoard) return null
+    const key = foldCase(from)
+    const expected: BoardState = { ...this.lastBoard, objects: this.lastBoard.objects.map((o) => (o.type === 'text' && o.noteFile !== undefined && foldCase(o.noteFile) === key ? { ...o, noteFile: to } : o)) }
+    const text = writeBoardFile(expected, { id: this.boardId, savedBy: answer.device })
+    if (text === null || textRevision(text) !== answer.rev) return null
+    this.last = { rev: answer.rev, canonical: answer.rev }
+    this.lastBoard = expected
+    return { kind: 'rev', rev: answer.rev }
   }
 
   private tell(moment: BoardMoment): void {
@@ -508,4 +539,18 @@ export class HttpBoardStore implements BoardStore {
 
   /** Rule 13: an image stays in `assets/` when the board stops using it. Nothing is sent. */
   async pruneAssets(): Promise<void> {}
+
+  /**
+   * Rule L7 of the Slice 6 plan: a frame's picture, for the board this store holds (followed by its id
+   * through a rename, as a save is). Sends nothing before the board has a file. Rejects when the vault
+   * does not take it; the caller tries again after a later save.
+   */
+  async saveFramePreview(frameId: string, blob: Blob, revision: string): Promise<void> {
+    if (this.file === null) return
+    const id = this.boardId === null ? '' : `?id=${encodeURIComponent(this.boardId)}`
+    const headers: Record<string, string> = { 'Content-Type': blob.type || 'image/webp' }
+    if (revision) headers[PREVIEW_REVISION_HEADER] = revision
+    const res = await this.request(`${boardPath(this.file)}/previews/${encodeURIComponent(frameId)}${id}`, { method: 'PUT', headers, body: blob })
+    if (!res.ok) throw new Error(`Yuriful did not keep the frame picture (${res.status}).`)
+  }
 }

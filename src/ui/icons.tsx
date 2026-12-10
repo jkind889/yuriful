@@ -218,3 +218,9 @@ export const DividerIcon = () => (
     <path d="M7 6.5h10M7 17.5h10" strokeOpacity="0.45" />
   </Svg>
 )
+export const NoteIcon = () => (
+  <Svg>
+    <path d="M7 3.5h7l4 4V20.5H7z" />
+    <path d="M14 3.5v4h4M10 12h5M10 15.5h5" />
+  </Svg>
+)

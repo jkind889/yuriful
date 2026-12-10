@@ -1,5 +1,5 @@
 import { DEFAULT_FRAME_NAME } from '../doc.ts'
-import { isBlankTextDoc } from '../textDoc.ts'
+import { isBlankTextDoc, plainTextOf } from '../textDoc.ts'
 import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
 import { DEFAULT_TITLE } from '../types.ts'
 import { anchorId, imageNameOfFile } from '../vaultNames.ts'
@@ -27,12 +27,23 @@ export interface BoardToMarkdownOptions {
   imageFiles: ReadonlyMap<string, string | null>
   /** Called once for the frames, once for each frame's blocks and once for the blocks in no frame. */
   order: ReadingOrder
+  /**
+   * Optional fresh note file contents keyed by `noteFile` (relative path under `notes/`).
+   * When omitted (e.g. writing `boards/<name>.md`), note cards write T11's one-line reference
+   * (`Note: notes/<noteFile>, "<first line>"`). When supplied (live read), note cards inline fresh
+   * content (falling back to the card's last known text if the file is missing).
+   */
+  noteContents?: ReadonlyMap<string, string>
 }
 
 /** A card's heading is written two levels deeper than it is stored (R14). */
 const CARD_HEADING_SHIFT = 2
 
-const anchorLine = (id: string) => `^${anchorId(id)}`
+/** An item's anchor: `^<id>`, after its label code when it has one (`[K4] ^<id>`, rule L4 of the Slice 6 plan). */
+const anchorLine = (rec: { id: string; code?: string }) => `${rec.code ? `[${rec.code}] ` : ''}^${anchorId(rec.id)}`
+
+/** A frame's anchor as a reference to it (a wire's target): `^<id>`, never its code. */
+const anchorRef = (id: string) => `^${anchorId(id)}`
 
 /** The ids `order` gives back, checked to be exactly the ids it was given, each once. */
 function inOrder(ids: readonly string[], order: ReadingOrder): string[] {
@@ -51,18 +62,43 @@ function inOrder(ids: readonly string[], order: ReadingOrder): string[] {
 
 /** A text's lines and its anchor; one empty line before the anchor when the text ends in a list or a quote (R12, R16). */
 function textItem(text: TextRecord, firstLines: readonly string[] = []): string[] {
-  if (isBlankTextDoc(text)) return [...firstLines, '*(empty text)*', anchorLine(text.id)]
+  if (isBlankTextDoc(text)) return [...firstLines, '*(empty text)*', anchorLine(text)]
   const written = blocksToMarkdown(blocksOfText(text), { headingShift: CARD_HEADING_SHIFT })
-  if (written.lines.length === 0) return [...firstLines, '*(empty text)*', anchorLine(text.id)]
-  return [...firstLines, ...written.lines, ...(written.endsInListOrQuote ? [''] : []), anchorLine(text.id)]
+  if (written.lines.length === 0) return [...firstLines, '*(empty text)*', anchorLine(text)]
+  return [...firstLines, ...written.lines, ...(written.endsInListOrQuote ? [''] : []), anchorLine(text)]
+}
+
+/** A note card (T11): one-line reference in reading files, or header + fresh content on live reads. */
+function noteItem(text: TextRecord, noteContents?: ReadonlyMap<string, string>): string[] {
+  const path = `notes/${text.noteFile!}`
+  if (noteContents === undefined) {
+    const firstLine = plainTextOf(blocksOfText(text))
+      .split(/\r\n|\r|\n/)
+      .map((l) => l.trim())
+      .find((l) => l !== '') ?? ''
+    if (firstLine === '') return [`Note: ${path}`, anchorLine(text)]
+    const escaped = firstLine.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    return [`Note: ${path}, "${escaped}"`, anchorLine(text)]
+  }
+  if (noteContents.has(text.noteFile!)) {
+    const fresh = noteContents.get(text.noteFile!)!.replace(/\r\n|\r/g, '\n').replace(/\n+$/, '')
+    if (fresh.trim() === '') return [`Note: ${path}`, anchorLine(text)]
+    const body = fresh.split('\n')
+    const endsListOrQuote = /^[ \t]*(?:[-*+]|\d+[.)]|>)/.test(body[body.length - 1] ?? '')
+    return [`Note: ${path}`, '', ...body, ...(endsListOrQuote ? [''] : []), anchorLine(text)]
+  }
+  if (isBlankTextDoc(text)) return [`Note: ${path}`, anchorLine(text)]
+  const written = blocksToMarkdown(blocksOfText(text), { headingShift: CARD_HEADING_SHIFT })
+  if (written.lines.length === 0) return [`Note: ${path}`, anchorLine(text)]
+  return [`Note: ${path}`, '', ...written.lines, ...(written.endsInListOrQuote ? [''] : []), anchorLine(text)]
 }
 
 /** An image and its anchor (R17). The path is written between `<` and `>`, so spaces survive. */
 function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | null>): string[] {
   const file = imageFiles.get(image.assetId) ?? null
-  if (file === null) return ['*(image: file missing)*', anchorLine(image.id)]
+  if (file === null) return ['*(image: file missing)*', anchorLine(image)]
   const path = `../assets/${file}`.replace(/\r\n|\r|\n/g, ' ').replace(/[\\<>]/g, '\\$&')
-  return [`![${escapeWords(imageNameOfFile(file))}](<${path}>)`, anchorLine(image.id)]
+  return [`![${escapeWords(imageNameOfFile(file))}](<${path}>)`, anchorLine(image)]
 }
 
 /** A board's title as the reading form names it: "Untitled board" stands in for one with no words. */
@@ -146,14 +182,14 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
 }
 
 /** The lines of one item of the reading form, its anchor last where it has one. */
-export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, string | null>): string[] {
+export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, string | null>, noteContents?: ReadonlyMap<string, string>): string[] {
   switch (item.kind) {
     case 'frame':
-      return [`## ${escapeWords(frameNameOf(item.frame))}`, anchorLine(item.frame.id)]
+      return [`## ${escapeWords(frameNameOf(item.frame))}`, anchorLine(item.frame)]
     case 'wires':
-      return item.targets.map((target) => `Wire to “${escapeWords(frameNameOf(target))}” (${anchorLine(target.id)})`)
+      return item.targets.map((target) => `Wire to “${escapeWords(frameNameOf(target))}” (${anchorRef(target.id)})`)
     case 'text':
-      return textItem(item.text)
+      return item.text.noteFile !== undefined ? noteItem(item.text, noteContents) : textItem(item.text)
     case 'image':
       return imageItem(item.image, imageFiles)
     case 'caption':
@@ -172,7 +208,7 @@ export const joinItems = (items: ReadonlyArray<readonly string[]>): string => it
  * The reading form of a board. Throws when `order` leaves an id out, gives one back twice or
  * gives back one it was not given; the error names the id.
  */
-export function boardToMarkdown(doc: BoardDoc, { file, imageFiles, order }: BoardToMarkdownOptions): string {
+export function boardToMarkdown(doc: BoardDoc, { file, imageFiles, order, noteContents }: BoardToMarkdownOptions): string {
   const head = [`<!-- Written by Yuriful from "${file}". Changes made to this file are not read. -->`, `# ${escapeWords(titleOf(doc.title))}`]
-  return joinItems([...head.map((line) => [line]), ...readingItems(doc, order).map((item) => itemLines(item, imageFiles))])
+  return joinItems([...head.map((line) => [line]), ...readingItems(doc, order).map((item) => itemLines(item, imageFiles, noteContents))])
 }

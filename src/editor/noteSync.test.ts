@@ -1,0 +1,648 @@
+/**
+ * The rules of `noteSync.ts` (S1 to S9; Slice 5 plan N16 to N20, spec rules 64 to 69, T3, T6, T7, T9),
+ * against a fake host (the canvas's note cards and one history step) and a fake note API that holds
+ * files in memory as the server does (revisions, 409 on a stale save, a bin).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { noteDocToBlocks, readNoteMarkdown } from '../model/notes/index.ts'
+import type { BlockNode, TextRecord } from '../model/types.ts'
+import type { NoteApi } from '../persistence/noteApi.ts'
+import { NoteSync, blocksOfText, lineDiff, markdownOfBlocks, noteNameRefusal, noteRefusalSentence, withBlocks } from './noteSync.ts'
+import type { NoteCard, NoteChangeReason, NoteSyncHost } from './noteSync.ts'
+
+const RICH = [
+  '---',
+  'tags: [sleeve]',
+  '---',
+  '',
+  '# Pressing notes',
+  '',
+  'Test pressing due  ',
+  '14 March',
+  '',
+  '#### Kept as it is',
+  '',
+  '| Side | Tracks |',
+  '|------|--------|',
+  '| A    | 5      |',
+  '',
+  '<!-- ask the plant -->',
+  '',
+  '- [x] Order test pressing',
+  '- [ ] Approve proof',
+  '',
+  '> Warm grain',
+  '',
+  '```js',
+  'const x = 1',
+  '```',
+  '',
+  'Last line',
+  '',
+].join('\n')
+
+class FakeFiles {
+  files = new Map<string, { content: string; rev: number }>()
+  bin = new Map<string, { path: string; content: string }>()
+  calls: Array<{ op: string; args: unknown[] }> = []
+  private seq = 0
+  put(path: string, content: string) {
+    this.files.set(path, { content, rev: ++this.seq })
+  }
+  rev(path: string) {
+    return `r${this.files.get(path)?.rev}`
+  }
+  /** Other boards that still show a note (T7). */
+  elsewhere = new Set<string>()
+  /** Files another program holds open: they cannot go to the bin. */
+  held = new Set<string>()
+  /** While set, every save waits for it before answering. */
+  hold: Promise<void> | null = null
+  api: NoteApi = {
+    list: async () => ({ ok: true, notes: [...this.files].map(([path, f]) => ({ path, firstLine: f.content.split('\n')[0]!, modifiedAt: 0, size: f.content.length })), deleted: [] }),
+    read: async (path) => {
+      this.calls.push({ op: 'read', args: [path] })
+      const f = this.files.get(path)
+      return f ? { ok: true, path, content: f.content, revision: `r${f.rev}`, size: f.content.length, modifiedAt: 0 } : { ok: false, error: 'not-found', path }
+    },
+    create: async (name, content, unique) => {
+      this.calls.push({ op: 'create', args: [name, content, unique] })
+      let path = `${name}.md`
+      for (let n = 2; unique && this.files.has(path); n++) path = `${name} ${n}.md`
+      if (this.files.has(path)) return { ok: false, error: 'exists', path }
+      this.put(path, content)
+      return { ok: true, path, revision: this.rev(path), modifiedAt: 0, size: content.length }
+    },
+    save: async (path, content, baseRevision) => {
+      this.calls.push({ op: 'save', args: [path, content, baseRevision] })
+      // A save the test holds in flight answers once it is let go, from the files as they are then.
+      if (this.hold) await this.hold
+      const f = this.files.get(path)
+      if (!f) return { ok: false, error: 'not-found', path }
+      if (`r${f.rev}` !== baseRevision) return { ok: false, error: 'conflict', path, content: f.content, revision: `r${f.rev}` }
+      this.put(path, content)
+      return { ok: true, path, revision: this.rev(path), modifiedAt: 0, size: content.length }
+    },
+    rename: async () => ({ ok: false, error: 'busy' }),
+    remove: async (path, opts) => {
+      this.calls.push({ op: 'remove', args: [path, opts] })
+      if (this.held.has(path)) return { ok: false, error: 'busy', path }
+      if (opts?.onlyIfUnreferenced && this.elsewhere.has(path)) return { ok: true, binned: false, path }
+      const f = this.files.get(path)
+      if (!f) return { ok: false, error: 'not-found', path }
+      const binId = `bin-${++this.seq}`
+      this.bin.set(binId, { path, content: f.content })
+      this.files.delete(path)
+      return { ok: true, binned: true, binId, path }
+    },
+    restore: async (binId) => {
+      this.calls.push({ op: 'restore', args: [binId] })
+      const b = this.bin.get(binId)
+      if (!b) return { ok: false, error: 'not-found' }
+      this.bin.delete(binId)
+      this.put(b.path, b.content)
+      return { ok: true, path: b.path, binId, revision: this.rev(b.path) }
+    },
+  }
+  ops(op: string) {
+    return this.calls.filter((c) => c.op === op)
+  }
+}
+
+const para = (text: string): BlockNode => ({ type: 'paragraph', content: [{ text }] })
+
+class FakeHost implements NoteSyncHost {
+  cardsNow: NoteCard[] = []
+  history: TextRecord[] = []
+  merged: Array<{ id: string; marked: readonly string[] }> = []
+  notices: Array<{ kind: string; message: string; undo?: boolean }> = []
+  ended: string[] = []
+  repointed: Array<{ from: string; to: string; ids?: readonly string[] }> = []
+  isEditable = true
+  constructor(readonly api: NoteApi) {}
+  boardFile = () => 'Moodboard.board.jsonl'
+  editable = () => this.isEditable
+  cards = () => this.cardsNow.map((c) => ({ ...c, blocks: c.blocks }))
+  showBlocks = (id: string, blocks: BlockNode[]) => {
+    const c = this.cardsNow.find((x) => x.id === id)
+    if (c) c.blocks = blocks
+  }
+  mergeIntoEdit = (id: string, blocks: BlockNode[], marked: readonly string[]) => {
+    this.merged.push({ id, marked })
+    this.showBlocks(id, blocks)
+  }
+  mapHistory = (pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord) => {
+    this.history = this.history.map((r) => (pick(r) ? fn(r) : r))
+  }
+  /** The board's cards as stored by its last save asked for with `persist` (rule 69's last known words). */
+  stored: NoteCard[] | null = null
+  persist = () => {
+    this.stored = this.cardsNow.map((c) => ({ ...c }))
+  }
+  repoint = (from: string, to: string, ids?: readonly string[]) => {
+    this.repointed.push({ from, to, ...(ids && { ids }) })
+    for (const c of this.cardsNow) if (c.noteFile === from && (!ids || ids.includes(c.id))) c.noteFile = to
+  }
+  endEdit = (id: string) => {
+    this.ended.push(id)
+    const c = this.cardsNow.find((x) => x.id === id)
+    if (c) c.editing = false
+  }
+  notify = (kind: 'info' | 'error', message: string, undo?: boolean) => {
+    this.notices.push({ kind, message, ...(undo && { undo }) })
+  }
+  changed = () => {}
+  now = () => 1_700_000_000_000
+}
+
+const rec = (id: string, noteFile: string, blocks: BlockNode[]): TextRecord => withBlocks({ id, type: 'text', text: '', fontSize: 20, width: 300, left: 0, top: 0, angle: 0, noteFile }, blocks)
+
+let files: FakeFiles
+let host: FakeHost
+let sync: NoteSync
+
+async function settle() {
+  for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(600)
+}
+
+function cardOf(id: string, noteFile: string, blocks: BlockNode[] = [para('cached words')]): NoteCard {
+  const c: NoteCard = { id, noteFile, blocks, editing: false }
+  host.cardsNow.push(c)
+  host.history.push(rec(id, noteFile, blocks))
+  return c
+}
+
+const changeCards = (reason: NoteChangeReason = 'edit') => sync.cardsChanged(reason)
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  files = new FakeFiles()
+  host = new FakeHost(files.api)
+  sync = new NoteSync(host)
+})
+afterEach(() => {
+  sync.dispose()
+  vi.useRealTimers()
+})
+
+describe('S1: a board that opens reads its notes', () => {
+  it('shows the file’s words on every card of it, in history too, and saves nothing back (rule 66)', async () => {
+    files.put('Pressing notes.md', RICH)
+    const a = cardOf('a', 'Pressing notes.md')
+    const b = cardOf('b', 'Pressing notes.md')
+    sync.opened()
+    await settle()
+    const expected = noteDocToBlocks(readNoteMarkdown(RICH))
+    expect(a.blocks).toEqual(expected)
+    expect(b.blocks).toEqual(expected)
+    expect(blocksOfText(host.history[0]!)).toEqual(blocksOfText(withBlocks(host.history[0]!, expected)))
+    expect(markdownOfBlocks(blocksOfText(host.history[0]!), undefined, readNoteMarkdown(RICH))).toBe(RICH)
+    expect(files.ops('read')).toHaveLength(1)
+    expect(files.ops('save')).toEqual([])
+  })
+
+  it('a card whose file is not there is missing (rule 69): its words stay, it is read-only, and nothing is written', async () => {
+    const a = cardOf('a', 'Gone.md', [para('last known words')])
+    sync.opened()
+    await settle()
+    expect(a.blocks).toEqual([para('last known words')])
+    expect(sync.readOnly(a)).toBe(true)
+    expect(sync.badge('Gone.md')).toBe('missing')
+    a.blocks = [para('typed anyway')]
+    changeCards()
+    await settle()
+    expect(files.ops('save')).toEqual([])
+  })
+})
+
+describe('S2: typing saves only what changed', () => {
+  it('an edited line is written over the file as read; front matter, H4, table, comment and fences stay byte for byte', async () => {
+    files.put('Pressing notes.md', RICH)
+    const a = cardOf('a', 'Pressing notes.md')
+    const b = cardOf('b', 'Pressing notes.md')
+    sync.opened()
+    await settle()
+    a.editing = true
+    a.blocks = a.blocks.map((blk) => (blk.type === 'paragraph' && JSON.stringify(blk).includes('Last line') ? para('Last line, edited') : blk))
+    changeCards()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(files.ops('save')).toEqual([]) // half a second after the last change
+    await settle()
+    const saved = files.files.get('Pressing notes.md')!.content
+    expect(saved).toBe(RICH.replace('Last line', 'Last line, edited'))
+    expect(files.ops('save')).toHaveLength(1)
+    // The other card of the note shows what was written.
+    expect(b.blocks).toEqual(a.blocks)
+  })
+
+  it('flush saves at once', async () => {
+    files.put('N.md', 'One\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    a.blocks = [para('Two')]
+    changeCards()
+    await sync.flush()
+    expect(files.files.get('N.md')!.content).toBe('Two\n')
+  })
+})
+
+describe('S3, S5: outside changes merge with local ones (T3)', () => {
+  it('a stale save is merged line by line with the file and saved over it', async () => {
+    files.put('N.md', 'One\nTwo\nThree\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    files.put('N.md', 'One\nTwo\nThree\nFour\n') // outside, unheard yet
+    a.blocks = noteDocToBlocks(readNoteMarkdown('One\nTwo, typed\nThree\n'))
+    changeCards()
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('One\nTwo, typed\nThree\nFour\n')
+  })
+
+  it('while a card is edited, an outside change merges into the edit, marks a same-line clash, and saves the merge', async () => {
+    files.put('N.md', 'One\n\nTwo\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    a.editing = true
+    a.blocks = noteDocToBlocks(readNoteMarkdown('One mine\n\nTwo\n'))
+    files.put('N.md', 'One theirs\n\nTwo\n')
+    sync.heard({ type: 'note-changed', path: 'N.md', revision: files.rev('N.md'), content: 'One theirs\n\nTwo\n', mtimeMs: 0 })
+    await settle()
+    expect(host.merged.length).toBeGreaterThan(0)
+    expect(host.merged.at(-1)!.marked).toEqual(['One theirs'])
+    expect(sync.marked('N.md')).toEqual(['One theirs'])
+    const saved = files.files.get('N.md')!.content
+    expect(saved).toContain('One mine')
+    expect(saved).toContain('One theirs')
+    expect(saved).toContain('Two')
+    // History takes the outside words, so a later Undo cannot write them away.
+    expect(blocksOfText(host.history[0]!)).toEqual(blocksOfText(rec('x', 'N.md', noteDocToBlocks(readNoteMarkdown('One theirs\n\nTwo\n')))))
+    sync.editEnded('N.md')
+    expect(sync.marked('N.md')).toEqual([])
+  })
+})
+
+describe('S4: outside changes while not editing (rule 67)', () => {
+  it('cards show the new words at once, marked changed outside with the time and the words before', async () => {
+    files.put('N.md', 'Before\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    files.put('N.md', 'After\n')
+    sync.heard({ type: 'note-changed', path: 'N.md', revision: files.rev('N.md'), content: 'After\n', mtimeMs: 0 })
+    await settle()
+    expect(a.blocks).toEqual([para('After')])
+    expect(sync.badge('N.md')).toBe('outside')
+    expect(sync.info(a).outside).toEqual({ before: 'Before\n', after: 'After\n', at: host.now() })
+    expect(sync.outsideBefore('N.md')).toBe('Before\n')
+    expect(blocksOfText(host.history[0]!)).toEqual([para('After')])
+    expect(files.ops('save')).toEqual([])
+    sync.dismissOutside('N.md')
+    expect(sync.badge('N.md')).toBeNull()
+  })
+
+  it('an echo of the tab’s own revision changes nothing', async () => {
+    files.put('N.md', 'Same\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    sync.heard({ type: 'note-changed', path: 'N.md', revision: files.rev('N.md'), content: 'Same\n', mtimeMs: 0 })
+    await settle()
+    expect(sync.badge('N.md')).toBeNull()
+    expect(a.blocks).toEqual([para('Same')])
+  })
+})
+
+describe('S6: deleted or renamed outside', () => {
+  it('a note deleted outside leaves its cards missing; an edited one leaves its edit', async () => {
+    files.put('N.md', 'Words\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    a.editing = true
+    sync.heard({ type: 'note-deleted', path: 'N.md' })
+    expect(sync.badge('N.md')).toBe('missing')
+    expect(host.ended).toEqual(['a'])
+    expect(a.blocks).toEqual([para('Words')])
+  })
+
+  it('renamed outside (no updatedBoards) is missing; renamed in a tab is handed to the editor', async () => {
+    files.put('N.md', 'Words\n')
+    cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    expect(sync.heard({ type: 'note-renamed', from: 'N.md', to: 'M.md', updatedBoards: ['Moodboard.board.jsonl'] })).toEqual({ renamed: { from: 'N.md', to: 'M.md', updatedBoards: ['Moodboard.board.jsonl'] } })
+    expect(sync.badge('N.md')).toBeNull()
+    sync.heard({ type: 'note-renamed', from: 'N.md', to: 'M.md' })
+    expect(sync.badge('N.md')).toBe('missing')
+  })
+})
+
+describe('S7, S8: the last card of a note (T7)', () => {
+  it('a delete bins the file with a line offering Undo; the card coming back brings the file back', async () => {
+    files.put('Pressing notes.md', 'Words\n')
+    const a = cardOf('a', 'Pressing notes.md')
+    sync.opened()
+    await settle()
+    host.cardsNow = []
+    changeCards('delete')
+    await settle()
+    expect(files.ops('remove')[0]!.args).toEqual(['Pressing notes.md', { onlyIfUnreferenced: true, ignoreBoard: 'Moodboard.board.jsonl' }])
+    expect(files.files.has('Pressing notes.md')).toBe(false)
+    expect(host.notices).toEqual([{ kind: 'info', message: 'Pressing notes.md moved to the bin', undo: true }])
+    host.cardsNow = [a]
+    changeCards('history')
+    await settle()
+    expect(files.files.get('Pressing notes.md')!.content).toBe('Words\n')
+    expect(sync.badge('Pressing notes.md')).toBeNull()
+    // Redo bins it again, quietly.
+    host.cardsNow = []
+    changeCards('history')
+    await settle()
+    expect(files.files.has('Pressing notes.md')).toBe(false)
+    expect(host.notices).toHaveLength(1)
+  })
+
+  it('a card that is not the last of its note (another board) leaves the file', async () => {
+    files.put('N.md', 'Words\n')
+    files.elsewhere.add('N.md')
+    cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    host.cardsNow = []
+    changeCards('delete')
+    await settle()
+    expect(files.files.has('N.md')).toBe(true)
+    expect(host.notices).toEqual([])
+  })
+
+  it('a second card on this board keeps the file', async () => {
+    files.put('N.md', 'Words\n')
+    cardOf('a', 'N.md')
+    cardOf('b', 'N.md')
+    sync.opened()
+    await settle()
+    host.cardsNow = host.cardsNow.filter((c) => c.id !== 'a')
+    changeCards('delete')
+    await settle()
+    expect(files.ops('remove')).toEqual([])
+  })
+
+  it('undoing the placing of a note the tab did not make leaves the file in notes/', async () => {
+    files.put('From Obsidian.md', 'Words\n')
+    cardOf('a', 'From Obsidian.md')
+    sync.opened()
+    await settle()
+    host.cardsNow = []
+    changeCards('history')
+    await settle()
+    expect(files.ops('remove')).toEqual([])
+  })
+
+  it('a quick Undo straight after the delete keeps the file where it is', async () => {
+    files.put('N.md', 'Words\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    host.cardsNow = []
+    changeCards('delete')
+    host.cardsNow = [a]
+    changeCards('history')
+    await settle()
+    expect(files.files.has('N.md')).toBe(true)
+  })
+})
+
+describe('S9: copies get files of their own (T6)', () => {
+  it('a duplicated card gets `<name> 2.md` with the note’s words, and is read-only until it has', async () => {
+    files.put('Pressing notes.md', RICH)
+    const a = cardOf('a', 'Pressing notes.md')
+    sync.opened()
+    await settle()
+    const copy = cardOf('copy', 'Pressing notes.md', a.blocks)
+    const forked = sync.fork(['copy'])
+    expect(sync.readOnly(copy)).toBe(true)
+    await forked
+    await settle()
+    expect(copy.noteFile).toBe('Pressing notes 2.md')
+    expect(files.files.get('Pressing notes 2.md')!.content).toBe(RICH)
+    expect(sync.readOnly(copy)).toBe(false)
+    expect(files.ops('save')).toEqual([])
+    // Changing the copy leaves the first as it was.
+    copy.blocks = copy.blocks.map((blk) => (blk.type === 'paragraph' && JSON.stringify(blk).includes('Last line') ? para('Copy only') : blk))
+    changeCards()
+    await settle()
+    expect(files.files.get('Pressing notes.md')!.content).toBe(RICH)
+    expect(files.files.get('Pressing notes 2.md')!.content).toContain('Copy only')
+    // Undo of the duplicate bins the copy's file quietly (the tab made it).
+    host.cardsNow = host.cardsNow.filter((c) => c.id !== 'copy')
+    changeCards('history')
+    await settle()
+    expect(files.files.has('Pressing notes 2.md')).toBe(false)
+    expect(host.notices).toEqual([])
+  })
+})
+
+/** The words the board last stored for the card `id`, or undefined. */
+const storedBlocks = (id: string): BlockNode[] | undefined => host.stored?.find((c) => c.id === id)?.blocks
+const blocksOf = (markdown: string) => noteDocToBlocks(readNoteMarkdown(markdown))
+const changed = (path: string, content: string) => {
+  files.put(path, content)
+  sync.heard({ type: 'note-changed', path, revision: files.rev(path), content, mtimeMs: 0 })
+}
+
+describe('S5: an edit’s typing stays told apart from the file as the edit found it', () => {
+  it('a line typed and already saved, then saved over outside from an older copy, clashes: both lines stay, the outside one marked', async () => {
+    files.put('N.md', 'Original line\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    a.editing = true
+    a.blocks = blocksOf('Original line my draft\n')
+    changeCards()
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('Original line my draft\n') // autosaved, the edit still open
+    changed('N.md', 'Outside rewrite\n')
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('Original line my draft\nOutside rewrite\n')
+    expect(sync.marked('N.md')).toEqual(['Outside rewrite'])
+    // A later outside save on top of the merge is told apart from the merge, not from the edit's start: nothing doubles.
+    changed('N.md', 'Original line my draft\nOutside rewrite\nThird\n')
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('Original line my draft\nOutside rewrite\nThird\n')
+    // Once the edit ends, an outside change is an ordinary one (rule 67): it replaces the words, with Restore.
+    a.editing = false
+    sync.editEnded('N.md')
+    await settle()
+    changed('N.md', 'Fourth\n')
+    await settle()
+    expect(a.blocks).toEqual([para('Fourth')])
+    expect(sync.badge('N.md')).toBe('outside')
+  })
+
+  it('a refused save (409) answered late merges the words typed while it was out', async () => {
+    files.put('N.md', 'One\n\nTwo\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    a.editing = true
+    let release = () => {}
+    files.hold = new Promise<void>((r) => (release = r))
+    a.blocks = blocksOf('One typed\n\nTwo\n')
+    changeCards()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(files.ops('save')).toHaveLength(1) // out, unanswered
+    files.put('N.md', 'One\n\nTwo\n\nOutside\n') // so the save is stale
+    a.blocks = blocksOf('One typed KEEPTHIS\n\nTwo\n')
+    changeCards()
+    files.hold = null
+    release()
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('One typed KEEPTHIS\n\nTwo\n\nOutside\n')
+    expect(markdownOfBlocks(a.blocks, undefined)).toContain('KEEPTHIS')
+  })
+
+  it('a clash on a bold line is marked by the words the card shows, not by its Markdown', async () => {
+    files.put('N.md', '**Warm grain**\n\nLast\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    a.editing = true
+    a.blocks = blocksOf('**Warm grain** mine\n\nLast\n')
+    changed('N.md', '**Bright grain**\n\nLast\n')
+    await settle()
+    const saved = files.files.get('N.md')!.content
+    expect(saved).toContain('**Warm grain** mine')
+    expect(saved).toContain('**Bright grain**')
+    expect(sync.marked('N.md')).toEqual(['Bright grain'])
+    expect(host.merged.at(-1)!.marked).toEqual(['Bright grain'])
+  })
+})
+
+describe('rule 69: the board keeps the words its cards last showed', () => {
+  it('an outside change while idle asks the board to store the new words; opening does not; a delete outside does', async () => {
+    files.put('N.md', 'Before\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    expect(host.stored).toBeNull() // reading the file on open is a refresh, not a change (S1)
+    changed('N.md', 'After\n')
+    await settle()
+    expect(storedBlocks('a')).toEqual([para('After')])
+    host.stored = null
+    files.files.delete('N.md')
+    sync.heard({ type: 'note-deleted', path: 'N.md' })
+    expect(sync.badge('N.md')).toBe('missing')
+    expect(storedBlocks('a')).toEqual([para('After')])
+    expect(a.blocks).toEqual([para('After')])
+  })
+
+  it('a board that cannot be changed is not asked to store anything', async () => {
+    files.put('N.md', 'Before\n')
+    cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    host.isEditable = false
+    changed('N.md', 'After\n')
+    await settle()
+    expect(host.stored).toBeNull()
+  })
+})
+
+describe('empty note files (N17)', () => {
+  it('a card of an empty file shows it empty and writes nothing; a card emptied by typing writes an empty file', async () => {
+    files.put('Empty.md', '')
+    const e = cardOf('e', 'Empty.md', [para('old words')])
+    files.put('N.md', 'Words\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    expect(e.blocks).toEqual(blocksOf(''))
+    expect(files.ops('save')).toEqual([])
+    a.editing = true
+    a.blocks = [{ type: 'paragraph' }]
+    changeCards()
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('')
+  })
+})
+
+describe('rule 67: Restore', () => {
+  it('writes the words before back byte for byte, CRLF line endings included', async () => {
+    files.put('N.md', 'One\r\nTwo\r\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    changed('N.md', 'One\nThree\n')
+    await settle()
+    expect(a.blocks).toEqual([{ type: 'paragraph', content: [{ text: 'One' }, { type: 'hardBreak' }, { text: 'Three' }] }])
+    // As the editor restores: the words before shown on the card as an edit.
+    sync.restoring('N.md')
+    a.blocks = blocksOfText(withBlocks(host.history[0]!, blocksOf(sync.outsideBefore('N.md')!)))
+    sync.dismissOutside('N.md')
+    changeCards()
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('One\r\nTwo\r\n')
+    // Typing after it writes over the restored file, its line endings kept.
+    a.blocks = blocksOf('One\r\nTwo, typed\r\n')
+    changeCards()
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('One\r\nTwo, typed\r\n')
+  })
+})
+
+describe('refusals a person is told about (N18, N19)', () => {
+  it('a delete whose file another program holds keeps the file and says so', async () => {
+    files.put('Pressing notes.md', 'Words\n')
+    files.held.add('Pressing notes.md')
+    cardOf('a', 'Pressing notes.md')
+    sync.opened()
+    await settle()
+    host.cardsNow = []
+    changeCards('delete')
+    await settle()
+    expect(files.files.has('Pressing notes.md')).toBe(true)
+    expect(host.notices).toEqual([{ kind: 'error', message: 'Pressing notes.md is open in another program and stayed in notes/.' }])
+  })
+
+  it('an Undo whose file is held stays quiet', async () => {
+    files.put('N.md', 'Words\n')
+    files.held.add('N.md')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    sync.adopt('N.md', 'Words\n', files.rev('N.md'), { owned: true })
+    host.cardsNow = []
+    changeCards('history')
+    await settle()
+    expect(host.notices).toEqual([])
+    host.cardsNow = [a]
+  })
+
+  it('a typed file name with a character no file may hold, or nothing usable, is refused rather than replaced', () => {
+    expect(noteNameRefusal('???')).toBe('A file name can’t contain “?”.')
+    expect(noteNameRefusal('a/b:c')).toBe('A file name can’t contain “/” or “:”.')
+    expect(noteNameRefusal('CON')).toBe('This name can’t be used for a file.')
+    expect(noteNameRefusal('...')).toBe('This name can’t be used for a file.')
+    expect(noteNameRefusal('Note')).toBeNull()
+    expect(noteNameRefusal('Pressing notes')).toBeNull()
+  })
+
+  it('a rename refused because the note is held names the note as it is named now', () => {
+    expect(noteRefusalSentence({ ok: false, error: 'busy', path: 'albums/Old name.md' }, 'New name')).toBe('Old name.md is open in another program.')
+    expect(noteRefusalSentence({ ok: false, error: 'busy' }, 'New name')).toBe('New name.md is open in another program.')
+  })
+})
+
+describe('lineDiff', () => {
+  it('shows removed and added lines with one line of context and a gap', () => {
+    expect(lineDiff('a\nb\nc\nd\ne\n', 'a\nb\nc\nd\nE\n')).toEqual([
+      { kind: 'gap', text: '' },
+      { kind: 'same', text: 'd' },
+      { kind: 'removed', text: 'e' },
+      { kind: 'added', text: 'E' },
+    ])
+  })
+})

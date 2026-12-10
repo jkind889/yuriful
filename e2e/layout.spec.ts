@@ -68,10 +68,10 @@ test('align moves a frame with unselected members exactly once and leaves nearby
   await expect(button(page, 'Align left edges')).toHaveCount(0)
   await select(page, ['frame', 'member', 'anchor'])
   await button(page, 'Align left edges').click()
-  await expect.poll(async () => (await storedDoc(page)).frames).toEqual([{ ...frame, left: 180 }])
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).frames)).toEqual([{ ...frame, left: 180 }])
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual([{ ...locked, left: 310 }, { ...selected, left: 180 }, near, anchor])
   await undoButton(page).click()
-  await expect.poll(async () => (await storedDoc(page)).frames).toEqual([frame])
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).frames)).toEqual([frame])
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual([locked, selected, near, anchor])
 })
 

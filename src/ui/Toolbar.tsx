@@ -1,7 +1,7 @@
 import { boardLocked } from '../editor/Editor.ts'
 import type { Editor, EditorState } from '../editor/Editor.ts'
 import { IconButton } from './IconButton.tsx'
-import { FrameIcon, HandIcon, ImageIcon, SelectIcon, TextIcon, WireIcon } from './icons.tsx'
+import { FrameIcon, HandIcon, ImageIcon, NoteIcon, SelectIcon, TextIcon, WireIcon } from './icons.tsx'
 
 export function Toolbar({ editor, state, onAddImage }: { editor: Editor; state: EditorState; onAddImage: () => void }) {
   const hand = state.tool === 'hand'
@@ -50,6 +50,18 @@ export function Toolbar({ editor, state, onAddImage }: { editor: Editor; state: 
       >
         <WireIcon />
       </IconButton>
+      {state.notes && (
+        <IconButton
+          label="Add note…"
+          tipSide="right"
+          data-note-picker-opener=""
+          pressed={state.notePicker === 'place'}
+          disabled={locked}
+          onClick={() => (state.notePicker === 'place' ? editor.closeNotePicker() : editor.openNotePicker('place'))}
+        >
+          <NoteIcon />
+        </IconButton>
+      )}
     </div>
   )
 }

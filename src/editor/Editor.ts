@@ -54,7 +54,7 @@ import type { Layout } from '../model/layout.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
 import type { BlockKind } from './textRules.ts'
 export type { BlockKind } from './textRules.ts'
-import { isBlankTextDoc, keepLinks } from '../model/textDoc.ts'
+import { isBlankTextDoc, isWebUrl, keepLinks } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
 import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
@@ -62,6 +62,7 @@ import type { LayerDropSide, LayerOp } from '../model/layers.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
+import { stampItemCodes } from '../model/itemCodes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
 import { fitImageScale, fitViewport, revealViewport, screenToScene, zoomAround } from '../model/viewport.ts'
 import type { ClearPart, Point, Rect, Size } from '../model/viewport.ts'
@@ -81,7 +82,11 @@ import { CROP_HIT_TOLERANCE, cropCursor, cropOverlay, drawCropOverlay } from './
 import type { CaptionSnapPreview } from './captionSnapLayer.ts'
 import { DomScene } from './domScene.ts'
 import { EdgePan } from './edgePan.ts'
-import { renderFrameToCanvas } from './renderFrameBitmap.ts'
+import { PreviewCapture } from './previewCapture.ts'
+import { canvasToWebpBlob, decodeRegionImages, drawItemLabels, frameBitmapSize, regionBitmapSize, renderFrameToCanvas, renderSceneRegionToCanvas } from './renderFrameBitmap.ts'
+import { LabelOverlay, boxOf, sceneCorners } from './labelOverlay.ts'
+import { pictureRegion } from '../persistence/liveClient.ts'
+import type { LivePicture, LiveView } from '../persistence/liveClient.ts'
 import { CANVAS_OWNER, WheelLatch, boxHolds, pickWheelOwner } from './wheelGesture.ts'
 import type { WheelOwner } from './wheelGesture.ts'
 import { FeedbackLayer } from './feedbackLayer.ts'
@@ -116,12 +121,21 @@ import {
   setLocked,
   setOwner,
   shownCropOf,
+  setTextData,
+  textDataOf,
   toFrameRecord,
   toRecord,
 } from './objects.ts'
 import type { CardMeasurer } from './sceneLayer.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import type { TextAdapter, TextHost } from './textAdapter.ts'
+import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName, noteNameRefusal, noteRefusalSentence, noteStem, withBlocks } from './noteSync.ts'
+import type { NoteCard } from './noteSync.ts'
+import { NoteBadgeOverlay } from './noteBadges.ts'
+import { noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
+import { foldCase } from '../model/vaultNames.ts'
+import type { BoardState } from '../model/ops.ts'
+import type { LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
 
 export type Tool = 'select' | 'hand' | 'text' | 'frame' | 'wire'
 export type { LayerItem } from './layerList.ts'
@@ -191,6 +205,26 @@ export interface SelectionInfo {
   wire: WireInfo | null
   /** Only for a single selected frame: visual wires attached to it. */
   frameWires: readonly FrameWireSummary[] | null
+  /** Slice 5: the note of the one selected text, on a board kept in a folder; null otherwise. */
+  note: NoteSelectionInfo | null
+}
+
+/** What the selection panel shows of notes for the one selected text (N16, N19, N20). */
+export interface NoteSelectionInfo {
+  /** The note the card shows (a path under `notes/`); null for a text that is not a note. */
+  path: string | null
+  /** Rule 69: the file is not there; the card is read-only. */
+  missing: boolean
+  /** A copy whose file is being made (T6). */
+  pending: boolean
+  /** Rule 67: changed outside, with the words before and after, and when. */
+  outside: { before: string; after: string; at: number } | null
+  /** Turn into note applies: an unlocked text that is not a note or a caption, on an editable board. */
+  canTurnInto: boolean
+  /** The note's controls apply (the board is editable and the card unlocked). */
+  canChange: boolean
+  /** Rule 67: the before/after view of the outside change is open (its badge on the canvas opens it too). */
+  diffOpen: boolean
 }
 
 /**
@@ -226,6 +260,8 @@ export interface Notice {
   id: number
   kind: 'error' | 'info'
   message: string
+  /** T7: the line offers Undo (the step it tells of is the last one). */
+  undo?: boolean
 }
 
 export interface FrameTourSession {
@@ -270,6 +306,10 @@ export interface EditorState {
    * its sentence, and whether the copy is running (the board cannot be edited meanwhile, rule O5).
    */
   copyOffer: { message: string; copying: boolean } | null
+  /** Slice 5: the board is kept in a folder, which has notes. */
+  notes: boolean
+  /** The note picker that is open: Add note… (`place`) or Choose file… for a missing note (`relink`). */
+  notePicker: 'place' | 'relink' | null
 }
 
 /** Nothing on the board may be changed: it is read-only, or the offered copy is running (rule O5). */
@@ -469,6 +509,8 @@ export class Editor {
   private readonly history = new History<Scene>(EMPTY_SCENE, { equals: sceneEqual })
   private readonly feedback: FeedbackLayer
   private readonly autosaver: Autosaver
+  /** Rule L7: the frame pictures drawn after each save, on a store that keeps them (a vault). */
+  private readonly previews: PreviewCapture | null
   private readonly listeners = new Set<() => void>()
   private readonly cleanups: Array<() => void> = []
   private state: EditorState
@@ -526,10 +568,25 @@ export class Editor {
   private editLinkPress: { frame: string; x: number; y: number } | null = null
   /** Everything the editor does with text (see `textAdapter.ts`). */
   private readonly text: TextAdapter
+  /** Slice 5: note cards and their files, on a board kept in a folder; null on the browser's own storage. */
+  private readonly notes: NoteSync | null
+  private readonly noteBadges: NoteBadgeOverlay
+  /** A delete or cut is being recorded: a note it takes the last card of goes to the bin with a line saying so (T7). */
+  private deleting = false
   /** What draws the board: the scene layer under the canvas, kept in step with the canvas's proxies. */
   private readonly scene: DomScene
   /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
   private wires: FrameWireRecord[] = []
+  /**
+   * The label code of each frame and item by id (rules L2 and L3 of the Slice 6 plan): those of the
+   * board loaded and of every save since. Kept beside the canvas, never in a history step, and laid
+   * on the board the saver is handed, so an item keeps its code across undo and redo, even
+   * one brought back after a save without it. A copy has a new id and so no code until it is saved.
+   */
+  private codes = new Map<string, string>()
+  /** Rule L10: the label codes drawn over the canvas while "Show labels" is on. */
+  private readonly labels: LabelOverlay
+  private labelsShown: boolean
   /** Currently selected visual wire, mutually exclusive with Fabric object selection. */
   private selectedWireId: string | null = null
   private hoveredWireId: string | null = null
@@ -583,7 +640,22 @@ export class Editor {
       isNew: (obj) => !this.history.current.objects.some((o) => o.id === idOf(obj)),
       frameRecords: () => this.frameRecords(),
       commit: (coalesceKey) => this.commit(coalesceKey),
-      markDirty: () => this.autosaver.markDirty(),
+      markDirty: () => {
+        this.autosaver.markDirty()
+        this.notes?.cardsChanged('edit')
+      },
+      canEditText: (obj) => {
+        const td = textDataOf(obj)
+        return !this.notes || td?.noteFile === undefined || !this.notes.readOnly({ id: idOf(obj) ?? '', noteFile: td.noteFile })
+      },
+      markedLines: (obj) => {
+        const file = textDataOf(obj)?.noteFile
+        return file === undefined || !this.notes ? [] : this.notes.marked(file)
+      },
+      editEnded: (obj) => {
+        const file = textDataOf(obj)?.noteFile
+        if (file !== undefined) this.notes?.editEnded(file)
+      },
       syncState: () => this.syncState(),
       syncSelection: () => this.syncSelection(),
       syncCaptions: (edited) => this.syncCaptions(edited),
@@ -619,12 +691,22 @@ export class Editor {
       appearance: {},
       notice: null,
       copyOffer: null,
+      notes: store.notes !== undefined,
+      notePicker: null,
     }
 
     this.autosaver = new Autosaver({
       store,
-      getDoc: () => this.getDoc(),
+      // The board with the codes this session knows laid on it (rules L2, L3); the save gives the rest.
+      getDoc: () => stampItemCodes(this.getDoc(), this.codes),
       measure: (next) => this.sizeMeasure(next),
+      onStored: (doc, token) => {
+        this.rememberCodes(doc)
+        // Rule L10: a code the save gave shows at once.
+        if (this.labelsShown) this.canvas.requestRenderAll()
+        // Rule L7: frame pictures are drawn later, never as part of the save.
+        this.previews?.stored(doc, token.kind === 'rev' ? token.rev : '')
+      },
       bytes: (id) => this.assets.bytes(id),
       onConflict: (message) => this.enterReadOnly(message, true),
       onStatus: (save) => {
@@ -636,6 +718,12 @@ export class Editor {
       },
     })
 
+    this.previews = store.saveFramePreview ? this.createPreviewCapture(store.saveFramePreview.bind(store)) : null
+    // Rule L10: placed at each render of the canvas (`after:render`), in the same frame.
+    this.labels = new LabelOverlay(host)
+    this.noteBadges = new NoteBadgeOverlay(host, (id, kind) => this.pickNoteBadge(id, kind))
+    this.notes = store.notes ? this.createNoteSync(store.notes) : null
+    this.labelsShown = this.getPrefs().showLabels
     this.canvas.drawWires = (ctx) => this.renderWires(ctx)
     this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
     this.bindCanvasEvents()
@@ -644,7 +732,9 @@ export class Editor {
       const prefs = this.getPrefs()
       const interactionCleared = !prefs.feedback && this.feedback.clearInteraction()
       const snapCleared = !prefs.captionSnap && this.feedback.clearCaptionSnap()
-      if (interactionCleared || snapCleared) this.canvas.requestRenderAll()
+      const labelsChanged = prefs.showLabels !== this.labelsShown
+      this.labelsShown = prefs.showLabels
+      if (interactionCleared || snapCleared || labelsChanged) this.canvas.requestRenderAll()
     }))
     this.applyToolState()
     this.scene.mount()
@@ -747,6 +837,7 @@ export class Editor {
     this.setState({ ready: true, copyOffer: this.offer ? { message: this.offer.message, copying: false } : null })
     this.applyToolState()
     this.syncState()
+    this.notes?.opened()
     if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
   }
 
@@ -831,6 +922,8 @@ export class Editor {
   }
 
   private showStoredBoard(doc: BoardDoc) {
+    this.codes = new Map()
+    this.rememberCodes(doc)
     this.applyRecords(doc)
     this.setState({ title: doc.title, appearance: doc.appearance ?? {} })
     this.setViewport(doc.viewport, false)
@@ -851,7 +944,11 @@ export class Editor {
     this.text.dispose() // an edit in progress ends; nothing is committed (the board is no longer editable)
     for (const c of this.cleanups.splice(0)) c()
     this.autosaver.dispose()
+    this.previews?.dispose()
     this.listeners.clear()
+    this.labels.dispose()
+    this.notes?.dispose()
+    this.noteBadges.dispose()
     this.scene.dispose()
     this.assets.dispose()
     void this.canvas.dispose()
@@ -896,6 +993,11 @@ export class Editor {
     return { version: DOC_VERSION, title, ...scene, viewport: this.getViewport(), ...((appearance.style || appearance.presets) && { appearance }) }
   }
 
+  /** Keeps the label codes `doc` (a board loaded or saved) gives its frames and items (rules L2, L3). */
+  private rememberCodes(doc: BoardDoc) {
+    for (const rec of [...doc.frames, ...doc.objects]) if (rec.code !== undefined) this.codes.set(rec.id, rec.code)
+  }
+
   /**
    * What the cards of `next` (the board a save is about to store) measure right now (rules Z1 to Z7
    * of the Slice 4 plan): a text's height as its card is drawn, in board units, the sheet's on paper,
@@ -927,7 +1029,12 @@ export class Editor {
   private commit(coalesceKey?: string) {
     if (this.applying || !this.editable || this.gesture || this.crop) return
     this.syncCaptions()
-    if (this.history.push(this.snapshot(), coalesceKey)) this.autosaver.markDirty()
+    if (this.history.push(this.snapshot(), coalesceKey)) {
+      this.autosaver.markDirty()
+      // T7: a line offering Undo offers it for the last step only.
+      if (this.state.notice?.undo) this.setState({ notice: null })
+    }
+    this.notes?.cardsChanged(this.deleting ? 'delete' : 'edit')
     this.syncState()
   }
 
@@ -1002,7 +1109,8 @@ export class Editor {
       if (existing.length) this.canvas.remove(...existing)
       const built: FabricObject[] = scene.frames.map((rec) => this.buildFrame(rec))
       for (const rec of scene.objects) {
-        if (rec.type === 'text' && isBlankTextDoc(rec)) continue // an old board may still store a blank text: invisible, so not shown
+        // An old board may still store a blank text: invisible, so not shown. A note card whose file is empty is still the note's place.
+        if (rec.type === 'text' && rec.noteFile === undefined && isBlankTextDoc(rec)) continue
         const obj = this.build(rec, (id) => this.assets.get(id))
         if (obj) built.push(obj)
       }
@@ -1107,6 +1215,7 @@ export class Editor {
         text: null,
         textBlocks: null,
         textLinks: null,
+        note: null,
         wire: {
           id: wire.id,
           fromFrameId: wire.fromFrameId,
@@ -1176,9 +1285,11 @@ export class Editor {
       textPaper: this.text.isText(single) ? this.text.hasPaper(single) : null,
       text: this.text.isText(single) ? this.text.formatInfo(single) : null,
       textBlocks: this.text.isText(single) ? this.text.blockInfo(single) : null,
-      textLinks: this.text.isText(single) ? this.text.linkInfo(single) : null,
+      // T4: a note's file keeps no links to frames, so a note card has no Link to frame….
+      textLinks: this.text.isText(single) && textDataOf(single)?.noteFile === undefined ? this.text.linkInfo(single) : null,
       wire: null,
       frameWires,
+      note: this.noteSelection(single, locked),
     }
   }
 
@@ -1480,6 +1591,8 @@ export class Editor {
     // Crop mode: the whole image dimmed outside the crop rectangle, the box and its handles.
     c.on('after:render', ({ ctx }) => {
       if (ctx !== c.getContext()) return
+      this.renderLabels()
+      this.renderNoteBadges()
       this.feedback.draw(ctx, c.getObjects(), c.viewportTransform)
       const s = this.crop
       if (!s) return
@@ -2221,6 +2334,7 @@ export class Editor {
       settleFocusedField() // rule L1: a title or name being typed is taken first, so the save below carries it
       this.feedback.edgePan.pause()
       this.autosaver.hide() // rule 36: a vault's closing save leaves from here, at once
+      void this.notes?.flush()
     }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       settleFocusedField() // rule L2: before deciding whether anything is unsaved
@@ -3276,7 +3390,12 @@ export class Editor {
     this.canvas.discardActiveObject()
     this.canvas.remove(...doomed)
     this.canvas.requestRenderAll()
-    this.commit()
+    this.deleting = true
+    try {
+      this.commit()
+    } finally {
+      this.deleting = false
+    }
   }
 
   /** Selects everything that is not locked. */
@@ -3734,16 +3853,21 @@ export class Editor {
    * press; nothing is remembered.
    */
   private followsLinkClick(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): boolean {
-    const frame = this.linkClicked(opt)
-    if (!frame) return false
+    const clicked = this.linkClicked(opt)
+    if (!clicked) return false
+    if ('url' in clicked) {
+      window.open(clicked.url, '_blank', 'noopener,noreferrer')
+      this.pressFollowedLink = true
+      return true
+    }
     // Once Fabric and the editor have finished with the release: the click has selected the card.
     queueMicrotask(() => {
-      if (this.followLink(frame)) this.pressFollowedLink = true
+      if (this.followLink(clicked.frame)) this.pressFollowedLink = true
     })
     return true
   }
 
-  private linkClicked(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): string | null {
+  private linkClicked(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): { frame: string } | { url: string } | null {
     const { e, transform } = opt
     if (!(e instanceof MouseEvent) || e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !opt.isClick) return null
     if (!this.editable || this.state.tool !== 'select' || this.state.handActive || this.crop) return null
@@ -3753,7 +3877,10 @@ export class Editor {
     if (target !== opt.target || !this.text.isText(target) || isLocked(target) || this.text.isEditing(target)) return null
     // Something locked lying over the words lets the press through, but hides them: nothing is followed.
     if (!this.uncoveredAt(target, e)) return null
-    return this.text.linkAt(target, e.clientX, e.clientY)
+    const frame = this.text.linkAt(target, e.clientX, e.clientY)
+    if (frame) return { frame }
+    const url = this.text.webLinkAt(target, e.clientX, e.clientY)
+    return url && isWebUrl(url) ? { url } : null
   }
 
   /** Ctrl/Cmd+K: the picker opens when Link to frame… is enabled; otherwise the key does nothing. */
@@ -3961,7 +4088,7 @@ export class Editor {
     if (!this.editable || this.busy || this.selectionLocked() || this.canvas.getActiveObjects().length === 0) return
     this.finishEditing()
     const offset = 24 / this.getViewport().zoom
-    this.addCopies(this.copySource(), { dx: offset, dy: offset })
+    this.copyingNotes(() => this.addCopies(this.copySource(), { dx: offset, dy: offset }))
   }
 
   /**
@@ -4006,6 +4133,7 @@ export class Editor {
       copiedOwners.set(rec.id, id)
       const copy = { ...rec, id, name: pasting && !names.has(rec.name) ? rec.name : copyName(rec.name) }
       delete copy.locked
+      delete copy.code // a copy gets a code of its own when it is saved (rule L3)
       return copy
     })
     // A paste leaves out an image whose picture this session does not have (Duplicate's always does).
@@ -4022,6 +4150,7 @@ export class Editor {
       // Links keep their frame ids (never a copied frame's); a link to a frame not on the board goes (rule L12).
       const copy = { ...(rec.type === 'text' ? keepLinks(rec, (frame) => boardFrames.has(frame)) : rec), id: copies.get(rec.id)! }
       delete copy.locked
+      delete copy.code
       if (copy.type === 'text' && copy.captionOf) {
         const imageId = copies.get(copy.captionOf)
         if (imageId) copy.captionOf = imageId
@@ -4220,7 +4349,7 @@ export class Editor {
       if (this.keyRepeating) return
       const read = decodeBoardClipboard(raw)
       if (!read) return
-      this.addCopies(read, { at: this.pasteTargetPoint() })
+      this.copyingNotes(() => this.addCopies(read, { at: this.pasteTargetPoint() }))
       return
     }
     const images = clipboardImageFiles(data)
@@ -4422,6 +4551,8 @@ export class Editor {
   private restoreHistory(scene: Scene) {
     this.applyRecords(scene)
     this.autosaver.markDirty()
+    if (this.state.notice?.undo) this.setState({ notice: null })
+    this.notes?.cardsChanged('history')
     this.syncState()
   }
 
@@ -4598,19 +4729,486 @@ export class Editor {
     }
   }
 
+  /**
+   * Rule L7 (Spike 0 S4): each changed frame drawn at half scale, at most 1600 pixels on its longer side,
+   * its photos decoded away from the page at that size, encoded as WebP with `toBlob`. Waits while a
+   * gesture, a text edit, a crop or a photo still decoding is under way. A frame with a photo that has
+   * neither its decoded image nor its bytes is drawn after a later save.
+   */
+  private createPreviewCapture(save: (frameId: string, blob: Blob, revision: string) => Promise<void>): PreviewCapture {
+    return new PreviewCapture({
+      save,
+      isBusy: () => this.disposed || this.gesture !== null || this.pan !== null || this.crop !== null || this.state.editingText || this.pendingImageDecodes > 0,
+      render: async (scene, frame) => {
+        if (this.disposed) return null
+        const size = frameBitmapSize(frame, 1600, 0.5)
+        const area = { left: frame.left, top: frame.top, right: frame.left + frame.width, bottom: frame.top + frame.height }
+        const bytes = (id: string) => {
+          const stored = this.assets.bytes(id)
+          return stored && new Blob([stored.bytes], { type: stored.type })
+        }
+        const images = await decodeRegionImages(scene, area, size.width / frame.width, { getImage: (id) => this.assets.get(id), bytes })
+        try {
+          if (images.missing > 0 || this.disposed) return null
+          const dom = this.scene
+          const canvas = await renderFrameToCanvas(scene, frame.id, { getImage: images.getImage, size, measurer: dom.layer.measurer, cardSize: (rec) => dom.builtCardBound(rec) })
+          return await canvasToWebpBlob(canvas, 0.8)
+        } finally {
+          images.close()
+        }
+      },
+    })
+  }
+
+  // ---- live link (Slice 6 plan, L8 and L10) ------------------------------------------------------
+
+  /** Rule L10: the label pills of the frames and cards that have codes, where the canvas draws them now. */
+  private renderLabels() {
+    const on = this.labelsShown && this.live
+    const items = on
+      ? this.canvas.getObjects().flatMap((obj) => {
+          const id = idOf(obj)
+          const code = id === undefined ? undefined : this.codes.get(id)
+          return id !== undefined && code !== undefined && obj.visible !== false && !this.text.isBlank(obj) ? [{ id, code, corners: sceneCorners(obj) }] : []
+        })
+      : []
+    this.labels.render(on, items, this.canvas.viewportTransform, this.state.canvasSize)
+  }
+
+  /** The part of the board in view, in scene units. */
+  private viewRect(): Rect {
+    const vp = this.getViewport()
+    const { width, height } = this.state.canvasSize
+    const a = screenToScene(vp, { x: 0, y: 0 })
+    const b = screenToScene(vp, { x: width, y: height })
+    return { left: a.x, top: a.y, right: b.x, bottom: b.y }
+  }
+
+  /** Every frame and card on the canvas with its upright box in the scene, back to front. */
+  private liveItems() {
+    return this.canvas.getObjects().flatMap((obj) => {
+      const id = idOf(obj)
+      if (id === undefined || this.text.isBlank(obj)) return []
+      const kind: 'frame' | 'image' | 'text' = isFrame(obj) ? 'frame' : isImage(obj) ? 'image' : 'text'
+      const code = this.codes.get(id)
+      const name = kind === 'frame' ? frameNameOf(obj) : undefined
+      return [{ id, kind, box: boxOf(sceneCorners(obj)), ...(code !== undefined && { code }), ...(name !== undefined && { name }) }]
+    })
+  }
+
+  /** Rule L8: what this tab shows, for the live link; null until the board has opened. Reads only. */
+  liveView(): LiveView | null {
+    if (!this.live) return null
+    const view = this.viewRect()
+    const visibleIds = this.liveItems()
+      .filter(({ box }) => box.right >= view.left && box.left <= view.right && box.bottom >= view.top && box.top <= view.bottom)
+      .map(({ id }) => id)
+    return { selectedIds: this.selectedIds(), visibleIds, viewport: { ...this.getViewport() }, canvasSize: { ...this.state.canvasSize } }
+  }
+
+  /**
+   * Rules L8 and L11 (spec rule 32): a picture of `target` (`viewport`, `selection`, a frame, or ids and
+   * codes separated by commas) at `width` pixels, with each label code drawn on it when `labels`.
+   * Drawn from what the canvas shows right now (including an active text edit or a drag in progress),
+   * with its photos decoded away from the page: it never touches the canvas, the history or a save,
+   * and a gesture in progress goes on. Rejects with the sentence that says why it cannot be drawn.
+   */
+  async renderLivePicture(target: string, labels: boolean, width: number): Promise<LivePicture> {
+    if (!this.live) throw new Error('The board has not opened yet.')
+    const found = pictureRegion(target, { items: this.liveItems(), selectedIds: this.selectedIds(), view: this.viewRect() })
+    if ('error' in found) throw new Error(found.error)
+    const { region } = found
+    const scene = stampItemCodes(this.snapshot(), this.codes)
+    const size = regionBitmapSize(region, width)
+    const bytes = (id: string) => {
+      const stored = this.assets.bytes(id)
+      return stored && new Blob([stored.bytes], { type: stored.type })
+    }
+    const images = await decodeRegionImages(scene, region, size.width / Math.max(1, region.right - region.left), { getImage: (id) => this.assets.get(id), bytes })
+    try {
+      if (this.disposed) throw new Error('The tab is closing.')
+      const dom = this.scene
+      const { canvas, boxes } = await renderSceneRegionToCanvas(scene, region, {
+        getImage: images.getImage,
+        size,
+        measurer: dom.layer.measurer,
+        cardSize: (rec) => dom.builtCardBound(rec),
+        ...(this.state.appearance.style?.background !== undefined && { background: this.state.appearance.style.background }),
+      })
+      const ctx = canvas.getContext('2d')
+      if (labels && ctx) drawItemLabels(ctx, boxes, size)
+      const legend = boxes.flatMap((b) => (b.code !== undefined ? [{ code: b.code, id: b.id, kind: b.kind }] : []))
+      return { blob: await canvasToWebpBlob(canvas, 0.8), width: size.width, height: size.height, legend }
+    } finally {
+      images.close()
+    }
+  }
+
+  // ---- notes (Slice 5, Step 5d: N16 to N20) ------------------------------------------------------
+
+  private createNoteSync(api: NonNullable<BoardStore['notes']>): NoteSync {
+    return new NoteSync({
+      api,
+      boardFile: () => this.store.boardFile?.() ?? null,
+      editable: () => this.editable,
+      cards: () => this.noteCards(),
+      showBlocks: (id, blocks) => {
+        const obj = this.objectById(id)
+        const td = obj && textDataOf(obj)
+        if (obj && td) this.text.showContent(obj, contentOfBlocks(blocks, td))
+      },
+      mergeIntoEdit: (id, blocks) => {
+        const obj = this.objectById(id)
+        if (obj) this.text.mergeIntoEdit(obj, blocks)
+      },
+      mapHistory: (pick, fn) => this.mapHistoryTexts(pick, fn),
+      persist: () => this.autosaver.markDirty(),
+      repoint: (from, to, ids) => {
+        if (this.repointCards(from, to, ids)) this.autosaver.markDirty()
+        this.syncState()
+      },
+      endEdit: (id) => {
+        if (this.text.isEditing(this.objectById(id))) this.finishEditing()
+      },
+      notify: (kind, message, undo) => this.notify(kind, message, { undo: undo === true }),
+      changed: () => {
+        this.syncState()
+        this.canvas.requestRenderAll()
+      },
+      now: () => Date.now(),
+    })
+  }
+
+  private objectById(id: string): FabricObject | undefined {
+    return this.canvas.getObjects().find((o) => idOf(o) === id)
+  }
+
+  /** Every note card on the canvas, the one being typed into included (even blank). */
+  private noteCards(): NoteCard[] {
+    const out: NoteCard[] = []
+    for (const obj of this.canvas.getObjects()) {
+      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+      const id = idOf(obj)
+      if (!td || td.noteFile === undefined || id === undefined) continue
+      out.push({ id, noteFile: td.noteFile, ...(td.font && { font: td.font }), blocks: blocksOfText(td), editing: this.text.isEditing(obj) })
+    }
+    return out
+  }
+
+  private mapHistoryTexts(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord) {
+    this.history.map((scene) => {
+      let changed = false
+      const objects = scene.objects.map((o) => {
+        if (o.type !== 'text' || !pick(o)) return o
+        const next = fn(o)
+        if (next !== o) changed = true
+        return next
+      })
+      return changed ? { ...scene, objects } : scene
+    })
+  }
+
+  /** T9: the cards naming `from` (only `ids` when given) name `to`, in every history step too. True when any card on the canvas changed. */
+  private repointCards(from: string, to: string, ids?: readonly string[]): boolean {
+    const key = foldCase(from)
+    const names = (file: string | undefined, id: string | undefined) => file !== undefined && foldCase(file) === key && (!ids || (id !== undefined && ids.includes(id)))
+    let changed = false
+    for (const obj of this.canvas.getObjects()) {
+      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+      if (!td || !names(td.noteFile, idOf(obj))) continue
+      setTextData(obj, { ...td, noteFile: to })
+      changed = true
+    }
+    this.mapHistoryTexts((rec) => names(rec.noteFile, rec.id), (rec) => ({ ...rec, noteFile: to }))
+    return changed
+  }
+
+  /** The one selected text that is a note card, with its file. */
+  private selectedNoteCard(): { obj: FabricObject; path: string } | null {
+    const objs = this.canvas.getActiveObjects()
+    const obj = objs.length === 1 ? objs[0] : undefined
+    const path = obj && this.text.isText(obj) ? textDataOf(obj)?.noteFile : undefined
+    return obj && path !== undefined ? { obj, path } : null
+  }
+
+  /** The one selected text Turn into note applies to (N16). */
+  private turnTarget(): FabricObject | null {
+    const objs = this.canvas.getActiveObjects()
+    const obj = objs.length === 1 ? objs[0] : undefined
+    if (!obj || !this.text.isText(obj) || isLocked(obj) || captionOf(obj) !== undefined || this.text.isBlank(obj)) return null
+    return textDataOf(obj)?.noteFile === undefined ? obj : null
+  }
+
+  private noteSelection(single: FabricObject | undefined, locked: boolean): NoteSelectionInfo | null {
+    if (!this.notes || !single || !this.text.isText(single)) return null
+    const td = textDataOf(single)
+    if (!td) return null
+    const canChange = this.editable && !locked
+    if (td.noteFile === undefined) return { path: null, missing: false, pending: false, outside: null, canTurnInto: canChange && this.turnTarget() === single, canChange, diffOpen: false }
+    const id = idOf(single) ?? ''
+    const info = this.notes.info({ id, noteFile: td.noteFile })
+    // The before/after view stays open only on the card it was opened on, while its change is there.
+    if (this.noteDiffFor !== null && (this.noteDiffFor !== id || !info.outside)) this.noteDiffFor = null
+    return { path: info.path, missing: info.missing, pending: info.pending, outside: info.outside, canTurnInto: false, canChange, diffOpen: this.noteDiffFor === id }
+  }
+
+  /** The card whose before/after view is open (rule 67), or null. */
+  private noteDiffFor: string | null = null
+
+  /** Opens or closes the selected note card's before/after view (rule 67). */
+  setNoteDiffOpen(open: boolean) {
+    const card = this.selectedNoteCard()
+    this.noteDiffFor = open && card ? (idOf(card.obj) ?? null) : null
+    this.syncState()
+  }
+
+  /** N20: a badge pressed on the canvas selects its card; a "changed outside" one also opens its before/after view, in one click. */
+  private pickNoteBadge(id: string, kind: 'missing' | 'outside') {
+    this.selectLayer(id)
+    const card = this.selectedNoteCard()
+    if (kind === 'outside' && card && idOf(card.obj) === id) this.setNoteDiffOpen(true)
+  }
+
+  private renderNoteBadges() {
+    const notes = this.notes
+    const items = notes && this.live
+      ? this.canvas.getObjects().flatMap((obj) => {
+          const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+          const id = idOf(obj)
+          const badge = td?.noteFile !== undefined ? notes.badge(td.noteFile) : null
+          if (!badge || id === undefined || obj.visible === false || this.text.isEditing(obj)) return []
+          const at = badge === 'outside' ? notes.info({ id, noteFile: td!.noteFile! }).outside?.at : undefined
+          return [{ id, kind: badge, text: badge === 'missing' ? 'Missing note' : `Changed outside · ${noteTime(at ?? Date.now())}`, corners: sceneCorners(obj) }]
+        })
+      : []
+    this.noteBadges.render(items, this.canvas.viewportTransform, this.state.canvasSize)
+  }
+
+  /** Runs a Duplicate or a paste; each note card it adds gets a file of its own (T6). */
+  private copyingNotes(add: () => boolean) {
+    const before = new Set(this.canvas.getObjects().map((o) => idOf(o)))
+    if (!add() || !this.notes) return
+    const ids = this.noteCards().filter((c) => !before.has(c.id)).map((c) => c.id)
+    if (ids.length > 0) void this.notes.fork(ids)
+  }
+
+  /** The live link heard of a note (N14, T9). */
+  noteEvent(message: LiveNoteMessage) {
+    const heard = this.notes?.heard(message)
+    if (heard?.renamed) void this.followNoteRename(heard.renamed.from, heard.renamed.to, heard.renamed.updatedBoards)
+  }
+
+  /**
+   * T9: the note `from` is now `to`, and the server has rewritten the board files `updatedBoards`.
+   * The cards follow; when this board's file was one of them, its new revision is taken as this tab's
+   * own, so the next save is no conflict. A board whose file was not rewritten saves the new name.
+   */
+  private async followNoteRename(from: string, to: string, updatedBoards: readonly string[]) {
+    if (!this.notes || this.disposed) return
+    this.notes.renamed(from, to)
+    if (!this.repointCards(from, to)) return
+    this.syncState()
+    const file = this.store.boardFile?.() ?? null
+    const token = (await this.store.followNoteRename?.(from, to, updatedBoards).catch(() => null)) ?? null
+    if (this.disposed) return
+    const key = foldCase(from)
+    const follow = (board: BoardState): BoardState => ({ ...board, objects: board.objects.map((o) => (o.type === 'text' && o.noteFile !== undefined && foldCase(o.noteFile) === key ? { ...o, noteFile: to } : o)) })
+    if (token && this.autosaver.adopt(token, follow)) return
+    if (file === null || !updatedBoards.includes(file)) this.autosaver.markDirty()
+  }
+
+  /** N16, T1: the name Turn into note offers: the text's first line made safe, with " 2" when `notes/` has it. */
+  async suggestNoteName(): Promise<string> {
+    const obj = this.turnTarget()
+    const td = obj ? textDataOf(obj) : undefined
+    if (!td || !this.notes) return 'Note'
+    let taken = new Set<string>()
+    try {
+      const list = await this.store.notes!.list()
+      taken = new Set(list.notes.filter((n) => !n.path.includes('/')).map((n) => n.path))
+    } catch {
+      /* offered without the check; the server still refuses a taken name */
+    }
+    return suggestNoteName(td.text, taken)
+  }
+
+  /**
+   * N16, T1, T4, T8: the selected text becomes a note card of a new file `notes/<name>.md`, holding its
+   * words as Markdown (links to frames become plain words), in one undo step. Undo puts the text back
+   * as it was and the file in the bin; Redo brings both back. Gives the sentence to show when the file
+   * could not be made (the name taken, say), or null.
+   */
+  async turnIntoNote(rawName: string): Promise<string | null> {
+    const notes = this.notes
+    const obj = this.turnTarget()
+    if (!notes || !obj || !this.editable || this.busy) return null
+    const typed = rawName.trim().replace(/\.md$/i, '')
+    const refused = noteNameRefusal(typed)
+    if (refused) return refused
+    const stem = sanitizeNoteName(typed)
+    this.finishEditing()
+    const td = textDataOf(obj)
+    if (!td) return null
+    const content = markdownOfBlocks(blocksOfText(td), td.font)
+    let answer
+    try {
+      answer = await this.store.notes!.create(stem, content, false)
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+    if (!answer.ok) return noteRefusalSentence(answer, stem)
+    const now = textDataOf(obj)
+    if (this.disposed || !this.editable || !now || now.noteFile !== undefined || !this.canvas.getObjects().includes(obj)) {
+      void this.store.notes!.remove(answer.path).catch(() => {})
+      return null
+    }
+    this.finishEditing()
+    notes.adopt(answer.path, content, answer.revision, { owned: true })
+    setTextData(obj, { ...now, noteFile: answer.path })
+    this.text.showContent(obj, contentOfBlocks(noteDocToBlocks(readNoteMarkdown(content), now.font), now))
+    this.commit()
+    return null
+  }
+
+  /** N17, T5, T10: the notes in `notes/` and the recently deleted ones. */
+  listNotes(): Promise<NoteListAnswer> {
+    return this.store.notes ? this.store.notes.list() : Promise.resolve({ ok: true, notes: [], deleted: [] })
+  }
+
+  /** N17, T5: a card of the note `path` in the middle of the view (staggered off one already there), selected, as one undo step. Gives a sentence when it could not be read. */
+  async placeNote(path: string): Promise<string | null> {
+    const notes = this.notes
+    if (!notes || !this.editable) return null
+    let answer
+    try {
+      answer = await this.store.notes!.read(path)
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+    if (!answer.ok) return noteRefusalSentence(answer, noteStem(noteBaseName(path)))
+    if (!this.editable || this.busy) return null
+    this.finishEditing()
+    const fontSize = this.newTextFontSize()
+    const surface = newTextSurface()
+    const pad = paperPad({ fontSize, surface })
+    const base: TextRecord = { id: newId(), type: 'text', text: '', fontSize, width: roundPositive(fontSize * 16 + 2 * pad.x), angle: 0, left: 0, top: 0, noteFile: answer.path, ...(surface && { surface }) }
+    // An empty file is placed too: its card is where the note's words will go.
+    const rec = withBlocks(base, noteDocToBlocks(readNoteMarkdown(answer.content)))
+    notes.adopt(answer.path, answer.content, answer.revision)
+    this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at: this.viewCenterScene() })
+    return null
+  }
+
+  /** Rule 69: the selected missing note card shows the note `path` and can be edited again, as one undo step. */
+  async relinkNote(path: string): Promise<string | null> {
+    const notes = this.notes
+    const card = this.selectedNoteCard()
+    if (!notes || !card || !this.editable) return null
+    let answer
+    try {
+      answer = await this.store.notes!.read(path)
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+    if (!answer.ok) return noteRefusalSentence(answer, noteStem(noteBaseName(path)))
+    const td = textDataOf(card.obj)
+    if (!td || !this.editable || this.busy || !this.canvas.getObjects().includes(card.obj)) return null
+    notes.adopt(answer.path, answer.content, answer.revision)
+    setTextData(card.obj, { ...td, noteFile: answer.path })
+    this.text.showContent(card.obj, contentOfBlocks(noteDocToBlocks(readNoteMarkdown(answer.content), td.font), td))
+    this.commit()
+    return null
+  }
+
+  /**
+   * N19, T9: the selected card's note renamed to `rawName` (made safe, in the same folder), with every
+   * card of it on every board following. Gives the sentence to show when it is refused, or null.
+   */
+  async renameNote(rawName: string): Promise<string | null> {
+    const notes = this.notes
+    const card = this.selectedNoteCard()
+    if (!notes || !card || !this.editable) return null
+    const typed = rawName.trim().replace(/\.md$/i, '')
+    // A name that cannot be used as typed is refused, never quietly replaced (`???` does not become Note.md).
+    const refused = noteNameRefusal(typed)
+    if (refused) return refused
+    const stem = sanitizeNoteName(typed)
+    const from = card.path
+    const to = `${from.slice(0, from.lastIndexOf('/') + 1)}${stem}.md`
+    if (to === from) return null
+    this.finishEditing()
+    await notes.flush(from)
+    await this.autosaver.flush()
+    let answer
+    try {
+      answer = await this.store.notes!.rename(from, to)
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+    if (!answer.ok) return noteRefusalSentence(answer, stem)
+    await this.followNoteRename(answer.from, answer.to, answer.updatedBoards)
+    return null
+  }
+
+  /** Rule 67: the selected note's words before the outside change come back, as an edit (Undo takes the outside words back). */
+  restoreOutsideChange() {
+    const notes = this.notes
+    const card = this.selectedNoteCard()
+    const before = card && notes?.outsideBefore(card.path)
+    if (!notes || !card || before == null || !this.editable || this.busy) return
+    this.finishEditing()
+    // The file gets the words before back byte for byte (its line endings included).
+    notes.restoring(card.path)
+    const doc = readNoteMarkdown(before)
+    for (const obj of this.canvas.getObjects()) {
+      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+      if (td?.noteFile === card.path) this.text.showContent(obj, contentOfBlocks(noteDocToBlocks(doc, td.font), td))
+    }
+    notes.dismissOutside(card.path)
+    this.commit()
+  }
+
+  dismissOutsideChange() {
+    const card = this.selectedNoteCard()
+    if (card) this.notes?.dismissOutside(card.path)
+  }
+
+  /** T10: a binned note back in `notes/`; a missing card of it is read again. Gives a sentence when refused. */
+  async restoreBinnedNote(binId: string): Promise<string | null> {
+    if (!this.store.notes) return null
+    try {
+      const answer = await this.store.notes.restore(binId)
+      if (!answer.ok) return noteRefusalSentence(answer, 'This note')
+      this.notes?.revive(answer.path)
+      return null
+    } catch {
+      return 'Yuriful can’t be reached.'
+    }
+  }
+
+  openNotePicker(mode: 'place' | 'relink') {
+    if (!this.notes) return
+    this.finishEditing()
+    this.setState({ notePicker: mode })
+  }
+
+  closeNotePicker() {
+    if (this.state.notePicker !== null) this.setState({ notePicker: null })
+  }
+
   // ---- save / notices ---------------------------------------------------------------------------
 
   retrySave() {
     void this.autosaver.retry()
   }
 
-  notify(kind: Notice['kind'], message: string) {
+  notify(kind: Notice['kind'], message: string, opts: { undo?: boolean } = {}) {
     if (this.noticeTimer) clearTimeout(this.noticeTimer)
     const id = ++this.noticeSeq
-    this.setState({ notice: { id, kind, message } })
+    this.setState({ notice: { id, kind, message, ...(opts.undo && { undo: true }) } })
     this.noticeTimer = setTimeout(() => {
       if (this.state.notice?.id === id) this.setState({ notice: null })
-    }, kind === 'error' ? 10000 : 5000)
+    }, kind === 'error' || opts.undo ? 10000 : 5000)
   }
 
   dismissNotice() {
@@ -4640,6 +5238,11 @@ const sameCrop = (a: CropRect | undefined, b: CropRect | undefined) =>
 
 const sameViewport = (a: Viewport, b: Viewport) =>
   a.zoom === b.zoom && a.panX === b.panX && a.panY === b.panY
+
+/** When a note was changed outside, as its badge says it: the time of day, in hours and minutes. */
+function noteTime(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
 
 /** Corner (and side) scaling, as opposed to moving, rotating or changing a text's wrap width. */
 function isScaleAction(transform: Transform): boolean {

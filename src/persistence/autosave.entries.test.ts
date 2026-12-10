@@ -2,11 +2,11 @@
 import { describe, expect, it } from 'vitest'
 import { parseDoc, serializeDoc } from '../model/doc.ts'
 import { applyOps, diffBoards, invertOps } from '../model/ops.ts'
-import type { BoardState } from '../model/ops.ts'
+import type { BoardState, Op } from '../model/ops.ts'
 import {
   APPEARANCE_BLUE,
   APPEARANCE_WARM,
-  boardStateEqual,
+  boardStateEqual as exactBoardStateEqual,
   clone,
   makeBlocksText,
   makeBoard,
@@ -18,11 +18,20 @@ import {
   makeWire,
   toBoardDoc,
 } from '../model/opsRules.testkit.ts'
+import { stripItemCodes } from '../model/itemCodes.ts'
 import { DEFAULT_TITLE } from '../model/types.ts'
 import type { BoardDoc, SaveState, StoredAsset } from '../model/types.ts'
 import { Autosaver, CONFLICT_MESSAGE, NEWER_BUILD_MESSAGE } from './autosave.ts'
 import { ABSENT, BoardConflictError, MissingAssetError, NewerBoardError, StorageBusyError, UnstorableBoardError } from './boardStore.ts'
 import type { AssetBytes, BoardStore, OpEntry, RevisionToken } from './boardStore.ts'
+
+/**
+ * Boards equal besides the label codes a save gives (rule L3 of the Slice 6 plan, tested in
+ * `src/model/itemCodes.rules.test.ts`): the fixtures here have none. The store's own rule 18 checks stay exact.
+ */
+const boardStateEqual = (a: BoardState, b: BoardState): boolean => exactBoardStateEqual(stripItemCodes(a), stripItemCodes(b))
+/** The operations besides those that only give a record its code. */
+const besideCodes = (ops: readonly Op[]): Op[] => ops.filter((op) => !(op.op === 'set' && [...Object.keys(op.set ?? {}), ...(op.unset ?? [])].every((k) => k === 'code')))
 
 const STORED: RevisionToken = { kind: 'rev', rev: 'stored' }
 const LEGACY: RevisionToken = { kind: 'legacy', updatedAt: 100, docJson: '{"version":1}' }
@@ -88,12 +97,12 @@ function setup() {
         const baseBoard = boardsByRev.get(tokenKey(snapEntry.base))
         expect(baseBoard, `store knows board at entry.base (${tokenKey(snapEntry.base)})`).toBeDefined()
         const applied = applyOps(clone(baseBoard!), snapEntry.ops)
-        expect(boardStateEqual(applied, snapDoc), 'rule 18: applyOps(boardAt(entry.base), entry.ops) equals saved board').toBe(true)
+        expect(exactBoardStateEqual(applied, snapDoc), 'rule 18: applyOps(boardAt(entry.base), entry.ops) equals saved board').toBe(true)
         const readBack = parseDoc(serializeDoc(snapDoc))
         expect(readBack, 'rule 18: saved board reads back via parseDoc').not.toBeNull()
-        expect(boardStateEqual(applied, readBack!), 'rule 18: applied board equals stored read-back').toBe(true)
+        expect(exactBoardStateEqual(applied, readBack!), 'rule 18: applied board equals stored read-back').toBe(true)
         const reversed = applyOps(clone(snapDoc), invertOps(snapEntry.ops))
-        expect(boardStateEqual(reversed, baseBoard!), 'rule 18: invertOps restores boardAt(entry.base)').toBe(true)
+        expect(exactBoardStateEqual(reversed, baseBoard!), 'rule 18: invertOps restores boardAt(entry.base)').toBe(true)
         entries.push(snapEntry)
       }
       boardsByRev.set(tokenKey(rev), snapDoc)
@@ -417,7 +426,7 @@ describe('rule 19: failed saves produce no entry and the next successful save co
       expect(a.saves, err.name).toHaveLength(1)
       expect(a.entries, err.name).toHaveLength(1)
       expect(a.entries[0]!.base, err.name).toEqual(STORED)
-      expect(a.entries[0]!.ops, err.name).toHaveLength(1)
+      expect(besideCodes(a.entries[0]!.ops), err.name).toHaveLength(1)
     }
   })
 })
@@ -562,11 +571,11 @@ describe('rule 22: undo and redo are changes like any other', () => {
     expect(a.entries).toHaveLength(2)
     const [e1, e2] = a.entries as [OpEntry, OpEntry]
     expect(e2.base).toEqual({ kind: 'rev', rev: 'r1' })
-    const viaEntry2 = applyOps(clone(b1), e2.ops)
-    const viaInvert1 = applyOps(clone(b1), invertOps(e1.ops))
+    const viaEntry2 = applyOps(clone(a.saves[0]!.doc), e2.ops) // the board as stored, with the codes the save gave it
+    const viaInvert1 = applyOps(clone(a.saves[0]!.doc), invertOps(e1.ops))
     expect(boardStateEqual(viaEntry2, viaInvert1)).toBe(true)
     expect(boardStateEqual(viaEntry2, b0)).toBe(true)
-    expect(boardStateEqual(applyOps(clone(b0), invertOps(e2.ops)), b1)).toBe(true)
+    expect(boardStateEqual(applyOps(clone(a.saves[1]!.doc), invertOps(e2.ops)), b1)).toBe(true)
   })
 
   it('multiple undo steps before a save produce one entry covering them all, and redo records its own entry', async () => {
@@ -719,7 +728,7 @@ describe('rule 25: a change to title or appearance alone produces one board oper
     await a.fire()
 
     expect(a.entries).toHaveLength(1)
-    expect(a.entries[0]!.ops).toEqual([{ op: 'board', title: { to: 'Renamed Studio', was: b0.title } }])
+    expect(besideCodes(a.entries[0]!.ops)).toEqual([{ op: 'board', title: { to: 'Renamed Studio', was: b0.title } }])
   })
 
   it('changing appearance alone (set, change, clear) produces one board operation each time', async () => {
@@ -733,7 +742,7 @@ describe('rule 25: a change to title or appearance alone produces one board oper
     a.saver.markDirty()
     await a.fire()
     expect(a.entries).toHaveLength(1)
-    expect(a.entries[0]!.ops).toEqual([{ op: 'board', appearance: { to: APPEARANCE_WARM, was: null } }])
+    expect(besideCodes(a.entries[0]!.ops)).toEqual([{ op: 'board', appearance: { to: APPEARANCE_WARM, was: null } }])
 
     const b2 = clone(b1)
     b2.appearance = APPEARANCE_BLUE
@@ -741,7 +750,7 @@ describe('rule 25: a change to title or appearance alone produces one board oper
     a.saver.markDirty()
     await a.fire()
     expect(a.entries).toHaveLength(2)
-    expect(a.entries[1]!.ops).toEqual([{ op: 'board', appearance: { to: APPEARANCE_BLUE, was: APPEARANCE_WARM } }])
+    expect(besideCodes(a.entries[1]!.ops)).toEqual([{ op: 'board', appearance: { to: APPEARANCE_BLUE, was: APPEARANCE_WARM } }])
 
     const b3 = clone(b2)
     delete b3.appearance

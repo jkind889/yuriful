@@ -1,5 +1,6 @@
 import { boardAppearance } from './appearance.ts'
-import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, keepLinks, needsRichFence } from './textDoc.ts'
+import { isValidItemCode } from './codeAlphabet.ts'
+import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, isValidNoteFile, keepLinks, needsRichFence } from './textDoc.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
 import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
 import { isFrameEdge, pruneWires, sameWireEndpoints } from './wires.ts'
@@ -23,6 +24,9 @@ const isStr = (v: unknown): v is string => typeof v === 'string'
 
 /** `locked` is kept only when it is exactly `true`; anything else is dropped, not fatal. Both wire versions. */
 const lockOf = (raw: Record<string, unknown>): { locked?: true } => (raw.locked === true ? { locked: true } : {})
+
+/** A short label code (rule L2 of the Slice 6 plan): kept only when it is valid; anything else is dropped, not fatal. */
+const codeOf = (raw: Record<string, unknown>): { code?: string } => (isValidItemCode(raw.code) ? { code: raw.code } : {})
 
 export function captionBackground(value: unknown): string | undefined {
   return isStr(value) && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined
@@ -88,11 +92,12 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
   if (type === 'image') {
     const { assetId, scaleX, scaleY } = raw
     if (!isStr(assetId) || !isNum(scaleX) || !isNum(scaleY) || scaleX === 0 || scaleY === 0) return null
-    return { type, id, left, top, angle, assetId, scaleX, scaleY, ...cropOf(raw), ...sourceSizeOf(raw), ...lockOf(raw) }
+    return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...cropOf(raw), ...sourceSizeOf(raw), ...lockOf(raw) }
   }
   if (type === 'text') {
     const { text, fontSize, width, minHeight } = raw
     if (!isStr(text) || !isNum(fontSize) || !isNum(width) || fontSize <= 0 || width <= 0) return null
+    if (raw.noteFile !== undefined && !isValidNoteFile(raw.noteFile)) return null
     if (reading === 'check') return isReadableTextContent(raw) ? { type, id, left, top, angle, text, fontSize, width } : null
     // Formatting is read leniently, like a dangling owner: whatever is malformed is dropped
     // or trimmed, and the text itself still loads. Rich `blocks` are the exception: a tree
@@ -102,9 +107,11 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
     const { text: words, ...formatting } = content
     const floor = isNum(minHeight) && minHeight >= 0 ? { minHeight } : {}
     const fixed = canonicalHeight(raw.height)
+    const noteFile = raw.noteFile !== undefined ? { noteFile: raw.noteFile } : {}
     return {
       type,
       id,
+      ...codeOf(raw),
       left,
       top,
       angle,
@@ -118,6 +125,7 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
       ...canonicalSurface(raw.surface),
       ...lockOf(raw),
       ...captionFields(raw),
+      ...noteFile,
     }
   }
   return null
@@ -129,7 +137,7 @@ function parseFrame(raw: unknown): FrameRecord | null {
   if (!isStr(id) || id === '' || !isStr(name)) return null
   if (!isNum(left) || !isNum(top) || !isNum(width) || !isNum(height) || width <= 0 || height <= 0) return null
   // Like a blank title: a blank name falls back instead of making the board unreadable.
-  return { id, name: name.trim() === '' ? DEFAULT_FRAME_NAME : name, left, top, width, height, ...lockOf(raw) }
+  return { id, ...codeOf(raw), name: name.trim() === '' ? DEFAULT_FRAME_NAME : name, left, top, width, height, ...lockOf(raw) }
 }
 
 function parseWire(raw: unknown): FrameWireRecord | null {
@@ -212,6 +220,15 @@ function readDoc(raw: unknown, reading: Reading, keepAllLinks = false): BoardDoc
     }
   }
 
+  // Rule L2 of the Slice 6 plan: a code two records share stays with the first (frames, then items)
+  // and goes from the rest, not fatal.
+  const codes = new Set<string>()
+  for (const rec of [...frames, ...objects]) {
+    if (rec.code === undefined) continue
+    if (codes.has(rec.code)) delete rec.code
+    else codes.add(rec.code)
+  }
+
   const title = isStr(raw.title) && raw.title.trim() !== '' ? raw.title : DEFAULT_TITLE
   let viewport = { ...DEFAULT_VIEWPORT }
   if (isRecord(raw.viewport)) {
@@ -257,7 +274,7 @@ function storable<T extends ObjectRecord | FrameRecord>(rec: T): T {
  */
 function writable(rec: ObjectRecord): ObjectRecord {
   const out = storable(rec)
-  if (out.type !== 'text' || (out.blocks === undefined && out.height === undefined && out.surface === undefined)) return out
+  if (out.type !== 'text' || (out.blocks === undefined && out.height === undefined && out.surface === undefined && out.noteFile === undefined)) return out
   const canonical = parseObject(out)
   if (!canonical) return out
   if (out.frameId !== undefined) canonical.frameId = out.frameId

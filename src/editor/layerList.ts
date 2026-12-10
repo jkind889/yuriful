@@ -57,7 +57,7 @@ export function computeLayers(
     }
     // A text: its proxy's card.
     const td = textDataOf(o)
-    if (td && isBlankTextDoc(td)) continue
+    if (td && td.noteFile === undefined && isBlankTextDoc(td)) continue // a note card stays listed with an empty file
     const text = td?.text
     const owner = ownerOf(o)
     const frameName = owner !== undefined ? (frameNames.get(owner) ?? null) : null

@@ -19,8 +19,10 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
-import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
-import { FIND_PAGE_LIMIT, NEW_BOARD, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
+import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import type { LiveHub } from './liveHub.ts'
+import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { findInFolder } from './readingFolder.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
@@ -28,6 +30,21 @@ import type { Vault } from './vault.ts'
 /** A whole board, with long texts, stays far below this; an image may be large. */
 const SAVE_LIMIT = 64 * 1024 * 1024
 const IMAGE_LIMIT = 512 * 1024 * 1024
+/** A note's Markdown, sent to be created or saved (N13). A note over 256 KB already opens as one raw block. */
+export const NOTE_LIMIT = 16 * 1024 * 1024
+
+/** The answers of the note routes (N13) by their error. */
+const NOTE_STATUS: Record<string, number> = {
+  'bad-path': 400,
+  'not-found': 404,
+  exists: 409,
+  conflict: 409,
+  busy: 503,
+  'cannot-write': 507,
+}
+
+/** The note actions, by the last segment of `/api/notes/<action>`; a note's own path always ends in `.md`. */
+const NOTE_ACTIONS = new Set(['rename', 'delete', 'restore'])
 
 /** `VAULT_HEADER` as Node names it. */
 const VAULT_KEY_HEADER = VAULT_HEADER.toLowerCase()
@@ -172,7 +189,10 @@ function tooLarge(res: ServerResponse, detail: string): void {
 
 const sendAnswer = (res: ServerResponse, answer: SaveAnswer | ActionAnswer) => send(res, answer.ok ? 200 : STATUS[answer.error], answer)
 
-async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits): Promise<void> {
+/** Rule L7: a frame that is not on the board as stored (or has no picture yet) is not found. */
+const sendPreviewAnswer = (res: ServerResponse, answer: PreviewAnswer) => send(res, answer.ok ? 200 : answer.error === 'no-frame' ? 404 : STATUS[answer.error], answer)
+
+async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
   const method = req.method ?? 'GET'
   const only = (allowed: string) => {
@@ -207,6 +227,84 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!only('GET')) return
     const found = await findInFolder(vault.folder, url.searchParams.get('q') ?? '', FIND_PAGE_LIMIT)
     send(res, 200, { ok: true, ...found } satisfies FindAnswer)
+  } else if (live && parts.length === 2 && parts[0] === 'live' && (parts[1] === 'context' || parts[1] === 'picture')) {
+    // Rules L8 and L11 of the Slice 6 plan: what an open tab shows, and a picture it draws; `AGENT_HEADER` pulses the headers (V1).
+    const named = req.headers[AGENT_HEADER.toLowerCase()]
+    const agent = typeof named === 'string' ? named : null
+    if (parts[1] === 'context') {
+      if (only('GET')) send(res, 200, live.context(agent))
+      return void req.resume()
+    }
+    if (!only('POST')) return void req.resume()
+    let ask: LivePictureRequest | null = null
+    try {
+      const body: unknown = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8'))
+      const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+      const fine =
+        typeof b.target === 'string' && b.target.trim() !== '' && b.target.length <= 2000 &&
+        (b.boardFile === undefined || (typeof b.boardFile === 'string' && boardNameRefusal(b.boardFile) === null)) &&
+        (b.labels === undefined || typeof b.labels === 'boolean') &&
+        (b.width === undefined || (typeof b.width === 'number' && Number.isInteger(b.width)))
+      if (fine) ask = { target: b.target as string, ...(b.boardFile !== undefined && { boardFile: b.boardFile as string }), ...(b.labels !== undefined && { labels: b.labels as boolean }), ...(b.width !== undefined && { width: b.width as number }) }
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, 'This request is too large.')
+    }
+    if (!ask) return send(res, 400, { ok: false, reason: 'bad-request', message: 'A picture is asked for as JSON: { "target": "…", "boardFile"?: "…", "labels"?: true, "width"?: 1024 }.' })
+    send(res, 200, await live.picture(ask, agent))
+  } else if (parts.length === 4 && parts[0] === 'boards' && parts[2] === 'previews') {
+    // Rule L7 of the Slice 6 plan: `/api/boards/<file>/previews/<frameId>?id=<boardId>`, a frame's picture.
+    if (method !== 'GET' && method !== 'PUT') {
+      req.resume()
+      res.setHeader('Allow', 'GET, PUT')
+      return send(res, 405, { ok: false, error: 'bad-request', detail: 'Use GET or PUT.' })
+    }
+    const name = boardName(parts[1]!, false)
+    if (name === null) return void req.resume()
+    let frameId = ''
+    try {
+      frameId = decodeURIComponent(parts[3]!)
+    } catch {
+      /* refused below */
+    }
+    const idRefused = previewIdRefusal(frameId)
+    if (idRefused !== null) {
+      req.resume()
+      return send(res, 400, { ok: false, error: 'bad-request', detail: idRefused })
+    }
+    const id = url.searchParams.get('id') ?? undefined
+    if (method === 'GET') {
+      req.resume()
+      const found = await vault.preview(name, id, frameId)
+      if (!found.ok) return sendPreviewAnswer(res, found)
+      res.writeHead(200, {
+        'Content-Type': found.type,
+        'Content-Length': found.bytes.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        [PREVIEW_UPDATED_HEADER]: String(found.entry.updatedAt),
+        [PREVIEW_REVISION_HEADER]: found.entry.revision,
+      })
+      return void res.end(found.bytes)
+    }
+    const type = (req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase()
+    const revision = req.headers[PREVIEW_REVISION_HEADER.toLowerCase()] ?? ''
+    if (type !== 'image/webp' && type !== 'image/png') {
+      req.resume()
+      return send(res, 415, { ok: false, error: 'bad-request', detail: 'A frame picture is sent as image/webp or image/png.' })
+    }
+    if (!isPreviewRevision(revision)) {
+      req.resume()
+      return send(res, 400, { ok: false, error: 'bad-request', detail: `${PREVIEW_REVISION_HEADER} is a board revision (a SHA-256 hash).` })
+    }
+    let body: Buffer
+    try {
+      body = await readBody(req, limits.preview ?? PREVIEW_LIMIT)
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, 'This picture is too large.')
+      throw e
+    }
+    if (pictureInfo(body)?.type !== type) return send(res, 415, { ok: false, error: 'bad-request', detail: `This is not an ${type} picture.` })
+    sendPreviewAnswer(res, await vault.putPreview(name, id, frameId, body, revision))
   } else if (parts.length >= 3 && parts[0] === 'boards' && parts[parts.length - 1] === 'save') {
     // `/api/boards/<file>/save`; a raw slash in the name makes it more than one segment, and is refused as a name.
     if (!only('POST')) return
@@ -257,6 +355,8 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!only('GET')) return
     const name = boardName(parts.slice(1).join('/'), false)
     if (name !== null) send(res, 200, await vault.load(name))
+  } else if (parts[0] === 'notes' || parts[0] === 'notes-assets') {
+    await noteRoute(vault, req, res, url, parts, limits, live, method)
   } else if (parts.length === 2 && parts[0] === 'assets') {
     let name: string
     try {
@@ -307,6 +407,143 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   }
 }
 
+/** A note route's answer, with the status its error has (N13). */
+const sendNote = (res: ServerResponse, answer: { ok: boolean; error?: string }, okStatus = 200) =>
+  send(res, answer.ok ? okStatus : (NOTE_STATUS[answer.error ?? ''] ?? 500), answer)
+
+/** The JSON object a note request carries, or null once a refusal is sent (413 too large, 400 not an object). */
+async function noteBody(req: IncomingMessage, res: ServerResponse, limit: number, form: string): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = JSON.parse((await readBody(req, limit)).toString('utf8'))
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+  } catch (e) {
+    if (e instanceof TooLarge) {
+      tooLarge(res, 'This note is too large.')
+      return null
+    }
+  }
+  send(res, 400, { ok: false, error: 'bad-request', detail: form })
+  return null
+}
+
+/**
+ * A path under `notes/` (or the vault folder) from the segments of an address, each decoded on its own
+ * and joined with `/`, or null once a refusal is sent: a segment that cannot be decoded, or that holds
+ * a slash or backslash once decoded (`%2f`, `%5c`), is a bad path. `notes.ts` checks the rest.
+ */
+function pathOfSegments(res: ServerResponse, segments: readonly string[]): string | null {
+  const decoded: string[] = []
+  for (const raw of segments) {
+    let seg: string
+    try {
+      seg = decodeURIComponent(raw)
+    } catch {
+      seg = '/'
+    }
+    if (seg.includes('/') || seg.includes('\\')) {
+      send(res, 400, { ok: false, error: 'bad-path', detail: 'This path cannot be read.' })
+      return null
+    }
+    decoded.push(seg)
+  }
+  return decoded.join('/')
+}
+
+/**
+ * The note routes (Slice 5, N13), after rule 28 and the folder's key like every route:
+ *
+ * - `GET  /api/notes`                  every note and the recently deleted ones
+ * - `POST /api/notes`                  `{ name, content, unique? }`: a new note (201)
+ * - `POST /api/notes/rename`           `{ from, to }`: a note renamed, its cards following (T9); tabs are told
+ * - `POST /api/notes/delete`           `{ path }`: a note into the bin (T7)
+ * - `POST /api/notes/restore`          `{ binId }`: a note out of the bin (T10)
+ * - `GET  /api/notes/<path>`           a note's Markdown and revision
+ * - `PUT  /api/notes/<path>`           `{ content, baseRevision }`: a note saved over the revision it was edited from
+ * - `GET  /api/notes-assets/<path>`    an image a note shows (`?note=<note path>` for a path relative to that note)
+ */
+async function noteRoute(vault: Vault, req: IncomingMessage, res: ServerResponse, url: URL, parts: readonly string[], limits: Limits, live: LiveHub | undefined, method: string): Promise<void> {
+  const allow = (allowed: string) => {
+    req.resume()
+    res.setHeader('Allow', allowed)
+    send(res, 405, { ok: false, error: 'bad-request', detail: `Use ${allowed.split(', ').join(' or ')}.` })
+  }
+  const limit = limits.note ?? NOTE_LIMIT
+  if (parts[0] === 'notes-assets') {
+    if (method !== 'GET') return allow('GET')
+    req.resume()
+    const assetPath = parts.length >= 2 ? pathOfSegments(res, parts.slice(1)) : ''
+    if (assetPath === null) return
+    const found = await vault.readNoteAsset(assetPath, url.searchParams.get('note'))
+    if (!found.ok) {
+      const status = found.reason === 'not-found' ? 404 : found.reason === 'busy' ? 503 : found.reason === 'unsupported-type' ? 415 : 400
+      return send(res, status, { ok: false, error: found.reason, detail: found.reason === 'not-found' ? 'No such image.' : found.reason === 'busy' ? 'This image is held by another program.' : 'Only images inside this folder can be shown.' })
+    }
+    res.writeHead(200, {
+      'Content-Type': found.mimeType,
+      'Content-Length': found.bytes.length,
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
+    })
+    return void res.end(found.bytes)
+  }
+
+  if (parts.length === 1) {
+    if (method === 'GET') {
+      req.resume()
+      return send(res, 200, await vault.listNotes())
+    }
+    if (method !== 'POST') return allow('GET, POST')
+    const form = 'A new note is JSON: { "name": "…", "content": "…", "unique"?: true }.'
+    const body = await noteBody(req, res, limit, form)
+    if (body === null) return
+    if (typeof body.name !== 'string' || typeof body.content !== 'string' || (body.unique !== undefined && typeof body.unique !== 'boolean')) return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+    return sendNote(res, await vault.createNote({ name: body.name, content: body.content, ...(body.unique === true && { unique: true }) }), 201)
+  }
+
+  if (parts.length === 2 && NOTE_ACTIONS.has(parts[1]!)) {
+    if (method !== 'POST') return allow('POST')
+    const action = parts[1]!
+    if (action === 'rename') {
+      const form = 'A note’s rename is JSON: { "from": "<path>.md", "to": "<path>.md" }.'
+      const body = await noteBody(req, res, 64 * 1024, form)
+      if (body === null) return
+      if (typeof body.from !== 'string' || typeof body.to !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+      const renamed = await vault.renameNote(body.from, body.to)
+      // T9: open tabs follow the rename, and reload the boards whose cards were changed.
+      if (renamed.ok && renamed.from !== renamed.to) live?.broadcastNote({ type: 'note-renamed', from: renamed.from, to: renamed.to, updatedBoards: renamed.updatedBoards })
+      return sendNote(res, renamed)
+    }
+    if (action === 'delete') {
+      const form = 'A note’s delete is JSON: { "path": "<path>.md", "onlyIfUnreferenced"?: true, "ignoreBoard"?: "<board file>" }.'
+      const body = await noteBody(req, res, 64 * 1024, form)
+      if (body === null) return
+      if (typeof body.path !== 'string' || (body.onlyIfUnreferenced !== undefined && typeof body.onlyIfUnreferenced !== 'boolean') || (body.ignoreBoard !== undefined && typeof body.ignoreBoard !== 'string')) {
+        return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+      }
+      return sendNote(res, await vault.deleteNote(body.path, { ...(body.onlyIfUnreferenced === true && { onlyIfUnreferenced: true }), ...(typeof body.ignoreBoard === 'string' && { ignoreBoard: body.ignoreBoard }) }))
+    }
+    const form = 'A note’s restore is JSON: { "binId": "…" }.'
+    const body = await noteBody(req, res, 64 * 1024, form)
+    if (body === null) return
+    if (typeof body.binId !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+    return sendNote(res, await vault.restoreNote(body.binId))
+  }
+
+  if (method !== 'GET' && method !== 'PUT') return allow('GET, PUT')
+  const notePath = pathOfSegments(res, parts.slice(1))
+  if (notePath === null) return void req.resume()
+  if (method === 'GET') {
+    req.resume()
+    return sendNote(res, await vault.readNote(notePath))
+  }
+  const form = 'A note is saved as JSON: { "content": "…", "baseRevision": "<revision it was edited from>" }.'
+  const body = await noteBody(req, res, limit, form)
+  if (body === null) return
+  if (typeof body.content !== 'string' || typeof body.baseRevision !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: form })
+  sendNote(res, await vault.writeNote(notePath, { content: body.content, baseRevision: body.baseRevision }))
+}
+
 export type VaultHandler = (req: IncomingMessage, res: ServerResponse, next?: (err?: unknown) => void) => void
 
 /** Answers every request under `/api/`; anything else goes to `next` (the dev server), or is not found. */
@@ -314,9 +551,14 @@ export type VaultHandler = (req: IncomingMessage, res: ServerResponse, next?: (e
 export interface Limits {
   save: number
   image: number
+  /** A frame picture (rule L7); `PREVIEW_LIMIT` when absent. */
+  preview?: number
+  /** A note's Markdown (N13); `NOTE_LIMIT` when absent. */
+  note?: number
 }
 
-export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }): VaultHandler {
+/** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */
+export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }, live?: LiveHub): VaultHandler {
   const key = vaultKey(vault.folder, vault.token)
   return (req, res, next) => {
     let url: URL
@@ -350,7 +592,7 @@ export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_L
       send(res, 409, { ok: false, error: 'other-vault', folder: vault.name, detail: `Yuriful is running on ${vault.name}, not on the folder this tab opened.` } satisfies OtherVaultAnswer)
       return
     }
-    route(vault, key, req, res, url, limits).catch((e: unknown) => {
+    route(vault, key, req, res, url, limits, live).catch((e: unknown) => {
       if (res.headersSent) res.destroy()
       else send(res, 500, { ok: false, error: 'internal', detail: e instanceof Error ? e.message : String(e) })
     })

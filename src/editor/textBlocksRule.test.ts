@@ -1481,7 +1481,7 @@ describe('paste, seeded and randomised', () => {
                       for (const b of list) {
                         if (b.type === 'paragraph' || b.type === 'heading') {
                           if (b.type === 'heading') own.add('bold') // a heading's text arrives bold where it is not a heading
-                          for (const r of b.content ?? []) for (const k of Object.keys(r)) if (k !== 'text' && k !== 'font') own.add(k === 'link' ? `link:${r.link}` : k)
+                          for (const r of b.content ?? []) if (!('type' in r)) for (const k of Object.keys(r)) if (k !== 'text' && k !== 'font') own.add(k === 'link' ? `link:${r.link}` : k)
                         } else if (b.type === 'blockquote') collect(b.blocks)
                         else if (b.type === 'bulletList' || b.type === 'orderedList' || b.type === 'taskList') for (const it of b.items) collect(it.blocks)
                       }

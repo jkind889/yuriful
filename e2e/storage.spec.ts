@@ -460,7 +460,7 @@ test.describe('rich text from a later build', () => {
     await drag(page, at(640, 220), at(700, 260))
     await expect.poll(async () => (await storedDoc(page)).objects.find((o) => o.id === 'rev-1')?.left).not.toBe(600)
     const saved = (await storedDoc(page)).objects.find((o) => o.id === 'rev-1')!
-    expect(saved).toEqual({ ...card, left: saved.left, top: saved.top })
+    expect(withoutSizes(saved)).toEqual({ ...card, left: saved.left, top: saved.top })
     expect((await storedDoc(page)).version).toBe(3)
     expect(await dbVersion(page)).toBe(3)
     expect(errors).toEqual([])

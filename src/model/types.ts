@@ -7,6 +7,12 @@ export const DEFAULT_TITLE = 'Untitled board'
 export interface RecordBase {
   /** Stable identity across undo/redo and reloads. */
   id: string
+  /**
+   * The short label code (two or three characters, unique on the board) that pictures and the reading
+   * form show beside the item (rules L1 to L4 of the Slice 6 plan, `src/model/itemCodes.ts`). Given
+   * when the tab saves and kept for good; absent on a board written before codes.
+   */
+  code?: string
   /** Top-left of the object in scene coordinates (before rotation). */
   left: number
   top: number
@@ -93,9 +99,21 @@ export interface InlineRun {
   code?: true
   /** Present only when different from the box's base font. */
   font?: FontId
-  /** A link to a frame of the same board (see `TextSpan.link`). */
+  /** A link to a frame of the same board (see `TextSpan.link`). Mutually exclusive with `url`. */
   link?: string
+  /** A web link (`http://` or `https://`). Mutually exclusive with `link`. */
+  url?: string
 }
+
+/** An explicit line break inside a paragraph (`Shift+Enter` or a hand-wrapped note line). */
+export interface HardBreakInline {
+  type: 'hardBreak'
+}
+
+/** One inline item of a paragraph: a formatted text run or a hard line break. */
+export type InlineNode = InlineRun | HardBreakInline
+
+export const isHardBreakInline = (node: InlineNode): node is HardBreakInline => 'type' in node && node.type === 'hardBreak'
 
 export interface ListItemNode {
   /** Non-empty. */
@@ -111,15 +129,21 @@ export interface TaskItemNode {
 /** A block of a rich text. See src/model/textDoc.ts for validation and the canonical form. */
 export type BlockNode =
   /** `content` is omitted when the paragraph is empty. */
-  | { type: 'paragraph'; content?: InlineRun[] }
+  | { type: 'paragraph'; content?: InlineNode[] }
   | { type: 'heading'; level: 1 | 2 | 3; content?: InlineRun[] }
   | { type: 'bulletList'; items: ListItemNode[] }
-  /** `start` is omitted when it is 1. */
+  /** `start` is omitted when it is 1; `0` and values >= 2 are stored explicitly. */
   | { type: 'orderedList'; start?: number; items: ListItemNode[] }
   | { type: 'taskList'; items: TaskItemNode[] }
   | { type: 'blockquote'; blocks: BlockNode[] }
   | { type: 'codeBlock'; text: string }
   | { type: 'divider' }
+  /** Preserved Markdown block (tables, H4–H6, frontmatter, footnotes, raw HTML, oversized note). */
+  | { type: 'rawBlock'; text: string }
+  /** Preserved HTML comment block, rendered dimmed. */
+  | { type: 'htmlComment'; text: string }
+  /** Standalone vault-relative image line (`![alt](src)`). */
+  | { type: 'noteImage'; raw: string; alt: string; src: string }
 
 /**
  * Formatting fields are absent when they have their default, so a plain text has exactly
@@ -164,6 +188,8 @@ export interface TextRecord extends RecordBase {
   captionPosition?: number
   /** A text-box fill that survives detaching the caption. */
   captionBackground?: string
+  /** Forward-slash relative path of the linked `.md` file under `notes/` (note card). */
+  noteFile?: string
 }
 
 export type ObjectRecord = ImageRecord | TextRecord
@@ -171,6 +197,8 @@ export type ObjectRecord = ImageRecord | TextRecord
 /** A named, unrotated rectangle in scene coordinates. */
 export interface FrameRecord {
   id: string
+  /** As on content: the short label code (`RecordBase.code`). */
+  code?: string
   name: string
   left: number
   top: number

@@ -83,6 +83,15 @@ export class History<T> {
     return this.current
   }
 
+  /**
+   * Rewrites every entry, the current one included, with `fn` (which must return the entry itself when
+   * it changes nothing). For a change made outside the history that every step must keep: a note
+   * changed outside Yuriful, or renamed (Slice 5), so that Undo never brings back what is no longer so.
+   */
+  map(fn: (state: T) => T): void {
+    this.stack = this.stack.map(fn)
+  }
+
   reset(state: T): void {
     this.stack = [state]
     this.index = 0
