@@ -1,0 +1,237 @@
+import { valuesEqual } from '../doc.ts'
+import type { BoardState } from '../ops.ts'
+import { blocksOfText, blocksToMarkdown } from '../reading/blocksToMarkdown.ts'
+import { frameNameOf } from '../reading/boardToMarkdown.ts'
+import { captionPlacement } from '../captions.ts'
+import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
+import { lcsStringMatches } from '../notes/noteMerge.ts'
+import { plainTextOf, withBlocks } from '../textDoc.ts'
+import type { BlockNode, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
+import type { Rect } from '../viewport.ts'
+import type { AddFrameItem, AddImageItem, AddTextItem, Place, PositionSaw, Proposal, ProposalItem } from './types.ts'
+import { carryLooks } from './carry.ts'
+
+/**
+ * What the proposal model's parts share (agent canvas Slice 7, rules A6, A10, T1, T2). Pure: no DOM,
+ * Fabric, Node or server.
+ */
+
+export type Addition = AddTextItem | AddImageItem | AddFrameItem
+
+export const isAddition = (item: ProposalItem): item is Addition => item.kind === 'add-text' || item.kind === 'add-image' || item.kind === 'add-frame'
+
+/** A frame or a card of the board by its stored id. */
+export function findRecord(board: Pick<BoardState, 'frames' | 'objects'>, id: string): FrameRecord | ObjectRecord | undefined {
+  return board.frames.find((f) => f.id === id) ?? board.objects.find((o) => o.id === id)
+}
+
+export const isFrameRecord = (rec: FrameRecord | ObjectRecord): rec is FrameRecord => !('type' in rec)
+
+/** The caption attached to an image: the first text that names it, as the loader and the reading form take it. */
+export function captionOfImage(board: Pick<BoardState, 'objects'>, imageId: string): TextRecord | undefined {
+  return board.objects.find((o): o is TextRecord => o.type === 'text' && o.captionOf === imageId)
+}
+
+/** A text's words as Markdown, as the reading tools write them with no heading shift (A5, A7). */
+export function markdownOfText(rec: Pick<TextRecord, 'text' | 'spans' | 'headings' | 'blocks' | 'font'>): string {
+  return blocksToMarkdown(blocksOfText(rec), { headingShift: 0 }).lines.join('\n')
+}
+
+/** The Position group (A6) of a frame, an image or a text, as `saw` stores it. */
+export function positionSawOf(rec: FrameRecord | ObjectRecord): PositionSaw {
+  if (isFrameRecord(rec)) return { kind: 'frame', left: rec.left, top: rec.top, width: rec.width, height: rec.height }
+  if (rec.type === 'image') {
+    return {
+      kind: 'image',
+      left: rec.left,
+      top: rec.top,
+      angle: rec.angle,
+      scaleX: rec.scaleX,
+      scaleY: rec.scaleY,
+      ...(rec.crop && { crop: { ...rec.crop } }),
+    }
+  }
+  return {
+    kind: 'text',
+    left: rec.left,
+    top: rec.top,
+    angle: rec.angle,
+    width: rec.width,
+    ...(rec.height !== undefined && { height: rec.height }),
+    ...(rec.minHeight !== undefined && { minHeight: rec.minHeight }),
+    fontSize: rec.fontSize,
+  }
+}
+
+/**
+ * How a record's Position group differs from `saw`, the first that applies of size, angle and position
+ * (A7; a crop counts as size, T8), or null when it does not.
+ */
+export function positionChange(saw: PositionSaw, rec: FrameRecord | ObjectRecord): 'resized' | 'turned' | 'moved' | null {
+  const now = positionSawOf(rec) as unknown as Record<string, unknown>
+  const was = saw as unknown as Record<string, unknown>
+  const differs = (keys: readonly string[]) => keys.some((k) => !valuesEqual(was[k], now[k]))
+  if (was.kind !== now.kind) return 'resized'
+  const size = saw.kind === 'frame' ? ['width', 'height'] : saw.kind === 'image' ? ['scaleX', 'scaleY', 'crop'] : ['width', 'height', 'minHeight', 'fontSize']
+  if (differs(size)) return 'resized'
+  if (saw.kind !== 'frame' && differs(['angle'])) return 'turned'
+  if (differs(['left', 'top'])) return 'moved'
+  return null
+}
+
+/** The first line of words of a text, trimmed, or '' when it has none. */
+function firstLineOf(text: string): string {
+  return text.split(/\r\n|\r|\n/).map((l) => l.trim()).find((l) => l !== '') ?? ''
+}
+
+/** A line cut at 30 characters (whole characters, never half of one), without a space left at the end. */
+const cut = (line: string): string => Array.from(line).slice(0, 30).join('').trimEnd()
+
+/**
+ * How a frame, a text or an image is named in a sentence (A10, T2): a frame by its name in quotes; a text
+ * by its first line, cut at 30 characters, in quotes; an image by its caption's first line, else its file
+ * name (`imageFiles`, the reading tools' map from asset to file, when given and holding it; else the
+ * asset id), with the label code after it when the item has one.
+ */
+export function nameOf(record: FrameRecord | ObjectRecord, board: Pick<BoardState, 'objects'>, imageFiles?: ReadonlyMap<string, string | null>): string {
+  const code = record.code ? ` (${record.code})` : ''
+  if (isFrameRecord(record)) return `“${frameNameOf(record)}”${code}`
+  if (record.type === 'text') {
+    const line = firstLineOf(record.text)
+    return `${line === '' ? 'an empty text' : `“${cut(line)}”`}${code}`
+  }
+  const caption = captionOfImage(board, record.id)
+  const line = caption ? firstLineOf(caption.text) : ''
+  if (line !== '') return `“${cut(line)}”${code}`
+  return `${imageFiles?.get(record.assetId) ?? record.assetId}${code}`
+}
+
+/** The first line of some Markdown words, read by the note reader as plain words (for naming an addition before it exists). */
+function firstLineOfMarkdown(words: string): string {
+  return firstLineOf(plainTextOf(noteDocToBlocks(readNoteMarkdown(words))))
+}
+
+/** How an addition of a proposal is named before it is on the board (A9, A26): as the record it would make. */
+export function additionName(item: Addition): string {
+  if (item.kind === 'add-frame') return `“${item.title.trim() === '' ? 'Frame' : item.title}”`
+  if (item.kind === 'add-image') {
+    const line = item.caption !== undefined ? firstLineOfMarkdown(item.caption) : ''
+    return line !== '' ? `“${cut(line)}”` : item.asset
+  }
+  if (item.note !== undefined) return item.note
+  const line = firstLineOfMarkdown(item.words)
+  return line === '' ? 'an empty text' : `“${cut(line)}”`
+}
+
+/** The addition of `proposal` that `#name` refers to, if any. */
+export function additionNamed(proposal: Pick<Proposal, 'items'>, ref: string): Addition | undefined {
+  if (!ref.startsWith('#')) return undefined
+  const name = ref.slice(1)
+  return proposal.items.find((it): it is Addition => isAddition(it) && it.name === name)
+}
+
+/** The reference a place makes: its frame, or the item it goes below or beside. */
+export function placeTarget(place: Place): { how: 'in' | 'below' | 'beside'; ref: string; after?: string } {
+  if ('in' in place) return { how: 'in', ref: place.in, ...(place.after !== undefined && { after: place.after }) }
+  if ('below' in place) return { how: 'below', ref: place.below }
+  return { how: 'beside', ref: place.beside }
+}
+
+/** Every reference an item makes, in order: targets, place references and wire ends. */
+export function referencesOf(item: ProposalItem): string[] {
+  const out: string[] = []
+  const place = (p: Place | undefined) => {
+    if (!p) return
+    const t = placeTarget(p)
+    out.push(t.ref)
+    if (t.after !== undefined) out.push(t.after)
+  }
+  switch (item.kind) {
+    case 'add-text':
+    case 'add-image':
+    case 'add-frame':
+      place(item.place)
+      break
+    case 'add-wire':
+      out.push(item.from, item.to)
+      break
+    case 'move':
+      out.push(...item.items)
+      place(item.place)
+      break
+    case 'resize':
+    case 'words':
+    case 'delete':
+      out.push(item.item)
+      break
+    case 'caption':
+      out.push(item.image)
+      break
+  }
+  return out
+}
+
+/** The label T1 keeps for `id` on `item`, if any. */
+export function labelOf(item: ProposalItem, id: string): string | undefined {
+  const labels = item.labels
+  return labels && Object.prototype.hasOwnProperty.call(labels, id) ? labels[id] : undefined
+}
+
+/** The font size of a new text and a new caption at 100% zoom (`Editor.newTextFontSize`). */
+export const NEW_TEXT_FONT_SIZE = 24
+
+/** A new caption of an image, as `Editor.editCaption` makes one: below it, the image's width, no paper; `words` are Markdown (A5). */
+export function newCaption(id: string, image: ImageRecord, imageBounds: Rect, words: string): TextRecord {
+  const placement = captionPlacement(imageBounds, undefined, { fontSize: NEW_TEXT_FONT_SIZE, width: 0, height: 0 })
+  const base: TextRecord = {
+    id,
+    type: 'text',
+    text: '',
+    angle: 0,
+    fontSize: NEW_TEXT_FONT_SIZE,
+    minHeight: 0,
+    ...placement,
+    captionOf: image.id,
+    ...(image.frameId !== undefined && { frameId: image.frameId }),
+  }
+  return withBlocks(base, noteDocToBlocks(readNoteMarkdown(words)))
+}
+
+/**
+ * A5 and T11: the blocks a text gets when its words become the Markdown `words`. Each block's Markdown is
+ * compared with the text's current blocks (`lcsStringMatches`): a block left as it was keeps its blocks
+ * exactly. The changed or new blocks between two kept ones are what the note reader gives, with underline
+ * and fonts carried word by word from the blocks they stand in for (`carryLooks`).
+ */
+export function mergedBlocks(rec: TextRecord, words: string): BlockNode[] {
+  const current = blocksOfText(rec)
+  const proposed = noteDocToBlocks(readNoteMarkdown(words), rec.font)
+  const key = (b: BlockNode) => blocksToMarkdown([b], { headingShift: 0 }).lines.join('\n')
+  const matches = lcsStringMatches(current.map(key), proposed.map(key))
+  const out: BlockNode[] = []
+  const bounds: Array<[number, number]> = [[-1, -1], ...matches, [current.length, proposed.length]]
+  for (let k = 1; k < bounds.length; k++) {
+    const [c0, p0] = bounds[k - 1]!
+    const [c1, p1] = bounds[k]!
+    if (p1 > p0 + 1) out.push(...carryLooks(current.slice(c0 + 1, c1), proposed.slice(p0 + 1, p1)))
+    if (k < bounds.length - 1) out.push(current[c1]!)
+  }
+  return out
+}
+
+/** `rec` with the Markdown `words` merged in by A5. */
+export const withWords = (rec: TextRecord, words: string): TextRecord => withBlocks(rec, mergedBlocks(rec, words))
+
+/** A deep copy of a JSON value, every object a plain one, with keys defined rather than assigned (so `__proto__` stays a key). */
+export function copyJson<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(copyJson) as T
+  if (typeof value === 'object' && value !== null) {
+    const out: Record<string, unknown> = {}
+    for (const k of Object.keys(value)) {
+      const v = (value as Record<string, unknown>)[k]
+      if (v !== undefined) Object.defineProperty(out, k, { value: copyJson(v), enumerable: true, writable: true, configurable: true })
+    }
+    return out as T
+  }
+  return value
+}

@@ -124,6 +124,30 @@ function partItems(items: readonly ReadingItem[], item: ReadingItem): ReadingIte
 }
 
 /**
+ * The item of the reading form that `wanted` names, by the precedence `partOf` uses: its stored id, its
+ * id as an anchor writes it, its label code whatever the case (not after a leading `^`), or for a frame
+ * its name whatever the case. When no item is found, `named` holds every frame that name fits (two or
+ * more when it fits several). Shared with the proposal model (agent canvas Slice 7), which names
+ * targets exactly as `read_item` does.
+ */
+export function findReadingItem(items: readonly ReadingItem[], wanted: string): { found: true; item: ReadingItem } | { found: false; named: Array<Extract<ReadingItem, { kind: 'frame' }>> } {
+  const id = wanted.startsWith('^') ? wanted.slice(1) : wanted
+  const byStored = items.find((item) => idOf(item) === id)
+  if (byStored) return { found: true, item: byStored }
+  const byAnchor = id === '' ? undefined : items.find((item) => {
+    const own = idOf(item)
+    return own !== null && anchorId(own) === id
+  })
+  if (byAnchor) return { found: true, item: byAnchor }
+  const byCode = wanted.startsWith('^') || id === '' ? undefined : items.find((item) => codeOf(item)?.toUpperCase() === id.toUpperCase())
+  if (byCode) return { found: true, item: byCode }
+  const frames = items.flatMap((item) => (item.kind === 'frame' ? [item] : []))
+  const named = frames.filter((item) => folded(frameNameOf(item.frame)) === folded(id))
+  if (named.length === 1) return { found: true, item: named[0]! }
+  return { found: false, named }
+}
+
+/**
  * One frame or one card of a board (R23): exactly the part of the reading form that belongs to it,
  * found by its stored id, by its id as an anchor writes it, by its label code whatever the case (not
  * after a leading `^`, which means an id; rule L4 of the Slice 6 plan), or for a frame by its name
@@ -131,22 +155,11 @@ function partItems(items: readonly ReadingItem[], item: ReadingItem): ReadingIte
  */
 export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order, noteContents }: BoardToMarkdownOptions): Found<{ markdown: string }> {
   const items = readingItems(doc, order)
-  const id = wanted.startsWith('^') ? wanted.slice(1) : wanted
   const write = (item: ReadingItem) => ({ found: true as const, markdown: joinItems(partItems(items, item).map((i) => itemLines(i, imageFiles, noteContents))) })
-
-  const byStored = items.find((item) => idOf(item) === id)
-  if (byStored) return write(byStored)
-  const byAnchor = id === '' ? undefined : items.find((item) => {
-    const own = idOf(item)
-    return own !== null && anchorId(own) === id
-  })
-  if (byAnchor) return write(byAnchor)
-  const byCode = wanted.startsWith('^') || id === '' ? undefined : items.find((item) => codeOf(item)?.toUpperCase() === id.toUpperCase())
-  if (byCode) return write(byCode)
-
+  const hit = findReadingItem(items, wanted)
+  if (hit.found) return write(hit.item)
+  const named = hit.named
   const frames = items.flatMap((item) => (item.kind === 'frame' ? [item] : []))
-  const named = frames.filter((item) => folded(frameNameOf(item.frame)) === folded(id))
-  if (named.length === 1) return write(named[0]!)
 
   const title = titleOf(doc.title)
   const list = frames.map((item) => `- ${frameNameOf(item.frame)}${frameRef(item.frame)}`)

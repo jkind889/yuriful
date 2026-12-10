@@ -1,0 +1,694 @@
+import { MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFrameName, parseObject, valuesEqual } from '../doc.ts'
+import { MIN_FRAME_SIZE } from '../frames.ts'
+import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
+import { paperPad } from '../paper.ts'
+import { readingItems } from '../reading/boardToMarkdown.ts'
+import type { ReadingItem } from '../reading/boardToMarkdown.ts'
+import { findReadingItem } from '../reading/readingViews.ts'
+import { MAX_TEXT_LENGTH, isBlankTextDoc, isValidNoteFile, strictContentOfBlocks } from '../textDoc.ts'
+import type { BoardDoc, FontId, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
+import { copyJson, isFrameRecord, markdownOfText, nameOf, placeTarget, positionSawOf } from './shared.ts'
+import type {
+  AddFrameItem,
+  AddImageItem,
+  AddTextItem,
+  AddWireItem,
+  CaptionItem,
+  DeleteItem,
+  MoveItem,
+  Place,
+  PositionSaw,
+  Proposal,
+  ProposalItem,
+  ProposalOutcome,
+  ResizeItem,
+  WordsItem,
+} from './types.ts'
+
+/**
+ * An agent's draft read into stored proposal items, and a stored proposal read back strictly (agent
+ * canvas Slice 7, rules A1, A2, A4, A5, P12, T1, T2, T3, T4, T5). Pure: no DOM, Fabric, Node or server.
+ * Neither function throws, whatever it is given.
+ */
+
+/** What an image file the agent named turned into on the server, or why the server would not take it (T4). */
+export type DraftImage = { asset: string; width: number; height: number } | { refusal: string }
+
+/** Inputs needed to validate an agent's draft against the saved board (rules A2, A4, A5, P12, T2, T4). */
+export interface DraftContext {
+  board: BoardDoc
+  noteWords(file: string): string | null
+  images: ReadonlyMap<string, DraftImage>
+  /** The reading tools' map from an image's asset to its file in `assets/` (T2), for naming. */
+  imageFiles?: ReadonlyMap<string, string | null>
+}
+
+export type ReadDraftResult = { ok: true; items: ProposalItem[] } | { ok: false; refusals: string[] }
+
+/** The most changes one proposal may hold (A4). */
+export const MAX_PROPOSAL_ITEMS = 100
+/** The longest side, in board units, a proposal may ask for (a frame's size, a resize to a width). */
+export const MAX_PROPOSED_SIDE = 1_000_000
+const MIN_TIMES = 0.1
+const MAX_TIMES = 10
+const MAX_REASON = 200
+
+const KINDS = ['add-text', 'add-image', 'add-frame', 'add-wire', 'move', 'resize', 'words', 'delete', 'caption'] as const
+type Kind = (typeof KINDS)[number]
+
+const DRAFT_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
+  'add-text': ['kind', 'words', 'note', 'place', 'name'],
+  'add-image': ['kind', 'file', 'caption', 'place', 'name'],
+  'add-frame': ['kind', 'title', 'width', 'height', 'place', 'name'],
+  'add-wire': ['kind', 'from', 'to', 'arrow'],
+  move: ['kind', 'items', 'place'],
+  resize: ['kind', 'item', 'times', 'width'],
+  words: ['kind', 'item', 'words'],
+  delete: ['kind', 'item'],
+  caption: ['kind', 'image', 'words'],
+}
+
+const STORED_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
+  'add-text': ['words', 'note', 'place', 'name'],
+  'add-image': ['asset', 'sourceWidth', 'sourceHeight', 'caption', 'place', 'name'],
+  'add-frame': ['title', 'width', 'height', 'place', 'name'],
+  'add-wire': ['from', 'to', 'arrow'],
+  move: ['items', 'place', 'saw'],
+  resize: ['item', 'times', 'width', 'saw'],
+  words: ['item', 'words', 'saw'],
+  delete: ['item', 'saw', 'sawNoteWords'],
+  caption: ['image', 'words', 'saw'],
+}
+
+type Rec = Record<string, unknown>
+const isObj = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isStr = (v: unknown): v is string => typeof v === 'string'
+const isId = (v: unknown): v is string => typeof v === 'string' && v !== ''
+const isKind = (v: unknown): v is Kind => typeof v === 'string' && (KINDS as readonly string[]).includes(v)
+const NAME = /^[\p{L}\p{N}_-]{1,64}$/u
+const isName = (v: unknown): v is string => typeof v === 'string' && NAME.test(v)
+const has = (o: Rec, k: string) => Object.prototype.hasOwnProperty.call(o, k) && o[k] !== undefined
+
+/** A refusal of one change; thrown inside the reading of a change and caught by `readDraft`. */
+class Refused {
+  readonly why: string
+  constructor(why: string) {
+    this.why = why
+  }
+}
+const refuse = (why: string): never => {
+  throw new Refused(why)
+}
+
+// ---- words (A5) ---------------------------------------------------------------------------------
+
+/**
+ * True when Markdown `words` read by the note reader make a text Yuriful can store, in a box of `font`:
+ * within `MAX_TEXT_LENGTH` and the bounds of `parseBlocks`. Blank words are refused apart.
+ */
+function wordsProblem(words: string, font?: FontId): string | null {
+  if (words.length > MAX_TEXT_LENGTH) return 'the words are longer than a text can hold.'
+  const content = strictContentOfBlocks(noteDocToBlocks(readNoteMarkdown(words), font), { font })
+  if (!content) return 'the words are more than a text can hold.'
+  if (isBlankTextDoc(content)) return 'the words are empty.'
+  return null
+}
+
+// ---- reading an agent's draft --------------------------------------------------------------------
+
+interface DraftState {
+  ctx: DraftContext
+  items: ReadingItem[]
+  /** Each `name` given by an earlier change, with its kind and where it goes. */
+  names: Map<string, { kind: 'add-text' | 'add-image' | 'add-frame'; place?: Place }>
+  /** Wires proposed so far, as `from\u0000to`. */
+  wires: Set<string>
+}
+
+interface Reading {
+  state: DraftState
+  /** Names of the existing things the change refers to (T1). */
+  labels: Record<string, string>
+}
+
+const recordOf = (item: ReadingItem): FrameRecord | ObjectRecord | null => {
+  switch (item.kind) {
+    case 'frame':
+      return item.frame
+    case 'text':
+      return item.text
+    case 'image':
+      return item.image
+    case 'caption':
+      return item.caption
+    default:
+      return null
+  }
+}
+
+const quoted = (s: string) => `“${s}”`
+
+/** The record `wanted` names, as `read_item` finds it (A4), keeping its name as a label (T1). */
+function lookup(r: Reading, wanted: string): { rec: FrameRecord | ObjectRecord; isCaption: boolean } {
+  const hit = findReadingItem(r.state.items, wanted)
+  if (!hit.found) {
+    if (hit.named.length > 1) refuse(`${hit.named.length} frames are named ${quoted(wanted)}; name one by its id.`)
+    refuse(`nothing on the board has the id, code or frame name ${quoted(wanted)}.`)
+  }
+  const found = hit as { found: true; item: ReadingItem }
+  const rec = recordOf(found.item)
+  if (!rec) return refuse(`nothing on the board has the id, code or frame name ${quoted(wanted)}.`)
+  keepLabel(r, rec)
+  return { rec, isCaption: found.item.kind === 'caption' }
+}
+
+function keepLabel(r: Reading, rec: FrameRecord | ObjectRecord): void {
+  Object.defineProperty(r.labels, rec.id, { value: nameOf(rec, r.state.ctx.board, r.state.ctx.imageFiles), enumerable: true, writable: true, configurable: true })
+}
+
+const nameIt = (r: Reading, rec: FrameRecord | ObjectRecord) => nameOf(rec, r.state.ctx.board, r.state.ctx.imageFiles)
+
+function readString(raw: Rec, field: string): string {
+  const v = raw[field]
+  if (!isStr(v)) refuse(`${quoted(field)} must be words.`)
+  return v as string
+}
+
+function readWords(raw: Rec, field: string, font?: FontId): string {
+  const words = readString(raw, field)
+  const problem = wordsProblem(words, font)
+  if (problem) refuse(problem)
+  return words
+}
+
+function readSide(raw: Rec, field: string): number | undefined {
+  if (!has(raw, field)) return undefined
+  const v = raw[field]
+  if (!isNum(v) || v <= 0 || v > MAX_PROPOSED_SIDE) refuse(`${quoted(field)} must be a number above 0 and at most ${MAX_PROPOSED_SIDE}.`)
+  return v as number
+}
+
+/** A `#name` of an earlier change, or a stored id, code or frame name of the board. */
+type Ref = { hash: string; kind: 'add-text' | 'add-image' | 'add-frame'; place?: Place } | { rec: FrameRecord | ObjectRecord; isCaption: boolean }
+
+function readRef(r: Reading, v: unknown, field: string): Ref {
+  if (!isId(v)) refuse(`${quoted(field)} must name something on the board.`)
+  const s = v as string
+  if (s.startsWith('#')) {
+    const named = r.state.names.get(s.slice(1))
+    if (!named) refuse(`${quoted(s)} names no change before this one.`)
+    return { hash: s, ...named! }
+  }
+  return lookup(r, s)
+}
+
+const refId = (ref: Ref) => ('hash' in ref ? ref.hash : ref.rec.id)
+
+/** A frame: an existing one or a `#name` of an earlier `add-frame`. */
+function readFrameRef(r: Reading, v: unknown, field: string): Ref {
+  const ref = readRef(r, v, field)
+  if ('hash' in ref ? ref.kind !== 'add-frame' : !isFrameRecord(ref.rec)) refuse(`${'hash' in ref ? quoted(ref.hash) : nameIt(r, ref.rec)} is not a frame.`)
+  return ref
+}
+
+/** A place (A2, T5), with every reference resolved to a stored id or kept as `#name`. */
+function readPlace(r: Reading, v: unknown, opts: { frame: boolean }): Place {
+  if (!isObj(v)) return refuse('“place” must be one of { in }, { in, after }, { below } or { beside }.')
+  const keys = Object.keys(v).filter((k) => v[k] !== undefined)
+  const unknown = keys.find((k) => !['in', 'after', 'below', 'beside'].includes(k))
+  if (unknown !== undefined) refuse(`${quoted(unknown)} is not a field of “place”.`)
+  const ways = keys.filter((k) => k !== 'after')
+  if (ways.length !== 1 || (keys.includes('after') && ways[0] !== 'in')) refuse('“place” must be one of { in }, { in, after }, { below } or { beside }.')
+  const way = ways[0]!
+  if (way === 'in') {
+    if (opts.frame) refuse('A frame cannot be put in a frame.')
+    const frame = readFrameRef(r, v.in, 'in')
+    if (!has(v, 'after')) return { in: refId(frame) }
+    const after = readRef(r, v.after, 'after')
+    const inFrame = 'hash' in after
+      ? after.kind !== 'add-frame' && after.place !== undefined && 'in' in after.place && after.place.in === refId(frame)
+      : !isFrameRecord(after.rec) && !('hash' in frame) && after.rec.frameId === frame.rec.id
+    if (!inFrame) {
+      const what = 'hash' in after ? quoted(after.hash) : nameIt(r, after.rec)
+      const where = 'hash' in frame ? quoted(frame.hash) : nameIt(r, frame.rec)
+      refuse(`${what} is not in ${where}.`)
+    }
+    return { in: refId(frame), after: refId(after) }
+  }
+  const ref = readRef(r, v[way], way)
+  return way === 'below' ? { below: refId(ref) } : { beside: refId(ref) }
+}
+
+function readName(r: Reading, raw: Rec, kind: 'add-text' | 'add-image' | 'add-frame', place: Place | undefined): string | undefined {
+  if (!has(raw, 'name')) return undefined
+  const name = raw.name
+  if (!isName(name)) return refuse('“name” must be 1 to 64 letters, digits, “-” or “_”.')
+  if (r.state.names.has(name)) refuse(`the name ${quoted(name)} is used by an earlier change.`)
+  r.state.names.set(name, { kind, ...(place && { place }) })
+  return name
+}
+
+function readChange(raw: unknown, n: number, state: DraftState): ProposalItem {
+  if (!isObj(raw)) return refuse('it is not a change.')
+  const kind = raw.kind
+  if (!isKind(kind)) return refuse(`${quoted(String(kind))} is not a kind of change. The kinds are ${KINDS.join(', ')}.`)
+  const allowed = DRAFT_FIELDS[kind]
+  const unknown = Object.keys(raw).find((k) => raw[k] !== undefined && !allowed.includes(k))
+  if (unknown !== undefined) refuse(`${quoted(unknown)} is not a field of ${kind}.`)
+  const r: Reading = { state, labels: {} }
+  const item = readKind(r, kind, raw, n)
+  return Object.keys(r.labels).length > 0 ? { ...item, labels: r.labels } : item
+}
+
+function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
+  const { ctx } = r.state
+  const board = ctx.board
+  switch (kind) {
+    case 'add-text': {
+      if (has(raw, 'words') === has(raw, 'note')) refuse('an add-text gives either “words” or “note”.')
+      let body: { words: string } | { note: string }
+      if (has(raw, 'words')) body = { words: readWords(raw, 'words') }
+      else {
+        const note = readString(raw, 'note')
+        if (!isValidNoteFile(note)) refuse(`${quoted(note)} is not a note file under notes/.`)
+        if (safeNoteWords(ctx, note) === null) refuse(`${note} is missing.`)
+        body = { note }
+      }
+      const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
+      const name = readName(r, raw, 'add-text', place)
+      return { n, kind, ...body, ...(place && { place }), ...(name !== undefined && { name }) } as AddTextItem
+    }
+    case 'add-image': {
+      const file = readString(raw, 'file')
+      const got: unknown = ctx.images.get(file)
+      if (got === undefined) refuse(`${file} was not found.`)
+      if (isObj(got) && isStr(got.refusal)) refuse(got.refusal)
+      if (!isObj(got) || !isId(got.asset) || !isNum(got.width) || !isNum(got.height) || got.width <= 0 || got.height <= 0) {
+        refuse(`${file} is not an image Yuriful can add.`)
+      }
+      const image = got as { asset: string; width: number; height: number }
+      const caption = has(raw, 'caption') ? readWords(raw, 'caption') : undefined
+      const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
+      const name = readName(r, raw, 'add-image', place)
+      const item: AddImageItem = { n, kind, asset: image.asset, sourceWidth: image.width, sourceHeight: image.height }
+      return { ...item, ...(caption !== undefined && { caption }), ...(place && { place }), ...(name !== undefined && { name }) }
+    }
+    case 'add-frame': {
+      const title = normalizeFrameName(readString(raw, 'title'))
+      const width = readSide(raw, 'width')
+      const height = readSide(raw, 'height')
+      const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: true }) : undefined
+      const name = readName(r, raw, 'add-frame', place)
+      const item: AddFrameItem = { n, kind, title }
+      return { ...item, ...(width !== undefined && { width }), ...(height !== undefined && { height }), ...(place && { place }), ...(name !== undefined && { name }) }
+    }
+    case 'add-wire': {
+      const from = refId(readFrameRef(r, raw.from, 'from'))
+      const to = refId(readFrameRef(r, raw.to, 'to'))
+      if (has(raw, 'arrow') && typeof raw.arrow !== 'boolean') refuse('“arrow” must be true or false.')
+      if (from === to) refuse('A wire cannot join a frame to itself.')
+      const key = `${from}\u0000${to}`
+      if (r.state.wires.has(key) || (board.wires ?? []).some((w) => w.fromFrameId === from && w.toFrameId === to)) refuse('These frames are already joined.')
+      r.state.wires.add(key)
+      const item: AddWireItem = { n, kind, from, to }
+      return raw.arrow === true ? { ...item, arrow: true } : item
+    }
+    case 'move': {
+      const list = raw.items
+      if (!Array.isArray(list) || list.length === 0 || list.length > MAX_PROPOSAL_ITEMS) return refuse(`“items” must list 1 to ${MAX_PROPOSAL_ITEMS} things to move.`)
+      const items: string[] = []
+      const saw: Record<string, PositionSaw> = {}
+      const recs: Array<FrameRecord | ObjectRecord> = []
+      for (const wanted of list) {
+        const ref = readRef(r, wanted, 'items')
+        if ('hash' in ref) return refuse(`${quoted(ref.hash)} is not on the board yet, so it cannot be moved.`)
+        const rec = ref.rec
+        if (ref.isCaption) refuse('A caption moves with its picture.')
+        if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
+        if (items.includes(rec.id)) refuse(`${nameIt(r, rec)} is listed twice.`)
+        items.push(rec.id)
+        recs.push(rec)
+        Object.defineProperty(saw, rec.id, { value: positionSawOf(rec), enumerable: true, writable: true, configurable: true })
+      }
+      if (!has(raw, 'place')) refuse('a move needs a “place”.')
+      const movesFrame = recs.some(isFrameRecord)
+      const place = readPlace(r, raw.place, { frame: movesFrame })
+      const target = placeTarget(place)
+      for (const id of [target.ref, ...(target.after !== undefined ? [target.after] : [])]) {
+        const moved = recs.find((rec) => rec.id === id)
+        if (moved) refuse(`${nameIt(r, moved)} cannot be placed against itself.`)
+      }
+      return { n, kind, items, place, saw } satisfies MoveItem
+    }
+    case 'resize': {
+      const { rec, isCaption } = lookupRef(r, raw.item, 'item')
+      if (isCaption) refuse('A caption is sized with its picture.')
+      if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
+      if (has(raw, 'times') === has(raw, 'width')) refuse('a resize gives either “times” or “width”.')
+      const name = nameIt(r, rec)
+      if (has(raw, 'times')) {
+        const times = raw.times
+        if (!isNum(times) || times < MIN_TIMES || times > MAX_TIMES) return refuse(`“times” must be a number from ${MIN_TIMES} to ${MAX_TIMES}.`)
+        if (isFrameRecord(rec)) {
+          if (Math.min(rec.width, rec.height) * times < MIN_FRAME_SIZE) refuse(`${name} cannot be made that small.`)
+        } else if (rec.type === 'text') {
+          if (rec.fontSize * times < MIN_FONT_SIZE) refuse(`${name} cannot be made that small.`)
+          if (rec.fontSize * times > MAX_FONT_SIZE) refuse(`${name} cannot be made that large.`)
+        }
+        return { n, kind, item: rec.id, times, saw: positionSawOf(rec) } as ResizeItem
+      }
+      const width = readSide(raw, 'width')!
+      if (isFrameRecord(rec)) {
+        if (width < MIN_FRAME_SIZE || (rec.height * width) / rec.width < MIN_FRAME_SIZE) refuse(`${name} cannot be made that small.`)
+      } else if (rec.type === 'text') {
+        if (width < rec.fontSize + 2 * paperPad(rec).x) refuse(`${name} cannot be made that narrow.`)
+      }
+      return { n, kind, item: rec.id, width, saw: positionSawOf(rec) } as ResizeItem
+    }
+    case 'words': {
+      const { rec } = lookupRef(r, raw.item, 'item')
+      if (isFrameRecord(rec) || rec.type !== 'text') return refuse(`${nameIt(r, rec)} is not a text.`)
+      if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
+      let saw: string
+      if (rec.noteFile !== undefined) {
+        const fileWords = safeNoteWords(ctx, rec.noteFile)
+        if (fileWords === null) return refuse(`${rec.noteFile} is missing, so its words cannot be changed.`)
+        saw = fileWords
+      } else {
+        saw = markdownOfText(rec)
+      }
+      const words = readWords(raw, 'words', rec.font)
+      return { n, kind, item: rec.id, words, saw } satisfies WordsItem
+    }
+    case 'delete': {
+      const { rec } = lookupRef(r, raw.item, 'item')
+      if (isFrameRecord(rec)) return refuse('A frame cannot be deleted in a proposal.')
+      if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
+      const fileWords = rec.type === 'text' && rec.noteFile !== undefined ? safeNoteWords(ctx, rec.noteFile) : null
+      const item: DeleteItem = { n, kind, item: rec.id, saw: copyJson(rec) }
+      return fileWords !== null ? { ...item, sawNoteWords: fileWords } : item
+    }
+    case 'caption': {
+      const { rec } = lookupRef(r, raw.image, 'image')
+      if (isFrameRecord(rec) || rec.type !== 'image') return refuse(`${nameIt(r, rec)} is not an image.`)
+      if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
+      const caption = board.objects.find((o): o is TextRecord => o.type === 'text' && o.captionOf === rec.id)
+      if (caption?.locked) refuse(`${nameIt(r, rec)}'s caption is locked.`)
+      const words = readWords(raw, 'words', caption?.font)
+      return { n, kind, image: rec.id, words, saw: caption ? markdownOfText(caption) : null } satisfies CaptionItem
+    }
+  }
+}
+
+/** An existing thing named by a stored id, code or frame name (never a `#name`: it is not on the board yet). */
+function lookupRef(r: Reading, v: unknown, field: string): { rec: FrameRecord | ObjectRecord; isCaption: boolean } {
+  const ref = readRef(r, v, field)
+  if ('hash' in ref) return refuse(`${quoted(ref.hash)} is not on the board yet.`)
+  return ref
+}
+
+function safeNoteWords(ctx: DraftContext, file: string): string | null {
+  try {
+    const words = ctx.noteWords(file)
+    return typeof words === 'string' ? words : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Validates an agent's draft changes against `ctx` and turns them into stored `ProposalItem[]`, or
+ * returns every refusal sentence if any change is refused (rules A2, A3, A4, A5, P12, T1, T4, T5).
+ * Each sentence starts with the change's number, counted from 1. Never throws and never changes its
+ * arguments.
+ */
+export function readDraft(draft: unknown, ctx: DraftContext): ReadDraftResult {
+  try {
+    if (!Array.isArray(draft)) return { ok: false, refusals: ['The changes must be a list.'] }
+    if (draft.length === 0) return { ok: false, refusals: ['There are no changes.'] }
+    if (draft.length > MAX_PROPOSAL_ITEMS) return { ok: false, refusals: [`There are ${draft.length} changes; a proposal holds at most ${MAX_PROPOSAL_ITEMS}.`] }
+    const state: DraftState = { ctx, items: readingItems(ctx.board, (ids) => [...ids]), names: new Map(), wires: new Set() }
+    const items: ProposalItem[] = []
+    const refusals: string[] = []
+    draft.forEach((raw: unknown, i) => {
+      try {
+        items.push(readChange(raw, i + 1, state))
+      } catch (e) {
+        refusals.push(`Change ${i + 1}: ${e instanceof Refused ? e.why : 'it could not be read.'}`)
+      }
+    })
+    return refusals.length > 0 ? { ok: false, refusals } : { ok: true, items }
+  } catch {
+    return { ok: false, refusals: ['The changes could not be read.'] }
+  }
+}
+
+// ---- reading a stored proposal back (A1) ---------------------------------------------------------
+
+/** A stored Position group, copied, or null. */
+function parseSaw(v: unknown): PositionSaw | null {
+  if (!isObj(v)) return null
+  const keys = Object.keys(v)
+  const only = (allowed: readonly string[]) => keys.every((k) => allowed.includes(k))
+  const nums = (names: readonly string[]) => names.every((k) => isNum(v[k]))
+  if (v.kind === 'frame') {
+    if (!only(['kind', 'left', 'top', 'width', 'height']) || !nums(['left', 'top', 'width', 'height'])) return null
+    return { kind: 'frame', left: v.left as number, top: v.top as number, width: v.width as number, height: v.height as number }
+  }
+  if (v.kind === 'image') {
+    if (!only(['kind', 'left', 'top', 'angle', 'scaleX', 'scaleY', 'crop']) || !nums(['left', 'top', 'angle', 'scaleX', 'scaleY'])) return null
+    let crop: { x: number; y: number; width: number; height: number } | undefined
+    if (v.crop !== undefined) {
+      const c = v.crop
+      if (!isObj(c) || !Object.keys(c).every((k) => ['x', 'y', 'width', 'height'].includes(k)) || !isNum(c.x) || !isNum(c.y) || !isNum(c.width) || !isNum(c.height)) return null
+      crop = { x: c.x, y: c.y, width: c.width, height: c.height }
+    }
+    return { kind: 'image', left: v.left as number, top: v.top as number, angle: v.angle as number, scaleX: v.scaleX as number, scaleY: v.scaleY as number, ...(crop && { crop }) }
+  }
+  if (v.kind === 'text') {
+    if (!only(['kind', 'left', 'top', 'angle', 'width', 'height', 'minHeight', 'fontSize']) || !nums(['left', 'top', 'angle', 'width', 'fontSize'])) return null
+    if ((v.height !== undefined && !isNum(v.height)) || (v.minHeight !== undefined && !isNum(v.minHeight))) return null
+    return {
+      kind: 'text',
+      left: v.left as number,
+      top: v.top as number,
+      angle: v.angle as number,
+      width: v.width as number,
+      ...(v.height !== undefined && { height: v.height as number }),
+      ...(v.minHeight !== undefined && { minHeight: v.minHeight as number }),
+      fontSize: v.fontSize as number,
+    }
+  }
+  return null
+}
+
+/** A stored record snapshot (`delete`'s `saw`), read by the loader's own rules and kept only when it reads back as it is. */
+function parseRecordSnapshot(v: unknown): ObjectRecord | null {
+  if (!isObj(v)) return null
+  const rec = parseObject(v)
+  if (!rec) return null
+  if (v.frameId !== undefined) {
+    if (!isId(v.frameId)) return null
+    rec.frameId = v.frameId
+  }
+  return valuesEqual(rec, v) ? copyJson(v as unknown as ObjectRecord) : null
+}
+
+function parsePlace(v: unknown): Place | null {
+  if (!isObj(v)) return null
+  const keys = Object.keys(v)
+  if (keys.length === 1 && isId(v.in)) return { in: v.in }
+  if (keys.length === 2 && isId(v.in) && isId(v.after)) return { in: v.in, after: v.after }
+  if (keys.length === 1 && isId(v.below)) return { below: v.below }
+  if (keys.length === 1 && isId(v.beside)) return { beside: v.beside }
+  return null
+}
+
+function parseLabels(v: unknown): Record<string, string> | null {
+  if (!isObj(v)) return null
+  const out: Record<string, string> = {}
+  for (const k of Object.keys(v)) {
+    const label = v[k]
+    if (k === '' || !isStr(label)) return null
+    Object.defineProperty(out, k, { value: label, enumerable: true, writable: true, configurable: true })
+  }
+  return out
+}
+
+function parseOutcome(v: unknown, kind: Kind): ProposalOutcome | null {
+  if (!isObj(v) || !Object.keys(v).every((k) => ['state', 'at', 'made'].includes(k))) return null
+  if ((v.state !== 'accepted' && v.state !== 'rejected') || !isNum(v.at)) return null
+  if (v.made === undefined) return { state: v.state, at: v.at }
+  if (!isId(v.made) || v.state !== 'accepted' || (kind !== 'add-text' && kind !== 'add-image' && kind !== 'add-frame')) return null
+  return { state: v.state, at: v.at, made: v.made }
+}
+
+const isWords = (v: unknown): v is string => isStr(v) && v.length <= MAX_TEXT_LENGTH
+
+/** One stored item, copied, or null (A1, A2). `names` holds the names of the additions before it. */
+function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalItem | null {
+  if (!isObj(v) || v.n !== n || !isKind(v.kind)) return null
+  const kind = v.kind
+  const allowed = ['n', 'kind', 'outcome', 'labels', ...STORED_FIELDS[kind]]
+  if (Object.keys(v).some((k) => !allowed.includes(k) && v[k] !== undefined)) return null
+  const base: { n: number; outcome?: ProposalOutcome; labels?: Record<string, string> } = { n }
+  if (v.outcome !== undefined) {
+    const outcome = parseOutcome(v.outcome, kind)
+    if (!outcome) return null
+    base.outcome = outcome
+  }
+  if (v.labels !== undefined) {
+    const labels = parseLabels(v.labels)
+    if (!labels) return null
+    base.labels = labels
+  }
+  const ref = (r: unknown, frame: boolean): boolean => {
+    if (!isId(r)) return false
+    if (!r.startsWith('#')) return true
+    const named = names.get(r.slice(1))
+    return named !== undefined && (!frame || named === 'add-frame')
+  }
+  const placeOk = (p: Place | undefined): boolean => {
+    if (!p) return true
+    const t = placeTarget(p)
+    return ref(t.ref, t.how === 'in') && (t.after === undefined || ref(t.after, false))
+  }
+  const optPlace = (): { ok: boolean; place?: Place } => {
+    if (v.place === undefined) return { ok: true }
+    const place = parsePlace(v.place)
+    return place && placeOk(place) ? { ok: true, place } : { ok: false }
+  }
+  const optName = (): { ok: boolean; name?: string } => {
+    if (v.name === undefined) return { ok: true }
+    if (!isName(v.name) || names.has(v.name)) return { ok: false }
+    return { ok: true, name: v.name }
+  }
+  const add = (name: string | undefined) => {
+    if (name !== undefined) names.set(name, kind)
+  }
+  switch (kind) {
+    case 'add-text': {
+      const hasWords = v.words !== undefined
+      if (hasWords === (v.note !== undefined)) return null
+      if (hasWords ? !isWords(v.words) : !isValidNoteFile(v.note)) return null
+      const p = optPlace()
+      const nm = optName()
+      if (!p.ok || !nm.ok) return null
+      add(nm.name)
+      return { ...base, kind, ...(hasWords ? { words: v.words as string } : { note: v.note as string }), ...(p.place && { place: p.place }), ...(nm.name !== undefined && { name: nm.name }) } as AddTextItem
+    }
+    case 'add-image': {
+      if (!isId(v.asset) || !isNum(v.sourceWidth) || !isNum(v.sourceHeight) || v.sourceWidth <= 0 || v.sourceHeight <= 0) return null
+      if (v.caption !== undefined && !isWords(v.caption)) return null
+      const p = optPlace()
+      const nm = optName()
+      if (!p.ok || !nm.ok) return null
+      add(nm.name)
+      return {
+        ...base,
+        kind,
+        asset: v.asset,
+        sourceWidth: v.sourceWidth,
+        sourceHeight: v.sourceHeight,
+        ...(v.caption !== undefined && { caption: v.caption as string }),
+        ...(p.place && { place: p.place }),
+        ...(nm.name !== undefined && { name: nm.name }),
+      }
+    }
+    case 'add-frame': {
+      if (!isStr(v.title)) return null
+      const side = (s: unknown) => s === undefined || (isNum(s) && s > 0 && s <= MAX_PROPOSED_SIDE)
+      if (!side(v.width) || !side(v.height)) return null
+      const p = optPlace()
+      const nm = optName()
+      if (!p.ok || !nm.ok || (p.place && 'in' in p.place)) return null
+      add(nm.name)
+      return {
+        ...base,
+        kind,
+        title: v.title,
+        ...(v.width !== undefined && { width: v.width as number }),
+        ...(v.height !== undefined && { height: v.height as number }),
+        ...(p.place && { place: p.place }),
+        ...(nm.name !== undefined && { name: nm.name }),
+      }
+    }
+    case 'add-wire': {
+      if (!ref(v.from, true) || !ref(v.to, true) || v.from === v.to) return null
+      if (v.arrow !== undefined && v.arrow !== true) return null
+      return { ...base, kind, from: v.from as string, to: v.to as string, ...(v.arrow === true && { arrow: true as const }) }
+    }
+    case 'move': {
+      const list = v.items
+      if (!Array.isArray(list) || list.length === 0 || list.length > MAX_PROPOSAL_ITEMS) return null
+      if (!list.every((id) => isId(id) && !id.startsWith('#')) || new Set(list).size !== list.length) return null
+      const place = parsePlace(v.place)
+      if (!place || !placeOk(place) || !isObj(v.saw)) return null
+      const sawIn = v.saw
+      if (Object.keys(sawIn).length !== list.length) return null
+      const saw: Record<string, PositionSaw> = {}
+      for (const id of list as string[]) {
+        if (!Object.prototype.hasOwnProperty.call(sawIn, id)) return null
+        const one = parseSaw(sawIn[id])
+        if (!one) return null
+        Object.defineProperty(saw, id, { value: one, enumerable: true, writable: true, configurable: true })
+      }
+      return { ...base, kind, items: [...(list as string[])], place, saw }
+    }
+    case 'resize': {
+      if (!isId(v.item) || v.item.startsWith('#')) return null
+      const saw = parseSaw(v.saw)
+      if (!saw || (v.times === undefined) === (v.width === undefined)) return null
+      if (v.times !== undefined) {
+        if (!isNum(v.times) || v.times < MIN_TIMES || v.times > MAX_TIMES) return null
+        return { ...base, kind, item: v.item, times: v.times, saw }
+      }
+      if (!isNum(v.width) || v.width <= 0 || v.width > MAX_PROPOSED_SIDE) return null
+      return { ...base, kind, item: v.item, width: v.width, saw }
+    }
+    case 'words': {
+      if (!isId(v.item) || v.item.startsWith('#') || !isWords(v.words) || !isStr(v.saw)) return null
+      return { ...base, kind, item: v.item, words: v.words, saw: v.saw }
+    }
+    case 'delete': {
+      if (!isId(v.item) || v.item.startsWith('#')) return null
+      const saw = parseRecordSnapshot(v.saw)
+      if (!saw || saw.id !== v.item) return null
+      if (v.sawNoteWords !== undefined && !isStr(v.sawNoteWords)) return null
+      return { ...base, kind, item: v.item, saw, ...(v.sawNoteWords !== undefined && { sawNoteWords: v.sawNoteWords as string }) }
+    }
+    case 'caption': {
+      if (!isId(v.image) || v.image.startsWith('#') || !isWords(v.words) || (v.saw !== null && !isStr(v.saw))) return null
+      return { ...base, kind, image: v.image, words: v.words, saw: v.saw as string | null }
+    }
+  }
+}
+
+/**
+ * Strictly parses a stored proposal JSON value (rules A1, A2, T1, T3). Returns `null` when anything is
+ * malformed, unknown or out of range, so an unreadable file is skipped and never rewritten. Never throws.
+ */
+export function parseProposal(raw: unknown): Proposal | null {
+  try {
+    if (!isObj(raw)) return null
+    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items']
+    if (Object.keys(raw).some((k) => !allowed.includes(k))) return null
+    const { v, id, board, author, run, at, reason, base, items } = raw
+    if (v !== 1 || !isId(id) || !isId(board) || !isId(run) || !isNum(at) || !isStr(base)) return null
+    if (!isObj(author) || Object.keys(author).some((k) => k !== 'kind' && k !== 'name') || author.kind !== 'agent' || !isStr(author.name) || author.name.trim() === '') return null
+    if (!isStr(reason) || reason.trim() === '' || /[\r\n]/.test(reason) || reason.length > MAX_REASON) return null
+    if (!Array.isArray(items) || items.length === 0 || items.length > MAX_PROPOSAL_ITEMS) return null
+    const names = new Map<string, Kind>()
+    const out: ProposalItem[] = []
+    for (let i = 0; i < items.length; i++) {
+      const item = parseItem(items[i], i + 1, names)
+      if (!item) return null
+      out.push(item)
+    }
+    return { v: 1, id, board, author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out }
+  } catch {
+    return null
+  }
+}
+

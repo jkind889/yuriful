@@ -42,8 +42,7 @@
  * - S9. A copy of a note card (Duplicate, paste) gets a file of its own, `<name> 2.md` (T6), holding the
  *   note's words; until it has, it cannot be edited and is not counted.
  */
-import { canonicalTextContent, legacyToBlocks, plainTextOf } from '../model/textDoc.ts'
-import type { TextContent } from '../model/textDoc.ts'
+import { canonicalTextContent, contentOfBlocks, legacyToBlocks, plainTextOf, withBlocks } from '../model/textDoc.ts'
 import { DEFAULT_FONT } from '../model/richText.ts'
 import type { BlockNode, FontId, TextRecord } from '../model/types.ts'
 import { blocksToNoteDoc, mergeNoteLines, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, writeNoteMarkdown } from '../model/notes/index.ts'
@@ -64,20 +63,9 @@ export function blocksOfText(rec: NoteTextSource): BlockNode[] {
   return c.blocks ?? legacyToBlocks(c.text, { spans: c.spans, headings: c.headings }, c.font ?? DEFAULT_FONT)
 }
 
-/** The record content of `blocks` in a box of `box`'s font, alignment and colour, in canonical form. */
-export function contentOfBlocks(blocks: readonly BlockNode[], box: Pick<TextRecord, 'font' | 'align' | 'color'>): TextContent {
-  const raw = { text: plainTextOf(blocks), ...(box.font && { font: box.font }), ...(box.align && { align: box.align }), ...(box.color && { color: box.color }), blocks }
-  return canonicalTextContent(raw) ?? { text: raw.text }
-}
-
-/** `rec` with the words `blocks`, everything else kept. */
-export function withBlocks<T extends TextRecord>(rec: T, blocks: readonly BlockNode[]): T {
-  const out = { ...rec }
-  delete out.spans
-  delete out.headings
-  delete out.blocks
-  return { ...out, ...contentOfBlocks(blocks, rec) }
-}
+// `contentOfBlocks` and `withBlocks` live in `src/model/textDoc.ts`, so that the proposal model builds a
+// note card's words exactly as the editor does (agent canvas Slice 7). Re-exported here for the editor.
+export { contentOfBlocks, withBlocks }
 
 /** The Markdown a card's words write over the file as last read (`base`), or fresh when there is none. */
 export function markdownOfBlocks(blocks: readonly BlockNode[], font: FontId | undefined, base?: NoteDocument | null): string {

@@ -84,8 +84,11 @@ const drawnHeightOf = (raw: Record<string, unknown>, fixed: { height?: number })
  */
 type Reading = 'load' | 'check'
 
-/** Allowlist parse: `frameId` is deliberately not read here (see the v2 path in parseDoc). */
-function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | null {
+/**
+ * Allowlist parse: `frameId` is deliberately not read here (see the v2 path in parseDoc). Exported for the
+ * proposal model (agent canvas Slice 7), which reads a stored record snapshot by the loader's own rules.
+ */
+export function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | null {
   if (!isRecord(raw)) return null
   const { id, type, left, top, angle } = raw
   if (!isStr(id) || id === '' || !isNum(left) || !isNum(top) || !isNum(angle)) return null
