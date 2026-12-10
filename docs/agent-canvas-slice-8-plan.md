@@ -58,6 +58,24 @@ What the plan adds to make them work (small; in the decisions note):
 - **Y14. Arranging twice changes nothing.** `arrange` of its own result, with the same `fit`, gives the same rectangles to the last bit, so undo, redo and loading never drift.
 - **Y15. A side handle's span (F7).** `spanFromWidth(columnWidth, draggedWidth)` is 2 when the dragged width is more than one and a half columns, else 1 (exactly one and a half is 1).
 
+### Remembered columns and narrow frames (F11 to F14, settled 10 December 2026 after the reviews of Step 8a)
+
+These rules replace what Y6, Y8, Y12 and Y13 above say about the frame's edges, masonry's columns, where a drop lands and the reach. Where they differ, these win.
+
+- **M1. The frame is given by its stored left, top, width and height.** Every decision the arrangement makes uses the width only; positions are the frame's left and top plus an offset. Moving a frame therefore changes no size and no choice of row or column.
+- **M2. How many columns show (F12).** `LAYOUT_MIN_SLOT` is 120, about the width at which a note still holds a few words to a line. A masonry or grid frame shows `min(columns, as many slots of that width as fit its inside)`, at least one. A column is the inside width shared among the columns shown. Only a frame narrower than one slot has contents past its right edge; that holds for Column and Rows too.
+- **M3. An item in a masonry frame remembers its column (F11):** `column`, a whole number from 0, stored on an image or text as `span` is. Only masonry reads it. It stays when layout is turned off or switched and is removed when the item leaves the frame.
+- **M4. Masonry, when all its columns show.** Items are taken in order. One with a column the frame has goes to that column, under what is there. One with `span: 2` covers its column and the one to its right, or the one to its left when it is in the last column, under both. One with no column, or a column the frame does not have, is dealt: it goes to the shortest column, the leftmost when equal (for `span: 2`, the pair whose taller side is lowest). The arrangement reports the column each item took, and the editor stores it with that step, so an item is dealt once.
+- **M5. Masonry, while the frame is too narrow to show all its columns (F14).** Every item is dealt in order, whatever column it remembers, and nothing is stored: widen the frame and each item is back in its column.
+- **M6. Changing the number.** Raised: nothing changes column; the new column is empty (F13). Lowered: every item's column is forgotten and all are dealt again in order (F14). One undo step either way.
+- **M7. Turning masonry on** deals the items in reading order (Y16), since none has a column yet. Switching back to masonry keeps the columns the items remember.
+- **M8. Where a drop lands (F11).** In masonry with all columns showing: the column under the pointer, the nearest when the pointer is in a gap or outside; in that column, before the first item whose middle is below the pointer, counting a two-column item for both its columns; after the last when there is none. The dropped item remembers that column. In Column, Rows and Grid, and in masonry while it is too narrow, the built rule stands: before or after the item pointed at, by its half (Y12), with no column.
+- **M9. Items that arrive without a place** (pasted in, added by an agent, already there when masonry is turned on) are dealt (M4). A duplicate keeps its original's column and comes straight after it, so it sits directly under it.
+- **M10. Deleting an item or dragging it out** closes up its own column. Other columns move only where a two-column item links them.
+- **M11. The reach** (Y13) also goes right to the rightmost item plus `LAYOUT_PAD` when that is past the frame's right edge, so an item sticking out of a frame narrower than one slot still belongs to it.
+- **M12. An item's shape always comes from what is stored for it** (an image's source size and crop, a text's own width and height), never from where the frame last put it. Otherwise a Rows frame could regroup when a board is reopened (found by both reviews of Step 8a).
+- **M13. Agents read a masonry frame by position,** as they read a freeform frame, because the stored order no longer says where things sit. This replaces Y33 for masonry; Column, Rows and Grid are read in stored order.
+
 ### Turning layout on and off (Step 8b; spec rule 58)
 
 - **Y16. On.** The frame's contents are put in the reading order of where they sit now (`readingOrderOf`, the order the reading tools already use), restacked into that order within the stack places they already hold, and arranged. One undo step. Nothing outside the frame moves.

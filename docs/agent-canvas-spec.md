@@ -249,7 +249,11 @@ Each of these went to the owner as drawings of every candidate, with the positio
 
 **F12. A frame too narrow for its columns shows fewer of them while it is narrow.** The number you set stays; widen the frame and the columns come back. Not chosen: columns at their smallest width running past the right edge; a frame that cannot be dragged narrower than its columns need.
 
-What happens to an item whose column is added or goes away was drawn the same day ([make.cjs](agent-canvas-layout-columns-questions/make.cjs)) and is with the owner.
+What follows for an item whose column is added or goes away was drawn and settled the same day ([make.cjs](agent-canvas-layout-columns-questions/make.cjs)).
+
+**F13. A column you add starts empty.** Every item stays in its column and gets narrower; you drag items into the new column yourself. Not chosen: dealing everything out again; an empty column with a Deal out again button.
+
+**F14. When a column goes away, everything is dealt out again,** into the shortest column in order, as when layout was first turned on. This holds when you lower the number (Undo brings your grouping back) and when the frame is too narrow to show all its columns (widening it puts every item back where it was). Not chosen: only that column's items going to the foot of the shortest column one by one; those items staying together under the last column left.
 
 ### 9.2 What the owner settled for Slice 9 (8 December 2026)
 
