@@ -5,7 +5,8 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { APP_READY_MS,
+import {
+  SELECT_ALL, APP_READY_MS,
   AUTOSAVE_QUIET_MS,
   dbVersion,
   drag,
@@ -22,6 +23,7 @@ import { APP_READY_MS,
   waitSaved,
 } from './helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'
+import { withoutSizes } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 const PIC = { id: 'a1', name: 'pic.png', width: 200, height: 120 }
@@ -80,7 +82,7 @@ test.describe('a board saved by milestone 1', () => {
     await expect(undoButton(page)).toBeDisabled()
 
     // Both objects really are there: select everything.
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(page.locator('.inspector-title')).toHaveText('2 objects')
     await page.keyboard.press('Escape')
 
@@ -88,7 +90,7 @@ test.describe('a board saved by milestone 1', () => {
     const at = await sceneToPage(page, UNIT)
     await drag(page, at(400, 260), at(450, 300))
     const edited = await storedWhen(page, (d) => d.objects[0]!.left === 350)
-    expect(edited).toEqual({ ...legacyBoard(), objects: [{ ...IMAGE, left: 350, top: 240 }, TEXT] })
+    expect(withoutSizes(edited)).toEqual({ ...legacyBoard(), objects: [{ ...IMAGE, left: 350, top: 240 }, TEXT] })
     expect(Object.keys(edited)).toEqual(['version', 'title', 'objects', 'viewport'])
     const row = await rawRow(page)
     expect(row.version).toBe(1)
@@ -187,7 +189,7 @@ test.describe('two tabs on one board', () => {
     expect((await snapshotIdb(second)).assets).toEqual((await snapshotIdb(first)).assets)
 
     // Nothing more can be done in the stale tab except look, and reload.
-    await second.keyboard.press('Control+a')
+    await second.keyboard.press(SELECT_ALL)
     await second.keyboard.press('Delete')
     await second.waitForTimeout(AUTOSAVE_QUIET_MS)
     expect(await storedDoc(second)).toEqual(saved)
@@ -243,7 +245,7 @@ test.describe('two tabs on one board', () => {
     await expect(first.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await expect(status(first)).toContainText('Saved on this device')
     await expect(banner(first)).toHaveCount(0) // not "1 saved image could not be loaded"
-    await first.keyboard.press('Control+a')
+    await first.keyboard.press(SELECT_ALL)
     await expect(first.locator('.inspector-title')).toHaveText('2 objects')
     expect(errors).toEqual([])
   })
@@ -290,7 +292,7 @@ test.describe('a read-only board that contains frames', () => {
     await page.keyboard.type('nope')
     await page.keyboard.press('f')
     await drag(page, at(800, 150), at(950, 300))
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Delete')
     await page.keyboard.press('Control+z')
     await expect(page.locator('.inspector')).toHaveCount(0)
@@ -417,7 +419,7 @@ async function tryToEdit(page: Page) {
   await page.keyboard.type('nope')
   await page.keyboard.press('f')
   await drag(page, at(800, 150), at(950, 300))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Delete')
   await page.waitForTimeout(AUTOSAVE_QUIET_MS)
 }

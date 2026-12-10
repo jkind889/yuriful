@@ -4,6 +4,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
+  SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   dbVersion,
   drag,
@@ -22,6 +23,7 @@ import {
   storedDoc,
   undoButton,
   waitSaved,
+  withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'
 
@@ -161,7 +163,7 @@ const title = (page: Page) => page.locator('.inspector-title')
 const obj = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no stored object ${id}`)
-  return found
+  return withoutSizes(found)
 }
 const frameOf = (doc: StoredBoard, id: string) => {
   const found = (doc.frames ?? []).find((f) => f.id === id)
@@ -394,7 +396,7 @@ test.describe('moving and resizing frames', () => {
     await expect(undoButton(page)).toBeDisabled() // one step for the frame and everything it carried
     const undone = await storedWhen(page, (d) => frameOf(d, 'A').left === 300)
     expect(undone.frames).toEqual(before.frames)
-    expect(undone.objects).toEqual(before.objects)
+    expect(withoutSizes(undone.objects)).toEqual(withoutSizes(before.objects))
 
     await redoButton(page).click()
     const redone = await storedWhen(page, (d) => frameOf(d, 'A').left === 420)
@@ -484,7 +486,7 @@ test.describe('moving and resizing frames', () => {
       await drag(page, o.at(823, 571), o.at(700, 500))
       await storedWhen(page, (d) => frameOf(d, 'A').width === 400)
     }
-    expect(await storedDoc(page)).toEqual(before) // frame and member records exact after six gestures
+    expect(withoutSizes(await storedDoc(page))).toEqual(withoutSizes(before)) // frame and member records exact after six gestures
     await waitSaved(page)
 
     const untouched = await snapshotIdb(page)
@@ -557,7 +559,7 @@ test.describe('moving and resizing frames', () => {
     await expect(status(page)).toContainText('Saved on this device')
     const after = await storedDoc(page)
     expect(after.frames).toEqual(before.frames)
-    expect(after.objects).toEqual(before.objects)
+    expect(withoutSizes(after.objects)).toEqual(withoutSizes(before.objects))
   })
 
   test('a frame resized alone changes freely, leaves its contents alone, and releases what it no longer contains', async ({ page }) => {
@@ -570,7 +572,7 @@ test.describe('moving and resizing frames', () => {
     await drag(page, o.at(700, 500), o.at(560, 420)) // bottom-right handle: 400 x 300 -> 260 x 220, not proportional
     let doc = await storedWhen(page, (d) => frameOf(d, 'A').width === 260)
     expect(frameOf(doc, 'A')).toEqual({ ...A, width: 260, height: 220 }) // top-left corner fixed
-    expect(doc.objects).toEqual(before.objects) // the member did not move, scale, or change owner
+    expect(withoutSizes(doc.objects)).toEqual(withoutSizes(before.objects)) // the member did not move, scale, or change owner
 
     await drag(page, o.at(560, 420), o.at(420, 290)) // 120 x 90: the member's centre is now outside
     doc = await storedWhen(page, (d) => frameOf(d, 'A').width === 120)
@@ -594,7 +596,7 @@ test.describe('moving and resizing frames', () => {
     await page.keyboard.press('Delete')
     const doc = await storedWhen(page, (d) => d.version === 1)
     expect(doc).not.toHaveProperty('frames')
-    expect(doc.objects).toEqual([image('member', 350, 250)]) // the image remains, loose
+    expect(withoutSizes(doc.objects)).toEqual([image('member', 350, 250)]) // the image remains, loose
     expect(await dbVersion(page)).toBe(2) // the database is not demoted
 
     await undoButton(page).click()
@@ -653,7 +655,7 @@ test.describe('new text inside a frame', () => {
     expect((await storedDoc(page)).objects).toEqual([])
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('Frame') // only the frame: no invisible text came back
     expect(o.errors).toEqual([])
   })
@@ -731,7 +733,7 @@ test.describe('frame panel and toolbar', () => {
 
     // Typing a name must not trigger canvas shortcuts: real key presses for tools, zoom, layers, pan and delete.
     await name.click()
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.type('vht fi x[]0=-')
     await page.keyboard.press('Space')
     await page.keyboard.press('Backspace')
@@ -761,7 +763,7 @@ test.describe('frame panel and toolbar', () => {
     const typeName = async (text: string) => {
       await page.mouse.click(label.x, label.y)
       await name.click()
-      await page.keyboard.press('Control+a')
+      await page.keyboard.press(SELECT_ALL)
       await page.keyboard.type(text)
     }
 
@@ -785,7 +787,7 @@ test.describe('frame panel and toolbar', () => {
     const now = { x: label.x + 60, y: label.y + 30 }
     await page.mouse.click(now.x, now.y)
     await name.click()
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.type('With contents')
     await withContents(page).click()
     await storedWhen(page, (d) => frameOf(d, 'A').name === 'With contents')
@@ -797,7 +799,7 @@ test.describe('frame panel and toolbar', () => {
     await page.mouse.click(now.x, now.y)
     await page.waitForTimeout(1000) // past the coalescing window, so this rename is a step of its own
     await name.click()
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.type('Typed then undone')
     await undoButton(page).click()
     await expect(name).toHaveValue('With contents')
@@ -812,7 +814,7 @@ test.describe('frame panel and toolbar', () => {
     await page.keyboard.press('Escape')
     await page.mouse.click(now.x, now.y)
     await name.click()
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.type('Discarded')
     await page.keyboard.press('Escape')
     await page.mouse.click(empty.x, empty.y)
@@ -868,7 +870,7 @@ test.describe('frame panel and toolbar', () => {
     await withContents(page).click()
     await expect(title(page)).toHaveText('3 objects')
     await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-    expect(await storedDoc(page)).toEqual(before) // selecting records nothing
+    expect(withoutSizes(await storedDoc(page))).toEqual(withoutSizes(before)) // selecting records nothing
     await expect(undoButton(page)).toBeDisabled()
 
     // Bottom-right corner of the selection (the frame is its bounding box) dragged inward: 1000 -> 750 wide.
@@ -906,7 +908,7 @@ test.describe('frame panel and toolbar', () => {
 
     await undoButton(page).click()
     await storedWhen(page, (d) => frameOf(d, 'A').width === 1000)
-    expect((await storedDoc(page)).objects).toEqual(before.objects) // exact pre-gesture records
+    expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects)) // exact pre-gesture records
     expect((await storedDoc(page)).frames).toEqual(before.frames)
     await redoButton(page).click()
     await storedWhen(page, (d) => frameOf(d, 'A').width !== 1000)
@@ -956,7 +958,7 @@ async function expectStableThroughUndoRedoReload(page: Page, before: StoredBoard
   await storedWhen(page, (d) => !changed(d))
   const undone = await storedDoc(page)
   expect(undone.frames).toEqual(before.frames)
-  expect(undone.objects).toEqual(before.objects) // exact pre-gesture records
+  expect(withoutSizes(undone.objects)).toEqual(withoutSizes(before.objects)) // exact pre-gesture records
   await redoButton(page).click()
   await storedWhen(page, changed)
   const redone = await storedDoc(page)
@@ -1069,7 +1071,7 @@ test.describe('gestures on a frame', () => {
     const during = await storedDoc(page)
     expect(during.title).toBe('Renamed mid-drag')
     expect(during.frames).toEqual(before.frames) // not the half-dragged frame
-    expect(during.objects).toEqual(before.objects) // nor its half-carried member
+    expect(withoutSizes(during.objects)).toEqual(withoutSizes(before.objects)) // nor its half-carried member
 
     await page.mouse.up()
     const after = await storedWhen(page, (d) => frameOf(d, 'A').left === 450)
@@ -1130,7 +1132,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     const text = { type: 'text', id: 'txt', left: 500, top: 900, angle: 0, text: 'Big', fontSize: 300, width: 900, frameId: 'F' }
     const o = await openFramed(page, [F1], [image('img', 500, 500, { scaleX: 2, scaleY: 2, frameId: 'F' }), text], view)
     const before = await storedDoc(page)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('3 objects')
     const handle = o.at(400, 400) // top-left of the selection, which is the frame; the anchor is its bottom-right (2000, 1400)
     await drag(page, handle, { x: handle.x - 380, y: handle.y - 240 }, { steps: 12 }) // asks for about 2x
@@ -1159,7 +1161,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     const text = { type: 'text', id: 'txt', left: 105, top: 120, angle: 0, text: 'ab', fontSize: 8, width: 20, frameId: 'S' }
     const o = await openFramed(page, [small], [image('img', 105, 105, { scaleX: 0.05, scaleY: 0.05, frameId: 'S' }), text], view)
     const before = await storedDoc(page)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('3 objects')
     const handle = o.at(130, 140) // bottom-right; the anchor is the top-left (100, 100)
     await drag(page, handle, o.at(114, 119), { steps: 12 }) // asks for about half
@@ -1181,7 +1183,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     const o = await openFramed(page, [F1], [image('img', 500, 450, { frameId: 'F' }), text], view)
     const before = await storedDoc(page)
     const untouched = await snapshotIdb(page)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     const handle = o.at(400, 400)
 
     await drag(page, handle, { x: handle.x - 100, y: handle.y - 60 }, { steps: 10 }) // about 1.2x: not allowed at all
@@ -1208,7 +1210,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     const o = await openFramed(page, [thin], [image('img', 102, 110, { scaleX: 0.02, scaleY: 0.02, frameId: 'T' })], view)
     const before = await storedDoc(page)
     const untouched = await snapshotIdb(page)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('2 objects')
     const handle = o.at(110, 200) // bottom-right; anchor top-left
 
@@ -1245,7 +1247,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
   test('a tiny image scale survives: 0.00001 scaled to 0.4 of itself is stored as a positive number and the board reloads editable', async ({ page }) => {
     const A = frameRec('A', 300, 200, 400, 300)
     const o = await openFramed(page, [A], [image('speck', 400, 300, { scaleX: 0.00001, scaleY: 0.00001, frameId: 'A' })])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('2 objects')
     await drag(page, o.at(700, 500), o.at(460, 320), { steps: 12 }) // the frame to 160 x 120: a factor of 0.4
     const after = await storedWhen(page, (d) => frameOf(d, 'A').width !== 400)
@@ -1257,7 +1259,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     expect(speck.scaleY).toBe(speck.scaleX)
     await reloadSettled(page)
     await expect(page.getByTestId('readonly-banner')).toHaveCount(0) // the stored document still parses
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('2 objects') // frame and image both intact
     expect(o.errors).toEqual([])
   })
@@ -1280,7 +1282,7 @@ test.describe('a drifted owner', () => {
     expect(obj(grown, 'note').frameId).toBe('A') // re-editing never changes the owner, although its centre is now below the frame
     await waitSaved(page)
 
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(title(page)).toHaveText('3 objects')
     const grab = o.at(500, 300) // on the guest image, inside the selection
     await drag(page, grab, { x: grab.x + 60, y: grab.y + 20 })

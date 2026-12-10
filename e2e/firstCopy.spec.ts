@@ -15,6 +15,7 @@ import { applyOps } from '../src/model/ops.ts'
 import { expandOps } from '../src/model/opsCompact.ts'
 import { boardFileName, imageFileName } from '../src/model/vaultNames.ts'
 import {
+  SELECT_ALL,
   APP_READY_MS,
   AUTOSAVE_QUIET_MS,
   dbVersion,
@@ -57,9 +58,11 @@ import {
   headerSaveStatus,
   listVaultAssets,
   listVaultBoardFiles,
+  ownBoardsOnly,
   readVaultBoard,
   startVaultProcess,
   waitVaultSaved,
+  openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
@@ -94,6 +97,7 @@ async function withVaultContext(
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -585,7 +589,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
         const toasts = await watchToasts(page)
 
-        await page.goto(vault.url)
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, vault.folderName)
         await expect(banner(page)).toHaveCount(0)
@@ -622,7 +626,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
 
         const toasts = await watchToasts(page)
-        await page.goto(vault.url)
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, vault.folderName)
         await expect(banner(page)).toHaveCount(0)
@@ -660,7 +664,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
 
         const toasts = await watchToasts(page)
-        await page.goto(vault.url)
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, vault.folderName)
         await expect(banner(page)).toHaveCount(0)
@@ -695,7 +699,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         const folderBefore = snapshotVaultTree(vault.folder)
 
         const toasts = await watchToasts(page)
-        await page.goto(vault.url)
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await expect(banner(page)).toBeVisible()
         await expect(bannerMessage(page)).toHaveText(UNREADABLE_MSG)
@@ -725,7 +729,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
 
       // Abort the copy's save request cleanly (no race with stopping the process mid-load).
       const abortSave = (route: Route) => route.abort('connectionrefused')
-      await page.route('**/api/save', abortSave)
+      await page.route('**/api/boards/*/save', abortSave)
 
       const toasts = await watchToasts(page)
       await page.goto(vault.url)
@@ -753,7 +757,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       expect(await dbVersion(page)).toBe(versionBefore)
 
       // Releasing the route and reloading copies the board cleanly (reusing any image already in assets/).
-      await page.unroute('**/api/save', abortSave)
+      await page.unroute('**/api/boards/*/save', abortSave)
       toasts.clear()
       await page.reload()
       await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
@@ -784,6 +788,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     test.setTimeout(90_000)
     const vault = await startVaultProcess({ folderName: 'Concurrent Copy Vault' })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    await ownBoardsOnly(context)
     const { doc, assets, assetBuffers } = completeBoard('Two Tabs Board')
     const expectedBoard = boardStateOf(doc)
 
@@ -882,6 +887,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     test.setTimeout(120_000)
     const vault = await startVaultProcess({ folderName: 'Studio Vault' })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    await ownBoardsOnly(context)
     let devServer: PlainDevServer | null = null
     try {
       const { doc, assets } = completeBoard('Moved Board')
@@ -925,7 +931,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       await devPage.keyboard.press('t')
       await devPage.mouse.click(300, 300)
       await devPage.keyboard.type('must not save')
-      await devPage.keyboard.press('Control+a')
+      await devPage.keyboard.press(SELECT_ALL)
       await devPage.keyboard.press('Delete')
       await devPage.waitForTimeout(AUTOSAVE_QUIET_MS)
 
@@ -950,6 +956,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     const port = await getFreePort()
     const devServer = await startPlainDevServer(port)
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    await ownBoardsOnly(context)
     try {
       const page = await context.newPage()
       const errors: string[] = []
@@ -990,6 +997,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     try {
       for (const badMark of ['not json', JSON.stringify({ at: 1_700_000_000_000 })]) {
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+        await ownBoardsOnly(context)
         try {
           const page = await context.newPage()
           const errors: string[] = []

@@ -32,6 +32,20 @@ export const AUTOSAVE_QUIET_MS = 1500
  */
 export const APP_READY_MS = 20_000
 
+/**
+ * Select all, as pressed on the computer the tests run on: Control+A on Windows and Linux,
+ * Command+A on a Mac (Playwright resolves `ControlOrMeta`). In Chromium on a Mac, Control+A in a
+ * field or an edited text moves the caret to the start of the line instead.
+ */
+export const SELECT_ALL = 'ControlOrMeta+a'
+
+/**
+ * A key as a step list writes it, as pressed on this computer. Step lists keep select all written
+ * as `Control+a`: that written form is what the recordings in `e2e/fabric-reference/` store and
+ * hash, and what the in-page models read. Every other key is pressed as written.
+ */
+export const asPressed = (key: string): string => (key === 'Control+a' ? SELECT_ALL : key)
+
 // ---- deterministic image fixtures (no binary files in the repo) -------------------------
 
 function crc32(buf: Buffer): number {
@@ -416,6 +430,22 @@ export function albumSpread(): { doc: StoredBoard; assets: SeedAsset[] } {
 /** The stored document, parsed. */
 export async function storedDoc(page: Page): Promise<StoredBoard> {
   return JSON.parse((await snapshotIdb(page)).doc) as StoredBoard
+}
+
+const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight']
+
+/**
+ * A stored value with the sizes a save measures for each card (a growing text's `drawnHeight`, an
+ * image's `sourceWidth` and `sourceHeight`) taken out, at any depth: for a test of what a save stores
+ * besides them, as the measured height depends on the browser's fonts. The sizes have tests of their own
+ * (`src/model/sizes.rules.test.ts`, `src/editor/Editor.sizes.test.ts`, `e2e/vaultSizes.spec.ts`).
+ */
+export function withoutSizes<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v: unknown) => withoutSizes(v)) as T
+  if (typeof value !== 'object' || value === null) return value
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value)) if (!SIZE_KEYS.includes(k)) out[k] = withoutSizes(v)
+  return out as T
 }
 
 export function dbVersion(page: Page): Promise<number> {

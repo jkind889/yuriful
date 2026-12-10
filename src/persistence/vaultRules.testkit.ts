@@ -9,8 +9,30 @@ import type { BoardState } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import { findImageFile } from '../model/vaultNames.ts'
 import type { AssetBytes, OpEntry, RevisionToken } from './boardStore.ts'
+import { NEW_BOARD } from './vaultApi.ts'
+import type { BoardRow } from './vaultApi.ts'
+import { isOtherBoardFile, ownBoardFile } from './testing/otherBoards.ts'
 import { startVault } from './testing/vaultHarness.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
+
+/**
+ * A vault's two answers as the tab starts, for a fake `fetch`: `GET /api/vault` answers `info`, and
+ * `GET /api/boards` answers `rows` (whether the folder has a board is told by the list, B40).
+ */
+export function vaultStartFetch(info: Record<string, unknown>, rows: readonly BoardRow[] = []): typeof globalThis.fetch {
+  return async (input) => {
+    const body = String(input).split('?')[0]!.endsWith('/api/boards') ? { boards: rows, deleted: [] } : info
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+}
+
+/** One row of the list for a board in each state the list can give (B8; `id` and `title` null when not `ok`). */
+export const LISTED_BOARDS: ReadonlyArray<[string, BoardRow]> = [
+  ['readable', { file: 'Notes.board.jsonl', id: 'b', title: 'Notes', changed: 1, state: 'ok' }],
+  ['from a newer build', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'newer' }],
+  ['unreadable', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'unreadable' }],
+  ['held by another program', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'busy' }],
+]
 
 export async function withVault(
   prefix: string,
@@ -69,8 +91,12 @@ export function snapshotTree(root: string): string {
  * When `allowNewAssets` is provided (e.g. a busy save that may leave its newly written image file behind per rules 13 & 15),
  * files in `assets/` matching one of those asset ids are excluded from the fingerprint.
  */
-export function fingerprintVault(folder: string, allowNewAssets?: ReadonlySet<string>): string {
-  const boards = walkFiles(path.join(folder, 'boards')).map(([rel, buf]) => [rel, buf.toString('base64')])
+export function fingerprintVault(folder: string, allowNewAssets?: ReadonlySet<string>, { readingFiles = true }: { readingFiles?: boolean } = {}): string {
+  // `readingFiles: false` leaves out the reading files beside the boards (`boards/<name>.md`, Slice 4 step 4c), for a load,
+  // which puts its board's reading file right whenever it is not what the board gives.
+  const boards = walkFiles(path.join(folder, 'boards'))
+    .filter(([rel]) => readingFiles || rel.includes('/') || !rel.endsWith('.md'))
+    .map(([rel, buf]) => [rel, buf.toString('base64')])
   const assets = walkFiles(path.join(folder, 'assets'))
     .filter(([rel]) => {
       if (!allowNewAssets || allowNewAssets.size === 0 || rel.includes('/')) return true
@@ -91,14 +117,27 @@ export function listDirEntries(dir: string): string[] {
   return fs.readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
-export function listBoardFiles(folder: string): string[] {
-  return listDirEntries(path.join(folder, 'boards')).filter((name) => name.endsWith('.board.jsonl'))
+/** Everything in boards/, temporary files included, in name order, but the two other boards of the recording (Slice 3, step 3a) and their reading files (Slice 4, step 4c). */
+export function listBoardsDirEntries(folder: string): string[] {
+  return listDirEntries(path.join(folder, 'boards')).filter((name) => !isOtherBoardFile(name) && !isOtherBoardFile(name.replace(/\.md$/, '.board.jsonl')))
 }
 
+/** The test's board files in boards/, in name order: every one but the two other boards of the recording (Slice 3, step 3a), which the end of each test checks. */
+export function listBoardFiles(folder: string): string[] {
+  return listDirEntries(path.join(folder, 'boards')).filter((name) => name.endsWith('.board.jsonl') && !isOtherBoardFile(name))
+}
+
+/** The test's own board file: the first board file in name order that is not one of the two other boards of the recording (Slice 3, step 3a). */
 export function firstBoardFilePath(folder: string): string | null {
-  const first = listBoardFiles(folder)[0]
+  const first = ownBoardFile(folder)
   return first ? path.join(folder, 'boards', first) : null
 }
+
+/** Step 3a: the route a test's own raw save goes to: its own board file, or `new` while the folder holds none of its own. */
+export const ownSavePath = (folder: string): string => `/api/boards/${encodeURIComponent(ownBoardFile(folder) ?? NEW_BOARD)}/save`
+
+/** Step 3a: the `?board=` a test's own raw image upload names (see `ownSavePath`). */
+export const ownBoardQuery = (folder: string): string => `?board=${encodeURIComponent(ownBoardFile(folder) ?? NEW_BOARD)}`
 
 /** Opens `filePath` from a separate handle so Windows refuses renaming over it, while reads still work. */
 export function holdFile(filePath: string): () => Promise<void> {

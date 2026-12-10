@@ -6,7 +6,7 @@ import { canvasOf, press, release, tick } from './testing/drive.ts'
 import type { FakeObject } from './testing/fakeFabric.ts'
 import { editSession, pressKey, replaceText, selectText, startEditing, textAdapterOf } from './testing/editing.ts'
 import { textDataOf } from './objects.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout, withoutSizes } from './testing/fakes.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 
@@ -99,7 +99,7 @@ describe('a loaded formatted text', () => {
     editor.setFontSize(30)
     expect(textDataOf(tb as never)).toMatchObject({ fontSize: 30, headings: [1] }) // the card draws the heading at its ratio to the size
     await flush()
-    expect(store.saves.at(-1)!.doc.objects[0]).toEqual(rich({ fontSize: 30 }))
+    expect(withoutSizes(store.saves.at(-1)!.doc.objects[0])).toEqual(rich({ fontSize: 30 }))
     editor.undo()
     await flush()
     expect(scene()[0]).toEqual(rich())
@@ -117,12 +117,12 @@ describe('editing a formatted text', () => {
     const edited = rich({ text: 'Title', spans: undefined })
     delete edited.spans
     expect(scene()[0]).toEqual(edited)
-    expect(store.saves.at(-1)!.doc.objects[0]).toStrictEqual(edited)
+    expect(withoutSizes(store.saves.at(-1)!.doc.objects[0])).toStrictEqual(edited)
 
     editor.undo()
     await flush()
     expect(scene()[0]).toStrictEqual(rich())
-    expect(store.saves.at(-1)!.doc.objects[0]).toStrictEqual(rich())
+    expect(withoutSizes(store.saves.at(-1)!.doc.objects[0])).toStrictEqual(rich())
     expect(editor.getState().canUndo).toBe(false) // the whole edit was one step
     editor.redo()
     await flush()
@@ -140,7 +140,7 @@ describe('editing a formatted text', () => {
     expect(editSession(editor).content()).toMatchObject({ text: 'Titlesome bold words', headings: [1] })
     expect({ left: tb.left, top: tb.top }).toEqual(at)
     await flush() // the typing save, mid-edit
-    const saved = store.saves.at(-1)!.doc.objects[0]
+    const saved = withoutSizes(store.saves.at(-1)!.doc.objects[0])
     const want = rich({ text: 'Titlesome bold words' })
     delete want.spans // "bold" now lies inside the heading, which is bold already
     expect(saved).toStrictEqual(want)
@@ -157,7 +157,7 @@ describe('editing a formatted text', () => {
     editSession(editor).paste({ text: 'BIG', html: '<span style="font-size:40px">BIG</span>' })
     await flush() // the typing save, mid-edit
     const pasted = rich({ text: 'Title\nBIGsome bold words', spans: [{ start: 14, end: 18, bold: true }] })
-    expect(store.saves.at(-1)!.doc.objects[0]).toStrictEqual(pasted)
+    expect(withoutSizes(store.saves.at(-1)!.doc.objects[0])).toStrictEqual(pasted)
     textAdapterOf(editor).finishEditing()
     await tick()
     await flush()

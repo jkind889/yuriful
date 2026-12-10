@@ -120,6 +120,9 @@ function isPage(req: IncomingMessage): boolean {
   return target === '/' || target === '/index.html' || (req.headers.accept ?? '').includes('text/html')
 }
 
+/** Slice 3 plan, B1: the addresses the app's page is served at besides `/`, whatever a board's name holds (dots, or letters that do not decode). */
+const PAGE_ADDRESS = /^\/(?:boards|new|b\/.*)$/
+
 export interface CommandOptions {
   /** The repository: where the app and its Vite config are. */
   root: string
@@ -179,8 +182,9 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
     vite = await createViteServer({
       root: opts.root,
       configFile: path.join(opts.root, 'vite.config.ts'),
-      // Its own cache, so that a vault never re-optimises the dependencies under a running `npm run dev`.
-      cacheDir: path.join(opts.root, 'node_modules', '.vite-vault'),
+      // Its own cache, so that a vault never re-optimises the dependencies under a running `npm run dev`; in
+      // the checkout and not under node_modules, which several checkouts may share through a link.
+      cacheDir: path.join(opts.root, '.vite', 'vault'),
       appType: 'spa',
       clearScreen: false,
       // Nothing on standard output before the ready line (Vite's own lines name addresses); warnings go to standard error.
@@ -200,6 +204,7 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
   app = (req, res) =>
     handler(req, res, () => {
       if (isPage(req) && addressedToSelf(req)) res.setHeader('Set-Cookie', cookies)
+      if (isPage(req) && PAGE_ADDRESS.test((req.url ?? '').split('?')[0]!)) req.url = '/'
       if (!HOT_RELOAD && (req.url ?? '').split('?')[0] === VITE_CLIENT_PATH) {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' })
         res.end(req.method === 'HEAD' ? undefined : QUIET_CLIENT)

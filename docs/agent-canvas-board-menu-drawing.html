@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board menu mock</title>
+<style>
+  :root {
+    --bg: #f1f3f8; --surface: #ffffff; --text: #1d2230; --muted: #667086;
+    --border: #dde1ea; --border-strong: #c9cfdc; --accent: #6c7bf2; --accent-strong: #4f5fd9;
+    --accent-soft: #edeffe; --danger: #c4372f; --warn: #c98a1b; --radius: 8px;
+    --shadow: 0 1px 2px rgba(25,32,60,.06), 0 4px 14px rgba(25,32,60,.06);
+    --font: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font); font-size: 13px; line-height: 1.4; -webkit-font-smoothing: antialiased; }
+  .sheet { max-width: 860px; margin: 0 auto; }
+  .intro { margin: 0 0 26px; max-width: 64ch; font-size: 14px; }
+  .case { margin: 0 0 34px; }
+  .case > h2 { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
+  .case > p { margin: 0 0 10px; max-width: 70ch; opacity: .8; }
+
+  /* a browser window holding the page */
+  .win { border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 7px 12px; background: #dfe3ec; border-bottom: 1px solid var(--border-strong); font-size: 12px; color: #4a5268; }
+  .bar .tab { padding: 3px 10px; background: var(--bg); border-radius: 6px 6px 0 0; margin-bottom: -8px; padding-bottom: 9px; color: var(--text); white-space: nowrap; }
+  .bar .url { flex: 1; min-width: 0; padding: 3px 10px; background: #fff; border-radius: 999px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* the canvas page's header, as it is today, with the new button */
+  .header { display: grid; grid-template-columns: 1fr minmax(0, 320px) 1fr; align-items: center; gap: 16px; height: 52px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .start { display: flex; align-items: center; gap: 10px; }
+  .wordmark { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+  .text-btn { height: 26px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); font: inherit; font-size: 12px; font-weight: 550; color: var(--text); }
+  .name { position: relative; display: flex; align-items: center; gap: 4px; }
+  .title { flex: 1; min-width: 0; height: 32px; padding: 0 10px; text-align: center; font: inherit; font-size: 13px; font-weight: 550; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 6px; }
+  .pick { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: #4a5268; }
+  .pick.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+  .save { justify-self: end; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #3fa66a; }
+  .canvas { height: 300px; background-image: radial-gradient(#cfd5e2 1px, transparent 1px); background-size: 22px 22px; }
+  .canvas.short { height: 150px; }
+
+  /* the menu */
+  .menu { position: absolute; top: 38px; right: 0; z-index: 2; width: 300px; padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); text-align: left; }
+  .menu a { display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; border-radius: 5px; color: inherit; text-decoration: none; }
+  .menu a.at { background: var(--accent-soft); }
+  .menu .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu .here .t { font-weight: 650; }
+  .menu .mark { flex: none; width: 12px; color: var(--accent-strong); font-size: 12px; }
+  .menu .file { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+  .menu .why { flex: none; font-size: 12px; color: var(--warn); font-weight: 500; }
+  .menu hr { margin: 5px 4px; border: 0; border-top: 1px solid var(--border); }
+  .menu .act { color: var(--accent-strong); font-weight: 600; padding-left: 30px; }
+  .menu .said { margin: 0; padding: 8px 10px; color: #3a4257; }
+  .keys { margin: 10px 0 0; opacity: .7; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <p class="intro"><strong>The board menu in the header, drawn before it is built.</strong> A small button beside the board’s name opens the boards you changed most recently, so you can go to another without passing through the list. The name itself stays the field you rename the board in. Four states follow. Nothing about the look is decided: say what you would change.</p>
+
+  <section class="case">
+    <h2>1. Closed</h2>
+    <p>The header as it is today, with one new thing: the small arrow at the end of the name field.</p>
+    <div class="win">
+      <div class="bar"><span class="tab">Sleeves · yuriful</span><span class="url">127.0.0.1:5173/b/Sleeves</span></div>
+      <div class="header">
+        <div class="start"><div class="wordmark">yuriful</div><button class="text-btn">Frames</button></div>
+        <div class="name"><input class="title" value="Sleeves" aria-label="Board title"><button class="pick" aria-label="Boards"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+        <div class="save"><span class="dot"></span>Saved to Yuriful</div>
+      </div>
+      <div class="canvas short"></div>
+    </div>
+  </section>
+
+  <section class="case">
+    <h2>2. Open</h2>
+    <p>Up to eight boards, the most recently changed first, with the one you are on marked. Then New board and All boards. Each row is a link, so it can be opened in a new tab.</p>
+    <div class="win">
+      <div class="bar"><span class="tab">Sleeves · yuriful</span><span class="url">127.0.0.1:5173/b/Sleeves</span></div>
+      <div class="header">
+        <div class="start"><div class="wordmark">yuriful</div><button class="text-btn">Frames</button></div>
+        <div class="name"><input class="title" value="Sleeves" aria-label="Board title"><button class="pick on" aria-label="Boards"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="menu">
+            <a class="here at" href="#"><span class="mark">✓</span><span class="t">Sleeves</span></a>
+            <a href="#"><span class="mark"></span><span class="t">Album: rev 2?</span></a>
+            <a href="#"><span class="mark"></span><span class="t">Blonde review</span></a>
+            <a href="#"><span class="mark"></span><span class="t">Tour posters</span></a>
+            <a href="#"><span class="mark"></span><span class="t">Zine covers</span></a>
+            <a href="#"><span class="mark"></span><span class="t">Record sleeves, gig posters and hand-lettered zines from the nineties</span></a>
+            <a href="#"><span class="mark"></span><span class="t">Überblick 東京</span></a>
+            <a href="#"><span class="mark"></span><span class="t">Margin studies</span></a>
+            <hr>
+            <a class="act" href="#">New board</a>
+            <a class="act" href="#">All boards</a>
+          </div>
+        </div>
+        <div class="save"><span class="dot"></span>Saved to Yuriful</div>
+      </div>
+      <div class="canvas" style="height: 400px"></div>
+    </div>
+    <p class="keys">Enter or Space on the button opens it with the first row in focus · Up and Down move · Enter opens · Esc closes and returns to the button · a click outside closes.</p>
+  </section>
+
+  <section class="case">
+    <h2>3. Two boards with one title, and a file that cannot be read</h2>
+    <p>As in the list: boards that share a title each show their file name, and a file that cannot be opened for editing is shown under its file name with the reason.</p>
+    <div class="win">
+      <div class="bar"><span class="tab">Moodboard · yuriful</span><span class="url">127.0.0.1:5173/b/Moodboard%202</span></div>
+      <div class="header">
+        <div class="start"><div class="wordmark">yuriful</div><button class="text-btn">Frames</button></div>
+        <div class="name"><input class="title" value="Moodboard" aria-label="Board title"><button class="pick on" aria-label="Boards"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="menu">
+            <a class="here" href="#"><span class="mark">✓</span><span class="t">Moodboard</span><span class="file">Moodboard 2.board.jsonl</span></a>
+            <a class="at" href="#"><span class="mark"></span><span class="t">Moodboard</span><span class="file">Moodboard.board.jsonl</span></a>
+            <a href="#"><span class="mark"></span><span class="t">Old tour.board.jsonl</span><span class="why">can’t be read</span></a>
+            <hr>
+            <a class="act" href="#">New board</a>
+            <a class="act" href="#">All boards</a>
+          </div>
+        </div>
+        <div class="save"><span class="dot"></span>Saved to Yuriful</div>
+      </div>
+      <div class="canvas" style="height: 240px"></div>
+    </div>
+  </section>
+
+  <section class="case">
+    <h2>4. Yuriful not answering</h2>
+    <p>The menu is loaded each time it opens. When Yuriful has been stopped, it says so and offers nothing that would not work.</p>
+    <div class="win">
+      <div class="bar"><span class="tab">Sleeves · yuriful</span><span class="url">127.0.0.1:5173/b/Sleeves</span></div>
+      <div class="header">
+        <div class="start"><div class="wordmark">yuriful</div><button class="text-btn">Frames</button></div>
+        <div class="name"><input class="title" value="Sleeves" aria-label="Board title"><button class="pick on" aria-label="Boards"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="menu"><p class="said">Can’t reach Yuriful.</p></div>
+        </div>
+        <div class="save"><span class="dot" style="background: var(--danger)"></span>Can’t reach Yuriful</div>
+      </div>
+      <div class="canvas short"></div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

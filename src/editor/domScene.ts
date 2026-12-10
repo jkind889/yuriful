@@ -175,6 +175,16 @@ export class DomScene {
     this.host.style.isolation = ''
   }
 
+  /**
+   * The height a save stores for a text that grows with its words (rule Z1 of the Slice 4 plan): its
+   * card as the layer draws it now (`SceneLayer.drawnHeightOf`). Null until the layer is laid out
+   * with the app's stylesheet, and while a font load waits to lay the cards out again.
+   */
+  drawnHeightOf(rec: TextRecord): number | null {
+    if (this.disposed || !this.mounted || this.fontsPending) return null
+    return this.layer.drawnHeightOf(rec)
+  }
+
   // ---- the editor's flush points ----------------------------------------------------------------
 
   /**

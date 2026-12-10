@@ -23,10 +23,12 @@ import {
   headerSaveStatus,
   listVaultAssets,
   listVaultBoardFiles,
+  ownBoardsOnly,
   readVaultBoard,
   snapshotVaultHistory,
   startVaultProcess,
   waitVaultSaved,
+  openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
@@ -82,6 +84,7 @@ async function withVaultBrowser(
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -96,8 +99,8 @@ async function withVaultBrowser(
   }
 }
 
-async function openVaultPage(page: Page, url: string): Promise<void> {
-  await page.goto(url)
+async function openVaultPage(page: Page, vault: VaultProcess): Promise<void> {
+  await openBoardAddress(page, vault)
   await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
 }
 
@@ -176,7 +179,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rules 6, 7, 11, 25 and Words on screen: empty vault opens empty, writes nothing until first edit, then saves board file named after title matching writeBoardFile', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Studio Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await expect(page.locator('.empty-state')).toBeVisible()
       await expect(banner(page)).toHaveCount(0)
 
@@ -220,8 +223,9 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     let ctx2: BrowserContext | null = null
     try {
       ctx1 = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+      await ownBoardsOnly(ctx1)
       const page1 = await ctx1.newPage()
-      await openVaultPage(page1, vault.url)
+      await openVaultPage(page1, vault)
       await renameBoardTitle(page1, 'Reload board')
       await addTextAt(page1, 180, 220, 'Survives reload')
       await waitVaultSaved(page1, vault.folderName)
@@ -252,8 +256,9 @@ test.describe('vault in a real browser (Slice 2c)', () => {
 
       // New browser context (no stored view for this board): same board, default view (100%, pan 0,0).
       ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+      await ownBoardsOnly(ctx2)
       const page2 = await ctx2.newPage()
-      await openVaultPage(page2, vault.url)
+      await openVaultPage(page2, vault)
       await waitVaultSaved(page2, vault.folderName)
       await expect(page2.getByRole('textbox', { name: 'Board title', exact: true })).toHaveValue('Reload board')
       await expect(page2.locator(`.scene-layer [data-id="${item.id}"]`)).toContainText('Survives reload')
@@ -272,7 +277,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rules 18, 26: panning and zooming leave the board file and history byte-unchanged, and reload in the same context restores the view', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Pan Zoom Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await addTextAt(page, 200, 220, 'Anchor card')
       await waitVaultSaved(page, vault.folderName)
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0).toBe(1)
@@ -322,7 +327,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rules 12, 12a: dropped hero-ref.png, pasted image.png outside and inside a named frame, and pasted IMG_2041.JPG keep their exact names and bytes', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Images Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await renameBoardTitle(page, 'Moodboard')
       await waitVaultSaved(page, vault.folderName)
 
@@ -399,7 +404,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rule 29 and Words on screen: stopping Yuriful shows unreachable status, stays editable, and saves both edits automatically when Yuriful is back', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultBrowser(browser, { folderName: 'Offline Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Before stop')
       await waitVaultSaved(page, vault.folderName)
 
@@ -450,7 +455,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rule 29: Retry saves at once when Yuriful is back, and leaving while unreachable raises beforeunload', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultBrowser(browser, { folderName: 'Retry Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Initial note')
       await waitVaultSaved(page, vault.folderName)
 
@@ -565,7 +570,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     test.setTimeout(60_000)
 
     await withVaultBrowser(browser, { folderName: 'Held File Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Before hold')
       await waitVaultSaved(page, vault.folderName)
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0).toBe(1)
@@ -604,7 +609,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rule 35 and Words on screen: a board file changed outside Yuriful refuses the tab’s next edit, goes read-only without overwriting, and Reload loads the outside board', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Outside Edit Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Original from tab')
       await waitVaultSaved(page, vault.folderName)
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0).toBe(1)
@@ -648,7 +653,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rule 34: two tabs on one vault board — the second tab’s stale edit goes read-only naming another tab (not outside Yuriful) and never overwrites', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Two Tabs Vault' }, async ({ vault, context, page: first, errors }) => {
-      await openVaultPage(first, vault.url)
+      await openVaultPage(first, vault)
       await addTextAt(first, 160, 180, 'Initial shared note')
       await waitVaultSaved(first, vault.folderName)
       await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.objects.length ?? 0).toBe(1)
@@ -656,7 +661,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
       const second = await context.newPage()
       const secondErrors: string[] = []
       second.on('pageerror', (e) => secondErrors.push(e.message))
-      await openVaultPage(second, vault.url)
+      await openVaultPage(second, vault)
       await waitVaultSaved(second, vault.folderName)
 
       // First tab edits and saves.
@@ -692,7 +697,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rule 36 (a): closing the tab well after the half-second save delay persists the edit to the board file', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Close After Delay Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Seeded item')
       await waitVaultSaved(page, vault.folderName)
 
@@ -712,7 +717,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rule 36 (b): closing the tab inside the half-second window on a small board either writes the edit within two seconds or raises beforeunload (never neither)', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Fast Close Small Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await addTextAt(page, 160, 180, 'Small initial note')
       await waitVaultSaved(page, vault.folderName)
 
@@ -779,7 +784,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
         seedBoardFile: { fileName: 'Large Reference Board.board.jsonl', text: seedText },
       },
       async ({ vault, page, errors }) => {
-        await page.goto(vault.url)
+        await openBoardAddress(page, vault)
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: 30_000 })
         await waitVaultSaved(page, vault.folderName, 30_000)
 
@@ -821,7 +826,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
   test('rule N2: a dropped "Train window.png" is listed in Layers under that name before and after a reload, never with its id', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Names Vault' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       const at = await sceneToPage(page, UNIT)
       const bytes = pngBuffer(120, 80, 4)
       await dropImage(page, 'Train window.png', bytes.toString('base64'), at(400, 300))

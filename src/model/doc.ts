@@ -59,6 +59,19 @@ const cropOf = (raw: Record<string, unknown>): { crop?: CropRect } => {
   return { crop: { x, y, width, height } }
 }
 
+/** A stored size (rule Z9 of the Slice 4 plan): kept only when it is a finite number above zero. */
+const isSize = (v: unknown): v is number => isNum(v) && v > 0
+
+/** An image's `sourceWidth` and `sourceHeight`, each kept on its own when it is a size; a bad one is dropped, not fatal. */
+const sourceSizeOf = (raw: Record<string, unknown>): { sourceWidth?: number; sourceHeight?: number } => ({
+  ...(isSize(raw.sourceWidth) && { sourceWidth: raw.sourceWidth }),
+  ...(isSize(raw.sourceHeight) && { sourceHeight: raw.sourceHeight }),
+})
+
+/** A text's `drawnHeight`, kept only when it is a size and the text has no fixed height (rule Z1). */
+const drawnHeightOf = (raw: Record<string, unknown>, fixed: { height?: number }): { drawnHeight?: number } =>
+  fixed.height === undefined && isSize(raw.drawnHeight) ? { drawnHeight: raw.drawnHeight } : {}
+
 /**
  * How a document is read. `load` builds canonical records. `check` runs exactly the same
  * walk and the same strict checks, but skips building what is read leniently and so can never
@@ -75,7 +88,7 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
   if (type === 'image') {
     const { assetId, scaleX, scaleY } = raw
     if (!isStr(assetId) || !isNum(scaleX) || !isNum(scaleY) || scaleX === 0 || scaleY === 0) return null
-    return { type, id, left, top, angle, assetId, scaleX, scaleY, ...cropOf(raw), ...lockOf(raw) }
+    return { type, id, left, top, angle, assetId, scaleX, scaleY, ...cropOf(raw), ...sourceSizeOf(raw), ...lockOf(raw) }
   }
   if (type === 'text') {
     const { text, fontSize, width, minHeight } = raw
@@ -88,6 +101,7 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
     if (!content) return null
     const { text: words, ...formatting } = content
     const floor = isNum(minHeight) && minHeight >= 0 ? { minHeight } : {}
+    const fixed = canonicalHeight(raw.height)
     return {
       type,
       id,
@@ -98,7 +112,8 @@ function parseObject(raw: unknown, reading: Reading = 'load'): ObjectRecord | nu
       fontSize,
       width,
       ...floor,
-      ...canonicalHeight(raw.height),
+      ...fixed,
+      ...drawnHeightOf(raw, fixed),
       ...formatting,
       ...canonicalSurface(raw.surface),
       ...lockOf(raw),

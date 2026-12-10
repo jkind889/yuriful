@@ -1,5 +1,5 @@
-import { expect } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import type { BrowserContext, Page } from '@playwright/test'
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
@@ -8,8 +8,13 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { addressOf } from '../src/model/boardAddress.ts'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { ReadBoardFile } from '../src/model/boardFile.ts'
+import { isOtherBoardFile, otherBoardsProblems, ownBoardFiles, seedFromTheStart, watchFolder } from '../src/persistence/testing/otherBoards.ts'
+import type { BoardList } from '../src/persistence/vaultApi.ts'
+import { WITHOUT_PHOTO_SPEC_TESTS } from '../src/persistence/testing/otherBoardsShape.ts'
+import type { OtherBoardsPlace } from '../src/persistence/testing/otherBoardsShape.ts'
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const READY_TIMEOUT_MS = 45_000
@@ -223,6 +228,85 @@ export interface VaultProcess {
   cleanup(): Promise<void>
 }
 
+/**
+ * Step 3-0 of the Slice 3 plan: the place of the two other boards when this test runs in the second
+ * shape (a project of playwright.config.ts carries it as `metadata.otherBoards`), or null.
+ */
+function otherBoardsPlaceOfThisTest(): OtherBoardsPlace | null {
+  const place = (test.info().project.metadata as { otherBoards?: unknown } | undefined)?.otherBoards
+  return place === 'after' || place === 'before' ? place : null
+}
+
+/**
+ * The second shape: the two other boards of `src/persistence/testing/otherBoards.ts` go into the folder
+ * from the start (step 3a): once Yuriful has opened it, before the test opens a page, and `check` says
+ * what touched them.
+ */
+function otherBoardsFor(folder: string): { seed(): void; check(): string[] } {
+  const place = otherBoardsPlaceOfThisTest()
+  if (place === null) return { seed() {}, check: () => [] }
+  // A test that lists every file in assets/ gets board A without its photo (WITHOUT_PHOTO_WHY).
+  const photo = !WITHOUT_PHOTO_SPEC_TESTS.some((t) => t.test(test.info().title))
+  watchFolder(folder)
+  return {
+    seed: () => void seedFromTheStart(folder, place, photo),
+    check: () => otherBoardsProblems(folder),
+  }
+}
+
+/**
+ * Step 3a: which board a browser test means. Until boards have addresses (step 3c) the tab opens the
+ * first board file in name order; in the second shape that would be one of the two other boards when
+ * they sort before the test's own, or when the test's folder has no board of its own yet. So in the
+ * second shape the list the tab is given (`GET /api/boards`) leaves out the two other boards: the
+ * tab opens the test's own board, or a new one, as in the first shape. Every request still reaches
+ * the real server, which holds all the boards, and the end of the test checks the two were left alone.
+ * Nothing is changed in the first shape. Call it on every context a test opens a vault's page in.
+ */
+export async function ownBoardsOnly(context: BrowserContext): Promise<void> {
+  if (otherBoardsPlaceOfThisTest() === null) return
+  await context.route(
+    (url) => url.pathname === '/api/boards',
+    async (route) => {
+      // Playwright makes this request itself, from the test's process, over connections it keeps open
+      // between requests. The vault's server closes a connection left idle for about 6 seconds (Node's
+      // keep-alive of 5 seconds, plus its 1-second margin). A list request sent just as that happens,
+      // or while this process is too busy to have noticed the close, goes out on the closed connection
+      // and fails with `read ECONNRESET`: a browser would quietly resend it, `route.fetch()` does not.
+      // The reload of the image test in vaultCannotWrite.spec.ts asks for the list about 5.8 seconds
+      // after the page's first request when run alone, so under the whole suite's load it met that moment.
+      // `Connection: close` has the server close each of these connections after its answer, so none
+      // is kept to be reused. Only this request changes; the browser's own requests are left as they are.
+      const response = await route.fetch({ headers: { ...route.request().headers(), connection: 'close' } })
+      let list: BoardList | null = null
+      try {
+        list = (await response.json()) as BoardList
+      } catch {
+        /* not a list: passed on as it came */
+      }
+      if (!response.ok() || !list || !Array.isArray(list.boards)) return route.fulfill({ response })
+      await route.fulfill({ response, json: { ...list, boards: list.boards.filter((r) => !isOtherBoardFile(r.file)) } })
+    },
+  )
+}
+
+/**
+ * Loads a board the test put in the folder before Yuriful started, once, as a request of its own. Until
+ * step 3a, starting Yuriful recorded the folder's one board in this computer's history; since then a
+ * board is recorded when it is first opened, so that boards this computer never opens get nothing. This
+ * request leaves the folder as starting it used to, so a test that compares the folder before and after
+ * its page loads still sees whatever the page writes, and only that.
+ */
+async function openSeededBoard(folder: string, port: number, file: string): Promise<void> {
+  const local = path.join(folder, '.yuriful', 'local')
+  const device = fs.readdirSync(local).find((n) => fs.existsSync(path.join(local, n, 'token')))
+  if (device === undefined) throw new Error(`No token under ${local}.`)
+  const token = fs.readFileSync(path.join(local, device, 'token'), 'utf8').trim()
+  const res = await fetch(`http://127.0.0.1:${port}/api/boards/${encodeURIComponent(file)}`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) throw new Error(`Loading ${file} once after the start answered ${res.status}.`)
+  await res.arrayBuffer()
+}
+
 export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise<VaultProcess> {
   const parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-e2e-vault-'))
   const folderName = opts.folderName ?? 'Studio Vault'
@@ -245,9 +329,12 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
     }
   }
 
+  const others = otherBoardsFor(folder)
   let current: SpawnedHandle | null = null
   try {
     current = await spawnAndAwaitReady(folder, port, extraArgs)
+    if (opts.seedBoardFile) await openSeededBoard(folder, port, opts.seedBoardFile.fileName)
+    others.seed()
   } catch (err) {
     try {
       fs.rmSync(parentDir, { recursive: true, force: true })
@@ -316,28 +403,27 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
       lastReadyLine = current.readyLine
     },
     async cleanup() {
+      let touched: string[]
       try {
         await killCurrent()
       } finally {
+        touched = others.check()
         try {
           fs.rmSync(parentDir, { recursive: true, force: true })
         } catch {
           /* best-effort temp cleanup */
         }
       }
+      expect(touched, 'the two other boards in the folder were touched').toEqual([])
     },
   }
 }
 
 // ---- Reading the vault folder on disk -----------------------------------------------------------
 
+/** The test's own board files, in name order: every board file but the two other boards of the second shape (step 3a). */
 export function listVaultBoardFiles(folder: string): string[] {
-  const dir = path.join(folder, 'boards')
-  if (!fs.existsSync(dir)) return []
-  return fs
-    .readdirSync(dir)
-    .filter((name) => name.endsWith('.board.jsonl') && !name.startsWith('.'))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  return ownBoardFiles(folder)
 }
 
 export function listVaultAssets(folder: string): string[] {
@@ -406,4 +492,42 @@ export async function headerSaveFull(page: Page): Promise<string> {
 
 export async function waitVaultSaved(page: Page, folderName: string, timeout = 15_000): Promise<void> {
   await expect(headerSaveStatus(page)).toContainText(`Saved to ${folderName}`, { timeout })
+}
+
+// ---- Opening the test's own board (Slice 3, step 3c, point 9) -----------------------------------
+
+/**
+ * The address of the test's own board: the first of its board files in name order (the one a tab
+ * opened before boards had addresses). Since step 3c, `/` in a folder that has a board shows the list
+ * unless this browser opened a board there before (B2). A folder with no board is opened at `/`, which
+ * goes to `/new`, where the new board's name is selected and ready to type (B4, S1).
+ */
+export function boardAddress(vault: VaultProcess): string {
+  const own = listVaultBoardFiles(vault.folder)[0]
+  return `${vault.url}${own === undefined ? '/' : addressOf(own)}`
+}
+
+/**
+ * Opens the test's own board at `boardAddress(vault)`. In a folder with no board the page opens a new
+ * board with its name selected (S1), so a key pressed next would go into the name: the name is left
+ * first, with Escape, as a person would, which changes nothing and writes nothing (S5). Where the page
+ * opens something else there (a board the first copy brought, one that cannot be edited), it is left
+ * as it opened; a folder that has a board is only opened.
+ */
+export async function openBoardAddress(page: Page, vault: VaultProcess, options?: Parameters<Page['goto']>[1]): Promise<void> {
+  const noBoard = listVaultBoardFiles(vault.folder).length === 0
+  await page.goto(boardAddress(vault), options)
+  if (noBoard) await leaveNewBoardName(page)
+}
+
+/** S5: once the board has opened, leaves the selected name of a new board with Escape; on any other board, does nothing. */
+export async function leaveNewBoardName(page: Page): Promise<void> {
+  const status = headerSaveStatus(page)
+  await expect(status).toBeVisible({ timeout: READY_TIMEOUT_MS })
+  await expect(status).not.toContainText('Loading', { timeout: READY_TIMEOUT_MS })
+  if (!((await status.textContent()) ?? '').includes('Not saved yet')) return
+  const name = page.getByRole('textbox', { name: 'Board title', exact: true })
+  await expect(name).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(name).not.toBeFocused()
 }

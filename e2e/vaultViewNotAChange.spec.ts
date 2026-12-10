@@ -17,9 +17,11 @@ import {
   headerSaveFull,
   headerSaveStatus,
   listVaultBoardFiles,
+  ownBoardsOnly,
   readVaultBoard,
   startVaultProcess,
   waitVaultSaved,
+  openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
@@ -71,6 +73,7 @@ async function withVaultBrowser(
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -85,8 +88,8 @@ async function withVaultBrowser(
   }
 }
 
-async function openVaultPage(page: Page, url: string): Promise<void> {
-  await page.goto(url)
+async function openVaultPage(page: Page, vault: VaultProcess): Promise<void> {
+  await openBoardAddress(page, vault)
   await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
 }
 
@@ -151,7 +154,7 @@ async function readHeaderStatusLog(page: Page): Promise<string[]> {
 function trackSaveRequests(page: Page): { count: () => number; stop: () => void } {
   let saves = 0
   const onRequest = (req: { url(): string; method(): string }) => {
-    if (req.method() === 'POST' && req.url().endsWith('/api/save')) saves++
+    if (req.method() === 'POST' && req.url().endsWith('/save')) saves++
   }
   page.on('request', onRequest)
   return { count: () => saves, stop: () => page.off('request', onRequest) }
@@ -191,7 +194,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
       browser,
       { folderName: 'Quiet Header Vault', seedBoardFile: { fileName: seed.fileName, text: seed.text } },
       async ({ vault, page, errors }) => {
-        await openVaultPage(page, vault.url)
+        await openVaultPage(page, vault)
         await waitVaultSaved(page, vault.folderName)
 
         const folderBefore = snapshotFolder(vault.folder)
@@ -250,7 +253,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
       browser,
       { folderName: 'No Warning Vault', seedBoardFile: { fileName: seed.fileName, text: seed.text } },
       async ({ vault, page, errors }) => {
-        await openVaultPage(page, vault.url)
+        await openVaultPage(page, vault)
         await waitVaultSaved(page, vault.folderName)
 
         const folderBefore = snapshotFolder(vault.folder)
@@ -282,7 +285,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
       browser,
       { folderName: 'Remember View Vault', seedBoardFile: { fileName: seed.fileName, text: seed.text } },
       async ({ vault, context, page, errors }) => {
-        await openVaultPage(page, vault.url)
+        await openVaultPage(page, vault)
         await waitVaultSaved(page, vault.folderName)
 
         const folderBefore = snapshotFolder(vault.folder)
@@ -323,7 +326,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
         saves.stop()
 
         const reopened = await context.newPage()
-        await openVaultPage(reopened, vault.url)
+        await openVaultPage(reopened, vault)
         await waitVaultSaved(reopened, vault.folderName)
         await expect(reopened.locator('.zoom-readout')).toHaveText('156%')
         const boxAfterReopen = await itemBoxRelativeToCanvas(reopened, seed.anchorId)
@@ -344,7 +347,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
       browser,
       { folderName: 'Pending Edit Vault', seedBoardFile: { fileName: seed.fileName, text: seed.text } },
       async ({ vault, page, errors }) => {
-        await openVaultPage(page, vault.url)
+        await openVaultPage(page, vault)
         await waitVaultSaved(page, vault.folderName)
 
         const saves = trackSaveRequests(page)
@@ -398,13 +401,13 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
       browser,
       { folderName: 'In Flight Vault', seedBoardFile: { fileName: seed.fileName, text: seed.text } },
       async ({ vault, page, errors }) => {
-        await openVaultPage(page, vault.url)
+        await openVaultPage(page, vault)
         await waitVaultSaved(page, vault.folderName)
 
         let releaseSave!: () => void
         let saveArrived = false
         let saveCount = 0
-        await page.route('**/api/save', async (route) => {
+        await page.route('**/api/boards/*/save', async (route) => {
           saveCount++
           if (saveCount === 1) {
             saveArrived = true
@@ -433,7 +436,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
         await page.waitForTimeout(AUTOSAVE_QUIET_MS)
         expect(saveCount).toBe(1)
 
-        await page.unroute('**/api/save')
+        await page.unroute('**/api/boards/*/save')
         await page.reload()
         await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await waitVaultSaved(page, vault.folderName)
@@ -454,7 +457,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
       browser,
       { folderName: 'Offline View Vault', seedBoardFile: { fileName: seed.fileName, text: seed.text } },
       async ({ vault, page, errors }) => {
-        await openVaultPage(page, vault.url)
+        await openVaultPage(page, vault)
         await waitVaultSaved(page, vault.folderName)
 
         await vault.stop()
@@ -491,7 +494,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
   test('rule V5: a new folder stays "Not saved yet" through panning and zooming, writes no board file, raises no leave warning, resets to default view on reload before edit, and carries its view into the first edit', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Fresh View Vault' }, async ({ vault, context, page, errors }) => {
-      await openVaultPage(page, vault.url)
+      await openVaultPage(page, vault)
       await expect(headerSaveStatus(page)).toHaveText('Not saved yet')
       await expect
         .poll(() => headerSaveFull(page))
@@ -532,7 +535,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
 
       // Opening the still-empty folder again starts at the default view (100%).
       const page2 = await context.newPage()
-      await openVaultPage(page2, vault.url)
+      await openVaultPage(page2, vault)
       await expect(headerSaveStatus(page2)).toHaveText('Not saved yet')
       await expect(page2.locator('.zoom-readout')).toHaveText('100%')
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
@@ -564,7 +567,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
       browser,
       { folderName: 'ReadOnly View Vault', seedBoardFile: { fileName: seed.fileName, text: seed.text } },
       async ({ vault, page, errors }) => {
-        await openVaultPage(page, vault.url)
+        await openVaultPage(page, vault)
         await expect(banner(page)).toBeVisible({ timeout: APP_READY_MS })
         await expect(headerSaveStatus(page)).toContainText('Not saving')
         await expect(page.locator('.zoom-readout')).toHaveText('100%')

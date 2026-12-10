@@ -3,7 +3,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { AUTOSAVE_QUIET_MS, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -433,7 +433,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await page.mouse.click(at(212, 111).x, at(212, 111).y) // the frame's label
     await page.mouse.dblclick(at(280, 430).x, at(280, 430).y) // the text
     await page.keyboard.type('nope')
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Control+b')
     await page.keyboard.press('Delete')
     await page.mouse.move(at(560, 340).x, at(560, 340).y)
@@ -525,7 +525,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     expect(reopened.saved.objects).toStrictEqual(reopened.given.objects)
     // What the DOM renderer saves is exactly the board Fabric was given and kept, to the last digit:
     // before the reference, the test handed Fabric the very board the DOM renderer had just saved.
-    expect(domSaved).toStrictEqual(reopened.given)
+    expect(withoutSizes(domSaved)).toStrictEqual(reopened.given)
     // It looks the same: every box where the DOM renderer had it (text boxes within a pixel of each other's layout).
     expect(reopened.bounds, 'a recorded box for each of F, img, note and loose').toHaveLength(domBounds.length)
     reopened.bounds.forEach((b, i) => {
@@ -579,7 +579,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await gesture(await handle('mtr'), { x: (await handle('mtr')).x - 50, y: (await handle('mtr')).y + 10 }, 'image rotate', 'C', ['angle'])
     // A multi-selection of the text and both images: move, scale, rotate.
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Control+a') // frames included: rotation is locked for a selection with a frame
+    await page.keyboard.press(SELECT_ALL) // frames included: rotation is locked for a selection with a frame
     await page.keyboard.press('Escape')
     const scene = (await page.evaluate(() => window.__dom.scene())) as Scene
     const first = scene.objects.find((o) => o.id === 'M')!
@@ -692,7 +692,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
       }
       await expect(status(page)).toContainText('Saved on this device')
       await page.waitForTimeout(700)
-      out.push((await stored(page)).objects)
+      out.push(withoutSizes((await stored(page)).objects))
       expect(errors).toEqual([])
       await context.close()
       return out
@@ -780,7 +780,9 @@ async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Ste
 }
 
 /** Every record field equal, a text's measured geometry within the tolerance; the largest difference found, for the report. */
-function expectSameRecords(dom: readonly Record<string, unknown>[], fabric: readonly Record<string, unknown>[], where: string): number {
+function expectSameRecords(domIn: readonly Record<string, unknown>[], fabricIn: readonly Record<string, unknown>[], where: string): number {
+  const dom = withoutSizes(domIn)
+  const fabric = withoutSizes(fabricIn)
   expect(dom.map((r) => r.id), where).toEqual(fabric.map((r) => r.id))
   let worst = 0
   dom.forEach((d, i) => {
@@ -1833,18 +1835,18 @@ test.describe('crop mode on the DOM renderer through interruptions (Slice 2c-iii
     // Autosave while crop mode is open stores the board from before it (here: the title changes).
     await page.evaluate(() => window.__dom.run('setTitle', 'Mid crop'))
     await expect.poll(async () => (await stored(page)).title).toBe('Mid crop')
-    expect((await stored(page)).objects[0]).toEqual(before)
+    expect(withoutSizes((await stored(page)).objects[0])).toEqual(withoutSizes(before))
 
     // An import that completes applies the crop first, as its own step, then adds the image.
     await dropImage(page, 'late.png', pngBuffer(60, 40, 2).toString('base64'), { x: 900, y: 600 })
     await expect.poll(async () => (await stored(page)).objects.length).toBe(2)
     expect((await page.evaluate(() => window.__dom.state())).cropping).toBe(false)
-    const cropped = (await stored(page)).objects[0]!
+    const cropped = withoutSizes((await stored(page)).objects[0]!)
     expect(cropped.crop).toBeDefined()
     expect(await shownWidth(page)).toBe(`${cropped.crop!.width}px`)
     await page.evaluate(() => window.__dom.run('undo'))
     await expect.poll(async () => (await stored(page)).objects.length).toBe(1)
-    expect((await stored(page)).objects[0]).toEqual(cropped)
+    expect(withoutSizes((await stored(page)).objects[0])).toEqual(cropped)
     await page.evaluate(() => window.__dom.run('undo'))
     await frames(page, 2)
     expect(await pRecord(page)).toEqual(before)

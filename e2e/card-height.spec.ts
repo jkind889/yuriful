@@ -13,7 +13,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, fetchRetrying, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, status, storedDoc } from './helpers.ts'
+import { AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, fetchRetrying, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, status, storedDoc, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 // The platform's own scrollbars, as a person sees them (Playwright hides them by default): on Windows a
@@ -907,7 +907,7 @@ test('undo and redo of fixing, changing and clearing a height', async ({ page })
     await storedWhen(page, (d) => byId(d, 'c').height === want)
     expect((await scrollOf(page, 'c')).fixed).toBe(want !== undefined)
   }
-  expect(byId(await storedDoc(page), 'c')).toEqual(rec)
+  expect(withoutSizes(byId(await storedDoc(page), 'c'))).toEqual(rec)
   for (const want of [first, second, undefined]) {
     await page.keyboard.press('Control+Shift+z')
     await storedWhen(page, (d) => byId(d, 'c').height === want)

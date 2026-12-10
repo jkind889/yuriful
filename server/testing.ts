@@ -8,7 +8,11 @@ import path from 'node:path'
 import { writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import { DEFAULT_TITLE } from '../src/model/types.ts'
-import type { SaveRequest } from '../src/persistence/vaultApi.ts'
+import { ownBoardFile } from '../src/persistence/testing/otherBoards.ts'
+import type { HistoryLine, ImageAnswer, LoadAnswer, SaveAnswer, SaveRequest } from '../src/persistence/vaultApi.ts'
+import { NEW_BOARD } from '../src/persistence/vaultApi.ts'
+import { readHistory } from './vault.ts'
+import type { Vault } from './vault.ts'
 
 export const tempDir = (prefix = 'yuriful-server-'): string => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 export const removeDir = (dir: string): void => fs.rmSync(dir, { recursive: true, force: true })
@@ -49,4 +53,30 @@ export function holdExclusively(file: string): Promise<() => Promise<void>> {
       )
     })
   })
+}
+
+/**
+ * Slice 3, step 3a: the server's own tests of one board mean the test's own board, whichever way the
+ * two other boards of the recording sort beside it: the first board file in name order that is not
+ * one of them (`ownBoardFile`), or a new board (`new`) while the folder holds none of the test's own.
+ */
+export const ownBoardTarget = (v: Vault): string => ownBoardFile(v.folder) ?? NEW_BOARD
+
+/** A save to the test's own board (`ownBoardTarget`). */
+export const saveOwn = (v: Vault, req: SaveRequest): Promise<SaveAnswer> => v.save(ownBoardTarget(v), req)
+
+/** A load of the test's own board; `gone` while the folder holds none of the test's own. */
+export const loadOwn = (v: Vault): Promise<LoadAnswer> => {
+  const file = ownBoardFile(v.folder)
+  return file === null ? Promise.resolve({ state: 'gone', device: v.device }) : v.load(file)
+}
+
+/** An image for the test's own board (`ownBoardTarget`). */
+export const putOwn = (v: Vault, ...args: Parameters<Vault['putImage']> extends [infer A, infer B, unknown] ? [A, B] : never): Promise<ImageAnswer> =>
+  v.putImage(args[0], args[1], ownBoardTarget(v))
+
+/** This computer's history of the test's own board, read without a running server. */
+export const ownHistory = (folder: string, device: string): HistoryLine[] => {
+  const file = ownBoardFile(folder)
+  return file === null ? [] : readHistory(folder, device, file)
 }

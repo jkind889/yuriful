@@ -9,6 +9,7 @@
  */
 import { expect, test } from '@playwright/test'
 import {
+  SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   dropImage,
   imageFile,
@@ -43,7 +44,7 @@ test.describe('hydration gate: early interaction while the stored board is still
     await expect(page.locator('input[aria-label="Board title"]')).toBeDisabled()
 
     // Everything a user (or a stray event) could do while hydration is pending.
-    for (const key of ['t', 'h', 'v', 'i', 'f', 'Control+a', 'Delete', 'Backspace', 'Control+z', 'Control+Shift+z', '=', '-', '0', 'Shift+1', '[', ']', 'Escape']) {
+    for (const key of ['t', 'h', 'v', 'i', 'f', SELECT_ALL, 'Delete', 'Backspace', 'Control+z', 'Control+Shift+z', '=', '-', '0', 'Shift+1', '[', ']', 'Escape']) {
       await page.keyboard.press(key)
     }
     await page.keyboard.down('Space')
@@ -130,7 +131,7 @@ test.describe('failed load is read-only and preserves the original document and 
     await expect(page.getByRole('button', { name: 'Hand (pan)' })).toHaveAttribute('aria-pressed', 'true')
 
     // Try hard to edit.
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Delete')
     await page.keyboard.press('t')
     await page.mouse.click(120, 700)

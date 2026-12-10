@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "vault": "node server/vault.mjs",
+    "yuriful": "node server/yuriful.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
@@ -16,6 +17,7 @@
     "test:e2e:install": "playwright install chromium"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "fabric": "^7.4.0",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-history": "^1.5.2",

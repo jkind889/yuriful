@@ -3,14 +3,26 @@ import type { CSSProperties } from 'react'
 import { AssetCache } from './editor/assets.ts'
 import { Editor } from './editor/Editor.ts'
 import { DEFAULT_BOARD_STYLE } from './model/appearance.ts'
+import { addressOf, placeOf } from './model/boardAddress.ts'
+import { idOfHash } from './model/boardSearch.ts'
+import { browserMemory } from './persistence/boardMemory.ts'
 import { chooseStore } from './persistence/chooseStore.ts'
+import type { StoreChoice } from './persistence/chooseStore.ts'
+import { BoardList } from './ui/BoardList.tsx'
 import { Header } from './ui/Header.tsx'
 import { Overlays } from './ui/Overlays.tsx'
+import { replaceAddress } from './ui/pageAddress.ts'
 import { useEditorState } from './ui/useEditorState.ts'
+
+type ListView = Extract<StoreChoice, { kind: 'list' }> | { kind: 'list'; failed: true }
 
 export default function App() {
   const host = useRef<HTMLDivElement>(null)
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [list, setList] = useState<ListView | null>(null)
+  const [nameNew, setNameNew] = useState(false)
+  // B18: the menu in the header is there only for a board kept in a folder; this is that folder's key.
+  const [folder, setFolder] = useState<{ vault?: string } | null>(null)
   const state = useEditorState(editor)
 
   useEffect(() => {
@@ -18,21 +30,46 @@ export default function App() {
     if (!el) return
     let ed: Editor | null = null
     let gone = false
+    let onHash: (() => void) | null = null
+    // Started on a folder, the address says which board, or the list (step 3c); the browser's own storage ignores it.
+    const place = placeOf(window.location.pathname)
+    const target = idOfHash(window.location.hash)
     // Where the board is kept is asked once, before anything is opened (a vault, or this browser).
-    void chooseStore().then((choice) => {
+    void chooseStore({ place, memory: browserMemory, onBoard: (board) => !gone && replaceAddress(addressOf(board.file)) }).then((choice) => {
       if (gone) return
+      if ((choice.kind === 'vault' || choice.kind === 'list') && choice.address) replaceAddress(choice.address)
+      if (choice.kind === 'list') return setList(choice)
+      // B15: the list page says Yuriful cannot be reached, as a board does when it first opens.
+      if (choice.kind === 'unreachable' && place.kind === 'list') return setList({ kind: 'list', failed: true })
       // One image cache: the first copy decodes the browser's images in it, and the editor shows them from it.
       const assets = new AssetCache()
-      ed = new Editor(el, choice.store, assets, undefined, { place: choice.kind === 'vault' ? choice.folder : undefined })
+      const opened = new Editor(el, choice.store, assets, undefined, { place: choice.kind === 'vault' ? choice.folder : undefined })
+      ed = opened
       setEditor(ed)
-      void ed.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined)
+      setNameNew(choice.kind === 'vault' && choice.isNew === true)
+      setFolder(choice.kind === 'vault' ? { ...(choice.vault !== undefined && { vault: choice.vault }) } : null)
+      void opened.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined).then(() => {
+        // Step 4e (R43): in a folder, a board opened at `…#<id>` brings that card or frame to the middle, selected; then the `#…` goes, in place.
+        // The same when only the `#…` changes under an open board, which does not load the page again.
+        if (gone || choice.kind !== 'vault') return
+        const reveal = async (id: string | null) => {
+          if (id !== null) await opened.openAt(id)
+          if (!gone && window.location.hash) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
+        }
+        void reveal(target)
+        onHash = () => void reveal(idOfHash(window.location.hash))
+        window.addEventListener('hashchange', onHash)
+      })
     })
     return () => {
       gone = true
+      if (onHash) window.removeEventListener('hashchange', onHash)
       ed?.dispose()
       setEditor(null)
     }
   }, [])
+
+  if (list) return 'failed' in list ? <BoardList failed /> : <BoardList folder={list.folder} vault={list.vault} rows={list.rows} deleted={list.deleted} missing={list.missing} />
 
   const style = state?.appearance.style ?? DEFAULT_BOARD_STYLE
   // Patterns move and scale with the canvas so the workspace feels like one surface.
@@ -44,7 +81,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header editor={editor} />
+      <Header editor={editor} nameNew={nameNew} folder={folder} />
       <main
         className={`workspace${state?.handActive ? ' is-hand' : ''}`}
         data-board-pattern={style.pattern}

@@ -64,6 +64,12 @@ function extensionOf(type: string, ownExt: string): string {
 export const reducedId = (id: string): string => String(id).replace(/[^\p{L}\p{N}]/gu, '')
 
 /**
+ * An id as a board's reading form writes it after `^` (agent canvas Slice 4, "The Markdown
+ * itself"): like `reducedId`, its letters and digits of any script, and its hyphens as well.
+ */
+export const anchorId = (id: string): string => String(id).replace(/[^\p{L}\p{N}-]/gu, '')
+
+/**
  * A file name as rule 12 reads it: the name part before the last `-` before the extension, the id
  * part after it, and the extension with its dot ('' when there is none). Null when it has no `-`.
  */
@@ -128,8 +134,8 @@ export function pastedImageName(boardTitle: string, frameName: string | null): s
   return name === '' || isReserved(name) ? 'image' : name
 }
 
-/** A name as Windows and macOS compare it, erring towards calling two names the same (`ΟΣ1` and `οσ1`, `ß` and `SS`). */
-const fold = (name: string): string => name.normalize('NFC').toUpperCase().toLowerCase()
+/** A name as Windows and macOS compare it, erring towards calling two names the same (`ΟΣ1` and `οσ1`, `ß` and `SS`). Also how two titles are compared whatever the case (Slice 3 plan, B35). */
+export const foldCase = (name: string): string => name.normalize('NFC').toUpperCase().toLowerCase()
 
 /**
  * Rule 11: the title as written, made safe, then `.board.jsonl`; `Board` when nothing usable is
@@ -138,11 +144,26 @@ const fold = (name: string): string => name.normalize('NFC').toUpperCase().toLow
  */
 export function boardFileName(title: string, taken: ReadonlySet<string>): string {
   const base = safeName(title) || 'Board'
-  const used = new Set([...taken].map(fold))
+  const used = new Set([...taken].map(foldCase))
   for (let n = 1; ; n++) {
     const name = `${base}${n === 1 ? '' : ` ${n}`}.board.jsonl`
-    if (!used.has(fold(name))) return name
+    if (!used.has(foldCase(name))) return name
   }
+}
+
+/**
+ * Slice 3 plan, B20: whether a board file's name is right for its title. It is when, without
+ * `.board.jsonl`, it is exactly what `boardFileName` gives for the title with no other file in the
+ * way, or that followed by a space and a number from 2 up ("Moodboard 2" for "Moodboard"). Case counts.
+ */
+export function isNamedAfter(fileName: string, title: string): boolean {
+  const ext = '.board.jsonl'
+  if (!fileName.endsWith(ext)) return false
+  const stem = fileName.slice(0, -ext.length).normalize('NFC')
+  const base = boardFileName(title, new Set()).slice(0, -ext.length)
+  if (stem === base) return true
+  const n = stem.startsWith(`${base} `) ? stem.slice(base.length + 1) : ''
+  return /^[1-9]\d*$/.test(n) && Number(n) >= 2
 }
 
 /** The files of a folder by id part, each file once. Read once and shared by every id looked up. */

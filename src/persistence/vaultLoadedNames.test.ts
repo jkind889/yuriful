@@ -17,6 +17,7 @@ import { HttpBoardStore } from './httpBoardStore.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import { createViewStore } from './viewStore.ts'
 import { makeAsset, makeEntry, plainDoc, walkFiles, withVault } from './vaultRules.testkit.ts'
+import { ownBoardChoice } from './testing/vaultHarness.ts'
 
 const LONG = 'abcdefghij'.repeat(18)
 const ASSETS: StoredAsset[] = [
@@ -33,7 +34,7 @@ const reduced = (id: string) => id.replace(/[^\p{L}\p{N}]/gu, '')
 const assetsDir = (harness: VaultHarness) => path.join(harness.folder, 'assets')
 /** Every file in `assets/`, name and bytes. */
 const assetFiles = (harness: VaultHarness) => JSON.stringify(walkFiles(assetsDir(harness)).map(([rel, buf]) => [rel, buf.toString('base64')]))
-const storeOn = (harness: VaultHarness) => new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: createViewStore(() => undefined) })
+const storeOn = (harness: VaultHarness) => new HttpBoardStore({ baseUrl: harness.url, token: harness.token, views: createViewStore(() => undefined), board: ownBoardChoice })
 const bytesOf = (loaded: LoadedBoard): AssetBytes => (id) => loaded.assets.get(id)
 const renamed = (doc: BoardDoc, title: string): BoardDoc => ({ ...doc, title })
 const stateOf = (doc: BoardDoc) => ({ title: doc.title, frames: doc.frames, objects: doc.objects })

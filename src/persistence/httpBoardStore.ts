@@ -11,7 +11,13 @@
  *
  * Rules 28a to 28e: given the key of the folder the tab opened, it sends it with every request, and
  * a server on another folder (which refuses it) is to the tab a Yuriful that is not running.
+ *
+ * One store holds one board of the folder (Slice 3 plan, B37): a board file named when it is made
+ * (the page names its address's board, step 3c), or one chosen from the list as it first loads, or
+ * a new board, which its first save creates (B4) and which it holds from then on. A board whose file
+ * has gone since this store held it is looked for by its id ("For step 3c").
  */
+import type { TabBoard } from '../model/boardAddress.ts'
 import { readBoardFile, writeBoardFile } from '../model/boardFile.ts'
 import { referencedAssetIds } from '../model/doc.ts'
 import { newId } from '../model/id.ts'
@@ -23,6 +29,7 @@ import type { BoardDoc, StoredAsset, Viewport } from '../model/types.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
   BoardConflictError,
+  BoardDeletedError,
   MissingAssetError,
   NewerBoardError,
   StorageBusyError,
@@ -33,10 +40,10 @@ import {
   tokensMatch,
 } from './boardStore.ts'
 import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from './boardStore.ts'
-import { cannotWriteMessage } from './cannotWrite.ts'
+import { cannotWriteMessage, heldSentence } from './cannotWrite.ts'
 import { textRevision } from './sha256.ts'
-import type { ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
-import { VAULT_HEADER } from './vaultApi.ts'
+import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
+import { NEW_BOARD, VAULT_HEADER } from './vaultApi.ts'
 import { createViewStore, viewFor } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
 
@@ -58,7 +65,29 @@ export interface HttpBoardStoreOptions {
    * `folder`, that folder's own name. Every other request carries the key; absent, none does.
    */
   vault?: { key: string; folder: string }
+  /**
+   * The board this store holds: a board file's name, null for a new board, or how to choose one from
+   * the folder's list as it first loads (null from it: a new board). Absent: `firstInNameOrder`.
+   */
+  board?: string | null | BoardChoice
+  /**
+   * Told the board's id and file each time either becomes known or changes (point 4), and at which
+   * moment: `opened` when a board has loaded or a new board's first save is answered; `renamed` when a
+   * later save's answer names another file.
+   */
+  onBoard?: (board: TabBoard, moment: BoardMoment) => void
 }
+
+/** When a store tells the page its board (point 4): a board opened (loaded, or a new board's first save answered), or a later save renamed it. */
+export type BoardMoment = 'opened' | 'renamed'
+
+/** Chooses the board a store holds from the folder's list, or null for a new board. */
+export type BoardChoice = (rows: readonly BoardRow[]) => string | null
+
+/** The first board file in file-name order, or a new board in a folder with none: for a page that names no board file (a folder with none, where another tab's first copy may land). */
+export const firstInNameOrder: BoardChoice = (rows) => rows.map((r) => r.file).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))[0] ?? null
+
+const boardPath = (file: string | null) => `/api/boards/${encodeURIComponent(file ?? NEW_BOARD)}`
 
 const isOtherVault = (v: unknown): v is OtherVaultAnswer =>
   typeof v === 'object' && v !== null && (v as Record<string, unknown>).error === 'other-vault' && typeof (v as Record<string, unknown>).folder === 'string'
@@ -91,7 +120,7 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       // The folder's own reason (two files holding an image's id, say) is what the person reads.
       return answer.detail ? new UnstorableBoardError(answer.detail) : new UnstorableBoardError()
     case 'busy':
-      return new StorageBusyError(`${answer.file} is open in another program. Close it there, then Retry.`)
+      return new StorageBusyError(heldSentence(answer.file, 'Retry'))
     case 'cannot-write':
       // Rules W4 and W5: the state of rule 17, with what stopped the write. `place` starts with the vault folder's name.
       return new StorageBusyError(cannotWriteMessage(answer, answer.place.split('/')[0]!))
@@ -99,6 +128,8 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       return new Error('Yuriful could not take this save.')
     case 'bad-request':
       return new Error(answer.detail)
+    case 'deleted':
+      return new BoardDeletedError() // B32
   }
 }
 
@@ -137,12 +168,49 @@ export class HttpBoardStore implements BoardStore {
   private closing: string | null = null
   private readonly views: ViewStore
   private readonly vault: { key: string; folder: string } | null
+  /** The board file this store holds, or null for a new board until its first save names its file (B4). */
+  private file: string | null = null
+  /** How the board is chosen from the list, until it has been (then null). */
+  private choice: BoardChoice | null
+  /**
+   * How a board is chosen from the list when none was named: chosen again at each load while this
+   * store holds no board file (a folder with no board, where another tab's first copy may have landed since).
+   */
+  private readonly chooser: BoardChoice | null
+  /** The id of the board chosen, as the list gave it, when it could be read. */
+  private listedId: string | null = null
+  private readonly onBoard: ((board: TabBoard, moment: BoardMoment) => void) | null
+  /** The id and file last told to `onBoard`. */
+  private told = ''
 
   constructor(opts: HttpBoardStoreOptions = {}) {
     this.base = (opts.baseUrl ?? '').replace(/\/+$/, '')
     this.vault = opts.vault ?? null
+    if (typeof opts.board === 'function' || opts.board === undefined) this.choice = this.chooser = opts.board ?? firstInNameOrder
+    else {
+      this.choice = this.chooser = null
+      this.file = opts.board
+    }
     this.headers = { ...(opts.token && { Authorization: `Bearer ${opts.token}` }), ...(this.vault && { [VAULT_HEADER]: this.vault.key }) }
     this.views = opts.views ?? createViewStore()
+    this.onBoard = opts.onBoard ?? null
+  }
+
+  private tell(moment: BoardMoment): void {
+    if (this.file === null || this.boardId === null || !this.onBoard) return
+    const told = JSON.stringify([this.boardId, this.file])
+    if (told === this.told) return
+    this.told = told
+    this.onBoard({ id: this.boardId, file: this.file }, moment)
+  }
+
+  /**
+   * The id the first save of a new board gives it, when every tab making that board must give the same
+   * one: the first copy (point 7, rule O7). A second tab's copy is then a save to the file the first one
+   * made (B4a), refused as before, instead of a second board.
+   */
+  setNewBoardId(id: string): void {
+    if (this.last === null) this.newBoardId = id
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -175,16 +243,46 @@ export class HttpBoardStore implements BoardStore {
     // Rule 28a: the only request without the key's check; its answer must be this tab's own folder.
     if (this.vault && info.vault !== this.vault.key) throw new VaultElsewhereError(info.folder, this.vault.folder)
     this.device = info.device
-    this.boardId ??= info.board?.id ?? null
+    await this.choose()
+    this.boardId ??= this.listedId
+  }
+
+  /** Chooses the board this store holds from the folder's list (B8), once. */
+  private async choose(): Promise<void> {
+    const choice = this.choice
+    if (!choice) return
+    const list = await this.getJson<BoardList>('/api/boards')
+    this.file = choice(list.boards)
+    this.listedId = list.boards.find((r) => r.file === this.file)?.id ?? null
+    this.choice = null
   }
 
   async load(): Promise<LoadedBoard | null> {
-    const answer = await this.getJson<LoadAnswer>('/api/board')
-    this.device = answer.device
-    if (answer.state === 'busy') throw new StorageBusyError(`${answer.file} is open in another program. Close it there, then Reload.`)
+    if (this.file === null && this.chooser) this.choice = this.chooser
+    const chosen = this.choice
+    await this.choose()
+    let answer = this.file === null ? null : await this.getJson<LoadAnswer>(boardPath(this.file))
+    // A board chosen from the list that went between the list and its load is chosen again, twice at most.
+    for (let again = 0; chosen && answer?.state === 'gone' && again < 2; again++) {
+      this.choice = chosen
+      await this.choose()
+      answer = this.file === null ? null : await this.getJson<LoadAnswer>(boardPath(this.file))
+    }
+    // "For step 3c": the board this store held has another name now, and is found by its id.
+    if (answer?.state === 'gone' && this.boardId !== null) {
+      const id = this.boardId
+      const row = (await this.getJson<BoardList>('/api/boards')).boards.find((r) => r.id === id)
+      if (row) answer = await this.getJson<LoadAnswer>(boardPath((this.file = row.file)))
+    }
+    if (answer) this.device = answer.device
+    if (answer?.state === 'busy') throw new StorageBusyError(heldSentence(answer.file, 'Reload'))
+    if (answer?.state === 'gone') throw new BoardConflictError('This board was changed outside Yuriful.', true)
     this.lost.clear()
     this.held.clear()
-    if (answer.state === 'empty') {
+    if (answer === null) {
+      // A new board (rule 18, B4): nothing is written until the first edit, whose save creates its file.
+      // There is no board to load, so the device a closing save is written for comes from the vault itself.
+      await this.fetchInfo()
       this.last = null
       this.lastBoard = null
       this.boardId = null
@@ -213,6 +311,7 @@ export class HttpBoardStore implements BoardStore {
     )
     // Rules 26 and 27: the view is this browser's own for this board, or the default.
     const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
+    this.tell('opened')
     return { doc, assets, token: { kind: 'rev', rev: answer.rev } }
   }
 
@@ -232,6 +331,9 @@ export class HttpBoardStore implements BoardStore {
     if (text === null) throw new UnstorableBoardError()
     const rev = textRevision(text)
     const base = expected.kind === 'rev' ? expected.rev : null
+    // A save made against a board while this store holds no board file: no board is there to save it to,
+    // which the server answers for a file that is gone (a board changed outside).
+    if (base !== null && this.file === null) throw errorOf({ ok: false, error: 'conflict', outside: true })
     // A save of another board: a closing save of this one is due again at the next hide (rule 36).
     if (rev !== this.closing) this.closing = null
     const mine = [...this.lost.keys()]
@@ -246,6 +348,7 @@ export class HttpBoardStore implements BoardStore {
     const withOps = entry !== undefined && entry.ops.length > 0 && tokensMatch(entry.base, expected)
     const request: SaveRequest = {
       base,
+      id, // "A save says which board it is for"
       rev,
       ...(mine.length > 0 && { mine }),
       ...(withOps && { ops: compactOps(entry.ops) }),
@@ -268,7 +371,7 @@ export class HttpBoardStore implements BoardStore {
     const ids = [...referencedAssetIds(board.objects)]
     const fresh = ids.filter((assetId) => !this.held.has(assetId)).map((assetId) => ({ assetId, asset: bytes(assetId) }))
     if (fresh.every((f) => f.asset)) {
-      for (const { assetId, asset } of fresh) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, ...(mine.length > 0 && { mine }), ids })
+      for (const { assetId, asset } of fresh) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, id, ...(mine.length > 0 && { mine }), ids })
     }
 
     let { answer, order } = await this.post(request)
@@ -279,7 +382,7 @@ export class HttpBoardStore implements BoardStore {
         // Nothing is sent unless every missing image can be, so a refusal writes nothing.
         const supplied = answer.ids.map((assetId) => ({ assetId, asset: bytes(assetId) }))
         if (supplied.some((s) => !s.asset)) throw new MissingAssetError()
-        for (const { assetId, asset } of supplied) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, ...(mine.length > 0 && { mine }), ids })
+        for (const { assetId, asset } of supplied) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, id, ...(mine.length > 0 && { mine }), ids })
       } else break
       ;({ answer, order } = await this.post(request))
     }
@@ -290,8 +393,11 @@ export class HttpBoardStore implements BoardStore {
     this.closing = null
     this.boardId = id
     this.newBoardId = null
+    this.file = answer.file // B4: a new board holds the file its first save created; B4a: or the one already holding it
     this.last = { rev: answer.rev, canonical: answer.rev }
     this.lastBoard = board
+    // Point 4: a save made from no board (`base` null) is a new board's first; a later one can only rename it.
+    this.tell(base === null ? 'opened' : 'renamed')
     return { kind: 'rev', rev: answer.rev }
   }
 
@@ -330,16 +436,16 @@ export class HttpBoardStore implements BoardStore {
         return false
       }
       if (ops.length === 0) return false
-      request = { base: from.rev, rev, ops: compactOps(ops), at: Date.now() }
+      request = { base: from.rev, id, rev, ops: compactOps(ops), at: Date.now() }
     } else {
       if (untouched(board)) return false
-      request = { base: null, rev, text, at: Date.now() }
+      request = { base: null, id, rev, text, at: Date.now() }
     }
     const body = JSON.stringify(request)
     if (new TextEncoder().encode(body).length > CLOSING_LIMIT) return false
     try {
       void globalThis
-        .fetch(`${this.base}/api/save`, { method: 'POST', keepalive: true, headers: { ...this.headers, 'Content-Type': 'application/json' }, body })
+        .fetch(`${this.base}${boardPath(this.file)}/save`, { method: 'POST', keepalive: true, headers: { ...this.headers, 'Content-Type': 'application/json' }, body })
         .catch(() => {})
     } catch {
       return false
@@ -356,7 +462,7 @@ export class HttpBoardStore implements BoardStore {
     const lostIt = () => this.lost.set(request.rev, Math.max(order, this.lost.get(request.rev) ?? 0))
     let res: Response
     try {
-      res = await this.request('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) })
+      res = await this.request(`${boardPath(this.file)}/save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) })
     } catch (e) {
       if (!(e instanceof VaultElsewhereError)) lostIt() // another folder refused it before reading it
       throw e
@@ -380,7 +486,7 @@ export class HttpBoardStore implements BoardStore {
     const body = new Uint8Array(head.length + asset.bytes.byteLength)
     body.set(head)
     body.set(new Uint8Array(asset.bytes), head.length)
-    const res = await this.request(`/api/assets/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body })
+    const res = await this.request(`/api/assets/${encodeURIComponent(id)}?board=${encodeURIComponent(this.file ?? NEW_BOARD)}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body })
     let answer: ImageAnswer
     try {
       answer = (await res.json()) as ImageAnswer

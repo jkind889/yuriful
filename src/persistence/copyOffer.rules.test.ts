@@ -44,7 +44,8 @@ import type { LegacyDocV1 } from './testing/legacyStoreV1.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import { createViewStore } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
-import { listBoardFiles, listDirEntries, makeAsset, snapshotTree, withVault } from './vaultRules.testkit.ts'
+import { LISTED_BOARDS, listBoardFiles, listDirEntries, makeAsset, snapshotTree, vaultStartFetch, withVault } from './vaultRules.testkit.ts'
+import { ownBoardChoice } from './testing/vaultHarness.ts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -197,12 +198,13 @@ function watched(store: BoardStore) {
     load: () => (calls.push('load'), store.load()),
     save: (...a) => (calls.push('save'), store.save(...a)),
     pruneAssets: (...a) => (calls.push('prune'), store.pruneAssets(...a)),
+    ...(store.setNewBoardId && { setNewBoardId: (id: string) => store.setNewBoardId!(id) }),
   }
   return { store: w, calls }
 }
 
 const folderOf = (h: VaultHarness) => path.basename(h.folder)
-const vaultStore = (h: VaultHarness, views = memoryViews()) => new HttpBoardStore({ baseUrl: h.url, token: h.token, views })
+const vaultStore = (h: VaultHarness, views = memoryViews()) => new HttpBoardStore({ baseUrl: h.url, token: h.token, views, board: ownBoardChoice })
 const assetFiles = (h: VaultHarness) => listDirEntries(path.join(h.folder, 'assets'))
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -658,17 +660,12 @@ describe('chooseStore for a vault answering board: null (rules O1, O2, O3, O10, 
     })
   })
 
-  it.each([
-    ['readable', { file: 'Notes.board.jsonl', rev: 'r', id: 'b', state: 'ok' }],
-    ['from a newer build', { file: 'Notes.board.jsonl', rev: 'r', id: 'b', state: 'newer' }],
-    ['unreadable', { file: 'Notes.board.jsonl', rev: 'r', id: null, state: 'unreadable' }],
-    ['held by another program', { file: 'Notes.board.jsonl', rev: null, id: null, state: 'busy' }],
-  ])('rule O10: a vault that answers a board (%s) never has an offer and never touches browser storage, even with a mark', async (_what, board) => {
+  it.each(LISTED_BOARDS)('rule O10: a vault that answers a board (%s) never has an offer and never touches browser storage, even with a mark', async (_what, row) => {
     const browserBoard = vi.fn(async () => null)
     const browserStore = vi.fn()
     const fakeVault = () => ({ load: vi.fn(), save: vi.fn(), pruneAssets: vi.fn() }) as unknown as BoardStore
     const choice = await chooseStore({
-      fetch: async () => json(200, { format: 1, folder: 'Yuriful', device: 'naky', vault: 'k', board }),
+      fetch: vaultStartFetch({ format: 1, folder: 'Yuriful', device: 'naky', vault: 'k' }, [row]),
       vaultStore: fakeVault,
       browserBoard,
       browserStore,
@@ -951,7 +948,7 @@ describe('offer.copy() (rules O4, O5, O6, O7, 31)', () => {
 
       const real = globalThis.fetch
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
-        String(input).endsWith('/api/save')
+        String(input).endsWith('/save')
           ? json(503, { ok: false, error: 'busy', file: 'boards/Moodboard.board.jsonl' })
           : real(input, init),
       )

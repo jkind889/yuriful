@@ -1,18 +1,37 @@
 /// <reference types="node" />
 /**
- * A vault on disk (agent canvas, Slice 2: docs/agent-canvas-slice-2-plan.md, rules 5 to 25).
- * Node only.
+ * A vault on disk (agent canvas, Slice 2 plan, rules 5 to 25; Slice 3 plan, B1, B4, B4a, B8 to B10,
+ * B19 to B40). Node only.
  *
- *   boards/<name>.board.jsonl          the board (rule 7); this slice opens the first in name order
- *   assets/<name>-<id>.<ext>           the images, never changed or removed (rules 12 and 13)
+ *   boards/<name>.board.jsonl          the boards, each its own file (rule 7, B1)
+ *   boards/<name>.md                   each board's reading file (Slice 4, R31 to R37; see `readingFile.ts`)
+ *   AGENTS.md                          the guide file, written at start when nothing has that name (R38)
+ *   assets/<name>-<id>.<ext>           the images of every board, never changed or removed (rules 12 and 13)
  *   .yuriful/local/.gitignore          rule 6a
- *   .yuriful/local/<device>/           this computer's own (rule 22b; see `local.ts`), and:
- *     history/<name>.jsonl             one line per save that changed the board (rules 20 to 23)
- *     boards/<name>.board.jsonl        the board as this computer last wrote it (rule 21)
+ *   .yuriful/local/<device>/           this computer's own (rule 22b; see `local.ts`), and, by board id (B24):
+ *     histories.json                   which board file each history below last followed
+ *     history/<key>.jsonl              one line per save that changed the board (rules 20 to 23)
+ *     boards/<key>.board.jsonl         the board as this computer last wrote it (rule 21)
+ *     bin/<time> <name>.board.jsonl    a deleted board (B27), with its history and its own copy beside it
+ *                                      as `<time> <name>.history.jsonl` and `<time> <name>.copy.jsonl`
  *
- * Every request runs alone, one after another (rule 14b). The board is kept in memory between
- * requests and its file is read and hashed each time, so a change made by anything at all is seen
- * (rule 14) while an ordinary save parses nothing it does not have to (measurement M3).
+ * One `Vault` serves one folder and every board in it. Per folder: the token, the running mark,
+ * `assets/` and the record of histories. Per board file: a waiting line for its requests (rule 14b),
+ * the board as last read (its revision), and the history it follows. Requests to one board are taken
+ * one after another; requests to two boards do not wait for each other (B38). A board is kept in
+ * memory between requests and its file is read and hashed each time, so a change made by anything at
+ * all is seen (rule 14) while an ordinary save parses nothing it does not have to (measurement M3).
+ *
+ * A history is named by the board's own id (`historyKey`), so it follows the board through a rename
+ * (B24). Two files holding one id are two boards (B25): the history stays with the file this computer
+ * last wrote, and the other gets a history of its own under the id with a number after it.
+ *
+ * A board's file follows its title (B20): once a save is written, a file whose name is not the one its
+ * title gives is renamed, and the record of its history follows it in the same step. A save or image
+ * that carries the board's id is taken to the file holding that id when the file it names is not
+ * there or holds another board ("A save says which board it is for"). Deleting moves the file, its
+ * history and its own copy into this computer's bin; restoring puts them back; the bin keeps a board
+ * for 30 days of the server's clock (`VaultOptions.now`), checked at start and at each list.
  *
  * Reused, not rewritten: `writeBoardFile` and `readBoardFile` (every byte of a board file),
  * `compactOps` and `expandOps` (the small form), `diffBoards` and `applyOps` (Slice 1),
@@ -23,16 +42,30 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardFileMeta, ReadBoardFile } from '../src/model/boardFile.ts'
-import { referencedAssetIds } from '../src/model/doc.ts'
+import { normalizeTitle, referencedAssetIds } from '../src/model/doc.ts'
+import { newId } from '../src/model/id.ts'
 import { applyOps, diffBoards } from '../src/model/ops.ts'
 import type { BoardState, Op } from '../src/model/ops.ts'
 import { compactOps, expandOps } from '../src/model/opsCompact.ts'
 import type { CompactOp } from '../src/model/opsCompact.ts'
 import { DEFAULT_TITLE } from '../src/model/types.ts'
-import { boardFileName, findImageFile, findImageFiles, idPartOf, imageFileName, reducedId } from '../src/model/vaultNames.ts'
+import { boardFileName, findImageFile, findImageFiles, foldCase, idPartOf, imageFileName, isNamedAfter, reducedId } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
-import type { CannotWriteAnswer, HistoryLine, ImageAnswer, ImageUpload, LoadAnswer, SaveAnswer, SaveRequest, VaultInfo } from '../src/persistence/vaultApi.ts'
-import { VAULT_API_FORMAT } from '../src/persistence/vaultApi.ts'
+import type {
+  ActionAnswer,
+  BoardList,
+  BoardRow,
+  CannotWriteAnswer,
+  DeletedRow,
+  HistoryLine,
+  ImageAnswer,
+  ImageUpload,
+  LoadAnswer,
+  SaveAnswer,
+  SaveRequest,
+  VaultInfo,
+} from '../src/persistence/vaultApi.ts'
+import { NEW_BOARD, VAULT_API_FORMAT } from '../src/persistence/vaultApi.ts'
 import {
   appendFlushed,
   asCannotWrite,
@@ -41,6 +74,7 @@ import {
   flushDir,
   isHeld,
   listNames,
+  moveWithRetry,
   placeNew,
   readOrNull,
   readWaiting,
@@ -52,6 +86,7 @@ import {
 } from './files.ts'
 import { deviceName, markRunning, openLocal, VaultError } from './local.ts'
 import type { Running } from './local.ts'
+import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 
 /** The steps of a save, in order (the grid "A save cut short"). */
 export type SaveStep = 'image' | 'temp' | 'move' | 'history' | 'answer'
@@ -65,13 +100,78 @@ export interface VaultOptions {
   busyWaitMs?: number
   /** Awaited after each step of a save. The test harness stops the server here, as if it died. */
   onStep?: (step: SaveStep) => void | Promise<void>
+  /** The server's clock, in milliseconds since the epoch: the bin's times and its 30 days (B31), and the times it writes. `Date.now` when absent. */
+  now?: () => number
 }
+
+/** B31: how long the bin keeps a board. */
+const BIN_DAYS_MS = 30 * 24 * 60 * 60 * 1000
 
 const BOARD_EXT = '.board.jsonl'
 const EMPTY_BOARD: BoardState = { title: DEFAULT_TITLE, frames: [], objects: [] }
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 const isRev = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
+
+/** A file in `boards/` that is a board: it ends in `.board.jsonl` and its name does not start with a dot (B8). */
+export const isBoardFileName = (name: string): boolean => name.endsWith(BOARD_EXT) && !name.startsWith('.')
+
+/**
+ * Why `name` cannot be a board's file name as a request gives it, or null ("Settled while the tests of
+ * 3a were written"): it holds a slash or a backslash, is `.` or `..`, does not end in `.board.jsonl`,
+ * or starts with a dot (which is never a board). Refused with HTTP 400 before anything is read.
+ */
+export function boardNameRefusal(name: string): string | null {
+  if (name.includes('/') || name.includes('\\') || name.includes('\0')) return 'A board is named by its file name alone.'
+  if (!isBoardFileName(name)) return 'A board’s file name ends in .board.jsonl and does not start with a dot.'
+  return null
+}
+
+/**
+ * B24: the name this computer's history of a board is kept under, made from the board's own id so it
+ * reads as the id: letters a to z, digits, `-` and `_` stay as they are; every other character is
+ * written as `%` and the hex of its UTF-8 bytes in lower case (so two ids never meet on a disk that
+ * ignores case). A very long id is cut, with a hash of the whole after it.
+ */
+export function historyKey(boardId: string): string {
+  let key = ''
+  for (const ch of boardId) {
+    if (/^[a-z0-9_-]$/.test(ch)) key += ch
+    else for (const b of Buffer.from(ch, 'utf8')) key += `%${b.toString(16).padStart(2, '0')}`
+  }
+  return key.length <= 120 ? key : `${key.slice(0, 96)}~${sha256(boardId).slice(0, 16)}`
+}
+
+/** "Fixed for the tests": a deleted board's time in the bin, the server's clock in UTC to the second (`2026-12-06T22-10-05Z`). */
+function binTime(ms: number): string {
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}T${two(d.getUTCHours())}-${two(d.getUTCMinutes())}-${two(d.getUTCSeconds())}Z`
+}
+
+/** The time at the head of a name in the bin, in milliseconds, or null when it does not start with one and a space. */
+function binTimeOf(name: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})Z /.exec(name)
+  return m ? Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!) : null
+}
+
+/** A deleted board in the bin: its entry (the bin file's name), when it was deleted, and the board file's name it had. */
+interface BinEntry {
+  entry: string
+  at: number
+  file: string
+}
+
+/** The board file of an entry in the bin, read from its name, or null when the name is not one. */
+function binEntryOf(entry: string): BinEntry | null {
+  const at = binTimeOf(entry)
+  const file = at === null ? '' : entry.slice(entry.indexOf(' ') + 1)
+  return at !== null && isBoardFileName(file) ? { entry, at, file } : null
+}
+
+/** The other files of one deletion: this computer's history of the board, and its own copy (B27). */
+const binHistoryOf = (entry: string) => `${entry.slice(0, -BOARD_EXT.length)}.history.jsonl`
+const binCopyOf = (entry: string) => `${entry.slice(0, -BOARD_EXT.length)}.copy.jsonl`
 
 /** Removes a temporary file this save made, when it can: a folder that refuses even that keeps it, for the next start to remove. */
 const removeQuietly = (file: string) => {
@@ -82,19 +182,35 @@ const removeQuietly = (file: string) => {
   }
 }
 
-type Current = { kind: 'none' } | { kind: 'file'; file: string; rev: string; text: string; read: ReadBoardFile }
+type Current = { kind: 'none' } | { kind: 'file'; rev: string; text: string; read: ReadBoardFile }
 /** The board file could not be read: another program held it for the whole wait (rule 24). */
-type Held = { kind: 'busy'; file: string }
+type Held = { kind: 'busy' }
+/** The board file holds a board other than the one a list action named by its id. It was neither kept as read nor checked against a history. */
+type OtherBoard = { kind: 'other' }
+/** A refusal of a save's kinds that an image, an action or a save can meet alike (not `other-board`, which only a list action meets). */
+type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
 
-/** This computer's history of one board file. `end` is the board it ends on, worked out when first needed. */
+/** This computer's history of one board. `end` is the board it ends on, worked out when first needed. */
 interface History {
-  file: string
+  key: string
+  id: string
   path: string
   copy: string
   last: string | null
   lastAuthor: EntryAuthor | null
   end: BoardState | null
 }
+
+/** One board file of the folder: its waiting line (rule 14b), the board as last read, and the history it follows. */
+interface Slot {
+  file: string
+  queue: Promise<unknown>
+  cur: Current
+  hist: History | null
+}
+
+/** B24 and B25: for each history this computer keeps, the board id it is of and the board file it last followed. */
+type HistoryIndex = Record<string, { id: string; file: string }>
 
 interface StoredLine {
   v: 1
@@ -167,17 +283,85 @@ function replay(file: string): { lines: HistoryLine[]; end: BoardState } {
   return { lines, end: board }
 }
 
-const firstBoardFile = (boardsDir: string): string | undefined =>
-  listNames(boardsDir)
-    .filter((n) => n.endsWith(BOARD_EXT) && !n.startsWith('.'))
-    .sort(byName)[0]
+const historyPathOf = (local: string, key: string) => path.join(local, 'history', `${key}.jsonl`)
+const copyPathOf = (local: string, key: string) => path.join(local, 'boards', `${key}${BOARD_EXT}`)
+const indexPathOf = (local: string) => path.join(local, 'histories.json')
 
-const historyPathOf = (local: string, boardFile: string) => path.join(local, 'history', `${boardFile.slice(0, -BOARD_EXT.length)}.jsonl`)
+/** This computer's record of histories (B24), as on disk; empty when there is none or it cannot be read. */
+function readIndex(local: string): HistoryIndex {
+  try {
+    const v = JSON.parse(readOrNull(indexPathOf(local))?.toString('utf8') ?? 'null') as { format?: unknown; histories?: unknown } | null
+    if (!v || v.format !== 1 || typeof v.histories !== 'object' || v.histories === null) return {}
+    const out: HistoryIndex = {}
+    for (const [key, entry] of Object.entries(v.histories as Record<string, unknown>)) {
+      const e = entry as { id?: unknown; file?: unknown } | null
+      if (typeof e?.id === 'string' && typeof e.file === 'string') out[key] = { id: e.id, file: e.file }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
 
-/** This computer's history of a board (the first in `boards/` when none is named), read without a running server. */
-export function readHistory(folder: string, device: string, boardFile?: string): HistoryLine[] {
-  const file = boardFile ?? firstBoardFile(path.join(folder, 'boards'))
-  return file ? replay(historyPathOf(path.join(folder, '.yuriful', 'local', deviceName(device)), file)).lines : []
+/** The board id at the head of a board file's text, or null when its first line does not give one. */
+function idInText(text: string): string | null {
+  const cut = text.indexOf('\n')
+  try {
+    const head = JSON.parse(cut < 0 ? text : text.slice(0, cut)) as { yuriful?: unknown; id?: unknown } | null
+    return head?.yuriful === 'board' && typeof head.id === 'string' && head.id !== '' ? head.id : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * B24 and B25: the history a board file with this id follows. In order: the history that last followed
+ * this very file; a history of this id whose file is no longer in `boards/` (the board was renamed, here
+ * or on another computer); otherwise a new one, under the id, or the id with a number after it when a
+ * history of the id is already following another file that is still there (two files of one id).
+ * `isListed` says whether a file name is in `boards/` now.
+ */
+function resolveKey(index: HistoryIndex, local: string, file: string, id: string, isListed: (file: string) => boolean): { key: string; follow: boolean } {
+  const main = historyKey(id)
+  const ofId = Object.keys(index)
+    .filter((k) => index[k]!.id === id)
+    .sort((a, b) => (a === main ? -1 : b === main ? 1 : byName(a, b)))
+  const same = ofId.find((k) => index[k]!.file === file)
+  if (same !== undefined) return { key: same, follow: false }
+  const renamed = ofId.find((k) => !isListed(index[k]!.file))
+  if (renamed !== undefined) return { key: renamed, follow: true }
+  // A history of this id kept before the record was (or that the record lost): it is this board's.
+  if (!(main in index) && fs.existsSync(historyPathOf(local, main))) return { key: main, follow: true }
+  for (let n = 1; ; n++) {
+    const key = n === 1 ? main : `${main}~${n}`
+    if (!(key in index) && (n === 1 || !fs.existsSync(historyPathOf(local, key)))) return { key, follow: true }
+  }
+}
+
+/**
+ * This computer's history of the board file `boardFile`, read without a running server and without
+ * writing anything. Empty when this computer keeps none for it.
+ */
+export function readHistory(folder: string, device: string, boardFile: string): HistoryLine[] {
+  const local = path.join(folder, '.yuriful', 'local', deviceName(device))
+  const index = readIndex(local)
+  const boards = path.join(folder, 'boards')
+  const listed = new Set(listNames(boards))
+  let text: string | undefined
+  try {
+    text = listed.has(boardFile) ? readOrNull(path.join(boards, boardFile))?.toString('utf8') : undefined
+  } catch (e) {
+    if (!isHeld(e)) throw e
+    text = undefined // held by another program: the history recorded for this file, by the index
+  }
+  const id = text === undefined ? null : idInText(text)
+  let key: string | undefined
+  if (id !== null) {
+    const found = resolveKey(index, local, boardFile, id, (f) => listed.has(f))
+    // A new history would start at this file's next request: until then it has none.
+    key = found.follow && !(found.key in index) && !fs.existsSync(historyPathOf(local, found.key)) ? undefined : found.key
+  } else key = Object.keys(index).find((k) => index[k]!.file === boardFile)
+  return key === undefined ? [] : replay(historyPathOf(local, key)).lines
 }
 
 /** Rule 2, looked at without touching anything: why this folder cannot be opened as a vault, or null. */
@@ -196,9 +380,15 @@ export class Vault {
   readonly name: string
   private readonly boards: string
   private readonly assets: string
-  private queue: Promise<unknown> = Promise.resolve()
-  private cur: Current = { kind: 'none' }
-  private hist: History | null = null
+  /** Every board file a request has named, by file name. */
+  private readonly slots = new Map<string, Slot>()
+  /** The waiting line of saves to `new` (B4): two new boards never take one file name. */
+  private newQueue: Promise<unknown> = Promise.resolve()
+  /** The waiting line of restores (B30): one entry of the bin is never put back twice. */
+  private binQueue: Promise<unknown> = Promise.resolve()
+  /** This computer's histories, by key, while the server runs: one object per history, whichever file follows it. */
+  private readonly histories = new Map<string, History>()
+  private index: HistoryIndex
 
   private constructor(
     readonly folder: string,
@@ -211,12 +401,24 @@ export class Vault {
     this.name = path.basename(folder)
     this.boards = path.join(folder, 'boards')
     this.assets = path.join(folder, 'assets')
+    this.index = readIndex(local)
+  }
+
+  /** The server's clock (`VaultOptions.now`). */
+  private now(): number {
+    return this.opts.now?.() ?? Date.now()
+  }
+
+  /** This computer's bin (B27). */
+  private get bin(): string {
+    return path.join(this.local, 'bin')
   }
 
   /**
    * Opens a folder as a vault (rules 2, 5, 6 and 22b) and settles what a stop left behind (the grid
-   * "A save cut short"): its stray temporary files are removed, a board the history does not end on
-   * is recorded, and its own copy of the board is refreshed.
+   * "A save cut short"): its stray temporary files are removed, and each board this computer keeps a
+   * history of that is still in `boards/` is read once, so a board its history does not end on is
+   * recorded and its own copy refreshed. A board this computer has never opened is not read.
    */
   static async open(folder: string, opts: VaultOptions = {}): Promise<Vault> {
     const root = path.resolve(folder)
@@ -235,13 +437,61 @@ export class Vault {
       throw asCannotWrite(e, root)
     }
     try {
-      for (const d of [path.join(root, 'boards'), path.join(root, 'assets'), path.join(dir, 'boards')]) removeStrayTemps(d, device)
+      for (const d of [root, path.join(root, 'boards'), path.join(root, 'assets'), path.join(dir, 'boards')]) removeStrayTemps(d, device)
+      writeGuide(root, device) // R38, R39
       const vault = new Vault(root, device, token, dir, running, opts)
-      await vault.serial(async () => vault.refresh()) // a held board file is settled at the first request that can read it
+      vault.emptyBin() // B31: when Yuriful starts
+      const known = new Set(Object.values(vault.index).map((e) => e.file))
+      for (const file of vault.boardFiles().filter((f) => known.has(f))) {
+        const slot = vault.slot(file)
+        await vault.serial(slot, async () => vault.refresh(slot)) // a held board file is settled at the first request that can read it
+      }
+      vault.settleReadingFiles()
       return vault
     } catch (e) {
       running.release()
       throw e
+    }
+  }
+
+  /**
+   * Point 4 and point 7 of 4c, when Yuriful starts: the left-over reading files are removed, then every
+   * board in `boards/` has its reading file put right. A board this computer never opened is read for
+   * this alone: no slot, no history and nothing else is kept of it (point 8). A board file another
+   * program holds is not waited for; its reading file is put right at its first load.
+   */
+  private settleReadingFiles(): void {
+    removeLeftOvers(this.boards)
+    let assets: string[]
+    try {
+      assets = listNames(this.assets)
+    } catch {
+      return
+    }
+    for (const file of this.boardFiles()) {
+      const slot = this.slots.get(file)
+      let read: ReadBoardFile | null = slot?.cur.kind === 'file' ? slot.cur.read : null
+      if (!read) {
+        try {
+          const bytes = readOrNull(path.join(this.boards, file))
+          read = bytes && readBoardFile(bytes.toString('utf8'))
+        } catch {
+          read = null // held by another program
+        }
+      }
+      if (read) this.putReadingRight(file, read, assets)
+    }
+  }
+
+  /**
+   * Point 2 of 4c: the reading file of the board file `file`, as read in `read`, put right. `assets`:
+   * the names in `assets/`, listed now when not given. Never throws and never changes an answer (point 5).
+   */
+  private putReadingRight(file: string, read: ReadBoardFile, assets?: readonly string[]): void {
+    try {
+      putRight(this.boards, file, wantedFor(file, read, assets ?? listNames(this.assets)), this.device)
+    } catch {
+      /* point 5: put right the next time */
     }
   }
 
@@ -260,49 +510,135 @@ export class Vault {
     this.running.abandon()
   }
 
-  /** Settles once the work already queued (a save under way) has finished. */
-  idle(): Promise<void> {
-    return this.queue.then(() => {})
+  /** Settles once the work already queued (a save under way, on any board) has finished. */
+  async idle(): Promise<void> {
+    await Promise.all([this.newQueue, this.binQueue, ...[...this.slots.values()].map((s) => s.queue)].map((q) => q.then(() => {})))
   }
 
-  private serial<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(work, work)
-    this.queue = run.catch(() => {})
+  /** The board files in `boards/`, in name order. */
+  private boardFiles(): string[] {
+    return listNames(this.boards).filter(isBoardFileName).sort(byName)
+  }
+
+  /** Whether `file` is, exactly, one of the names in `boards/` (on a disk that ignores case, another case is another name). */
+  private isListed(file: string): boolean {
+    return listNames(this.boards).includes(file)
+  }
+
+  private slot(file: string): Slot {
+    let slot = this.slots.get(file)
+    if (!slot) this.slots.set(file, (slot = { file, queue: Promise.resolve(), cur: { kind: 'none' }, hist: null }))
+    return slot
+  }
+
+  /** Runs `work` once every request to this board before it has finished (rule 14b). Other boards do not wait (B38). */
+  private serial<T>(slot: Slot, work: () => Promise<T>): Promise<T> {
+    const run = slot.queue.then(work, work)
+    slot.queue = run.catch(() => {})
     return run
+  }
+
+  private serialNew<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.newQueue.then(work, work)
+    this.newQueue = run.catch(() => {})
+    return run
+  }
+
+  private serialBin<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.binQueue.then(work, work)
+    this.binQueue = run.catch(() => {})
+    return run
+  }
+
+  /**
+   * B20: the board of `slot` is now in the file `file`. Requests that name the new name join its
+   * waiting line, behind any already waiting under that name; the old name is free.
+   */
+  private moveSlot(slot: Slot, file: string): void {
+    if (this.slots.get(slot.file) === slot) this.slots.delete(slot.file)
+    const before = this.slots.get(file)
+    if (before && before !== slot) slot.queue = Promise.all([slot.queue, before.queue]).then(() => {})
+    slot.file = file
+    this.slots.set(file, slot)
   }
 
   private async step(step: SaveStep): Promise<void> {
     await this.opts.onStep?.(step)
   }
 
-  // ----- reading the board ----------------------------------------------------------------------
+  // ----- reading a board ------------------------------------------------------------------------
 
   private get waitMs(): number {
     return this.opts.busyWaitMs ?? 2000
   }
 
-  /** The board file as it is now. Parsed, and checked against the history, only when its bytes changed. */
-  private async refresh(): Promise<Current | Held> {
-    const file = firstBoardFile(this.boards)
-    const bytes = file ? await readWaiting(path.join(this.boards, file), this.waitMs) : null
-    if (bytes === 'busy') return { kind: 'busy', file: file! }
-    if (!file || !bytes) return (this.cur = { kind: 'none' })
+  /**
+   * The board file as it is now. Parsed, and checked against its history, only when its bytes changed.
+   * `id`, from a list action (K3): when it is a string and the file holds a board that can be read with
+   * another id, the answer is `other`, before the board is kept as read or checked against a history, so
+   * that nothing is written. A file that cannot be read, or comes from a newer Yuriful, is not compared.
+   */
+  private async refresh(slot: Slot): Promise<Current | Held>
+  private async refresh(slot: Slot, id: string | null): Promise<Current | Held | OtherBoard>
+  private async refresh(slot: Slot, id: string | null = null): Promise<Current | Held | OtherBoard> {
+    const target = path.join(this.boards, slot.file)
+    const bytes = this.isListed(slot.file) ? await readWaiting(target, this.waitMs) : null
+    if (bytes === 'busy') return { kind: 'busy' }
+    if (!bytes) return (slot.cur = { kind: 'none' })
+    const other = (read: ReadBoardFile) => typeof id === 'string' && read.ok && read.meta.id !== id
     const rev = sha256(bytes)
-    if (this.cur.kind === 'file' && this.cur.file === file && this.cur.rev === rev) return this.cur
+    if (slot.cur.kind === 'file' && slot.cur.rev === rev) return other(slot.cur.read) ? { kind: 'other' } : slot.cur
     const text = bytes.toString('utf8')
     const read = readBoardFile(text)
-    this.cur = { kind: 'file', file, rev, text, read }
-    if (this.hist?.file !== file) this.hist = this.openHistory(file)
-    if (read.ok) this.reconcile(this.hist, read.board, read.meta, rev, text)
-    return this.cur
+    if (other(read)) return { kind: 'other' }
+    slot.cur = { kind: 'file', rev, text, read }
+    if (read.ok) {
+      const hist = this.historyOf(slot, read.meta.id)
+      this.reconcile(hist, read.board, read.meta, rev, text)
+    }
+    return slot.cur
   }
 
-  private openHistory(file: string): History {
-    const historyPath = historyPathOf(this.local, file)
+  /** The history `slot` follows now that its file holds the board `id` (B24, B25), recorded when it is new or newly followed. */
+  private historyOf(slot: Slot, id: string): History {
+    if (slot.hist?.id === id && this.index[slot.hist.key]?.file === slot.file) return slot.hist
+    const { key, follow } = resolveKey(this.index, this.local, slot.file, id, (f) => this.isListed(f))
+    if (follow) this.follow(key, id, slot.file)
+    let hist = this.histories.get(key)
+    if (!hist) this.histories.set(key, (hist = this.openHistory(key, id)))
+    return (slot.hist = hist)
+  }
+
+  /** Records that the history `key` follows the board file `file` now. Never refuses a save: a record that cannot be written is tried again at the next save. */
+  private follow(key: string, id: string, file: string): void {
+    this.writeIndex({ ...this.index, [key]: { id, file } })
+  }
+
+  /** B27: the history `key` no longer follows any board file (it went to the bin with its board). */
+  private unfollow(key: string): void {
+    const rest = { ...this.index }
+    delete rest[key]
+    this.writeIndex(rest)
+  }
+
+  private writeIndex(index: HistoryIndex): void {
+    this.index = index
+    try {
+      fs.mkdirSync(this.local, { recursive: true })
+      const temp = tempPath(this.local, this.device)
+      writeFlushed(temp, `${JSON.stringify({ format: 1, histories: this.index }, null, 1)}\n`)
+      fs.renameSync(temp, indexPathOf(this.local))
+    } catch (e) {
+      console.error('Yuriful could not write its record of histories:', e)
+    }
+  }
+
+  private openHistory(key: string, id: string): History {
+    const historyPath = historyPathOf(this.local, key)
     const raw = lastLine(historyPath)
     const line = raw === null ? null : parseLine(raw)
     if (raw !== null && !line) this.setAside(historyPath)
-    return { file, path: historyPath, copy: path.join(this.local, 'boards', file), last: line?.rev ?? null, lastAuthor: line?.author ?? null, end: line ? null : EMPTY_BOARD }
+    return { key, id, path: historyPath, copy: copyPathOf(this.local, key), last: line?.rev ?? null, lastAuthor: line?.author ?? null, end: line ? null : EMPTY_BOARD }
   }
 
   /** A history that cannot be read is kept beside, under another name, and a new one starts from an empty board. */
@@ -340,7 +676,7 @@ export class Vault {
     const ops = diffBoards(this.endOf(hist), board)
     if (ops.length === 0) return
     const author: EntryAuthor = meta.savedBy !== '' && meta.savedBy !== this.device ? { kind: 'person', device: meta.savedBy } : { kind: 'unrecorded' }
-    if (this.append(hist, { at: Date.now(), author, rev, ops }, board)) this.writeCopy(hist, text)
+    if (this.append(hist, { at: this.now(), author, rev, ops }, board)) this.writeCopy(hist, text)
   }
 
   /** Appends a line that starts where the history ends. A history that cannot be written never refuses a save (rule 21). */
@@ -350,8 +686,8 @@ export class Vault {
       fs.mkdirSync(path.dirname(hist.path), { recursive: true })
       appendFlushed(hist.path, `${JSON.stringify(stored)}\n`)
     } catch (e) {
-      console.error(`Yuriful could not write the history of ${hist.file}:`, e)
-      Object.assign(hist, this.openHistory(hist.file)) // a line cut short is removed before the next
+      console.error(`Yuriful could not write the history of the board ${hist.id}:`, e)
+      Object.assign(hist, this.openHistory(hist.key, hist.id)) // a line cut short is removed before the next
       return false
     }
     Object.assign(hist, { last: line.rev, lastAuthor: line.author, end: board })
@@ -409,30 +745,127 @@ export class Vault {
 
   // ----- answers ----------------------------------------------------------------------------------
 
+  /** What this vault is. It names no board: the list does (B40). */
   info(): Promise<VaultInfo> {
-    return this.serial(async () => {
-      const cur = await this.refresh()
-      return {
-        format: VAULT_API_FORMAT,
-        folder: this.name,
-        device: this.device,
-        board:
-          cur.kind === 'none' ? null
-          : cur.kind === 'busy' ? { file: cur.file, rev: null, id: null, state: 'busy' }
-          : { file: cur.file, rev: cur.rev, id: cur.read.ok ? cur.read.meta.id : null, state: cur.read.ok ? 'ok' : cur.read.reason },
+    return Promise.resolve({ format: VAULT_API_FORMAT, folder: this.name, device: this.device })
+  }
+
+  /**
+   * B8 to B10: every board file, most recently written first, two of one time in name order. Reads
+   * each file once, waiting for none (a held one is `busy`), and writes nothing, so a board this
+   * computer has never opened gains no history by being listed. B29 and B31: then the bin, most
+   * recently deleted first, once what has lain there 30 days is removed.
+   */
+  list(): Promise<BoardList> {
+    this.emptyBin()
+    const rows: BoardRow[] = []
+    for (const file of this.boardFiles()) {
+      const full = path.join(this.boards, file)
+      let changed: number
+      try {
+        const stat = fs.statSync(full)
+        if (!stat.isFile()) continue
+        changed = Math.round(stat.mtimeMs)
+      } catch {
+        continue // gone since the folder was read
+      }
+      let bytes: Buffer | null
+      try {
+        bytes = readOrNull(full)
+      } catch (e) {
+        if (!isHeld(e)) throw e
+        rows.push({ file, id: null, title: null, changed, state: 'busy' })
+        continue
+      }
+      if (!bytes) continue
+      const read = readBoardFile(bytes.toString('utf8'))
+      rows.push(read.ok ? { file, id: read.meta.id, title: read.board.title, changed, state: 'ok' } : { file, id: null, title: null, changed, state: read.reason })
+    }
+    rows.sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
+    const deleted: DeletedRow[] = this.binEntries().map(({ entry, at, file }) => {
+      let read: ReadBoardFile | null = null
+      try {
+        const bytes = readOrNull(path.join(this.bin, entry))
+        read = bytes && readBoardFile(bytes.toString('utf8'))
+      } catch {
+        /* held: listed by its file's name */
+      }
+      // A board that cannot be read is shown by its file's name ("Settled while the tests of 3b were written").
+      return { bin: entry, title: read?.ok ? read.board.title : file.slice(0, -BOARD_EXT.length), deleted: at }
+    })
+    deleted.sort((a, b) => b.deleted - a.deleted || byName(a.bin, b.bin))
+    return Promise.resolve({ boards: rows, deleted })
+  }
+
+  // ----- the bin (B27 to B34) -----------------------------------------------------------------------
+
+  /** The deleted boards in this computer's bin. */
+  private binEntries(): BinEntry[] {
+    return listNames(this.bin)
+      .map(binEntryOf)
+      .filter((e): e is BinEntry => e !== null)
+  }
+
+  /** B32, by a request's file name: the bin holds a board deleted under that name. */
+  private binHoldsFile(file: string): boolean {
+    return this.binEntries().some((e) => e.file === file)
+  }
+
+  /** B32, by a request's board id: the bin holds a board of that id. */
+  private binHoldsId(id: string): boolean {
+    return this.binEntries().some(({ entry }) => {
+      try {
+        const bytes = readOrNull(path.join(this.bin, entry))
+        return bytes !== null && idInText(bytes.toString('utf8')) === id
+      } catch {
+        return false // held by another program: not looked at
       }
     })
   }
 
-  /** Rules 24 and 25: the board and where its images are. Writes nothing but the history line of rule 21. */
-  load(): Promise<LoadAnswer> {
-    return this.serial(async () => {
-      const cur = await this.refresh()
-      if (cur.kind === 'none') return { state: 'empty', device: this.device }
-      if (cur.kind === 'busy') return { state: 'busy', device: this.device, file: cur.file }
+  /** What a request for a board file that is not in `boards/` answers: deleted when the bin holds it by that name (B32), otherwise changed outside (rule 35). */
+  private missing(file: string): SaveRefusal {
+    return this.binHoldsFile(file) ? Vault.DELETED : Vault.GONE
+  }
+
+  /**
+   * B31: every file of the bin whose time lies 30 times 24 hours or more before the clock is removed.
+   * All the files of one deletion share its time, so they go together. Nothing else removes anything.
+   */
+  private emptyBin(): void {
+    const before = this.now() - BIN_DAYS_MS
+    for (const name of listNames(this.bin)) {
+      const at = binTimeOf(name)
+      if (at === null || at > before) continue
+      try {
+        fs.rmSync(path.join(this.bin, name), { force: true })
+      } catch (e) {
+        console.error(`Yuriful could not remove ${name} from its bin:`, e)
+      }
+    }
+  }
+
+  /** B30 and B36: the time of last writing of a file Yuriful has just placed is the server's clock. */
+  private touch(full: string): void {
+    const at = this.now() / 1000
+    try {
+      fs.utimesSync(full, at, at)
+    } catch {
+      /* the time it was written stands */
+    }
+  }
+
+  /** Rules 24 and 25 for the board file `file`: the board and where its images are. Writes nothing but the history line of rule 21. */
+  load(file: string): Promise<LoadAnswer> {
+    const slot = this.slot(file)
+    return this.serial(slot, async () => {
+      const cur = await this.refresh(slot)
+      if (cur.kind === 'none') return { state: 'gone', device: this.device }
+      if (cur.kind === 'busy') return { state: 'busy', device: this.device, file }
+      this.putReadingRight(slot.file, cur.read) // point 4 of 4c: changed outside or not
       if (!cur.read.ok) return { state: cur.read.reason, device: this.device, detail: cur.read.detail }
       const found = findImageFiles(referencedAssetIds(cur.read.board.objects), listNames(this.assets))
-      return { state: 'ok', device: this.device, file: cur.file, rev: cur.rev, text: cur.text, images: [...found] }
+      return { state: 'ok', device: this.device, file, rev: cur.rev, text: cur.text, images: [...found] }
     })
   }
 
@@ -442,82 +875,404 @@ export class Vault {
     return readOrNull(path.join(this.assets, file))
   }
 
-  history(boardFile?: string): Promise<HistoryLine[]> {
-    return this.serial(async () => {
-      const file = boardFile ?? firstBoardFile(this.boards)
-      return file ? replay(historyPathOf(this.local, file)).lines : []
-    })
+  /** This computer's history of the board file `file`, once the requests to it already queued have finished. Writes nothing. */
+  history(file: string): Promise<HistoryLine[]> {
+    return this.serial(this.slot(file), async () => readHistory(this.folder, this.device, file))
   }
 
-  /** The refusal when the board stored is neither `base` nor one of `mine`, else null. */
-  private mismatch(cur: Current, base: string | null, mine: readonly string[]): SaveAnswer | null {
-    if (cur.kind === 'file' && !cur.read.ok && cur.read.reason === 'newer') return { ok: false, error: 'newer', detail: cur.read.detail }
-    const rev = cur.kind === 'file' ? cur.rev : null
-    if (base === rev || (rev !== null && mine.includes(rev))) return null
-    const ours = rev !== null && rev === this.hist?.last && this.hist.lastAuthor?.kind !== 'unrecorded' && !(this.hist.lastAuthor?.kind === 'person' && this.hist.lastAuthor.device !== this.device)
-    // A board file that is gone where the save expects one was moved or removed outside Yuriful (rules 34 and 35).
-    return { ok: false, error: 'conflict', outside: !ours }
+  // ----- rename, duplicate, delete and restore (B19 to B36) --------------------------------------
+
+  /**
+   * The board of `slot` as an action finds it, in its turn of the board's line (B38): the board, or the
+   * refusal a save to it would meet. `unreadable`: whether a board that cannot be read is taken (delete
+   * takes it, B10); otherwise it is refused as a save to it is (409, changed outside). `id`: the id the
+   * list's row had (null when it had none). When the file holds a board that can be read with another
+   * id, the action is refused as `other-board` (K3). The id is read here, in the same turn of the
+   * board's line as the action that follows, so nothing the server does to that file comes between (K5).
+   */
+  private async actionTarget(slot: Slot, unreadable: boolean, id: string | null): Promise<{ cur: Current & { kind: 'file' } } | { refused: ActionAnswer & { ok: false } }> {
+    const cur = await this.refresh(slot, id)
+    if (cur.kind === 'busy') return { refused: { ok: false, error: 'busy', file: slot.file } }
+    if (cur.kind === 'other') return { refused: Vault.OTHER_BOARD }
+    if (cur.kind === 'none') return { refused: this.missing(slot.file) }
+    if (!cur.read.ok && cur.read.reason === 'newer') return { refused: { ok: false, error: 'newer', detail: cur.read.detail } }
+    if (!cur.read.ok && !unreadable) return { refused: Vault.GONE }
+    return { cur }
   }
 
   /**
-   * Rule 15: a new image, written before the save that names it. The whole id in a file's name
-   * decides whose file it is (rule 12). Rule 13: an image whose file is already there is not written
-   * again, and the picture the vault holds stands. An image that cannot have a file of its own is
-   * refused with a reason and nothing is written: an id with no letter or digit, an id with the
-   * letters and digits of another image of the board being saved, an id two files already hold, or
-   * a name the file system will not take.
+   * B23: the title of the board in `file` changed as it is saved in the folder, settled by the rule
+   * the name field uses (`normalizeTitle`): a save of this computer with its line in the history and
+   * a new revision, after which the file follows the title (B20). A title the board already has
+   * writes nothing. Answers the file's name afterwards. `id`: as for `actionTarget`.
    */
-  putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids'>): Promise<ImageAnswer> {
-    return this.serial(async (): Promise<ImageAnswer> => {
-      const cur = await this.refresh()
-      if (cur.kind === 'busy') return { ok: false, error: 'busy', file: cur.file }
-      const refused = this.mismatch(cur, upload.base, upload.mine ?? [])
-      if (refused) return refused as ImageAnswer
-      const unstorable = (detail: string): ImageAnswer => ({ ok: false, error: 'unstorable', detail })
-      const reduced = reducedId(asset.id)
-      if (reduced === '') return unstorable(`The image ${asset.name} has an id with no letter or digit, so it cannot have a file name.`)
-      if (upload.ids.some((id) => typeof id === 'string' && id !== asset.id && reducedId(id) === reduced)) {
-        return unstorable(`The image ${asset.name} has the same letters and digits in its id as another image on the board.`)
-      }
-      const names = listNames(this.assets)
-      const held = findImageFile(asset.id, names)
-      if (held) return { ok: true, file: held } // sent before: by a save that did not finish, or from another computer
-      if (names.some((name) => idPartOf(name) === reduced)) return unstorable(`Two files in assets hold the id of the image ${asset.name}.`)
-      const file = imageFileName(asset)
+  rename(file: string, title: string, id: string | null): Promise<ActionAnswer> {
+    const slot = this.slot(file)
+    return this.serial(slot, async (): Promise<ActionAnswer> => {
+      const found = await this.actionTarget(slot, false, id)
+      if ('refused' in found) return found.refused
+      const { read, rev } = found.cur
+      if (!read.ok) return Vault.GONE
+      const next = normalizeTitle(title)
+      if (next === read.board.title) return { ok: true, file: slot.file }
+      const text = writeBoardFile({ ...read.board, title: next }, { id: read.meta.id, savedBy: this.device })
+      if (text === null) return { ok: false, error: 'unstorable', detail: 'This title cannot be stored.' }
+      const answer = await this.saveNow(slot, { base: rev, rev: sha256(text), text }, found.cur)
+      if (answer.ok) return { ok: true, file: answer.file }
+      // A board naming an image that is not in assets/ cannot be saved, so neither can its new title.
+      return answer.error === 'missing' || answer.error === 'need-board' ? { ok: false, error: 'unstorable', detail: 'An image on this board is not in assets.' } : answer
+    })
+  }
+
+  /**
+   * B35 and B36: a new board made from the board in `file` as it is saved: the same lines after the
+   * first, a new board id that no file and no entry of the bin holds, and the title "<title> copy"
+   * ("copy 2" and so on while a board in `boards/` has it, whatever the case). Its file is named from
+   * that title; nothing is written to `assets/`; its history is one line by Yuriful. Answers the copy's file.
+   * `id`: as for `actionTarget`.
+   */
+  duplicate(file: string, id: string | null): Promise<ActionAnswer> {
+    const slot = this.slot(file)
+    return this.serial(slot, async (): Promise<ActionAnswer> => {
+      const found = await this.actionTarget(slot, false, id)
+      if ('refused' in found) return found.refused
+      const { read: from, text: fromText } = found.cur
+      if (!from.ok) return Vault.GONE
+      const titles = new Set(this.boardTitles().map(foldCase))
+      let title = `${from.board.title} copy`
+      for (let n = 2; titles.has(foldCase(title)); n++) title = `${from.board.title} copy ${n}`
+      const board: BoardState = { ...from.board, title }
+      const meta = { id: this.freeId(), savedBy: this.device }
+      const whole = writeBoardFile(board, meta)
+      if (whole === null) return { ok: false, error: 'unstorable', detail: 'This board cannot be copied.' }
+      // The first line is the copy's own; every line after it is the board's as it is in the file.
+      const cut = fromText.indexOf('\n')
+      const spliced = `${whole.slice(0, whole.indexOf('\n'))}${cut < 0 ? '\n' : fromText.slice(cut)}`
+      const back = readBoardFile(spliced)
+      const text = back.ok && back.meta.id === meta.id && diffBoards(back.board, board).length === 0 ? spliced : whole
+      const read = readBoardFile(text)
+      if (!read.ok) return { ok: false, error: 'unstorable', detail: 'This board cannot be copied.' }
+
       let temp: string
       try {
-        this.makeFolder(this.assets)
-        temp = this.writeTemp(this.assets, asset.bytes)
+        this.makeFolder(this.boards)
+        temp = this.writeTemp(this.boards, text)
       } catch (e) {
         if (e instanceof CannotWriteError) return this.cannotWrite(e)
         throw e
       }
-      let placed: boolean
+      const placed = this.placeNamed(temp, title)
+      if (typeof placed !== 'string') return placed
+      this.touch(path.join(this.boards, placed))
+      flushDir(this.boards)
+      const target = this.slot(placed)
+      const rev = sha256(text)
+      target.cur = { kind: 'file', rev, text, read }
+      const hist = this.historyOf(target, meta.id)
+      if (this.append(hist, { at: this.now(), author: { kind: 'yuriful', why: 'duplicate' }, rev, ops: diffBoards(this.endOf(hist), read.board) }, read.board)) this.writeCopy(hist, text)
+      this.putReadingRight(placed, read) // point 6 of 4c: the copy's; the original's is untouched
+      return { ok: true, file: placed }
+    })
+  }
+
+  /** The titles of the boards in `boards/` that can be read (B35). Reads, and keeps nothing. */
+  private boardTitles(): string[] {
+    const titles: string[] = []
+    for (const file of this.boardFiles()) {
       try {
-        placed = writingIn(this.assets, () => placeNew(temp, path.join(this.assets, file)))
+        const bytes = readOrNull(path.join(this.boards, file))
+        const read = bytes && readBoardFile(bytes.toString('utf8'))
+        if (read?.ok) titles.push(read.board.title)
+      } catch {
+        /* held by another program: not looked at */
+      }
+    }
+    return titles
+  }
+
+  /** A board id that no file in `boards/` and no entry of the bin holds (B35). */
+  private freeId(): string {
+    const held = new Set<string>()
+    const look = (full: string) => {
+      try {
+        const bytes = readOrNull(full)
+        const id = bytes && idInText(bytes.toString('utf8'))
+        if (id) held.add(id)
+      } catch {
+        /* held by another program */
+      }
+    }
+    for (const file of this.boardFiles()) look(path.join(this.boards, file))
+    for (const { entry } of this.binEntries()) look(path.join(this.bin, entry))
+    for (;;) {
+      const id = newId()
+      if (!held.has(id)) return id
+    }
+  }
+
+  /**
+   * B27, B28 and B34: the board in `file` moved into this computer's bin as `<time> <file>`, with this
+   * computer's history of it and its own copy beside it, and taken out of the record of histories.
+   * Writes no line in the history and touches no image. A board from a newer Yuriful is refused; one
+   * that cannot be read is taken (B10). Answers the entry's name in the bin. `id`: as for `actionTarget`.
+   */
+  delete(file: string, id: string | null): Promise<ActionAnswer> {
+    const slot = this.slot(file)
+    return this.serial(slot, async (): Promise<ActionAnswer> => {
+      const found = await this.actionTarget(slot, true, id)
+      if ('refused' in found) return found.refused
+      const bin = this.bin
+      // Two deletions of one name in one second (deleted, restored, deleted again) are a second apart in the bin.
+      let at = Math.floor(this.now() / 1000) * 1000
+      const pick = () => {
+        const names = new Set(listNames(bin))
+        while ([file, binHistoryOf(file), binCopyOf(file)].some((n) => names.has(`${binTime(at)} ${n}`))) at += 1000
+        return path.join(bin, `${binTime(at)} ${file}`)
+      }
+      let moved: string | 'busy'
+      try {
+        writingIn(bin, () => fs.mkdirSync(bin, { recursive: true }))
+        moved = await moveWithRetry(path.join(this.boards, file), pick, this.waitMs)
       } catch (e) {
-        removeQuietly(temp)
-        // Windows reports a name too long for it as ENOENT; the folder itself is there.
-        if (['ENAMETOOLONG', 'EINVAL', 'ENOENT'].includes(errorCode(e) ?? '')) return unstorable(`${file} is not a name the file system will take.`)
-        if (e instanceof CannotWriteError) return this.cannotWrite(e)
+        const refused = asCannotWrite(e, bin)
+        if (refused instanceof CannotWriteError) return this.cannotWrite(refused)
         throw e
       }
-      if (!placed) {
-        fs.rmSync(temp, { force: true })
-        return unstorable(`${file} is already taken in assets.`)
+      if (moved === 'busy') return { ok: false, error: 'busy', file }
+      const entry = path.basename(moved)
+      slot.cur = { kind: 'none' }
+      slot.hist = null
+      const key = Object.keys(this.index).find((k) => this.index[k]!.file === file)
+      if (key !== undefined) {
+        this.histories.delete(key)
+        try {
+          const history = historyPathOf(this.local, key)
+          if (fs.existsSync(history)) fs.renameSync(history, path.join(bin, binHistoryOf(entry)))
+          this.unfollow(key)
+        } catch (e) {
+          console.error(`Yuriful could not move the history of ${file} into its bin:`, e)
+        }
+        try {
+          const copy = copyPathOf(this.local, key)
+          if (fs.existsSync(copy)) fs.renameSync(copy, path.join(bin, binCopyOf(entry)))
+        } catch {
+          /* a copy is only ever a shortcut, checked by its hash before it is used */
+        }
       }
-      flushDir(this.assets)
-      await this.step('image')
+      removeReading(this.boards, file, this.device) // point 6 of 4c: Yuriful's, and not into the bin
+      flushDir(bin)
+      flushDir(this.boards)
+      return { ok: true, file: entry }
+    })
+  }
+
+  /**
+   * B30: the entry `entry` of the bin put back in `boards/` under the name its title gives now
+   * (numbered when that is taken; a board that cannot be read keeps its own file's name), with its
+   * history and its own copy. Writes no line in the history. The file's time of last writing is the
+   * server's clock, so it is first in the list. Answers the restored file's name.
+   */
+  restore(entry: string): Promise<ActionAnswer> {
+    return this.serialBin(async (): Promise<ActionAnswer> => {
+      const bin = this.bin
+      const parts = binEntryOf(entry)
+      if (parts === null || !listNames(bin).includes(entry)) return Vault.GONE
+      const from = path.join(bin, entry)
+      const bytes = await readWaiting(from, this.waitMs)
+      if (bytes === 'busy') return { ok: false, error: 'busy', file: entry }
+      if (bytes === null) return Vault.GONE
+      const read = readBoardFile(bytes.toString('utf8'))
+      const title = read.ok ? read.board.title : parts.file.slice(0, -BOARD_EXT.length)
+      let moved: string | 'busy'
+      try {
+        this.makeFolder(this.boards)
+        moved = await moveWithRetry(from, () => path.join(this.boards, boardFileName(title, new Set(listNames(this.boards)))), this.waitMs)
+      } catch (e) {
+        const refused = asCannotWrite(e, this.boards)
+        if (refused instanceof CannotWriteError) return this.cannotWrite(refused)
+        throw e
+      }
+      if (moved === 'busy') return { ok: false, error: 'busy', file: entry }
+      const file = path.basename(moved)
+      this.touch(moved)
+      flushDir(this.boards)
+      const slot = this.slots.get(file)
+      if (slot) Object.assign(slot, { cur: { kind: 'none' }, hist: null })
+      const history = path.join(bin, binHistoryOf(entry))
+      if (read.ok && fs.existsSync(history)) {
+        const key = this.freeKey(read.meta.id)
+        this.histories.delete(key)
+        try {
+          fs.mkdirSync(path.dirname(historyPathOf(this.local, key)), { recursive: true })
+          fs.renameSync(history, historyPathOf(this.local, key))
+          this.follow(key, read.meta.id, file)
+          const copy = path.join(bin, binCopyOf(entry))
+          if (fs.existsSync(copy)) {
+            fs.mkdirSync(path.dirname(copyPathOf(this.local, key)), { recursive: true })
+            fs.renameSync(copy, copyPathOf(this.local, key))
+          }
+        } catch (e) {
+          console.error(`Yuriful could not put back the history of ${file} from its bin:`, e)
+        }
+      }
+      this.putReadingRight(file, read) // point 6 of 4c: under the name it comes back with
       return { ok: true, file }
     })
   }
 
-  /** Rules 14 to 22: a save, taken alone. */
-  save(req: SaveRequest): Promise<SaveAnswer> {
-    return this.serial(() => this.saveNow(req))
+  /** The key a history of the board `id` coming back from the bin is kept under: the id's own, or with a number after it when that is taken. */
+  private freeKey(id: string): string {
+    const main = historyKey(id)
+    for (let n = 1; ; n++) {
+      const key = n === 1 ? main : `${main}~${n}`
+      if (!(key in this.index) && !fs.existsSync(historyPathOf(this.local, key))) return key
+    }
   }
 
-  private async saveNow(req: SaveRequest): Promise<SaveAnswer> {
+  /** The refusal when the board stored is neither `base` nor one of `mine`, else null. */
+  private mismatch(slot: Slot, cur: Current, base: string | null, mine: readonly string[]): SaveAnswer | null {
+    if (cur.kind === 'file' && !cur.read.ok && cur.read.reason === 'newer') return { ok: false, error: 'newer', detail: cur.read.detail }
+    const rev = cur.kind === 'file' ? cur.rev : null
+    if (base === rev || (rev !== null && mine.includes(rev))) return null
+    const hist = slot.hist
+    const ours = rev !== null && rev === hist?.last && hist.lastAuthor?.kind !== 'unrecorded' && !(hist.lastAuthor?.kind === 'person' && hist.lastAuthor.device !== this.device)
+    return { ok: false, error: 'conflict', outside: !ours }
+  }
+
+  /** A board file that is not in `boards/`: moved or removed outside Yuriful (rules 34 and 35), whatever the request expected. */
+  private static readonly GONE = { ok: false, error: 'conflict', outside: true } as const
+  /** B32: a board that lies in this computer's bin. */
+  private static readonly DELETED = { ok: false, error: 'deleted' } as const
+  /** K3: the file a list action named holds another board now. Nothing was changed. */
+  private static readonly OTHER_BOARD = { ok: false, error: 'other-board' } as const
+
+  /**
+   * Rule 15: a new image, written before the save that names it, for the board file `board` or for a
+   * new board (`new`, with `base: null`). The whole id in a file's name decides whose file it is
+   * (rule 12). Rule 13: an image whose file is already there is not written again, and the picture the
+   * vault holds stands. An image that cannot have a file of its own is refused with a reason and
+   * nothing is written: an id with no letter or digit, an id with the letters and digits of another
+   * image of the board being saved, an id two files already hold, or a name the file system will not take.
+   */
+  putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
+    if (board === NEW_BOARD) {
+      if (upload.base !== null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'An image for a new board expects no board (base: null).' })
+      return this.serialNew(async () => this.writeImage(asset, upload))
+    }
+    return this.forBoard(board, upload.id, async (slot, known): Promise<ImageAnswer> => {
+      const cur = known ?? (await this.refresh(slot))
+      if (cur.kind === 'busy') return { ok: false, error: 'busy', file: slot.file }
+      if (cur.kind === 'none') return Vault.GONE
+      const refused = this.mismatch(slot, cur, upload.base, upload.mine ?? [])
+      if (refused) return refused as ImageAnswer
+      return this.writeImage(asset, upload)
+    })
+  }
+
+  /**
+   * "A save says which board it is for": runs `work` on the board that a request naming the file
+   * `file` and carrying the board id `id` is for. The file named is looked at first, in its own
+   * waiting line, and `work` is given what was read there. When it is not there, or holds another
+   * board, the board is looked for by `id` among the files of `boards/` (the one this computer last
+   * wrote when two hold it, as for B4a), and `work` takes its turn in that file's line. Not found:
+   * deleted when this computer's bin holds a board of that id (B32), otherwise changed outside (rule
+   * 35). A request without an id is taken by the file's name alone, as before, and is deleted when
+   * the bin holds a board deleted under that name.
+   */
+  private async forBoard<T>(file: string, rawId: unknown, work: (slot: Slot, cur?: Current) => Promise<T>): Promise<T | SaveRefusal> {
+    const id = typeof rawId === 'string' && rawId !== '' ? rawId : null
+    const slot = this.slot(file)
+    const first = await this.serial(slot, async (): Promise<{ done: T | SaveRefusal } | { to: string }> => {
+      const cur = await this.refresh(slot)
+      if (cur.kind === 'busy') return { done: { ok: false, error: 'busy', file: slot.file } }
+      // A board from a newer Yuriful cannot be trusted to say which board it is: refused as before.
+      const holds = cur.kind === 'file' ? (cur.read.ok ? cur.read.meta.id : cur.read.reason === 'newer' ? null : idInText(cur.text)) : undefined
+      // The file named holds this board, or cannot say which board it holds: as before.
+      if (cur.kind === 'file' && (id === null || holds === null || holds === id)) return { done: await work(slot, cur) }
+      if (id === null) return { done: this.missing(file) }
+      const found = this.fileHolding(id)
+      if (found !== null) return { to: found }
+      return { done: this.binHoldsId(id) ? Vault.DELETED : Vault.GONE }
+    })
+    if ('done' in first) return first.done
+    const there = this.slot(first.to)
+    return this.serial(there, () => work(there))
+  }
+
+  private async writeImage(asset: { id: string; name: string; type: string; bytes: Uint8Array }, upload: Pick<ImageUpload, 'ids'>): Promise<ImageAnswer> {
+    const unstorable = (detail: string): ImageAnswer => ({ ok: false, error: 'unstorable', detail })
+    const reduced = reducedId(asset.id)
+    if (reduced === '') return unstorable(`The image ${asset.name} has an id with no letter or digit, so it cannot have a file name.`)
+    if (upload.ids.some((id) => typeof id === 'string' && id !== asset.id && reducedId(id) === reduced)) {
+      return unstorable(`The image ${asset.name} has the same letters and digits in its id as another image on the board.`)
+    }
+    const names = listNames(this.assets)
+    const held = findImageFile(asset.id, names)
+    if (held) return { ok: true, file: held } // sent before: by a save that did not finish, for another board, or from another computer
+    if (names.some((name) => idPartOf(name) === reduced)) return unstorable(`Two files in assets hold the id of the image ${asset.name}.`)
+    const file = imageFileName(asset)
+    let temp: string
+    try {
+      this.makeFolder(this.assets)
+      temp = this.writeTemp(this.assets, asset.bytes)
+    } catch (e) {
+      if (e instanceof CannotWriteError) return this.cannotWrite(e)
+      throw e
+    }
+    let placed: boolean
+    try {
+      placed = writingIn(this.assets, () => placeNew(temp, path.join(this.assets, file)))
+    } catch (e) {
+      removeQuietly(temp)
+      // Windows reports a name too long for it as ENOENT; the folder itself is there.
+      if (['ENAMETOOLONG', 'EINVAL', 'ENOENT'].includes(errorCode(e) ?? '')) return unstorable(`${file} is not a name the file system will take.`)
+      if (e instanceof CannotWriteError) return this.cannotWrite(e)
+      throw e
+    }
+    if (!placed) {
+      fs.rmSync(temp, { force: true })
+      return unstorable(`${file} is already taken in assets.`)
+    }
+    flushDir(this.assets)
+    await this.step('image')
+    return { ok: true, file }
+  }
+
+  /**
+   * Rules 14 to 22: a save to the board file `board`, taken alone among the requests to that board.
+   * `new` (B4) creates a board file named from the title, with `base: null`; when a file already holds
+   * the id of the board sent (B4a, a first save whose answer was lost), it is a save to that file.
+   */
+  save(board: string, req: SaveRequest): Promise<SaveAnswer> {
+    if (board !== NEW_BOARD) return this.forBoard(board, req.id, (slot, cur) => this.saveNow(slot, req, cur))
+    if (req.base !== null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'A new board is saved expecting no board (base: null).' })
+    return this.serialNew(async () => {
+      const id = typeof req.text === 'string' ? idInText(req.text) : null
+      const held = id === null ? null : this.fileHolding(id)
+      if (held === null) return this.saveNow(null, req)
+      const slot = this.slot(held)
+      return this.serial(slot, () => this.saveNow(slot, req))
+    })
+  }
+
+  /** B4a: the board file holding the board `id`, the one this computer last wrote when two do (B25), or null. */
+  private fileHolding(id: string): string | null {
+    const files = this.boardFiles()
+    const holds = (file: string): boolean => {
+      try {
+        const bytes = readOrNull(path.join(this.boards, file))
+        return bytes !== null && idInText(bytes.toString('utf8')) === id
+      } catch {
+        return false // held by another program: not looked at
+      }
+    }
+    const last = this.index[historyKey(id)]
+    if (last?.id === id && files.includes(last.file) && holds(last.file)) return last.file
+    return files.find(holds) ?? null
+  }
+
+  /** A save, to the board of `slot`, or to a new board file when `slot` is null. `known`: the board file as just read in this turn of the slot's line. */
+  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current): Promise<SaveAnswer> {
     const bad = (detail: string): SaveAnswer => ({ ok: false, error: 'bad-request', detail })
     const mine = Array.isArray(req.mine) ? req.mine.filter(isRev) : []
     if ((req.base !== null && typeof req.base !== 'string') || !isRev(req.rev)) return bad('A save names the revision it expects as a SHA-256 hash.')
@@ -525,11 +1280,14 @@ export class Vault {
     if ((req.text !== undefined && typeof req.text !== 'string') || (req.ops !== undefined && !Array.isArray(req.ops))) return bad('A save is not in the form Yuriful sends.')
 
     // Rule 14: refused, with nothing written, unless the board stored is the one the save was made against.
-    const cur = await this.refresh()
-    if (cur.kind === 'busy') return { ok: false, error: 'busy', file: cur.file }
-    const refused = this.mismatch(cur, req.base, mine)
-    if (refused) return refused
-    if (cur.kind === 'file' && cur.rev === req.rev) return { ok: true, rev: cur.rev, file: cur.file } // already there (rule 19)
+    const cur: Current | Held = known ?? (slot ? await this.refresh(slot) : { kind: 'none' })
+    if (cur.kind === 'busy') return { ok: false, error: 'busy', file: slot!.file }
+    if (slot && cur.kind === 'none') return Vault.GONE
+    if (slot && cur.kind === 'file') {
+      const refused = this.mismatch(slot, cur, req.base, mine)
+      if (refused) return refused
+      if (cur.rev === req.rev) return { ok: true, rev: cur.rev, file: slot.file } // already there (rule 19)
+    }
 
     // Rule 14a: the board the save names, by its revision, whichever way it came.
     const fromBase = cur.kind === 'file' && cur.rev === req.base && cur.read.ok ? cur.read : null
@@ -578,51 +1336,55 @@ export class Vault {
       throw e
     }
     await this.step('temp')
-    let file: string
-    // Rule 14 again, just before the move and before every retry of it: a board that arrived since
-    // the check (a sync tool holding the file while it writes another computer's version) is never
-    // replaced. The save is refused as a conflict and the board that arrived is recorded.
-    const changed = async (): Promise<SaveAnswer> => {
-      fs.rmSync(temp, { force: true })
-      const now = await this.refresh()
-      return (now.kind === 'busy' ? null : this.mismatch(now, req.base, mine)) ?? { ok: false, error: 'conflict', outside: true }
-    }
-    if (cur.kind === 'file') {
-      file = cur.file
-      const target = path.join(this.boards, file)
+    let target: Slot
+    if (slot && cur.kind === 'file') {
+      target = slot
+      const file = slot.file
+      const full = path.join(this.boards, file)
+      // Rule 14 again, just before the move and before every retry of it: a board that arrived since
+      // the check (a sync tool holding the file while it writes another computer's version) is never
+      // replaced. The save is refused as a conflict and the board that arrived is recorded.
       const unchanged = (): boolean | null => {
         try {
-          const bytes = readOrNull(target)
+          const bytes = readOrNull(full)
           return bytes !== null && sha256(bytes) === cur.rev
         } catch (e) {
           if (isHeld(e)) return null
           throw e
         }
       }
-      const moved = await replaceWithRetry(temp, target, this.waitMs, unchanged)
-      if (moved === 'changed') return changed()
+      const moved = await replaceWithRetry(temp, full, this.waitMs, unchanged)
+      if (moved === 'changed') {
+        fs.rmSync(temp, { force: true })
+        const now = await this.refresh(slot)
+        if (now.kind === 'none') return Vault.GONE
+        return (now.kind === 'busy' ? null : this.mismatch(slot, now, req.base, mine)) ?? Vault.GONE
+      }
       if (moved === 'busy') {
         fs.rmSync(temp, { force: true })
         return { ok: false, error: 'busy', file }
       }
     } else {
-      // A board file is created only where none is: one that appeared since the check is not passed over.
-      if (firstBoardFile(this.boards) !== undefined) return changed()
-      file = boardFileName(board.title, new Set(listNames(this.boards)))
-      let placed: boolean
-      try {
-        placed = writingIn(this.boards, () => placeNew(temp, path.join(this.boards, file)))
-      } catch (e) {
-        if (!(e instanceof CannotWriteError)) throw e
+      // Rule 14 again, and B4a: a file holding this board's id that arrived since the check (a sync tool
+      // bringing the same board from another computer) makes this a save to that file, which expected
+      // no board there: a conflict, and the board that arrived is recorded.
+      const arrived = this.fileHolding(meta.id)
+      if (arrived !== null) {
         removeQuietly(temp)
-        return this.cannotWrite(e)
+        const there = this.slot(arrived)
+        return this.serial(there, async () => {
+          const now = await this.refresh(there)
+          return (now.kind === 'file' ? this.mismatch(there, now, null, mine) : null) ?? { ok: false, error: 'conflict', outside: true }
+        })
       }
-      if (!placed) return changed()
+      const placed = this.placeNamed(temp, board.title)
+      if (typeof placed !== 'string') return placed
+      target = this.slot(placed)
     }
     flushDir(this.boards)
-    const hist = this.hist?.file === file ? this.hist : (this.hist = this.openHistory(file))
+    const hist = this.historyOf(target, meta.id)
     const end = this.endOf(hist)
-    this.cur = { kind: 'file', file, rev: req.rev, text, read: { ok: true, board, meta } }
+    target.cur = { kind: 'file', rev: req.rev, text, read: { ok: true, board, meta } }
     await this.step('move')
 
     // Rules 20 to 23: the operations given, when they take the history's end to this board; otherwise its own comparison.
@@ -640,11 +1402,59 @@ export class Vault {
     }
     ops ??= diffBoards(end, board)
     const author: EntryAuthor = req.author?.kind === 'yuriful' && req.author.why === 'import' ? { kind: 'yuriful', why: 'import' } : { kind: 'person', device: this.device }
-    const at = typeof req.at === 'number' && Number.isFinite(req.at) ? req.at : Date.now()
+    const at = typeof req.at === 'number' && Number.isFinite(req.at) ? req.at : this.now()
     const recorded = ops.length > 0 && this.append(hist, { at, author, rev: req.rev, ops }, board)
     await this.step('history')
     if (recorded) this.writeCopy(hist, text)
+    const before = target.file
+    const file = this.followTitle(target, board.title, hist)
+    // Point 4 of 4c: before the answer, so a tab that shows "Saved" has its reading file in place.
+    // Point 6: a rename takes Yuriful's reading file from the old name first (a change of case is the same file on Windows and macOS).
+    if (file !== before) removeReading(this.boards, before, this.device)
+    this.putReadingRight(file, { ok: true, board, meta })
     await this.step('answer')
     return { ok: true, rev: req.rev, file }
+  }
+
+  /**
+   * B4 and B35: `temp` placed in `boards/` as a new board file named from `title` (rule 11), only where
+   * no file is: a name taken since the folder was read is passed over for the next free one. The
+   * file's name, or the refusal, with `temp` removed.
+   */
+  private placeNamed(temp: string, title: string): string | SaveRefusal {
+    for (let tries = 0; tries < 20; tries++) {
+      const name = boardFileName(title, new Set(listNames(this.boards)))
+      try {
+        if (writingIn(this.boards, () => placeNew(temp, path.join(this.boards, name)))) return name
+      } catch (e) {
+        if (!(e instanceof CannotWriteError)) throw e
+        removeQuietly(temp)
+        return this.cannotWrite(e)
+      }
+    }
+    removeQuietly(temp)
+    return { ok: false, error: 'unstorable', detail: `No free name for the board ${title} in boards.` }
+  }
+
+  /**
+   * B20 and B21: once a save is written, the board's file is named after its title. A name that is
+   * right for the title (`isNamedAfter`) is kept. Otherwise the file is renamed to what
+   * `boardFileName` gives among the other files of `boards/` (its own file is not in its own way, and
+   * the bin is in nobody's), and this computer's record of its history follows in the same step
+   * (B24). A rename the folder refuses leaves the old name; the next save that is written tries again.
+   */
+  private followTitle(slot: Slot, title: string, hist: History): string {
+    const own = slot.file
+    if (isNamedAfter(own, title)) return own
+    const name = boardFileName(title, new Set(listNames(this.boards).filter((n) => n !== own)))
+    try {
+      fs.renameSync(path.join(this.boards, own), path.join(this.boards, name))
+    } catch {
+      return own // B21: held by another program, or refused by the folder
+    }
+    flushDir(this.boards)
+    this.moveSlot(slot, name)
+    this.follow(hist.key, hist.id, name)
+    return name
   }
 }

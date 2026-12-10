@@ -5,16 +5,32 @@
  *
  * Every route is under `/api/` and answers only a request rule 28 allows:
  *
- * - `GET  /api/vault`            what this vault is (`VaultInfo`).
- * - `GET  /api/board`            the board, for a load (`LoadAnswer`).
- * - `GET  /api/assets/<file>`    one image file's bytes, exactly as stored.
- * - `PUT  /api/assets/<id>`       a new image, before the save that names it: an `ImageUpload` as one
- *                                 line of JSON, a line feed, then the image's bytes exactly as they are.
- * - `POST /api/save`             a save (`SaveRequest`), answered with `SaveAnswer`.
+ * - `GET  /api/vault`                    what this vault is (`VaultInfo`).
+ * - `GET  /api/boards`                   every board in the folder (`BoardList`, Slice 3 plan, B8 to B10).
+ * - `GET  /api/boards/<file>`            one board, for a load (`LoadAnswer`).
+ * - `POST /api/boards/<file>/save`       a save (`SaveRequest`), answered with `SaveAnswer`.
+ * - `POST /api/boards/new/save`          the first save of a new board, with `base: null` (B4, B4a).
+ * - `GET  /api/assets/<file>`            one image file's bytes, exactly as stored.
+ * - `PUT  /api/assets/<id>?board=<file>` a new image, before the save that names it, for that board or
+ *                                        for `new`: an `ImageUpload` as one line of JSON, a line feed,
+ *                                        then the image's bytes exactly as they are.
+ * - `POST /api/boards/<file>/rename`     `{ id, title }`: the title changed as a save, then the file follows it (B19 to B23).
+ * - `POST /api/boards/<file>/duplicate`  `{ id }`: a copy of the board as saved, under a new id (B35).
+ * - `POST /api/boards/<file>/delete`     `{ id }`: the board into this computer's bin (B27).
+ * - `POST /api/bin/<bin>/restore`        a board out of the bin (B30).
+ * - `GET  /api/find?q=<words>`           what the board list's search found (`FindAnswer`, Slice 4 step 4e).
+ *
+ * The four actions answer `ActionAnswer`. Rename, duplicate and delete carry an `ActionRequest`: the
+ * id of the board the list's row showed, so that a row left showing a file another board has taken
+ * since is refused (`other-board`) rather than acting on that board.
+ *
+ * `<file>` is a board file's whole name (`Moodboard.board.jsonl`), encoded as a path segment. A name
+ * that is not a plain board file name is refused with 400 before anything is read.
  */
 import type { EntryAuthor } from './boardStore.ts'
 import type { Op } from '../model/ops.ts'
 import type { CompactOp } from '../model/opsCompact.ts'
+import type { Hit } from '../model/reading/find.ts'
 
 export const VAULT_API_FORMAT = 1
 
@@ -24,9 +40,51 @@ export interface VaultInfo {
   folder: string
   /** The device this server runs as (rule 22). */
   device: string
-  /** The board this vault opens (the first board file in name order), or null when there is none. `busy`: another program holds it, so it could not be read (rule 24). */
-  board: { file: string; rev: string; id: string | null; state: 'ok' | 'newer' | 'unreadable' } | { file: string; rev: null; id: null; state: 'busy' } | null
 }
+
+/** What a save or an image names for a board that has no file yet (B4). A board file is never named `new`: it ends in `.board.jsonl`. */
+export const NEW_BOARD = 'new'
+
+/**
+ * One board file in the list (B8 to B10). `changed`: when the file was last written, in milliseconds
+ * since the epoch. `id` and `title` are null unless the board can be read (`ok`); `busy`: another
+ * program held the file as the list was read.
+ */
+export interface BoardRow {
+  file: string
+  id: string | null
+  title: string | null
+  changed: number
+  state: 'ok' | 'newer' | 'unreadable' | 'busy'
+}
+
+/** A board in this computer's bin (step 3b). `bin` is the bin file's name. */
+export interface DeletedRow {
+  bin: string
+  title: string
+  deleted: number
+}
+
+/** The answer to `GET /api/boards`: most recently changed first, two of one time in file-name order. */
+export interface BoardList {
+  boards: BoardRow[]
+  deleted: DeletedRow[]
+}
+
+/**
+ * The answer to `GET /api/find?q=<words>` (Slice 4 step 4e, point 1): at most `FIND_PAGE_LIMIT` hits
+ * in the order of R24, `more` when more were found, and the files of the boards that could not be
+ * read, in file-name order.
+ */
+export interface FindAnswer {
+  ok: true
+  hits: Hit[]
+  more: boolean
+  notSearched: string[]
+}
+
+/** How many hits the board list's search gives at most (R42). */
+export const FIND_PAGE_LIMIT = 50
 
 /**
  * The answer to `GET /api/vault` (rule 28a): what the vault is, and `vault`, the key of this folder
@@ -47,7 +105,8 @@ export interface OtherVaultAnswer {
 }
 
 export type LoadAnswer =
-  | { state: 'empty'; device: string }
+  /** No board file of that name is in `boards/`. */
+  | { state: 'gone'; device: string }
   | { state: 'newer' | 'unreadable'; device: string; detail: string }
   /** Another program held the board file for the whole wait, so it could not be read (rule 24). */
   | { state: 'busy'; device: string; file: string }
@@ -76,6 +135,11 @@ export interface HistoryLine {
  */
 export interface SaveRequest {
   base: string | null
+  /**
+   * The board's own id ("A save says which board it is for"): when the file named is not there, or
+   * holds another board, the board is looked for by this id. Absent: by the file name alone.
+   */
+  id?: string
   mine?: string[]
   rev: string
   ops?: CompactOp[]
@@ -99,6 +163,27 @@ export type SaveAnswer =
   /** Rule W1: the folder refused a write the save or image needed; nothing of the board was written. Sent with status 507. */
   | CannotWriteAnswer
   | { ok: false; error: 'bad-request'; detail: string }
+  /** B32: the board lies in this computer's bin and not in `boards/`. Nothing was written. Sent with status 410. */
+  | { ok: false; error: 'deleted' }
+
+/**
+ * What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the
+ * bin), a refusal of a save's kinds, or `other-board`: the file a rename, duplicate or delete named
+ * holds a board whose id is not the request's `id`, and nothing was changed (sent with status 409).
+ */
+export type ActionAnswer =
+  | { ok: true; file: string }
+  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+  | { ok: false; error: 'other-board' }
+
+/**
+ * The body of a rename, duplicate or delete: `id` is the id the list's row had, or null when it had
+ * none (a row that is `busy` or `unreadable`). A rename's also carries the new `title`.
+ */
+export interface ActionRequest {
+  id: string | null
+  title?: string
+}
 
 /**
  * Rule W2: what stopped a write, told apart by the code the system gave: `permission` for `EACCES`,
@@ -124,6 +209,8 @@ export interface ImageUpload {
   name: string
   type: string
   base: string | null
+  /** The board's own id, as in `SaveRequest`. */
+  id?: string
   mine?: string[]
   ids: string[]
 }
