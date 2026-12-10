@@ -23,6 +23,7 @@ export {
   utf8ByteLength,
 } from './noteMarkdown.ts'
 
+export type { NoteReadOptions } from './types.ts'
 export { blocksToNoteDoc, noteDocToBlocks, noteDocToPlainText, stripFrameLinks, writeNoteMarkdown } from './noteWrite.ts'
 
 export { mergeNoteLines } from './noteMerge.ts'

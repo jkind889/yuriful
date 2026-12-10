@@ -641,3 +641,69 @@ describe('T3, T5, T6, T9, T10: made, "after", note cards, what a placed item avo
     expect(resolveItems(proposal.items, proposal, joined, makeSizer(60), makeIdGen())).toEqual([])
   })
 })
+
+// ---- Fix round: F5 later rows see what earlier rows did ----------------------------------------
+
+describe('F5: later rows see what earlier rows did', () => {
+  const resolveAll = (board: ReturnType<typeof makeBoard>, draft: Parameters<typeof readDraft>[0], sizer = makeSizer()) => {
+    const read = readDraft(draft, makeDraftContext(board))
+    if (!read.ok) throw new Error(read.refusals.join('; '))
+    const proposal = makeProposal(read.items)
+    return resolveItems(proposal.items, proposal, board, sizer, makeIdGen())
+  }
+
+  it('F5: after a resize that doubles a picture, a card below its caption goes below the caption’s new place', () => {
+    const im = makeImage('im', { left: 0, top: 0, sourceWidth: 200, sourceHeight: 100 })
+    const cap = makeCompactText('cap', { captionOf: 'im', left: 0, top: 106, width: 200, fontSize: 16, drawnHeight: 30 })
+    const board = makeBoard({ objects: [im, cap] })
+    const resolved = resolveAll(board, [
+      { kind: 'resize', item: 'im', times: 2 },
+      { kind: 'add-text', words: 'Under the caption', place: { below: 'cap' } },
+    ])
+    const card = resolved[1] as ResolvedAddText
+    // The caption sits under the doubled picture: 200 tall, then the caption gap
+    expect(card.box.top).toBeGreaterThan(200 + 30)
+    const capTop = card.box.top - PLACE_GAP - 30
+    expect(capTop).toBeGreaterThanOrEqual(200)
+    expect(card.box.left).toBe(0)
+  })
+
+  it('F5: after a frame moves, its picture’s caption is counted once, and a card below that caption lands right under it', () => {
+    const f = makeFrame('f', { name: 'Spread', left: 0, top: 0, width: 400, height: 400 })
+    const p = makeImage('p', { frameId: 'f', left: 40, top: 40, sourceWidth: 200, sourceHeight: 100 })
+    const c = makeCompactText('c', { frameId: 'f', captionOf: 'p', left: 40, top: 146, width: 200, fontSize: 16, drawnHeight: 30 })
+    const q = makeImage('q', { left: 1000, top: 0, sourceWidth: 100, sourceHeight: 100 })
+    const board = makeBoard({ frames: [f], objects: [p, c, q] })
+    const resolved = resolveAll(board, [
+      { kind: 'move', items: ['f'], place: { beside: 'q' } },
+      { kind: 'add-text', words: 'Under the caption', place: { below: 'c' } },
+    ])
+    const moved = (resolved[0] as ResolvedMove).moves[0]!
+    const dx = moved.left - 0
+    const dy = moved.top - 0
+    const card = resolved[1] as ResolvedAddText
+    expect({ x: card.box.left, y: card.box.top }).toEqual({ x: 40 + dx, y: 176 + dy + PLACE_GAP })
+  })
+
+  it('F5: a text resized to a width, and a text given new words, are measured again, and what goes below them sees it', () => {
+    const sizer = makeSizer()
+    const long = 'A sentence long enough to wrap onto several lines once the card is made narrow'
+    const t = makeCompactText('t', { text: long, left: 0, top: 0, width: 400, fontSize: 20, drawnHeight: sizer.textHeight(makeCompactText('x', { text: long, width: 400, fontSize: 20 })) })
+    const u = makeCompactText('u', { text: 'Short', left: 1000, top: 0, width: 300, fontSize: 20, drawnHeight: 28 })
+    const board = makeBoard({ objects: [t, u] })
+    const resolved = resolveAll(board, [
+      { kind: 'resize', item: 't', width: 120 },
+      { kind: 'add-text', words: 'Below the narrow card', place: { below: 't' } },
+      { kind: 'words', item: 'u', words: long },
+      { kind: 'add-text', words: 'Below the longer card', place: { below: 'u' } },
+    ], sizer)
+    const narrowHeight = sizer.textHeight({ ...t, width: 120 })
+    expect(narrowHeight).toBeGreaterThan(t.drawnHeight!)
+    const resize = resolved[0] as { box: Rect }
+    expect(resize.box.bottom - resize.box.top).toBe(narrowHeight)
+    expect((resolved[1] as ResolvedAddText).box.top).toBe(narrowHeight + PLACE_GAP)
+    const longerHeight = sizer.textHeight({ ...u, text: long })
+    expect(longerHeight).toBeGreaterThan(28)
+    expect((resolved[3] as ResolvedAddText).box.top).toBe(longerHeight + PLACE_GAP)
+  })
+})

@@ -5,8 +5,10 @@ import { frameNameOf } from '../reading/boardToMarkdown.ts'
 import { captionPlacement } from '../captions.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
 import { lcsStringMatches } from '../notes/noteMerge.ts'
+import { STAND_IN_IMAGE } from '../sizes.ts'
 import { plainTextOf, withBlocks } from '../textDoc.ts'
-import type { BlockNode, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
+import type { BlockNode, FontId, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
+import { anchorId } from '../vaultNames.ts'
 import type { Rect } from '../viewport.ts'
 import type { AddFrameItem, AddImageItem, AddTextItem, Place, PositionSaw, Proposal, ProposalItem } from './types.ts'
 import { carryLooks } from './carry.ts'
@@ -177,11 +179,14 @@ export function labelOf(item: ProposalItem, id: string): string | undefined {
   return labels && Object.prototype.hasOwnProperty.call(labels, id) ? labels[id] : undefined
 }
 
+/** The width a picture is shown at: its crop or source width (the stand-in when unknown) times its scale. */
+export const shownWidthOf = (rec: ImageRecord): number => (rec.crop?.width ?? rec.sourceWidth ?? STAND_IN_IMAGE.width) * Math.abs(rec.scaleX)
+
 /** The font size of a new text and a new caption at 100% zoom (`Editor.newTextFontSize`). */
 export const NEW_TEXT_FONT_SIZE = 24
 
 /** A new caption of an image, as `Editor.editCaption` makes one: below it, the image's width, no paper; `words` are Markdown (A5). */
-export function newCaption(id: string, image: ImageRecord, imageBounds: Rect, words: string): TextRecord {
+export function newCaption(id: string, image: ImageRecord, imageBounds: Rect, words: string, frames: readonly Pick<FrameRecord, 'id'>[]): TextRecord {
   const placement = captionPlacement(imageBounds, undefined, { fontSize: NEW_TEXT_FONT_SIZE, width: 0, height: 0 })
   const base: TextRecord = {
     id,
@@ -194,7 +199,21 @@ export function newCaption(id: string, image: ImageRecord, imageBounds: Rect, wo
     captionOf: image.id,
     ...(image.frameId !== undefined && { frameId: image.frameId }),
   }
-  return withBlocks(base, noteDocToBlocks(readNoteMarkdown(words)))
+  return withBlocks(base, cardBlocks(words, undefined, frames))
+}
+
+/**
+ * A board card's Markdown words as blocks (A5, F3): what the note reader gives, where a `[words](#^anchor)`
+ * link, as the reading Markdown writes a link to a frame, is a link to that frame of `frames`. An anchor
+ * that names no frame is pushed to `missed` (the reader then keeps that block as it was written).
+ */
+export function cardBlocks(words: string, font: FontId | undefined, frames: readonly Pick<FrameRecord, 'id'>[], missed?: string[]): BlockNode[] {
+  const frameLink = (anchor: string) => {
+    const id = frames.find((f) => anchorId(f.id) === anchor)?.id
+    if (id === undefined) missed?.push(anchor)
+    return id
+  }
+  return noteDocToBlocks(readNoteMarkdown(words, { frameLink }), font)
 }
 
 /**
@@ -203,9 +222,9 @@ export function newCaption(id: string, image: ImageRecord, imageBounds: Rect, wo
  * exactly. The changed or new blocks between two kept ones are what the note reader gives, with underline
  * and fonts carried word by word from the blocks they stand in for (`carryLooks`).
  */
-export function mergedBlocks(rec: TextRecord, words: string): BlockNode[] {
+export function mergedBlocks(rec: TextRecord, words: string, frames: readonly Pick<FrameRecord, 'id'>[]): BlockNode[] {
   const current = blocksOfText(rec)
-  const proposed = noteDocToBlocks(readNoteMarkdown(words), rec.font)
+  const proposed = cardBlocks(words, rec.font, frames)
   const key = (b: BlockNode) => blocksToMarkdown([b], { headingShift: 0 }).lines.join('\n')
   const matches = lcsStringMatches(current.map(key), proposed.map(key))
   const out: BlockNode[] = []
@@ -213,14 +232,20 @@ export function mergedBlocks(rec: TextRecord, words: string): BlockNode[] {
   for (let k = 1; k < bounds.length; k++) {
     const [c0, p0] = bounds[k - 1]!
     const [c1, p1] = bounds[k]!
-    if (p1 > p0 + 1) out.push(...carryLooks(current.slice(c0 + 1, c1), proposed.slice(p0 + 1, p1)))
+    const was = current.slice(c0 + 1, c1)
+    if (p1 > p0 + 1) out.push(...carryLooks(was, proposed.slice(p0 + 1, p1)))
+    // F9: blank paragraphs between lines the agent left alone are not in the Markdown it read; keep them.
+    else if (was.every(isBlankParagraph)) out.push(...was)
     if (k < bounds.length - 1) out.push(current[c1]!)
   }
   return out
 }
 
 /** `rec` with the Markdown `words` merged in by A5. */
-export const withWords = (rec: TextRecord, words: string): TextRecord => withBlocks(rec, mergedBlocks(rec, words))
+export const withWords = (rec: TextRecord, words: string, frames: readonly Pick<FrameRecord, 'id'>[]): TextRecord => withBlocks(rec, mergedBlocks(rec, words, frames))
+
+/** A paragraph with no words: an empty line the person left between paragraphs. */
+const isBlankParagraph = (b: BlockNode) => b.type === 'paragraph' && (b.content ?? []).length === 0
 
 /** A deep copy of a JSON value, every object a plain one, with keys defined rather than assigned (so `__proto__` stays a key). */
 export function copyJson<T>(value: T): T {

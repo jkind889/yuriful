@@ -7,6 +7,7 @@ import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../doc.ts'
 import { MIN_FRAME_SIZE } from '../frames.ts'
 import { clone, createRng, makeBoard, makeCaption, makeCompactText, makeFrame, makeImage } from '../opsRules.testkit.ts'
 import { MAX_TEXT_LENGTH } from '../textDoc.ts'
+import { paperPad } from '../paper.ts'
 import type { TextRecord } from '../types.ts'
 import { parseProposal, readDraft } from './draft.ts'
 import type { DraftImage } from './draft.ts'
@@ -628,5 +629,77 @@ describe('Never throws: readDraft and parseProposal on rubbish (seeded)', () => 
       }
     }
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+})
+
+// ---- Fix round: F7 size limits, F8 wires -----------------------------------------------------
+
+describe('F7/F8: the editor’s size limits, and wires', () => {
+  const one = (board: Parameters<typeof makeDraftContext>[0], change: DraftChange) => readDraft([change], makeDraftContext(board))
+
+  it('F7: a frame’s sides are at least MIN_FRAME_SIZE, by times and by width, at the boundary', () => {
+    const board = makeBoard({ frames: [makeFrame('f', { name: 'Wide', left: 0, top: 0, width: 100, height: 50 })] })
+    expect(one(board, { kind: 'resize', item: 'f', times: MIN_FRAME_SIZE / 50 }).ok).toBe(true)
+    expect(one(board, { kind: 'resize', item: 'f', times: (MIN_FRAME_SIZE - 0.5) / 50 })).toEqual({
+      ok: false,
+      refusals: [`Change 1: “Wide” cannot be made that small: a frame's sides are at least ${MIN_FRAME_SIZE}.`],
+    })
+    expect(one(board, { kind: 'resize', item: 'f', width: 2 * MIN_FRAME_SIZE }).ok).toBe(true) // height 24
+    expect(one(board, { kind: 'resize', item: 'f', width: 2 * MIN_FRAME_SIZE - 1 })).toEqual({
+      ok: false,
+      refusals: [`Change 1: “Wide” cannot be made that small: a frame's sides are at least ${MIN_FRAME_SIZE}.`],
+    })
+  })
+
+  it('F7: a text’s size stays from MIN_FONT_SIZE to MAX_FONT_SIZE and its width holds a word, at each boundary', () => {
+    const t = makeCompactText('t', { text: 'Words', fontSize: 20, width: 240 })
+    const big = makeCompactText('big', { text: 'Big', fontSize: 40, width: 240, left: 600 })
+    const board = makeBoard({ objects: [t, big] })
+    expect(one(board, { kind: 'resize', item: 't', times: MIN_FONT_SIZE / 20 }).ok).toBe(true)
+    expect(one(board, { kind: 'resize', item: 't', times: (MIN_FONT_SIZE - 0.2) / 20 })).toEqual({
+      ok: false,
+      refusals: [`Change 1: “Words” cannot be made that small: text is at least ${MIN_FONT_SIZE} in size.`],
+    })
+    expect(one(board, { kind: 'resize', item: 'big', times: MAX_FONT_SIZE / 40 }).ok).toBe(true)
+    const bigger = makeBoard({ objects: [{ ...big, fontSize: 41 }] })
+    expect(one(bigger, { kind: 'resize', item: 'big', times: 10 })).toEqual({
+      ok: false,
+      refusals: [`Change 1: “Big” cannot be made that large: text is at most ${MAX_FONT_SIZE} in size.`],
+    })
+    const least = 20 + 2 * paperPad(t).x
+    expect(one(board, { kind: 'resize', item: 't', width: least }).ok).toBe(true)
+    expect(one(board, { kind: 'resize', item: 't', width: least - 0.5 })).toEqual({
+      ok: false,
+      refusals: [`Change 1: “Words” cannot be made that narrow: it needs at least ${least} for a word.`],
+    })
+  })
+
+  it('F7: a picture is refused a size the board could not keep; the editor has no other limit for pictures', () => {
+    const board = makeBoard({ objects: [makeImage('im', { sourceWidth: 300, sourceHeight: 200 })] })
+    expect(one(board, { kind: 'resize', item: 'im', width: 5e-324 })).toEqual({
+      ok: false,
+      refusals: ['Change 1: asset-im cannot be made that small: a picture that small could not be saved.'],
+    })
+    expect(one(board, { kind: 'resize', item: 'im', width: 1 }).ok).toBe(true)
+    expect(one(board, { kind: 'resize', item: 'im', times: 0.1 }).ok).toBe(true)
+    expect(one(board, { kind: 'resize', item: 'im', width: 1_000_000 }).ok).toBe(true)
+  })
+
+  it('F8: a change aimed at a wire says what a wire cannot do', () => {
+    const { board, notes, images } = makeProposalBoard()
+    const ctx = makeDraftContext(board, notes, images)
+    const cases: Array<[DraftChange, string]> = [
+      [{ kind: 'delete', item: 'w1' }, 'A wire cannot be deleted in a proposal.'],
+      [{ kind: 'move', items: ['w1'], place: { in: 'f1' } }, 'A wire cannot be moved in a proposal.'],
+      [{ kind: 'resize', item: 'w1', times: 2 }, 'A wire cannot be resized in a proposal.'],
+      [{ kind: 'words', item: 'w1', words: 'Hello' }, 'A wire has no words.'],
+      [{ kind: 'caption', image: 'w1', words: 'Hello' }, 'A wire cannot have a caption.'],
+      [{ kind: 'add-text', words: 'Hello', place: { below: 'w1' } }, 'Nothing can be placed against a wire.'],
+      [{ kind: 'add-text', words: 'Hello', place: { in: 'w1' } }, 'A wire is not a frame.'],
+      [{ kind: 'add-wire', from: 'w1', to: 'f1' }, 'A wire is not a frame.'],
+    ]
+    for (const [change, sentence] of cases) {
+      expect(readDraft([change], ctx), change.kind).toEqual({ ok: false, refusals: [`Change 1: ${sentence}`] })
+    }
   })
 })

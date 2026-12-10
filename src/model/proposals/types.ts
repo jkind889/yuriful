@@ -117,6 +117,8 @@ export type ResizeItem = ProposalItemBase &
   }
 
 export interface WordsItem extends ProposalItemBase {
+  /** For a note card: the card's own words as Markdown when the agent saw them; `saw` is then the file's (F2). */
+  sawCard?: string
   kind: 'words'
   item: string
   /** Proposed Markdown words (A5). */
@@ -132,6 +134,11 @@ export interface DeleteItem extends ProposalItemBase {
   saw: ObjectRecord
   /** For a note card whose file existed at draft time, the file's words as the agent saw them (A6). */
   sawNoteWords?: string
+  /**
+   * For a picture: its caption as the agent saw it, which goes with it (F1); `null` when it had none. Absent
+   * when the caption was locked: Accept leaves a locked caption behind, so changes to it do not matter.
+   */
+  sawCaption?: TextRecord | null
 }
 
 export interface CaptionItem extends ProposalItemBase {
@@ -217,13 +224,19 @@ export interface ResolvedAddText extends ResolvedItemBase {
   kind: 'add-text'
   record: TextRecord
   box: Rect
+  /** The frame its place named with "in" (A18): it belongs to that frame however the board is when accepted. */
+  placedIn?: string
 }
 
 export interface ResolvedAddImage extends ResolvedItemBase {
   kind: 'add-image'
   record: ImageRecord
   caption?: TextRecord
+  /** The caption's measured height (F5, F6). */
+  captionHeight?: number
   box: Rect
+  /** The frame its place named with "in" (A18). */
+  placedIn?: string
 }
 
 export interface ResolvedAddFrame extends ResolvedItemBase {
@@ -240,6 +253,8 @@ export interface ResolvedAddWire extends ResolvedItemBase {
 export interface ResolvedMove extends ResolvedItemBase {
   kind: 'move'
   moves: ResolvedMoveTarget[]
+  /** The frame its place named with "in" (A18). */
+  placedIn?: string
 }
 
 export interface ResolvedResize extends ResolvedItemBase {
@@ -253,6 +268,8 @@ export interface ResolvedWords extends ResolvedItemBase {
   kind: 'words'
   id: string
   words: string
+  /** The text's box with the new words, measured by the sizer (F5). */
+  box?: Rect
 }
 
 export interface ResolvedDelete extends ResolvedItemBase {

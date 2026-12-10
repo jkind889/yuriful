@@ -660,11 +660,14 @@ export function randomEdit(rng: Rng, board: BoardState, forcedGroup?: A6Group): 
 /**
  * Generates a guaranteed-valid `DraftChange[]` against `board` for seeded property tests.
  * Targets are kept disjoint from deleted items so accepting the whole batch is always well-defined.
+ * With `overlap`, rows also overlap (F6): two or more rows on one item (a move, then a resize, then words or
+ * two captions), and a move of a frame followed by a card placed below something in that frame.
  */
 export function generateValidDraft(
   rng: Rng,
   board: BoardState,
   images: ReadonlyMap<string, { asset: string; width: number; height: number }>,
+  opts: { overlap?: boolean } = {},
 ): DraftChange[] {
   const changes: DraftChange[] = []
   const unlockedFrames = board.frames.filter((f) => !f.locked)
@@ -783,6 +786,40 @@ export function generateValidDraft(
     const cap = captionByImage.get(target.id)
     if (cap) usedTargets.add(cap.id)
     changes.push({ kind: 'caption', image: target.id, words: `Caption ${rng.int(1, 999)}` })
+  }
+
+  if (opts.overlap) {
+    const isCaption = (o: ObjectRecord) => o.type === 'text' && o.captionOf !== undefined
+    // Several rows on one item: a move, a resize, then words (a text) or two captions (a picture)
+    const fresh = unlockedNonCaptions.filter((o) => !usedTargets.has(o.id))
+    if (fresh.length > 0) {
+      const x = rng.pick(fresh)
+      const refs = board.objects.filter((o) => o.id !== x.id && !isCaption(o))
+      usedTargets.add(x.id)
+      const cap = x.type === 'image' ? captionByImage.get(x.id) : undefined
+      if (cap) usedTargets.add(cap.id)
+      if (refs.length > 0) changes.push({ kind: 'move', items: [x.id], place: rng.chance(0.5) ? { below: rng.pick(refs).id } : { beside: rng.pick(refs).id } })
+      const times = x.type === 'text' ? (x.fontSize * 1.2 <= MAX_FONT_SIZE ? 1.2 : 1) : 1.25
+      changes.push({ kind: 'resize', item: x.id, times })
+      if (x.type === 'text' && !x.noteFile) changes.push({ kind: 'words', item: x.id, words: `Twice **edited** ${rng.int(1, 999)}` })
+      if (x.type === 'image' && (!cap || !cap.locked)) {
+        changes.push({ kind: 'caption', image: x.id, words: `First caption ${rng.int(1, 999)}` })
+        changes.push({ kind: 'caption', image: x.id, words: `Second caption ${rng.int(1, 999)}` })
+      }
+    }
+    // A frame moved away, and a card placed below something that was in it
+    const held = unlockedFrames.filter((f) => !usedTargets.has(f.id) && board.objects.some((o) => o.frameId === f.id && !isCaption(o)))
+    if (held.length > 0) {
+      const f = rng.pick(held)
+      const outside = board.objects.filter((o) => o.frameId !== f.id && !isCaption(o))
+      if (outside.length > 0) {
+        usedTargets.add(f.id)
+        const member = rng.pick(board.objects.filter((o) => o.frameId === f.id && !isCaption(o)))
+        usedTargets.add(member.id)
+        changes.push({ kind: 'move', items: [f.id], place: { beside: rng.pick(outside).id } })
+        changes.push({ kind: 'add-text', words: `Below ${rng.int(1, 999)}`, place: { below: member.id } })
+      }
+    }
   }
 
   // Delete one unlocked image or text not touched by earlier changes

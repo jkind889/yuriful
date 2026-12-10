@@ -87,7 +87,22 @@ function deleteStatus(item: DeleteItem, board: BoardState, noteWords: (file: str
   if (differs(LOOK_FIELDS)) return outOfDate(`${name} was restyled since.`)
   if (differs(PICTURE_FIELDS)) return outOfDate(`${name}'s picture was replaced since.`)
   if (differs(CAPTION_FIELDS)) return outOfDate(`${name}'s caption was changed since.`)
+  // F1: a picture's caption goes with it, so it is the picture's fifth group: added, removed or changed.
+  if (rec.type === 'image' && item.sawCaption !== undefined) {
+    const caption = captionOfImage(board, rec.id)
+    const saw = item.sawCaption
+    if (!caption || !saw) return caption || saw ? outOfDate(`${name}'s caption was changed since.`) : { state: 'pending' }
+    if (caption.locked && !saw.locked) return outOfDate(`${name}'s caption was locked since.`)
+    if (caption.id !== saw.id || !valuesEqual(comparedOf(caption), comparedOf(saw))) return outOfDate(`${name}'s caption was changed since.`)
+  }
   return { state: 'pending' }
+}
+
+/** The fields A6 compares, without those it never does (`code`, `frameId`, `drawnHeight`) and `locked`, checked apart. */
+function comparedOf(rec: ObjectRecord): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...rec }
+  for (const k of ['code', 'frameId', 'drawnHeight', 'locked']) delete out[k]
+  return out
 }
 
 function safeNoteWords(noteWords: (file: string) => string | null, file: string): string | null {
@@ -156,9 +171,18 @@ export function statusOf(
       const rec = board.objects.find((o) => o.id === item.item)
       if (!rec || rec.type !== 'text') return outOfDate(`${name} is gone.`)
       if (rec.locked) return outOfDate(`${name} was locked since.`)
-      const current = rec.noteFile !== undefined ? safeNoteWords(noteWords, rec.noteFile) : markdownOfText(rec)
-      if (current === null) return outOfDate(`${rec.noteFile} is missing, so its words cannot be changed.`)
-      return current === item.saw ? { state: 'pending' } : outOfDate(`${name} was edited since.`, current)
+      if (rec.noteFile === undefined) {
+        const current = markdownOfText(rec)
+        return current === item.saw ? { state: 'pending' } : outOfDate(`${name} was edited since.`, current)
+      }
+      const file = safeNoteWords(noteWords, rec.noteFile)
+      if (file === null) return outOfDate(`${rec.noteFile} is missing, so its words cannot be changed.`)
+      // F2: the card's own words may be newer than the file; either changing puts the item out of date,
+      // and when the card's changed, they are the person's words shown beside the proposed ones.
+      const card = markdownOfText(rec)
+      const cardChanged = item.sawCard !== undefined && card !== item.sawCard
+      if (cardChanged) return outOfDate(`${name} was edited since.`, card)
+      return file === item.saw ? { state: 'pending' } : outOfDate(`${name} was edited since.`, file)
     }
     case 'delete':
       return deleteStatus(item, board, noteWords, imageFiles)

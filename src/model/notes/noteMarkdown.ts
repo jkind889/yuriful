@@ -13,7 +13,7 @@ import { gfmTaskListItem } from 'micromark-extension-gfm-task-list-item'
 import { MAX_BLOCK_DEPTH, MAX_LIST_START, MAX_NODES, MAX_TEXT_LENGTH } from '../textDoc.ts'
 import type { FontId } from '../types.ts'
 import { MAX_NOTE_BYTES, isHardBreak } from './types.ts'
-import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline, NoteListItem, NoteRun, NoteTaskItem, SourceSpan } from './types.ts'
+import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline, NoteListItem, NoteReadOptions, NoteRun, NoteTaskItem, SourceSpan } from './types.ts'
 
 /** Pure real-Markdown reader for Yuriful notes (rules N1–N6, M1–M6). */
 
@@ -50,7 +50,7 @@ export function utf8ByteLength(s: string): number {
 }
 
 export const sameNoteRunFormat = (a: NoteRun, b: NoteRun): boolean =>
-  a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.strike === b.strike && a.code === b.code && a.font === b.font && a.url === b.url
+  a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.strike === b.strike && a.code === b.code && a.font === b.font && a.url === b.url && a.link === b.link
 
 export function pushNoteInline(out: NoteInline[], item: NoteInline): void {
   if (isHardBreak(item)) {
@@ -116,6 +116,9 @@ interface InlineState {
   italic: boolean
   strike: boolean
   url: string | undefined
+  /** The frame of the `#^` link being read (board card words only). */
+  link: string | undefined
+  frameLink: NoteReadOptions['frameLink']
   uStack: Array<{ had: boolean }>
   fontStack: Array<{ font: FontId; had: boolean }>
   inlines: NoteInline[]
@@ -137,6 +140,7 @@ function emitRun(s: InlineState, text: string, code: boolean): void {
   const font = s.fontStack[s.fontStack.length - 1]?.font
   if (font) run.font = font
   if (s.url) run.url = s.url
+  if (s.link) run.link = s.link
   pushNoteInline(s.inlines, run)
 }
 
@@ -173,6 +177,19 @@ function walkPhrasing(nodes: readonly PhrasingContent[], s: InlineState): void {
       case 'emphasis': { const p = s.italic; s.italic = true; walkPhrasing(node.children, s); s.italic = p; break }
       case 'delete': { const p = s.strike; s.strike = true; walkPhrasing(node.children, s); s.strike = p; break }
       case 'link': {
+        const frame = !node.title && s.url === undefined && node.url.startsWith('#^') ? s.frameLink?.(node.url.slice(2)) : undefined
+        if (frame !== undefined) {
+          // A board card's link to a frame, as the reading Markdown writes one (`blocksToMarkdown`).
+          s.link = frame
+          s.url = ''
+          s.linkHad = false
+          walkPhrasing(node.children, s)
+          const had = s.linkHad
+          s.url = undefined
+          s.link = undefined
+          if (!s.rawReason && !had) { s.rawReason = 'emptyLink'; return }
+          break
+        }
         if (node.title || s.url !== undefined || !isValidWebUrl(node.url)) { s.rawReason = 'link'; return }
         s.url = node.url
         s.linkHad = false
@@ -202,8 +219,8 @@ function walkPhrasing(nodes: readonly PhrasingContent[], s: InlineState): void {
   }
 }
 
-function convertPhrasing(nodes: readonly PhrasingContent[], inHeading: boolean, source: string): { ok: true; inlines: NoteInline[] } | { ok: false; kind: string } {
-  const s: InlineState = { source, inHeading, bold: false, italic: false, strike: false, url: undefined, uStack: [], fontStack: [], inlines: [], rawReason: null, linkHad: false }
+function convertPhrasing(nodes: readonly PhrasingContent[], inHeading: boolean, ctx: ParseCtx): { ok: true; inlines: NoteInline[] } | { ok: false; kind: string } {
+  const s: InlineState = { source: ctx.source, inHeading, bold: false, italic: false, strike: false, url: undefined, link: undefined, frameLink: ctx.frameLink, uStack: [], fontStack: [], inlines: [], rawReason: null, linkHad: false }
   walkPhrasing(nodes, s)
   if (s.rawReason) return { ok: false, kind: s.rawReason }
   if (s.uStack.length > 0 || s.fontStack.length > 0) return { ok: false, kind: 'inlineHtml' }
@@ -213,7 +230,7 @@ function convertPhrasing(nodes: readonly PhrasingContent[], inHeading: boolean, 
 // ---- Block conversion -----------------------------------------------------------------------
 
 type ConvertResult = { ok: true; blocks: NoteBlock[] } | { ok: false; kind: string }
-interface ParseCtx { source: string; lines: readonly string[] }
+interface ParseCtx { source: string; lines: readonly string[]; frameLink?: NoteReadOptions['frameLink'] }
 
 function convertList(node: List, depth: number, ctx: ParseCtx): ConvertResult {
   if (depth + 1 > MAX_BLOCK_DEPTH) return { ok: false, kind: 'depthLimit' }
@@ -287,13 +304,13 @@ function convertNode(node: RootContent | BlockContent | DefinitionContent, depth
         }
         return { ok: false, kind: 'image' }
       }
-      const res = convertPhrasing(node.children, false, ctx.source)
+      const res = convertPhrasing(node.children, false, ctx)
       return res.ok ? { ok: true, blocks: [{ type: 'paragraph', ...(res.inlines.length > 0 && { content: res.inlines }), span }] } : res
     }
     case 'heading': {
       const h = node as Heading
       if (h.depth < 1 || h.depth > 3) return { ok: false, kind: 'headingLevel4to6' }
-      const res = convertPhrasing(h.children, true, ctx.source)
+      const res = convertPhrasing(h.children, true, ctx)
       return res.ok ? { ok: true, blocks: [{ type: 'heading', level: h.depth as 1 | 2 | 3, ...(res.inlines.length > 0 && { content: res.inlines }), span }] } : res
     }
     case 'thematicBreak':
@@ -395,7 +412,7 @@ export function canonicalNoteBlock(b: NoteBlock): NoteBlock {
 
 export const canonicalNoteBlocks = (blocks: readonly NoteBlock[]): NoteBlock[] => blocks.map(canonicalNoteBlock)
 
-export function readNoteMarkdown(source: string): NoteDocument {
+export function readNoteMarkdown(source: string, options: NoteReadOptions = {}): NoteDocument {
   const eol: '\n' | '\r\n' = source.includes('\r\n') ? '\r\n' : '\n'
   const lines = source === '' ? [] : source.split(/\r\n|\n/)
   const rawDoc = (kind: string, oversized?: true): NoteDocument => {
@@ -406,7 +423,7 @@ export function readNoteMarkdown(source: string): NoteDocument {
   if (utf8ByteLength(source) > MAX_NOTE_BYTES) return rawDoc('oversized', true)
 
   const tree = parseMdast(source)
-  const ctx: ParseCtx = { source, lines }
+  const ctx: ParseCtx = { source, lines, ...(options.frameLink && { frameLink: options.frameLink }) }
   const blocks: NoteBlock[] = []
   for (const child of tree.children) {
     const span = spanOf(child, source.length)

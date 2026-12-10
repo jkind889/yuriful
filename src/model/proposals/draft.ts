@@ -1,13 +1,12 @@
-import { MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFrameName, parseObject, valuesEqual } from '../doc.ts'
+import { MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFrameName, parseObject, roundPositive, valuesEqual } from '../doc.ts'
 import { MIN_FRAME_SIZE } from '../frames.ts'
-import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
 import { paperPad } from '../paper.ts'
 import { readingItems } from '../reading/boardToMarkdown.ts'
 import type { ReadingItem } from '../reading/boardToMarkdown.ts'
 import { findReadingItem } from '../reading/readingViews.ts'
 import { MAX_TEXT_LENGTH, isBlankTextDoc, isValidNoteFile, strictContentOfBlocks } from '../textDoc.ts'
 import type { BoardDoc, FontId, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
-import { copyJson, isFrameRecord, markdownOfText, nameOf, placeTarget, positionSawOf } from './shared.ts'
+import { cardBlocks, copyJson, isFrameRecord, markdownOfText, nameOf, placeTarget, positionSawOf, shownWidthOf } from './shared.ts'
 import type {
   AddFrameItem,
   AddImageItem,
@@ -75,8 +74,8 @@ const STORED_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
   'add-wire': ['from', 'to', 'arrow'],
   move: ['items', 'place', 'saw'],
   resize: ['item', 'times', 'width', 'saw'],
-  words: ['item', 'words', 'saw'],
-  delete: ['item', 'saw', 'sawNoteWords'],
+  words: ['item', 'words', 'saw', 'sawCard'],
+  delete: ['item', 'saw', 'sawNoteWords', 'sawCaption'],
   caption: ['image', 'words', 'saw'],
 }
 
@@ -107,9 +106,12 @@ const refuse = (why: string): never => {
  * True when Markdown `words` read by the note reader make a text Yuriful can store, in a box of `font`:
  * within `MAX_TEXT_LENGTH` and the bounds of `parseBlocks`. Blank words are refused apart.
  */
-function wordsProblem(words: string, font?: FontId): string | null {
+function wordsProblem(words: string, frames: readonly FrameRecord[], font?: FontId): string | null {
   if (words.length > MAX_TEXT_LENGTH) return 'the words are longer than a text can hold.'
-  const content = strictContentOfBlocks(noteDocToBlocks(readNoteMarkdown(words), font), { font })
+  const missed: string[] = []
+  const content = strictContentOfBlocks(cardBlocks(words, font, frames, missed), { font })
+  // F3: a link to a frame must name one on the board; anything else would be kept as written, link and all.
+  if (missed.length > 0) return `the link to ${quoted(`#^${missed[0]!}`)} names no frame on the board.`
   if (!content) return 'the words are more than a text can hold.'
   if (isBlankTextDoc(content)) return 'the words are empty.'
   return null
@@ -128,6 +130,8 @@ interface DraftState {
 
 interface Reading {
   state: DraftState
+  /** The kind of change being read, for the sentence when it names a wire (F8). */
+  kind: Kind
   /** Names of the existing things the change refers to (T1). */
   labels: Record<string, string>
 }
@@ -150,9 +154,10 @@ const recordOf = (item: ReadingItem): FrameRecord | ObjectRecord | null => {
 const quoted = (s: string) => `“${s}”`
 
 /** The record `wanted` names, as `read_item` finds it (A4), keeping its name as a label (T1). */
-function lookup(r: Reading, wanted: string): { rec: FrameRecord | ObjectRecord; isCaption: boolean } {
+function lookup(r: Reading, wanted: string, field: string): { rec: FrameRecord | ObjectRecord; isCaption: boolean } {
   const hit = findReadingItem(r.state.items, wanted)
   if (!hit.found) {
+    if ((r.state.ctx.board.wires ?? []).some((w) => w.id === wanted)) refuse(wireRefusal(r.kind, field))
     if (hit.named.length > 1) refuse(`${hit.named.length} frames are named ${quoted(wanted)}; name one by its id.`)
     refuse(`nothing on the board has the id, code or frame name ${quoted(wanted)}.`)
   }
@@ -175,9 +180,9 @@ function readString(raw: Rec, field: string): string {
   return v as string
 }
 
-function readWords(raw: Rec, field: string, font?: FontId): string {
+function readWords(r: Reading, raw: Rec, field: string, font?: FontId): string {
   const words = readString(raw, field)
-  const problem = wordsProblem(words, font)
+  const problem = wordsProblem(words, r.state.ctx.board.frames, font)
   if (problem) refuse(problem)
   return words
 }
@@ -200,7 +205,27 @@ function readRef(r: Reading, v: unknown, field: string): Ref {
     if (!named) refuse(`${quoted(s)} names no change before this one.`)
     return { hash: s, ...named! }
   }
-  return lookup(r, s)
+  return lookup(r, s, field)
+}
+
+/** What a change aimed at a wire is told (F8): wires are drawn between frames, and a proposal only adds them. */
+function wireRefusal(kind: Kind, field: string): string {
+  if (field === 'in' || field === 'from' || field === 'to') return 'A wire is not a frame.'
+  if (field === 'below' || field === 'beside' || field === 'after') return 'Nothing can be placed against a wire.'
+  switch (kind) {
+    case 'delete':
+      return 'A wire cannot be deleted in a proposal.'
+    case 'move':
+      return 'A wire cannot be moved in a proposal.'
+    case 'resize':
+      return 'A wire cannot be resized in a proposal.'
+    case 'words':
+      return 'A wire has no words.'
+    case 'caption':
+      return 'A wire cannot have a caption.'
+    default:
+      return 'A wire is not a frame.'
+  }
 }
 
 const refId = (ref: Ref) => ('hash' in ref ? ref.hash : ref.rec.id)
@@ -256,10 +281,19 @@ function readChange(raw: unknown, n: number, state: DraftState): ProposalItem {
   const allowed = DRAFT_FIELDS[kind]
   const unknown = Object.keys(raw).find((k) => raw[k] !== undefined && !allowed.includes(k))
   if (unknown !== undefined) refuse(`${quoted(unknown)} is not a field of ${kind}.`)
-  const r: Reading = { state, labels: {} }
+  const r: Reading = { state, kind, labels: {} }
   const item = readKind(r, kind, raw, n)
   return Object.keys(r.labels).length > 0 ? { ...item, labels: r.labels } : item
 }
+
+/**
+ * The editor's size limits (A4, F7): a frame's sides are at least `MIN_FRAME_SIZE`, a text's size is from
+ * `MIN_FONT_SIZE` to `MAX_FONT_SIZE` and its width holds one font size between its paper's sides. The
+ * editor sets no limit on a picture's size; only a scale the board could not store is refused.
+ */
+const FRAME_TOO_SMALL = (name: string) => `${name} cannot be made that small: a frame's sides are at least ${MIN_FRAME_SIZE}.`
+const PICTURE_TOO_SMALL = (name: string) => `${name} cannot be made that small: a picture that small could not be saved.`
+const storableScale = (scale: number) => Number.isFinite(scale) && roundPositive(Math.abs(scale), 5) > 0
 
 function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
   const { ctx } = r.state
@@ -268,7 +302,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
     case 'add-text': {
       if (has(raw, 'words') === has(raw, 'note')) refuse('an add-text gives either “words” or “note”.')
       let body: { words: string } | { note: string }
-      if (has(raw, 'words')) body = { words: readWords(raw, 'words') }
+      if (has(raw, 'words')) body = { words: readWords(r, raw, 'words') }
       else {
         const note = readString(raw, 'note')
         if (!isValidNoteFile(note)) refuse(`${quoted(note)} is not a note file under notes/.`)
@@ -288,7 +322,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
         refuse(`${file} is not an image Yuriful can add.`)
       }
       const image = got as { asset: string; width: number; height: number }
-      const caption = has(raw, 'caption') ? readWords(raw, 'caption') : undefined
+      const caption = has(raw, 'caption') ? readWords(r, raw, 'caption') : undefined
       const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
       const name = readName(r, raw, 'add-image', place)
       const item: AddImageItem = { n, kind, asset: image.asset, sourceWidth: image.width, sourceHeight: image.height }
@@ -351,35 +385,34 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
         const times = raw.times
         if (!isNum(times) || times < MIN_TIMES || times > MAX_TIMES) return refuse(`“times” must be a number from ${MIN_TIMES} to ${MAX_TIMES}.`)
         if (isFrameRecord(rec)) {
-          if (Math.min(rec.width, rec.height) * times < MIN_FRAME_SIZE) refuse(`${name} cannot be made that small.`)
+          if (Math.min(rec.width, rec.height) * times < MIN_FRAME_SIZE) refuse(FRAME_TOO_SMALL(name))
         } else if (rec.type === 'text') {
-          if (rec.fontSize * times < MIN_FONT_SIZE) refuse(`${name} cannot be made that small.`)
-          if (rec.fontSize * times > MAX_FONT_SIZE) refuse(`${name} cannot be made that large.`)
-        }
+          if (rec.fontSize * times < MIN_FONT_SIZE) refuse(`${name} cannot be made that small: text is at least ${MIN_FONT_SIZE} in size.`)
+          if (rec.fontSize * times > MAX_FONT_SIZE) refuse(`${name} cannot be made that large: text is at most ${MAX_FONT_SIZE} in size.`)
+        } else if (!storableScale(rec.scaleX * times)) refuse(PICTURE_TOO_SMALL(name))
         return { n, kind, item: rec.id, times, saw: positionSawOf(rec) } as ResizeItem
       }
       const width = readSide(raw, 'width')!
       if (isFrameRecord(rec)) {
-        if (width < MIN_FRAME_SIZE || (rec.height * width) / rec.width < MIN_FRAME_SIZE) refuse(`${name} cannot be made that small.`)
+        if (width < MIN_FRAME_SIZE || (rec.height * width) / rec.width < MIN_FRAME_SIZE) refuse(FRAME_TOO_SMALL(name))
       } else if (rec.type === 'text') {
-        if (width < rec.fontSize + 2 * paperPad(rec).x) refuse(`${name} cannot be made that narrow.`)
-      }
+        const least = rec.fontSize + 2 * paperPad(rec).x
+        if (width < least) refuse(`${name} cannot be made that narrow: it needs at least ${least} for a word.`)
+      } else if (!storableScale((rec.scaleX * width) / shownWidthOf(rec))) refuse(PICTURE_TOO_SMALL(name))
       return { n, kind, item: rec.id, width, saw: positionSawOf(rec) } as ResizeItem
     }
     case 'words': {
       const { rec } = lookupRef(r, raw.item, 'item')
       if (isFrameRecord(rec) || rec.type !== 'text') return refuse(`${nameIt(r, rec)} is not a text.`)
       if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
-      let saw: string
+      const words = readWords(r, raw, 'words', rec.font)
       if (rec.noteFile !== undefined) {
         const fileWords = safeNoteWords(ctx, rec.noteFile)
         if (fileWords === null) return refuse(`${rec.noteFile} is missing, so its words cannot be changed.`)
-        saw = fileWords
-      } else {
-        saw = markdownOfText(rec)
+        // F2: the file's words, and the card's own, which the tab may hold before the file is written.
+        return { n, kind, item: rec.id, words, saw: fileWords, sawCard: markdownOfText(rec) } satisfies WordsItem
       }
-      const words = readWords(raw, 'words', rec.font)
-      return { n, kind, item: rec.id, words, saw } satisfies WordsItem
+      return { n, kind, item: rec.id, words, saw: markdownOfText(rec) } satisfies WordsItem
     }
     case 'delete': {
       const { rec } = lookupRef(r, raw.item, 'item')
@@ -387,7 +420,14 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
       const fileWords = rec.type === 'text' && rec.noteFile !== undefined ? safeNoteWords(ctx, rec.noteFile) : null
       const item: DeleteItem = { n, kind, item: rec.id, saw: copyJson(rec) }
-      return fileWords !== null ? { ...item, sawNoteWords: fileWords } : item
+      if (fileWords !== null) item.sawNoteWords = fileWords
+      if (rec.type === 'image') {
+        // F1: the caption that goes with the picture is part of what the agent saw; a locked one stays behind.
+        const caption = board.objects.find((o): o is TextRecord => o.type === 'text' && o.captionOf === rec.id)
+        if (!caption) item.sawCaption = null
+        else if (!caption.locked) item.sawCaption = copyJson(caption)
+      }
+      return item
     }
     case 'caption': {
       const { rec } = lookupRef(r, raw.image, 'image')
@@ -395,7 +435,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
       const caption = board.objects.find((o): o is TextRecord => o.type === 'text' && o.captionOf === rec.id)
       if (caption?.locked) refuse(`${nameIt(r, rec)}'s caption is locked.`)
-      const words = readWords(raw, 'words', caption?.font)
+      const words = readWords(r, raw, 'words', caption?.font)
       return { n, kind, image: rec.id, words, saw: caption ? markdownOfText(caption) : null } satisfies CaptionItem
     }
   }
@@ -649,14 +689,29 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
     }
     case 'words': {
       if (!isId(v.item) || v.item.startsWith('#') || !isWords(v.words) || !isStr(v.saw)) return null
-      return { ...base, kind, item: v.item, words: v.words, saw: v.saw }
+      if (v.sawCard !== undefined && !isStr(v.sawCard)) return null
+      return { ...base, kind, item: v.item, words: v.words, saw: v.saw, ...(v.sawCard !== undefined && { sawCard: v.sawCard as string }) }
     }
     case 'delete': {
       if (!isId(v.item) || v.item.startsWith('#')) return null
       const saw = parseRecordSnapshot(v.saw)
       if (!saw || saw.id !== v.item) return null
       if (v.sawNoteWords !== undefined && !isStr(v.sawNoteWords)) return null
-      return { ...base, kind, item: v.item, saw, ...(v.sawNoteWords !== undefined && { sawNoteWords: v.sawNoteWords as string }) }
+      let sawCaption: TextRecord | null | undefined
+      if (v.sawCaption === null) sawCaption = null
+      else if (v.sawCaption !== undefined) {
+        const cap = parseRecordSnapshot(v.sawCaption)
+        if (!cap || cap.type !== 'text' || cap.captionOf !== v.item || saw.type !== 'image') return null
+        sawCaption = cap
+      }
+      return {
+        ...base,
+        kind,
+        item: v.item,
+        saw,
+        ...(v.sawNoteWords !== undefined && { sawNoteWords: v.sawNoteWords as string }),
+        ...(sawCaption !== undefined && { sawCaption }),
+      }
     }
     case 'caption': {
       if (!isId(v.image) || v.image.startsWith('#') || !isWords(v.words) || (v.saw !== null && !isStr(v.saw))) return null

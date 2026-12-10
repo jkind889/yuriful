@@ -610,8 +610,12 @@ function expectedOutOfDateByEdit(item: ProposalItem, edit: RandomEditResult, boa
       return item.item === edit.recordId && (edit.group === 'position' || edit.group === 'locked')
     case 'words':
       return item.item === edit.recordId && (edit.group === 'words' || edit.group === 'locked')
-    case 'delete':
-      return item.item === edit.recordId && edit.group !== 'none'
+    case 'delete': {
+      if (item.item === edit.recordId) return edit.group !== 'none'
+      // F1: a picture's unlocked caption goes with it, so its compared groups count too.
+      const cap = boardBefore.objects.find((o) => o.type === 'text' && o.captionOf === item.item)
+      return cap !== undefined && !cap.locked && edit.recordId === cap.id && edit.group !== 'none'
+    }
     case 'caption': {
       if (edit.recordId === item.image && edit.group === 'locked') return true
       const cap = boardBefore.objects.find((o) => o.type === 'text' && o.captionOf === item.image)
@@ -768,3 +772,100 @@ function positionSawOfRec(board: BoardState, id: string) {
     ? { kind: 'image' as const, left: rec.left, top: rec.top, angle: rec.angle, scaleX: rec.scaleX, scaleY: rec.scaleY }
     : { kind: 'text' as const, left: rec.left, top: rec.top, angle: rec.angle, width: rec.width, fontSize: rec.fontSize }
 }
+
+// ---- Fix round: F1 a deleted picture's caption, F2 a note card's unsaved words -----------------
+
+describe('F1/F2: a delete notices its picture’s caption; a note card’s own words count', () => {
+  function readOne(board: BoardState, draft: Parameters<typeof readDraft>[0], notes?: Map<string, string>) {
+    const kit = makeProposalBoard()
+    const read = readDraft(draft, makeDraftContext(board, notes ?? kit.notes, kit.images))
+    if (!read.ok) throw new Error(read.refusals.join('; '))
+    return makeProposal(read.items)
+  }
+  const edited = (board: BoardState, id: string, patch: Partial<TextRecord>) => {
+    const out = clone(board)
+    out.objects = out.objects.map((o) => (o.id === id ? ({ ...o, ...patch } as typeof o) : o))
+    return out
+  }
+
+  it('F1: a pending delete of a captioned picture goes out of date when the caption’s words, look, side, place or background change', () => {
+    const { board } = makeProposalBoard()
+    const proposal = readOne(board, [{ kind: 'delete', item: 'i1' }])
+    const item = proposal.items[0]!
+    expect(statusOf(item, proposal, board, noNotes)).toEqual({ state: 'pending' })
+    const changes: Array<Partial<TextRecord>> = [
+      { text: 'Red sleeve' },
+      { color: '#8c3b2b' },
+      { captionSide: 'top' },
+      { captionPosition: 0.25 },
+      { captionBackground: '#f4e6d8' },
+      { left: 70 },
+      { fontSize: 18 },
+    ]
+    for (const patch of changes) {
+      expect(statusOf(item, proposal, edited(board, 'c1', patch), noNotes), JSON.stringify(patch)).toEqual({
+        state: 'out-of-date',
+        why: '“Blue sleeve” (K4)\'s caption was changed since.',
+      })
+    }
+    // Uncompared fields do not count
+    expect(statusOf(item, proposal, edited(board, 'c1', { drawnHeight: 33 }), noNotes)).toEqual({ state: 'pending' })
+    expect(statusOf(item, proposal, edited(board, 'c1', { locked: true }), noNotes)).toEqual({
+      state: 'out-of-date',
+      why: '“Blue sleeve” (K4)\'s caption was locked since.',
+    })
+    const captionGone = clone(board)
+    captionGone.objects = captionGone.objects.filter((o) => o.id !== 'c1')
+    expect(statusOf(item, proposal, captionGone, noNotes)).toEqual({ state: 'out-of-date', why: '“Blue sleeve” (K4)\'s caption was changed since.' })
+  })
+
+  it('F1: a caption added since to a picture that had none puts its delete out of date', () => {
+    const { board } = makeProposalBoard()
+    const proposal = readOne(board, [{ kind: 'delete', item: 'i2' }])
+    const withCaption = clone(board)
+    withCaption.objects.push(makeCaption('c2', 'i2', { left: 40, top: 530 }))
+    expect(statusOf(proposal.items[0]!, proposal, withCaption, noNotes)).toEqual({ state: 'out-of-date', why: 'back.jpg (M7)\'s caption was changed since.' })
+  })
+
+  it('F1: a caption locked when the proposal arrived is left behind by Accept, so changes to it do not matter', () => {
+    const image = makeImage('im', { left: 0, top: 0, sourceWidth: 300, sourceHeight: 200 })
+    const caption = makeCaption('cap', 'im', { locked: true, text: 'Kept' })
+    const board = makeBoard({ objects: [image, caption] })
+    const proposal = readOne(board, [{ kind: 'delete', item: 'im' }])
+    expect(statusOf(proposal.items[0]!, proposal, edited(board, 'cap', { text: 'Changed' }), noNotes)).toEqual({ state: 'pending' })
+  })
+
+  it('F2: a words item on a note card goes out of date when the card’s own words change, though the file has not', () => {
+    const { board, notes } = makeProposalBoard()
+    const proposal = readOne(board, [{ kind: 'words', item: 'tNote', words: 'Liner draft\n\nNew second paragraph' }])
+    const item = proposal.items[0]!
+    const fileWords = (file: string) => notes.get(file) ?? null
+    expect(statusOf(item, proposal, board, fileWords)).toEqual({ state: 'pending' })
+    const typed = edited(board, 'tNote', { text: 'Liner draft\nSecond paragraph, typed' })
+    expect(statusOf(item, proposal, typed, fileWords)).toEqual({
+      state: 'out-of-date',
+      why: '“Liner draft” (N3) was edited since.',
+      yours: 'Liner draft\n\nSecond paragraph, typed',
+    })
+    // The file changed alone: yours is the file's words
+    const fileChanged = (file: string) => (file === 'Liner draft.md' ? 'Liner draft\n\nSaved elsewhere' : null)
+    expect(statusOf(item, proposal, board, fileChanged)).toEqual({ state: 'out-of-date', why: '“Liner draft” (N3) was edited since.', yours: 'Liner draft\n\nSaved elsewhere' })
+    // Both changed, differently: yours is the card's
+    expect(statusOf(item, proposal, typed, fileChanged)).toEqual({
+      state: 'out-of-date',
+      why: '“Liner draft” (N3) was edited since.',
+      yours: 'Liner draft\n\nSecond paragraph, typed',
+    })
+  })
+
+  it('F2: a delete of a note card goes out of date when the card’s own words change, though the file has not', () => {
+    const { board, notes } = makeProposalBoard()
+    const proposal = readOne(board, [{ kind: 'delete', item: 'tNote' }])
+    const fileWords = (file: string) => notes.get(file) ?? null
+    expect(statusOf(proposal.items[0]!, proposal, board, fileWords)).toEqual({ state: 'pending' })
+    expect(statusOf(proposal.items[0]!, proposal, edited(board, 'tNote', { text: 'Liner draft\nTyped' }), fileWords)).toEqual({
+      state: 'out-of-date',
+      why: '“Liner draft” (N3) was edited since.',
+    })
+  })
+})
