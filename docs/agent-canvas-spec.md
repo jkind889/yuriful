@@ -194,6 +194,8 @@ my-vault/
 
 **P11. A proposal waiting on a board that is not open shows in two places:** a count on that board's row in the Boards list, and a dot on the Boards button of whichever board you are in. Not chosen: the count alone.
 
+**P12. An agent is told when a note's file is missing** (asked for by the owner on 10 December 2026, after trying Slices 5 and 6). Today a note whose file was deleted or renamed outside Yuriful is read to an agent as its last known words, with nothing to say the file is gone. Wherever a tool names such a note (`live_context`, `read_board`, `read_item`, `find` and the list under a picture), the line says it is missing and that the words are the last ones known, such as `Note: notes/Pressing notes.md (missing; last known words)`. The Markdown file beside a board is left as it is, since it is written from the board alone (T11). A missing note is read-only for you (rule 69), so by rule 45 a proposal to change its words is refused with a sentence that says the file is missing.
+
 ## 9. Agent-made boards and frames with layout
 
 **Agent-made boards**
