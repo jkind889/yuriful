@@ -1,6 +1,6 @@
 # Agent canvas, Slice 8: frames with layout
 
-**Status:** rules F1 to F7 settled (spec section 9.1, 8 December 2026). Three sizing questions are with the owner (see "Waiting for the owner"); Steps 8a and 8b do not depend on them. **Base:** `spike/agent-canvas-0` at `76468372`. **Reads with:** [the specification](agent-canvas-spec.md) (section 9, rules 56 to 61, and 9.1), [the layout drawings](agent-canvas-layout-questions/make.cjs), [Expected behaviour](expected-behavior.md) (frames, ownership, transforms) and [the engineering reference](engineering-reference.md).
+**Status:** rules F1 to F7 settled (spec section 9.1, 8 December 2026). The three sizing questions were answered on 10 December 2026 (F8 to F10, see "Sizes the owner settled"). **Base:** `spike/agent-canvas-0` at `76468372`. **Reads with:** [the specification](agent-canvas-spec.md) (section 9, rules 56 to 61, and 9.1), [the layout drawings](agent-canvas-layout-questions/make.cjs), [Expected behaviour](expected-behavior.md) (frames, ownership, transforms) and [the engineering reference](engineering-reference.md).
 
 "Spec rule 57" means a rule of the specification. "F4" means a settled rule of spec section 9.1. Plan rules below are Y1 to Y40.
 
@@ -11,13 +11,19 @@
 - **The frame decides sizes.** A card in a column is as wide as the column. A tilted card keeps its tilt. In masonry and grid, pulling a card's side handle makes it two columns wide.
 - **The frame keeps the height you gave it.** Contents that outgrow it run past the bottom edge; nothing under the frame is pushed.
 
-## Waiting for the owner (drawn and sent 10 December 2026)
+## Sizes the owner settled (10 December 2026, spec section 9.1)
 
-1. How many columns a grid or masonry frame has: a number you set, or as many as fit the frame's width.
-2. How tall the rows of a Rows frame are: one height, or a choice of sizes.
-3. What a grid's cells are: equal squares, or rows as tall as their tallest card.
+1. **F8. Columns are a number you set.** A masonry or grid frame starts with three; widening the frame widens the columns and never adds one.
+2. **F9. Rows have a size you choose:** Small, Medium or Large.
+3. **F10. A grid's cells are squares, and a tall note stretches its row.**
 
-Until they are answered the engine takes the number of columns and the row height as inputs, Grid is not offered, and Step 8c does not start.
+What the plan adds to make them work (small; in the decisions note):
+
+- **Z1. Stored on the frame,** like `layout`: `columns?: number` (a whole number from 1 to 8; absent means 3) and `rowSize?: 'small' | 'large'` (absent means Medium). Both stay when the layout is switched or turned off, so switching back restores them.
+- **Z2. The row heights** are Small 120, Medium 180 and Large 240 board units, three constants for the styling pass. The engine still takes `rowHeight` as a number; the editor passes the constant.
+- **Z3. The controls** sit under the layout control in the frame's panel and follow its guards (Y19): a Columns stepper (1 to 8) when the layout is Masonry or Grid, a Small, Medium, Large choice when it is Rows. Each change arranges the frame again and is one undo step.
+- **Z4. Grid (Y10),** built in Step 8c. `columns` equal columns of square cells, filled left to right, top to bottom in order. A row is as tall as a square, or as its tallest text card at the column's width when that is taller. An image is fitted to the column's width, brought down to the row's height when it is taller, and centred in its cell. A text card takes the column's width and sits at the top of its cell. A piece with `span: 2` takes two cells side by side, starting a new row when one cell is left; with one column `span` is ignored. `indexAt` uses the left and right halves (Y12).
+- **Z5. Columns arrive with Masonry in Step 8b** (the stepper is needed as soon as Masonry is offered); the row size arrives with Rows in Step 8d; Grid in Step 8c.
 
 ## Decisions made in this plan (reported to the owner; small unless marked)
 
@@ -45,7 +51,7 @@ Until they are answered the engine takes the number of columns and the row heigh
 - **Y7. Column.** Every place is as wide as the frame's inside. Places are stacked top to bottom in order.
 - **Y8. Masonry.** `columns` equal columns. Each piece in turn goes to the shortest column, the leftmost when two are equal, under what is already there. A piece with `span: 2` goes to the pair of neighbouring columns whose taller side is lowest, the leftmost pair when equal, and both columns continue under it. With one column, `span` is ignored. Order is the order pieces are given in, not their position: a place that comes later can sit higher in another column, and an item dropped on the lower half of a place takes the next position in the order, which may be in another column. This is the prototype the owner chose from ([make.cjs](agent-canvas-layout-questions/make.cjs), `masonry`), and its drawn scenes are test fixtures.
 - **Y9. Rows (F5).** Each piece has an `aspect` (width over height). Pieces fill a row in order at `rowHeight`; the row closes with the piece that brings its width to the frame's inside width or past it. Every row, the last one too, is then scaled so that it fills the inside width exactly, which changes its height. A single leftover piece fills the width by itself. Adding a piece at the end changes only the last row. Rows size every piece from its `aspect` alone (F6): `fit` and `span` are not used.
-- **Y10. Grid** is added in Step 8c, after the owner's answer.
+- **Y10. Grid** is added in Step 8c by rule Z4 (F10). Until then `arrange` refuses it.
 - **Y11. A tilted item (F1).** `fitTilted(size, angle, slotWidth)` gives the scale at which the box around the tilted item is exactly `slotWidth` wide, and that box. The item keeps its angle; its place is the box.
 - **Y12. Where a drop lands.** `indexAt(placed, layout, point)` gives the place in the order for something dropped at `point`: before the place that holds the point when the point is in its first half (the upper half in column and masonry, the left half in rows and grid), after it otherwise; when no place holds the point, by the place whose rectangle is nearest and the same halves; `0` in an empty frame.
 - **Y13. The frame's reach.** `reachOf(frame, placed)` is the frame's rectangle with its bottom moved down to the lowest bottom among the places plus `LAYOUT_PAD`, when that is lower (in masonry the lowest place need not be the last one). Joining and leaving are judged against the reach (decision 2).
@@ -95,7 +101,7 @@ Until they are answered the engine takes the number of columns and the row heigh
 | --- | --- | --- | --- |
 | **8a** | Pure arrangement: `arrange` for column, masonry and rows, `fitTilted`, `indexAt`, `reachOf`, `spanFromWidth`. Tests of rules Y5 to Y15 first, swept over 200 seeds, with the owner's drawn scenes as fixtures. | `src/model/frameLayout.ts` | none (alongside 7a) |
 | **8b** | The `layout` and `span` fields, the control, on and off, staying arranged, joining, leaving, reordering at release, handles hidden, loading, reading order. Column and Masonry are offered. | `src/model/types.ts`, `doc.ts`, `frames.ts`, `reading/boardToMarkdown.ts`, `src/editor/objects.ts`, `Editor.ts`, `domScene.ts`, `previewCapture.ts`, `src/ui/Inspector.tsx`, `e2e/frameLayout.spec.ts` | 8a |
-| **8c** | Making room while dragging, side handles and span, Grid, the column and row-height settings as the owner answers. | `src/editor/Editor.ts`, `feedbackLayer.ts`, `objects.ts`, `src/model/frameLayout.ts`, `src/ui/Inspector.tsx` | 8b, the owner's three answers |
+| **8c** | Making room while dragging, side handles and span, Grid (Z4), and the settings of Z1 to Z3 not already built in 8b. | `src/editor/Editor.ts`, `feedbackLayer.ts`, `objects.ts`, `src/model/frameLayout.ts`, `src/ui/Inspector.tsx` | 8b, the owner's three answers |
 | **8d** | Rows, and the scale on text cards. README and Expected behaviour for the whole slice. | `src/model/types.ts`, `doc.ts`, `sizes.ts`, `src/editor/sceneLayer.ts`, `domScene.ts`, `objects.ts`, `textAdapter.ts`, `renderFrameBitmap.ts`, docs | 8c |
 
 ### Step 8a: the functions the tests are written against

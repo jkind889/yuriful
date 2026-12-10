@@ -235,6 +235,14 @@ Each of these went to the owner as drawings of every candidate, with the positio
 
 **What follows from these, for the plan to hold and report.** A text card alone in the last justified row is stretched to the frame's width, letters and all (F5 with F6). Column and justified rows have no columns to span, so there the layout sets every size and an item shows no size handles. F4 holds for a drag inside one frame as well (rule 57). The scale F6 gives a text card stays when layout is turned off, since that leaves everything where it is (rule 58).
 
+**Three sizes, settled 10 December 2026** from drawings of each candidate ([make.cjs](agent-canvas-layout-sizing-questions/make.cjs)).
+
+**F8. A masonry or grid frame has a number of columns that you set.** It starts at three. Widening the frame makes the columns, and so what is in them, wider; it never adds a column. Not chosen: as many columns as fit the width; as many as fit with a Small, Medium or Large card size.
+
+**F9. A Rows frame has a row size that you choose: Small, Medium or Large.** A wider frame gets more to a row at the same size. Not chosen: one height for every Rows frame; a height that follows the frame so that about three photos fill a row.
+
+**F10. A grid's cells are squares, and a tall note stretches its row.** A photo is fitted inside its square. A note taller than a square makes every cell of its row that tall. Not chosen: each row as tall as its tallest card; squares always, with a tall note cut to its cell and scrolling.
+
 ### 9.2 What the owner settled for Slice 9 (8 December 2026)
 
 The first four went to the owner as drawings of every candidate ([the script that draws them](agent-canvas-outline-questions/make.cjs)). A `##` heading is a frame (rule 51); these are about the rest of an outline.

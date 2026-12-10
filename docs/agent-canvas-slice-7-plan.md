@@ -7,7 +7,7 @@
 ## What changes for the person using the canvas
 
 - **An agent can suggest changes to your board.** In T3 or a terminal you ask an agent to tidy a frame, fix a typo or add reference cards. Nothing on your board changes. The suggestion appears as a pending layer on the canvas: new cards ghosted where they would go, moves outlined at their destination, removals marked.
-- **A list beside the canvas names each suggestion and why it was made.** You accept or reject one item or the whole proposal. Each accept is one undo step, exactly as if you had made the change yourself.
+- **A list beside the canvas names each suggestion and why it was made.** You accept or reject one item, the items you tick, or the whole proposal. Each accept is one undo step, exactly as if you had made the change yourself.
 - **A suggestion that no longer fits says so.** If you resized a photo the agent wanted to move, that item reads "B was resized since" and cannot be accepted; the rest of the proposal still can.
 - **Proposals wait for you.** They survive a reload, and a board with proposals waiting shows a count in the Boards list and a dot on the Boards button.
 - **An agent is told when a note's file is missing** (P12).
@@ -20,7 +20,7 @@
 4. **"Delete an item" covers images and texts** (a caption goes with its image, a note's last card bins its file, as when you delete by hand). Deleting a frame or a wire is not proposable in the first version.
 5. **A text card may be added as a note card** by naming an existing file under `notes/`, since you can do that by hand with "Add note…".
 6. **The canvas shows marks and numbers; the buttons are in the list.** Each pending item carries a small number on the canvas that matches its row. Accept and Reject are in the list, not on the canvas. Proposed words are read in the list, beside the words that are there now.
-7. **Accept acts on one item or on all that can still be accepted.** There are no tick boxes for picking several; accepting three one by one is three undo steps.
+7. **Accept acts on one item, on the ones you tick, or on all that can still be accepted.** Changed 10 December 2026: the owner expected tick boxes, so each row that can still be decided has one (rule A41). Accepting three ticked items is one undo step; accepting three one by one is three.
 8. **Undo after Accept takes the change off the board and does not bring the item back as pending.** The proposal's record says accepted.
 9. **An item that needs something another item adds is accepted with it.** A card proposed "in" a frame the same proposal adds reads "Accept with the frame", and both land in one undo step. If that frame was rejected, the card falls back as P10 says.
 10. **A changed line is taken as Markdown reads it.** When an agent changes a text's words, every line it left alone keeps all its formatting; a line it changed loses underline and a font on part of the line, which Markdown cannot hold (spec rule 9). Known limit.
@@ -86,7 +86,7 @@
 ### Accepting (Step 7a for the pure part, 7c in the editor; spec rules 42, 44, 45)
 
 - **A20. `acceptItems(scene, items, resolved)`** is pure: it returns the scene with the items applied, given each addition's new id, size and position. What it returns always reads back through `serializeDoc` and `parseDoc` unchanged (spec rules 4 and 45).
-- **A21. One accept action is one undo step,** made in your tab by the editor's own `commit`. Accept all applies every item that can still be accepted, in order, as one step.
+- **A21. One accept action is one undo step,** made in your tab by the editor's own `commit`. Accept all applies every item that can still be accepted, in order, as one step; Accept ticked does the same for the ticked items (A41).
 - **A22. Like every command (spec rule 42)** Accept finishes a text edit first, and does nothing before the board has loaded, on a read-only board, while a gesture is unsettled or while a crop is open.
 - **A23. Words on a note card** are saved to the note's file exactly as your own edit would be (spec rule 64).
 - **A24. What each kind does** is what the same action by hand does: a deleted image takes its caption with it; a deleted note card that was the note's last bins the file with the Undo line (T7); a new text is a card on paper as new texts are; a new image keeps its original bytes; a caption is added on the side new captions take.
@@ -120,6 +120,7 @@
   | Escape with the panel focused | closes the panel; the focus goes to its button | | |
 
 - **A40. The Boards button (P11)** shows a dot while another board has proposals waiting; the Boards list shows the count beside that board's name.
+- **A41. Tick boxes (asked for by the owner, 10 December 2026).** Every row that can still be decided has a tick box; a decided row has none. While at least one row of a proposal is ticked, its two buttons read Accept ticked and Reject ticked and act on the ticked rows only; with none ticked they read Accept all and Reject all. Accept ticked is one undo step (A21) and brings with it whatever a ticked item depends on (A26). A ticked row that is out of date is skipped by Accept ticked and rejected by Reject ticked, as its own buttons would. Space on a focused tick box ticks it; ticking moves no selection and brings nothing into view. Ticks are not stored: they are gone when the panel closes or the board is left. Built in Step 7d.
 
 ## Steps (each under about 1,500 lines, each reviewed before the next builds on it)
 
