@@ -117,7 +117,7 @@ These rules replace what Y6, Y8, Y12 and Y13 above say about the frame's edges, 
 
 | Step | Scope | Key files | Depends on |
 | --- | --- | --- | --- |
-| **8a** | Pure arrangement: `arrange` for column, masonry and rows, `fitTilted`, `indexAt`, `reachOf`, `spanFromWidth`. Tests of rules Y5 to Y15 first, swept over 200 seeds, with the owner's drawn scenes as fixtures. | `src/model/frameLayout.ts` | none (alongside 7a) |
+| **8a** | Pure arrangement: `arrange` for column, masonry and rows, `fitTilted`, `dropAt` (first `indexAt`), `reachOf`, `spanFromWidth`, `shownColumns`, `columnWidth`. Tests of rules Y5 to Y15 first, swept over 200 seeds, with the owner's drawn scenes as fixtures. | `src/model/frameLayout.ts` | none (alongside 7a) |
 | **8b** | The `layout` and `span` fields, the control, on and off, staying arranged, joining, leaving, reordering at release, handles hidden, loading, reading order. Column and Masonry are offered. | `src/model/types.ts`, `doc.ts`, `frames.ts`, `reading/boardToMarkdown.ts`, `src/editor/objects.ts`, `Editor.ts`, `domScene.ts`, `previewCapture.ts`, `src/ui/Inspector.tsx`, `e2e/frameLayout.spec.ts` | 8a |
 | **8c** | Making room while dragging, side handles and span, Grid (Z4), and the settings of Z1 to Z3 not already built in 8b. | `src/editor/Editor.ts`, `feedbackLayer.ts`, `objects.ts`, `src/model/frameLayout.ts`, `src/ui/Inspector.tsx` | 8b, the owner's three answers |
 | **8d** | Rows, and the scale on text cards. README and Expected behaviour for the whole slice. | `src/model/types.ts`, `doc.ts`, `sizes.ts`, `src/editor/sceneLayer.ts`, `domScene.ts`, `objects.ts`, `textAdapter.ts`, `renderFrameBitmap.ts`, docs | 8c |
@@ -130,17 +130,37 @@ All in `src/model/frameLayout.ts` (the existing `layout.ts` is align and distrib
 export type FrameLayout = 'column' | 'grid' | 'masonry' | 'rows'
 export const LAYOUT_PAD = 16
 export const LAYOUT_GAP = 12
+export const LAYOUT_MIN_SLOT = 120
+export const LAYOUT_MAX_COLUMNS = 64
+export interface LayoutFrame { left: number; top: number; width: number; height: number }
 export interface LayoutSettings { layout: FrameLayout; columns: number; rowHeight: number }
-export interface LayoutPiece { id: string; span?: 2; aspect: number }
+export interface LayoutPiece { id: string; span?: 2; aspect: number; column?: number }
 export type Fit = (id: string, width: number) => Size
-export interface Placed { id: string; left: number; top: number; width: number; height: number }
+export interface Placed { id: string; left: number; top: number; width: number; height: number; column?: number }
+export interface Drop { index: number; column?: number }
 
-export function arrange(frame: Rect, settings: LayoutSettings, pieces: readonly LayoutPiece[], fit: Fit): Placed[]
+export function shownColumns(frameWidth: number, columns: number): number
+export function columnWidth(frameWidth: number, columns: number): number
+export function arrange(frame: LayoutFrame, settings: LayoutSettings, pieces: readonly LayoutPiece[], fit: Fit): Placed[]
+export function dropAt(frame: LayoutFrame, settings: LayoutSettings, placed: readonly Placed[], point: Point): Drop
+export function reachOf(frame: LayoutFrame, placed: readonly Placed[]): LayoutFrame
 export function fitTilted(size: Size, angle: number, slotWidth: number): { scale: number; box: Size }
-export function indexAt(placed: readonly Placed[], layout: FrameLayout, point: Point): number
-export function reachOf(frame: Rect, placed: readonly Placed[]): Rect
 export function spanFromWidth(columnWidth: number, draggedWidth: number): 1 | 2
 ```
+
+This is the shape after the fix round for M1 to M11; `dropAt` replaced the first version's `indexAt`. `Placed.column` is present only in masonry while every column shows.
+
+Where M1 to M11 were silent, the fix round chose (small, reported to the owner):
+
+- A two-column photo remembers its left column, so one sitting in the last column stays put when a column is added and the new column starts empty (F13).
+- A one-column masonry frame is never "too narrow": below one slot it still remembers column 0 and its contents run past the right edge.
+- While too narrow, a frame still showing two or more columns gives a two-column photo two columns; with one showing, span is ignored.
+- A drop into an empty column goes last in the stored order.
+- A pointer exactly at the middle of a gap takes the right-hand column; a pointer exactly at a card's middle lands after it.
+- A remembered column that is not a whole number counts as none and the item is dealt.
+- Only a frame narrower than one slot has a reach wider than itself.
+
+What Step 8b does with it: pass each item's stored `column` in; store the `column` a place reports, in the same undo step, and leave the stored one alone when a place reports none (narrow frame); when the number of columns is lowered, or masonry is turned on, pass no columns and store what comes back; a duplicate copies its original's `column` and follows it in the order; call `dropAt` on the frame arranged without the dragged items; take a side handle's column width from `columnWidth` and the stepper's display from `shownColumns`.
 
 `arrange` with `layout: 'grid'` throws until Step 8c. The properties the seeded tests hold: places never overlap and are never closer than `LAYOUT_GAP`; every place lies between the frame's inside left and right edges; the order of places read by the layout's own rule is the order given; `arrange` is deterministic and idempotent (Y14); removing the last piece changes no other place in column and masonry, and only the last row in rows; `indexAt` at the centre of place `i` is `i` or `i + 1`, and inserting at the index it gives and arranging again puts the piece where the point was or beside it.
 

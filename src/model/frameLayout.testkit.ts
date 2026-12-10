@@ -1,13 +1,12 @@
 import { LAYOUT_GAP, LAYOUT_PAD } from './frameLayout.ts'
-import type { Fit, FrameLayout, LayoutPiece, LayoutSettings, Placed } from './frameLayout.ts'
+import type { Fit, FrameLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from './frameLayout.ts'
 import { createRng } from './opsRules.testkit.ts'
-import type { Rect } from './viewport.ts'
 
 export type SupportedLayout = Exclude<FrameLayout, 'grid'>
 
 export interface GeneratedScene {
   seed: number
-  frame: Rect
+  frame: LayoutFrame
   settings: LayoutSettings
   pieces: LayoutPiece[]
   aspectFit: Fit
@@ -20,7 +19,16 @@ export interface GenerateSceneOptions {
   minPieces?: number
   maxPieces?: number
   allowSpan?: boolean
+  /**
+   * `'fits'` (the default): every column shows at `REFERENCE_MIN_SLOT` (rule M2), and a Column or
+   * Rows frame is at least one slot wide. `'narrow'`: the inside is narrower than `columns` slots and
+   * their gaps, so a masonry frame shows fewer columns, and a one-column frame is narrower than a slot.
+   */
+  width?: 'fits' | 'narrow'
 }
+
+/** The smallest slot, restated so the generator and oracles do not read it from the engine (rule M2). */
+export const REFERENCE_MIN_SLOT = 120
 
 const ASPECT_POOL = [0.45, 0.6, 0.75, 0.8, 0.9, 1, 1.15, 1.25, 1.33, 1.5, 1.78, 2, 2.4, 2.8] as const
 
@@ -94,7 +102,7 @@ export function makeWrappedTextFit(pieces: readonly LayoutPiece[], seed: number)
 
 /**
  * Deterministic generator of frames, layout settings, pieces (0 to 40 pieces, 1 to 6 columns,
- * mixed aspects, some `span: 2`) and both `Fit` functions.
+ * mixed aspects, some `span: 2`, no remembered column) and both `Fit` functions.
  */
 export function generateScene(seed: number, options: GenerateSceneOptions = {}): GeneratedScene {
   const rng = createRng(seed)
@@ -110,12 +118,12 @@ export function generateScene(seed: number, options: GenerateSceneOptions = {}):
   else if (seed === 3 && maxPieces >= 40) count = 40
   else count = rng.int(minPieces, maxPieces)
 
-  const minInnerW = columns * 56 + (columns - 1) * LAYOUT_GAP
-  const innerW = minInnerW + rng.int(0, 640)
+  const needed = columns * REFERENCE_MIN_SLOT + (columns - 1) * LAYOUT_GAP
+  const innerW = options.width === 'narrow' ? rng.int(0, needed - 1) : needed + rng.int(0, 640)
   const left = rng.int(-400, 600)
   const top = rng.int(-300, 500)
   const height = rng.int(160, 820)
-  const frame: Rect = { left, top, right: left + innerW + 2 * LAYOUT_PAD, bottom: top + height }
+  const frame: LayoutFrame = { left, top, width: innerW + 2 * LAYOUT_PAD, height }
   const settings: LayoutSettings = { layout, columns, rowHeight: rng.int(80, 240) }
 
   const allowSpan = options.allowSpan ?? true
@@ -140,7 +148,8 @@ export function generateScene(seed: number, options: GenerateSceneOptions = {}):
 // ---- Independent reference oracles ----------------------------------------------------------
 // Plain ports of `masonry` and `rowsGreedy`/`rowH`/`placeRows` from
 // docs/agent-canvas-layout-questions/make.cjs, parameterised by `pad` and `gap` so the tests
-// verify the arrangement rules without depending on src/model/frameLayout.ts.
+// verify the arrangement rules without depending on src/model/frameLayout.ts. They take every
+// column as showing: give them frames wide enough (generateScene's default width).
 
 /**
  * Independent masonry oracle: plain port of `masonry` from
@@ -148,7 +157,7 @@ export function generateScene(seed: number, options: GenerateSceneOptions = {}):
  * plus rule Y8's single-column span ignore (`span` clamped to 1 when `columns === 1`).
  */
 export function referenceMasonry(
-  frame: Rect,
+  frame: LayoutFrame,
   columns: number,
   pieces: readonly LayoutPiece[],
   fit: Fit,
@@ -157,7 +166,7 @@ export function referenceMasonry(
 ): Placed[] {
   const x0 = frame.left + pad
   const y0 = frame.top + pad
-  const innerW = frame.right - frame.left - 2 * pad
+  const innerW = frame.width - 2 * pad
   const colW = (innerW - gap * (columns - 1)) / columns
   const hs = Array<number>(columns).fill(0)
   const pos: Placed[] = []
@@ -188,7 +197,7 @@ export function referenceMasonry(
  * using the owner's chosen Option B from question 5 (spec F5: last row stretched to fill width).
  */
 export function referenceRows(
-  frame: Rect,
+  frame: LayoutFrame,
   rowHeight: number,
   pieces: readonly LayoutPiece[],
   pad = LAYOUT_PAD,
@@ -197,7 +206,7 @@ export function referenceRows(
   if (pieces.length === 0) return []
   const x0 = frame.left + pad
   const y0 = frame.top + pad
-  const W = frame.right - frame.left - 2 * pad
+  const W = frame.width - 2 * pad
   const aspects = pieces.map((p) => p.aspect)
 
   const rows: number[][] = []
@@ -223,6 +232,53 @@ export function referenceRows(
       x += w + gap
     }
     y += h + gap
+  }
+
+  return pos
+}
+
+/**
+ * Independent remembered-column masonry oracle (rule M4): the drawings' `pinned`
+ * (docs/agent-canvas-layout-drop-questions/make.cjs for `span: 2`,
+ * docs/agent-canvas-layout-columns-questions/make.cjs for dealing a piece with no column), with the
+ * last-column rule for `span: 2` and the column each place took (the left one of a pair).
+ * Every column must show.
+ */
+export function referenceRememberedMasonry(
+  frame: LayoutFrame,
+  columns: number,
+  pieces: readonly LayoutPiece[],
+  fit: Fit,
+  pad = LAYOUT_PAD,
+  gap = LAYOUT_GAP,
+): Placed[] {
+  const x0 = frame.left + pad
+  const y0 = frame.top + pad
+  const colW = (frame.width - 2 * pad - gap * (columns - 1)) / columns
+  const hs = Array<number>(columns).fill(0)
+  const pos: Placed[] = []
+
+  for (const piece of pieces) {
+    const span = columns === 1 ? 1 : (piece.span ?? 1)
+    const col = piece.column
+    let c = 0
+    let yy = Infinity
+    if (col !== undefined && Number.isInteger(col) && col >= 0 && col < columns) {
+      c = span === 2 && col === columns - 1 ? col - 1 : col
+      yy = Math.max(...hs.slice(c, c + span))
+    } else {
+      for (let k = 0; k + span <= columns; k++) {
+        const y = Math.max(...hs.slice(k, k + span))
+        if (y < yy - 0.01) {
+          yy = y
+          c = k
+        }
+      }
+    }
+    const w = colW * span + gap * (span - 1)
+    const h = fit(piece.id, w).height
+    pos.push({ id: piece.id, left: x0 + c * (colW + gap), top: y0 + yy, width: w, height: h, column: c })
+    for (let k = c; k < c + span; k++) hs[k] = yy + h + gap
   }
 
   return pos

@@ -1,34 +1,40 @@
 /**
  * Rule tests for Step 8a: pure frame layout engine (docs/agent-canvas-slice-8-plan.md,
- * rules Y5 to Y15; spec section 9 rules 56-61 and section 9.1 rules F1-F7).
- * Written before the implementation.
+ * rules Y5 to Y15, with M1 to M13 winning where they differ; spec section 9 rules 56-61 and
+ * section 9.1 rules F1-F14). Written before the implementation.
  */
 import { describe, expect, it } from 'vitest'
 import {
   LAYOUT_GAP,
+  LAYOUT_MAX_COLUMNS,
   LAYOUT_MIN_SLOT,
   LAYOUT_PAD,
   arrange,
+  columnWidth,
+  dropAt,
   fitTilted,
-  indexAt,
   reachOf,
+  shownColumns,
   spanFromWidth,
 } from './frameLayout.ts'
-import type { Fit, FrameLayout, LayoutPiece, LayoutSettings, Placed } from './frameLayout.ts'
+import type { Fit, FrameLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from './frameLayout.ts'
 import {
   generateScene,
   makeAspectFit,
   makeTableFit,
   referenceMasonry,
+  referenceRememberedMasonry,
   referenceRows,
 } from './frameLayout.testkit.ts'
 import type { SupportedLayout } from './frameLayout.testkit.ts'
 import { createRng } from './opsRules.testkit.ts'
-import type { Rect } from './viewport.ts'
 
 const EPS = 1e-9
 const SEEDS = 200
 const SUPPORTED_LAYOUTS: readonly SupportedLayout[] = ['column', 'masonry', 'rows']
+
+/** The frame's right edge, for assertions only: the engine never works out a width from two edges (M1). */
+const rightOf = (frame: LayoutFrame) => frame.left + frame.width
 
 function expectPlacedClose(actual: readonly Placed[], expected: readonly Placed[], context: string): void {
   expect(actual.length, `${context}: count`).toBe(expected.length)
@@ -53,6 +59,7 @@ function expectPlacedBitIdentical(actual: readonly Placed[], expected: readonly 
     expect(a.top, `${context}[${i}].top`).toBe(e.top)
     expect(a.width, `${context}[${i}].width`).toBe(e.width)
     expect(a.height, `${context}[${i}].height`).toBe(e.height)
+    expect(a.column, `${context}[${i}].column`).toBe(e.column)
   }
 }
 
@@ -80,7 +87,7 @@ function groupIntoRows(placed: readonly Placed[]): Placed[][] {
 
 describe('Y5: one pure function arranges a frame', () => {
   it('Y5: arrange returns one placed rectangle per piece in input order and never mutates its inputs', () => {
-    const frame: Rect = { left: 40, top: 60, right: 440, bottom: 380 }
+    const frame: LayoutFrame = { left: 40, top: 60, width: 400, height: 320 }
     const pieces: LayoutPiece[] = [
       { id: 'first', aspect: 1.5 },
       { id: 'second', aspect: 0.75, span: 2 },
@@ -104,7 +111,7 @@ describe('Y5: one pure function arranges a frame', () => {
   })
 
   it('Y5: column and masonry take heights from fit even when heights do not follow aspect (wrapped text)', () => {
-    const frame: Rect = { left: 0, top: 0, right: 344, bottom: 400 }
+    const frame: LayoutFrame = { left: 0, top: 0, width: 344, height: 400 }
     const pieces: LayoutPiece[] = [
       { id: 'short-note', aspect: 0.5 },
       { id: 'tall-note', aspect: 4.0 },
@@ -129,10 +136,10 @@ describe('Y6: inside edge and gaps', () => {
     expect(LAYOUT_PAD).toBe(16)
     expect(LAYOUT_GAP).toBe(12)
     // Negative frame origin verifies board-coordinate placement, not frame-local coordinates.
-    const frame: Rect = { left: -120, top: -80, right: 212, bottom: 300 }
+    const frame: LayoutFrame = { left: -120, top: -80, width: 332, height: 380 }
     const innerLeft = frame.left + 16
     const innerTop = frame.top + 16
-    const innerRight = frame.right - 16
+    const innerRight = rightOf(frame) - 16
     const innerW = innerRight - innerLeft // 300
     const pieces: LayoutPiece[] = [
       { id: 'a', aspect: 2 },
@@ -157,8 +164,8 @@ describe('Y6: inside edge and gaps', () => {
   })
 
   it('Y6: masonry places start LAYOUT_PAD inside left, top and right edges with LAYOUT_GAP between columns and stacked items', () => {
-    // innerW = 3 * 100 + 2 * 12 = 324 -> frame width = 324 + 32 = 356
-    const frame: Rect = { left: -50, top: 30, right: 306, bottom: 400 }
+    // innerW = 3 * 150 + 2 * 12 = 474 -> frame width = 474 + 32 = 506 (columns of 150: M2 needs at least 120)
+    const frame: LayoutFrame = { left: -50, top: 30, width: 506, height: 370 }
     const pieces: LayoutPiece[] = [
       { id: 'a', aspect: 1 },
       { id: 'b', aspect: 2 },
@@ -170,15 +177,15 @@ describe('Y6: inside edge and gaps', () => {
     expectPlacedClose(
       placed,
       [
-        { id: 'a', left: -34, top: 46, width: 100, height: 100 },
-        { id: 'b', left: 78, top: 46, width: 100, height: 50 },
-        { id: 'c', left: 190, top: 46, width: 100, height: 100 },
-        { id: 'd', left: 78, top: 46 + 50 + 12, width: 100, height: 100 },
+        { id: 'a', left: -34, top: 46, width: 150, height: 150 },
+        { id: 'b', left: 128, top: 46, width: 150, height: 75 },
+        { id: 'c', left: 290, top: 46, width: 150, height: 150 },
+        { id: 'd', left: 128, top: 46 + 75 + 12, width: 150, height: 150 },
       ],
       'Y6 masonry',
     )
     expect(placed[0]!.left).toBe(frame.left + LAYOUT_PAD)
-    expect(placed[2]!.left + placed[2]!.width).toBe(frame.right - LAYOUT_PAD)
+    expect(placed[2]!.left + placed[2]!.width).toBe(rightOf(frame) - LAYOUT_PAD)
     expect(placed[1]!.left - (placed[0]!.left + placed[0]!.width)).toBe(LAYOUT_GAP)
     expect(placed[2]!.left - (placed[1]!.left + placed[1]!.width)).toBe(LAYOUT_GAP)
     expect(placed[3]!.top - (placed[1]!.top + placed[1]!.height)).toBe(LAYOUT_GAP)
@@ -186,7 +193,7 @@ describe('Y6: inside edge and gaps', () => {
 
   it('Y6: rows places start LAYOUT_PAD inside left, top and right edges with LAYOUT_GAP within and between rows', () => {
     // innerW = 312 -> frame width = 344. At rowHeight 100: two 1.5-aspect pieces have natural width 150 + 12 + 150 = 312 (exact).
-    const frame: Rect = { left: -20, top: -10, right: 324, bottom: 400 }
+    const frame: LayoutFrame = { left: -20, top: -10, width: 344, height: 410 }
     const pieces: LayoutPiece[] = [
       { id: 'a', aspect: 1.5 },
       { id: 'b', aspect: 1.5 },
@@ -204,7 +211,7 @@ describe('Y6: inside edge and gaps', () => {
       'Y6 rows',
     )
     expect(placed[0]!.left).toBe(frame.left + LAYOUT_PAD)
-    expect(placed[1]!.left + placed[1]!.width).toBeCloseTo(frame.right - LAYOUT_PAD, 9)
+    expect(placed[1]!.left + placed[1]!.width).toBeCloseTo(rightOf(frame) - LAYOUT_PAD, 9)
     expect(placed[1]!.left - (placed[0]!.left + placed[0]!.width)).toBeCloseTo(LAYOUT_GAP, 9)
     expect(placed[2]!.top - (placed[0]!.top + placed[0]!.height)).toBeCloseTo(LAYOUT_GAP, 9)
   })
@@ -213,7 +220,7 @@ describe('Y6: inside edge and gaps', () => {
 // ---- Y7: Column -----------------------------------------------------------------------------
 
 describe('Y7: column layout', () => {
-  const frame: Rect = { left: 100, top: 50, right: 432, bottom: 400 } // innerW = 300
+  const frame: LayoutFrame = { left: 100, top: 50, width: 332, height: 350 } // innerW = 300
   const settings: LayoutSettings = { layout: 'column', columns: 3, rowHeight: 120 }
 
   it('Y7: column returns an empty list for an empty frame', () => {
@@ -261,7 +268,7 @@ describe('Y7: column layout', () => {
     const y2 = y1 + h1 + LAYOUT_GAP
     const y3 = y2 + h2 + LAYOUT_GAP
     const setBottom = y2 + h2 + LAYOUT_PAD
-    const q3Frame: Rect = { left: 80, top: 40, right: 80 + 192, bottom: setBottom }
+    const q3Frame: LayoutFrame = { left: 80, top: 40, width: 192, height: setBottom - 40 }
     const pieces: LayoutPiece[] = [
       { id: 'A', aspect: 1.8 },
       { id: 'B', aspect: 1.3 },
@@ -287,7 +294,7 @@ describe('Y7: column layout', () => {
       'Q3 Option B',
     )
     // The 4th item runs past the frame's bottom edge (spec F3).
-    expect(placed[3]!.top + placed[3]!.height).toBeGreaterThan(q3Frame.bottom)
+    expect(placed[3]!.top + placed[3]!.height).toBeGreaterThan(q3Frame.top + q3Frame.height)
   })
 })
 
@@ -295,72 +302,72 @@ describe('Y7: column layout', () => {
 
 describe('Y8: masonry layout', () => {
   it('Y8: masonry returns an empty list for an empty frame', () => {
-    const frame: Rect = { left: 0, top: 0, right: 400, bottom: 300 }
+    const frame: LayoutFrame = { left: 0, top: 0, width: 400, height: 300 }
     expect(arrange(frame, { layout: 'masonry', columns: 3, rowHeight: 120 }, [], makeAspectFit([]))).toEqual([])
   })
 
   it('Y8: each piece goes to the shortest column, and the leftmost column on a tie', () => {
-    // 3 columns of width 100: innerW = 324, frame width = 356
-    const frame: Rect = { left: 20, top: 10, right: 376, bottom: 400 }
+    // 3 columns of width 150: innerW = 474, frame width = 506
+    const frame: LayoutFrame = { left: 20, top: 10, width: 506, height: 390 }
     const pieces: LayoutPiece[] = [
-      { id: 'a', aspect: 1 }, // col 0 (tie 0=0=0 -> leftmost 0), h=100 -> hs=[112, 0, 0]
-      { id: 'b', aspect: 1 }, // col 1 (tie 0=0 -> leftmost 1), h=100 -> hs=[112, 112, 0]
-      { id: 'c', aspect: 0.5 }, // col 2, h=200 -> hs=[112, 112, 212]
-      { id: 'd', aspect: 2 }, // col 0 (tie 112=112 -> leftmost 0), h=50 -> hs=[174, 112, 212]
-      { id: 'e', aspect: 1 }, // col 1 (shortest 112), h=100 -> hs=[174, 224, 212]
+      { id: 'a', aspect: 1 }, // col 0 (tie 0=0=0 -> leftmost 0), h=150 -> hs=[162, 0, 0]
+      { id: 'b', aspect: 1 }, // col 1 (tie 0=0 -> leftmost 1), h=150 -> hs=[162, 162, 0]
+      { id: 'c', aspect: 0.5 }, // col 2, h=300 -> hs=[162, 162, 312]
+      { id: 'd', aspect: 2 }, // col 0 (tie 162=162 -> leftmost 0), h=75 -> hs=[249, 162, 312]
+      { id: 'e', aspect: 1 }, // col 1 (shortest 162), h=150 -> hs=[249, 312, 312]
     ]
     const placed = arrange(frame, { layout: 'masonry', columns: 3, rowHeight: 120 }, pieces, makeAspectFit(pieces))
     const expected: Placed[] = [
-      { id: 'a', left: 36, top: 26, width: 100, height: 100 },
-      { id: 'b', left: 148, top: 26, width: 100, height: 100 },
-      { id: 'c', left: 260, top: 26, width: 100, height: 200 },
-      { id: 'd', left: 36, top: 138, width: 100, height: 50 },
-      { id: 'e', left: 148, top: 138, width: 100, height: 100 },
+      { id: 'a', left: 36, top: 26, width: 150, height: 150 },
+      { id: 'b', left: 198, top: 26, width: 150, height: 150 },
+      { id: 'c', left: 360, top: 26, width: 150, height: 300 },
+      { id: 'd', left: 36, top: 188, width: 150, height: 75 },
+      { id: 'e', left: 198, top: 188, width: 150, height: 150 },
     ]
     expectPlacedClose(placed, expected, 'Y8 shortest & leftmost tie')
     expectPlacedClose(placed, referenceMasonry(frame, 3, pieces, makeAspectFit(pieces)), 'Y8 vs oracle')
   })
 
   it('Y8: a piece that spans two columns goes to the pair whose taller side is lowest, leftmost pair on a tie, and both columns continue under it', () => {
-    // 4 columns of width 100: innerW = 4 * 100 + 3 * 12 = 436 -> frame width = 468
-    const frame: Rect = { left: 0, top: 0, right: 468, bottom: 600 }
+    // 4 columns of width 150: innerW = 4 * 150 + 3 * 12 = 636 -> frame width = 668
+    const frame: LayoutFrame = { left: 0, top: 0, width: 668, height: 600 }
     const pieces: LayoutPiece[] = [
-      { id: 'c0', aspect: 1 }, // col 0, h=100 -> hs=[112, 0, 0, 0]
-      { id: 'c1', aspect: 0.5 }, // col 1, h=200 -> hs=[112, 212, 0, 0]
-      { id: 'c2', aspect: 2 }, // col 2, h=50 -> hs=[112, 212, 62, 0]
-      { id: 'c3', aspect: 1 }, // col 3, h=100 -> hs=[112, 212, 62, 112]
-      // Pairs' taller sides: (0,1)=212, (1,2)=212, (2,3)=112 -> pair (2,3) wins at y=112!
-      // Width = 2*100 + 12 = 212, height = 212 / 2 = 106 -> hs=[112, 212, 230, 230]
+      { id: 'c0', aspect: 1 }, // col 0, h=150 -> hs=[162, 0, 0, 0]
+      { id: 'c1', aspect: 0.5 }, // col 1, h=300 -> hs=[162, 312, 0, 0]
+      { id: 'c2', aspect: 2 }, // col 2, h=75 -> hs=[162, 312, 87, 0]
+      { id: 'c3', aspect: 1 }, // col 3, h=150 -> hs=[162, 312, 87, 162]
+      // Pairs' taller sides: (0,1)=312, (1,2)=312, (2,3)=162 -> pair (2,3) wins at y=162!
+      // Width = 2*150 + 12 = 312, height = 312 / 2 = 156 -> hs=[162, 312, 330, 330]
       { id: 'wide1', aspect: 2, span: 2 },
-      // Next single piece goes to col 0 (112), h=100 -> hs=[224, 212, 230, 230]
+      // Next single piece goes to col 0 (162), h=150 -> hs=[324, 312, 330, 330]
       { id: 'under0', aspect: 1 },
-      // Next single piece goes to col 1 (212), h=100 -> hs=[224, 324, 230, 230]
+      // Next single piece goes to col 1 (312), h=150 -> hs=[324, 474, 330, 330]
       { id: 'under1', aspect: 1 },
-      // Now col 0 is 224, col 2 and col 3 are tied at 230. Fill col 0 by 100 -> hs=[336, 324, 230, 230]
+      // Now col 0 is 324, col 2 and col 3 are tied at 330. Fill col 0 by 150 -> hs=[486, 474, 330, 330]
       { id: 'fill0', aspect: 1 },
-      // Now both columns under wide1 (col 2 and col 3) continue under it at y=230, leftmost first:
+      // Now both columns under wide1 (col 2 and col 3) continue under it at y=330, leftmost first:
       { id: 'underWideL', aspect: 1 },
       { id: 'underWideR', aspect: 1 },
     ]
     const fit = makeAspectFit(pieces)
     const placed = arrange(frame, { layout: 'masonry', columns: 4, rowHeight: 120 }, pieces, fit)
     const expected: Placed[] = [
-      { id: 'c0', left: 16, top: 16, width: 100, height: 100 },
-      { id: 'c1', left: 128, top: 16, width: 100, height: 200 },
-      { id: 'c2', left: 240, top: 16, width: 100, height: 50 },
-      { id: 'c3', left: 352, top: 16, width: 100, height: 100 },
-      { id: 'wide1', left: 240, top: 128, width: 212, height: 106 },
-      { id: 'under0', left: 16, top: 128, width: 100, height: 100 },
-      { id: 'under1', left: 128, top: 228, width: 100, height: 100 },
-      { id: 'fill0', left: 16, top: 240, width: 100, height: 100 },
-      { id: 'underWideL', left: 240, top: 246, width: 100, height: 100 },
-      { id: 'underWideR', left: 352, top: 246, width: 100, height: 100 },
+      { id: 'c0', left: 16, top: 16, width: 150, height: 150 },
+      { id: 'c1', left: 178, top: 16, width: 150, height: 300 },
+      { id: 'c2', left: 340, top: 16, width: 150, height: 75 },
+      { id: 'c3', left: 502, top: 16, width: 150, height: 150 },
+      { id: 'wide1', left: 340, top: 178, width: 312, height: 156 },
+      { id: 'under0', left: 16, top: 178, width: 150, height: 150 },
+      { id: 'under1', left: 178, top: 328, width: 150, height: 150 },
+      { id: 'fill0', left: 16, top: 340, width: 150, height: 150 },
+      { id: 'underWideL', left: 340, top: 346, width: 150, height: 150 },
+      { id: 'underWideR', left: 502, top: 346, width: 150, height: 150 },
     ]
     expectPlacedClose(placed, expected, 'Y8 span 2 pair & continuation')
     expectPlacedClose(placed, referenceMasonry(frame, 4, pieces, fit), 'Y8 span 2 vs oracle')
 
-    // Tie between two pairs: hs=[100, 100, 100] -> pair (0,1) and pair (1,2) tie, leftmost pair (0,1) wins.
-    const tieFrame: Rect = { left: 0, top: 0, right: 356, bottom: 500 } // 3 cols of 100
+    // Tie between two pairs: hs=[162, 162, 162] -> pair (0,1) and pair (1,2) tie, leftmost pair (0,1) wins.
+    const tieFrame: LayoutFrame = { left: 0, top: 0, width: 506, height: 500 } // 3 cols of 150
     const tiePieces: LayoutPiece[] = [
       { id: 't0', aspect: 1 },
       { id: 't1', aspect: 1 },
@@ -369,12 +376,12 @@ describe('Y8: masonry layout', () => {
     ]
     const tiePlaced = arrange(tieFrame, { layout: 'masonry', columns: 3, rowHeight: 120 }, tiePieces, makeAspectFit(tiePieces))
     expect(tiePlaced[3]!.left).toBeCloseTo(16, 9)
-    expect(tiePlaced[3]!.top).toBeCloseTo(16 + 100 + 12, 9)
-    expect(tiePlaced[3]!.width).toBeCloseTo(212, 9)
+    expect(tiePlaced[3]!.top).toBeCloseTo(16 + 150 + 12, 9)
+    expect(tiePlaced[3]!.width).toBeCloseTo(312, 9)
   })
 
   it('Y8: span: 2 is ignored when the frame has one column', () => {
-    const frame: Rect = { left: 10, top: 20, right: 242, bottom: 400 } // innerW = 200
+    const frame: LayoutFrame = { left: 10, top: 20, width: 232, height: 380 } // innerW = 200
     const pieces: LayoutPiece[] = [
       { id: 'a', aspect: 2, span: 2 },
       { id: 'b', aspect: 1, span: 2 },
@@ -393,11 +400,12 @@ describe('Y8: masonry layout', () => {
   })
 
   it('Y8: fixture from make.cjs Q1 Option A — tilted photo in a 3-column masonry frame takes its tilted bounding box', () => {
-    // Question 1, Option A (make.cjs scaled 2x into board units: fx 14->28, fy 20->40, fw 200->400, PAD 8->16, gap 6->12).
-    const frame: Rect = { left: 28, top: 40, right: 428, bottom: 500 }
+    // Question 1, Option A (make.cjs scaled 2x into board units: fx 14->28, fy 20->40, PAD 8->16, gap 6->12),
+    // with fw 440 rather than 400 so three columns of at least LAYOUT_MIN_SLOT (M2) show: columns of 128.
+    const frame: LayoutFrame = { left: 28, top: 40, width: 440, height: 460 }
     const x0 = 28 + LAYOUT_PAD
     const y0 = 40 + LAYOUT_PAD
-    const colW = (400 - 2 * LAYOUT_PAD - 2 * LAYOUT_GAP) / 3
+    const colW = (440 - 2 * LAYOUT_PAD - 2 * LAYOUT_GAP) / 3
     const rad = (12 * Math.PI) / 180
     const tiltedW = colW / (Math.cos(rad) + Math.sin(rad) / 1.4)
     const tiltedH = tiltedW / 1.4
@@ -443,11 +451,12 @@ describe('Y8: masonry layout', () => {
   })
 
   it('Y8: fixture from make.cjs Q2 Option A — text card re-wrapped to column width in a 3-column masonry frame', () => {
-    // Question 2, Option A (make.cjs scaled 2x into board units: fw 200->400, natW 150->300, lh 7->14, PAD 8->16, gap 6->12).
-    const frame: Rect = { left: 28, top: 40, right: 428, bottom: 500 }
+    // Question 2, Option A (make.cjs scaled 2x into board units: natW 150->300, lh 7->14, PAD 8->16, gap 6->12),
+    // with fw 440 rather than 400 so three columns of at least LAYOUT_MIN_SLOT (M2) show: columns of 128.
+    const frame: LayoutFrame = { left: 28, top: 40, width: 440, height: 460 }
     const x0 = 28 + LAYOUT_PAD
     const y0 = 40 + LAYOUT_PAD
-    const colW = (400 - 2 * LAYOUT_PAD - 2 * LAYOUT_GAP) / 3
+    const colW = (440 - 2 * LAYOUT_PAD - 2 * LAYOUT_GAP) / 3
     const linesAt = (w: number) => Math.ceil(((3 - 0.4) * (300 - 24)) / (w - 24))
     const textH = linesAt(colW) * 14 + 12
 
@@ -488,10 +497,11 @@ describe('Y8: masonry layout', () => {
   })
 
   it('Y8: fixture from make.cjs Q4 Option A — Sleeves closes up and Inner opens a slot for photo B in 2-column masonry', () => {
-    // Question 4, Option A rebuilt in board units: 2 columns, frame width 240 -> colW = (240 - 32 - 12) / 2 = 98.
-    const sleevesFrame: Rect = { left: 16, top: 40, right: 256, bottom: 400 }
-    const innerFrame: Rect = { left: 280, top: 40, right: 520, bottom: 400 }
-    const colW = 98
+    // Question 4, Option A rebuilt in board units: 2 columns, frame width 300 -> colW = (300 - 32 - 12) / 2 = 128
+    // (columns of at least LAYOUT_MIN_SLOT, M2).
+    const sleevesFrame: LayoutFrame = { left: 16, top: 40, width: 300, height: 360 }
+    const innerFrame: LayoutFrame = { left: 340, top: 40, width: 300, height: 360 }
+    const colW = 128
     const settings: LayoutSettings = { layout: 'masonry', columns: 2, rowHeight: 120 }
 
     const sleevesAfter: LayoutPiece[] = [
@@ -529,11 +539,11 @@ describe('Y8: masonry layout', () => {
     expectPlacedClose(
       innerPlaced,
       [
-        { id: 'E', left: 296, top: 56, width: colW, height: hE },
-        { id: 'F', left: 296 + colW + 12, top: 56, width: colW, height: hF },
-        { id: 'B', left: 296, top: 56 + hE + 12, width: colW, height: hB },
-        { id: 'G', left: 296 + colW + 12, top: 56 + hF + 12, width: colW, height: hG },
-        { id: 'H', left: 296, top: 56 + hE + 12 + hB + 12, width: colW, height: hH },
+        { id: 'E', left: 356, top: 56, width: colW, height: hE },
+        { id: 'F', left: 356 + colW + 12, top: 56, width: colW, height: hF },
+        { id: 'B', left: 356, top: 56 + hE + 12, width: colW, height: hB },
+        { id: 'G', left: 356 + colW + 12, top: 56 + hF + 12, width: colW, height: hG },
+        { id: 'H', left: 356, top: 56 + hE + 12 + hB + 12, width: colW, height: hH },
       ],
       'Q4 Option A Inner',
     )
@@ -541,11 +551,12 @@ describe('Y8: masonry layout', () => {
   })
 
   it('Y8: fixture from make.cjs Q7 Option B — photo B spans two columns and later photos flow under both', () => {
-    // Question 7, Option B (make.cjs scaled 2x into board units: fx 14->28, fy 20->40, fw 200->400, PAD 8->16, gap 6->12).
-    const frame: Rect = { left: 28, top: 40, right: 428, bottom: 500 }
+    // Question 7, Option B (make.cjs scaled 2x into board units: fx 14->28, fy 20->40, PAD 8->16, gap 6->12),
+    // with fw 440 rather than 400 so three columns of at least LAYOUT_MIN_SLOT (M2) show: columns of 128.
+    const frame: LayoutFrame = { left: 28, top: 40, width: 440, height: 460 }
     const x0 = 28 + LAYOUT_PAD
     const y0 = 40 + LAYOUT_PAD
-    const colW = (400 - 2 * LAYOUT_PAD - 2 * LAYOUT_GAP) / 3
+    const colW = (440 - 2 * LAYOUT_PAD - 2 * LAYOUT_GAP) / 3
     const spanW = colW * 2 + LAYOUT_GAP
     const pieces: LayoutPiece[] = [
       { id: 'A', aspect: 0.8 },
@@ -595,12 +606,12 @@ describe('Y8: masonry layout', () => {
 
 describe('Y9: justified rows layout (F5)', () => {
   it('Y9: rows returns an empty list for an empty frame', () => {
-    const frame: Rect = { left: 0, top: 0, right: 400, bottom: 300 }
+    const frame: LayoutFrame = { left: 0, top: 0, width: 400, height: 300 }
     expect(arrange(frame, { layout: 'rows', columns: 3, rowHeight: 120 }, [], makeAspectFit([]))).toEqual([])
   })
 
   it('Y9: a single piece fills the entire inside width by itself', () => {
-    const frame: Rect = { left: 50, top: 30, right: 482, bottom: 400 } // innerW = 400
+    const frame: LayoutFrame = { left: 50, top: 30, width: 432, height: 370 } // innerW = 400
     const pieces: LayoutPiece[] = [{ id: 'solo', aspect: 2 }]
     const placed = arrange(frame, { layout: 'rows', columns: 3, rowHeight: 100 }, pieces, makeAspectFit(pieces))
     expectPlacedClose(placed, [{ id: 'solo', left: 66, top: 46, width: 400, height: 200 }], 'Y9 single')
@@ -611,7 +622,7 @@ describe('Y9: justified rows layout (F5)', () => {
     // Row 0: a (1.5 -> 150) + gap (12) + b (1.5 -> 150) = 312 === innerW -> closes right at b!
     // Row 1: c (3.5 -> 350 >= 312) -> single wide piece closes its row immediately at height 312 / 3.5!
     // Row 2: d (1.0 -> 100) + gap (12) + e (1.0 -> 100) = 212 < 312 -> leftover last row stretched to 312 (each w=150, h=150)!
-    const frame: Rect = { left: 0, top: 0, right: 344, bottom: 600 }
+    const frame: LayoutFrame = { left: 0, top: 0, width: 344, height: 600 }
     const pieces: LayoutPiece[] = [
       { id: 'a', aspect: 1.5 },
       { id: 'b', aspect: 1.5 },
@@ -640,11 +651,11 @@ describe('Y9: justified rows layout (F5)', () => {
     ]
     const underPlaced = arrange(frame, { layout: 'rows', columns: 3, rowHeight: 100 }, underPieces, makeAspectFit(underPieces))
     expect(underPlaced[0]!.top).toBeCloseTo(underPlaced[2]!.top, 9)
-    expect(underPlaced[2]!.left + underPlaced[2]!.width).toBeCloseTo(frame.right - LAYOUT_PAD, 9)
+    expect(underPlaced[2]!.left + underPlaced[2]!.width).toBeCloseTo(rightOf(frame) - LAYOUT_PAD, 9)
   })
 
   it('Y9: adding a piece at the end changes only the last row (and leaves all earlier rows untouched)', () => {
-    const frame: Rect = { left: 32, top: 48, right: 32 + 473.6, bottom: 700 }
+    const frame: LayoutFrame = { left: 32, top: 48, width: 473.6, height: 652 }
     const settings: LayoutSettings = { layout: 'rows', columns: 3, rowHeight: 120 }
     const base: LayoutPiece[] = [
       { id: 'A', aspect: 1.5 },
@@ -666,11 +677,11 @@ describe('Y9: justified rows layout (F5)', () => {
     expect(after[6]!.width).toBeLessThan(before[6]!.width)
     expect(after[6]!.top).toBe(before[6]!.top)
     expect(after[7]!.top).toBe(after[6]!.top)
-    expect(after[7]!.left + after[7]!.width).toBeCloseTo(frame.right - LAYOUT_PAD, 9)
+    expect(after[7]!.left + after[7]!.width).toBeCloseTo(rightOf(frame) - LAYOUT_PAD, 9)
   })
 
   it('Y9: rows sizes pieces from their aspect (spec F6) rather than wrapped-text fit heights, and ignores span: 2', () => {
-    const frame: Rect = { left: 0, top: 0, right: 344, bottom: 400 } // innerW = 312
+    const frame: LayoutFrame = { left: 0, top: 0, width: 344, height: 400 } // innerW = 312
     const pieces: LayoutPiece[] = [
       { id: 'a', aspect: 1.5, span: 2 },
       { id: 'b', aspect: 1.5, span: 2 },
@@ -693,7 +704,7 @@ describe('Y9: justified rows layout (F5)', () => {
   it('Y9: fixture from make.cjs Q5 Option B — seven photos in justified rows with the leftover last photo stretched', () => {
     // Question 5, Option B (make.cjs scaled 2.4x into board units: gap 5->12, target 50->120, W 184->441.6).
     const innerW = 441.6
-    const frame: Rect = { left: 32, top: 48, right: 32 + innerW + 2 * LAYOUT_PAD, bottom: 700 }
+    const frame: LayoutFrame = { left: 32, top: 48, width: innerW + 2 * LAYOUT_PAD, height: 652 }
     const x0 = 32 + LAYOUT_PAD
     const y0 = 48 + LAYOUT_PAD
     const aspects = [1.5, 0.75, 1.33, 1.0, 1.78, 0.8, 1.5]
@@ -725,7 +736,7 @@ describe('Y9: justified rows layout (F5)', () => {
     // Question 6, Option A (make.cjs scaled 2.4x into board units: W=441.6, target=120, gap=12),
     // combined with settled F5 (last row stretched; make.cjs Q6 was drawn before Q5 was settled).
     const innerW = 441.6
-    const frame: Rect = { left: 32, top: 48, right: 32 + innerW + 2 * LAYOUT_PAD, bottom: 700 }
+    const frame: LayoutFrame = { left: 32, top: 48, width: innerW + 2 * LAYOUT_PAD, height: 652 }
     const x0 = 32 + LAYOUT_PAD
     const y0 = 48 + LAYOUT_PAD
     const textAspect = 100 / (4 * 8 + 6) // 100 / 38 from make.cjs Q6
@@ -775,7 +786,7 @@ describe('Y9: justified rows layout (F5)', () => {
 
 describe('Y10: grid layout throws until Step 8c', () => {
   it('Y10: arrange with layout "grid" throws an Error mentioning grid (for both empty and non-empty pieces)', () => {
-    const frame: Rect = { left: 0, top: 0, right: 400, bottom: 300 }
+    const frame: LayoutFrame = { left: 0, top: 0, width: 400, height: 300 }
     const settings: LayoutSettings = { layout: 'grid', columns: 3, rowHeight: 160 }
     for (const pieces of [[], [{ id: 'a', aspect: 1 }]] as const) {
       let caught: unknown
@@ -873,18 +884,25 @@ describe('Y11: fitTilted (F1)', () => {
   })
 })
 
-// ---- Y12: indexAt ---------------------------------------------------------------------------
+// ---- Y12: where a drop lands, by halves (Column, Rows, Grid, and masonry while narrow) -------
 
-describe('Y12: indexAt', () => {
-  it('Y12: returns 0 in an empty frame for every layout', () => {
+// The halves rule reads only the places; the frame matters only to masonry (M8), where this one is too
+// narrow to show its three columns (inside 228 holds one slot of LAYOUT_MIN_SLOT).
+const HALVES_FRAME: LayoutFrame = { left: 0, top: 0, width: 260, height: 400 }
+const dropBy = (layout: FrameLayout, placed: readonly Placed[], point: { x: number; y: number }) =>
+  dropAt(HALVES_FRAME, { layout, columns: 3, rowHeight: 120 }, placed, point)
+
+describe('Y12: where a drop lands by halves (dropAt outside M8)', () => {
+  it('Y12: returns index 0 and no column in an empty frame for column, rows, grid and a masonry frame too narrow for its columns', () => {
+    expect(shownColumns(HALVES_FRAME.width, 3)).toBeLessThan(3)
     const layouts: readonly FrameLayout[] = ['column', 'masonry', 'rows', 'grid']
     for (const layout of layouts) {
-      expect(indexAt([], layout, { x: 100, y: 100 }), layout).toBe(0)
-      expect(indexAt([], layout, { x: -50, y: -50 }), layout).toBe(0)
+      expect(dropBy(layout, [], { x: 100, y: 100 }), layout).toEqual({ index: 0 })
+      expect(dropBy(layout, [], { x: -50, y: -50 }), layout).toEqual({ index: 0 })
     }
   })
 
-  it('Y12: uses upper half (before) and lower half (after) in column and masonry', () => {
+  it('Y12: uses upper half (before) and lower half (after) in column and in masonry while too narrow, with no column', () => {
     const colPlaced: Placed[] = [
       { id: 'a', left: 16, top: 16, width: 200, height: 100 },
       { id: 'b', left: 16, top: 128, width: 200, height: 80 },
@@ -893,9 +911,9 @@ describe('Y12: indexAt', () => {
     for (let i = 0; i < colPlaced.length; i++) {
       const p = colPlaced[i]!
       // Upper half -> i, even on the right side horizontally
-      expect(indexAt(colPlaced, 'column', { x: p.left + p.width * 0.9, y: p.top + p.height * 0.25 })).toBe(i)
+      expect(dropBy('column', colPlaced, { x: p.left + p.width * 0.9, y: p.top + p.height * 0.25 })).toEqual({ index: i })
       // Lower half -> i + 1, even on the left side horizontally
-      expect(indexAt(colPlaced, 'column', { x: p.left + p.width * 0.1, y: p.top + p.height * 0.75 })).toBe(i + 1)
+      expect(dropBy('column', colPlaced, { x: p.left + p.width * 0.1, y: p.top + p.height * 0.75 })).toEqual({ index: i + 1 })
     }
 
     const masPlaced: Placed[] = [
@@ -906,8 +924,8 @@ describe('Y12: indexAt', () => {
     ]
     for (let i = 0; i < masPlaced.length; i++) {
       const p = masPlaced[i]!
-      expect(indexAt(masPlaced, 'masonry', { x: p.left + p.width * 0.8, y: p.top + p.height * 0.2 })).toBe(i)
-      expect(indexAt(masPlaced, 'masonry', { x: p.left + p.width * 0.2, y: p.top + p.height * 0.8 })).toBe(i + 1)
+      expect(dropBy('masonry', masPlaced, { x: p.left + p.width * 0.8, y: p.top + p.height * 0.2 })).toEqual({ index: i })
+      expect(dropBy('masonry', masPlaced, { x: p.left + p.width * 0.2, y: p.top + p.height * 0.8 })).toEqual({ index: i + 1 })
     }
   })
 
@@ -921,14 +939,14 @@ describe('Y12: indexAt', () => {
       for (let i = 0; i < rowPlaced.length; i++) {
         const p = rowPlaced[i]!
         // Left half -> i, even near the bottom vertically
-        expect(indexAt(rowPlaced, layout, { x: p.left + p.width * 0.25, y: p.top + p.height * 0.9 }), `${layout} left ${i}`).toBe(i)
+        expect(dropBy(layout, rowPlaced, { x: p.left + p.width * 0.25, y: p.top + p.height * 0.9 }), `${layout} left ${i}`).toEqual({ index: i })
         // Right half -> i + 1, even near the top vertically
-        expect(indexAt(rowPlaced, layout, { x: p.left + p.width * 0.75, y: p.top + p.height * 0.1 }), `${layout} right ${i}`).toBe(i + 1)
+        expect(dropBy(layout, rowPlaced, { x: p.left + p.width * 0.75, y: p.top + p.height * 0.1 }), `${layout} right ${i}`).toEqual({ index: i + 1 })
       }
     }
   })
 
-  it('Y12: at the exact centre of place i, returns i or i + 1', () => {
+  it('Y12: at the exact centre of place i, returns i or i + 1 (column, rows, grid, masonry while too narrow)', () => {
     const placed: Placed[] = [
       { id: 'a', left: 16, top: 16, width: 100, height: 100 },
       { id: 'b', left: 128, top: 16, width: 100, height: 100 },
@@ -936,8 +954,9 @@ describe('Y12: indexAt', () => {
     for (const layout of ['column', 'masonry', 'rows', 'grid'] as const) {
       for (let i = 0; i < placed.length; i++) {
         const p = placed[i]!
-        const idx = indexAt(placed, layout, { x: p.left + p.width / 2, y: p.top + p.height / 2 })
-        expect([i, i + 1], `${layout} centre ${i}`).toContain(idx)
+        const drop = dropBy(layout, placed, { x: p.left + p.width / 2, y: p.top + p.height / 2 })
+        expect([i, i + 1], `${layout} centre ${i}`).toContain(drop.index)
+        expect(drop.column, `${layout} centre ${i} column`).toBeUndefined()
       }
     }
   })
@@ -948,25 +967,25 @@ describe('Y12: indexAt', () => {
       { id: 'b', left: 16, top: 128, width: 200, height: 100 },
     ]
     // Above the first place -> before 0
-    expect(indexAt(colPlaced, 'column', { x: 100, y: 0 })).toBe(0)
+    expect(dropBy('column', colPlaced, { x: 100, y: 0 }).index).toBe(0)
     // Below the last place -> after 1
-    expect(indexAt(colPlaced, 'column', { x: 100, y: 300 })).toBe(2)
+    expect(dropBy('column', colPlaced, { x: 100, y: 300 }).index).toBe(2)
     // In the gap between a and b -> 1
-    expect(indexAt(colPlaced, 'column', { x: 100, y: 122 })).toBe(1)
+    expect(dropBy('column', colPlaced, { x: 100, y: 122 }).index).toBe(1)
     // In the left padding margin beside b's upper half -> 1; beside b's lower half -> 2
-    expect(indexAt(colPlaced, 'column', { x: 4, y: 145 })).toBe(1)
-    expect(indexAt(colPlaced, 'column', { x: 4, y: 210 })).toBe(2)
+    expect(dropBy('column', colPlaced, { x: 4, y: 145 }).index).toBe(1)
+    expect(dropBy('column', colPlaced, { x: 4, y: 210 }).index).toBe(2)
 
     const rowPlaced: Placed[] = [
       { id: 'a', left: 16, top: 16, width: 120, height: 100 },
       { id: 'b', left: 148, top: 16, width: 120, height: 100 },
     ]
     // To the left of the first place -> 0
-    expect(indexAt(rowPlaced, 'rows', { x: 0, y: 66 })).toBe(0)
+    expect(dropBy('rows', rowPlaced, { x: 0, y: 66 }).index).toBe(0)
     // To the right of the last place -> 2
-    expect(indexAt(rowPlaced, 'rows', { x: 300, y: 66 })).toBe(2)
+    expect(dropBy('rows', rowPlaced, { x: 300, y: 66 }).index).toBe(2)
     // In the horizontal gap between a and b -> 1
-    expect(indexAt(rowPlaced, 'rows', { x: 142, y: 66 })).toBe(1)
+    expect(dropBy('rows', rowPlaced, { x: 142, y: 66 }).index).toBe(1)
 
     // Nearest rectangle vs nearest centre: a is very tall (y: 16..416), b is short beside a's bottom (y: 360..400).
     // Point (120, 380) is 4px from a's right edge and 8px from b's left edge -> nearest place is a (lower half -> 1).
@@ -974,21 +993,7 @@ describe('Y12: indexAt', () => {
       { id: 'a', left: 16, top: 16, width: 100, height: 400 },
       { id: 'b', left: 128, top: 360, width: 100, height: 40 },
     ]
-    expect(indexAt(tallAndShort, 'masonry', { x: 120, y: 380 })).toBe(1)
-  })
-
-  it('Y12: fixture from make.cjs Q4 Option A — pointer over the upper half of G in Inner lands at index 2', () => {
-    const innerFrame: Rect = { left: 280, top: 40, right: 520, bottom: 400 }
-    const innerBefore: LayoutPiece[] = [
-      { id: 'E', aspect: 1.1 },
-      { id: 'F', aspect: 0.7 },
-      { id: 'G', aspect: 1.4 },
-      { id: 'H', aspect: 0.9 },
-    ]
-    const placed = arrange(innerFrame, { layout: 'masonry', columns: 2, rowHeight: 120 }, innerBefore, makeAspectFit(innerBefore))
-    const overG = placed[2]!
-    const pointer = { x: overG.left + overG.width * 0.45, y: overG.top + overG.height * 0.35 }
-    expect(indexAt(placed, 'masonry', pointer)).toBe(2)
+    expect(dropBy('masonry', tallAndShort, { x: 120, y: 380 })).toEqual({ index: 1 })
   })
 })
 
@@ -996,7 +1001,7 @@ describe('Y12: indexAt', () => {
 
 describe('Y13: reachOf (F3)', () => {
   it('Y13: returns frame unchanged when placed is empty or all places fit within frame with bottom padding', () => {
-    const frame: Rect = { left: 40, top: 20, right: 440, bottom: 320 }
+    const frame: LayoutFrame = { left: 40, top: 20, width: 400, height: 300 }
     expect(reachOf(frame, [])).toEqual(frame)
 
     // Exact fit: bottom of last place + LAYOUT_PAD === frame.bottom (304 + 16 = 320)
@@ -1009,7 +1014,7 @@ describe('Y13: reachOf (F3)', () => {
   })
 
   it('Y13: extends bottom to the overflowing bottom plus LAYOUT_PAD without mutating frame (including Q3 Option B fixture)', () => {
-    const frame: Rect = { left: 80, top: 40, right: 272, bottom: 300 }
+    const frame: LayoutFrame = { left: 80, top: 40, width: 192, height: 260 }
     const snapshot = structuredClone(frame)
     const placed: Placed[] = [
       { id: 'A', left: 96, top: 56, width: 160, height: 100 },
@@ -1017,20 +1022,20 @@ describe('Y13: reachOf (F3)', () => {
       { id: 'C', left: 96, top: 300, width: 160, height: 110 },
     ]
     const reach = reachOf(frame, placed)
-    expect(reach).toEqual({ left: 80, top: 40, right: 272, bottom: 300 + 110 + LAYOUT_PAD })
+    expect(reach).toEqual({ left: 80, top: 40, width: 192, height: 300 + 110 + LAYOUT_PAD - 40 })
     expect(frame).toEqual(snapshot)
   })
 
   it('Y13: in masonry, reachOf extends to the lowest place even when an earlier column runs lower than the last piece', () => {
     // Column 0 has a very tall piece (bottom = 516); column 1 finishes with a short last piece (bottom = 128).
     // Decision 2 requires every member running past the frame bottom to stay within the reach.
-    const frame: Rect = { left: 0, top: 0, right: 244, bottom: 300 }
+    const frame: LayoutFrame = { left: 0, top: 0, width: 244, height: 300 }
     const placed: Placed[] = [
       { id: 'tall', left: 16, top: 16, width: 100, height: 500 },
       { id: 'short1', left: 128, top: 16, width: 100, height: 50 },
       { id: 'short2', left: 128, top: 78, width: 100, height: 50 },
     ]
-    expect(reachOf(frame, placed)).toEqual({ left: 0, top: 0, right: 244, bottom: 516 + LAYOUT_PAD })
+    expect(reachOf(frame, placed)).toEqual({ left: 0, top: 0, width: 244, height: 516 + LAYOUT_PAD })
   })
 })
 
@@ -1038,7 +1043,7 @@ describe('Y13: reachOf (F3)', () => {
 
 describe('Y14: arranging twice changes nothing', () => {
   it('Y14: arranging twice with the same inputs produces bit-identical rectangles (toBe)', () => {
-    const frame: Rect = { left: 17, top: -33, right: 493, bottom: 300 }
+    const frame: LayoutFrame = { left: 17, top: -33, width: 476, height: 333 }
     const pieces: LayoutPiece[] = [
       { id: 'a', aspect: 1.33 },
       { id: 'b', aspect: 0.75, span: 2 },
@@ -1053,14 +1058,15 @@ describe('Y14: arranging twice changes nothing', () => {
       const second = arrange(frame, settings, pieces, fit)
       expectPlacedBitIdentical(second, first, `Y14 ${layout} same inputs`)
 
-      // Re-arranging against the frame's reach is also bit-identical (frame.bottom never shifts places).
+      // Re-arranging against the frame's reach is also bit-identical: its height never shifts places, and in a
+      // frame at least one slot wide its width is the frame's (M11).
       const fromReach = arrange(reachOf(frame, first), settings, pieces, fit)
       expectPlacedBitIdentical(fromReach, first, `Y14 ${layout} with reach`)
     }
   })
 
   it('Y14: feeding placed sizes back through a stateful fit in column and masonry produces bit-identical rectangles (toBe)', () => {
-    const frame: Rect = { left: 28, top: 40, right: 428, bottom: 300 }
+    const frame: LayoutFrame = { left: 28, top: 40, width: 400, height: 260 }
     const pieces: LayoutPiece[] = [
       { id: 'a', aspect: 0.8 },
       { id: 'b', aspect: 1.3, span: 2 },
@@ -1133,7 +1139,7 @@ describe('Step 8a seeded properties (200 seeds each)', () => {
         const placed = arrange(scene.frame, scene.settings, scene.pieces, fit)
         const innerLeft = scene.frame.left + LAYOUT_PAD
         const innerTop = scene.frame.top + LAYOUT_PAD
-        const innerRight = scene.frame.right - LAYOUT_PAD
+        const innerRight = rightOf(scene.frame) - LAYOUT_PAD
         for (let i = 0; i < placed.length; i++) {
           const p = placed[i]!
           const ctx = `${layout} seed ${seed}[${i}]`
@@ -1177,7 +1183,7 @@ describe('Step 8a seeded properties (200 seeds each)', () => {
       for (const row of groupIntoRows(rowsPlaced)) {
         expect(row[0]!.left, `rows seed ${seed} row left`).toBeCloseTo(rows.frame.left + LAYOUT_PAD, 9)
         const last = row[row.length - 1]!
-        expect(last.left + last.width, `rows seed ${seed} row right`).toBeCloseTo(rows.frame.right - LAYOUT_PAD, 9)
+        expect(last.left + last.width, `rows seed ${seed} row right`).toBeCloseTo(rightOf(rows.frame) - LAYOUT_PAD, 9)
       }
 
       // Masonry (without span 2): each piece sits at least as low as the previous one (left to right on a tie).
@@ -1245,17 +1251,26 @@ describe('Step 8a seeded properties (200 seeds each)', () => {
     }
   })
 
-  it('Y12: across 200 seeds per layout, indexAt at centre of place i is i or i + 1, and inserting at indexAt puts the piece at or beside the target', () => {
+  it('Y12: across 200 seeds per layout (masonry too narrow for its columns), dropAt at centre of place i is i or i + 1 with no column, and inserting at its index puts the piece at or beside the target', () => {
     for (const layout of SUPPORTED_LAYOUTS) {
       for (let seed = 1; seed <= SEEDS; seed++) {
-        const scene = generateScene(seed, { layout, minPieces: 1, maxPieces: 24 })
+        // Masonry follows the halves rule only while it shows fewer than its columns (M8): two or more, narrow.
+        const scene =
+          layout === 'masonry'
+            ? generateScene(seed, { layout, minPieces: 1, maxPieces: 24, columns: 2 + (seed % 5), width: 'narrow' })
+            : generateScene(seed, { layout, minPieces: 1, maxPieces: 24 })
         const placed = arrange(scene.frame, scene.settings, scene.pieces, scene.aspectFit)
         const rng = createRng(seed * 31 + layout.length)
+        const indexAt = (point: { x: number; y: number }) => {
+          const drop = dropAt(scene.frame, scene.settings, placed, point)
+          expect(drop.column, `${layout} seed ${seed} no column`).toBeUndefined()
+          return drop.index
+        }
 
         // Check centre property for every place i in this scene.
         for (let i = 0; i < placed.length; i++) {
           const p = placed[i]!
-          const centreIdx = indexAt(placed, layout, { x: p.left + p.width / 2, y: p.top + p.height / 2 })
+          const centreIdx = indexAt({ x: p.left + p.width / 2, y: p.top + p.height / 2 })
           expect([i, i + 1], `${layout} seed ${seed} centre ${i}`).toContain(centreIdx)
         }
 
@@ -1271,9 +1286,9 @@ describe('Step 8a seeded properties (200 seeds each)', () => {
             ? { x: target.left + target.width * 0.75, y: target.top + target.height * 0.5 }
             : { x: target.left + target.width * 0.5, y: target.top + target.height * 0.75 }
 
-        const beforeIdx = indexAt(placed, layout, firstHalfPoint)
+        const beforeIdx = indexAt(firstHalfPoint)
         expect(beforeIdx, `${layout} seed ${seed} first half of ${i}`).toBe(i)
-        const afterIdx = indexAt(placed, layout, secondHalfPoint)
+        const afterIdx = indexAt(secondHalfPoint)
         expect(afterIdx, `${layout} seed ${seed} second half of ${i}`).toBe(i + 1)
 
         // Insert at beforeIdx (matching span in masonry so it occupies the same slot kind) and arrange again.
@@ -1333,17 +1348,21 @@ describe('Step 8a seeded properties (200 seeds each)', () => {
   })
 })
 
-// ---- Y6: a frame too narrow for its columns -------------------------------------------------
+// ---- Y6 and M2: a frame too narrow for its columns ------------------------------------------
 
-describe('Y6: a frame too narrow for its columns', () => {
-  // Frame widths 0 to 40 leave no room (or less than one slot) inside the padding; 520 is comfortably wide.
-  const WIDTHS = [0, 24, 31, 32, 40, 520] as const
+describe('M2: a frame too narrow for its columns', () => {
+  // Below one slot (0 to 151), exactly one slot (152), and around the widths where a second (284)
+  // and third (416) column of LAYOUT_MIN_SLOT appear; 520 is comfortably wide for three.
+  const WIDTHS = [0, 24, 100, 151, 152, 200, 283, 284, 300, 415, 416, 520] as const
   const WIDE = 520
   const LEFT = -37
   const TOP = 50
-  const frameOf = (width: number): Rect => ({ left: LEFT, top: TOP, right: LEFT + width, bottom: TOP + 300 })
+  const frameOf = (width: number): LayoutFrame => ({ left: LEFT, top: TOP, width, height: 300 })
   const x0 = LEFT + LAYOUT_PAD
   const y0 = TOP + LAYOUT_PAD
+  /** Columns shown, worked out here from rule M2 for whole-number widths. */
+  const expectedShown = (width: number, columns: number) =>
+    Math.max(1, Math.min(columns, Math.floor((width - 2 * LAYOUT_PAD + LAYOUT_GAP) / (120 + LAYOUT_GAP))))
 
   const plainPieces: LayoutPiece[] = [
     { id: 'a', aspect: 1.5 },
@@ -1383,23 +1402,21 @@ describe('Y6: a frame too narrow for its columns', () => {
     }
   }
 
-  it('Y6: column places keep LAYOUT_PAD on the left and top, LAYOUT_GAP between them, and are never narrower than LAYOUT_MIN_SLOT', () => {
-    expect(LAYOUT_MIN_SLOT).toBe(24)
+  it('M2: column places keep LAYOUT_PAD on the left and top, LAYOUT_GAP between them, are never narrower than LAYOUT_MIN_SLOT (120), and run past the right edge only below one slot', () => {
+    expect(LAYOUT_MIN_SLOT).toBe(120)
     for (const width of WIDTHS) {
       const frame = frameOf(width)
       const ctx = `column width ${width}`
       const placed = arrange(frame, { layout: 'column', columns: 1, rowHeight: 120 }, spanPieces, fit)
       expectSound(placed, spanPieces.length, ctx)
-      const slot = Math.max(LAYOUT_MIN_SLOT, width - 2 * LAYOUT_PAD)
+      const slot = Math.max(120, width - 2 * LAYOUT_PAD)
       for (const p of placed) {
         expect(p.left, `${ctx} left`).toBe(x0)
         expect(p.width, `${ctx} width`).toBe(slot)
-        expect(p.width, `${ctx} slot floor`).toBeGreaterThanOrEqual(LAYOUT_MIN_SLOT)
       }
-      if (width < 2 * LAYOUT_PAD + LAYOUT_MIN_SLOT) {
-        // Too narrow: the places run past the right edge instead of shrinking.
-        expect(placed[0]!.left + placed[0]!.width, `${ctx} runs past the right edge`).toBeGreaterThan(frame.right - LAYOUT_PAD)
-      }
+      const right = placed[0]!.left + placed[0]!.width
+      if (width < 2 * LAYOUT_PAD + 120) expect(right, `${ctx} runs past the right edge`).toBeGreaterThan(rightOf(frame) - LAYOUT_PAD)
+      else expect(right, `${ctx} inside the right edge`).toBe(rightOf(frame) - LAYOUT_PAD)
     }
     // Wide enough: the floor changes nothing.
     const wide = arrange(frameOf(WIDE), { layout: 'column', columns: 1, rowHeight: 120 }, spanPieces, fit)
@@ -1418,28 +1435,35 @@ describe('Y6: a frame too narrow for its columns', () => {
     for (const withSpan of [false, true]) {
       const pieces = withSpan ? spanPieces : plainPieces
       const label = `${columns} column${columns > 1 ? 's' : ''}${withSpan ? ' with a span: 2 piece' : ''}`
-      it(`Y6: masonry with ${label} keeps its columns at least LAYOUT_MIN_SLOT wide, LAYOUT_PAD inside the left and top, LAYOUT_GAP apart`, () => {
+      it(`M2: masonry with ${label} shows as many columns of at least LAYOUT_MIN_SLOT as fit, dealt like masonry, and runs past the right edge only below one slot`, () => {
         for (const width of WIDTHS) {
           const frame = frameOf(width)
           const ctx = `masonry ${label} width ${width}`
           const placed = arrange(frame, { layout: 'masonry', columns, rowHeight: 120 }, pieces, fit)
           expectSound(placed, pieces.length, ctx)
-          const colW = Math.max(LAYOUT_MIN_SLOT, (width - 2 * LAYOUT_PAD - LAYOUT_GAP * (columns - 1)) / columns)
-          expect(colW, `${ctx} column floor`).toBeGreaterThanOrEqual(LAYOUT_MIN_SLOT)
+          const shown = expectedShown(width, columns)
+          expect(shownColumns(width, columns), `${ctx} shown`).toBe(shown)
+          const inside = width - 2 * LAYOUT_PAD
+          const colW = inside < 120 ? 120 : (inside - LAYOUT_GAP * (shown - 1)) / shown
+          expect(columnWidth(width, columns), `${ctx} columnWidth`).toBe(colW)
+          expect(colW, `${ctx} column floor`).toBeGreaterThanOrEqual(120)
           for (let i = 0; i < placed.length; i++) {
             const p = placed[i]!
-            const spans = columns > 1 && pieces[i]!.span === 2
+            const spans = shown > 1 && pieces[i]!.span === 2
             expect(p.width, `${ctx}[${i}] width`).toBeCloseTo(spans ? 2 * colW + LAYOUT_GAP : colW, 9)
             // Every place starts on a column line: x0 + c * (colW + LAYOUT_GAP) for a whole c.
             const c = (p.left - x0) / (colW + LAYOUT_GAP)
             expect(Math.abs(c - Math.round(c)), `${ctx}[${i}] on a column line`).toBeLessThan(1e-9)
             expect(Math.round(c), `${ctx}[${i}] column index`).toBeGreaterThanOrEqual(0)
-            expect(Math.round(c) + (spans ? 2 : 1), `${ctx}[${i}] last column`).toBeLessThanOrEqual(columns)
+            expect(Math.round(c) + (spans ? 2 : 1), `${ctx}[${i}] last column shown`).toBeLessThanOrEqual(shown)
+            // A column is reported only while every column shows (M4, M5).
+            expect(p.column, `${ctx}[${i}] column`).toBe(shown === columns ? Math.round(c) : undefined)
           }
-          if (width < 2 * LAYOUT_PAD + columns * LAYOUT_MIN_SLOT + (columns - 1) * LAYOUT_GAP) {
-            const right = Math.max(...placed.map((p) => p.left + p.width))
-            expect(right, `${ctx} runs past the right edge`).toBeGreaterThan(frame.right - LAYOUT_PAD)
-          }
+          // Dealt exactly as masonry deals, among the columns that show.
+          if (inside >= 120) expectPlacedClose(placed, referenceMasonry(frame, shown, pieces, fit), `${ctx} vs oracle`)
+          const right = Math.max(...placed.map((p) => p.left + p.width))
+          if (width < 2 * LAYOUT_PAD + 120) expect(right, `${ctx} runs past the right edge`).toBeGreaterThan(rightOf(frame) - LAYOUT_PAD)
+          else expect(right, `${ctx} inside the right edge`).toBeLessThanOrEqual(rightOf(frame) - LAYOUT_PAD + EPS)
         }
         // Wide enough: the floor changes nothing.
         const wideFrame = frameOf(WIDE)
@@ -1450,19 +1474,19 @@ describe('Y6: a frame too narrow for its columns', () => {
   }
 
   for (const rowHeight of [120, 1]) {
-    it(`Y6: rows at row height ${rowHeight} fill at least LAYOUT_MIN_SLOT, start every row LAYOUT_PAD inside the left edge and keep LAYOUT_GAP`, () => {
+    it(`M2: rows at row height ${rowHeight} fill the inside width, or LAYOUT_MIN_SLOT when narrower, start every row LAYOUT_PAD inside the left edge and keep LAYOUT_GAP`, () => {
       for (const width of WIDTHS) {
         const frame = frameOf(width)
         const ctx = `rows ${rowHeight} width ${width}`
         const placed = arrange(frame, { layout: 'rows', columns: 3, rowHeight }, spanPieces, fit)
         expectSound(placed, spanPieces.length, ctx)
-        const inside = Math.max(LAYOUT_MIN_SLOT, width - 2 * LAYOUT_PAD)
+        const inside = Math.max(120, width - 2 * LAYOUT_PAD)
         for (const row of groupIntoRows(placed)) {
           expect(row[0]!.left, `${ctx} row start`).toBe(x0)
           const last = row[row.length - 1]!
           expect(last.left + last.width - x0, `${ctx} row fills the slot`).toBeCloseTo(inside, 9)
-          expect(last.left + last.width - x0, `${ctx} slot floor`).toBeGreaterThanOrEqual(LAYOUT_MIN_SLOT - EPS)
         }
+        for (const p of placed) expect(p.column, `${ctx} no column`).toBeUndefined()
       }
       // Wide enough: the floor changes nothing.
       const wideFrame = frameOf(WIDE)
@@ -1486,5 +1510,722 @@ describe('Y6: a frame too narrow for its columns', () => {
         expect(placed[1]!.height).toBeCloseTo(placed[1]!.width / 0.5, 9)
       }
     }
+  })
+
+  it('M2: shownColumns gains a column exactly at the width where one more slot of 120 and its gap fit, for 1 to 8 columns', () => {
+    for (let columns = 1; columns <= 8; columns++) {
+      for (let c = 1; c <= 8; c++) {
+        const at = 2 * LAYOUT_PAD + c * 120 + (c - 1) * LAYOUT_GAP // 20 + 132c: 152, 284, 416, ... 1076
+        expect(shownColumns(at, columns), `columns ${columns} at ${at}`).toBe(Math.min(columns, c))
+        expect(shownColumns(at - 1e-9, columns), `columns ${columns} just under ${at}`).toBe(Math.max(1, Math.min(columns, c - 1)))
+        expect(shownColumns(at + 131.999, columns), `columns ${columns} just under the next`).toBe(Math.min(columns, c))
+      }
+      expect(shownColumns(0, columns), `columns ${columns} at 0`).toBe(1)
+      expect(shownColumns(-50, columns), `columns ${columns} negative`).toBe(1)
+      expect(shownColumns(100000, columns), `columns ${columns} very wide`).toBe(columns)
+    }
+  })
+
+  it('M2: columnWidth shares the inside among the columns shown: exactly LAYOUT_MIN_SLOT at each boundary, wider between, LAYOUT_MIN_SLOT below one slot, and a column frame\'s width with columns 1', () => {
+    for (let columns = 1; columns <= 8; columns++) {
+      for (let c = 1; c <= columns; c++) {
+        const at = 2 * LAYOUT_PAD + c * 120 + (c - 1) * LAYOUT_GAP
+        expect(columnWidth(at, columns), `columns ${columns} at ${at}`).toBe(120)
+        expect(columnWidth(at - 1, columns), `columns ${columns} under ${at}`).toBe(
+          c === 1 ? 120 : (at - 1 - 2 * LAYOUT_PAD - LAYOUT_GAP * (c - 2)) / (c - 1),
+        )
+        expect(columnWidth(at - 1, columns), `columns ${columns} under ${at} floor`).toBeGreaterThanOrEqual(120)
+      }
+      for (const width of [0, 24, 100, 151]) expect(columnWidth(width, columns), `columns ${columns} width ${width}`).toBe(120)
+    }
+    for (const width of [152, 200, 520, 1000.5]) expect(columnWidth(width, 1)).toBe(width - 2 * LAYOUT_PAD)
+    // Three columns at 440: (440 - 32 - 24) / 3 = 128; set to 3, showing 2 at 400: (400 - 32 - 12) / 2 = 178.
+    expect(columnWidth(440, 3)).toBe(128)
+    expect(shownColumns(400, 3)).toBe(2)
+    expect(columnWidth(400, 3)).toBe(178)
+  })
+})
+
+// ---- M1: the frame as stored -----------------------------------------------------------------
+
+describe('M1: every decision uses the frame width only', () => {
+  const POSITIONS = [
+    { left: 10.1, top: 512.1 },
+    { left: 512.1, top: 10.1 },
+    { left: 212.2, top: -0.3 },
+    { left: -333.7, top: 98765.3 },
+  ] as const
+
+  function expectTranslated(
+    moved: readonly Placed[],
+    base: readonly Placed[],
+    movedFrame: LayoutFrame,
+    baseFrame: LayoutFrame,
+    ctx: string,
+  ): void {
+    expect(moved.length, `${ctx}: count`).toBe(base.length)
+    for (let i = 0; i < base.length; i++) {
+      const m = moved[i]!
+      const b = base[i]!
+      expect(m.id, `${ctx}[${i}].id`).toBe(b.id)
+      expect(m.width, `${ctx}[${i}].width`).toBe(b.width)
+      expect(m.height, `${ctx}[${i}].height`).toBe(b.height)
+      expect(m.column, `${ctx}[${i}].column`).toBe(b.column)
+      expect(Math.abs(m.left - movedFrame.left - (b.left - baseFrame.left)), `${ctx}[${i}].left offset`).toBeLessThanOrEqual(1e-9)
+      expect(Math.abs(m.top - movedFrame.top - (b.top - baseFrame.top)), `${ctx}[${i}].top offset`).toBeLessThanOrEqual(1e-9)
+    }
+    const rowsOf = (placed: readonly Placed[]) => groupIntoRows(placed).map((row) => row.map((p) => p.id))
+    expect(rowsOf(moved), `${ctx}: rows`).toEqual(rowsOf(base))
+  }
+
+  it('M1: reviewer scene — a Rows frame 254 wide at row height 120 with aspects [1, 0.75, 1] keeps its first row full at the second photo wherever the frame stands', () => {
+    const pieces: LayoutPiece[] = [
+      { id: 'a', aspect: 1 },
+      { id: 'b', aspect: 0.75 },
+      { id: 'c', aspect: 1 },
+    ]
+    const settings: LayoutSettings = { layout: 'rows', columns: 3, rowHeight: 120 }
+    const baseFrame: LayoutFrame = { left: 0, top: 0, width: 254, height: 400 }
+    const base = arrange(baseFrame, settings, pieces, makeAspectFit(pieces))
+    // Inside 222 = 120 + 12 + 90: the first row is exactly full, so c starts the second row.
+    expectPlacedBitIdentical(
+      base,
+      [
+        { id: 'a', left: 16, top: 16, width: 120, height: 120 },
+        { id: 'b', left: 148, top: 16, width: 90, height: 120 },
+        { id: 'c', left: 16, top: 148, width: 222, height: 222 },
+      ],
+      'rows at 0',
+    )
+    for (const at of [{ left: 10.1, top: 0 }, ...POSITIONS]) {
+      const frame: LayoutFrame = { ...at, width: 254, height: 400 }
+      expectTranslated(arrange(frame, settings, pieces, makeAspectFit(pieces)), base, frame, baseFrame, `rows at ${at.left}`)
+    }
+  })
+
+  it('M1: reviewer scene — a masonry frame 300 wide moved to 212.2 still sends the third photo under the first across the 0.01 tie', () => {
+    // Two columns of 128. A is 128 tall, B 127.99: their columns are level within the tie, so C goes left.
+    const pieces: LayoutPiece[] = [
+      { id: 'A', aspect: 1 },
+      { id: 'B', aspect: 128 / 127.99 },
+      { id: 'C', aspect: 1 },
+    ]
+    const settings: LayoutSettings = { layout: 'masonry', columns: 2, rowHeight: 120 }
+    const baseFrame: LayoutFrame = { left: 0, top: 0, width: 300, height: 400 }
+    const base = arrange(baseFrame, settings, pieces, makeAspectFit(pieces))
+    expect(base.map((p) => p.column)).toEqual([0, 1, 0])
+    for (const at of POSITIONS) {
+      const frame: LayoutFrame = { ...at, width: 300, height: 400 }
+      const moved = arrange(frame, settings, pieces, makeAspectFit(pieces))
+      expect(moved.map((p) => p.column), `masonry at ${at.left}`).toEqual([0, 1, 0])
+      expectTranslated(moved, base, frame, baseFrame, `masonry at ${at.left}`)
+    }
+  })
+
+  it('M1: across 200 seeds per layout (frames that fit and frames too narrow), moving the frame changes no size, row or column and moves every place by exactly the translation', () => {
+    for (const layout of SUPPORTED_LAYOUTS) {
+      for (const width of ['fits', 'narrow'] as const) {
+        for (let seed = 1; seed <= SEEDS; seed++) {
+          const columns = width === 'narrow' && layout === 'masonry' ? { columns: 2 + (seed % 5) } : {}
+          const scene = generateScene(seed, { layout, width, ...columns })
+          const fit = layout === 'rows' ? scene.aspectFit : seed % 2 === 0 ? scene.wrappedTextFit : scene.aspectFit
+          const base = arrange(scene.frame, scene.settings, scene.pieces, fit)
+          for (const at of POSITIONS) {
+            const frame: LayoutFrame = { ...at, width: scene.frame.width, height: scene.frame.height }
+            const moved = arrange(frame, scene.settings, scene.pieces, fit)
+            expectTranslated(moved, base, frame, scene.frame, `${layout} ${width} seed ${seed} at ${at.left}`)
+          }
+        }
+      }
+    }
+  })
+})
+
+// ---- M4 and M5: masonry by remembered column -------------------------------------------------
+
+const MASONRY = (columns: number): LayoutSettings => ({ layout: 'masonry', columns, rowHeight: 120 })
+
+// The drop questions' two scenes (docs/agent-canvas-layout-drop-questions/make.cjs, q1Scene), rebuilt in board
+// units: a frame 440 wide at (28, 40) with three columns of 128 (x0 44, y0 56; columns at 44, 184, 324).
+const DROP_FRAME: LayoutFrame = { left: 28, top: 40, width: 440, height: 400 }
+const DX0 = 44
+const DY0 = 56
+const DCOL = 128
+const DSTEP = DCOL + LAYOUT_GAP
+const SCENE1_BEFORE: LayoutPiece[] = [
+  { id: 'A', aspect: 1.2 },
+  { id: 'B', aspect: 0.7 },
+  { id: 'C', aspect: 2 },
+  { id: 'D', aspect: 1.5, span: 2 },
+  { id: 'E', aspect: 1 },
+  { id: 'F', aspect: 0.8 },
+]
+const SCENE2_BEFORE: LayoutPiece[] = [
+  { id: 'A', aspect: 0.6 },
+  { id: 'B', aspect: 1.4 },
+  { id: 'C', aspect: 1 },
+  { id: 'D', aspect: 1.5 },
+  { id: 'E', aspect: 1.2 },
+  { id: 'F', aspect: 0.9 },
+  { id: 'G', aspect: 1.6 },
+]
+
+/** Scene 1, option C: G (aspect 1) dropped on the upper half of the wide photo D at its left goes into column 0 above D. */
+function scene1OptionC(): Placed[] {
+  const hA = DCOL / 1.2
+  const hB = DCOL / 0.7
+  const hD = (2 * DCOL + LAYOUT_GAP) / 1.5
+  return [
+    { id: 'A', left: DX0, top: DY0, width: DCOL, height: hA, column: 0 },
+    { id: 'B', left: DX0 + DSTEP, top: DY0, width: DCOL, height: hB, column: 1 },
+    { id: 'C', left: DX0 + 2 * DSTEP, top: DY0, width: DCOL, height: 64, column: 2 },
+    { id: 'G', left: DX0, top: DY0 + hA + LAYOUT_GAP, width: DCOL, height: 128, column: 0 },
+    // D covers columns 0 and 1, under the taller of them: column 0, now holding A and G.
+    { id: 'D', left: DX0, top: DY0 + hA + LAYOUT_GAP + 128 + LAYOUT_GAP, width: 2 * DCOL + LAYOUT_GAP, height: hD, column: 0 },
+    { id: 'E', left: DX0 + 2 * DSTEP, top: DY0 + 64 + LAYOUT_GAP, width: DCOL, height: 128, column: 2 },
+    { id: 'F', left: DX0 + 2 * DSTEP, top: DY0 + 64 + LAYOUT_GAP + 128 + LAYOUT_GAP, width: DCOL, height: 160, column: 2 },
+  ]
+}
+
+/** Scene 2, option C: H (aspect 1) dropped on the upper half of G at the foot of column 0 takes G's place; G stays in column 0 under it. */
+function scene2OptionC(): Placed[] {
+  const hA = DCOL / 0.6
+  const hB = DCOL / 1.4
+  const hD = DCOL / 1.5
+  const hE = DCOL / 1.2
+  const hF = DCOL / 0.9
+  return [
+    { id: 'A', left: DX0, top: DY0, width: DCOL, height: hA, column: 0 },
+    { id: 'B', left: DX0 + DSTEP, top: DY0, width: DCOL, height: hB, column: 1 },
+    { id: 'C', left: DX0 + 2 * DSTEP, top: DY0, width: DCOL, height: 128, column: 2 },
+    { id: 'D', left: DX0 + DSTEP, top: DY0 + hB + LAYOUT_GAP, width: DCOL, height: hD, column: 1 },
+    { id: 'E', left: DX0 + 2 * DSTEP, top: DY0 + 128 + LAYOUT_GAP, width: DCOL, height: hE, column: 2 },
+    { id: 'F', left: DX0 + DSTEP, top: DY0 + hB + LAYOUT_GAP + hD + LAYOUT_GAP, width: DCOL, height: hF, column: 1 },
+    { id: 'H', left: DX0, top: DY0 + hA + LAYOUT_GAP, width: DCOL, height: 128, column: 0 },
+    { id: 'G', left: DX0, top: DY0 + hA + LAYOUT_GAP + 128 + LAYOUT_GAP, width: DCOL, height: 80, column: 0 },
+  ]
+}
+
+const withColumns = (pieces: readonly LayoutPiece[], columns: readonly (number | undefined)[]): LayoutPiece[] =>
+  pieces.map((p, i) => (columns[i] === undefined ? p : { ...p, column: columns[i] }))
+
+function expectColumns(placed: readonly Placed[], expected: readonly (number | undefined)[], ctx: string): void {
+  expect(placed.map((p) => p.column), `${ctx}: columns`).toEqual(expected)
+}
+
+/** Gives pieces remembered columns: most in range, a few out of range or not whole, the rest none. */
+function rememberSome(pieces: readonly LayoutPiece[], columns: number, seed: number): LayoutPiece[] {
+  const rng = createRng(seed * 7 + 3)
+  return pieces.map((p) => {
+    const r = rng.next()
+    if (r < 0.6) return { ...p, column: rng.int(0, columns - 1) }
+    if (r < 0.66) return { ...p, column: rng.pick([columns, -1, 0.5, columns + 7]) }
+    return p
+  })
+}
+
+describe('M4: masonry by remembered column, when every column shows', () => {
+  it('M4: fixture — drop questions scene 1 before the drop deals the six photos and reports their columns', () => {
+    const placed = arrange(DROP_FRAME, MASONRY(3), SCENE1_BEFORE, makeAspectFit(SCENE1_BEFORE))
+    expectColumns(placed, [0, 1, 2, 0, 2, 2], 'scene 1 before')
+    expectPlacedClose(placed, referenceMasonry(DROP_FRAME, 3, SCENE1_BEFORE, makeAspectFit(SCENE1_BEFORE)), 'scene 1 before vs oracle')
+    // Fed back, the remembered columns give the same places (Y14).
+    const stored = withColumns(SCENE1_BEFORE, placed.map((p) => p.column))
+    expectPlacedBitIdentical(arrange(DROP_FRAME, MASONRY(3), stored, makeAspectFit(SCENE1_BEFORE)), placed, 'scene 1 before fed back')
+  })
+
+  it('M4: fixture — drop questions scene 1 option C: G remembered in column 0 before D sits under A, and only column 0 and the wide D move', () => {
+    const pieces = withColumns(
+      [...SCENE1_BEFORE.slice(0, 3), { id: 'G', aspect: 1 }, ...SCENE1_BEFORE.slice(3)],
+      [0, 1, 2, 0, 0, 2, 2],
+    )
+    const fit = makeAspectFit(pieces)
+    const placed = arrange(DROP_FRAME, MASONRY(3), pieces, fit)
+    expectPlacedClose(placed, scene1OptionC(), 'scene 1 option C')
+    expectColumns(placed, [0, 1, 2, 0, 0, 2, 2], 'scene 1 option C')
+    expectPlacedClose(placed, referenceRememberedMasonry(DROP_FRAME, 3, pieces, fit), 'scene 1 option C vs oracle')
+  })
+
+  it('M4: fixture — drop questions scene 2 option C: H remembered in column 0 before G takes its place and G stays in column 0 under it', () => {
+    const before = arrange(DROP_FRAME, MASONRY(3), SCENE2_BEFORE, makeAspectFit(SCENE2_BEFORE))
+    expectColumns(before, [0, 1, 2, 1, 2, 1, 0], 'scene 2 before')
+    const pieces = withColumns(
+      [...SCENE2_BEFORE.slice(0, 6), { id: 'H', aspect: 1 }, SCENE2_BEFORE[6]!],
+      [0, 1, 2, 1, 2, 1, 0, 0],
+    )
+    const placed = arrange(DROP_FRAME, MASONRY(3), pieces, makeAspectFit(pieces))
+    expectPlacedClose(placed, scene2OptionC(), 'scene 2 option C')
+    expectColumns(placed, [0, 1, 2, 1, 2, 1, 0, 0], 'scene 2 option C')
+  })
+
+  // The columns questions (docs/agent-canvas-layout-columns-questions/make.cjs), rebuilt in board units:
+  // a frame 572 wide at (0, 0): three columns of 172, or four of 126.
+  const COLS_FRAME: LayoutFrame = { left: 0, top: 0, width: 572, height: 600 }
+  const PHOTOS: LayoutPiece[] = [
+    { id: 'A', aspect: 1.5, column: 0 },
+    { id: 'B', aspect: 1.2, column: 0 },
+    { id: 'C', aspect: 1.8, column: 0 },
+    { id: 'D', aspect: 1.4, column: 1 },
+    { id: 'E', aspect: 1.1, column: 1 },
+    { id: 'F', aspect: 1.6, column: 2 },
+    { id: 'G', aspect: 1.3, column: 2 },
+    { id: 'H', aspect: 1.9, column: 2 },
+  ]
+  const photosFit = makeAspectFit(PHOTOS)
+  /** Each photo stacked in the column it remembers, columns `colW` wide. */
+  function grouped(colW: number): Placed[] {
+    const y = [16, 16, 16, 16]
+    return PHOTOS.map((p) => {
+      const c = p.column!
+      const height = colW / p.aspect
+      const place = { id: p.id, left: 16 + c * (colW + LAYOUT_GAP), top: y[c]!, width: colW, height, column: c }
+      y[c] = y[c]! + height + LAYOUT_GAP
+      return place
+    })
+  }
+
+  it('M4: fixture — columns questions "before": eight photos grouped by hand stay three, two and three in their columns', () => {
+    const placed = arrange(COLS_FRAME, MASONRY(3), PHOTOS, photosFit)
+    expectPlacedClose(placed, grouped(172), 'columns before')
+    expectColumns(placed, [0, 0, 0, 1, 1, 2, 2, 2], 'columns before')
+    // Not what dealing gives: dealt, B would go to column 1.
+    expect(referenceMasonry(COLS_FRAME, 3, PHOTOS, photosFit)[1]!.left).toBe(16 + 172 + LAYOUT_GAP)
+  })
+
+  it('M4 (F13): fixture — columns questions 1 option A: raised to four columns, every photo stays in its column, narrower, and the new column is empty', () => {
+    const placed = arrange(COLS_FRAME, MASONRY(4), PHOTOS, photosFit)
+    expectPlacedClose(placed, grouped(126), 'columns 1A')
+    expectColumns(placed, [0, 0, 0, 1, 1, 2, 2, 2], 'columns 1A')
+    for (const p of placed) expect(p.left + p.width, `${p.id} left of column 3`).toBeLessThan(16 + 3 * (126 + LAYOUT_GAP))
+  })
+
+  it('M4, M5 (F14): fixture — columns questions 2 option C: lowered to two with columns forgotten, or narrowed to show two of three, everything is dealt again', () => {
+    const forgotten = PHOTOS.map(({ id, aspect }) => ({ id, aspect }))
+    // Lowered: the editor forgets every column (M6) and the frame deals all eight into two columns.
+    const lowered = arrange(COLS_FRAME, MASONRY(2), forgotten, photosFit)
+    expectPlacedClose(lowered, referenceMasonry(COLS_FRAME, 2, forgotten, photosFit), 'columns 2C lowered')
+    expect(lowered.every((p) => p.column === 0 || p.column === 1)).toBe(true)
+    // Narrowed to 400 wide: set to three, showing two; every photo still remembers its column but is dealt.
+    const narrowFrame: LayoutFrame = { left: 0, top: 0, width: 400, height: 600 }
+    const narrowed = arrange(narrowFrame, MASONRY(3), PHOTOS, photosFit)
+    expectPlacedClose(narrowed, referenceMasonry(narrowFrame, 2, forgotten, photosFit), 'columns 2C narrowed')
+    expectColumns(narrowed, PHOTOS.map(() => undefined), 'columns 2C narrowed')
+    // At the same width, lowering and narrowing give the same places; only lowering reports columns to store.
+    const loweredNarrow = arrange(narrowFrame, MASONRY(2), forgotten, photosFit)
+    for (let i = 0; i < PHOTOS.length; i++) {
+      expect(narrowed[i]!.left).toBe(loweredNarrow[i]!.left)
+      expect(narrowed[i]!.top).toBe(loweredNarrow[i]!.top)
+      expect(narrowed[i]!.width).toBe(loweredNarrow[i]!.width)
+      expect(narrowed[i]!.height).toBe(loweredNarrow[i]!.height)
+    }
+  })
+
+  it('M4: a span: 2 piece remembered in the last column covers it and the one to its left, and reports the left one', () => {
+    const base: LayoutPiece[] = [
+      { id: 'a', aspect: 1, column: 0 },
+      { id: 'b', aspect: 1, column: 1 },
+      { id: 'c', aspect: 1, column: 2 },
+    ]
+    const wide = (column: number): LayoutPiece => ({ id: 'w', aspect: 2, span: 2, column })
+    const under: LayoutPiece = { id: 'u', aspect: 1, column: 1 }
+    const pieces = [...base, wide(2), under]
+    const fit = makeAspectFit(pieces)
+    const placed = arrange(DROP_FRAME, MASONRY(3), pieces, fit)
+    const wTop = DY0 + 128 + LAYOUT_GAP
+    const wHeight = (2 * DCOL + LAYOUT_GAP) / 2
+    expectPlacedClose(
+      placed,
+      [
+        { id: 'a', left: DX0, top: DY0, width: DCOL, height: 128 },
+        { id: 'b', left: DX0 + DSTEP, top: DY0, width: DCOL, height: 128 },
+        { id: 'c', left: DX0 + 2 * DSTEP, top: DY0, width: DCOL, height: 128 },
+        { id: 'w', left: DX0 + DSTEP, top: wTop, width: 2 * DCOL + LAYOUT_GAP, height: wHeight },
+        // Column 1 continues under the wide piece.
+        { id: 'u', left: DX0 + DSTEP, top: wTop + wHeight + LAYOUT_GAP, width: DCOL, height: 128 },
+      ],
+      'span in the last column',
+    )
+    expectColumns(placed, [0, 1, 2, 1, 1], 'span in the last column')
+    // Remembered in column 1, the same piece takes the same place; in column 0 it covers columns 0 and 1.
+    expectPlacedBitIdentical(arrange(DROP_FRAME, MASONRY(3), [...base, wide(1), under], fit), placed, 'span in column 1')
+    const left = arrange(DROP_FRAME, MASONRY(3), [...base, wide(0)], fit)
+    expect(left[3]!.left).toBe(DX0)
+    expect(left[3]!.column).toBe(0)
+    // One column ignores span: a remembered column 0 is a plain column.
+    const one: LayoutFrame = { left: 0, top: 0, width: 300, height: 400 }
+    const single = arrange(one, MASONRY(1), [{ id: 'w', aspect: 2, span: 2, column: 0 }], fit)
+    expect(single[0]).toMatchObject({ left: 16, width: 268, column: 0 })
+  })
+
+  it('M4: remembered and dealt pieces mix in order: a dealt piece goes to the shortest column at its turn', () => {
+    const pieces: LayoutPiece[] = [
+      { id: 'p0', aspect: 1, column: 2 }, // column 2: hs [0, 0, 140]
+      { id: 'p1', aspect: 1 }, // dealt, shortest column 0: hs [140, 0, 140]
+      { id: 'p2', aspect: 2, column: 2 }, // column 2 under p0, 64 tall: hs [140, 0, 216]
+      { id: 'p3', aspect: 0.5 }, // dealt, shortest column 1, 256 tall: hs [140, 268, 216]
+      { id: 'p4', aspect: 2, span: 2 }, // dealt pair: (0,1) 268 and (1,2) 268 tie, leftmost (0,1)
+      { id: 'p5', aspect: 1, column: 2 }, // column 2 under p2
+    ]
+    const fit = makeAspectFit(pieces)
+    const placed = arrange(DROP_FRAME, MASONRY(3), pieces, fit)
+    const wide = 2 * DCOL + LAYOUT_GAP
+    expectPlacedClose(
+      placed,
+      [
+        { id: 'p0', left: DX0 + 2 * DSTEP, top: DY0, width: DCOL, height: 128 },
+        { id: 'p1', left: DX0, top: DY0, width: DCOL, height: 128 },
+        { id: 'p2', left: DX0 + 2 * DSTEP, top: DY0 + 140, width: DCOL, height: 64 },
+        { id: 'p3', left: DX0 + DSTEP, top: DY0, width: DCOL, height: 256 },
+        { id: 'p4', left: DX0, top: DY0 + 268, width: wide, height: wide / 2 },
+        { id: 'p5', left: DX0 + 2 * DSTEP, top: DY0 + 216, width: DCOL, height: 128 },
+      ],
+      'mixed',
+    )
+    expectColumns(placed, [2, 0, 2, 1, 0, 2], 'mixed')
+    expectPlacedClose(placed, referenceRememberedMasonry(DROP_FRAME, 3, pieces, fit), 'mixed vs oracle')
+  })
+
+  it('M4: a remembered column the frame does not have (past the last, negative, not whole) is dealt like no column, and the dealt column is reported', () => {
+    for (const column of [3, 4, 99, -1, 0.5, 2.0000001]) {
+      const pieces: LayoutPiece[] = SCENE1_BEFORE.map((p, i) => (i % 2 === 0 ? { ...p, column } : p))
+      const placed = arrange(DROP_FRAME, MASONRY(3), pieces, makeAspectFit(pieces))
+      expectPlacedClose(placed, referenceMasonry(DROP_FRAME, 3, SCENE1_BEFORE, makeAspectFit(SCENE1_BEFORE)), `column ${column}`)
+      expectColumns(placed, [0, 1, 2, 0, 2, 2], `column ${column}`)
+    }
+  })
+
+  it('M4: column and rows report no column, whatever the pieces remember', () => {
+    const pieces = withColumns(SCENE1_BEFORE, [0, 1, 2, 0, 2, 2])
+    for (const layout of ['column', 'rows'] as const) {
+      const placed = arrange(DROP_FRAME, { layout, columns: 3, rowHeight: 120 }, pieces, makeAspectFit(pieces))
+      for (const p of placed) expect('column' in p, `${layout} ${p.id}`).toBe(false)
+    }
+  })
+
+  it('M4: across 200 seeds, remembered pieces sit in their columns, dealt ones as the oracle deals them, never overlapping or closer than LAYOUT_GAP', () => {
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const scene = generateScene(seed, { layout: 'masonry' })
+      const columns = scene.settings.columns
+      const pieces = rememberSome(scene.pieces, columns, seed)
+      const fit = seed % 2 === 0 ? scene.wrappedTextFit : scene.aspectFit
+      const placed = arrange(scene.frame, scene.settings, pieces, fit)
+      const ctx = `seed ${seed}`
+      expectPlacedClose(placed, referenceRememberedMasonry(scene.frame, columns, pieces, fit), `${ctx} vs oracle`)
+      const colW = columnWidth(scene.frame.width, columns)
+      for (let i = 0; i < placed.length; i++) {
+        const p = placed[i]!
+        const own = pieces[i]!.column
+        const span = columns > 1 && pieces[i]!.span === 2 ? 2 : 1
+        if (own !== undefined && Number.isInteger(own) && own >= 0 && own < columns) {
+          const start = span === 2 && own === columns - 1 ? own - 1 : own
+          expect(p.column, `${ctx}[${i}] remembered column`).toBe(start)
+        }
+        expect(Number.isInteger(p.column), `${ctx}[${i}] reports a column`).toBe(true)
+        expect(p.left, `${ctx}[${i}] on its column line`).toBeCloseTo(scene.frame.left + LAYOUT_PAD + p.column! * (colW + LAYOUT_GAP), 9)
+        for (let j = i + 1; j < placed.length; j++) {
+          expect(boxSeparation(p, placed[j]!), `${ctx} pair (${i}, ${j})`).toBeGreaterThanOrEqual(LAYOUT_GAP - EPS)
+        }
+      }
+    }
+  })
+
+  it('M4, Y14: across 200 seeds, arranging again with the reported columns stored gives bit-identical places', () => {
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const scene = generateScene(seed, { layout: 'masonry' })
+      const pieces = rememberSome(scene.pieces, scene.settings.columns, seed)
+      const fit = seed % 2 === 0 ? scene.wrappedTextFit : scene.aspectFit
+      const first = arrange(scene.frame, scene.settings, pieces, fit)
+      const stored = withColumns(pieces, first.map((p) => p.column))
+      expectPlacedBitIdentical(arrange(scene.frame, scene.settings, stored, fit), first, `seed ${seed} fed back`)
+    }
+  })
+
+  it('M10: across 200 seeds with no span: 2 piece, removing a piece closes up its own column and changes no place outside it', () => {
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const scene = generateScene(seed, { layout: 'masonry', allowSpan: false, minPieces: 1 })
+      const fit = seed % 2 === 0 ? scene.wrappedTextFit : scene.aspectFit
+      const first = arrange(scene.frame, scene.settings, scene.pieces, fit)
+      const stored = withColumns(scene.pieces, first.map((p) => p.column))
+      const k = createRng(seed * 13 + 5).int(0, stored.length - 1)
+      const removed = first[k]!
+      const after = arrange(scene.frame, scene.settings, [...stored.slice(0, k), ...stored.slice(k + 1)], fit)
+      for (let i = 0; i < stored.length; i++) {
+        if (i === k) continue
+        const was = first[i]!
+        const now = after[i < k ? i : i - 1]!
+        const ctx = `seed ${seed} remove ${k}, piece ${i}`
+        expect(now.id, ctx).toBe(was.id)
+        expect(now.column, `${ctx} column`).toBe(was.column)
+        if (was.column !== removed.column || i < k) {
+          expectPlacedBitIdentical([now], [was], ctx)
+        } else {
+          // In its column and after it: moved up by the removed place and its gap.
+          expect(now.left, `${ctx} left`).toBe(was.left)
+          expect(now.top, `${ctx} top`).toBeCloseTo(was.top - removed.height - LAYOUT_GAP, 9)
+        }
+      }
+    }
+  })
+})
+
+describe('M5: masonry while the frame is too narrow to show all its columns', () => {
+  const pieces = withColumns(SCENE1_BEFORE, [2, 2, 1, 1, 0, 0])
+  const fit = makeAspectFit(pieces)
+
+  it('M5: every piece is dealt among the columns that show, whatever it remembers, and none reports a column; widening gives back the arrangement from before', () => {
+    const wide = arrange(DROP_FRAME, MASONRY(3), pieces, fit)
+    expectColumns(wide, [2, 2, 1, 1, 0, 0], 'wide')
+    for (const width of [415, 300, 284, 283, 200, 100]) {
+      const frame: LayoutFrame = { ...DROP_FRAME, width }
+      const narrow = arrange(frame, MASONRY(3), pieces, fit)
+      const shown = shownColumns(width, 3)
+      expect(shown, `width ${width}`).toBeLessThan(3)
+      expectColumns(narrow, pieces.map(() => undefined), `width ${width}`)
+      if (width - 2 * LAYOUT_PAD >= 120) {
+        expectPlacedClose(narrow, referenceMasonry(frame, shown, SCENE1_BEFORE, fit), `width ${width} dealt`)
+      }
+      // Remembering columns changes nothing while narrow.
+      expectPlacedBitIdentical(narrow, arrange(frame, MASONRY(3), SCENE1_BEFORE, fit), `width ${width} same as no columns`)
+    }
+    expectPlacedBitIdentical(arrange(DROP_FRAME, MASONRY(3), pieces, fit), wide, 'widened again')
+  })
+
+  it('M5: across 200 seeds of frames too narrow for their columns, every piece is dealt, none reports a column, and remembered columns change nothing', () => {
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const scene = generateScene(seed, { layout: 'masonry', columns: 2 + (seed % 5), width: 'narrow' })
+      const columns = scene.settings.columns
+      const remembered = rememberSome(scene.pieces, columns, seed)
+      const fit = seed % 2 === 0 ? scene.wrappedTextFit : scene.aspectFit
+      const placed = arrange(scene.frame, scene.settings, remembered, fit)
+      const shown = shownColumns(scene.frame.width, columns)
+      expect(shown, `seed ${seed} narrow`).toBeLessThan(columns)
+      for (const p of placed) expect(p.column, `seed ${seed} ${p.id}`).toBeUndefined()
+      expectPlacedBitIdentical(placed, arrange(scene.frame, scene.settings, scene.pieces, fit), `seed ${seed} remembered changes nothing`)
+      if (scene.frame.width - 2 * LAYOUT_PAD >= 120) {
+        expectPlacedClose(placed, referenceMasonry(scene.frame, shown, scene.pieces, fit), `seed ${seed} vs oracle`)
+      }
+    }
+  })
+})
+
+// ---- M8: where a drop lands -----------------------------------------------------------------
+
+describe('M8: where a drop lands in masonry with every column showing', () => {
+  const settings = MASONRY(3)
+  const before1 = () => arrange(DROP_FRAME, settings, SCENE1_BEFORE, makeAspectFit(SCENE1_BEFORE))
+  const stored1 = () => withColumns(SCENE1_BEFORE, before1().map((p) => p.column))
+
+  it('M8: fixture — drop questions scene 1 option C: G dropped on the upper half of D at its left lands in column 0 before D, exactly where the drawing has it', () => {
+    const placed = before1()
+    const d = placed[3]!
+    const drop = dropAt(DROP_FRAME, settings, placed, { x: d.left + 35, y: d.top + 25 })
+    expect(drop).toEqual({ index: 3, column: 0 })
+    const stored = stored1()
+    const pieces = [...stored.slice(0, drop.index), { id: 'G', aspect: 1, column: drop.column }, ...stored.slice(drop.index)]
+    expectPlacedClose(arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces)), scene1OptionC(), 'scene 1 dropped')
+  })
+
+  it('M8: fixture — drop questions scene 2 option C: H dropped on the upper half of G at the foot of column 0 lands before G, exactly where the drawing has it', () => {
+    const placed = arrange(DROP_FRAME, settings, SCENE2_BEFORE, makeAspectFit(SCENE2_BEFORE))
+    const g = placed[6]!
+    const drop = dropAt(DROP_FRAME, settings, placed, { x: DX0 + DCOL / 2, y: g.top + 10 })
+    expect(drop).toEqual({ index: 6, column: 0 })
+    const stored = withColumns(SCENE2_BEFORE, placed.map((p) => p.column))
+    const pieces = [...stored.slice(0, drop.index), { id: 'H', aspect: 1, column: drop.column }, ...stored.slice(drop.index)]
+    expectPlacedClose(arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces)), scene2OptionC(), 'scene 2 dropped')
+  })
+
+  it('M8: fixture from make.cjs Q4 Option A — pointer over the upper half of G in Inner lands in its column, at index 2', () => {
+    const innerFrame: LayoutFrame = { left: 340, top: 40, width: 300, height: 360 }
+    const innerBefore: LayoutPiece[] = [
+      { id: 'E', aspect: 1.1 },
+      { id: 'F', aspect: 0.7 },
+      { id: 'G', aspect: 1.4 },
+      { id: 'H', aspect: 0.9 },
+    ]
+    const inner = MASONRY(2)
+    const placed = arrange(innerFrame, inner, innerBefore, makeAspectFit(innerBefore))
+    const overG = placed[2]!
+    const pointer = { x: overG.left + overG.width * 0.45, y: overG.top + overG.height * 0.35 }
+    expect(dropAt(innerFrame, inner, placed, pointer)).toEqual({ index: 2, column: 0 })
+  })
+
+  it('M8: a pointer in the gap between columns takes the nearer column; left of the frame column 0, right of it the last', () => {
+    const placed = before1()
+    const y = DY0 + 20
+    // Column 0 ends at 172, column 1 starts at 184: the gap's middle is 178.
+    expect(dropAt(DROP_FRAME, settings, placed, { x: 172.5, y }).column).toBe(0)
+    expect(dropAt(DROP_FRAME, settings, placed, { x: 177.9, y }).column).toBe(0)
+    expect(dropAt(DROP_FRAME, settings, placed, { x: 178.1, y }).column).toBe(1)
+    expect(dropAt(DROP_FRAME, settings, placed, { x: 183.5, y }).column).toBe(1)
+    expect(dropAt(DROP_FRAME, settings, placed, { x: 317.9, y }).column).toBe(1)
+    expect(dropAt(DROP_FRAME, settings, placed, { x: 318.1, y }).column).toBe(2)
+    expect(dropAt(DROP_FRAME, settings, placed, { x: DROP_FRAME.left - 200, y })).toEqual({ index: 0, column: 0 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: rightOf(DROP_FRAME) + 200, y })).toEqual({ index: 2, column: 2 })
+  })
+
+  it('M8: above the frame a drop goes before the first piece of its column; below, after the last, a two-column piece counting for both', () => {
+    const placed = before1() // columns [0, 1, 2, 0 (D over 0 and 1), 2, 2]
+    const above = DROP_FRAME.top - 100
+    const below = DROP_FRAME.top + 5000
+    const middleOf = (c: number) => DX0 + c * DSTEP + DCOL / 2
+    expect(dropAt(DROP_FRAME, settings, placed, { x: middleOf(0), y: above })).toEqual({ index: 0, column: 0 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: middleOf(1), y: above })).toEqual({ index: 1, column: 1 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: middleOf(2), y: above })).toEqual({ index: 2, column: 2 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: middleOf(0), y: below })).toEqual({ index: 4, column: 0 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: middleOf(1), y: below })).toEqual({ index: 4, column: 1 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: middleOf(2), y: below })).toEqual({ index: 6, column: 2 })
+  })
+
+  it('M8: over a two-column piece, the drop lands in the column pointed at, before it on its upper half and after it on its lower half', () => {
+    const placed = before1()
+    const d = placed[3]!
+    const upper = d.top + d.height * 0.25
+    const lower = d.top + d.height * 0.75
+    const x0 = d.left + DCOL / 2
+    const x1 = d.left + DSTEP + DCOL / 2
+    expect(dropAt(DROP_FRAME, settings, placed, { x: x0, y: upper })).toEqual({ index: 3, column: 0 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: x1, y: upper })).toEqual({ index: 3, column: 1 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: x0, y: lower })).toEqual({ index: 4, column: 0 })
+    expect(dropAt(DROP_FRAME, settings, placed, { x: x1, y: lower })).toEqual({ index: 4, column: 1 })
+    // Inserted from column 1 on the upper half, the new piece goes under B and D under both.
+    const stored = stored1()
+    const pieces = [...stored.slice(0, 3), { id: 'N', aspect: 1, column: 1 }, ...stored.slice(3)]
+    const after = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    const b = after[1]!
+    const n = after[3]!
+    expect(n).toMatchObject({ left: DX0 + DSTEP, column: 1 })
+    expect(n.top).toBeCloseTo(b.top + b.height + LAYOUT_GAP, 9)
+    expect(after[4]!.top).toBeCloseTo(n.top + n.height + LAYOUT_GAP, 9)
+  })
+
+  it('M8: an empty column takes the drop at the end of the order; an empty frame at index 0 in the column pointed at', () => {
+    const pieces: LayoutPiece[] = [
+      { id: 'a', aspect: 1, column: 0 },
+      { id: 'b', aspect: 1, column: 1 },
+      { id: 'c', aspect: 1, column: 0 },
+    ]
+    const placed = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    expect(dropAt(DROP_FRAME, settings, placed, { x: DX0 + 2 * DSTEP + 10, y: DY0 + 10 })).toEqual({ index: 3, column: 2 })
+    for (let c = 0; c < 3; c++) {
+      expect(dropAt(DROP_FRAME, settings, [], { x: DX0 + c * DSTEP + 5, y: 0 }), `empty frame column ${c}`).toEqual({ index: 0, column: c })
+    }
+    expect(dropAt(DROP_FRAME, MASONRY(1), [], { x: 9999, y: 0 })).toEqual({ index: 0, column: 0 })
+  })
+
+  it('M8: across 200 seeds, a piece inserted where the drop lands sits in the column returned, directly above the piece it was dropped before or last in that column', () => {
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const scene = generateScene(seed, { layout: 'masonry', maxPieces: 24 })
+      const columns = scene.settings.columns
+      const first = arrange(scene.frame, scene.settings, scene.pieces, scene.aspectFit)
+      const stored = withColumns(scene.pieces, first.map((p) => p.column))
+      const placed = arrange(scene.frame, scene.settings, stored, scene.aspectFit)
+      const reach = reachOf(scene.frame, placed)
+      const rng = createRng(seed * 101 + 7)
+      const point = {
+        x: scene.frame.left - 40 + rng.next() * (scene.frame.width + 80),
+        y: scene.frame.top - 40 + rng.next() * (reach.height + 80),
+      }
+      const ctx = `seed ${seed} at (${point.x.toFixed(1)}, ${point.y.toFixed(1)})`
+      const drop = dropAt(scene.frame, scene.settings, placed, point)
+      const c = drop.column!
+      expect(Number.isInteger(c) && c >= 0 && c < columns, `${ctx} column ${c}`).toBe(true)
+
+      // The column returned is the nearest to the pointer.
+      const colW = columnWidth(scene.frame.width, columns)
+      const lineOf = (k: number) => scene.frame.left + LAYOUT_PAD + k * (colW + LAYOUT_GAP)
+      const distance = (k: number) => Math.max(lineOf(k) - point.x, 0, point.x - (lineOf(k) + colW))
+      for (let k = 0; k < columns; k++) expect(distance(c), `${ctx} column ${c} nearer than ${k}`).toBeLessThanOrEqual(distance(k) + EPS)
+
+      // The pieces of that column before the index have their middles at or above the pointer; the one at it, below.
+      const middle = lineOf(c) + colW / 2
+      const covers = (p: Placed) => p.left < middle && middle < p.left + p.width
+      for (let i = 0; i < placed.length; i++) {
+        const p = placed[i]!
+        if (!covers(p)) continue
+        if (i < drop.index) expect(p.top + p.height / 2, `${ctx} ${p.id} above`).toBeLessThanOrEqual(point.y)
+        else if (i === drop.index) expect(p.top + p.height / 2, `${ctx} ${p.id} below`).toBeGreaterThan(point.y)
+      }
+
+      const dropped: LayoutPiece = { id: 'dropped', aspect: 1.2, column: c }
+      const pieces = [...stored.slice(0, drop.index), dropped, ...stored.slice(drop.index)]
+      const after = arrange(scene.frame, scene.settings, pieces, makeAspectFit(pieces))
+      const mine = after[drop.index]!
+      expect(mine.id, ctx).toBe('dropped')
+      expect(mine.column, `${ctx} in its column`).toBe(c)
+      expect(mine.left, `${ctx} on its column line`).toBeCloseTo(lineOf(c), 9)
+      const inColumn = after.filter(covers).sort((a, b) => a.top - b.top)
+      const at = inColumn.indexOf(mine)
+      const next = drop.index < placed.length && covers(placed[drop.index]!) ? placed[drop.index]!.id : undefined
+      if (next !== undefined) expect(inColumn[at + 1]?.id, `${ctx} directly above ${next}`).toBe(next)
+      else expect(at, `${ctx} last in its column`).toBe(inColumn.length - 1)
+    }
+  })
+})
+
+// ---- M11: the reach goes right as well as down ----------------------------------------------
+
+describe('M11: the reach goes right as well as down', () => {
+  const narrow: LayoutFrame = { left: -37, top: 50, width: 100, height: 60 }
+  const pieces: LayoutPiece[] = [
+    { id: 'a', aspect: 1.5 },
+    { id: 'b', aspect: 0.8, span: 2 },
+    { id: 'c', aspect: 1 },
+  ]
+
+  for (const layout of SUPPORTED_LAYOUTS) {
+    it(`M11: in a ${layout} frame narrower than one slot, the reach goes to the rightmost place plus LAYOUT_PAD and the lowest plus LAYOUT_PAD`, () => {
+      const placed = arrange(narrow, { layout, columns: 3, rowHeight: 120 }, pieces, makeAspectFit(pieces))
+      const reach = reachOf(narrow, placed)
+      const right = Math.max(...placed.map((p) => p.left + p.width))
+      const bottom = Math.max(...placed.map((p) => p.top + p.height))
+      expect(right).toBeGreaterThan(rightOf(narrow))
+      expect(reach.left).toBe(narrow.left)
+      expect(reach.top).toBe(narrow.top)
+      expect(reach.width).toBeCloseTo(right + LAYOUT_PAD - narrow.left, 9)
+      expect(reach.width).toBeCloseTo(2 * LAYOUT_PAD + LAYOUT_MIN_SLOT, 9)
+      expect(reach.height).toBeCloseTo(bottom + LAYOUT_PAD - narrow.top, 9)
+      for (const p of placed) {
+        const cx = p.left + p.width / 2
+        const cy = p.top + p.height / 2
+        const inside = cx > reach.left && cx < reach.left + reach.width && cy > reach.top && cy < reach.top + reach.height
+        expect(inside, `${layout} ${p.id} centre inside the reach`).toBe(true)
+      }
+    })
+  }
+
+  it('M11: a frame at least one slot wide keeps its width in the reach', () => {
+    for (const layout of SUPPORTED_LAYOUTS) {
+      for (const width of [152, 300, 440]) {
+        const frame: LayoutFrame = { left: 20, top: 30, width, height: 100 }
+        const placed = arrange(frame, { layout, columns: 3, rowHeight: 120 }, pieces, makeAspectFit(pieces))
+        expect(reachOf(frame, placed).width, `${layout} width ${width}`).toBe(width)
+      }
+    }
+  })
+})
+
+// ---- Defensive inputs -----------------------------------------------------------------------
+
+describe('Defensive inputs: columns', () => {
+  it('caps columns at LAYOUT_MAX_COLUMNS (64) so a corrupt value cannot allocate without bound, and reads 0, negative or missing columns as one', () => {
+    expect(LAYOUT_MAX_COLUMNS).toBe(64)
+    const huge: LayoutFrame = { left: 0, top: 0, width: 100000, height: 400 }
+    expect(shownColumns(huge.width, 1e9)).toBe(64)
+    expect(shownColumns(huge.width, Number.MAX_SAFE_INTEGER)).toBe(64)
+    expect(columnWidth(huge.width, 1e9)).toBe((100000 - 2 * LAYOUT_PAD - 63 * LAYOUT_GAP) / 64)
+    const pieces: LayoutPiece[] = [
+      { id: 'a', aspect: 1, column: 500 },
+      { id: 'b', aspect: 1, column: 63 },
+      { id: 'c', aspect: 1 },
+    ]
+    const placed = arrange(huge, MASONRY(1e9), pieces, makeAspectFit(pieces))
+    expect(placed.map((p) => p.column)).toEqual([0, 63, 1])
+    expect(dropAt(huge, MASONRY(1e9), placed, { x: 1e9, y: 0 }).column).toBe(63)
+    for (const columns of [0, -3, Number.NaN]) {
+      expect(shownColumns(huge.width, columns), `columns ${columns}`).toBe(1)
+      expect(arrange(huge, MASONRY(columns), pieces, makeAspectFit(pieces)).map((p) => p.column), `columns ${columns}`).toEqual([0, 0, 0])
+    }
+    expect(shownColumns(huge.width, 2.7)).toBe(2)
   })
 })
