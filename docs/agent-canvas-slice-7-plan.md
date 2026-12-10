@@ -154,6 +154,19 @@ The tests of rules A1 to A26 were written before the code. These are the points 
 - **T16. A blank line stays with the paragraph after it (chosen by the owner on 10 December 2026, when blank lines were flagged in two reviews in a row).** Agents do not see blank lines. When a change of words is accepted, each blank line of the text as it was stays directly above the paragraph that followed it, whether the agent changed that paragraph or not. If the agent removed that paragraph, the blank line goes with it. A paragraph the agent adds gets none. Blank lines at the very end of a text stay at the end.
 - **T17. A caption is laid out by the editor's own rule** (`captionPlacement`, measured by the sizer) whenever its words or its picture's box change, so a caption above a picture grows upward and a caption under a narrowed picture is measured at its new width. And **a note card's words are read the way its file is read:** a `[text](#^id)` link in a note is Obsidian's own link to a block and stays as written; only a card that is not a note turns such a link into a link to a frame.
 
+### Open after the third reviews of Step 7a (commit 9dc20fa1; put to the owner 10 December 2026, not answered)
+
+Each is in an area a review had already flagged, so the choice is the owner's. Step 7b does not start until they are answered.
+
+- **O1. Paragraphs an agent moves or inserts.** The merge compares paragraphs in order and pairs changed ones first to first. So when an agent swaps two paragraphs, one of them counts as removed and added: it loses the blank line above it (T16) and its underline and font (T11). When an agent adds a paragraph just before one it also rewords, the new paragraph takes the old one's blank line. Choices: match each paragraph to the old one it shares most words with; let agents see blank lines; or record it as a known limit.
+- **O2. A card put into a frame that a later row moves** is drawn by the pending layer at the frame's old place, while Accept all lands it inside the moved frame (`resolveItems` gives each row the place it had at its own turn). Choices: draw every row from the board as it would be after all pending rows; or refuse a proposal that both moves a frame and puts something into it (T15 extended).
+- **O3. A caption's measured height is not stored** in the board `acceptRows` returns after a resize, so a card accepted afterwards below that caption is placed against the old height and overlaps it. Proposed: store the height `layCaption` measured.
+- **Also for the next round:** `acceptRows` returns the ids each accepted row made, so the editor can record them (T3) without replaying the rows.
+
+Settled as readings, no change: T15(b) is judged on the board as it is when the draft arrives, so a loose card moved into a frame by one row, with that frame moved by another, is allowed, like a card added in a moved frame (it is covered by O2). 
+
+Dismissed as rare, for Known limits at the end of the slice: two cards showing the same note file each reworded differently in one proposal; a placement `in F, after #name` refused when `#name` only lands in F by its place; a frame placed beside its own member; a refusal that names one of two conflicting rows; a note-backed caption reworded through a `caption` row while its file is missing; a caption with no stored height, or a fixed height below the editor's minimum; a rejected addition named by its raw Markdown in a later row's status.
+
 ### Step 7a: the functions the tests are written against
 
 All in `src/model/proposals/`, exported from `index.ts`, with no DOM, Fabric or Node import.
