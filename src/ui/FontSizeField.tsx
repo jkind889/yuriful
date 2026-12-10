@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import type { Editor } from '../editor/Editor.ts'
+import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../model/doc.ts'
 import { committedFontSize, steppedFontSize } from './fontSizeDraft.ts'
 import { useHeldKeyGuard } from './heldKey.ts'
@@ -155,6 +156,7 @@ export function FontSizeField({ editor, id, size, disabled }: { editor: Editor; 
         held.current.clear()
         commit()
       }}
+      {...{ [SETTLE_ON_LEAVE]: '' }}
     />
   )
 }

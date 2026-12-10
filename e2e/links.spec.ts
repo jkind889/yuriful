@@ -125,6 +125,7 @@ test('a highlighted range is linked with the panel and with Ctrl+K; the keyboard
   await waitSaved(page)
   await page.reload()
   await expect.poll(async () => (await rec(page, 'r'))?.spans?.length).toBe(2)
+  await expect(page.locator('.scene-layer [data-id="r"]')).toBeVisible()
   expectSameLayout(await layout(page, 'r'), bolded)
 })
 

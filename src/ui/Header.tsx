@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { boardLocked } from '../editor/Editor.ts'
 import type { Editor } from '../editor/Editor.ts'
+import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import type { SaveState } from '../model/types.ts'
 import { AppearanceMenu } from './AppearanceMenu.tsx'
 import { CanvasOptionsMenu } from './CanvasOptionsMenu.tsx'
@@ -13,20 +15,21 @@ interface StatusView {
   detail?: string
 }
 
-export function describeSave(s: SaveState): StatusView {
+/** `place` is the vault folder's own name when the board is kept in a vault; absent for this browser's storage. */
+export function describeSave(s: SaveState, place?: string): StatusView {
   switch (s.kind) {
     case 'loading':
       return { label: 'Loading…', tone: 'idle' }
     case 'new':
-      return { label: 'Not saved yet', tone: 'idle', detail: 'Nothing on this board yet. Changes save automatically on this device.' }
+      return { label: 'Not saved yet', tone: 'idle', detail: `Nothing on this board yet. Changes save automatically ${place === undefined ? 'on this device' : `to ${place}`}.` }
     case 'dirty':
       return { label: 'Unsaved changes', tone: 'pending' }
     case 'saving':
       return { label: 'Saving…', tone: 'pending' }
     case 'saved':
-      return { label: 'Saved on this device', tone: 'ok' }
+      return { label: place === undefined ? 'Saved on this device' : `Saved to ${place}`, tone: 'ok' }
     case 'error':
-      return { label: 'Couldn’t save', tone: 'bad', detail: s.message }
+      return { label: s.unreachable ? 'Can’t reach Yuriful' : 'Couldn’t save', tone: 'bad', detail: s.message }
     case 'unavailable':
       return { label: 'Not saving', tone: 'bad', detail: s.message }
   }
@@ -52,7 +55,7 @@ export function Header({ editor }: { editor: Editor | null }) {
     }
   }
 
-  const status = state ? describeSave(state.save) : describeSave({ kind: 'loading' })
+  const status = state ? describeSave(state.save, editor?.place) : describeSave({ kind: 'loading' })
 
   return (
     <header className="header">
@@ -69,13 +72,14 @@ export function Header({ editor }: { editor: Editor | null }) {
         placeholder="Untitled board"
         maxLength={120}
         spellCheck={false}
-        disabled={!state?.ready || state.readOnly !== null}
+        disabled={!state?.ready || boardLocked(state)}
         onBlur={(e) => commitTitle(e.currentTarget)}
         onKeyDown={onTitleKey}
         onFocus={(e) => e.currentTarget.select()}
+        {...{ [SETTLE_ON_LEAVE]: '' }}
       />
       <div className="save-area">
-        {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={state.readOnly !== null} />}
+        {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}
         <CanvasOptionsMenu editor={editor} />
         <div className={`save-status tone-${status.tone}`} role="status" aria-live="polite" title={status.detail}>
           <span className="save-dot" aria-hidden="true" />

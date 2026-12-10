@@ -1079,7 +1079,7 @@ describe('entries (agent canvas Slice 1b, rule 27)', () => {
         let token: RevisionToken = ABSENT
         let before: BoardDoc = plain
         for (const doc of steps) {
-          const entry = { ops: diffBoards(before, doc), author: { kind: 'person' as const }, at: 1, base: token }
+          const entry = { ops: diffBoards(before, doc), author: { kind: 'person' as const, device: '' }, at: 1, base: token }
           expect(entry.ops.length).toBeGreaterThan(0)
           token = withEntries ? await store.save(doc, token, having(asset('a1', 1, 2)), entry) : await store.save(doc, token, having(asset('a1', 1, 2)))
           const raw = await readRaw(factory)

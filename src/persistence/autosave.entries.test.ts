@@ -213,7 +213,7 @@ describe('rule 17: each successful save produces one entry with ops, author, at,
     expect(a.saves).toHaveLength(1)
     expect(a.entries).toHaveLength(1)
     const e1 = a.entries[0]!
-    expect(e1.author).toEqual({ kind: 'person' })
+    expect(e1.author).toEqual({ kind: 'person', device: '' }) // the tab does not know its device; the vault names it (Slice 2, rule 22)
     expect(e1.at).toBe(2500)
     expect(e1.base).toEqual(STORED)
     expect(e1.ops.some((o) => o.op === 'set' && o.stack === 'frame' && o.id === 'f1')).toBe(true)
@@ -230,7 +230,7 @@ describe('rule 17: each successful save produces one entry with ops, author, at,
     expect(a.saves).toHaveLength(2)
     expect(a.entries).toHaveLength(2)
     const e2 = a.entries[1]!
-    expect(e2.author).toEqual({ kind: 'person' })
+    expect(e2.author).toEqual({ kind: 'person', device: '' })
     expect(e2.at).toBe(4100)
     expect(e2.base).toEqual({ kind: 'rev', rev: 'r1' })
     expect(e2.ops).toHaveLength(1)

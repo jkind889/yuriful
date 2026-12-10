@@ -1,7 +1,7 @@
 import { EDITABLE_RICH_FIELDS, uneditableRichFields } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
 import type { BoardDoc, ObjectRecord, StoredAsset } from '../model/types.ts'
-import { BoardConflictError, NewerBoardError, StorageBusyError, UnreadableBoardError } from './boardStore.ts'
+import { BoardConflictError, NewerBoardError, StorageBusyError, UnreadableBoardError, VaultUnreachableError } from './boardStore.ts'
 import type { BoardStore, RevisionToken } from './boardStore.ts'
 
 export type HydrationOutcome =
@@ -22,7 +22,19 @@ export type HydrationOutcome =
 
 const reason = (e: unknown) => (e instanceof Error && e.message ? e.message : 'unknown error')
 
-export function describeLoadFailure(e: unknown): string {
+/** Rule 8 of "The tab and the command (2c)": the tab could not reach Yuriful to open the board. */
+export const STARTUP_UNREACHABLE_MESSAGE = 'Can’t reach Yuriful. Reload to try again.'
+
+/**
+ * Why a board opens read-only. `place` is the vault folder's name when the board is kept in a vault,
+ * where the browser's storage is neither the place nor the cause; absent with the browser's own store.
+ */
+export function describeLoadFailure(e: unknown, place?: string): string {
+  if (e instanceof VaultUnreachableError) return STARTUP_UNREACHABLE_MESSAGE
+  if (place !== undefined && e instanceof StorageBusyError) return e.message // names the board file another program holds
+  if (place !== undefined && !(e instanceof UnreadableBoardError || e instanceof NewerBoardError || e instanceof BoardConflictError)) {
+    return `${place} is unavailable (${reason(e)}). The board is read-only because changes could not be saved.`
+  }
   if (e instanceof UnreadableBoardError) return 'The saved board could not be read. It is shown read-only so it cannot be overwritten.'
   if (e instanceof NewerBoardError) return 'This board was saved by a newer yuriful. It is read-only here so that nothing in it is lost.'
   if (e instanceof BoardConflictError) return 'This board was changed in another tab. Reload to see the latest version.'
@@ -46,15 +58,16 @@ export async function hydrateBoard(
   store: BoardStore,
   decode: (asset: StoredAsset) => Promise<unknown>,
   editable: ReadonlySet<RichField> = EDITABLE_RICH_FIELDS,
+  place?: string,
 ): Promise<HydrationOutcome> {
   let loaded
   try {
     loaded = await store.load()
   } catch (e) {
-    return { kind: 'blocked', partial: null, message: describeLoadFailure(e) }
+    return { kind: 'blocked', partial: null, message: describeLoadFailure(e, place) }
   }
   if (!loaded) return { kind: 'empty' }
-  if (uneditableRichFields(loaded.doc, editable).size > 0) return { kind: 'blocked', partial: null, message: describeLoadFailure(new NewerBoardError()) }
+  if (uneditableRichFields(loaded.doc, editable).size > 0) return { kind: 'blocked', partial: null, message: describeLoadFailure(new NewerBoardError(), place) }
 
   const usable: ObjectRecord[] = []
   let failed = 0

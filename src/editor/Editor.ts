@@ -64,10 +64,13 @@ import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRe
 import type { CanvasPrefs } from '../model/prefs.ts'
 import { fitImageScale, fitViewport, screenToScene, zoomAround } from '../model/viewport.ts'
 import type { Point, Rect, Size } from '../model/viewport.ts'
+import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
+import { settleFocusedField } from './settleOnLeave.ts'
 import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
+import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
 import { isConfirmKey, isEditableTarget, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { ShortcutAction } from '../input/shortcuts.ts'
@@ -261,7 +264,15 @@ export interface EditorState {
   title: string
   appearance: BoardAppearance
   notice: Notice | null
+  /**
+   * The strip that offers this browser's board to a folder with none (agent canvas Slice 2 plan, 2f):
+   * its sentence, and whether the copy is running (the board cannot be edited meanwhile, rule O5).
+   */
+  copyOffer: { message: string; copying: boolean } | null
 }
+
+/** Nothing on the board may be changed: it is read-only, or the offered copy is running (rule O5). */
+export const boardLocked = (state: EditorState): boolean => state.readOnly !== null || state.copyOffer?.copying === true
 
 /**
  * One pointer gesture on the canvas, from press to settlement. While it exists the
@@ -348,6 +359,11 @@ export interface EditorOptions {
    * smaller set to stand for a build that does not know a field yet: a board using it opens read-only.
    */
   editableRichFields?: ReadonlySet<RichField>
+  /**
+   * The vault folder's own name when the board is kept in a vault (agent canvas, Slice 2), for the
+   * words that say where a save goes. Absent with the browser's own store.
+   */
+  place?: string
 }
 
 /**
@@ -464,6 +480,8 @@ export class Editor {
   private disposed = false
   private noticeTimer: ReturnType<typeof setTimeout> | null = null
   private noticeSeq = 0
+  /** The copy the strip offers (2f), until it is made, closed, or the board is first edited. */
+  private offer: CopyOffer | null = null
   private gesture: Gesture | null = null
   private gestureSeq = 0
   /** Image batches that finished decoding while a gesture (or, for paste, a newer edit or crop) was in progress. */
@@ -485,6 +503,10 @@ export class Editor {
   private pan: { button: number; end: () => void } | null = null
   private crop: CropSession | null = null
   private readonly editableRichFields: ReadonlySet<RichField> | undefined
+  /** Where the board is kept, for the words on screen: the vault folder's name, or undefined for this browser. */
+  readonly place: string | undefined
+  /** Rule 12a: images pasted as `image.png`, named after where they land when they are added. */
+  private readonly unnamedPastes = new Set<string>()
   /** Who the wheel gesture in progress belongs to: the board, or the fixed-height text it started on (plan Section 4). */
   private readonly wheel = new WheelLatch()
   /** The last press on the canvas applied a crop (so the double-click it may begin does not reopen one). */
@@ -522,6 +544,7 @@ export class Editor {
     options: EditorOptions = {},
   ) {
     this.editableRichFields = options.editableRichFields
+    this.place = options.place
     this.canvasEl = document.createElement('canvas')
     host.appendChild(this.canvasEl)
     const { width, height } = host.getBoundingClientRect()
@@ -594,6 +617,7 @@ export class Editor {
       title: DEFAULT_TITLE,
       appearance: {},
       notice: null,
+      copyOffer: null,
     }
 
     this.autosaver = new Autosaver({
@@ -604,7 +628,9 @@ export class Editor {
       onStatus: (save) => {
         const failedNow = save.kind === 'error' && this.state.save.kind !== 'error'
         this.setState({ save })
-        if (failedNow) this.notify('error', `Couldn’t save to this device: ${save.message}`)
+        // Rule O8: the strip goes at the first edit (a view change marks nothing unsaved in a folder, V1).
+        if (save.kind === 'dirty') this.dropOffer()
+        if (failedNow) this.notify('error', `Couldn’t save to ${this.place ?? 'this device'}: ${save.message}`)
       },
     })
 
@@ -646,7 +672,7 @@ export class Editor {
 
   /** Hydrated and not read-only: the only state in which the board may change. */
   private get editable(): boolean {
-    return this.live && this.state.readOnly === null
+    return this.live && !boardLocked(this.state)
   }
 
   /** A pointer gesture is in progress or being settled: commands and shortcuts wait. */
@@ -654,8 +680,27 @@ export class Editor {
     return this.gesture !== null
   }
 
-  async init(): Promise<void> {
-    const outcome = await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields)
+  /**
+   * Opens the board: loaded from the store, or as `opening` decided before anything was opened (the
+   * first copy and rule 33a of the agent canvas Slice 2 plan): read-only with its sentence, or loaded
+   * from the store with a notice once it is open.
+   */
+  async init(opening?: Promise<BoardOpening>): Promise<void> {
+    let open: BoardOpening = { kind: 'load' }
+    if (opening) {
+      try {
+        open = await opening
+      } catch (e) {
+        open = { kind: 'blocked', partial: null, message: describeLoadFailure(e, this.place) } // not expected: fail closed all the same
+      }
+      if (this.disposed) return
+    }
+    await this.openBoard(open)
+  }
+
+  /** Shows the board `open` says: at the start, and again once the offered copy is in the folder (2f). */
+  private async openBoard(open: BoardOpening): Promise<void> {
+    const outcome = open.kind === 'blocked' ? open : await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields, this.place)
     if (this.disposed) return
 
     switch (outcome.kind) {
@@ -673,7 +718,7 @@ export class Editor {
           } catch (e) {
             if (this.disposed) return
             this.showStoredBoard(outcome.doc)
-            this.enterReadOnly(describeLoadFailure(e), e instanceof BoardConflictError)
+            this.enterReadOnly(describeLoadFailure(e, this.place), e instanceof BoardConflictError)
             break
           }
           if (this.disposed) return
@@ -694,9 +739,67 @@ export class Editor {
         break
     }
     this.history.reset(this.snapshot())
-    this.setState({ ready: true })
+    // Rule O3: the strip, over the new empty board the folder's own load gave. Not over one that
+    // opened read-only, nor (O10) over a board the load brought back: another tab copied first.
+    this.offer = open.kind === 'load' && open.offer && outcome.kind === 'empty' && this.state.readOnly === null ? open.offer : null
+    this.setState({ ready: true, copyOffer: this.offer ? { message: this.offer.message, copying: false } : null })
     this.applyToolState()
     this.syncState()
+    if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
+  }
+
+  /**
+   * "Copy it here too" (rules O4 to O7): makes the offered copy. While it runs the board cannot be
+   * edited and the button cannot be pressed again. Once the folder holds the copy, or another tab's
+   * copy landed first, the tab shows the folder's board in place; a copy that could not be made
+   * leaves the empty board and the strip as they were, and says why.
+   */
+  async copyOffered(): Promise<void> {
+    if (!this.offer || !this.editable || this.busy) return
+    // A title or name being typed, or an edit open on the board, is taken first, and then the strip is gone (O8).
+    settleFocusedField()
+    this.finishEditing()
+    const offer = this.offer
+    if (!offer || !this.editable) return
+    const tool = this.state.tool
+    this.canvas.discardActiveObject()
+    this.setState({ copyOffer: { message: offer.message, copying: true } })
+    this.applyToolState()
+    this.syncState()
+    const outcome = await offer.copy()
+    if (this.disposed || this.offer !== offer) return
+    switch (outcome.kind) {
+      case 'copied':
+      case 'refused':
+        this.offer = null
+        await this.openBoard({ kind: 'load', ...(outcome.kind === 'copied' && { notice: outcome.notice }) })
+        if (this.disposed) return
+        break
+      case 'new': // the browser's board was emptied meanwhile: there is nothing left to offer
+        this.offer = null
+        this.setState({ copyOffer: null })
+        break
+      case 'blocked':
+        this.setState({ copyOffer: { message: offer.message, copying: false } })
+        this.notify('error', outcome.message)
+        break
+    }
+    // Keys pressed while the copy ran fell back to the hand; the tool chosen before comes back.
+    if (this.editable && this.state.tool !== tool) this.switchTool(tool)
+    this.applyToolState()
+    this.syncState()
+  }
+
+  /** Close (rule O9): the strip is hidden for this tab. */
+  closeCopyOffer() {
+    if (this.state.copyOffer?.copying) return
+    this.dropOffer()
+  }
+
+  private dropOffer() {
+    if (!this.offer || this.state.copyOffer?.copying) return
+    this.offer = null
+    this.setState({ copyOffer: null })
   }
 
   /**
@@ -711,7 +814,8 @@ export class Editor {
     this.clearFeedback()
     this.cancelGesture()
     this.cancelCrop() // before leaving the edit below, which would apply it
-    this.setState({ readOnly: message, reloadSuggested, tool: 'hand' }) // not editable from here on, so leaving the edit below commits nothing
+    this.offer = null // nothing is offered over a read-only board
+    this.setState({ readOnly: message, reloadSuggested, tool: 'hand', copyOffer: null }) // not editable from here on, so leaving the edit below commits nothing
     this.dropStagedImports()
     this.finishEditing()
     this.selectedWireId = null
@@ -2088,10 +2192,12 @@ export class Editor {
     }
     const onHide = () => {
       if (document.visibilityState !== 'hidden') return
+      settleFocusedField() // rule L1: a title or name being typed is taken first, so the save below carries it
       this.feedback.edgePan.pause()
-      void this.autosaver.flush()
+      this.autosaver.hide() // rule 36: a vault's closing save leaves from here, at once
     }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      settleFocusedField() // rule L2: before deciding whether anything is unsaved
       if (this.autosaver.hasUnsavedChanges) {
         e.preventDefault()
         e.returnValue = ''
@@ -2422,7 +2528,7 @@ export class Editor {
   private applyToolState() {
     const { tool } = this.state
     const hand = tool === 'hand' || this.spaceHeld
-    const editable = this.state.ready && this.state.readOnly === null
+    const editable = this.state.ready && !boardLocked(this.state)
     const cropping = this.crop !== null
     this.canvas.selection = editable && tool === 'select' && !hand && !cropping
     // The Frame and Wire tools act over whatever is there: Fabric must not grab or select objects.
@@ -2658,7 +2764,7 @@ export class Editor {
   async replaceImageFile(targetId: string, file: File): Promise<void> {
     if (this.disposed) return
     if (!this.editable) {
-      if (this.live) this.notify('error', `This board is read-only. ${this.state.readOnly ?? ''}`.trim())
+      if (this.live && this.state.readOnly !== null) this.notify('error', `This board is read-only. ${this.state.readOnly}`)
       return
     }
     const name = file.name || 'The file'
@@ -2902,8 +3008,9 @@ export class Editor {
     opts: { fromPaste?: boolean; selectionEpoch?: number } = {},
   ) {
     if (!this.editable) {
-      if (this.live) this.notify('error', `This board is read-only. ${this.state.readOnly ?? ''}`.trim())
-      else if (!this.disposed) this.notify('info', 'The board is still loading. Try again in a moment.')
+      if (this.live && this.state.readOnly !== null) this.notify('error', `This board is read-only. ${this.state.readOnly}`)
+      else if (!this.live && !this.disposed) this.notify('info', 'The board is still loading. Try again in a moment.')
+      // While the offered copy runs (rule O5) an image dropped on the board is not added, and nothing is said.
       return
     }
     const images = files.filter(isImageFile)
@@ -2921,6 +3028,8 @@ export class Editor {
       try {
         const { asset, el } = await this.decodeImageFile(file)
         if (this.disposed) return
+        // Rule 12a: a pasted image the browser calls `image.png` has no name of its own; it is named where it lands.
+        if (fromPaste && file.name === 'image.png') this.unnamedPastes.add(asset.id)
         const scale = fitImageScale(el.naturalWidth, el.naturalHeight, maxSide)
         const offset = prepared.length * (24 / zoom)
         prepared.push({
@@ -2974,6 +3083,18 @@ export class Editor {
     }
   }
 
+  /**
+   * Rule 12a: a pasted `image.png` is named after the board and the frame it landed in, once, as
+   * it is added; renaming either or moving the image later leaves the name as it is.
+   */
+  private namePastedImage(assetId: string, owner: string | undefined) {
+    if (!this.unnamedPastes.delete(assetId)) return
+    const asset = this.assets.bytes(assetId)
+    if (!asset) return
+    const frame = owner === undefined ? undefined : this.frameRecords().find((f) => f.id === owner)
+    asset.name = `${pastedImageName(this.state.title, frame ? frame.name : null)}.png`
+  }
+
   /** Adds one imported batch as its own history step. Never called from a Fabric callback. */
   private applyImport(records: readonly ImageRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean } = {}) {
     if (!this.editable || this.busy) return
@@ -2987,7 +3108,9 @@ export class Editor {
       const obj = this.build(rec, (id) => this.assets.get(id))
       if (!obj) continue
       this.canvas.add(obj)
-      setOwner(obj, this.ownerForNew(obj)) // same synchronous step as the add and the commit
+      const owner = this.ownerForNew(obj)
+      setOwner(obj, owner) // same synchronous step as the add and the commit
+      this.namePastedImage(rec.assetId, owner)
       added.push(obj)
     }
     if (added.length === 0) return
@@ -4302,7 +4425,13 @@ export class Editor {
     this.feedback.edgePan.replay()
     this.canvas.requestRenderAll()
     this.setState({ viewport: vp, jumpReturns: this.jumpReturn !== null })
-    if (changed && persist && this.state.ready) this.autosaver.markDirty()
+    if (!changed || !persist || !this.state.ready) return
+    // Rules V1 to V6: a store that keeps the view outside the board (a vault) remembers it at once,
+    // and the view is not a change to save; a read-only tab remembers none. Without one (the
+    // browser's own store), the view is part of the board and is saved like any change (rule V7).
+    if (this.store.saveView) {
+      if (this.editable) this.store.saveView(this.getViewport())
+    } else this.autosaver.markDirty()
   }
 
   zoomBy(factor: number) {
