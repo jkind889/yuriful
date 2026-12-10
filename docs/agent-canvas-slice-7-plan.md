@@ -53,7 +53,7 @@
 ### Out of date (Step 7a; spec rule 43, P9, P10)
 
 - **A6. Groups of stored fields.** *Position:* `left`, `top`, `angle`; a text's `width`, `height`, `minHeight`, `fontSize`; an image's `scaleX`, `scaleY`, `crop`; a frame's `width`, `height`. *Words:* a text's `text`, `blocks`, `spans`, `headings`, `noteFile`, and for a note card the words of its file. *Look:* `color`, `font`, `align`, `surface`. *Picture:* `assetId`. *Caption:* `captionOf`, `captionSide`, `captionPosition`, `captionBackground`. In no group, never compared: `id`, `code`, `frameId`, `drawnHeight`, `sourceWidth`, `sourceHeight`. `locked` is its own check (A8).
-- **A7. `statusOf(item, board, proposal)`** gives `pending`, `accepted`, `rejected`, or `out-of-date` with one sentence. It is pure, and the tab calls it on its live board, so an edit you have not saved yet counts.
+- **A7. `statusOf(item, proposal, board, noteWords)`** gives `pending`, `accepted`, `rejected`, or `out-of-date` with one sentence. It is pure, and the tab calls it on its live board, so an edit you have not saved yet counts.
 
   | Kind | Out of date when | Sentence |
   | --- | --- | --- |
@@ -131,6 +131,21 @@
 | **7d** | The panel, the header button and dot, the count in the Boards list, README and Expected behaviour, `e2e/proposals.spec.ts`. | `src/ui/ProposalPanel.tsx`, `src/ui/Header.tsx`, `src/ui/BoardList.tsx`, `src/ui/BoardMenu.tsx`, docs | 7c |
 | **7e** | A19: placing into a frame with layout. | `src/model/proposals/placement.ts`, `src/editor/Editor.ts` | 7d and Slice 8's 8b |
 
+### Settled by the tests of Step 7a (10 December 2026)
+
+The tests of rules A1 to A26 were written before the code. These are the points they left open, as settled by the coordinator. Each is small; they are in the decisions note to the owner.
+
+- **T1. Names are kept with the item.** `readDraft` stores `labels`, the name (A10) of every existing thing an item refers to, as it was when the proposal arrived. A sentence names a thing from `labels` when the item has one for it, else from the live record, else by its id. So `“Blue sleeve” (K4) is gone.` can still be said after K4 is deleted.
+- **T2. An image with no caption is named by its file.** `nameOf` takes the map from asset to file name that the reading tools already use (`imageFiles`); `DraftContext` carries it. Without the map the asset id stands in.
+- **T3. An accepted addition records what it made.** `outcome` is `{ state, at, made? }`, where `made` is the id of the record an accepted `add-text`, `add-image` or `add-frame` created. A later item that refers to its `#name` uses `made`. If that record has since been deleted, the reference is gone: an addition falls back (A9), a `move` or wire is out of date (`The frame is gone.`). The outcomes route (A28) takes `[{ n, state, made? }]`.
+- **T4. Image files are judged where their bytes are.** The server checks type and size in Step 7b and passes `{ refusal }` for a file it will not take; `readDraft` puts that sentence among the refusals, so one answer still names every bad item.
+- **T5. "In a frame, after X" in a freeform frame** is placed below X (A13) while X is still in that frame, and as plain "in the frame" otherwise. `readDraft` refuses `after` when X is not in the frame: `X is not in “F”.`
+- **T6. A proposed card of a note is sized with the note's words.** `resolveItems` takes `noteWords`; the card is wrapped and measured with the file's words as they are when the layer is drawn.
+- **T7. A deleted picture whose caption was changed** reads `C's caption was changed since.` (the fifth group of A6, which A7's table left out).
+- **T8. A crop counts as a change of size** in the order size, angle, position: `B was resized since.`
+- **T9. What a placed item avoids.** Below, beside and in a frame: other images and texts, not the backgrounds of frames, so a card can land on a frame and is then owned by it (A18). Wherever it fits, and a new frame: frames too. On an empty board the place is `0, 0`.
+- **T10. Small readings kept as tested.** The agent sends an array of changes. A new text is 288 wide (what a new card gets at 100%). A frame's inside edge for placement is `PLACE_GAP`. "Wherever it fits" is exactly one `PLACE_GAP` right of everything. A wire already exists when one joins the same two frames in the same direction, whatever its edges. A new frame smaller than the editor's least size is brought up to it. On a diagonal tie a wire leaves by the bottom or top edge.
+
 ### Step 7a: the functions the tests are written against
 
 All in `src/model/proposals/`, exported from `index.ts`, with no DOM, Fabric or Node import.
@@ -143,13 +158,13 @@ export interface Proposal { v: 1; id: string; board: string; author: { kind: 'ag
 export type ItemStatus = { state: 'pending'; note?: string } | { state: 'accepted' | 'rejected' } | { state: 'out-of-date'; why: string; yours?: string }
 
 // draft.ts
-export interface DraftContext { board: BoardDoc; noteWords(file: string): string | null; images: ReadonlyMap<string, { asset: string; width: number; height: number }> }
+export interface DraftContext { board: BoardDoc; noteWords(file: string): string | null; images: ReadonlyMap<string, { asset: string; width: number; height: number } | { refusal: string }>; imageFiles?: ReadonlyMap<string, string | null> }
 export function readDraft(draft: unknown, ctx: DraftContext): { ok: true; items: ProposalItem[] } | { ok: false; refusals: string[] }
 export function parseProposal(raw: unknown): Proposal | null            // strict; an unreadable file is skipped, never rewritten
 
 // status.ts
 export function statusOf(item: ProposalItem, proposal: Proposal, board: BoardState, noteWords: (file: string) => string | null): ItemStatus
-export function nameOf(record: FrameRecord | ObjectRecord, board: BoardState): string   // A10
+export function nameOf(record: FrameRecord | ObjectRecord, board: BoardState, imageFiles?: ReadonlyMap<string, string | null>): string   // A10
 
 // placement.ts
 export const PLACE_GAP = 24
@@ -159,7 +174,7 @@ export function placeInFrame(frame: Rect, size: Size, others: readonly Rect[]): 
 export function placeAnywhere(size: Size, others: readonly Rect[]): Point
 export function wireEdges(from: Rect, to: Rect): { fromEdge: FrameEdge; toEdge: FrameEdge }
 export interface Sizer { textHeight(draft: TextRecord): number }
-export function resolveItems(items: readonly ProposalItem[], proposal: Proposal, board: BoardState, sizer: Sizer, newId: () => string): ResolvedItem[]   // A12 to A18, A9, A26
+export function resolveItems(items: readonly ProposalItem[], proposal: Proposal, board: BoardState, sizer: Sizer, newId: () => string, noteWords?: (file: string) => string | null): ResolvedItem[]   // A12 to A18, A9, A26
 
 // accept.ts
 export function acceptItems(board: BoardState, resolved: readonly ResolvedItem[]): BoardState   // A20, A24
