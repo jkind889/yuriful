@@ -1,5 +1,10 @@
+import { afterAll, afterEach } from 'vitest'
+import { DEFAULT_VIEWPORT, parseDoc, sceneEqual, serializeDoc, valuesEqual } from '../../model/doc.ts'
+import { applyOps, diffBoards, invertOps } from '../../model/ops.ts'
+import type { BoardState } from '../../model/ops.ts'
+import { DEFAULT_TITLE, DOC_VERSION } from '../../model/types.ts'
 import type { BoardDoc, StoredAsset, TextRecord } from '../../model/types.ts'
-import type { AssetBytes, BoardStore, LoadedBoard, RevisionToken } from '../../persistence/boardStore.ts'
+import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from '../../persistence/boardStore.ts'
 import type { AssetSource } from '../assets.ts'
 import type { CardMeasurer } from '../sceneLayer.ts'
 
@@ -45,6 +50,52 @@ export interface SpySave {
   expected: RevisionToken
   /** Ids of referenced assets the editor could supply bytes for at save time. */
   assets: string[]
+  /** What the save said it changed, when it passed an entry. */
+  entry?: OpEntry
+}
+
+// ---- The entry invariant (agent canvas plan, rules 17 to 27) ---------------------------------
+
+/**
+ * Faults `SpyStore` found in the entries it was given. A save never fails for one (that would
+ * change what the test sees); the test that caused it fails when it ends, with the difference.
+ */
+const entryFaults: string[] = []
+function reportEntryFaults() {
+  if (entryFaults.length === 0) return
+  const faults = entryFaults.splice(0)
+  throw new Error(`SpyStore: ${faults.length} save(s) broke the entry invariant (rule 18):\n\n${faults.join('\n\n')}`)
+}
+afterEach(reportEntryFaults)
+afterAll(reportEntryFaults) // a save that landed after the last test ended
+
+/** The board as the store would write it and read it back; null when it would not read back. */
+function readBack(board: BoardState): BoardState | null {
+  const doc: BoardDoc = { version: DOC_VERSION, ...board, viewport: { ...DEFAULT_VIEWPORT } }
+  try {
+    return parseDoc(structuredClone(serializeDoc(doc)))
+  } catch {
+    return null
+  }
+}
+
+/** Equal as they read back from storage (rule 18): records by `sceneEqual`, title and appearance. */
+function sameStored(x: BoardState, y: BoardState): boolean {
+  const a = readBack(x)
+  const b = readBack(y)
+  return !!a && !!b && sceneEqual(a, b) && a.title === b.title && valuesEqual(a.appearance ?? null, b.appearance ?? null)
+}
+const revisionKey = (token: RevisionToken) => JSON.stringify(token)
+
+/** What turns `from` into `to`, for a message: the operations, cut short when long. */
+function difference(from: BoardState, to: BoardState): string {
+  let text: string
+  try {
+    text = JSON.stringify(diffBoards(from, to))
+  } catch (e) {
+    text = `(could not be worked out: ${String(e)})`
+  }
+  return text.length > 1500 ? `${text.slice(0, 1500)}...` : text
 }
 
 /**
@@ -63,11 +114,65 @@ export class SpyStore implements BoardStore {
   saveGate: Deferred<void> | null = null
   /** While set, save() rejects with it (after any gate). */
   saveError: Error | null = null
+  /** The entries of successful saves, in order. */
+  readonly entries: OpEntry[] = []
+  /**
+   * Whether each successful save is checked against its entry (on by default). Off only for a
+   * test that makes the entry impossible to work out on purpose.
+   */
+  checkEntries = true
   private seq = 0
   private readonly stored: LoadedBoard | null
+  /**
+   * The board held at each revision this store has had: the one it was constructed with exactly
+   * as `load` hands it out (a test may seed a board the loader would tidy), then each saved board
+   * as it reads back from storage.
+   */
+  private readonly boards = new Map<string, BoardState>()
 
   constructor(stored: StoredBoard | null) {
     this.stored = stored ? { ...stored, token: stored.token ?? { kind: 'rev', rev: 'stored' } } : null
+    if (this.stored) {
+      this.boards.set(revisionKey(this.stored.token), this.stored.doc)
+    } else {
+      this.boards.set(revisionKey({ kind: 'absent' }), { title: DEFAULT_TITLE, frames: [], objects: [] })
+    }
+  }
+
+  /**
+   * Rule 18 on every successful save: the entry applied to the board at its base gives the board
+   * now stored, and turned around gives the base back; a save without an entry changed nothing
+   * but the view since the revision it was made against.
+   */
+  private checkEntry(save: SpySave, token: RevisionToken) {
+    const now = readBack(save.doc)
+    if (now) this.boards.set(revisionKey(token), now)
+    if (!this.checkEntries) return
+    const where = `save ${this.saves.length} (expected ${revisionKey(save.expected)})`
+    const fault = (message: string) => entryFaults.push(`${where}: ${message}`)
+    if (!now) return fault('the board it stores would not read back')
+    const { entry } = save
+    if (!entry) {
+      const before = this.boards.get(revisionKey(save.expected))
+      if (!before) return fault('it carries no entry, and the store never held the revision it was made against')
+      if (!sameStored(before, now)) fault(`it carries no entry, but the board changed: ${difference(before, now)}`)
+      return
+    }
+    if (entry.ops.length === 0) return fault('its entry has an empty list')
+    const base = this.boards.get(revisionKey(entry.base))
+    if (!base) return fault(`its entry starts from ${revisionKey(entry.base)}, a revision the store never held`)
+    try {
+      const applied = applyOps(base, entry.ops)
+      if (!sameStored(applied, now)) fault(`its entry applied to the board at its base is not the board stored; what is still missing: ${difference(applied, now)}`)
+    } catch (e) {
+      fault(`its entry does not apply to the board at its base: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    try {
+      const back = applyOps(now, invertOps(entry.ops))
+      if (!sameStored(back, base)) fault(`its entry turned around does not give the board at its base; what is still missing: ${difference(back, base)}`)
+    } catch (e) {
+      fault(`its entry turned around does not apply to the board stored: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
   releaseLoad() {
     this.gate.resolve(this.stored)
@@ -78,14 +183,17 @@ export class SpyStore implements BoardStore {
   load() {
     return this.holdLoad ? this.gate.promise : Promise.resolve(this.stored)
   }
-  async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes): Promise<RevisionToken> {
+  async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken> {
     const assets = doc.objects.flatMap((o) => (o.type === 'image' && bytes(o.assetId) ? [o.assetId] : []))
-    const attempt: SpySave = { doc, expected, assets: [...new Set(assets)] }
+    const attempt: SpySave = { doc, expected, assets: [...new Set(assets)], ...(entry && { entry }) }
     this.attempts.push(attempt)
     if (this.saveGate) await this.saveGate.promise
     if (this.saveError) throw this.saveError
     this.saves.push(attempt)
-    return { kind: 'rev', rev: `spy-${++this.seq}` }
+    if (entry) this.entries.push(entry)
+    const token: RevisionToken = { kind: 'rev', rev: `spy-${++this.seq}` }
+    this.checkEntry(attempt, token)
+    return token
   }
   async pruneAssets(keep: ReadonlySet<string>, expected: RevisionToken) {
     this.prunes.push({ keep: [...keep], expected })
