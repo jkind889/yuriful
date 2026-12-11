@@ -2461,6 +2461,79 @@ test.describe('Y47.8, Y47.9: the press that ends a new text, and what is done wh
       expect(await probeDoc(page)).toEqual(after)
       expect(o.errors).toEqual([])
     })
+
+    test(`${layout}: Y47.8, a card joining put under the pointer can be selected and opened straight afterwards`, async ({ page }) => {
+      const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
+      const origin = o.at(0, 0)
+      const c1 = (await probeCardRect(page, 'c1'))!
+      const c2 = (await probeCardRect(page, 'c2'))!
+      const below = { x: c1.left - origin.x + 100, y: c2.bottom - origin.y + 40 }
+      const onLanding = { x: c2.left + 12, y: c2.bottom + 22 }
+
+      await startTextAt(page, o, below.x, below.y)
+      await page.keyboard.type('Night prints')
+      const id = await selectedId(page)
+      expect(holds((await probeCardRect(page, id))!, onLanding), 'the draft does not cover the press').toBe(false)
+
+      // Click empty frame background where the joined card lands: it joins there, and nothing is selected.
+      await page.mouse.click(onLanding.x, onLanding.y)
+      await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+      expect(objOf(await probeDoc(page), id).frameId).toBe('f1')
+      await expect.poll(async () => holds((await probeCardRect(page, id))!, onLanding), 'the joined card now lies under the pointer').toBe(true)
+      expect((await probeState(page)).selected).toEqual([])
+      expect((await probeState(page)).editing).toBe(false)
+
+      // Straight afterwards, without Undo or a reload: click the new card where it lies to select it.
+      await page.mouse.click(onLanding.x, onLanding.y)
+      expect((await probeState(page)).selected).toEqual([id])
+      expect((await probeState(page)).editing).toBe(false)
+
+      // Click it again: it opens for typing with the keyboard focused on its text.
+      await page.mouse.click(onLanding.x, onLanding.y)
+      await expect.poll(async () => (await probeState(page)).editing).toBe(true)
+      await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+      expect((await editedText(page))?.value).toBe('Night prints')
+      expect(o.errors).toEqual([])
+    })
+
+    test(`${layout}: Y47.9, a font size changed while a new text is typed is saved before the edit ends`, async ({ page }) => {
+      const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
+      const c1 = (await probeCardRect(page, 'c1'))!
+      await startTextAt(page, o, c1.left - o.at(0, 0).x + 100, c1.bottom - o.at(0, 0).y + 4)
+      const id = await selectedId(page)
+      await page.keyboard.type('Night prints')
+
+      // Wait until the board is saved with those words before changing only Font size.
+      await expect.poll(async () => (await storedDoc(page)).objects.find((m) => m.id === id)?.text, { timeout: 5000 }).toBe('Night prints')
+      await waitSaved(page)
+      expect((await probeState(page)).dirty).toBe(false)
+      expect(objOf((await storedDoc(page)) as LayoutStoredBoard, id)).toMatchObject({ text: 'Night prints', fontSize: 24 })
+
+      // Change only Font size in the panel, type nothing more, and wait for the stored board while the edit is still open.
+      const size = page.getByLabel('Font size')
+      await size.fill('36')
+      await size.press('Enter')
+      await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+      expect((await probeState(page)).editing).toBe(true)
+      expect((await probeState(page)).undoDepth).toBe(0)
+
+      await expect.poll(async () => (await storedDoc(page)).objects.find((m) => m.id === id)?.fontSize, { timeout: 5000 }).toBe(36)
+      await waitSaved(page)
+      const midStored = (await storedDoc(page)) as LayoutStoredBoard
+      expect(objOf(midStored, id)).toMatchObject({ text: 'Night prints', fontSize: 36 })
+      expect(objOf(midStored, id).frameId).toBeUndefined()
+      expect((await probeState(page)).editing).toBe(true)
+      expect((await probeState(page)).undoDepth).toBe(0)
+
+      // Ending the edit joins the frame in one undo step.
+      await page.keyboard.press('Escape')
+      await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+      expect((await probeState(page)).undoDepth).toBe(1)
+      const after = await probeDoc(page)
+      expect(objOf(after, id)).toMatchObject({ frameId: 'f1', fontSize: 36, text: 'Night prints' })
+      expect(membersOf(after, 'f1').map((m) => m.id)).toEqual(['c1', id, 'c2'])
+      expect(o.errors).toEqual([])
+    })
   }
 })
 
