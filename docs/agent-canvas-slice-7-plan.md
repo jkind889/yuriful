@@ -265,6 +265,7 @@ The tests were written before the code, against the names above. These are the p
 - **T42. A proposed card of a note the board does not have yet.** When proposals arrive, the tab reads each note file they name that it has not read, as it reads a note for a card (T6). The row is drawn once the words are there. Accept waits for those reads. A note that cannot be read is treated as the model treats a missing one.
 - **T43. Small readings kept as tested.** The link has "come back" at any open that follows a failed or closed connection, also when the very first attempt never opened. `list` with no state may send no `state` or `state=pending`. A live message that is not an object, or a `proposals` message whose `boardFile` is not a non-empty string, is ignored and never stops the link.
 - **T44. Where the calls live.** The board's store carries `proposals?: ProposalsApi` beside `notes?`; the store for the browser's own storage has none (T29). The tab shows what Yuriful lists for the file it has open and does not compare board ids itself; the server lists by the board's id.
+- **T45. A proposed picture is drawn by the layer, not by the canvas.** The faded picture is an `<img>` inside `.pending-layer`, placed and sized from the row's resolved place and following pan and zoom as the marks do. It is never a canvas object, so nothing that walks the canvas (hit testing, selection, the pictures an agent asks for) can meet it (T37).
 
 Added to the seams:
 
