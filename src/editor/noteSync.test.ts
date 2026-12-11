@@ -888,6 +888,46 @@ describe('N5: words typed into a note are never replaced by the first reading of
     expect(files.files.get('New.md')!.content).toBe('Typed at the new name\n')
     expect(files.files.has('Old.md')).toBe(false)
   })
+
+  it('N5.1: a card naming a note before opened() has run is read-only and marked reading until its first read answers', async () => {
+    files.put('Pressing notes.md', 'Gloss sleeve\n')
+    const a = cardOf('a', 'Pressing notes.md', [para('Matte sleeve')])
+    // Before opened() (or adopt) runs, the synchronizer has no record of the note and no read has started.
+    expect(files.ops('read')).toEqual([])
+    expect(sync.readOnly(a)).toBe(true)
+    expect(sync.info(a)).toEqual({ path: 'Pressing notes.md', missing: false, pending: false, reading: true, outside: null })
+    // Once opened and its first read answers, the same card shows the file and can be changed.
+    sync.opened()
+    await settle()
+    expect(files.ops('read')).toHaveLength(1)
+    expect(sync.readOnly(a)).toBe(false)
+    expect(sync.info(a)).toEqual({ path: 'Pressing notes.md', missing: false, pending: false, reading: false, outside: null })
+    expect(a.blocks).toEqual([para('Gloss sleeve')])
+  })
+
+  it('N5.1: a note card added on an open board (as by an accepted proposal) is read-only and marked reading before its deferred read starts, and changeable once read', async () => {
+    files.put('Proposed.md', 'File words\n')
+    const reads = holdReads('Proposed.md')
+    sync.opened()
+    await settle()
+    // As Editor.acceptProposal -> commit does: cardsChanged('edit') schedules reconcile on a 0 ms timer,
+    // and syncState() / canEditText read info() and readOnly() synchronously before that timer runs.
+    const p = cardOf('p', 'Proposed.md', [para('Proposed words')])
+    changeCards('edit')
+    expect(reads.asked()).toBe(0)
+    expect(sync.readOnly(p)).toBe(true)
+    expect(sync.info(p)).toEqual({ path: 'Proposed.md', missing: false, pending: false, reading: true, outside: null })
+    // Once the timer runs, the read starts and the card stays read-only until it answers.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reads.asked()).toBe(1)
+    expect(sync.readOnly(p)).toBe(true)
+    expect(sync.info(p).reading).toBe(true)
+    reads.release()
+    await settle()
+    expect(sync.readOnly(p)).toBe(false)
+    expect(sync.info(p)).toEqual({ path: 'Proposed.md', missing: false, pending: false, reading: false, outside: null })
+    expect(p.blocks).toEqual([para('File words')])
+  })
 })
 
 describe('lineDiff', () => {
