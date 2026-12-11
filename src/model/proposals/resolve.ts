@@ -174,6 +174,22 @@ function pendingDependencies(proposal: Proposal, item: ProposalItem): Addition[]
   return out
 }
 
+/**
+ * A26: the rows that accepting `items` of `proposal` takes: each of them, and every pending addition one refers
+ * to by `#name`, and the ones those refer to, in the order they are first reached. `resolveRows` (and so
+ * `acceptRows`) resolves exactly these; the panel names the ones beyond a row's own on its Accept button (T65).
+ */
+export function withDependencies(proposal: Proposal, items: readonly ProposalItem[]): ProposalItem[] {
+  const wanted = new Map<number, ProposalItem>()
+  const pull = (item: ProposalItem) => {
+    if (wanted.has(item.n)) return
+    wanted.set(item.n, item)
+    for (const dep of pendingDependencies(proposal, item)) pull(dep)
+  }
+  for (const item of items) pull(item)
+  return [...wanted.values()]
+}
+
 /** A row that could not be resolved on the board as the rows before it left it: why, for `acceptRows`. */
 type Unresolved = { why: string }
 
@@ -436,13 +452,7 @@ export function resolveRows(
   newId: () => string,
   noteWords?: (file: string) => string | null,
 ): Resolution {
-  const wanted = new Map<number, ProposalItem>()
-  const pull = (item: ProposalItem) => {
-    if (wanted.has(item.n)) return
-    wanted.set(item.n, item)
-    for (const dep of pendingDependencies(proposal, item)) pull(dep)
-  }
-  for (const item of items) pull(item)
+  const wanted = new Map(withDependencies(proposal, items).map((item) => [item.n, item]))
   const ctx: Context = { proposal, board, scene: new Scene(board, sizer), newId, made: new Map(), ...(noteWords && { noteWords }) }
   const resolved: ResolvedItem[] = []
   const unresolved: Array<{ n: number; why: string }> = []

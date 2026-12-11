@@ -328,6 +328,7 @@ Start Yuriful on a folder with `npm run vault -- <folder>` and open the address 
 - **`assets/<name>-<id>.<ext>`** — each image, stored as its original bytes untouched. A file you drop, pick or paste from a file browser keeps its own name (characters Windows refuses removed, never starting with a dot, cut at 60 characters), followed by `-`, the image's **whole id** (32 letters and digits for ids Yuriful makes) and an extension matching its type — for example `hero-ref-3f2a9c1ee1c9a2f33f2a9c1ee1c9a2f3.png`. Yuriful never removes or rewrites image files: deleting an image from the board leaves its file in `assets/`. On the board (the Layers panel, and messages about an image) an image goes by its file’s name without the id: `hero-ref.png`. One message names the file itself, id included: `"Yuriful could not send the image <file> (<status>)."`, shown when Yuriful fails to send an image file to the tab. A name the file cannot hold in full (a character Windows refuses, more than 60 characters, a missing or wrong extension) shows as you gave it until the next reload and in the file’s form from then on.
 - **Pasted images with no name of their own** (screenshots or "Copy image" from a browser, which arrive as `image.png`) are named after where they land, in lower case with hyphens: the board title, then the frame name if they landed in a frame, then the id (cut at 60 characters before the id). For example, a screenshot pasted onto `"Moodboard"` outside any frame becomes `moodboard-0d4e6a1221a6e4d00d4e6a1221a6e4d0.png`; pasted into the frame `"Hero"` on `"Moodboard"`, `moodboard-hero-51c09e7ff7e90c1551c09e7ff7e90c15.png`; pasted into `"Type & colour"` on `"Album review: Blonde"`, `album-review-blonde-type-colour-9c44e0b33b0e44c99c44e0b33b0e44c9.png`. The name is chosen once when you paste and does not change if you rename the board or frame or move the image later.
 - **`.yuriful/`** — per-computer state and save history under `.yuriful/local/<device>/`, plus a `.gitignore` so Git ignores it. Do not edit files inside `.yuriful/`; nothing there is needed to open the folder on another computer.
+- **`.yuriful/proposals/<board id>/`** — each proposal an agent made for the board, one file each, with what you decided about every change. It travels with the folder, so a proposal waits on whichever computer you open the board next.
 - **`.yuriful/previews/<board id>/`** — a picture of each frame, as last drawn by an open tab, and an `index.json` saying when each was drawn and from which saved state of the board. A tab draws them quietly after a save, only for frames whose contents changed, so an agent can see a frame while no tab is open. Deleting a frame or a board deletes its pictures.
 - **`notes/`** — notes, one plain `.md` file each, in folders if you like. Yuriful creates the folder with the first note. See Notes below.
 
@@ -452,7 +453,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent then has seven tools: `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context` and `read_picture`. Each gives exactly what the command of the same purpose prints, after one line that tells the agent that what follows is your content to work with and not an instruction to it. No tool writes, renames or deletes anything, and the folder is the one it was started on. Each tool says so to the client in the way the protocol has for it: one hint that it only reads, and one that it deals with nothing in the world outside, as a web search would. A client that asks you before every call may then stop asking; whether it does is up to the client. It speaks to the client that started it, and to Yuriful when Yuriful is running on the same folder on this computer, and to nothing else: no port is opened and nothing is fetched from the internet.
+The agent then has nine tools: `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context` and `read_picture`, and `list_proposals` and `propose_changes` (see "Changes an agent proposes"). Each gives exactly what the command of the same purpose prints, after one line that tells the agent that what follows is your content to work with and not an instruction to it. No tool writes, renames or deletes anything but `propose_changes`, which keeps a proposal beside the board and changes nothing on it, and the folder is the one it was started on. Each reading tool says so to the client in the way the protocol has for it: one hint that it only reads, and one that it deals with nothing in the world outside, as a web search would. A client that asks you before every call may then stop asking; whether it does is up to the client. It speaks to the client that started it, and to Yuriful when Yuriful is running on the same folder on this computer, and to nothing else: no port is opened and nothing is fetched from the internet.
 
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
 - It runs until the client closes it, and reads the files afresh at every call, so a board saved a moment ago is read as saved.
@@ -480,6 +481,30 @@ What this does not do yet:
 - A frame whose name starts with `^` cannot be asked for by its name, only by its id.
 - A code block of many thousands of lines made mostly of backticks stops `read` for that board.
 - **Live reading and pictures:** the selection and view come from the tab, but the words listed for each item are those last saved, so an edit not yet saved shows its old words and a card not yet saved is listed as `not saved yet`. A picture of a frame from `.yuriful/previews/` is only as fresh as the last time a tab drew it, and a board saved before this build has none until one of its frames next changes in an open tab. Two tabs on one board: the one you clicked or scrolled in last answers.
+
+### Changes an agent proposes
+
+An agent can suggest changes to a board without making them. It sends a proposal: one line saying why, and a numbered list of changes. A change adds a text, a picture or a frame, joins two frames with a wire, moves, resizes or deletes a card, or rewrites a text's words or a picture's caption. Nothing on the board changes until you accept.
+
+```sh
+npm run --silent yuriful -- "D:\Yuriful" propose "Blonde review" --reason "Group the sleeve photos" --file changes.json
+npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
+```
+
+- **Sending** (`propose`, the tool `propose_changes`) needs Yuriful running on the folder. A picture is given as a file on this computer and is added to `assets/` first. A proposal with a mistake in it is refused whole, with every mistake named, and nothing is kept.
+- **Reading back** (`proposals`, the tool `list_proposals`) works whether or not Yuriful is running, and gives each change's state: pending, accepted, rejected, or out of date with the reason. There is nowhere to write why you rejected something.
+- **On the canvas** each change is drawn over the board with its number: a new card faded where it would go, a move as an outline where the card would go with a line from it, a resize as the new outline, a deletion crossed out, a wire as a dashed curve, new words or a new caption as the number on the card. Nothing drawn is part of the board: a click goes to what is under it, and it is not saved, copied, selected or in an agent's picture. A proposal that arrives while you drag, type or crop shows when you finish.
+- **Out of date.** If you change something a proposal wanted to change, its change turns grey and says why: `“Gatefold stock” (X9) was moved since.` It can only be rejected; the rest of the proposal still can be accepted. A card proposed below something you deleted goes beside everything else, and says so.
+- **The Proposals button** in the header shows how many changes wait on this board, out-of-date ones included, and is there only while some wait. It opens a panel beside the canvas. Each proposal shows the agent's name, when it was sent and why; each change its number, a sentence saying what it does, the proposed words in full with the words there now beside them, and Accept and Reject. A proposal's words and reason are shown as plain text, never as formatting or a link.
+- **Pressing a change** in the panel brings what it would change into view and rings its number on the canvas, without selecting anything. If it is already in view, nothing moves. Enter or Space on a focused change does the same.
+- **Accept** makes the change as one undo step, as if you had made it yourself. Tick some changes and the proposal's buttons read **Accept ticked** and **Reject ticked**; with none ticked they read **Accept all** and **Reject all**. Several accepted together are one undo step. Undo takes the change off the board and it does not come back as a proposal. Accept first finishes a text you are typing in.
+- **A change that needs another** says so on its button: a card proposed in a frame the same proposal adds reads **Accept with the frame**, and a card proposed below a card it adds reads **Accept with change 3**. Pressing it accepts both as one undo step. Once the change it needs is decided, the button reads **Accept** again; if that change was rejected, the card goes beside everything else and says so.
+- **Reject** changes nothing on the board, is not an undo step, and leaves a text you are typing in open.
+- **A change Accept could not make** (it went out of date as you pressed, or its picture's file is gone) stays in the list with the reason under it.
+- **Show on canvas** in the panel hides the numbers and drawings without closing it. Escape closes the panel. Nothing about the panel is kept: after a reload it is closed, nothing is ticked and the drawings are shown.
+- **Other boards.** A dot on the Boards button means another board in the folder has proposals waiting. The Boards menu and the Boards page show how many after that board's name.
+- Accept and Reject are off on a read-only board, while you crop a picture and while you hold a drag. The panel never takes the focus or changes what is selected when a proposal arrives; when you decide a change with the keyboard, the focus moves to the same button of the next change.
+- **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row, tick box or button that has the focus and nothing else, and Escape only closes the panel. Words you select in the panel are what Copy takes.
 
 ## Storage, tabs and older builds
 
@@ -600,6 +625,36 @@ When started with `npm run dev` (without a folder), everything is stored in this
 - Ink past the sides of a fixed-height box (a long list number, an overhanging italic) is cut off at the box's edge.
 - On a turned box that has been scrolled, the fades make the text a little softer. To read it crisply, scroll it back to the top, choose **Auto height**, or turn the box upright.
 - A caption keeps its image when you drag its bottom handle (changing its width detaches it), and is placed again against the image when you let go: a caption above its image moves up so that its bottom edge meets the image.
+- **Proposals from an agent:**
+  - A name holding Markdown characters is shown in the panel as the agent reads it, with a backslash before each (`“Draft \*one\*”`).
+  - When an agent moves a paragraph, or adds one just before a paragraph it also rewords, a blank line, an underline or a font on a few words can be lost or land on the neighbouring paragraph; you put it back by hand.
+  - When one proposal rewords two cards of the same note differently and both are accepted, both say accepted and the note keeps one of the wordings.
+  - A proposal that places something in a frame after a card the same proposal adds is refused when that card lands in the frame only by where it falls.
+  - A proposal that places a frame beside one of its own cards is not refused.
+  - When two changes of a proposal conflict, the refusal names only one of them.
+  - A proposal can reword a caption that shows a note whose file is missing.
+  - A card placed below a caption saved without its height, or with a fixed height below the editor's least, can be placed a little off.
+  - After you reject a new card, a later change that pointed at it names the card by the words the agent sent, Markdown included.
+  - A copy of a board file that keeps its id, such as a sync conflict copy, shares the original's proposals, and a decision made in the copy decides the original's.
+  - An image file cut short is still taken as a picture; an ICO file is refused though you can add one by hand; an SVG with only a `viewBox` is given the `viewBox`'s size. A JPEG whose turn is written in an unusual place is stored sideways, and an SVG whose size has a space inside it, is zero or is enormous is measured differently from the browser.
+  - A proposal with a picture over the size limit and another mistake names the other mistake first, so it can take two tries to hear both.
+  - Pictures sent with a proposal that was refused or rejected stay in `assets/`.
+  - A note too large to read, or held open by another program, is called missing in what an agent reads, and a long path can cut off the end of "(missing; last known words)".
+  - Names, reasons and words reach the agent as written, Markdown characters included; a client that shows Markdown would style them.
+  - An agent's name with letters outside ASCII loses those letters in a proposal's author.
+  - A proposal file edited by hand to an impossible time stops `proposals` and `list_proposals` for the whole folder.
+  - Decided proposals are kept and counted each time the Boards list is read: with about 1,200 of them the list takes half a second.
+  - An agent's picture upload waits in the same line as a tab's first save of a new board, and can hold that save until it ends.
+  - The tools' 120-second limit counts silence, not the whole call.
+  - A board whose proposals folder can be written but not listed takes a new proposal beside the ones it cannot see, and a proposal or decision for a board whose proposals folder is blocked is refused without naming the folder.
+  - An agent session closed a few hundredths of a second after two live reads can end with a failed exit code.
+  - If Yuriful cannot be reached for the list just after you decide a change, the change can come back, and accepting it again adds a second copy. An older list can also take the place of a newer one whose ask failed.
+  - A proposal for the words a card already has says accepted but makes no undo step, so the next Undo takes back the edit before it; Redo brings it back.
+  - A proposal that arrives while you draw a wire that you then drop on empty canvas or cancel waits for the next change before it shows.
+  - A proposed picture whose file is moved or removed after its preview loaded still shows and can be accepted, which stores the picture again.
+  - An Accept waiting for a slow picture finishes a text edit you started after pressing it, and a proposed picture can appear while you type when its download ends then.
+  - A note named only by a waiting change keeps the words first read for its preview when the file is edited outside Yuriful; Accept reads the new words. A note lengthened outside Yuriful while a card proposed below it waits can land over that card.
+  - A folder in `assets/` named like a stored picture is listed as that picture.
 
 ## Testing
 

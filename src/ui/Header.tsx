@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
 import { boardLocked } from '../editor/Editor.ts'
 import type { Editor } from '../editor/Editor.ts'
 import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
@@ -8,8 +8,10 @@ import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
 import type { LiveAgents, LiveAgentsState } from '../persistence/liveClient.ts'
 import { AppearanceMenu } from './AppearanceMenu.tsx'
 import { BoardMenu } from './BoardMenu.tsx'
+import type { BoardsWaiting } from './boardsWaiting.ts'
 import { CanvasOptionsMenu } from './CanvasOptionsMenu.tsx'
 import { FrameNavigator, FrameTour } from './FrameNavigation.tsx'
+import { usePendingProposals, waitingRows } from './ProposalPanel.tsx'
 import { useEditorState } from './useEditorState.ts'
 
 interface StatusView {
@@ -58,12 +60,63 @@ function AgentStatus({ live }: { live: LiveAgents }) {
   )
 }
 
+/** The Proposals button and the panel it opens (T53): whether the panel is open, its id, and the button's element. */
+export interface ProposalsToggle {
+  open: boolean
+  panelId: string
+  onToggle(): void
+}
+
+/**
+ * T53: the Proposals button, in the header of a board kept in a folder while rows wait or the panel is open.
+ * A press with the mouse leaves the focus where it was, so a text being edited stays open.
+ */
+function ProposalsButton({ editor, toggle, button }: { editor: Editor; toggle: ProposalsToggle; button: RefObject<HTMLButtonElement | null> }) {
+  const waiting = waitingRows(usePendingProposals(editor))
+  if (waiting === 0 && !toggle.open) return null
+  return (
+    <button
+      ref={button}
+      type="button"
+      className={`text-btn proposals-button${toggle.open ? ' on' : ''}`}
+      aria-label={`Proposals, ${waiting} waiting`}
+      aria-expanded={toggle.open}
+      aria-controls={toggle.open ? toggle.panelId : undefined}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={toggle.onToggle}
+    >
+      Proposals
+      <span className="proposals-count" aria-hidden="true">
+        {waiting}
+      </span>
+    </button>
+  )
+}
+
 /**
  * `nameNew`: a new board of a folder (B4), whose name is selected and ready to type once it has opened.
  * `folder`: the folder the board is kept in, with its key; null for this browser's storage, and for a tab
  * that could not reach Yuriful as it started (B18). `agents`: the connected agents of the live link, only in a folder (V1).
+ * `waiting`: the proposals waiting on the folder's boards (T63). `proposals`: the Proposals button, only in a folder (T53), and
+ * `proposalsButton` its element, which Escape in the panel gives the focus to (T54).
  */
-export function Header({ editor, nameNew = false, folder = null, agents = null }: { editor: Editor | null; nameNew?: boolean; folder?: { vault?: string } | null; agents?: LiveAgents | null }) {
+export function Header({
+  editor,
+  nameNew = false,
+  folder = null,
+  agents = null,
+  waiting = null,
+  proposals = null,
+  proposalsButton,
+}: {
+  editor: Editor | null
+  nameNew?: boolean
+  folder?: { vault?: string } | null
+  agents?: LiveAgents | null
+  waiting?: BoardsWaiting | null
+  proposals?: ProposalsToggle | null
+  proposalsButton?: RefObject<HTMLButtonElement | null>
+}) {
   const state = useEditorState(editor)
   const title = state?.title ?? ''
   const titleField = useRef<HTMLInputElement>(null)
@@ -119,9 +172,10 @@ export function Header({ editor, nameNew = false, folder = null, agents = null }
           onFocus={(e) => e.currentTarget.select()}
           {...{ [SETTLE_ON_LEAVE]: '' }}
         />
-        {boardMenu && <BoardMenu vault={folder.vault} title={title} disabled={!!state && (state.editingText || state.cropping)} />}
+        {boardMenu && <BoardMenu vault={folder.vault} title={title} disabled={!!state && (state.editingText || state.cropping)} waiting={waiting} />}
       </div>
       <div className="save-area">
+        {editor && folder !== null && proposals && proposalsButton && <ProposalsButton editor={editor} toggle={proposals} button={proposalsButton} />}
         {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}
         <CanvasOptionsMenu editor={editor} />
         {agents && <AgentStatus live={agents} />}

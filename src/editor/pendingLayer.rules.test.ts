@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ItemStatus, Proposal, ProposalItem, ResolvedItem } from '../model/proposals/index.ts'
 import type { Rect } from '../model/viewport.ts'
 import { wireCurve } from '../model/wires.ts'
-import { PendingLayer } from './pendingLayer.ts'
+import { framesAfter, PendingLayer, rowBox } from './pendingLayer.ts'
 import type { PendingScene } from './pendingLayer.ts'
 import type { PendingProposal } from './pendingProposals.ts'
 
@@ -190,4 +190,94 @@ describe('W2: the dashed curve is the curve the canvas would draw at the present
       expect(mark.style.transform).toBe(`translate(${Math.round(mid.x)}px, ${Math.round(mid.y)}px)`)
     })
   }
+
+  it('W2: perpendicular edges (right to top) at zoom 2 with pan place the mark at the middle of the screen curve, not the board-unit curve taken to the screen', () => {
+    const vpt = [2, 0, 0, 2, 40, -30] as const
+    draw([proposalOf([wireTo('f-far', 'right', 'top')])], vpt, { 'f-a': A, 'f-far': FAR })
+
+    const midOf = (curve: ReturnType<typeof wireCurve>) => ({
+      x: (curve.p0.x + 3 * curve.cp1.x + 3 * curve.cp2.x + curve.p3.x) / 8,
+      y: (curve.p0.y + 3 * curve.cp1.y + 3 * curve.cp2.y + curve.p3.y) / 8,
+    })
+    const boardBox = (r: Rect) => ({ left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
+
+    const screenCurve = wireCurve(screenBox(A, vpt), 'right', screenBox(FAR, vpt), 'top')
+    const screenMid = midOf(screenCurve)
+
+    // The old calculation: compute wireCurve in board units, take its midpoint, then transform to screen.
+    // For perpendicular edges at zoom 2, the 140 px handle cap breaks handle cancellation so the two points diverge.
+    const boardMid = midOf(wireCurve(boardBox(A), 'right', boardBox(FAR), 'top'))
+    const boardMidOnScreen = { x: boardMid.x * vpt[0] + vpt[4], y: boardMid.y * vpt[3] + vpt[5] }
+
+    expect(Math.hypot(screenMid.x - boardMidOnScreen.x, screenMid.y - boardMidOnScreen.y)).toBeGreaterThan(1)
+
+    const mark = host.querySelector<HTMLElement>('.pending-mark[data-n="9"]')!
+    expect(mark.style.transform).toBe(`translate(${Math.round(screenMid.x)}px, ${Math.round(screenMid.y)}px)`)
+    expect(mark.style.transform).not.toBe(`translate(${Math.round(boardMidOnScreen.x)}px, ${Math.round(boardMidOnScreen.y)}px)`)
+  })
+})
+
+describe('T57: the box a row brings into view, and its highlighted mark', () => {
+  const card = rect(70, 440, 220, 40)
+  const boxes: Record<string, Rect> = { ...CANVAS, 'tx-loose': card }
+  const scene = { boxOf: (id: string) => boxes[id] ?? null }
+  const boxOfRow = (p: PendingProposal, i = 0) => rowBox(p.proposal.items[i]!, p.rows[i]!, scene, framesAfter(p))
+
+  it('T57: an addition or a resize is its place; a change of words, a caption or a removal is its item on the canvas', () => {
+    const added = rect(600, 120, 220, 60)
+    const addText = proposalOf([{ n: 1, resolved: { n: 1, kind: 'add-text', record: {} as never, box: added } as ResolvedItem, item: { kind: 'add-text' } }])
+    expect(boxOfRow(addText)).toEqual(added)
+    const resized = rect(70, 440, 320, 40)
+    expect(boxOfRow(proposalOf([{ n: 1, resolved: { n: 1, kind: 'resize', id: 'tx-loose', patch: { width: 320 }, box: resized } as ResolvedItem, item: { kind: 'resize', item: 'tx-loose' } }]))).toEqual(resized)
+    expect(boxOfRow(proposalOf([{ n: 1, resolved: { n: 1, kind: 'words', id: 'tx-loose', words: 'New' } as ResolvedItem, item: { kind: 'words', item: 'tx-loose' } }]))).toEqual(card)
+    expect(boxOfRow(proposalOf([{ n: 1, resolved: { n: 1, kind: 'delete', id: 'tx-loose' } as ResolvedItem, item: { kind: 'delete', item: 'tx-loose' } }]))).toEqual(card)
+    expect(boxOfRow(proposalOf([{ n: 1, resolved: { n: 1, kind: 'caption', imageId: 'f-notes', words: 'x' } as ResolvedItem, item: { kind: 'caption', image: 'f-notes' } }]))).toEqual(NOTES)
+  })
+
+  it('T57: a move covers where its items are and where they would go; a wire covers its two ends', () => {
+    const to = rect(560, 500, 220, 40)
+    const move = proposalOf([{ n: 1, resolved: { n: 1, kind: 'move', moves: [{ id: 'tx-loose', left: 560, top: 500, box: to }] } as ResolvedItem, item: { kind: 'move', items: ['tx-loose'] } }])
+    expect(boxOfRow(move)).toEqual({ left: 70, top: 440, right: 780, bottom: 540 })
+    expect(boxOfRow(proposalOf([wireRow]))).toEqual({ left: 40, top: 60, right: 900, bottom: 380 })
+  })
+
+  it('T57, T40: an out-of-date row is the first thing it would change that is still there; a row with no mark has no box', () => {
+    const stale: ItemStatus = { state: 'out-of-date', why: 'It was moved since.' }
+    const move = proposalOf([{ n: 1, status: stale, item: { kind: 'move', items: ['tx-gone', 'tx-loose'] } }])
+    expect(boxOfRow(move)).toEqual(card)
+    expect(boxOfRow(proposalOf([{ n: 1, status: stale, item: { kind: 'words', item: 'tx-gone' } }]))).toBeNull()
+    const wireToNothing = { ...wireRow, resolved: { ...WIRE, record: { ...(WIRE as Extract<ResolvedItem, { kind: 'add-wire' }>).record, toFrameId: 'f-gone' } } as ResolvedItem }
+    expect(boxOfRow(proposalOf([wireToNothing]))).toBeNull()
+    // The layer draws no mark for either.
+    draw([proposalOf([{ n: 1, status: stale, item: { kind: 'words', item: 'tx-gone' } }]), proposalOf([wireToNothing])], undefined, boxes)
+    expect(host.querySelectorAll('.pending-mark')).toHaveLength(0)
+  })
+
+  it('T57: the mark is put on the top-left corner of the box, at the present view', () => {
+    const p = proposalOf([{ n: 1, resolved: { n: 1, kind: 'words', id: 'tx-loose', words: 'New' } as ResolvedItem, item: { kind: 'words', item: 'tx-loose' } }])
+    draw([p], [2, 0, 0, 2, -30, 15], boxes)
+    const mark = host.querySelector<HTMLElement>('.pending-mark')!
+    expect(mark.style.transform).toBe(`translate(${2 * 70 - 30}px, ${2 * 440 + 15}px)`)
+  })
+
+  it('T57: one mark carries data-highlight, the row last pressed; none once cleared', () => {
+    const rows = [1, 2].map((n) => ({ n, resolved: { n, kind: 'words', id: 'tx-loose', words: 'New' } as ResolvedItem, item: { kind: 'words' as const, item: 'tx-loose' } }))
+    const p = proposalOf(rows)
+    const highlighted = () => [...host.querySelectorAll<HTMLElement>('.pending-mark[data-highlight]')].map((el) => el.dataset.n)
+    draw([p], undefined, boxes)
+    expect(highlighted()).toEqual([])
+    layer.highlight({ id: p.proposal.id, n: 2 })
+    draw([p], undefined, boxes)
+    expect(highlighted()).toEqual(['2'])
+    layer.highlight({ id: p.proposal.id, n: 1 })
+    draw([p], undefined, boxes)
+    expect(highlighted()).toEqual(['1'])
+    layer.highlight({ id: 'p-other', n: 1 })
+    draw([p], undefined, boxes)
+    expect(highlighted()).toEqual([])
+    layer.highlight({ id: p.proposal.id, n: 1 })
+    layer.highlight(null)
+    draw([p], undefined, boxes)
+    expect(highlighted()).toEqual([])
+  })
 })

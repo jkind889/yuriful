@@ -18,13 +18,13 @@ import http from 'node:http'
 import path from 'node:path'
 import { referencedAssetIds } from '../src/model/doc.ts'
 import { newId } from '../src/model/id.ts'
-import { readDraft, statusOf } from '../src/model/proposals/index.ts'
-import type { DraftImage, ItemStatus, Place, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
+import { itemWords, proposedWords, readDraft, statusOf } from '../src/model/proposals/index.ts'
+import type { DraftImage, ItemStatus, Proposal } from '../src/model/proposals/index.ts'
 import { escapeWords } from '../src/model/reading/blocksToMarkdown.ts'
 import { titleOf } from '../src/model/reading/boardToMarkdown.ts'
 import { utc } from '../src/model/reading/readingViews.ts'
 import type { BoardDoc } from '../src/model/types.ts'
-import { anchorId, findImageFiles } from '../src/model/vaultNames.ts'
+import { findImageFiles } from '../src/model/vaultNames.ts'
 import type { ProposalDraftAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, NEW_BOARD } from '../src/persistence/vaultApi.ts'
 import { listNames } from './files.ts'
@@ -48,48 +48,6 @@ const notRunning = (folder: string) => new Refusal(`Yuriful is not running on ${
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 // ---- What an item says ------------------------------------------------------------------------------
-
-/** A thing an item refers to: its name as the proposal kept it (T1), a `#name` of this proposal as written, else its anchor. */
-const nameIn = (item: ProposalItem, ref: string): string => item.labels?.[ref] ?? (ref.startsWith('#') ? ref : `^${anchorId(ref)}`)
-
-function placeWords(item: ProposalItem, place: Place | undefined): string {
-  if (place === undefined) return ' wherever it fits'
-  if ('in' in place) return ` in ${nameIn(item, place.in)}${place.after === undefined ? '' : `, after ${nameIn(item, place.after)}`}`
-  if ('below' in place) return ` below ${nameIn(item, place.below)}`
-  return ` beside ${nameIn(item, place.beside)}`
-}
-
-/** One line saying what an item does. */
-export function itemWords(item: ProposalItem): string {
-  switch (item.kind) {
-    case 'add-text':
-      return item.note !== undefined ? `adds a card of notes/${item.note}${placeWords(item, item.place)}` : `adds a text${placeWords(item, item.place)}`
-    case 'add-image':
-      return `adds an image${item.caption !== undefined ? ' with a caption' : ''}${placeWords(item, item.place)}`
-    case 'add-frame':
-      return `adds the frame “${escapeWords(item.title)}”${placeWords(item, item.place)}`
-    case 'add-wire':
-      return `joins ${nameIn(item, item.from)} to ${nameIn(item, item.to)} with a wire${item.arrow ? ' that ends in an arrow' : ''}`
-    case 'move':
-      return `moves ${item.items.map((id) => nameIn(item, id)).join(', ')}${placeWords(item, item.place)}`
-    case 'resize':
-      return item.times !== undefined ? `resizes ${nameIn(item, item.item)} to ${item.times} times its size` : `resizes ${nameIn(item, item.item)} to ${item.width} wide`
-    case 'words':
-      return `changes the words of ${nameIn(item, item.item)}`
-    case 'delete':
-      return `deletes ${nameIn(item, item.item)}`
-    case 'caption':
-      return `changes the caption of ${nameIn(item, item.image)}`
-  }
-}
-
-/** The words an item proposes, when it proposes any, shown as text and never as anything else (A35). */
-function proposedWords(item: ProposalItem): string | undefined {
-  if (item.kind === 'add-text') return item.words
-  if (item.kind === 'add-image') return item.caption
-  if (item.kind === 'words' || item.kind === 'caption') return item.words
-  return undefined
-}
 
 function stateWords(status: ItemStatus): string {
   switch (status.state) {

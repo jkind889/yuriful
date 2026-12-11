@@ -57,7 +57,7 @@ function targetsOf(item: ProposalItem): string[] {
  * pending, resolved rows add, move or resize, the last of them winning, as rows are resolved in order (T12).
  * A row out of date, decided or not resolved changes nothing here.
  */
-function framesAfter(p: PendingProposal): Map<string, Rect> {
+export function framesAfter(p: PendingProposal): Map<string, Rect> {
   const boxes = new Map<string, Rect>()
   for (const row of p.rows) {
     const r = row.status.state === 'pending' ? row.resolved : undefined
@@ -66,6 +66,44 @@ function framesAfter(p: PendingProposal): Map<string, Rect> {
     else if (r?.kind === 'resize') boxes.set(r.id, r.box)
   }
   return boxes
+}
+
+const union = (a: Rect, b: Rect): Rect => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) })
+
+/**
+ * T57: the box, in scene units, of what a row would change, as the layer draws it: the box its mark is
+ * put on (an addition or a resize at its place, a move across where its items are and would go, a change of words, a caption or a removal on its
+ * item, a wire across its two ends, an out-of-date row on the first thing it would change that is still
+ * there). Null when the row has no mark (T38), so pressing it brings nothing into view.
+ * `frames`: `framesAfter` of the row's proposal.
+ */
+export function rowBox(item: ProposalItem, row: PendingRow, scene: Pick<PendingScene, 'boxOf'>, frames: ReadonlyMap<string, Rect>): Rect | null {
+  const r = row.status.state === 'pending' ? row.resolved : undefined
+  if (!r) return targetsOf(item).map((t) => scene.boxOf(t)).find((b): b is Rect => b !== null) ?? null
+  switch (r.kind) {
+    case 'add-text':
+    case 'add-frame':
+    case 'resize':
+      return r.box
+    case 'add-image': {
+      const cap = r.caption
+      return cap ? union(r.box, { left: cap.left, top: cap.top, right: cap.left + cap.width, bottom: cap.top + (cap.drawnHeight ?? cap.fontSize * 1.25) }) : r.box
+    }
+    case 'add-wire': {
+      const from = frames.get(r.record.fromFrameId) ?? scene.boxOf(r.record.fromFrameId)
+      const to = frames.get(r.record.toFrameId) ?? scene.boxOf(r.record.toFrameId)
+      return from && to ? union(from, to) : null
+    }
+    case 'move':
+      // Where each item would go and, when it is on the board, where it is now: the dashed lines between.
+      return r.moves.length === 0 ? null : r.moves.flatMap((m) => [m.box, scene.boxOf(m.id) ?? m.box]).reduce(union)
+    case 'words':
+      return scene.boxOf(r.id) ?? r.box ?? null
+    case 'caption':
+      return scene.boxOf(r.imageId)
+    case 'delete':
+      return scene.boxOf(r.id)
+  }
 }
 
 /** One element of the layer, kept by key from one drawing to the next so a picture is not loaded again. */
@@ -79,6 +117,8 @@ export class PendingLayer {
   private readonly svg: SVGSVGElement
   private readonly parts = new Map<string, Part>()
   private vpt: readonly number[] = [1, 0, 0, 1, 0, 0]
+  /** T57: the row whose mark carries `data-highlight`, as `<proposal id>\u0000<n>`, or null. */
+  private highlighted: string | null = null
 
   constructor(host: HTMLElement) {
     this.el = document.createElement('div')
@@ -109,6 +149,11 @@ export class PendingLayer {
       part.el.remove()
       this.parts.delete(key)
     }
+  }
+
+  /** T57: which row's mark is highlighted (null for none); shown at the next `render`. */
+  highlight(row: { id: string; n: number } | null) {
+    this.highlighted = row ? `${row.id}\u0000${row.n}` : null
   }
 
   dispose() {
@@ -251,6 +296,8 @@ export class PendingLayer {
     el.dataset.n = String(item.n)
     el.dataset.kind = item.kind
     el.dataset.state = stale ? 'out-of-date' : 'pending'
+    if (key === this.highlighted) el.dataset.highlight = ''
+    else delete el.dataset.highlight
     const text = String(item.n)
     if (el.textContent !== text) el.textContent = text
     const p = this.toScreen(at)

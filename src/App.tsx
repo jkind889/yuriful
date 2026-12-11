@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { AssetCache } from './editor/assets.ts'
 import { Editor } from './editor/Editor.ts'
@@ -11,6 +11,8 @@ import { startLiveLink } from './persistence/liveClient.ts'
 import type { LiveAgents } from './persistence/liveClient.ts'
 import type { StoreChoice } from './persistence/chooseStore.ts'
 import { BoardList } from './ui/BoardList.tsx'
+import { createBoardsWaiting } from './ui/boardsWaiting.ts'
+import type { BoardsWaiting } from './ui/boardsWaiting.ts'
 import { Header } from './ui/Header.tsx'
 import { Overlays } from './ui/Overlays.tsx'
 import { replaceAddress } from './ui/pageAddress.ts'
@@ -27,7 +29,34 @@ export default function App() {
   const [folder, setFolder] = useState<{ vault?: string } | null>(null)
   // Slice 6 plan, L8 and L9: the connected agents, told by the live link of a board kept in a folder.
   const [agents, setAgents] = useState<LiveAgents | null>(null)
+  // T63: the proposals waiting on the folder's boards, for the dot on the Boards button.
+  const [waiting, setWaiting] = useState<BoardsWaiting | null>(null)
+  // T53, T54, T64: whether the proposals panel is open, for this page only.
+  const [proposalsOpen, setProposalsOpen] = useState(false)
+  const [focusButton, setFocusButton] = useState(0)
+  const proposalsButton = useRef<HTMLButtonElement>(null)
+  const panelId = useId()
   const state = useEditorState(editor)
+
+  const onToggle = useCallback(() => setProposalsOpen((open) => !open), [])
+  const proposals = useMemo(() => ({ open: proposalsOpen, panelId, onToggle }), [proposalsOpen, panelId, onToggle])
+  const panel = useMemo(
+    () => ({
+      id: panelId,
+      onClose: (focus: boolean) => {
+        setProposalsOpen(false)
+        if (focus) setFocusButton((n) => n + 1)
+      },
+    }),
+    [panelId],
+  )
+  // T54: Escape closed the panel: the focus goes to its button, or, when the button went with it (nothing waits),
+  // to the Boards button or another of the header's, never to nothing.
+  useLayoutEffect(() => {
+    if (focusButton === 0) return
+    const fallback = document.querySelector<HTMLElement>('.header .board-menu-button:not(:disabled)') ?? document.querySelector<HTMLElement>('.header button:not(:disabled)')
+    ;(proposalsButton.current ?? fallback)?.focus()
+  }, [focusButton])
 
   useEffect(() => {
     const el = host.current
@@ -36,6 +65,7 @@ export default function App() {
     let gone = false
     let onHash: (() => void) | null = null
     let link: { close(): void } | null = null
+    let boards: BoardsWaiting | null = null
     /** The board the tab has open, once it has a file (a new board has none until its first save). */
     let board: { id: string; file: string } | null = null
     // Started on a folder, the address says which board, or the list (step 3c); the browser's own storage ignores it.
@@ -64,6 +94,9 @@ export default function App() {
       setFolder(choice.kind === 'vault' ? { ...(choice.vault !== undefined && { vault: choice.vault }) } : null)
       // L8: only a board kept in a folder has a live link; the browser's own storage never opens one.
       if (choice.kind === 'vault') {
+        const asking = createBoardsWaiting(choice.vault)
+        boards = asking
+        setWaiting(asking)
         const live = startLiveLink({
           ...(choice.vault !== undefined && { vault: choice.vault }),
           tab: {
@@ -72,7 +105,11 @@ export default function App() {
             render: (target, labels, width) => opened.renderLivePicture(target, labels, width),
             subscribe: opened.subscribe,
             onNote: (message) => opened.noteEvent(message),
-            onProposals: (boardFile) => opened.proposalsChanged(boardFile),
+            onProposals: (boardFile) => {
+              opened.proposalsChanged(boardFile)
+              // T63: another board's proposals changed: the Boards list is asked again for the dot.
+              if (boardFile !== board?.file) asking.ask()
+            },
           },
         })
         link = live
@@ -82,6 +119,7 @@ export default function App() {
         // Step 4e (R43): in a folder, a board opened at `…#<id>` brings that card or frame to the middle, selected; then the `#…` goes, in place.
         // The same when only the `#…` changes under an open board, which does not load the page again.
         if (gone || choice.kind !== 'vault') return
+        boards?.ask() // T63: the Boards list, once the board has loaded
         const reveal = async (id: string | null) => {
           if (id !== null) await opened.openAt(id)
           if (!gone && window.location.hash) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
@@ -96,6 +134,7 @@ export default function App() {
       if (onHash) window.removeEventListener('hashchange', onHash)
       link?.close()
       setAgents(null)
+      setWaiting(null)
       ed?.dispose()
       setEditor(null)
     }
@@ -113,7 +152,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header editor={editor} nameNew={nameNew} folder={folder} agents={agents} />
+      <Header editor={editor} nameNew={nameNew} folder={folder} agents={agents} waiting={waiting} proposals={folder !== null ? proposals : null} proposalsButton={proposalsButton} />
       <main
         className={`workspace${state?.handActive ? ' is-hand' : ''}`}
         data-board-pattern={style.pattern}
@@ -125,7 +164,7 @@ export default function App() {
         } as CSSProperties}
       >
         <div ref={host} className="canvas-host" />
-        {editor && <Overlays editor={editor} />}
+        {editor && <Overlays editor={editor} proposals={folder !== null && proposalsOpen ? panel : null} />}
       </main>
     </div>
   )

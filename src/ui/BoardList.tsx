@@ -5,6 +5,7 @@ import type { RowAction } from '../model/boardAddress.ts'
 import { normalizeTitle } from '../model/doc.ts'
 import { boardList } from '../persistence/chooseStore.ts'
 import { BoardSearchField, BoardSearchResults, useBoardSearch } from './BoardSearch.tsx'
+import { WaitingCount } from './BoardMenu.tsx'
 import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
 import { actionRefusal, sendAction } from '../persistence/listActions.ts'
 import type { Shown } from '../persistence/listActions.ts'
@@ -282,6 +283,7 @@ export function BoardList(props: Props) {
                           <a data-focus={`link:${row.file}`} className="board-row-open" href={addressOf(row.file)}>
                             {name}
                           </a>
+                          {row.pending > 0 && <WaitingCount n={row.pending} />}
                           {withFile.has(row.file) && <span className="board-row-file">· {row.file}</span>}
                           {row.state !== 'ok' && <span className="board-row-why">{WHY[row.state]}</span>}
                         </>

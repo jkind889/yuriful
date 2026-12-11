@@ -153,7 +153,7 @@ import type { BoardState } from '../model/ops.ts'
 import type { LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
 import { NOTHING_DECIDED, NO_PROPOSALS, PendingProposals } from './pendingProposals.ts'
 import type { Decided, PendingProposal } from './pendingProposals.ts'
-import { PendingLayer } from './pendingLayer.ts'
+import { framesAfter, PendingLayer, rowBox } from './pendingLayer.ts'
 export type { Decided, PendingProposal, PendingRow } from './pendingProposals.ts'
 
 export type Tool = 'select' | 'hand' | 'text' | 'frame' | 'wire'
@@ -317,6 +317,8 @@ export interface EditorState {
   editingText: boolean
   /** Crop mode is open on the selected image (see `startCrop`). */
   cropping: boolean
+  /** A pointer gesture on the canvas is held or being settled: commands and decisions wait (A22, A39). */
+  gesturing: boolean
   selection: SelectionInfo | null
   viewport: Viewport
   canvasSize: Size
@@ -347,6 +349,12 @@ export interface EditorState {
 
 /** Nothing on the board may be changed: it is read-only, or the offered copy is running (rule O5). */
 export const boardLocked = (state: EditorState): boolean => state.readOnly !== null || state.copyOffer?.copying === true
+
+/**
+ * A22, A39: a proposal can be decided: the board has loaded, can be changed, and no gesture or crop is open. The
+ * proposals panel's Accept and Reject buttons are off otherwise; `Editor.acceptProposal` and `rejectProposal` hold the same guard.
+ */
+export const canDecideIn = (state: EditorState): boolean => state.ready && !boardLocked(state) && !state.gesturing && !state.cropping
 
 /**
  * One pointer gesture on the canvas, from press to settlement. While it exists the
@@ -568,7 +576,16 @@ export class Editor {
   private noticeSeq = 0
   /** The copy the strip offers (2f), until it is made, closed, or the board is first edited. */
   private offer: CopyOffer | null = null
-  private gesture: Gesture | null = null
+  private gestureNow: Gesture | null = null
+  /** The pointer gesture in progress; its start and end are told in the state (`gesturing`, A39). */
+  private get gesture(): Gesture | null {
+    return this.gestureNow
+  }
+  private set gesture(g: Gesture | null) {
+    const was = this.gestureNow !== null
+    this.gestureNow = g
+    if (was !== (g !== null)) this.setState({ gesturing: g !== null })
+  }
   private gestureSeq = 0
   /** Image batches that finished decoding while a gesture (or, for paste, a newer edit or crop) was in progress. */
   private stagedImports: StagedImport[] = []
@@ -750,6 +767,7 @@ export class Editor {
       handActive: false,
       editingText: false,
       cropping: false,
+      gesturing: false,
       selection: null,
       viewport: { ...DEFAULT_VIEWPORT },
       canvasSize,
@@ -4472,14 +4490,15 @@ export class Editor {
 
   /**
    * The part of the canvas a person can see: between the panels that float over its sides (the
-   * toolbar at the left, the inspector and the layer list at the right), the canvas's whole height.
+   * toolbar at the left, the inspector, the layer list and the proposals panel at the right), the
+   * canvas's whole height.
    */
   private clearPart(): ClearPart {
     const height = this.canvas.getHeight()
     const host = this.host.getBoundingClientRect()
     let left = 0
     let right = this.canvas.getWidth()
-    for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers')) {
+    for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers, .floating.proposals')) {
       const r = panel.getBoundingClientRect()
       if (r.width === 0 || r.height === 0) continue
       if (r.left + r.width / 2 < host.left + host.width / 2) left = Math.max(left, r.right - host.left)
@@ -5409,6 +5428,48 @@ export class Editor {
   }
 
   /**
+   * T57: brings what row `n` of the proposal `id` would change into view and highlights its mark, selecting
+   * nothing. The box is the one the layer puts the row's mark on (`rowBox`): when it is wholly inside the part
+   * of the canvas a person can see nothing moves, otherwise the view goes where a board opened at an item's
+   * address puts it (`revealViewport`), a move of the view remembered as a pan is. A row with no mark (T38)
+   * moves nothing and leaves no mark highlighted. Writes no history and saves nothing.
+   */
+  revealPendingRow(id: string, n: number) {
+    if (!this.pendingLayer || !this.live) return
+    const p = this.pendingProposals().find((x) => x.proposal.id === id)
+    const row = p?.rows.find((r) => r.n === n)
+    const item = p?.proposal.items.find((i) => i.n === n)
+    const box = p && row && item ? rowBox(item, row, { boxOf: this.pendingBoxOf() }, framesAfter(p)) : null
+    this.pendingLayer.highlight(box ? { id, n } : null)
+    if (box) {
+      const vp = this.getViewport()
+      const clear = this.clearPart()
+      const [left, top] = [box.left * vp.zoom + vp.panX, box.top * vp.zoom + vp.panY]
+      const [right, bottom] = [box.right * vp.zoom + vp.panX, box.bottom * vp.zoom + vp.panY]
+      const inView = left >= clear.left && top >= 0 && right <= clear.right && bottom <= clear.height
+      if (!inView) this.setViewport(revealViewport(box, vp, clear))
+    }
+    this.renderPending()
+  }
+
+  /** T57: no mark highlighted (the proposals panel closed). */
+  clearPendingHighlight() {
+    if (!this.pendingLayer) return
+    this.pendingLayer.highlight(null)
+    this.renderPending()
+  }
+
+  /** Each item's upright box on the canvas now, in scene units, as the proposals layer reads it. */
+  private pendingBoxOf(): (id: string) => Rect | null {
+    const byId = new Map<string, FabricObject>()
+    for (const obj of this.canvas.getObjects()) if (!this.text.isBlank(obj)) byId.set(idOf(obj) ?? '', obj)
+    return (id) => {
+      const obj = byId.get(id)
+      return obj ? boxOf(sceneCorners(obj)) : null
+    }
+  }
+
+  /**
    * The board as the tab has it, with label codes, each text's drawn height (T19, T31) and each image's
    * original size as the canvas draws it (as a save stores them, rules Z1 to Z7), worked out again when it changes.
    */
@@ -5473,14 +5534,9 @@ export class Editor {
   private renderPending() {
     if (!this.pendingLayer || this.disposed) return
     const on = this.pendingOn && this.live
-    const byId = new Map<string, FabricObject>()
-    if (on) for (const obj of this.canvas.getObjects()) if (!this.text.isBlank(obj)) byId.set(idOf(obj) ?? '', obj)
     this.pendingLayer.render(on, {
       proposals: this.pendingProposals(),
-      boxOf: (id) => {
-        const obj = byId.get(id)
-        return obj ? boxOf(sceneCorners(obj)) : null
-      },
+      boxOf: on ? this.pendingBoxOf() : () => null,
       imageSrc: (assetId) => this.assets.get(assetId)?.src || null,
       vpt: this.canvas.viewportTransform,
     })
