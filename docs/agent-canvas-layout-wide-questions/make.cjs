@@ -3,7 +3,7 @@
 // Every position is worked out by a small version of each candidate rule, so the drawings are true.
 // Usage: node make.cjs <out dir>   (writes layout-wide-questions.html there)
 //
-// Put to the owner on 10 December 2026. Not answered yet.
+// Put to the owner on 10 December 2026 and answered the same day: A, by where the photo is (plan rule L4).
 const fs = require('fs')
 const path = require('path')
 const outDir = process.argv[2]
