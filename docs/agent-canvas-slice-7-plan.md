@@ -279,6 +279,24 @@ interface ProposalsApi {
 }
 ```
 
+#### Settled while building Step 7c (11 December 2026)
+
+What the implementer chose where the rules above were silent; each is small.
+
+- **T46. A proposal that names a note the tab has not read yet is not shown at all until the words are there** (T42): none of its rows has a mark for that moment, not only the row that needs the note.
+- **T47. While you drag,** a mark on something already on the board follows it; the faded preview of something a proposal would add stays where it was and is worked out again when the drag ends (T32).
+- **T48. Two more sentences a row can be answered with:** `This change cannot be stored on the board.` when the board with the change applied could not be saved (a size no board file can hold), and `Change n was already decided.` when the row asked for has an outcome.
+- **T49. A row whose picture's file is gone** is answered as not applied (T39) and stays undecided; the other rows asked for are still applied.
+- **T50. A picture that could not be fetched** is tried again each time the tab asks for the proposals (T30).
+- **T51. A decision Yuriful refuses for a reason other than the file being busy or unwritable** is not kept: the tab drops it and asks for the proposals again (T35 names only those two and `invalid-outcomes`).
+- **T52. The board the tab hands to the rules carries each text's height and each picture's own size as the tab draws them.** Found by using it: without the picture's size, a proposed move of a picture was drawn as a 400 by 300 stand-in.
+
+The marks and previews have a working look only (a numbered dot, grey when out of date; dashed outlines; a cross for a delete). Their look is for the styling pass.
+
+Eight of the tests written first were corrected by the implementer, each because it contradicted a rule or could not pass against the real app: a test of T31 that expected a card to shift by the drag while a pending move of the card above it was still drawn (T12, T18); a comparison against a measurer without paper margins or drawn heights (A12, T19); edits ended by a key the edited card never received; a clipboard stand-in without `clearData`; a note fixture with headings in a form that is never stored, which made the card count as edited; a refusal test whose text was in fact storable; a board captured before typing that should have been captured after; and three older assertions that expected the list of proposals without `images` (T39).
+
+Seen while using it, not changed: a picture added `beside` a card is placed by T9 without regard to frames, so it can land over the corner of a frame next to that card.
+
 ### Step 7a: the functions the tests are written against
 
 All in `src/model/proposals/`, exported from `index.ts`, with no DOM, Fabric or Node import.

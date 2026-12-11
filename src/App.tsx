@@ -72,6 +72,7 @@ export default function App() {
             render: (target, labels, width) => opened.renderLivePicture(target, labels, width),
             subscribe: opened.subscribe,
             onNote: (message) => opened.noteEvent(message),
+            onProposals: (boardFile) => opened.proposalsChanged(boardFile),
           },
         })
         link = live

@@ -400,9 +400,13 @@ export type ProposalDraftAnswer =
   | { ok: false; error: 'invalid-draft'; refusals: string[] }
   | ProposalRefusal
 
-/** Answer to `GET /api/boards/<file>/proposals?state=pending|all` (A28): oldest first. */
+/**
+ * Answer to `GET /api/boards/<file>/proposals?state=pending|all` (A28): oldest first. `images` (T39) gives, for
+ * every `add-image` row of the proposals listed, the image's id and its file in `assets/`, or null when that file
+ * is gone, in the form `LoadAnswer.images` uses.
+ */
 export type ProposalListAnswer =
-  | { ok: true; proposals: Proposal[] }
+  | { ok: true; proposals: Proposal[]; images: Array<[id: string, file: string | null]> }
   | ProposalRefusal
 
 /** One item decision sent by the tab to `POST /api/boards/<file>/proposals/<id>/outcomes` (A28, T3). */

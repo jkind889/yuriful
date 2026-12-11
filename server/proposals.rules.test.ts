@@ -846,7 +846,7 @@ describe('B8: proposals follow the board id across renames and stay isolated fro
     const p = created.json?.proposal as Proposal
 
     // Second board never lists Studio's proposals.
-    expect((await getProposals(srv, secondFile, 'all')).json).toEqual({ ok: true, proposals: [] })
+    expect((await getProposals(srv, secondFile, 'all')).json).toEqual({ ok: true, proposals: [], images: [] })
 
     // Rename Studio -> Renamed Studio.
     const renamed = await apiRequest(srv, 'POST', `/api/boards/${encodeURIComponent(srv.boardFile)}/rename`, {
@@ -868,7 +868,7 @@ describe('B8: proposals follow the board id across renames and stay isolated fro
     expect(decided.status).toBe(200)
 
     // Second board still sees nothing.
-    expect((await getProposals(srv, secondFile, 'all')).json).toEqual({ ok: true, proposals: [] })
+    expect((await getProposals(srv, secondFile, 'all')).json).toEqual({ ok: true, proposals: [], images: [] })
   })
 })
 
@@ -997,7 +997,7 @@ describe('A board whose place for proposals cannot be listed: the Boards list st
     for (const state of ['pending', 'all']) {
       const listed = await getProposals(srv, srv.boardFile, state)
       expect(listed.status, state).toBe(200)
-      expect(listed.json, state).toEqual({ ok: true, proposals: [] })
+      expect(listed.json, state).toEqual({ ok: true, proposals: [], images: [] })
     }
     const otherListed = await getProposals(srv, secondFile, 'all')
     expect(otherListed.status).toBe(200)

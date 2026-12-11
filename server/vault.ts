@@ -843,11 +843,19 @@ export class Vault {
     return { id: read.meta.id, rev: sha256(text), doc: docOf(read.board) }
   }
 
-  /** B5: the proposals of the board in `file`, oldest first; `pending` keeps those with an item still to decide. Writes nothing. */
+  /**
+   * B5: the proposals of the board in `file`, oldest first; `pending` keeps those with an item still to decide.
+   * T39: `images` names the file in `assets/` of every image an `add-image` row of those proposals adds, or null
+   * when it is gone, as a board's load answer does. Writes nothing.
+   */
   async proposals(file: string, state: 'pending' | 'all'): Promise<ProposalListAnswer> {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
-    return { ok: true, proposals: this.proposalStore.list(board.id, state) }
+    const proposals = this.proposalStore.list(board.id, state)
+    const ids = new Set<string>()
+    for (const p of proposals) for (const item of p.items) if (item.kind === 'add-image') ids.add(item.asset)
+    const images = ids.size === 0 ? [] : [...findImageFiles(ids, listNames(this.assets))]
+    return { ok: true, proposals, images }
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */

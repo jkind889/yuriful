@@ -151,6 +151,10 @@ import { noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } 
 import { foldCase } from '../model/vaultNames.ts'
 import type { BoardState } from '../model/ops.ts'
 import type { LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
+import { NOTHING_DECIDED, NO_PROPOSALS, PendingProposals } from './pendingProposals.ts'
+import type { Decided, PendingProposal } from './pendingProposals.ts'
+import { PendingLayer } from './pendingLayer.ts'
+export type { Decided, PendingProposal, PendingRow } from './pendingProposals.ts'
 
 export type Tool = 'select' | 'hand' | 'text' | 'frame' | 'wire'
 export type { LayerItem } from './layerList.ts'
@@ -634,6 +638,11 @@ export class Editor {
   private hoveredPort: { frameId: string; edge: FrameEdge } | null = null
   /** A primary press on empty canvas over a wire: selects it on release if it did not become a drag/marquee. */
   private wireClickCandidate: { wireId: string; x: number; y: number } | null = null
+  /** Slice 7: the board's proposals and the layer that draws them, on a board kept in a folder; null on the browser's own storage (T29). */
+  private readonly pending: PendingProposals | null
+  private readonly pendingLayer: PendingLayer | null
+  /** T38: the layer is shown (A39's switch); forgotten when the tab closes. */
+  private pendingOn = true
 
   constructor(
     private readonly host: HTMLElement,
@@ -787,6 +796,8 @@ export class Editor {
     this.labels = new LabelOverlay(host)
     this.noteBadges = new NoteBadgeOverlay(host, (id, kind) => this.pickNoteBadge(id, kind))
     this.notes = store.notes ? this.createNoteSync(store.notes) : null
+    this.pending = store.proposals ? this.createPending(store.proposals) : null
+    this.pendingLayer = store.proposals ? new PendingLayer(host) : null
     this.labelsShown = this.getPrefs().showLabels
     this.canvas.drawWires = (ctx) => this.renderWires(ctx)
     this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
@@ -904,6 +915,7 @@ export class Editor {
     this.applyToolState()
     this.syncState()
     this.notes?.opened()
+    this.pending?.ask() // T30: once the board has loaded
     if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
   }
 
@@ -1014,6 +1026,8 @@ export class Editor {
     this.listeners.clear()
     this.labels.dispose()
     this.notes?.dispose()
+    this.pending?.dispose()
+    this.pendingLayer?.dispose()
     this.noteBadges.dispose()
     this.scene.dispose()
     this.assets.dispose()
@@ -1694,6 +1708,8 @@ export class Editor {
     if (((wasEditing && !editingText) || (wasCropping && !cropping)) && this.stagedImports.length > 0 && !this.gesture && !this.isPasteEditBlocked()) {
       this.queueIdle()
     }
+    // T31, T32: the rows follow the board, once nothing is in the middle of happening.
+    this.pending?.refresh()
   }
 
   // ---- canvas events -----------------------------------------------------------
@@ -1941,6 +1957,7 @@ export class Editor {
       if (ctx !== c.getContext()) return
       this.renderLabels()
       this.renderNoteBadges()
+      this.renderPending() // T38: the marks follow pan and zoom in the same frame
       this.feedback.draw(ctx, c.getObjects(), c.viewportTransform)
       const s = this.crop
       if (!s) return
@@ -5320,6 +5337,152 @@ export class Editor {
         this.canvas.requestRenderAll()
       },
       now: () => Date.now(),
+    })
+  }
+
+  // ---- proposals (agent canvas Slice 7, Step 7c: A20 to A27, A36 to A38, T29 to T45) ----------------
+
+  /** The proposals of this board with at least one undecided row, oldest first: the same array until something changes. */
+  pendingProposals(): readonly PendingProposal[] {
+    return this.pending?.proposals() ?? NO_PROPOSALS
+  }
+
+  /** T30: what the live link's `onProposals` is handed; asks again when `boardFile` is this board's. */
+  proposalsChanged(boardFile: string) {
+    this.pending?.changedFor(boardFile)
+  }
+
+  /** A22, T33, T34: a decision can be made: the board has loaded, can be edited, and no gesture or crop is open. */
+  private canDecide(): boolean {
+    return this.editable && !this.busy && this.crop === null
+  }
+
+  /**
+   * T33: accepts the rows `rows` of the proposal `id` (all still undecided when none are named) as one undo step.
+   * A text edit is finished first; the rows still pending are applied by the model in one `commit`, words on a
+   * note card are saved as an edit of them by hand is (A23), the selection stays as it was less what a delete
+   * removed, and the outcomes are told to Yuriful. Resolves once the board is changed, not when Yuriful answers.
+   */
+  async acceptProposal(id: string, rows?: readonly number[]): Promise<Decided> {
+    const pending = this.pending
+    if (!pending || !this.canDecide()) return NOTHING_DECIDED
+    await pending.settled(id) // T39, T42: the pictures and notes it needs
+    if (this.disposed || !this.canDecide()) return NOTHING_DECIDED
+    this.finishEditing()
+    if (!this.canDecide()) return NOTHING_DECIDED
+    const plan = pending.planAccept(id, rows, this.proposalBoard().board, newId)
+    const result = plan.result
+    if (!result) return { applied: [], notApplied: plan.notApplied }
+    const { frames, objects, wires } = result.board
+    this.applyRecords({ frames, objects, ...(wires && { wires }) })
+    this.deleting = plan.deleting // A24: a note whose last card goes is binned with the Undo line (T7)
+    try {
+      this.commit()
+    } finally {
+      this.deleting = false
+    }
+    const made = new Map(result.made.map((m) => [m.n, m.id]))
+    pending.decided(id, result.applied.map((n) => ({ n, state: 'accepted' as const, ...(made.has(n) && { made: made.get(n)! }) })))
+    return { applied: result.applied, notApplied: plan.notApplied }
+  }
+
+  /** T34: rejects the rows `rows` of the proposal `id` (all still undecided when none are named). Changes nothing on the board and leaves a text edit open. */
+  async rejectProposal(id: string, rows?: readonly number[]): Promise<Decided> {
+    const pending = this.pending
+    if (!pending || !this.canDecide()) return NOTHING_DECIDED
+    const plan = pending.planReject(id, rows)
+    pending.decided(id, plan.applied.map((n) => ({ n, state: 'rejected' as const })))
+    return plan
+  }
+
+  /** T38: whether the layer is shown. */
+  pendingShown(): boolean {
+    return this.pendingOn
+  }
+
+  /** T38: hides or shows the layer's marks; nothing else changes. */
+  setPendingShown(shown: boolean) {
+    if (this.pendingOn === shown) return
+    this.pendingOn = shown
+    this.renderPending()
+    for (const l of this.listeners) l()
+  }
+
+  /**
+   * The board as the tab has it, with label codes, each text's drawn height (T19, T31) and each image's
+   * original size as the canvas draws it (as a save stores them, rules Z1 to Z7), worked out again when it changes.
+   */
+  private proposalBoardCache: { scene: Scene; codes: number; title: string; sizes: string; board: BoardState } | null = null
+  private proposalBoard(): { key: unknown; board: BoardState } {
+    const scene = this.history.current
+    const sources = new Map<string, Size>()
+    for (const o of scene.objects) {
+      const obj = o.type === 'image' ? this.objectById(o.id) : undefined
+      if (obj) sources.set(o.id, imageSizeOf(obj))
+    }
+    const sizes = [...sources].map(([id, s]) => `${id}:${s.width}x${s.height}`).join(',')
+    const c = this.proposalBoardCache
+    if (c && c.scene === scene && c.codes === this.codes.size && c.title === this.state.title && c.sizes === sizes) return { key: c, board: c.board }
+    const stamped = stampItemCodes({ frames: scene.frames, objects: scene.objects }, this.codes)
+    const objects = stamped.objects.map((o) => {
+      if (o.type === 'image') {
+        const s = sources.get(o.id)
+        return s && s.width > 0 && s.height > 0 ? { ...o, sourceWidth: s.width, sourceHeight: s.height } : o
+      }
+      if (o.type !== 'text' || o.height !== undefined) return o
+      const h = this.scene.drawnHeightOf(o) ?? this.scene.measureRecord(o).height
+      return Number.isFinite(h) && h > 0 ? { ...o, drawnHeight: h } : o
+    })
+    const board: BoardState = { title: this.state.title, frames: stamped.frames, objects, ...(scene.wires && { wires: scene.wires }) }
+    const next = { scene, codes: this.codes.size, title: this.state.title, sizes, board }
+    this.proposalBoardCache = next
+    return { key: next, board }
+  }
+
+  private createPending(api: NonNullable<BoardStore['proposals']>): PendingProposals {
+    return new PendingProposals({
+      api,
+      notes: this.store.notes ?? null,
+      boardFile: () => this.store.boardFile?.() ?? null,
+      ready: () => this.live,
+      // T32: a gesture unsettled, a text being edited or a crop open; panning and zooming are not such a moment.
+      quiet: () => this.gesture === null && this.crop === null && this.text.editedTarget() === null,
+      board: () => this.proposalBoard(),
+      sizer: { textHeight: (rec) => this.scene.measureRecord(rec).height },
+      noteWords: (file) => {
+        if (!this.notes) return undefined
+        if (this.notes.badge(file) === 'missing') return null
+        return this.notes.content(file) ?? undefined
+      },
+      imageFiles: () => {
+        const files = new Map<string, string | null>()
+        for (const o of this.history.current.objects) if (o.type === 'image') files.set(o.assetId, this.assets.bytes(o.assetId)?.name ?? null)
+        return files
+      },
+      hasImage: (id) => this.assets.get(id) !== undefined,
+      takeImage: (asset) => this.assets.load(asset),
+      changed: () => {
+        this.renderPending()
+        for (const l of this.listeners) l()
+      },
+      redraw: () => this.renderPending(),
+    })
+  }
+
+  /** A36, T38: draws the layer from what is shown, at the canvas's viewport. */
+  private renderPending() {
+    if (!this.pendingLayer || this.disposed) return
+    const on = this.pendingOn && this.live
+    const byId = new Map<string, FabricObject>()
+    if (on) for (const obj of this.canvas.getObjects()) if (!this.text.isBlank(obj)) byId.set(idOf(obj) ?? '', obj)
+    this.pendingLayer.render(on, {
+      proposals: this.pendingProposals(),
+      boxOf: (id) => {
+        const obj = byId.get(id)
+        return obj ? boxOf(sceneCorners(obj)) : null
+      },
+      imageSrc: (assetId) => this.assets.get(assetId)?.src || null,
+      vpt: this.canvas.viewportTransform,
     })
   }
 

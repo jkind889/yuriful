@@ -1,0 +1,275 @@
+/**
+ * The pending layer (agent canvas Slice 7, Step 7c: A36, A37, T38, T40, T41, T45): the rows of the
+ * board's proposals drawn over the canvas, never on it. A layer of its own that no pointer reaches
+ * (`pointer-events: none`) and that assistive technology does not see (the list of Step 7d is its
+ * accessible form): it never takes a press, a selection, a history step or a save, and nothing that
+ * walks the canvas meets it. The editor hands it what to draw whenever that changes and at each render
+ * of the canvas, so it follows pan and zoom in the same frame.
+ *
+ * Each row with something to show has one numbered mark, `[data-proposal][data-n][data-kind][data-state]`,
+ * whose text is its number and nothing else (T41). Beside it, what the row would do (A37; its look is for
+ * the styling pass): an addition drawn faded at its place (a proposed picture as an `<img>`, T45), a move
+ * as an outline at the destination with a line from the item, a resize as an outline of the new box, a
+ * removal as a cross on the item, a wire as a dashed curve. A change of words or of a caption is the mark
+ * alone, on the item. A row out of date is marked, greyed, on the thing it would have changed while that is
+ * still on the board, with nothing else (T40).
+ */
+import type { ProposalItem, ResolvedItem } from '../model/proposals/index.ts'
+import type { Rect } from '../model/viewport.ts'
+import { wireCurve } from '../model/wires.ts'
+import type { PendingProposal, PendingRow } from './pendingProposals.ts'
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/** What the layer draws from, at one moment. */
+export interface PendingScene {
+  proposals: readonly PendingProposal[]
+  /** An item's upright box on the canvas now, in scene units, or null when it is not on the board. */
+  boxOf(id: string): Rect | null
+  /** Where a decoded image can be drawn from, or null when the tab does not have it. */
+  imageSrc(assetId: string): string | null
+  /** The canvas's viewport transform. */
+  vpt: readonly number[]
+}
+
+type Pt = { x: number; y: number }
+
+const center = (r: Rect): Pt => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
+const asBox = (r: Rect) => ({ left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
+
+/** The ids of the things a row would change, in order (T40). Additions and wires change nothing that is there. */
+function targetsOf(item: ProposalItem): string[] {
+  switch (item.kind) {
+    case 'move':
+      return item.items
+    case 'resize':
+    case 'words':
+    case 'delete':
+      return [item.item]
+    case 'caption':
+      return [item.image]
+    default:
+      return []
+  }
+}
+
+/** One element of the layer, kept by key from one drawing to the next so a picture is not loaded again. */
+interface Part {
+  el: HTMLElement | SVGElement
+  used: boolean
+}
+
+export class PendingLayer {
+  private readonly el: HTMLDivElement
+  private readonly svg: SVGSVGElement
+  private readonly parts = new Map<string, Part>()
+  private vpt: readonly number[] = [1, 0, 0, 1, 0, 0]
+
+  constructor(host: HTMLElement) {
+    this.el = document.createElement('div')
+    this.el.className = 'pending-layer'
+    this.el.setAttribute('aria-hidden', 'true')
+    this.el.style.pointerEvents = 'none'
+    this.svg = document.createElementNS(SVG_NS, 'svg')
+    this.svg.setAttribute('class', 'pending-lines')
+    this.el.append(this.svg)
+    host.append(this.el)
+  }
+
+  /** Draws `scene`, or nothing when `shown` is false (A39's switch; T38: hiding removes the marks and nothing else). */
+  render(shown: boolean, scene: PendingScene) {
+    for (const part of this.parts.values()) part.used = false
+    if (shown) {
+      this.vpt = scene.vpt
+      for (const p of scene.proposals) {
+        for (const row of p.rows) {
+          const item = p.proposal.items.find((i) => i.n === row.n)
+          if (item) this.drawRow(p.proposal.id, item, row, scene)
+        }
+      }
+    }
+    for (const [key, part] of this.parts) {
+      if (part.used) continue
+      part.el.remove()
+      this.parts.delete(key)
+    }
+  }
+
+  dispose() {
+    this.parts.clear()
+    this.el.remove()
+  }
+
+  // ---- one row ------------------------------------------------------------------------------------
+
+  private drawRow(id: string, item: ProposalItem, row: PendingRow, scene: PendingScene) {
+    const key = `${id}\u0000${row.n}`
+    const stale = row.status.state !== 'pending'
+    const r = stale ? undefined : row.resolved
+    if (!r) {
+      // T40: out of date (or nothing to draw): greyed, on the first thing it would change that is still there.
+      const box = targetsOf(item).map((t) => scene.boxOf(t)).find((b): b is Rect => b !== null)
+      if (box) this.mark(key, id, item, stale, { x: box.left, y: box.top })
+      return
+    }
+    const at = this.drawResolved(key, r, scene)
+    if (at) this.mark(key, id, item, false, at)
+  }
+
+  /** What a pending row would do, drawn beside its mark (T41); gives where its mark goes, or null for none. */
+  private drawResolved(key: string, r: ResolvedItem, scene: PendingScene): Pt | null {
+    switch (r.kind) {
+      case 'add-text':
+        this.ghostText(`${key}:card`, r.box, r.record.text, r.record.fontSize)
+        return { x: r.box.left, y: r.box.top }
+      case 'add-image': {
+        // `box` is the picture's own box (`captionImageBounds`); its caption is drawn below it.
+        this.ghostImage(`${key}:img`, r.box, scene.imageSrc(r.record.assetId))
+        if (r.caption) {
+          const cap = r.caption
+          const capBox = { left: cap.left, top: cap.top, right: cap.left + cap.width, bottom: cap.top + (cap.drawnHeight ?? cap.fontSize * 1.25) }
+          this.ghostText(`${key}:cap`, capBox, cap.text, cap.fontSize)
+        }
+        return { x: r.box.left, y: r.box.top }
+      }
+      case 'add-frame':
+        this.outline(`${key}:frame`, r.box, 'pending-ghost pending-frame', r.record.name)
+        return { x: r.box.left, y: r.box.top }
+      case 'add-wire': {
+        const from = scene.boxOf(r.record.fromFrameId) ?? this.resolvedBox(scene, r.record.fromFrameId)
+        const to = scene.boxOf(r.record.toFrameId) ?? this.resolvedBox(scene, r.record.toFrameId)
+        if (!from || !to) return null
+        const c = wireCurve(asBox(from), r.record.fromEdge, asBox(to), r.record.toEdge)
+        const [p0, p1, p2, p3] = [c.p0, c.cp1, c.cp2, c.p3].map((p) => this.toScreen(p))
+        this.path(`${key}:wire`, `M${p0!.x} ${p0!.y} C${p1!.x} ${p1!.y} ${p2!.x} ${p2!.y} ${p3!.x} ${p3!.y}`, 'pending-wire')
+        // The middle of a cubic curve, in the scene.
+        const mid = { x: (c.p0.x + 3 * c.cp1.x + 3 * c.cp2.x + c.p3.x) / 8, y: (c.p0.y + 3 * c.cp1.y + 3 * c.cp2.y + c.p3.y) / 8 }
+        return mid
+      }
+      case 'move': {
+        r.moves.forEach((m, i) => {
+          this.outline(`${key}:to${i}`, m.box, 'pending-ghost pending-outline')
+          const from = scene.boxOf(m.id)
+          if (from) this.line(`${key}:line${i}`, center(from), center(m.box))
+        })
+        const first = r.moves[0]
+        return first ? { x: first.box.left, y: first.box.top } : null
+      }
+      case 'resize':
+        this.outline(`${key}:box`, r.box, 'pending-ghost pending-outline')
+        return { x: r.box.left, y: r.box.top }
+      case 'words': {
+        const box = scene.boxOf(r.id) ?? r.box
+        return box ? { x: box.left, y: box.top } : null
+      }
+      case 'caption': {
+        const box = scene.boxOf(r.imageId)
+        return box ? { x: box.left, y: box.top } : null
+      }
+      case 'delete': {
+        const box = scene.boxOf(r.id)
+        if (!box) return null
+        const [a, b, c, d] = [
+          { x: box.left, y: box.top },
+          { x: box.right, y: box.bottom },
+          { x: box.right, y: box.top },
+          { x: box.left, y: box.bottom },
+        ].map((p) => this.toScreen(p))
+        this.path(`${key}:cross`, `M${a!.x} ${a!.y} L${b!.x} ${b!.y} M${c!.x} ${c!.y} L${d!.x} ${d!.y}`, 'pending-cross')
+        return { x: box.left, y: box.top }
+      }
+    }
+  }
+
+  /** A frame the same proposal adds, as the layer draws it (a wire to it). */
+  private resolvedBox(scene: PendingScene, frameId: string): Rect | null {
+    for (const p of scene.proposals) for (const row of p.rows) if (row.resolved?.kind === 'add-frame' && row.resolved.record.id === frameId) return row.resolved.box
+    return null
+  }
+
+  // ---- elements -----------------------------------------------------------------------------------
+
+  private part<T extends HTMLElement | SVGElement>(key: string, make: () => T, parent: Element = this.el): T {
+    let part = this.parts.get(key)
+    if (!part) {
+      part = { el: make(), used: true }
+      this.parts.set(key, part)
+      parent.append(part.el)
+    }
+    part.used = true
+    return part.el as T
+  }
+
+  private toScreen(p: Pt): Pt {
+    const m = this.vpt
+    return { x: m[0]! * p.x + m[2]! * p.y + m[4]!, y: m[1]! * p.x + m[3]! * p.y + m[5]! }
+  }
+
+  /** Places `el` over the scene rectangle `r`. */
+  private place(el: HTMLElement, r: Rect) {
+    const a = this.toScreen({ x: r.left, y: r.top })
+    const b = this.toScreen({ x: r.right, y: r.bottom })
+    el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(a.y)}px)`
+    el.style.width = `${Math.max(0, Math.round(b.x - a.x))}px`
+    el.style.height = `${Math.max(0, Math.round(b.y - a.y))}px`
+  }
+
+  private mark(key: string, id: string, item: ProposalItem, stale: boolean, at: Pt) {
+    const el = this.part(`${key}:mark`, () => document.createElement('span'))
+    el.className = 'pending-mark'
+    el.dataset.proposal = id
+    el.dataset.n = String(item.n)
+    el.dataset.kind = item.kind
+    el.dataset.state = stale ? 'out-of-date' : 'pending'
+    const text = String(item.n)
+    if (el.textContent !== text) el.textContent = text
+    const p = this.toScreen(at)
+    el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`
+  }
+
+  private ghostText(key: string, box: Rect, text: string, fontSize: number) {
+    const el = this.part(key, () => document.createElement('div'))
+    el.className = 'pending-ghost pending-card'
+    if (el.textContent !== text) el.textContent = text
+    el.style.fontSize = `${Math.max(1, fontSize * Math.hypot(this.vpt[0]!, this.vpt[1]!))}px`
+    this.place(el, box)
+  }
+
+  private ghostImage(key: string, box: Rect, src: string | null) {
+    if (src === null) {
+      this.parts.get(`${key}:pic`)?.el.remove()
+      this.parts.delete(`${key}:pic`)
+      this.outline(`${key}:empty`, box, 'pending-ghost pending-outline pending-picture-gone')
+      return
+    }
+    const el = this.part(`${key}:pic`, () => {
+      const img = document.createElement('img')
+      img.alt = ''
+      img.draggable = false
+      return img
+    })
+    el.className = 'pending-ghost pending-picture'
+    if (el.getAttribute('src') !== src) el.setAttribute('src', src)
+    this.place(el, box)
+  }
+
+  private outline(key: string, box: Rect, className: string, label?: string) {
+    const el = this.part(key, () => document.createElement('div'))
+    el.className = className
+    const text = label ?? ''
+    if (el.textContent !== text) el.textContent = text
+    this.place(el, box)
+  }
+
+  private line(key: string, from: Pt, to: Pt) {
+    const a = this.toScreen(from)
+    const b = this.toScreen(to)
+    this.path(key, `M${a.x} ${a.y} L${b.x} ${b.y}`, 'pending-line')
+  }
+
+  private path(key: string, d: string, className: string) {
+    const el = this.part(key, () => document.createElementNS(SVG_NS, 'path'), this.svg)
+    el.setAttribute('class', className)
+    el.setAttribute('d', d)
+  }
+}

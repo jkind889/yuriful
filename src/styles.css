@@ -428,6 +428,80 @@ button:disabled {
 .label-overlay[hidden] {
   display: none;
 }
+/* Slice 7 (T37, T41): proposed changes drawn over the canvas, never on it; nothing here takes a pointer. */
+.pending-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pending-layer > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+}
+.pending-lines {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.pending-line,
+.pending-wire,
+.pending-cross {
+  fill: none;
+  stroke: #7a5cff;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+.pending-cross {
+  stroke: #d64545;
+  stroke-dasharray: none;
+  stroke-width: 2;
+}
+.pending-ghost {
+  border: 1.5px dashed #7a5cff;
+  border-radius: 4px;
+  opacity: 0.85;
+}
+.pending-card {
+  padding: 0.75em 1em;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.82);
+  color: #2b2b33;
+  line-height: 1.25;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.pending-picture {
+  object-fit: fill;
+  opacity: 0.7;
+}
+.pending-outline {
+  background: rgba(122, 92, 255, 0.06);
+}
+.pending-frame {
+  padding: 4px 8px;
+  background: rgba(122, 92, 255, 0.04);
+  color: #5b45c4;
+  font: 600 12px/16px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+.pending-mark {
+  z-index: 1;
+  min-width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #7a5cff;
+  color: #fff;
+  font: 700 11px/18px system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  text-align: center;
+}
+.pending-mark[data-state='out-of-date'] {
+  background: #9a9aa3;
+}
 .label-pill {
   position: absolute;
   left: 0;

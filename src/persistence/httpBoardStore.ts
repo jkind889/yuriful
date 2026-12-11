@@ -43,6 +43,8 @@ import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from
 import { cannotWriteMessage, heldSentence } from './cannotWrite.ts'
 import { createNoteApi } from './noteApi.ts'
 import type { NoteApi } from './noteApi.ts'
+import { createProposalsApi } from './proposalsClient.ts'
+import type { ProposalsApi } from './proposalsClient.ts'
 import { textRevision } from './sha256.ts'
 import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
 import { NEW_BOARD, PREVIEW_REVISION_HEADER, VAULT_HEADER } from './vaultApi.ts'
@@ -197,10 +199,14 @@ export class HttpBoardStore implements BoardStore {
     this.views = opts.views ?? createViewStore()
     this.onBoard = opts.onBoard ?? null
     this.notes = createNoteApi((path, init) => this.request(path, init))
+    this.proposals = createProposalsApi((path, init) => this.request(path, init), { held: (id) => this.held.add(id) })
   }
 
   /** The note routes of this folder (Slice 5), through this store's requests. */
   readonly notes: NoteApi
+
+  /** The proposal routes of this folder (Slice 7, T44), through this store's requests. An image fetched for a proposal is held (T39). */
+  readonly proposals: ProposalsApi
 
   boardFile(): string | null {
     return this.file
