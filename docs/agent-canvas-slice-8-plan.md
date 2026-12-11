@@ -274,6 +274,28 @@ Built with the tests of each point written first and seen to fail. What building
 
 Not tested on their own: Y49 point 2 for the frame's preview and an agent's pictures (both draw from the stored places, which the browser tests check), and Y49 point 5 (dragging a caption to another side inside a layout frame), tried by hand only.
 
+#### After the first reviews of Y47 to Y49 (commit d1f57d24, 11 December 2026)
+
+Sol (`gpt-6.2-sol`) built a moodboard in a folder and used it; Astra (`gpt-6.2-astra`) read the code and proved each point in a browser. Neither found lost work, a crash or a board that could not be saved or opened, and each of the six breaks made on purpose failed a test for both. The coordinator set the priorities.
+
+What held: a new text between cards, under the last, in an empty column, at the frame's edge and just outside it, in both layouts, with nothing moving while it is typed; every way of leaving it empty changing nothing; a save and a reload in the middle of typing; Undo and Redo of a reorder, a join, a leave, a frame resize and a layout change giving back the board to a tenth of a pixel, on screen, in the save and in a second tab; a note grown and shrunk in its file with Undo, Redo and a new branch, the gap of 12 kept throughout and the redo steps kept until a new edit; a held drag, scale and turn of a member, a loose card and the frame, cancelled by Esc, a lost window and read-only, fifteen combinations; captions square on all four sides in both layouts, tilted and cropped pictures included, a side caption taller than its picture, and all twenty-four combinations of layout, side and way of leaving bringing the snapped place back and Undo bringing the caption square.
+
+To fix, each a rule made exact:
+
+- **Y47.8. The press that ends a new text's first edit goes to what was under the pointer when it was made** (Sol). Clicking the card below a new text to leave it joined the text, which pushed that card down and took its place under the pointer; the click then landed on the new card and opened it for typing again. The card pressed is selected, wherever joining moved it, and a press on nothing selects nothing, also when joining put a card under the pointer. No drag starts from that press when what was pressed has moved from under it. The new card is neither selected nor opened by it.
+- **Y47.9. Nothing done during a new text's first edit makes an undo step of its own** (Astra). Changing the font size of a new text while typing it made a step that held the text loose over the cards: finishing made a second, and the first Undo left the text lying loose where it was typed. A change of size or format made during the first edit is part of the one step the new text makes (Y47 point 3).
+- **Y49.7. While a caption is dragged to a picture in a layout frame, the dashed outline is drawn square to the picture on the side it would take** (Sol). It was drawn at the place along the edge, across the next column, and the caption then landed square. Y49 point 2 says the snapped place is not used in drawing; the outline is drawing.
+
+The first two are in the area of a new text in a layout frame, which two reviews in a row had flagged before the owner chose the simpler design. This was the first review of that design, so they are fixed once; if the next review flags that area above low again, it goes back to the owner. The third is in the caption area, the same.
+
+Not from this commit, for Step 7e: a proposed move of a picture into a layout frame is outlined at its present size where the pointer rule puts it, and Accept arranges it at the frame's size somewhere else (both reviewers; the same on the commit before). A19 is that step's work.
+
+Dismissed as rare, for Known limits at the end of the slice where worth a sentence:
+
+- A board saved before this commit with a snapped caption in a layout frame opens with the caption widened and not moved, over the next column, until Freeform is chosen and the layout chosen again (both reviewers). Only boards saved by the builds of the two days before; no such board matters yet.
+- A note whose file grows while a new frame, a text box or a wire is half drawn and then cancelled lies over the card below until the next edit or a reload (both reviewers). Y48 point 5 is kept for a cancelled drag, scale and turn.
+- A new text opened and left empty while another note's file grew in the meantime leaves an undo step that changes nothing (Sol).
+
 #### N3. Every card of a note carries the same words in every undo step
 
 Replaces N2. N1 stands.
