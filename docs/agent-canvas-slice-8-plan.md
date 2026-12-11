@@ -160,9 +160,24 @@ The owner settled that a grid's cells are squares and that a tall note stretches
 - **G6. A caption adds its own height.** The picture is fitted to the square and its caption goes with it as it does everywhere (Y21, Y46), so a captioned picture's box can be taller than the square. **Decided:** that stretches the row, as a tall note does. Not chosen: picture and caption fitted together inside the square, which makes a captioned picture smaller than its neighbours and needs the caption measured again at each size tried; treating a captioned picture as a note, which would let a tall photo with a caption stretch its row to its full height.
 - **G7. A row's height** is the cell's side, or its tallest box when that is taller (G4, G6). Rows are `LAYOUT_GAP` apart, the first `LAYOUT_PAD` under the frame's top.
 - **G8. Drops** use the left and right halves of the pieces' boxes (Y12), the nearest box when the pointer is in none, and L1's rule for a card dragged within its frame. Nothing new is built for them. **Decided:** a drop on an empty part of a cell is judged by the nearest box, not by the cell, so the rule stays the one already reviewed. Not chosen: judging by cells, which would need the arrangement to report each piece's cell as well as its box.
-- **G9. Arranging twice changes nothing** (Y14). A frame narrower than one slot follows M2 and M11. A size `fit` gives that is not a positive number falls back to the piece's `aspect`, as in the other layouts: a text card is then its slot's width and that width divided by `aspect` tall, a picture the largest box of that `aspect` inside the slot's width and the cell's side. A width `fit` gives that is wider than the slot is held to the slot's width, the height kept. An empty frame arranges to nothing. The answer has one place for each piece, in the pieces' order.
+- **G9. Arranging twice changes nothing** (Y14). A frame narrower than one slot follows M2 and M11. A size `fit` gives that is not a positive number falls back to the piece's `aspect`, as in the other layouts: a text card whose height is not a positive number is then its slot's width and that width divided by `aspect` tall (the width `fit` gives for a text card is never read, G4), a picture the largest box of that `aspect` inside the slot's width and the cell's side. A width `fit` gives that is wider than the slot is held to the slot's width, the height kept. An empty frame arranges to nothing. The answer has one place for each piece, in the pieces' order.
 
 For Step 8c, found while building the engine: `dropMovesNothing` (`src/model/frameLayoutDrop.ts`) measures every card at its slot's width and ignores the third argument of `fit`. Before the editor lets a grid through, it needs the grid's measure, or putting a picture narrower than its cell back where it was would count as a change: an undo step and a rewritten order for nothing.
+
+#### After the reviews of Step 8c-1 (commit 9e7b44d1, 11 December 2026)
+
+Both reviews found nothing above low priority, so Step 8c-1 is done. Sol worked 108 places and 544 drops on boards a person would make, and each of the five breaks named in its brief failed at least one test. Astra checked 4,096 random grids with about 1.2 million drops. Column, Masonry and Rows gave the same answers as before the change.
+
+Dismissed as rare: a card measured at a height near the largest number there is, or a frame placed about 2^58 units away, gives places that overlap or lie outside the reach; a fit that answers differently each time it is asked gives a different arrangement each time. Not a fault: moving the pointer down from one row to the next changes the drop position by a whole row.
+
+Tests to add with Step 8c's tests, since they cost no round there: the seeded grids go up to eight columns (they stop at six); `fit` is called exactly once for each piece, in order (the tests accept more); a drop in the gap between two rows and one below the last row.
+
+For Step 8c, from Astra switching Grid on in a scratch copy of the editor. Each is something a person would see if the editor only let Grid through:
+
+- The editor's two lists of pieces (`frameArrange.ts`, and the one the drop check builds in `Editor.ts`) must mark a text card `flows`, or a short note floats in the middle of a row beside a tall one.
+- The editor's picture fitter must fit a picture inside the cell's side when it is given one, or a portrait is drawn at the whole slot's width and stretches its row.
+- A picture with a caption beside it must come out no wider than its slot in a grid too (Y46), or the caption covers the next cell.
+- The Columns stepper in the panel and its command are open for Masonry only; Grid needs them (F12).
 
 ### Making room while you drag (Step 8c; F4)
 
