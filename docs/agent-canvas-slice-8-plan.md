@@ -449,6 +449,21 @@ What building it settled, each small: a note renamed in another tab before its f
 
 Left alone, rare: a rewording accepted in the Proposals panel in the moment before the note's own first read answers is replaced by the file's words (the panel reads the note itself, so Accept is possible then); a note whose file cannot be read stays read-only with nothing shown to say why.
 
+#### After the re-reviews of N5 (11 December 2026): the fix rounds of one card of a note are done
+
+Two re-reviews of `4298c628`, one using the app as a person would and one adversarial, each in a real browser on real folders. Neither could make the first reading of a note's file replace words a person had typed, with the read held, failed twice, or with no delay on a board of thirty notes. Neither reported anything above low, so by the stopping rule this step is done.
+
+Left as they are, each rare, with what brings a person out of it:
+
+1. **A note whose stored name differs from its file's in capitals only, renamed from another tab.** It takes a file renamed by capitals alone outside Yuriful while it was closed, the same note on a second board, both boards open, and a rename in the second. The card in the first tab then cannot be typed into until another card is moved or the page is reloaded. Nothing is lost. Before N5 that card stayed editable, so this one is new with the fix.
+2. **A rename in one tab that crosses the first read in another.** If the old name's read comes back "not found" before the tab hears of the rename, the card says Missing note though its file is there under the new name. A reload reads it. It was so before N5.
+3. **A copy made while a board with out-of-date stored words is still opening.** Duplicate during a slow first read, let the original's read answer before the copy's file is made, then undo some other step: the copy takes the original's newer words. The board's history file keeps the earlier words. It was so before N5.
+4. **Two tabs, one answer from the folder held back.** After both tabs' words are merged into the note, Undo then Redo in one tab leaves the other tab's version only. The history file keeps the paragraph. It was so before N5, and is the two-tab case already listed above.
+
+One gap in the tests, found by both: nothing failed when a note the tab has no record of yet was treated as already read. A test of that is added on its own.
+
+The review brief asked whether Enter opens a selected note for typing. It does not, for a note or for any text: that was the brief's mistake, not a finding.
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.
