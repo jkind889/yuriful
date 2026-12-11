@@ -314,7 +314,9 @@ export function fitTilted(size: Size, angle: number, slotWidth: number): { scale
  * was arranged when the drag began, the dragged cards included; `dragged` names them (L1).
  *
  * While the pointer is inside a dragged card's own place, the drop goes back there: before the cards
- * not dragged that stood after it, and in masonry with every column showing, in its column. Otherwise
+ * not dragged that stood after it, and in masonry with every column showing, in its column. A
+ * two-column card given its `middle` goes back only while the pair nearest that middle is still its
+ * own; once another pair is nearer it moves there, the pointer over its old place or not (L4). Otherwise
  * the place is found among the other cards where they stand, the dragged ones not counted. In masonry
  * with every column showing: the column under the pointer (the nearest when the pointer is in a gap or
  * outside), before the first card in that column whose middle is below the pointer, a two-column card
@@ -338,6 +340,12 @@ export function dropAt(
     if (shownColumns(frame.width, wanted) === wanted) columns = wanted
   }
   const moving = new Set(dragged?.ids ?? [])
+  const middle = dragged?.middle
+  // The pair a single two-column card's middle is nearest (rule L4), or undefined when that rule does not apply.
+  const pair =
+    columns !== undefined && columns > 1 && dragged?.span === 2 && dragged.ids.length <= 1 && typeof middle === 'number' && Number.isFinite(middle)
+      ? nearestPair(frame, columns, middle)
+      : undefined
 
   if (moving.size > 0) {
     let before = 0
@@ -349,7 +357,9 @@ export function dropAt(
       if (!holds(p, point)) continue
       if (columns === undefined) return { index: before }
       // A place always reports its column here; should one not, the column its left edge is in.
-      return { index: before, column: p.column ?? pointedColumn(frame, columns, { x: p.left, y: point.y }) }
+      const own = p.column ?? pointedColumn(frame, columns, { x: p.left, y: point.y })
+      if (pair !== undefined && pair !== own) break
+      return { index: before, column: own }
     }
   }
 

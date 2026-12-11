@@ -304,6 +304,24 @@ export function referenceCovered(frame: LayoutFrame, columns: number, p: Placed)
   return out
 }
 
+/**
+ * Rule L4, restated: the left column of the pair of neighbouring columns whose shared gap's centre is
+ * nearest `middle`, the first on a tie. Every column must show, and there must be at least two.
+ */
+export function referenceNearestPair(frame: LayoutFrame, columns: number, middle: number): number {
+  const { colW, lineOf } = referenceColumnLines(frame, columns)
+  let column = 0
+  let nearest = Infinity
+  for (let c = 0; c + 1 < columns; c++) {
+    const d = Math.abs(lineOf(c) + colW + LAYOUT_GAP / 2 - middle)
+    if (d < nearest) {
+      nearest = d
+      column = c
+    }
+  }
+  return column
+}
+
 export interface ReferenceWideDrop {
   index: number
   column: number
@@ -339,16 +357,7 @@ export function referenceWideDrop(
     }
   }
   let column = pointed === columns - 1 ? pointed - 1 : pointed
-  if (typeof middle === 'number' && Number.isFinite(middle)) {
-    let nearest = Infinity
-    for (let c = 0; c + 1 < columns; c++) {
-      const d = Math.abs(lineOf(c) + colW + LAYOUT_GAP / 2 - middle)
-      if (d < nearest) {
-        nearest = d
-        column = c
-      }
-    }
-  }
+  if (typeof middle === 'number' && Number.isFinite(middle)) column = referenceNearestPair(frame, columns, middle)
   const covered = others.map((p) => referenceCovered(frame, columns, p))
   const inPair = covered.map((cs) => cs.includes(column) || cs.includes(column + 1))
   const isAbove = others.map((p, i) => inPair[i]! && p.top + p.height / 2 <= point.y)

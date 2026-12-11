@@ -24,6 +24,7 @@ import {
   makeTableFit,
   referenceCovered,
   referenceMasonry,
+  referenceNearestPair,
   referenceRememberedMasonry,
   referenceRows,
   referenceWideDrop,
@@ -2470,6 +2471,72 @@ const Q2_PIECES: LayoutPiece[] = [
 const WIDE: Dragged = { ids: [], span: 2 }
 
 /**
+ * Checks one two-column drop against the reference and the properties of L2.6: `order` a permutation
+ * that keeps every pair of cards sharing a column in order, the others keeping their places, and the
+ * dropped card under every above card and over every below card. Reports whether an order came back
+ * and whether its moved set grew through a shared column.
+ */
+function checkWideDrop(
+  scene: ReturnType<typeof generateScene>,
+  stored: readonly LayoutPiece[],
+  placed: readonly Placed[],
+  W: LayoutPiece,
+  inside: boolean,
+  point: { x: number; y: number },
+  middle: number | undefined,
+  ctx: string,
+): { ordered: boolean; grown: boolean } {
+  const columns = scene.settings.columns
+  const storedById = new Map(stored.map((p) => [p.id, p]))
+  const others = placed.filter((p) => p.id !== W.id)
+  const othersIds = others.map((p) => p.id)
+  let ordered = false
+  let grown = false
+  const drop = dropAt(scene.frame, scene.settings, placed, point, { ids: inside ? [W.id] : [], span: 2, ...(middle === undefined ? {} : { middle }) })
+  const ref = referenceWideDrop(scene.frame, columns, others, point, middle)
+  expect(drop, ctx).toStrictEqual(ref.order ? { index: ref.index, column: ref.column, order: ref.order } : { index: ref.index, column: ref.column })
+
+  const order = drop.order ?? othersIds
+  if (drop.order) {
+    ordered = true
+    // A permutation of the cards not dragged.
+    expect([...drop.order].sort(), `${ctx} permutation`).toEqual([...othersIds].sort())
+    // Any two cards sharing a column keep their order.
+    const pos = new Map(drop.order.map((id, i) => [id, i]))
+    for (let i = 0; i < others.length; i++) {
+      for (let j = i + 1; j < others.length; j++) {
+        const ci = referenceCovered(scene.frame, columns, others[i]!)
+        const cj = referenceCovered(scene.frame, columns, others[j]!)
+        if (ci.some((c) => cj.includes(c))) expect(pos.get(others[i]!.id)!, `${ctx} ${others[i]!.id} before ${others[j]!.id}`).toBeLessThan(pos.get(others[j]!.id)!)
+      }
+    }
+    // The moved set grew past the below cards it started from.
+    const k = othersIds.indexOf(drop.order[drop.index - 1]!)
+    const startSet = othersIds.filter((id, i) => i < k && ref.below.includes(id))
+    if (drop.order.length - drop.index - (othersIds.length - k - 1) > startSet.length) grown = true
+  }
+
+  // Arranged in `order` without the dropped card, every card keeps the place it has in the frame closed up
+  // (from outside: exactly the place it has in `placed`).
+  const closed = arrange(scene.frame, scene.settings, othersIds.map((id) => storedById.get(id)!), scene.aspectFit)
+  const reordered = arrange(scene.frame, scene.settings, order.map((id) => storedById.get(id)!), scene.aspectFit)
+  const closedById = new Map(closed.map((p) => [p.id, p]))
+  for (const p of reordered) expect(p, `${ctx} ${p.id} keeps its place`).toStrictEqual(closedById.get(p.id))
+  if (!inside) for (const p of placed) expect(closedById.get(p.id), `${ctx} ${p.id} as in placed`).toStrictEqual(p)
+
+  // With the dropped card inserted, above cards end over it and below cards under it.
+  const withW = insertAt(order.map((id) => storedById.get(id)!), drop.index, { ...W, column: drop.column })
+  const after = arrange(scene.frame, scene.settings, withW, makeAspectFit([...stored, W]))
+  const w = after[drop.index]!
+  expect(w.id, ctx).toBe(W.id)
+  expect(w.column, `${ctx} column`).toBe(drop.column)
+  const at = new Map(after.map((p) => [p.id, p]))
+  for (const id of ref.above) expect(at.get(id)!.top + at.get(id)!.height, `${ctx} ${id} above`).toBeLessThanOrEqual(w.top + EPS)
+  for (const id of ref.below) expect(at.get(id)!.top, `${ctx} ${id} below`).toBeGreaterThanOrEqual(w.top + w.height - EPS)
+  return { ordered, grown }
+}
+
+/**
  * The seeded sweep of L2.6 (and L4.6 with `randomMiddle`): a two-column card dropped from outside or
  * from inside lands as the reference says, and any order keeps every card in its place.
  */
@@ -2483,7 +2550,6 @@ function wideSweep(randomMiddle: boolean): void {
     const first = arrange(scene.frame, scene.settings, remembered, scene.aspectFit)
     const stored = withColumns(remembered, first.map((p) => p.column))
     const placed = arrange(scene.frame, scene.settings, stored, scene.aspectFit)
-    const storedById = new Map(stored.map((p) => [p.id, p]))
     const reach = reachOf(scene.frame, placed)
     const rng = createRng(seed * 53 + 1)
     // Middles come from their own rng, so the pointers are those of L2.6 with or without them.
@@ -2498,53 +2564,14 @@ function wideSweep(randomMiddle: boolean): void {
       const middle = randomMiddle ? scene.frame.left - 40 + middles.next() * (scene.frame.width + 80) : undefined
       const inside = t % 2 === 1 && wides.length > 0 ? rng.pick(wides) : undefined
       const mine = inside ? placed.find((p) => p.id === inside.id)! : undefined
-      if (mine && holds(mine, point)) continue
+      // Over its own place the card goes back (L1), unless its middle is nearer another pair (L4).
+      if (mine && holds(mine, point) && !(middle !== undefined && referenceNearestPair(scene.frame, columns, middle) !== mine.column)) continue
       const W: LayoutPiece = inside ?? { id: 'W', aspect: rng.pick([1.5, 2.2, 3, 0.9]), span: 2 }
-      const others = placed.filter((p) => p.id !== W.id)
-      const othersIds = others.map((p) => p.id)
       const ctx = `seed ${seed} pointer ${t} (${inside ? `${W.id} from inside` : 'from outside'}${middle === undefined ? '' : `, middle ${middle.toFixed(1)}`})`
 
-      const drop = dropAt(scene.frame, scene.settings, placed, point, { ids: inside ? [W.id] : [], span: 2, ...(middle === undefined ? {} : { middle }) })
-      const ref = referenceWideDrop(scene.frame, columns, others, point, middle)
-      expect(drop, ctx).toStrictEqual(ref.order ? { index: ref.index, column: ref.column, order: ref.order } : { index: ref.index, column: ref.column })
-
-      const order = drop.order ?? othersIds
-      if (drop.order) {
-        ordered++
-        // A permutation of the cards not dragged.
-        expect([...drop.order].sort(), `${ctx} permutation`).toEqual([...othersIds].sort())
-        // Any two cards sharing a column keep their order.
-        const pos = new Map(drop.order.map((id, i) => [id, i]))
-        for (let i = 0; i < others.length; i++) {
-          for (let j = i + 1; j < others.length; j++) {
-            const ci = referenceCovered(scene.frame, columns, others[i]!)
-            const cj = referenceCovered(scene.frame, columns, others[j]!)
-            if (ci.some((c) => cj.includes(c))) expect(pos.get(others[i]!.id)!, `${ctx} ${others[i]!.id} before ${others[j]!.id}`).toBeLessThan(pos.get(others[j]!.id)!)
-          }
-        }
-        // The moved set grew past the below cards it started from.
-        const k = othersIds.indexOf(drop.order[drop.index - 1]!)
-        const startSet = othersIds.filter((id, i) => i < k && ref.below.includes(id))
-        if (drop.order.length - drop.index - (othersIds.length - k - 1) > startSet.length) grown++
-      }
-
-      // Arranged in `order` without the dropped card, every card keeps the place it has in the frame closed up
-      // (from outside: exactly the place it has in `placed`).
-      const closed = arrange(scene.frame, scene.settings, othersIds.map((id) => storedById.get(id)!), scene.aspectFit)
-      const reordered = arrange(scene.frame, scene.settings, order.map((id) => storedById.get(id)!), scene.aspectFit)
-      const closedById = new Map(closed.map((p) => [p.id, p]))
-      for (const p of reordered) expect(p, `${ctx} ${p.id} keeps its place`).toStrictEqual(closedById.get(p.id))
-      if (!inside) for (const p of placed) expect(closedById.get(p.id), `${ctx} ${p.id} as in placed`).toStrictEqual(p)
-
-      // With the dropped card inserted, above cards end over it and below cards under it.
-      const withW = insertAt(order.map((id) => storedById.get(id)!), drop.index, { ...W, column: drop.column })
-      const after = arrange(scene.frame, scene.settings, withW, makeAspectFit([...stored, W]))
-      const w = after[drop.index]!
-      expect(w.id, ctx).toBe(W.id)
-      expect(w.column, `${ctx} column`).toBe(drop.column)
-      const at = new Map(after.map((p) => [p.id, p]))
-      for (const id of ref.above) expect(at.get(id)!.top + at.get(id)!.height, `${ctx} ${id} above`).toBeLessThanOrEqual(w.top + EPS)
-      for (const id of ref.below) expect(at.get(id)!.top, `${ctx} ${id} below`).toBeGreaterThanOrEqual(w.top + w.height - EPS)
+      const result = checkWideDrop(scene, stored, placed, W, inside !== undefined, point, middle, ctx)
+      if (result.ordered) ordered++
+      if (result.grown) grown++
     }
   }
   expect(ordered, 'drops that needed a new order').toBeGreaterThan(20)
@@ -2941,6 +2968,173 @@ describe('L4: a wide photo takes the two columns nearest its own middle', () => 
 
   it('L4.6: across 200 seeds of remembered-column frames, with middle given at random, a two-column card lands as the rule says and any order keeps every card in its place', () => {
     wideSweep(true)
+  })
+
+  // Board places in the reviewer's scene, worked out by hand (columns 200 wide at x 16, 228 and 440;
+  // a two-column card is 412 wide). Before any drop, from the inside top (y 16):
+  //   A  col 0  320 tall  y 16..336        B  col 1  76    y 16..92        C  col 2  160  y 16..176
+  //   D  cols 0-1 206     y 348..554 (under A, the taller of columns 0 and 1)
+  //   E  col 2  250       y 188..438       F  col 0  94    y 566..660      G  col 1  133.33 y 566..699.33
+  //   H  cols 1-2 160     y 711.33..871.33 I  col 0  250   y 672..922      J  col 2  72   y 883.33..955.33
+  //   K  cols 0-1 200     y 934..1134      L  col 2  80    y 967.33..1047.33
+  // Middles: B 54, C 96, E 313, G 632.67, H 791.33, J 919.33, K 1034, L 1007.33 (A 176, F 613, I 797 in column 0).
+
+  it('L4.7: fixture — D grabbed at (119, 450) and let go at (331, 450), its middle at 434, takes columns 1 and 2 though the pointer is still over its old place', () => {
+    const placed = l4Placed()
+    const d = placed[3]!
+    const grab = { x: 119, y: 450 }
+    const release = { x: 331, y: 450 }
+    expect(holds(d, release), 'the pointer is still over D\'s old place').toBe(true)
+    const middle = d.left + d.width / 2 + (release.x - grab.x)
+    expect(middle).toBe(434)
+
+    // Columns 1 and 2 at y 450: B (54), C (96) and E (313) are above; G, H, J, K (covering column 1) and L
+    // are below. The others in stored order are A B C E F G H I J K L: the last above, E, is at 3 and the
+    // first below, G, at 5, so D goes in at 5, between F and G, with no new order.
+    const drop = dropAt(L4_FRAME, L4_SETTINGS, placed, release, { ids: ['D'], span: 2, middle })
+    expect(drop).toStrictEqual({ index: 5, column: 1 })
+
+    // Arranged A B C E F D G H I J K L: D goes under E (y 438 + 12 = 450) in columns 1 and 2; G, H, J, L follow
+    // under it; column 0 closes up (F under A, I under F) and K goes under the taller of I and H.
+    const third = 400 / 3
+    const expected: Placed[] = [
+      { id: 'A', left: 16, top: 16, width: 200, height: 320, column: 0 },
+      { id: 'B', left: 228, top: 16, width: 200, height: 76, column: 1 },
+      { id: 'C', left: 440, top: 16, width: 200, height: 160, column: 2 },
+      { id: 'E', left: 440, top: 188, width: 200, height: 250, column: 2 },
+      { id: 'F', left: 16, top: 348, width: 200, height: 94, column: 0 },
+      { id: 'D', left: 228, top: 450, width: 412, height: 206, column: 1 },
+      { id: 'G', left: 228, top: 668, width: 200, height: third, column: 1 },
+      { id: 'H', left: 228, top: 680 + third, width: 412, height: 160, column: 1 },
+      { id: 'I', left: 16, top: 454, width: 200, height: 250, column: 0 },
+      { id: 'J', left: 440, top: 852 + third, width: 200, height: 72, column: 2 },
+      { id: 'K', left: 16, top: 852 + third, width: 412, height: 200, column: 0 },
+      { id: 'L', left: 440, top: 936 + third, width: 200, height: 80, column: 2 },
+    ]
+    const after = landed(L4_FRAME, L4_SETTINGS, L4_PIECES, L4_PIECES[3]!, drop, L4_FIT)
+    expectPlacedClose(expected.map((e) => after.get(e.id)!), expected, 'D moved one column right')
+    for (const e of expected) expect(after.get(e.id)!.column, `${e.id} column`).toBe(e.column)
+
+    // The cards of column 0 keep their order with one another: A, F, I, K before and after.
+    const column0 = (ids: readonly string[]) => ids.filter((id) => ['A', 'F', 'I', 'K'].includes(id))
+    const afterOrder = [...after.values()].map((p) => p.id)
+    expect(column0(afterOrder)).toEqual(column0(L4_PIECES.map((p) => p.id)))
+    // Every above card ends over D and every below card under it.
+    const dd = after.get('D')!
+    for (const id of ['B', 'C', 'E']) expect(after.get(id)!.top + after.get(id)!.height, id).toBeLessThanOrEqual(dd.top)
+    for (const id of ['G', 'H', 'J', 'K', 'L']) expect(after.get(id)!.top, id).toBeGreaterThanOrEqual(dd.top + dd.height)
+  })
+
+  it('L4.8: D grabbed at (119, 450) goes back while its middle is nearer its own pair (released at 220 or at the half-way 225) and moves at the first x past half way', () => {
+    const placed = l4Placed()
+    const d = placed[3]!
+    const grab = { x: 119, y: 450 }
+    const middleAt = (x: number) => d.left + d.width / 2 + (x - grab.x)
+    expect(middleAt(220)).toBe(323)
+    for (const x of [220, 225]) {
+      const drop = dropAt(L4_FRAME, L4_SETTINGS, placed, { x, y: 450 }, { ids: ['D'], span: 2, middle: middleAt(x) })
+      expect(drop, `released at ${x}`).toStrictEqual({ index: 3, column: 0 })
+      expect(firstMovedCard(landed(L4_FRAME, L4_SETTINGS, L4_PIECES, L4_PIECES[3]!, drop, L4_FIT), placed), `released at ${x}`).toBeUndefined()
+    }
+    const past = 225.000001
+    expect(middleAt(past)).toBeGreaterThan(328)
+    expect(holds(d, { x: past, y: 450 })).toBe(true)
+    const drop = dropAt(L4_FRAME, L4_SETTINGS, placed, { x: past, y: 450 }, { ids: ['D'], span: 2, middle: middleAt(past) })
+    expect(drop).toStrictEqual({ index: 5, column: 1 })
+    expect(landed(L4_FRAME, L4_SETTINGS, L4_PIECES, L4_PIECES[3]!, drop, L4_FIT).get('D')).toMatchObject({ left: 228, top: 450, column: 1 })
+  })
+
+  /** Masonry frames with remembered columns, arranged as they stand. */
+  function wideScene(seed: number, columns: number) {
+    const scene = generateScene(seed, { layout: 'masonry', columns, maxPieces: 18 })
+    const remembered = rememberSome(scene.pieces, columns, seed)
+    const first = arrange(scene.frame, scene.settings, remembered, scene.aspectFit)
+    const stored = withColumns(remembered, first.map((p) => p.column))
+    const placed = arrange(scene.frame, scene.settings, stored, scene.aspectFit)
+    return { scene, stored, placed, step: columnWidth(scene.frame.width, columns) + LAYOUT_GAP }
+  }
+
+  it('L4.9: across 200 seeds of 3 to 6 columns, every two-column card moved sideways by one column step takes the next pair, whether or not the pointer is still over its old place, and the L2.6 properties hold', () => {
+    let stillOver = 0
+    let left = 0
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const columns = 3 + (seed % 4)
+      const { scene, stored, placed, step } = wideScene(seed, columns)
+      for (let i = 0; i < placed.length; i++) {
+        if (stored[i]!.span !== 2) continue
+        const p = placed[i]!
+        const own = p.column!
+        const y = p.top + p.height / 2
+        for (const dir of [1, -1] as const) {
+          if (own + dir < 0 || own + dir > columns - 2) continue
+          for (const gx of [p.left + p.width / 4, p.left + p.width / 2, p.left + (3 * p.width) / 4]) {
+            const release = { x: gx + dir * step, y }
+            const middle = p.left + p.width / 2 + dir * step
+            const ctx = `seed ${seed} ${p.id} grabbed at ${gx.toFixed(1)} moved ${dir > 0 ? 'right' : 'left'}`
+            const drop = dropAt(scene.frame, scene.settings, placed, release, { ids: [p.id], span: 2, middle })
+            expect(drop.column, `${ctx}: column`).toBe(own + dir)
+            checkWideDrop(scene, stored, placed, stored[i]!, true, release, middle, ctx)
+            if (holds(p, release)) stillOver++
+            else left++
+          }
+        }
+      }
+    }
+    expect(stillOver, 'moves with the pointer still over the old place').toBeGreaterThan(100)
+    expect(left, 'moves with the pointer off the old place').toBeGreaterThan(100)
+  })
+
+  it('L4.10: across 200 seeds, a two-column card moved sideways by less than half a column step with the pointer still over its place goes back exactly', () => {
+    let checked = 0
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const columns = 2 + (seed % 5)
+      const { scene, stored, placed, step } = wideScene(seed, columns)
+      for (let i = 0; i < placed.length; i++) {
+        if (stored[i]!.span !== 2) continue
+        const p = placed[i]!
+        const home: Drop = { index: i, column: p.column! }
+        for (const gx of [p.left + p.width / 4, p.left + p.width / 2, p.left + (3 * p.width) / 4]) {
+          for (const shift of [step / 2 - 1, step / 4, 1, -1, -step / 4, -(step / 2 - 1)]) {
+            for (const dy of [0, -3, 3]) {
+              const release = { x: gx + shift, y: p.top + p.height / 2 + dy }
+              if (!holds(p, release)) continue
+              const middle = p.left + p.width / 2 + shift
+              const ctx = `seed ${seed} ${p.id} grabbed at ${gx.toFixed(1)} moved by ${shift.toFixed(1)}`
+              const drop = dropAt(scene.frame, scene.settings, placed, release, { ids: [p.id], span: 2, middle })
+              expect(drop, ctx).toStrictEqual(home)
+              expect(firstMovedCard(landed(scene.frame, scene.settings, stored, stored[i]!, drop, scene.aspectFit), placed), ctx).toBeUndefined()
+              checked++
+            }
+          }
+        }
+      }
+    }
+    expect(checked, 'nudges checked').toBeGreaterThan(1000)
+  })
+
+  it('L4.11: across 200 seeds, a pointer strictly inside a two-column card\'s place with its own middle gives its own index and column whatever the other cards are; a one-column card inside its place goes back whatever middle is passed', () => {
+    let wide = 0
+    let narrowCards = 0
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const columns = 2 + (seed % 5)
+      const { scene, stored, placed } = wideScene(seed, columns)
+      const rng = createRng(seed * 29 + 3)
+      for (let i = 0; i < placed.length; i++) {
+        const p = placed[i]!
+        const isWide = stored[i]!.span === 2
+        for (let t = 0; t < 4; t++) {
+          const point = { x: p.left + (0.02 + 0.96 * rng.next()) * p.width, y: p.top + (0.02 + 0.96 * rng.next()) * p.height }
+          const middle = isWide ? p.left + p.width / 2 : scene.frame.left - 40 + rng.next() * (scene.frame.width + 80)
+          const dragged: Dragged = isWide ? { ids: [p.id], span: 2, middle } : { ids: [p.id], middle }
+          const ctx = `seed ${seed} ${p.id} at (${point.x.toFixed(1)}, ${point.y.toFixed(1)}), middle ${middle.toFixed(1)}`
+          expect(dropAt(scene.frame, scene.settings, placed, point, dragged), ctx).toStrictEqual({ index: i, column: p.column })
+          if (isWide) wide++
+          else narrowCards++
+        }
+      }
+    }
+    expect(wide, 'two-column probes').toBeGreaterThan(500)
+    expect(narrowCards, 'one-column probes').toBeGreaterThan(500)
   })
 })
 
