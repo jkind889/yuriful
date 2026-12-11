@@ -310,6 +310,11 @@ To fix:
 
 Tests to add, no app change: Accept called while a picture or note is still being read, then a gesture starting, the board turning read-only or the editor closing (removing both guards passed every existing test); a kept decision sent again on the list a reconnect triggers.
 
+The fix round, as built:
+
+- **W1. An end of a proposed wire is drawn on the box its frame would have once the shown rows of the same proposal were accepted together** (T18, A37). A frame the proposal adds, moves or resizes takes that box, the last such row winning (T12); any other frame takes its box on the canvas, so it still follows a drag (T47). A row that is out of date, decided or not resolved moves no end, and neither does another proposal (A25). The wire's mark stays at the middle of the curve as drawn.
+- The Accept tests fail with both checks after the wait removed, and pass with either one alone: the second repeats the first with nothing between them that can change the answer. Left as it is.
+
 Dismissed as rare, for Known limits at the end of the slice:
 
 - Two cards of one note each reworded differently by one proposal and accepted together: both rows say accepted, the file takes one wording (already listed after Step 7a).

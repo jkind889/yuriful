@@ -679,6 +679,58 @@ test('T39, T3, A24: an agent-uploaded add-image proposal draws its faded picture
   })
 })
 
+test('W1, T18, A37: a proposed wire to a frame its own proposal moves ends on the moved box, at 100% and zoomed in', async ({ browser }) => {
+  await withProposalVault(browser, async ({ vault, page }) => {
+    const proposal = await sendProposal(vault, {
+      reason: 'Put Sleeves under Notes and wire them',
+      changes: [
+        { kind: 'move', items: ['F3'], place: { below: 'F4' } },
+        { kind: 'add-wire', from: 'F4', to: 'F3' },
+      ],
+    })
+    await expect(mark(page, proposal.id, 1)).toBeVisible()
+    await expect(mark(page, proposal.id, 2)).toBeVisible()
+    const rows = (await page.evaluate(() => window.__pending.proposals()))[0]!.rows
+    const moved = (rows.find((r) => r.n === 1)!.resolved as { moves: Array<{ id: string; box: { left: number; top: number; right: number; bottom: number } }> }).moves[0]!
+    const wire = (rows.find((r) => r.n === 2)!.resolved as { record: { toFrameId: string; toEdge: 'top' | 'right' | 'bottom' | 'left' } }).record
+    expect(moved.id).toBe('f-sleeves')
+    expect(wire.toFrameId).toBe('f-sleeves')
+    // The moved box is not where Sleeves is now, so the two cannot be confused.
+    expect(moved.box.top).toBeGreaterThan(380)
+    const b = moved.box
+    const anchor = {
+      top: { x: (b.left + b.right) / 2, y: b.top },
+      bottom: { x: (b.left + b.right) / 2, y: b.bottom },
+      left: { x: b.left, y: (b.top + b.bottom) / 2 },
+      right: { x: b.right, y: (b.top + b.bottom) / 2 },
+    }[wire.toEdge]
+
+    /** The dashed path's last point, on the page. */
+    const pathEnd = () =>
+      page.locator('.pending-layer .pending-wire').evaluate((el) => {
+        const n = (el.getAttribute('d') ?? '').match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g)!.map(Number)
+        const origin = (el as SVGPathElement).ownerSVGElement!.getBoundingClientRect()
+        return { x: origin.left + n[n.length - 2]!, y: origin.top + n[n.length - 1]! }
+      })
+
+    for (const zoomIn of [false, true]) {
+      if (zoomIn) {
+        const before = await page.evaluate(() => window.__pending.viewport().zoom)
+        await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
+        await expect.poll(async () => (await page.evaluate(() => window.__pending.viewport())).zoom).toBeGreaterThan(before)
+      }
+      const vp = await page.evaluate(() => window.__pending.viewport())
+      const want = (await sceneToPage(page, vp))(anchor.x, anchor.y)
+      await expect
+        .poll(async () => {
+          const end = await pathEnd()
+          return Math.max(Math.abs(end.x - want.x), Math.abs(end.y - want.y))
+        }, { message: `zoom ${vp.zoom}` })
+        .toBeLessThanOrEqual(1)
+    }
+  })
+})
+
 test('T29: a board opened without a folder (plain dev server) has no pending layer and asks for nothing', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   await installPendingProbe(context)

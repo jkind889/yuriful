@@ -53,6 +53,22 @@ function targetsOf(item: ProposalItem): string[] {
   }
 }
 
+/**
+ * W1: the box each frame (and item) would have once the shown rows of `p` were accepted together: what its
+ * pending, resolved rows add, move or resize, the last of them winning, as rows are resolved in order (T12).
+ * A row out of date, decided or not resolved changes nothing here.
+ */
+function framesAfter(p: PendingProposal): Map<string, Rect> {
+  const boxes = new Map<string, Rect>()
+  for (const row of p.rows) {
+    const r = row.status.state === 'pending' ? row.resolved : undefined
+    if (r?.kind === 'add-frame') boxes.set(r.record.id, r.box)
+    else if (r?.kind === 'move') for (const m of r.moves) boxes.set(m.id, m.box)
+    else if (r?.kind === 'resize') boxes.set(r.id, r.box)
+  }
+  return boxes
+}
+
 /** One element of the layer, kept by key from one drawing to the next so a picture is not loaded again. */
 interface Part {
   el: HTMLElement | SVGElement
@@ -82,9 +98,10 @@ export class PendingLayer {
     if (shown) {
       this.vpt = scene.vpt
       for (const p of scene.proposals) {
+        const frames = framesAfter(p)
         for (const row of p.rows) {
           const item = p.proposal.items.find((i) => i.n === row.n)
-          if (item) this.drawRow(p.proposal.id, item, row, scene)
+          if (item) this.drawRow(p.proposal.id, item, row, scene, frames)
         }
       }
     }
@@ -102,7 +119,7 @@ export class PendingLayer {
 
   // ---- one row ------------------------------------------------------------------------------------
 
-  private drawRow(id: string, item: ProposalItem, row: PendingRow, scene: PendingScene) {
+  private drawRow(id: string, item: ProposalItem, row: PendingRow, scene: PendingScene, frames: ReadonlyMap<string, Rect>) {
     const key = `${id}\u0000${row.n}`
     const stale = row.status.state !== 'pending'
     const r = stale ? undefined : row.resolved
@@ -112,12 +129,15 @@ export class PendingLayer {
       if (box) this.mark(key, id, item, stale, { x: box.left, y: box.top })
       return
     }
-    const at = this.drawResolved(key, r, scene)
+    const at = this.drawResolved(key, r, scene, frames)
     if (at) this.mark(key, id, item, false, at)
   }
 
-  /** What a pending row would do, drawn beside its mark (T41); gives where its mark goes, or null for none. */
-  private drawResolved(key: string, r: ResolvedItem, scene: PendingScene): Pt | null {
+  /**
+   * What a pending row would do, drawn beside its mark (T41); gives where its mark goes, or null for none.
+   * `frames`: the boxes the frames its proposal adds, moves or resizes would have (`framesAfter`).
+   */
+  private drawResolved(key: string, r: ResolvedItem, scene: PendingScene, frames: ReadonlyMap<string, Rect>): Pt | null {
     switch (r.kind) {
       case 'add-text':
         this.ghostText(`${key}:card`, r.box, r.record.text, r.record.fontSize)
@@ -136,8 +156,10 @@ export class PendingLayer {
         this.outline(`${key}:frame`, r.box, 'pending-ghost pending-frame', r.record.name)
         return { x: r.box.left, y: r.box.top }
       case 'add-wire': {
-        const from = scene.boxOf(r.record.fromFrameId) ?? this.resolvedBox(scene, r.record.fromFrameId)
-        const to = scene.boxOf(r.record.toFrameId) ?? this.resolvedBox(scene, r.record.toFrameId)
+        // W1 (T18, A37): an end is drawn where accepting the shown rows of this proposal together puts its
+        // frame; a frame they leave alone is drawn where it is on the canvas now (T47).
+        const from = frames.get(r.record.fromFrameId) ?? scene.boxOf(r.record.fromFrameId)
+        const to = frames.get(r.record.toFrameId) ?? scene.boxOf(r.record.toFrameId)
         if (!from || !to) return null
         const c = wireCurve(asBox(from), r.record.fromEdge, asBox(to), r.record.toEdge)
         const [p0, p1, p2, p3] = [c.p0, c.cp1, c.cp2, c.p3].map((p) => this.toScreen(p))
@@ -179,12 +201,6 @@ export class PendingLayer {
         return { x: box.left, y: box.top }
       }
     }
-  }
-
-  /** A frame the same proposal adds, as the layer draws it (a wire to it). */
-  private resolvedBox(scene: PendingScene, frameId: string): Rect | null {
-    for (const p of scene.proposals) for (const row of p.rows) if (row.resolved?.kind === 'add-frame' && row.resolved.record.id === frameId) return row.resolved.box
-    return null
   }
 
   // ---- elements -----------------------------------------------------------------------------------
