@@ -361,20 +361,21 @@ function resolveCaption(ctx: Context, item: Extract<ProposalItem, { kind: 'capti
 /**
  * T18: a resolved row as the board stands after every row, not at its own turn. An addition is the record it
  * made as that record is at the end, a move or a resize shows its target's box at the end, a caption row the
- * caption at the end, and a wire added faces its frames as they are at the end (set on `scene` too). So what
+ * caption at the end, and a wire added faces its frames as they are at the end (set on `scene` too). Records are
+ * given as the board stores them, with the heights measured (T19, `Scene.stored`). So what
  * the layer draws for rows is exactly what accepting those rows gives.
  */
 function atTheEnd(scene: Scene, r: ResolvedItem): ResolvedItem {
   switch (r.kind) {
     case 'add-text': {
       const rec = scene.object(r.record.id)
-      return rec?.type === 'text' ? { ...r, record: rec, box: scene.boxOf(rec) } : r
+      return rec?.type === 'text' ? { ...r, record: scene.stored(rec), box: scene.boxOf(rec) } : r
     }
     case 'add-image': {
       const rec = scene.object(r.record.id)
       if (rec?.type !== 'image') return r
       const cap = r.caption ? scene.object(r.caption.id) : undefined
-      return { ...r, record: rec, box: scene.boxOf(rec), ...(cap?.type === 'text' && { caption: cap }) }
+      return { ...r, record: rec, box: scene.boxOf(rec), ...(cap?.type === 'text' && { caption: scene.stored(cap) }) }
     }
     case 'add-frame': {
       const rec = scene.record(r.record.id)

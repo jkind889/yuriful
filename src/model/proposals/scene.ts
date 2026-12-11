@@ -43,7 +43,10 @@ export class Scene {
   readonly frames: FrameRecord[]
   objects: ObjectRecord[]
   readonly wires: FrameWireRecord[]
-  /** Heights measured here for texts this scene made or changed (new words, a new width, a new card). */
+  /**
+   * Heights measured here for texts this scene made or changed (a new card, new words, a new width, a caption
+   * laid out by T17). The single source of what is stored as their `drawnHeight` (T19, `stored`).
+   */
   private readonly heights = new Map<string, number>()
   private readonly doc: BoardDoc
   private readonly sizer: Sizer | undefined
@@ -147,8 +150,7 @@ export class Scene {
     const rewrapped: TextRecord = { ...cap, width: first.width }
     const height = cap.height ?? this.measure(rewrapped)
     const placed = captionPlacement(bounds, cap.captionSide, { ...box, width: first.width, height }, cap.captionPosition)
-    // T19: the height measured is kept as the caption's drawn height, so what is placed later sees its real box.
-    this.put({ ...cap, ...placed, ...(cap.height === undefined && { drawnHeight: height }) })
+    this.put({ ...cap, ...placed })
     if (cap.height === undefined) this.heights.set(cap.id, height)
   }
 
@@ -326,12 +328,23 @@ export class Scene {
     if (i >= 0) this.wires[i] = { ...this.wires[i]!, ...edges }
   }
 
-  /** The board as it is here; title and appearance as on `board`. */
+  /**
+   * T19: a record as the board stores it. A text measured here carries the height measured as its `drawnHeight`,
+   * so whatever is placed later, and the layer's box, see its real box; a text with a fixed height stores none,
+   * and a text not measured here keeps the drawn height it had.
+   */
+  stored<T extends ObjectRecord>(rec: T): T {
+    if (rec.type !== 'text' || rec.height !== undefined) return rec
+    const h = this.heights.get(rec.id)
+    return h === undefined ? rec : { ...rec, drawnHeight: h }
+  }
+
+  /** The board as it is here, each record as stored (T19); title and appearance as on `board`. */
   state(board: BoardState): BoardState {
     return {
       title: board.title,
       frames: this.frames.slice(),
-      objects: this.objects.slice(),
+      objects: this.objects.map((o) => this.stored(o)),
       ...(this.wires.length > 0 && { wires: this.wires.slice() }),
       ...(board.appearance && { appearance: board.appearance }),
     }

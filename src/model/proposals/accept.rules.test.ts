@@ -24,6 +24,7 @@ import { blocksOfText, blocksToMarkdown } from '../reading/blocksToMarkdown.ts'
 import { lcsStringMatches } from '../notes/noteMerge.ts'
 import { withBlocks } from '../textDoc.ts'
 import type { ImageRecord, TextRecord } from '../types.ts'
+import type { Rect } from '../viewport.ts'
 import { acceptRows } from './accept.ts'
 import { parseProposal, readDraft } from './draft.ts'
 import {
@@ -725,7 +726,8 @@ describe('T11: underline and a font on part of a line survive an agent’s edit'
     const words = 'Order the **trial** pressing\n\nby Monday'
     const { next } = applyDraft(makeBoard({ objects: [rec] }), [{ kind: 'words', item: 't', words }])
     const out = next.objects.find((o) => o.id === 't') as TextRecord
-    expect(out).toEqual(withBlocks(rec, mergedBlocksPlain(rec, words)))
+    // T19: the reworded text also stores the height measured for it.
+    expect(out).toEqual({ ...withBlocks(rec, mergedBlocksPlain(rec, words)), drawnHeight: expect.any(Number) })
   })
 
   it('T11: in a list of three, changing the middle item keeps the underline of an untouched first item', () => {
@@ -1125,7 +1127,7 @@ describe('S4/T17: a note card’s words are read the way its file is read', () =
     const words = 'See [Sleeves](#^f1)'
     const { next } = applyDraft(makeBoard({ frames: [frame], objects: [card] }), [{ kind: 'words', item: 'n', words }], new Map([['Liner.md', 'Old words']]))
     const out = next.objects.find((o) => o.id === 'n') as TextRecord
-    expect(out).toEqual(withBlocks(card, noteDocToBlocks(readNoteMarkdown(words))))
+    expect(out).toEqual({ ...withBlocks(card, noteDocToBlocks(readNoteMarkdown(words))), drawnHeight: expect.any(Number) }) // T19
     expect(JSON.stringify(blocksOfText(out))).not.toMatch(/"link":/)
     expect(written(out)).toBe(written(withBlocks(card, noteDocToBlocks(readNoteMarkdown(words)))))
     expect(written(out)).toBe(words)
@@ -1359,22 +1361,23 @@ describe('T18: what the layer draws for a row is read from the board after every
       const out = acceptRows(board, proposal, rows.map((i) => i.n), makeSizer(), makeIdGen(`t${seed}`)).board
       const at = `seed=${seed}`
       const find = (id: string) => [...out.frames, ...out.objects].find((r) => r.id === id)
-      const sameCorner = (box: { left: number; top: number }, id: string, what: string) => {
+      // All four edges of every box drawn are those the returned board gives the same record (T18, T19). Images
+      // and turned cards need no skipping: the layer's box and the board's are both `boxOf`, their upright bounds.
+      const sameBox = (box: Rect, id: string, what: string) => {
         const rec = find(id)!
         expect(rec, `${at}: ${what} ${id} on the board`).toBeDefined()
-        // An image's box, and a turned card's, is its upright bounds: checked through its record instead.
-        if ('type' in rec && (rec.type === 'image' || rec.angle !== 0)) return
-        expect({ left: box.left, top: box.top }, `${at}: ${what} ${id} box`).toEqual({ left: rec.left, top: rec.top })
+        expect(box, `${at}: ${what} ${id} box`).toEqual(boxOf(rec, toBoardDoc(out)))
       }
       for (const r of drawn) {
         switch (r.kind) {
           case 'add-text':
           case 'add-frame':
             expect(r.record, `${at}: row ${r.n} record`).toEqual(find(r.record.id))
-            sameCorner(r.box, r.record.id, `row ${r.n}`)
+            sameBox(r.box, r.record.id, `row ${r.n}`)
             break
           case 'add-image':
             expect(r.record, `${at}: row ${r.n} record`).toEqual(find(r.record.id))
+            sameBox(r.box, r.record.id, `row ${r.n}`)
             if (r.caption) expect(r.caption, `${at}: row ${r.n} caption`).toEqual(find(r.caption.id))
             break
           case 'add-wire':
@@ -1385,18 +1388,19 @@ describe('T18: what the layer draws for a row is read from the board after every
               const rec = find(m.id)!
               expect({ left: m.left, top: m.top }, `${at}: row ${r.n} ${m.id}`).toEqual({ left: rec.left, top: rec.top })
               expect(m.frameId, `${at}: row ${r.n} ${m.id} owner`).toBe('type' in rec ? rec.frameId : undefined)
-              sameCorner(m.box, m.id, `row ${r.n}`)
+              sameBox(m.box, m.id, `row ${r.n}`)
             }
             break
           case 'resize':
-            sameCorner(r.box, r.id, `row ${r.n}`)
+            sameBox(r.box, r.id, `row ${r.n}`)
             break
           case 'words':
-            if (r.box) sameCorner(r.box, r.id, `row ${r.n}`)
+            if (r.box) sameBox(r.box, r.id, `row ${r.n}`)
             break
           case 'caption': {
             const cap = out.objects.find((o) => o.type === 'text' && o.captionOf === r.imageId)!
-            if (r.captionBox) expect({ left: r.captionBox.left, top: r.captionBox.top }, `${at}: row ${r.n} caption box`).toEqual({ left: cap.left, top: cap.top })
+            expect(r.captionBox, `${at}: row ${r.n} caption box`).toBeDefined()
+            sameBox(r.captionBox!, cap.id, `row ${r.n} caption`)
             break
           }
           default:
@@ -1499,5 +1503,175 @@ describe('T20: acceptRows says which records the additions made', () => {
     const out = acceptRows(gone, proposal, [1, 2, 9], makeSizer(), makeIdGen('a'))
     expect(out.notApplied.map((x) => x.n)).toEqual([1, 9])
     expect(out.made).toEqual([{ n: 2, id: out.board.objects[0]!.id }])
+  })
+})
+
+describe('T19: every height the model measures is stored as that text’s drawnHeight in the board returned', () => {
+  const read = (board: BoardState, draft: DraftChange[], notes = new Map<string, string>()) => {
+    const res = readDraft(draft, makeDraftContext(board, notes))
+    if (!res.ok) throw new Error(res.refusals.join('; '))
+    return makeProposal(res.items)
+  }
+  const reload = (board: BoardState): BoardState => {
+    const doc = parseDoc(serializeDoc(toBoardDoc(board)))!
+    expect(boardStateEqual(doc, board)).toBe(true)
+    return { title: doc.title, frames: doc.frames, objects: doc.objects, ...(doc.wires && doc.wires.length > 0 && { wires: doc.wires }) }
+  }
+  const textIn = (board: BoardState, id: string) => board.objects.find((o): o is TextRecord => o.type === 'text' && o.id === id)!
+  const boxIn = (board: BoardState, id: string) => boxOf(board.objects.find((o) => o.id === id)!, toBoardDoc(board))
+  const overlaps = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+  /** Clear by PLACE_GAP: on one axis at least, the gap between the two boxes is PLACE_GAP or more. */
+  const clearBy = (a: Rect, b: Rect) => Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom) >= PLACE_GAP
+  const LONG = 'Long notes\n\nAbout the sleeve\n\nAnd the pressing'
+  /** Words starting "Long" measure 160 high, a text 150 wide or narrower 160 too, a note card 160; everything else 30. */
+  const sizer = { textHeight: (t: TextRecord) => (t.text.startsWith('Long') || t.width <= 150 || t.noteFile !== undefined ? 160 : 30) }
+
+  it('T19 (review): a wrapped new card’s box drawn by the layer is the box the accepted board gives, all four edges', () => {
+    const board = makeBoard()
+    const proposal = read(board, [{ kind: 'add-text', words: LONG }])
+    const drawn = resolveItems(proposal.items, proposal, board, sizer, makeIdGen('r'))[0] as ResolvedAddText
+    const out = acceptRows(board, proposal, [1], sizer, makeIdGen('r')).board
+    expect(drawn.record).toEqual(textIn(out, drawn.record.id))
+    expect(textIn(out, drawn.record.id).drawnHeight).toBe(160)
+    expect(boxIn(out, drawn.record.id)).toEqual(drawn.box)
+    expect(drawn.box.bottom - drawn.box.top).toBe(160)
+  })
+
+  it('T19 (review): a rewording accepted and read back, then a card below it accepted, clears its measured bottom', () => {
+    const board = makeBoard({ objects: [makeCompactText('liner', { left: 0, top: 0, text: 'Short', drawnHeight: 30 })] })
+    const proposal = read(board, [
+      { kind: 'words', item: 'liner', words: LONG },
+      { kind: 'add-text', words: 'Further reading', place: { below: 'liner' } },
+    ])
+    const reworded = reload(acceptRows(board, proposal, [1], sizer, makeIdGen('a')).board)
+    const out = acceptRows(reworded, proposal, [2], sizer, makeIdGen('b'))
+    expect(textIn(out.board, out.made[0]!.id).top).toBe(160 + PLACE_GAP)
+  })
+
+  it('T19 (review): a long new card measured by the tab’s sizer, then a card below it in a second proposal, lands below its measured bottom', () => {
+    const tab = makeSizer()
+    const first = acceptRows(makeBoard(), read(makeBoard(), [{ kind: 'add-text', words: 'x'.repeat(120) }]), [1], tab, makeIdGen('a'))
+    const top = textIn(first.board, first.made[0]!.id)
+    expect(top.drawnHeight).toBe(tab.textHeight(top))
+    const board = reload(first.board)
+    const second = acceptRows(board, read(board, [{ kind: 'add-text', words: 'Below', place: { below: top.id } }]), [1], tab, makeIdGen('b'))
+    expect(textIn(second.board, second.made[0]!.id).top).toBe(top.top + tab.textHeight(top) + PLACE_GAP)
+  })
+
+  it('T19: a multi-line card added in a frame and accepted alone, then cards added below it, beside it and in the frame, clear it by PLACE_GAP', () => {
+    const f = makeFrame('f', { name: 'Spread', left: 0, top: 0, width: 900, height: 700 })
+    const board = makeBoard({ frames: [f] })
+    const first = acceptRows(board, read(board, [{ kind: 'add-text', words: LONG, place: { in: 'f' } }]), [1], sizer, makeIdGen('a'))
+    const id = first.made[0]!.id
+    const next = reload(first.board)
+    const proposal = read(next, [
+      { kind: 'add-text', words: 'Under it', place: { below: id } },
+      { kind: 'add-text', words: 'Beside it', place: { beside: id } },
+      { kind: 'add-text', words: 'Also in the spread', place: { in: 'f' } },
+    ])
+    for (const n of [1, 2, 3]) {
+      const out = acceptRows(next, proposal, [n], sizer, makeIdGen('b'))
+      const card = boxIn(out.board, id)
+      expect(card.bottom - card.top, `row ${n}`).toBe(160)
+      const added = boxIn(out.board, out.made[0]!.id)
+      expect(overlaps(card, added), `row ${n} overlaps`).toBe(false)
+      expect(clearBy(card, added), `row ${n} clear by PLACE_GAP`).toBe(true)
+      if (n === 1) expect(added.top).toBe(card.bottom + PLACE_GAP)
+    }
+  })
+
+  it('T19: a text made narrower by a resize row, accepted alone, then a card accepted below it, clears its taller wrap', () => {
+    const board = makeBoard({ objects: [makeCompactText('tx', { left: 0, top: 0, width: 300, text: 'Notes on the sleeve', drawnHeight: 30 })] })
+    const proposal = read(board, [
+      { kind: 'resize', item: 'tx', width: 120 },
+      { kind: 'add-text', words: 'Under the notes', place: { below: 'tx' } },
+    ])
+    const narrowed = acceptRows(board, proposal, [1], sizer, makeIdGen('a')).board
+    expect(textIn(narrowed, 'tx').drawnHeight).toBe(160)
+    const out = acceptRows(reload(narrowed), proposal, [2], sizer, makeIdGen('b'))
+    expect(textIn(out.board, out.made[0]!.id).top).toBe(160 + PLACE_GAP)
+  })
+
+  it('T19: a note card added by a proposal, accepted, then a card below it clears the card as measured', () => {
+    const notes = new Map([['Liner draft.md', '# Liner draft\n\nNote from the file']])
+    const noteWords = (file: string) => notes.get(file) ?? null
+    const board = makeBoard()
+    const first = acceptRows(board, read(board, [{ kind: 'add-text', note: 'Liner draft.md' }], notes), [1], sizer, makeIdGen('a'), noteWords)
+    const note = textIn(first.board, first.made[0]!.id)
+    expect(note.noteFile).toBe('Liner draft.md')
+    expect(note.drawnHeight).toBe(160)
+    const next = reload(first.board)
+    const out = acceptRows(next, read(next, [{ kind: 'add-text', words: 'Under the note', place: { below: note.id } }]), [1], sizer, makeIdGen('b'), noteWords)
+    expect(textIn(out.board, out.made[0]!.id).top).toBe(note.top + 160 + PLACE_GAP)
+  })
+
+  it('T19: a text with a fixed height that is reworded keeps its height and stores no drawn height', () => {
+    const board = makeBoard({ objects: [makeCompactText('fixed', { left: 0, top: 0, text: 'Short', height: 50 })] })
+    const out = acceptRows(board, read(board, [{ kind: 'words', item: 'fixed', words: LONG }]), [1], sizer, makeIdGen()).board
+    expect(textIn(out, 'fixed').height).toBe(50)
+    expect(textIn(out, 'fixed').drawnHeight).toBeUndefined()
+    reload(out)
+  })
+
+  it('T19: a text no row measured keeps the drawn height it had', () => {
+    const board = makeBoard({ objects: [makeCompactText('kept', { left: 0, top: 0, text: 'Long but untouched', drawnHeight: 44 })] })
+    const out = acceptRows(board, read(board, [{ kind: 'add-text', words: 'Elsewhere' }]), [1], sizer, makeIdGen()).board
+    expect(textIn(out, 'kept').drawnHeight).toBe(44)
+  })
+
+  it('T19: a caption already wider than its picture, reworded, with a card added below it in the same proposal: the card clears the rewrapped caption', () => {
+    const capSizer = { textHeight: (t: TextRecord) => (t.captionOf !== undefined ? (t.width <= 120 ? 160 : 40) : 30) }
+    const im = makeImage('im', { left: 0, top: 0, scaleX: 1, scaleY: 1, sourceWidth: 120, sourceHeight: 100 })
+    const cap = makeCaption('cap', 'im', { left: 0, top: 106, fontSize: 16, width: 240, text: 'Short', drawnHeight: 23 })
+    const board = makeBoard({ objects: [im, cap] })
+    const proposal = read(board, [
+      { kind: 'words', item: 'cap', words: 's'.repeat(120) },
+      { kind: 'add-text', words: 'Below the caption', place: { below: 'cap' } },
+    ])
+    const drawn = resolveItems(proposal.items, proposal, board, capSizer, makeIdGen('c'))
+    const out = acceptRows(board, proposal, [1, 2], capSizer, makeIdGen('c'))
+    const after = textIn(out.board, 'cap')
+    expect(after.width).toBe(120)
+    expect(after.drawnHeight).toBe(160)
+    expect((drawn[0] as ResolvedItem & { box: Rect }).box).toEqual(boxIn(out.board, 'cap'))
+    expect(textIn(out.board, out.made[0]!.id).top).toBe(106 + 160 + PLACE_GAP)
+  })
+
+  it('T19: a caption above its picture, reworded longer, is placed with the height measured and its bottom stays a caption gap above the picture', () => {
+    const capSizer = { textHeight: (t: TextRecord) => (t.captionOf !== undefined && t.text.startsWith('Long') ? 160 : 40) }
+    const im = makeImage('im', { left: 0, top: 300, scaleX: 1, scaleY: 1, sourceWidth: 240, sourceHeight: 100 })
+    const cap = makeCaption('cap', 'im', { left: 0, top: 254, fontSize: 16, width: 240, text: 'Short', captionSide: 'top', drawnHeight: 40 })
+    const board = makeBoard({ objects: [im, cap] })
+    const proposal = read(board, [{ kind: 'caption', image: 'im', words: 'Long words about the pressing' }])
+    const out = acceptRows(board, proposal, [1], capSizer, makeIdGen()).board
+    expect(textIn(out, 'cap').drawnHeight).toBe(160)
+    expect(boxIn(out, 'cap')).toEqual({ left: 0, top: 300 - 6 - 160, right: 240, bottom: 300 - 6 })
+    reload(out)
+  })
+
+  it('T19/A6: the stored heights leave every other pending row of the proposal pending, and another proposal’s rows too', () => {
+    const im = makeImage('im', { left: 600, top: 0, scaleX: 1, scaleY: 1, sourceWidth: 240, sourceHeight: 100 })
+    const cap = makeCaption('cap', 'im', { left: 600, top: 106, fontSize: 16, width: 240, text: 'Caption words', drawnHeight: 40 })
+    const liner = makeCompactText('liner', { left: 0, top: 0, text: 'Short', drawnHeight: 30 })
+    const wide = makeCompactText('wide', { left: 0, top: 400, width: 300, text: 'Wide notes', drawnHeight: 30 })
+    const other = makeCompactText('other', { left: 0, top: 700, text: 'Other', drawnHeight: 30 })
+    const board = makeBoard({ objects: [im, cap, liner, wide, other] })
+    const proposal = read(board, [
+      { kind: 'add-text', words: LONG },
+      { kind: 'words', item: 'liner', words: LONG },
+      { kind: 'resize', item: 'wide', width: 120 },
+      { kind: 'resize', item: 'im', width: 120 },
+      { kind: 'add-text', words: 'Under the liner', place: { below: 'liner' } },
+      { kind: 'move', items: ['other'], place: { beside: 'wide' } },
+    ])
+    const elsewhere = [read(board, [{ kind: 'caption', image: 'im', words: 'Another caption' }]), read(board, [{ kind: 'words', item: 'cap', words: 'Other words' }])]
+    const noNotes = () => null
+    for (const k of proposal.items) {
+      const out = acceptRows(board, proposal, [k.n], sizer, makeIdGen('a'))
+      expect(out.applied, `row ${k.n}`).toEqual([k.n])
+      const marked = makeProposal(proposal.items.map((i) => (i.n === k.n ? { ...i, outcome: { state: 'accepted' as const, at: 1_765_000_001_000, ...(out.made[0] && { made: out.made[0].id }) } } : i)))
+      for (const i of marked.items) if (i.n !== k.n) expect(statusOf(i, marked, out.board, noNotes), `after row ${k.n}, row ${i.n}`).toEqual({ state: 'pending' })
+      for (const [j, other] of elsewhere.entries()) expect(statusOf(other.items[0]!, other, out.board, noNotes), `after row ${k.n}, other proposal ${j}`).toEqual({ state: 'pending' })
+    }
   })
 })
