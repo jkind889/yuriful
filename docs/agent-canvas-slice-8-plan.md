@@ -312,6 +312,22 @@ What building them settled, each small:
 - **On the open canvas and in a freeform frame nothing changes:** type, change the size, type more, Esc is still two undo steps there (README, "Undo after you leave"). Two tests pin it.
 - **Over or under a picture the outline has the picture's width and the dragged text's present height.** It is not wrapped again at that width, so a long caption dropped under a wide picture can land shorter than its outline.
 
+#### After the re-reviews of Y47.8, Y47.9 and Y49.7 (commit 65f26f9f, 11 December 2026): the layout fix rounds of Step 8b are done
+
+Sol (`gpt-6.2-sol`) used a Column, a Masonry and a freeform frame in a folder as a person would; Astra (`gpt-6.2-astra`) read the changed code and proved each case in a browser. Neither found lost work, a crash or a board that could not be saved or opened. The coordinator set the priorities, and the owner judged the first of the three below. Nothing is above low, so reviewing of these rounds stops here.
+
+What held: a single press that leaves a new text on the card pushed down, the card above, another column's card, a photo, a caption, the frame's label and edge, a loose card, the open canvas and a locked card, with and without Shift and Alt, pressed and dragged, with each tool chosen, the middle button and a hidden handle; the same after a text left empty; a later edit of a card already in the frame and a new text outside layout frames compared with the commit before in 42 cases with no difference. Eleven commands, a paste, an image dropped, a second tab's save, a note's file changed from outside and an accepted proposal during a new text's first edit: one undo step with words, none without, and what happened meanwhile kept once. The caption outline on the right side and square in 96 and 36 placements, the place along the edge stored, and unchanged outside layout frames.
+
+Kept as they are, each an open question for the owner if use shows it matters:
+
+- **A click on empty frame background that moves a pixel before release leaves the new card selected** when the new card landed under the pointer (Astra). Y47.8 says that press selects nothing; a click with no movement does select nothing. Nothing is lost and Esc or the next click clears it. The owner, asked on 11 December 2026: "I kind of want to leave this, it's not something we can call 'annoying' until it's in use". Not fixed.
+- **Double-clicking the card that a new text pushes down selects the new text and opens nothing** (both reviewers): the first press selects the card pressed, as Y47.8 says, and the second lands on the new card now under the pointer. Double-clicking the card where it now lies opens it. Y47.8 is about the press that ends the edit; following the card through a whole double-click would be a further rule. Dismissed in the light of the owner's answer above.
+- **The caption outline shows the dragged text at its present width beside the picture at its present size** (both reviewers). In a narrow column the picture then shrinks and the caption wraps so that the pair fits its place (Y49 point 3), so the outline can reach over the next column and the caption land narrower. Side and squareness are right, which is what Y49.7 asks. An outline of the fitted pair belongs with making room while you drag (Step 8c-3), if anywhere.
+
+Dismissed: a card left unpressable until a reload if Fabric's own search for what is under the pointer threw in the middle of the press (Astra; reached only by replacing that function in a test).
+
+Test gaps both reviewers found, closed by tests only: removing the line that switches a passed-over card back on, and removing the line that marks the board changed when a size is set mid-typing, each passed every committed test.
+
 #### N3. Every card of a note carries the same words in every undo step
 
 Replaces N2. N1 stands.
