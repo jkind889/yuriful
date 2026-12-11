@@ -79,10 +79,25 @@ export interface Placed {
   column?: number
 }
 
-/** Where a drop lands (rule M8): the position in the order, and in masonry the column to remember. */
+/**
+ * Where a drop lands (rules M8, L1, L2): the position among the cards not dragged, and in masonry the
+ * column to remember. `order` is given only when a two-column card needs the other cards in a new
+ * order (L2); `index` then counts in it.
+ */
 export interface Drop {
   index: number
   column?: number
+  order?: string[]
+}
+
+/**
+ * What is being dropped (rule L1): `ids` are the dragged cards that are in the frame's arrangement
+ * (none for something arriving from outside); `span` is 2 when exactly one card is dropped and it is
+ * two columns wide.
+ */
+export interface Dragged {
+  ids: readonly string[]
+  span?: 2
 }
 
 const isPositive = (n: number) => Number.isFinite(n) && n > 0
@@ -293,44 +308,136 @@ export function fitTilted(size: Size, angle: number, slotWidth: number): { scale
 }
 
 /**
- * Where something dropped at `point` goes in (rules M8 and Y12). `placed` is the frame arranged
- * without what is dropped. In masonry with every column showing: the column under the pointer (the
- * nearest when the pointer is in a gap or outside), before the first piece in that column whose middle
- * is below the pointer, a two-column piece counting for both its columns, or after the last; the
- * result names the column. Otherwise (Column, Rows, Grid, and masonry while too narrow): before or
- * after the place pointed at, or the nearest, by its upper or lower half (left or right half in Rows
- * and Grid), with no column. `0` in an empty frame.
+ * Where something dropped at `point` goes in (rules L1, L2, M8 and Y12). `placed` is the frame as it
+ * was arranged when the drag began, the dragged cards included; `dragged` names them (L1).
+ *
+ * While the pointer is inside a dragged card's own place, the drop goes back there: before the cards
+ * not dragged that stood after it, and in masonry with every column showing, in its column. Otherwise
+ * the place is found among the other cards where they stand, the dragged ones not counted. In masonry
+ * with every column showing: the column under the pointer (the nearest when the pointer is in a gap or
+ * outside), before the first card in that column whose middle is below the pointer, a two-column card
+ * counting for both its columns, or after the last; the result names the column. One two-column card
+ * looks at both the columns it will cover (L2). Otherwise (Column, Rows, Grid, and masonry while too
+ * narrow): before or after the place pointed at, or the nearest, by its upper or lower half (left or
+ * right half in Rows and Grid), with no column. `index` counts the cards not dragged; `0` in an empty
+ * frame.
  */
 export function dropAt(
   frame: LayoutFrame,
   settings: LayoutSettings,
   placed: readonly Placed[],
   point: Point,
+  dragged?: Dragged,
 ): Drop {
+  let columns: number | undefined
   if (settings.layout === 'masonry') {
-    const columns = safeColumns(settings.columns)
-    if (shownColumns(frame.width, columns) === columns) return dropInColumn(frame, columns, placed, point)
+    const wanted = safeColumns(settings.columns)
+    if (shownColumns(frame.width, wanted) === wanted) columns = wanted
+  }
+  const moving = new Set(dragged?.ids ?? [])
+
+  if (moving.size > 0) {
+    let before = 0
+    for (const p of placed) {
+      if (!moving.has(p.id)) {
+        before++
+        continue
+      }
+      if (!holds(p, point)) continue
+      if (columns === undefined) return { index: before }
+      // A place always reports its column here; should one not, the column its left edge is in.
+      return { index: before, column: p.column ?? pointedColumn(frame, columns, { x: p.left, y: point.y }) }
+    }
+  }
+
+  const others = moving.size > 0 ? placed.filter((p) => !moving.has(p.id)) : placed
+  if (columns !== undefined) {
+    if (dragged?.span === 2 && dragged.ids.length <= 1 && columns > 1) return dropWide(frame, columns, others, point)
+    return dropInColumn(frame, columns, others, point)
   }
   const vertical = settings.layout === 'column' || settings.layout === 'masonry'
-  return { index: indexByHalves(placed, vertical, point) }
+  return { index: indexByHalves(others, vertical, point) }
 }
+
+/** Whether a place holds the point, its edges included (places are at least `LAYOUT_GAP` apart). */
+const holds = (p: Placed, point: Point) =>
+  p.left <= point.x && point.x <= p.left + p.width && p.top <= point.y && point.y <= p.top + p.height
+
+/** The middle of column `column` of a masonry frame showing all its `columns`. */
+function columnMiddle(frame: LayoutFrame, columns: number, column: number): number {
+  const colW = columnWidth(frame.width, columns)
+  return frame.left + LAYOUT_PAD + column * (colW + LAYOUT_GAP) + colW / 2
+}
+
+/** Rule M8: the column under the pointer, the nearest when it is in a gap (split at its middle) or outside. */
+function pointedColumn(frame: LayoutFrame, columns: number, point: Point): number {
+  const step = columnWidth(frame.width, columns) + LAYOUT_GAP
+  const across = Math.floor((point.x - frame.left - LAYOUT_PAD + LAYOUT_GAP / 2) / step)
+  return Number.isFinite(across) ? Math.min(columns - 1, Math.max(0, across)) : 0
+}
+
+/** Whether a place covers the column whose middle is at `middle` (a two-column place covers both). */
+const coversMiddle = (p: Placed, middle: number) => p.left < middle && middle < p.left + p.width
 
 /** Rule M8 for a masonry frame showing all its `columns`. */
 function dropInColumn(frame: LayoutFrame, columns: number, placed: readonly Placed[], point: Point): Drop {
-  const colW = columnWidth(frame.width, columns)
-  const step = colW + LAYOUT_GAP
-  // The nearest column: a gap is split at its middle.
-  const across = Math.floor((point.x - frame.left - LAYOUT_PAD + LAYOUT_GAP / 2) / step)
-  const column = Number.isFinite(across) ? Math.min(columns - 1, Math.max(0, across)) : 0
-  const middle = frame.left + LAYOUT_PAD + column * step + colW / 2
+  const column = pointedColumn(frame, columns, point)
+  const middle = columnMiddle(frame, columns, column)
   let index = placed.length
   for (let i = 0; i < placed.length; i++) {
     const p = placed[i]!
-    if (!(p.left < middle && middle < p.left + p.width)) continue
+    if (!coversMiddle(p, middle)) continue
     if (p.top + p.height / 2 > point.y) return { index: i, column }
     index = i + 1
   }
   return { index, column }
+}
+
+/**
+ * Rule L2: one two-column card dropped in a masonry frame showing all its `columns` (two or more).
+ * It covers the pointed column and the one to its right, or to its left from the last column. A card
+ * of either column is above when its middle is at or above the pointer, below otherwise; the dropped
+ * card goes under every above card and over every below card. When a below card is stored before the
+ * last above card, one position cannot say that, so the other cards get a new order: the below cards
+ * stored before the last above card, with every card stored after one of them, up to that card, that
+ * shares a column with one, move to just after it, keeping their order. Cards that share a column
+ * never change order, so the others keep their places.
+ */
+function dropWide(frame: LayoutFrame, columns: number, others: readonly Placed[], point: Point): Drop {
+  const pointed = pointedColumn(frame, columns, point)
+  const column = pointed === columns - 1 ? pointed - 1 : pointed
+  const middles = Array.from({ length: columns }, (_, c) => columnMiddle(frame, columns, c))
+  let last = -1
+  let firstBelow = -1
+  const below: boolean[] = []
+  for (let i = 0; i < others.length; i++) {
+    const p = others[i]!
+    below.push(false)
+    if (!coversMiddle(p, middles[column]!) && !coversMiddle(p, middles[column + 1]!)) continue
+    if (p.top + p.height / 2 <= point.y) last = i
+    else {
+      below[i] = true
+      if (firstBelow < 0) firstBelow = i
+    }
+  }
+  if (firstBelow < 0) return { index: last >= 0 ? last + 1 : others.length, column }
+  if (firstBelow > last) return { index: firstBelow, column }
+
+  // A card joins the moved set when it is a below card before `last`, or when it shares a column with
+  // a card already moved before it. Membership depends only on earlier cards, so one pass settles it.
+  const taken = Array<boolean>(columns).fill(false)
+  const moved: boolean[] = []
+  for (let i = 0; i <= last; i++) {
+    const p = others[i]!
+    const covered = middles.map((m) => coversMiddle(p, m))
+    const joins = below[i]! || covered.some((c, k) => c && taken[k])
+    moved.push(joins)
+    if (joins) covered.forEach((c, k) => c && (taken[k] = true))
+  }
+  const stay = others.filter((_, i) => i <= last && !moved[i]).map((p) => p.id)
+  const go = others.filter((_, i) => i <= last && moved[i]).map((p) => p.id)
+  const after = others.slice(last + 1).map((p) => p.id)
+  return { index: stay.length, column, order: [...stay, ...go, ...after] }
 }
 
 /** Rule Y12: the halves rule, by the place holding the point or else the nearest. */

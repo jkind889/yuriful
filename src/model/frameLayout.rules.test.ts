@@ -17,16 +17,18 @@ import {
   shownColumns,
   spanFromWidth,
 } from './frameLayout.ts'
-import type { Fit, FrameLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from './frameLayout.ts'
+import type { Dragged, Drop, Fit, FrameLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from './frameLayout.ts'
 import {
   generateScene,
   makeAspectFit,
   makeTableFit,
+  referenceCovered,
   referenceMasonry,
   referenceRememberedMasonry,
   referenceRows,
+  referenceWideDrop,
 } from './frameLayout.testkit.ts'
-import type { SupportedLayout } from './frameLayout.testkit.ts'
+import type { GenerateSceneOptions, SupportedLayout } from './frameLayout.testkit.ts'
 import { createRng } from './opsRules.testkit.ts'
 
 const EPS = 1e-9
@@ -2159,6 +2161,576 @@ describe('M8: where a drop lands in masonry with every column showing', () => {
       const next = drop.index < placed.length && covers(placed[drop.index]!) ? placed[drop.index]!.id : undefined
       if (next !== undefined) expect(inColumn[at + 1]?.id, `${ctx} directly above ${next}`).toBe(next)
       else expect(at, `${ctx} last in its column`).toBe(inColumn.length - 1)
+    }
+  })
+})
+
+// ---- L1, L2: where a card lands (answered by the owner on 10 December 2026) -----------------
+
+/** The first way two arrangements differ to the last bit, or undefined when they are the same (cheaper than per-field expects in a sweep). */
+function firstDifference(actual: readonly Placed[], expected: readonly Placed[]): string | undefined {
+  if (actual.length !== expected.length) return `count ${actual.length} vs ${expected.length}`
+  for (let i = 0; i < expected.length; i++) {
+    const a = actual[i]!
+    const e = expected[i]!
+    for (const key of ['id', 'left', 'top', 'width', 'height', 'column'] as const) {
+      if (a[key] !== e[key]) return `[${i}] ${key} ${String(a[key])} vs ${String(e[key])}`
+    }
+  }
+  return undefined
+}
+
+const insertAt = <T,>(list: readonly T[], index: number, item: T): T[] => [...list.slice(0, index), item, ...list.slice(index)]
+const centreOf = (p: Placed) => ({ x: p.left + p.width / 2, y: p.top + p.height / 2 })
+const holds = (p: Placed, point: { x: number; y: number }) =>
+  p.left <= point.x && point.x <= p.left + p.width && p.top <= point.y && point.y <= p.top + p.height
+
+/** Points inside a place: its centre, just inside two corners, and one the rng picks. */
+function pointsInside(p: Placed, rng: ReturnType<typeof createRng>): { x: number; y: number }[] {
+  return [
+    centreOf(p),
+    { x: p.left + 1, y: p.top + 1 },
+    { x: p.left + p.width - 1, y: p.top + p.height - 1 },
+    { x: p.left + rng.next() * p.width, y: p.top + rng.next() * p.height },
+  ]
+}
+
+/** The first question of the landing drawings: two columns, A tall over a short B in column 0. */
+const Q1_PIECES: LayoutPiece[] = [
+  { id: 'A', aspect: 0.62, column: 0 },
+  { id: 'B', aspect: 1.9, column: 0 },
+  { id: 'C', aspect: 1.3, column: 0 },
+  { id: 'D', aspect: 1.1, column: 1 },
+  { id: 'E', aspect: 1.5, column: 1 },
+]
+const Q1_FRAME: LayoutFrame = { left: 28, top: 40, width: 300, height: 600 }
+
+/** Column and Rows frames with a tall (Column) or wide (Rows) A followed by a short or narrow B. */
+const COLUMN_AB: LayoutPiece[] = [
+  { id: 'A', aspect: 0.5 },
+  { id: 'B', aspect: 3 },
+  { id: 'C', aspect: 1 },
+]
+const ROWS_AB: LayoutPiece[] = [
+  { id: 'A', aspect: 2.2 },
+  { id: 'B', aspect: 0.6 },
+  { id: 'C', aspect: 1 },
+]
+const AB_FRAME: LayoutFrame = { left: -60, top: 25, width: 420, height: 500 }
+
+describe('L1: a drop is judged against the frame as it stood when the drag began', () => {
+  const column: LayoutSettings = { layout: 'column', columns: 1, rowHeight: 120 }
+  const rows: LayoutSettings = { layout: 'rows', columns: 1, rowHeight: 100 }
+  const masonry = MASONRY(2)
+
+  it('L1.1: a pointer anywhere inside the dragged card\'s own place puts it back: the non-dragged cards before it, and its column in masonry', () => {
+    const rng = createRng(11)
+    const cases: [string, LayoutFrame, LayoutSettings, LayoutPiece[]][] = [
+      ['column', AB_FRAME, column, COLUMN_AB],
+      ['rows', AB_FRAME, rows, ROWS_AB],
+      ['masonry', Q1_FRAME, masonry, Q1_PIECES],
+      ['masonry too narrow', HALVES_FRAME, MASONRY(3), Q1_PIECES],
+    ]
+    for (const [label, frame, settings, pieces] of cases) {
+      const placed = arrange(frame, settings, pieces, makeAspectFit(pieces))
+      for (let i = 0; i < placed.length; i++) {
+        const p = placed[i]!
+        for (const point of pointsInside(p, rng)) {
+          const drop = dropAt(frame, settings, placed, point, { ids: [p.id] })
+          const expected: Drop = p.column === undefined ? { index: i } : { index: i, column: p.column }
+          expect(drop, `${label} ${p.id} at (${point.x.toFixed(1)}, ${point.y.toFixed(1)})`).toStrictEqual(expected)
+        }
+      }
+    }
+  })
+
+  it('L1.1: several dragged together go to the place of the dragged card the pointer is in, counting only the cards not dragged', () => {
+    const pieces: LayoutPiece[] = ['a', 'X', 'b', 'Y', 'c'].map((id) => ({ id, aspect: 1.4 }))
+    const placed = arrange(AB_FRAME, column, pieces, makeAspectFit(pieces))
+    const dragged: Dragged = { ids: ['X', 'Y'] }
+    expect(dropAt(AB_FRAME, column, placed, centreOf(placed[1]!), dragged)).toStrictEqual({ index: 1 })
+    expect(dropAt(AB_FRAME, column, placed, centreOf(placed[3]!), dragged)).toStrictEqual({ index: 2 })
+    // In masonry the column comes from the card the pointer is in.
+    const m = arrange(Q1_FRAME, masonry, Q1_PIECES, makeAspectFit(Q1_PIECES))
+    expect(dropAt(Q1_FRAME, masonry, m, centreOf(m[3]!), { ids: ['B', 'D'] })).toStrictEqual({ index: 2, column: 1 })
+    expect(dropAt(Q1_FRAME, masonry, m, centreOf(m[1]!), { ids: ['B', 'D'] })).toStrictEqual({ index: 1, column: 0 })
+  })
+
+  it('L1.2: outside its own place the dragged card is not the nearest place, and in masonry it does not cover its column', () => {
+    // Column: the pointer is beside B, outside the frame; with B not counted, the nearest is C (closer than A).
+    const pieces: LayoutPiece[] = [
+      { id: 'A', aspect: 1 },
+      { id: 'B', aspect: 4 },
+      { id: 'C', aspect: 1 },
+    ]
+    const placed = arrange(AB_FRAME, column, pieces, makeAspectFit(pieces))
+    const b = placed[1]!
+    const beside = { x: b.left + b.width + 300, y: b.top + b.height * 0.9 }
+    // Measured among A and C as they stand: C's upper half is nearest.
+    expect(dropAt(AB_FRAME, column, placed, beside, { ids: ['B'] })).toStrictEqual({ index: 1 })
+    // Without dragged the same point is judged by B itself (lower half): after B.
+    expect(dropAt(AB_FRAME, column, placed, beside)).toStrictEqual({ index: 2 })
+
+    // Masonry: the pointer is in column 0 in the gap beside B's lower half; B does not cover column 0, so C is first below.
+    const m = arrange(Q1_FRAME, masonry, Q1_PIECES, makeAspectFit(Q1_PIECES))
+    const mb = m[1]!
+    const inGap = { x: mb.left + mb.width + 2, y: mb.top + mb.height * 0.8 }
+    expect(holds(mb, inGap)).toBe(false)
+    expect(dropAt(Q1_FRAME, masonry, m, inGap, { ids: ['B'] })).toStrictEqual({ index: 1, column: 0 })
+    expect(dropAt(Q1_FRAME, masonry, m, inGap)).toStrictEqual({ index: 2, column: 0 })
+  })
+
+  it('L1.3: the index counts the cards not dragged, so the caller removes the dragged ones and inserts there', () => {
+    const pieces: LayoutPiece[] = ['A', 'B', 'C', 'D'].map((id) => ({ id, aspect: 1.5 }))
+    const placed = arrange(AB_FRAME, column, pieces, makeAspectFit(pieces))
+    const d = placed[3]!
+    expect(dropAt(AB_FRAME, column, placed, { x: d.left + 5, y: d.top + d.height * 0.9 }, { ids: ['A'] })).toStrictEqual({ index: 3 })
+    expect(dropAt(AB_FRAME, column, placed, { x: d.left + 5, y: d.top + d.height * 0.9 }, { ids: ['A', 'B'] })).toStrictEqual({ index: 2 })
+    expect(dropAt(AB_FRAME, column, placed, { x: d.left + 5, y: d.top + 5000 }, { ids: ['A', 'B', 'C'] })).toStrictEqual({ index: 1 })
+    // Ids that are not in the frame change nothing.
+    expect(dropAt(AB_FRAME, column, placed, { x: d.left + 5, y: d.top + d.height * 0.9 }, { ids: ['elsewhere'] })).toStrictEqual({ index: 4 })
+  })
+
+  describe('L1.4: a tall card picked up and let go a few units away stays first; it passes the short card under it only past that card\'s middle as it stood', () => {
+    const cases: [string, LayoutFrame, LayoutSettings, LayoutPiece[], 'x' | 'y'][] = [
+      ['column', AB_FRAME, column, COLUMN_AB, 'y'],
+      ['masonry', Q1_FRAME, masonry, Q1_PIECES, 'y'],
+      ['rows (left and right)', AB_FRAME, rows, ROWS_AB, 'x'],
+    ]
+    for (const [label, frame, settings, pieces, axis] of cases) {
+      it(`L1.4: ${label}`, () => {
+        const placed = arrange(frame, settings, pieces, makeAspectFit(pieces))
+        const [a, b] = placed as [Placed, Placed]
+        if (axis === 'y') {
+          expect(a.height, 'A is the tall one').toBeGreaterThan(2 * b.height)
+          expect(b.top, 'B is under A').toBeGreaterThan(a.top + a.height)
+        } else {
+          expect(a.top, 'A and B share a row').toBe(b.top)
+          expect(a.width, 'A is the wide one').toBeGreaterThan(2 * b.width)
+        }
+        const col = (c: number | undefined) => (c === undefined ? {} : { column: c })
+        const at = (p: Placed, along: number) =>
+          axis === 'y' ? { x: p.left + p.width / 2, y: p.top + p.height / 2 + along } : { x: p.left + p.width / 2 + along, y: p.top + p.height / 2 }
+
+        // A picked up by its middle and let go a few units away: back where it was.
+        const nudged = { x: a.left + a.width / 2 + 5, y: a.top + a.height / 2 + 7 }
+        const stays = dropAt(frame, settings, placed, nudged, { ids: ['A'] })
+        expect(stays, 'A nudged').toStrictEqual({ index: 0, ...col(a.column) })
+        const others = pieces.filter((p) => p.id !== 'A')
+        const back = insertAt(others, stays.index, { ...pieces[0]!, ...col(stays.column) })
+        expectPlacedBitIdentical(arrange(frame, settings, back, makeAspectFit(pieces)), placed, `${label} A put back`)
+
+        // Downward: before B's middle A stays first; past it, A goes after B.
+        expect(dropAt(frame, settings, placed, at(b, -1), { ids: ['A'] }), 'just before B\'s middle').toStrictEqual({ index: 0, ...col(b.column) })
+        expect(dropAt(frame, settings, placed, at(b, 1), { ids: ['A'] }), 'just past B\'s middle').toStrictEqual({ index: 1, ...col(b.column) })
+
+        // Upward: B nudged stays second; it passes A only above A's middle.
+        expect(dropAt(frame, settings, placed, { x: b.left + b.width / 2 - 3, y: b.top + b.height / 2 - 4 }, { ids: ['B'] }), 'B nudged').toStrictEqual({
+          index: 1,
+          ...col(b.column),
+        })
+        expect(dropAt(frame, settings, placed, at(a, 1), { ids: ['B'] }), 'just past A\'s middle from below').toStrictEqual({ index: 1, ...col(a.column) })
+        expect(dropAt(frame, settings, placed, at(a, -1), { ids: ['B'] }), 'just above A\'s middle').toStrictEqual({ index: 0, ...col(a.column) })
+      })
+    }
+  })
+
+  /** A frame arranged as it stands, with remembered columns stored in masonry so re-inserting reproduces it. */
+  function standing(scene: ReturnType<typeof generateScene>) {
+    const first = arrange(scene.frame, scene.settings, scene.pieces, scene.aspectFit)
+    const stored = withColumns(scene.pieces, first.map((p) => p.column))
+    const placed = arrange(scene.frame, scene.settings, stored, scene.aspectFit)
+    return { stored, placed }
+  }
+
+  const SWEEP_LAYOUTS: [string, GenerateSceneOptions][] = [
+    ['column', { layout: 'column' }],
+    ['rows', { layout: 'rows' }],
+    ['masonry', { layout: 'masonry' }],
+    ['masonry too narrow', { layout: 'masonry', width: 'narrow' }],
+  ]
+
+  /**
+   * A point just before (`-1`) or just after (`+1`) the middle of place `j`, along the layout's axis. In
+   * masonry with every column showing it is over the middle of j's (left) column.
+   */
+  function middlePoint(scene: ReturnType<typeof generateScene>, j: Placed, side: -1 | 1) {
+    if (scene.settings.layout === 'rows') return { x: j.left + j.width / 2 + side, y: j.top + j.height / 2 }
+    if (j.column === undefined) return { x: j.left + j.width / 2, y: j.top + j.height / 2 + side }
+    return { x: j.left + columnWidth(scene.frame.width, scene.settings.columns) / 2, y: j.top + j.height / 2 + side }
+  }
+
+  /**
+   * What `middlePoint` gives with the dragged cards left out (`others`, where they stood): by halves, or
+   * in masonry with every column showing by M8 in j's column, where the next card of that column in the
+   * order is the first whose middle is below the pointer.
+   */
+  function expectedAtMiddle(scene: ReturnType<typeof generateScene>, others: readonly Placed[], j: Placed, side: -1 | 1): Drop {
+    const at = others.indexOf(j)
+    if (j.column === undefined) return { index: side < 0 ? at : at + 1 }
+    if (side < 0) return { index: at, column: j.column }
+    const x = middlePoint(scene, j, side).x
+    const next = others.findIndex((p, i) => i > at && p.left < x && x < p.left + p.width)
+    return { index: next >= 0 ? next : at + 1, column: j.column }
+  }
+
+  it('L1: across 200 seeds per layout, every card dragged on its own: inside its place it goes back to the same arrangement, and beside other cards\' middles it lands by them as they stood', () => {
+    let wideChecked = 0
+    for (const [label, options] of SWEEP_LAYOUTS) {
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        const scene = generateScene(seed, { ...options, maxPieces: 14 })
+        const masonryFits = scene.settings.layout === 'masonry' && options.width !== 'narrow'
+        const { stored, placed } = standing(scene)
+        const rng = createRng(seed * 31 + 5)
+        for (let d = 0; d < placed.length; d++) {
+          const mine = placed[d]!
+          const wide = masonryFits && scene.settings.columns > 1 && stored[d]!.span === 2
+          const dragged: Dragged = wide ? { ids: [mine.id], span: 2 } : { ids: [mine.id] }
+          const others = placed.filter((p) => p.id !== mine.id)
+          const othersStored = stored.filter((p) => p.id !== mine.id)
+          const ctx = `${label} seed ${seed} dragging ${mine.id}`
+
+          const home: Drop = mine.column === undefined ? { index: d } : { index: d, column: mine.column }
+          for (const point of pointsInside(mine, rng)) {
+            expect(dropAt(scene.frame, scene.settings, placed, point, dragged), `${ctx} inside its place`).toStrictEqual(home)
+          }
+          const back = insertAt(othersStored, home.index, home.column === undefined ? stored[d]! : { ...stored[d]!, column: home.column })
+          expect(firstDifference(arrange(scene.frame, scene.settings, back, scene.aspectFit), placed), `${ctx} put back`).toBeUndefined()
+
+          for (const j of others) {
+            if (scene.settings.layout === 'rows' ? j.width < 4 : j.height < 4) continue
+            for (const side of [-1, 1] as const) {
+              const point = middlePoint(scene, j, side)
+              const drop = dropAt(scene.frame, scene.settings, placed, point, dragged)
+              const where = `${ctx} at ${j.id}'s middle ${side < 0 ? '-' : '+'} 1`
+              if (wide) {
+                const ref = referenceWideDrop(scene.frame, scene.settings.columns, others, point)
+                expect(drop, where).toStrictEqual(ref.order ? { index: ref.index, column: ref.column, order: ref.order } : { index: ref.index, column: ref.column })
+                wideChecked++
+              } else {
+                expect(drop, where).toStrictEqual(expectedAtMiddle(scene, others, j, side))
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(wideChecked, 'two-column cards dragged from inside were checked').toBeGreaterThan(100)
+  })
+
+  it('L1: across 200 seeds per layout, two or three cards dragged together: inside any of their places they go to that place, and beside other cards\' middles they land by those cards as they stood', () => {
+    for (const [label, options] of SWEEP_LAYOUTS) {
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        const scene = generateScene(seed, { ...options, minPieces: 3, maxPieces: 14 })
+        const { placed } = standing(scene)
+        const rng = createRng(seed * 17 + 9)
+        const count = Math.min(placed.length - 1, rng.int(2, 3))
+        const pool = placed.map((p) => p.id)
+        const ids: string[] = []
+        while (ids.length < count) {
+          const id = rng.pick(pool)
+          if (!ids.includes(id)) ids.push(id)
+        }
+        // A two-column card among them changes nothing: several land by the existing rules (L2.7).
+        const dragged: Dragged = { ids }
+        const moving = new Set(ids)
+        const others = placed.filter((p) => !moving.has(p.id))
+        const ctx = `${label} seed ${seed} dragging ${ids.join(', ')}`
+        for (let d = 0; d < placed.length; d++) {
+          const p = placed[d]!
+          if (!moving.has(p.id)) continue
+          const before = placed.slice(0, d).filter((q) => !moving.has(q.id)).length
+          for (const point of pointsInside(p, rng)) {
+            const drop = dropAt(scene.frame, scene.settings, placed, point, dragged)
+            expect(drop, `${ctx} inside ${p.id}`).toStrictEqual(p.column === undefined ? { index: before } : { index: before, column: p.column })
+          }
+        }
+        for (const j of others) {
+          if (scene.settings.layout === 'rows' ? j.width < 4 : j.height < 4) continue
+          for (const side of [-1, 1] as const) {
+            const drop = dropAt(scene.frame, scene.settings, placed, middlePoint(scene, j, side), dragged)
+            expect(drop, `${ctx} at ${j.id}'s middle ${side}`).toStrictEqual(expectedAtMiddle(scene, others, j, side))
+          }
+        }
+      }
+    }
+  })
+})
+
+// The second question of the landing drawings: three columns; A, B, C remember column 1, D and E
+// column 2, and F, dragged into the empty left column last, column 0.
+const Q2_PIECES: LayoutPiece[] = [
+  { id: 'A', aspect: 1.3, column: 1 },
+  { id: 'B', aspect: 0.9, column: 1 },
+  { id: 'C', aspect: 1.5, column: 1 },
+  { id: 'D', aspect: 1.1, column: 2 },
+  { id: 'E', aspect: 1.4, column: 2 },
+  { id: 'F', aspect: 1.2, column: 0 },
+]
+const WIDE: Dragged = { ids: [], span: 2 }
+
+describe('L2: a two-column card dropped in masonry looks at both its columns', () => {
+  const settings = MASONRY(3)
+
+  it('L2.1: the card covers the pointed column and the one to its right, or to its left from the last column, and remembers the left one', () => {
+    for (let c = 0; c < 3; c++) {
+      const x = DX0 + c * DSTEP + DCOL / 2
+      expect(dropAt(DROP_FRAME, settings, [], { x, y: DY0 }, WIDE), `empty, column ${c}`).toStrictEqual({ index: 0, column: c === 2 ? 1 : c })
+    }
+    // From the last column the pair is columns 1 and 2, so a card above the pointer in column 1 counts.
+    const pieces: LayoutPiece[] = [
+      { id: 'p', aspect: 2, column: 1 },
+      { id: 'q', aspect: 1, column: 0 },
+    ]
+    const placed = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    const below = { x: DX0 + 2 * DSTEP + DCOL / 2, y: placed[0]!.top + placed[0]!.height + 30 }
+    expect(dropAt(DROP_FRAME, settings, placed, below, WIDE)).toStrictEqual({ index: 1, column: 1 })
+    // The same point without span looks at column 2 alone, which is empty: the end.
+    expect(dropAt(DROP_FRAME, settings, placed, below)).toStrictEqual({ index: 2, column: 2 })
+    // Pointing past the frame's right edge also takes the last column, so the pair is columns 1 and 2.
+    expect(dropAt(DROP_FRAME, settings, placed, { x: rightOf(DROP_FRAME) + 100, y: below.y }, WIDE)).toStrictEqual({ index: 1, column: 1 })
+  })
+
+  it('L2.2, L2.3: cards of either column count, a two-column card once; the index is before the first below, after the last above, or the end', () => {
+    // Column 0: a (short). Columns 0 and 1: wide w. Column 1: b. Column 2: c, which never counts for the pair 0 and 1.
+    const pieces: LayoutPiece[] = [
+      { id: 'a', aspect: 2, column: 0 },
+      { id: 'c', aspect: 0.5, column: 2 },
+      { id: 'w', aspect: 3, span: 2, column: 0 },
+      { id: 'b', aspect: 1, column: 1 },
+    ]
+    const placed = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    const [a, , w, b] = placed as [Placed, Placed, Placed, Placed]
+    const x = DX0 + DCOL / 2
+    // Above everything: before a, the first card of the pair.
+    expect(dropAt(DROP_FRAME, settings, placed, { x, y: a.top - 50 }, WIDE)).toStrictEqual({ index: 0, column: 0 })
+    // Past a's middle: before w, the first below; c, in column 2, does not count for columns 0 and 1.
+    expect(dropAt(DROP_FRAME, settings, placed, { x, y: a.top + a.height * 0.75 }, WIDE)).toStrictEqual({ index: 2, column: 0 })
+    // Past w's middle: w is above (once, though it covers both); b is below.
+    expect(dropAt(DROP_FRAME, settings, placed, { x, y: w.top + w.height * 0.75 }, WIDE)).toStrictEqual({ index: 3, column: 0 })
+    // Past everything: after b, the last above.
+    expect(dropAt(DROP_FRAME, settings, placed, { x, y: b.top + b.height + 100 }, WIDE)).toStrictEqual({ index: 4, column: 0 })
+    // Pair 1 and 2 with only column 2's c above the pointer and nothing of column 1 below: after c.
+    const onlyC: LayoutPiece[] = [{ id: 'a', aspect: 2, column: 0 }, { id: 'c', aspect: 0.5, column: 2 }, { id: 'd', aspect: 1, column: 0 }]
+    const pc = arrange(DROP_FRAME, settings, onlyC, makeAspectFit(onlyC))
+    expect(dropAt(DROP_FRAME, settings, pc, { x: DX0 + DSTEP + DCOL / 2, y: pc[1]!.top + pc[1]!.height + 10 }, WIDE)).toStrictEqual({ index: 2, column: 1 })
+    // No card in either column: the end.
+    const leftOnly: LayoutPiece[] = [{ id: 'a', aspect: 1, column: 0 }, { id: 'd', aspect: 1, column: 0 }]
+    const pl = arrange(DROP_FRAME, settings, leftOnly, makeAspectFit(leftOnly))
+    expect(dropAt(DROP_FRAME, settings, pl, { x: DX0 + 2 * DSTEP + 10, y: DY0 }, WIDE)).toStrictEqual({ index: 2, column: 1 })
+  })
+
+  it('L2.4, L2.5: a below card stored before an above card of the other column moves to just after the dropped card\'s place, and index counts in the new order', () => {
+    // X (column 1, tall) is stored before U (column 0, short). The pointer is under U's middle and above X's.
+    const pieces: LayoutPiece[] = [
+      { id: 'X', aspect: 0.6, column: 1 },
+      { id: 'U', aspect: 2, column: 0 },
+      { id: 'V', aspect: 1, column: 2 },
+    ]
+    const placed = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    const u = placed[1]!
+    const point = { x: DX0 + DCOL / 2, y: u.top + u.height * 0.75 }
+    const drop = dropAt(DROP_FRAME, settings, placed, point, WIDE)
+    expect(drop).toStrictEqual({ index: 1, column: 0, order: ['U', 'X', 'V'] })
+    // Arranged: W under U, X under W, V where it was.
+    const byId = new Map(pieces.map((p) => [p.id, p]))
+    const W: LayoutPiece = { id: 'W', aspect: 2.2, span: 2, column: drop.column }
+    const after = arrange(DROP_FRAME, settings, insertAt(drop.order!.map((id) => byId.get(id)!), drop.index, W), makeAspectFit([...pieces, W]))
+    const at = new Map(after.map((p) => [p.id, p]))
+    expect(at.get('W')!.top).toBeCloseTo(u.top + u.height + LAYOUT_GAP, 9)
+    expect(at.get('X')!.top).toBeCloseTo(at.get('W')!.top + at.get('W')!.height + LAYOUT_GAP, 9)
+    expect(at.get('V')).toEqual(placed[2])
+  })
+
+  it('L2.5: order is absent when nothing needs moving', () => {
+    const pieces: LayoutPiece[] = [
+      { id: 'U', aspect: 2, column: 0 },
+      { id: 'X', aspect: 0.6, column: 1 },
+    ]
+    const placed = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    const u = placed[0]!
+    const drop = dropAt(DROP_FRAME, settings, placed, { x: DX0 + DCOL / 2, y: u.top + u.height * 0.75 }, WIDE)
+    expect(drop).toStrictEqual({ index: 1, column: 0 })
+    expect('order' in drop).toBe(false)
+  })
+
+  it('L2.7: several cards dropped together, a two-column card in a frame too narrow for its columns, and a one-column frame land by the existing rules with no order', () => {
+    const pieces: LayoutPiece[] = [
+      { id: 'X', aspect: 0.6, column: 1 },
+      { id: 'U', aspect: 2, column: 0 },
+    ]
+    const placed = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    const u = placed[1]!
+    const point = { x: DX0 + DCOL / 2, y: u.top + u.height * 0.75 }
+    expect(dropAt(DROP_FRAME, settings, placed, point, { ids: ['p', 'q'], span: 2 })).toStrictEqual(dropAt(DROP_FRAME, settings, placed, point))
+    expect(dropAt(DROP_FRAME, settings, placed, point, { ids: ['p', 'q'], span: 2 })).toStrictEqual({ index: 2, column: 0 })
+    const narrow = arrange(HALVES_FRAME, settings, pieces, makeAspectFit(pieces))
+    for (const p of narrow) {
+      for (const at of [{ x: p.left + 3, y: p.top + 3 }, { x: p.left + p.width - 3, y: p.top + p.height - 3 }]) {
+        expect(dropAt(HALVES_FRAME, settings, narrow, at, WIDE)).toStrictEqual(dropAt(HALVES_FRAME, settings, narrow, at))
+      }
+    }
+    const one = arrange(DROP_FRAME, MASONRY(1), pieces, makeAspectFit(pieces))
+    for (const p of one) {
+      const at = { x: p.left + 10, y: p.top + p.height * 0.3 }
+      expect(dropAt(DROP_FRAME, MASONRY(1), one, at, WIDE)).toStrictEqual(dropAt(DROP_FRAME, MASONRY(1), one, at))
+    }
+  })
+
+  it('L2.8: fixture — landing questions scene 2 option A: W let go over the upper part of F takes the top of columns 0 and 1; F, and A, B, C, go under it; D and E stay', () => {
+    const placed = arrange(DROP_FRAME, settings, Q2_PIECES, makeAspectFit(Q2_PIECES))
+    expect(placed.map((p) => p.column)).toEqual([1, 1, 1, 2, 2, 0])
+    const f = placed[5]!
+    const point = { x: f.left + f.width * 0.55, y: f.top + f.height * 0.3 }
+    const drop = dropAt(DROP_FRAME, settings, placed, point, WIDE)
+    expect(drop.column).toBe(0)
+    const W: LayoutPiece = { id: 'W', aspect: 2.2, span: 2, column: drop.column }
+    const byId = new Map(Q2_PIECES.map((p) => [p.id, p]))
+    const order = drop.order ?? Q2_PIECES.map((p) => p.id)
+    const after = arrange(DROP_FRAME, settings, insertAt(order.map((id) => byId.get(id)!), drop.index, W), makeAspectFit([...Q2_PIECES, W]))
+    const at = new Map(after.map((p) => [p.id, p]))
+    const w = at.get('W')!
+    const hW = (2 * DCOL + LAYOUT_GAP) / 2.2
+    expect(w).toMatchObject({ left: DX0, top: DY0, column: 0 })
+    expect(w.height).toBeCloseTo(hW, 9)
+    expect(at.get('F')).toMatchObject({ left: DX0, column: 0 })
+    expect(at.get('F')!.top).toBeCloseTo(DY0 + hW + LAYOUT_GAP, 9)
+    let y = DY0 + hW + LAYOUT_GAP
+    for (const id of ['A', 'B', 'C']) {
+      expect(at.get(id), id).toMatchObject({ left: DX0 + DSTEP, column: 1 })
+      expect(at.get(id)!.top, `${id} under W`).toBeCloseTo(y, 9)
+      y = y + at.get(id)!.height + LAYOUT_GAP
+    }
+    expect(at.get('D')).toEqual(placed[3])
+    expect(at.get('E')).toEqual(placed[4])
+  })
+
+  it('L2.9: linked — X (columns 1 and 2) stored before Q (column 2, under X) and U (column 0): W on columns 0 and 1 under U\'s middle and over X\'s lands U, W, X, Q, and Q stays under X', () => {
+    const pieces: LayoutPiece[] = [
+      { id: 'X', aspect: 1, span: 2, column: 1 },
+      { id: 'Q', aspect: 1.2, column: 2 },
+      { id: 'U', aspect: 2, column: 0 },
+    ]
+    const placed = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    const [x, q, u] = placed as [Placed, Placed, Placed]
+    expect(x).toMatchObject({ top: DY0, column: 1 })
+    expect(q.top).toBeGreaterThan(x.top + x.height)
+    expect(u).toMatchObject({ top: DY0, column: 0 })
+    const point = { x: DX0 + DCOL / 2, y: (u.top + u.height / 2 + x.top + x.height / 2) / 2 }
+    expect(point.y).toBeGreaterThan(u.top + u.height / 2)
+    expect(point.y).toBeLessThan(x.top + x.height / 2)
+    const drop = dropAt(DROP_FRAME, settings, placed, point, WIDE)
+    expect(drop).toStrictEqual({ index: 1, column: 0, order: ['U', 'X', 'Q'] })
+    const byId = new Map(pieces.map((p) => [p.id, p]))
+    const W: LayoutPiece = { id: 'W', aspect: 2.2, span: 2, column: 0 }
+    const after = arrange(DROP_FRAME, settings, insertAt(drop.order!.map((id) => byId.get(id)!), drop.index, W), makeAspectFit([...pieces, W]))
+    const at = new Map(after.map((p) => [p.id, p]))
+    expect(at.get('W')!.top).toBeCloseTo(u.top + u.height + LAYOUT_GAP, 9)
+    expect(at.get('X')!.top).toBeGreaterThanOrEqual(at.get('W')!.top + at.get('W')!.height + LAYOUT_GAP - EPS)
+    expect(at.get('Q')!.top).toBeCloseTo(at.get('X')!.top + at.get('X')!.height + LAYOUT_GAP, 9)
+    expect(at.get('Q')!.column).toBe(2)
+  })
+
+  it('L1.1 before L2: a two-column card let go inside its own place goes back there with its column and no order', () => {
+    const pieces: LayoutPiece[] = [
+      { id: 'U', aspect: 2, column: 0 },
+      { id: 'X', aspect: 0.6, column: 1 },
+      { id: 'W', aspect: 2.2, span: 2, column: 0 },
+    ]
+    const placed = arrange(DROP_FRAME, settings, pieces, makeAspectFit(pieces))
+    const w = placed[2]!
+    for (const point of pointsInside(w, createRng(3))) {
+      expect(dropAt(DROP_FRAME, settings, placed, point, { ids: ['W'], span: 2 })).toStrictEqual({ index: 2, column: 0 })
+    }
+  })
+
+  it('L2.6: across 200 seeds of remembered-column frames, a two-column card dropped from outside or from inside lands as the rule says, and any order keeps every card in its place', () => {
+    let ordered = 0
+    let grown = 0
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const columns = 2 + (seed % 5)
+      const scene = generateScene(seed, { layout: 'masonry', columns, maxPieces: 18 })
+      const remembered = rememberSome(scene.pieces, columns, seed)
+      const first = arrange(scene.frame, scene.settings, remembered, scene.aspectFit)
+      const stored = withColumns(remembered, first.map((p) => p.column))
+      const placed = arrange(scene.frame, scene.settings, stored, scene.aspectFit)
+      const storedById = new Map(stored.map((p) => [p.id, p]))
+      const reach = reachOf(scene.frame, placed)
+      const rng = createRng(seed * 53 + 1)
+      const wides = stored.filter((p) => p.span === 2)
+
+      for (let t = 0; t < 8; t++) {
+        const point = {
+          x: scene.frame.left - 30 + rng.next() * (scene.frame.width + 60),
+          y: scene.frame.top - 30 + rng.next() * (reach.height + 60),
+        }
+        const inside = t % 2 === 1 && wides.length > 0 ? rng.pick(wides) : undefined
+        const mine = inside ? placed.find((p) => p.id === inside.id)! : undefined
+        if (mine && holds(mine, point)) continue
+        const W: LayoutPiece = inside ?? { id: 'W', aspect: rng.pick([1.5, 2.2, 3, 0.9]), span: 2 }
+        const others = placed.filter((p) => p.id !== W.id)
+        const othersIds = others.map((p) => p.id)
+        const ctx = `seed ${seed} pointer ${t} (${inside ? `${W.id} from inside` : 'from outside'})`
+
+        const drop = dropAt(scene.frame, scene.settings, placed, point, { ids: inside ? [W.id] : [], span: 2 })
+        const ref = referenceWideDrop(scene.frame, columns, others, point)
+        expect(drop, ctx).toStrictEqual(ref.order ? { index: ref.index, column: ref.column, order: ref.order } : { index: ref.index, column: ref.column })
+
+        const order = drop.order ?? othersIds
+        if (drop.order) {
+          ordered++
+          // A permutation of the cards not dragged.
+          expect([...drop.order].sort(), `${ctx} permutation`).toEqual([...othersIds].sort())
+          // Any two cards sharing a column keep their order.
+          const pos = new Map(drop.order.map((id, i) => [id, i]))
+          for (let i = 0; i < others.length; i++) {
+            for (let j = i + 1; j < others.length; j++) {
+              const ci = referenceCovered(scene.frame, columns, others[i]!)
+              const cj = referenceCovered(scene.frame, columns, others[j]!)
+              if (ci.some((c) => cj.includes(c))) expect(pos.get(others[i]!.id)!, `${ctx} ${others[i]!.id} before ${others[j]!.id}`).toBeLessThan(pos.get(others[j]!.id)!)
+            }
+          }
+          // The moved set grew past the below cards it started from.
+          const k = othersIds.indexOf(drop.order[drop.index - 1]!)
+          const startSet = othersIds.filter((id, i) => i < k && ref.below.includes(id))
+          if (drop.order.length - drop.index - (othersIds.length - k - 1) > startSet.length) grown++
+        }
+
+        // Arranged in `order` without the dropped card, every card keeps the place it has in the frame closed up
+        // (from outside: exactly the place it has in `placed`).
+        const closed = arrange(scene.frame, scene.settings, othersIds.map((id) => storedById.get(id)!), scene.aspectFit)
+        const reordered = arrange(scene.frame, scene.settings, order.map((id) => storedById.get(id)!), scene.aspectFit)
+        const closedById = new Map(closed.map((p) => [p.id, p]))
+        for (const p of reordered) expect(p, `${ctx} ${p.id} keeps its place`).toStrictEqual(closedById.get(p.id))
+        if (!inside) for (const p of placed) expect(closedById.get(p.id), `${ctx} ${p.id} as in placed`).toStrictEqual(p)
+
+        // With the dropped card inserted, above cards end over it and below cards under it.
+        const withW = insertAt(order.map((id) => storedById.get(id)!), drop.index, { ...W, column: drop.column })
+        const after = arrange(scene.frame, scene.settings, withW, makeAspectFit([...stored, W]))
+        const w = after[drop.index]!
+        expect(w.id, ctx).toBe(W.id)
+        expect(w.column, `${ctx} column`).toBe(drop.column)
+        const at = new Map(after.map((p) => [p.id, p]))
+        for (const id of ref.above) expect(at.get(id)!.top + at.get(id)!.height, `${ctx} ${id} above`).toBeLessThanOrEqual(w.top + EPS)
+        for (const id of ref.below) expect(at.get(id)!.top, `${ctx} ${id} below`).toBeGreaterThanOrEqual(w.top + w.height - EPS)
+      }
+    }
+    expect(ordered, 'drops that needed a new order').toBeGreaterThan(20)
+    expect(grown, 'orders whose moved set grew through a shared column').toBeGreaterThan(0)
+  })
+})
+
+describe('Column and Rows ignore remembered columns', () => {
+  it('Y7, Y9, M3: across 200 seeds, column and rows give bit-identical places whether or not the pieces carry columns', () => {
+    for (const layout of ['column', 'rows'] as const) {
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        const scene = generateScene(seed, { layout })
+        const fit = seed % 2 === 0 ? scene.wrappedTextFit : scene.aspectFit
+        const remembered = rememberSome(scene.pieces, 3, seed).map((p, i) => (i % 3 === 0 ? { ...p, column: i % 4 } : p))
+        expect(remembered.some((p) => p.column !== undefined) || scene.pieces.length === 0).toBe(true)
+        const plain = arrange(scene.frame, scene.settings, scene.pieces, fit)
+        expectPlacedBitIdentical(arrange(scene.frame, scene.settings, remembered, fit), plain, `${layout} seed ${seed}`)
+      }
     }
   })
 })

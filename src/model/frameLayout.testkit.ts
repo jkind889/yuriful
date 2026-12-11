@@ -283,3 +283,93 @@ export function referenceRememberedMasonry(
 
   return pos
 }
+
+// ---- Where a card lands (L1, L2) -------------------------------------------------------------
+
+/**
+ * The columns of a masonry frame showing all its `columns`, restated for the oracles below:
+ * each column's left line and middle, from `LAYOUT_PAD` and `LAYOUT_GAP` alone.
+ */
+export function referenceColumnLines(frame: LayoutFrame, columns: number) {
+  const colW = (frame.width - 2 * LAYOUT_PAD - LAYOUT_GAP * (columns - 1)) / columns
+  const lineOf = (k: number) => frame.left + LAYOUT_PAD + k * (colW + LAYOUT_GAP)
+  return { colW, lineOf, middleOf: (k: number) => lineOf(k) + colW / 2 }
+}
+
+/** The columns whose middle lies strictly inside a place's horizontal extent. */
+export function referenceCovered(frame: LayoutFrame, columns: number, p: Placed): number[] {
+  const { middleOf } = referenceColumnLines(frame, columns)
+  const out: number[] = []
+  for (let k = 0; k < columns; k++) if (p.left < middleOf(k) && middleOf(k) < p.left + p.width) out.push(k)
+  return out
+}
+
+export interface ReferenceWideDrop {
+  index: number
+  column: number
+  order?: string[]
+  /** Ids of the cards counted above and below the dropped card (rule L2.2). */
+  above: string[]
+  below: string[]
+}
+
+/**
+ * Independent oracle of rule L2 (docs/agent-canvas-slice-8-plan.md, "Where a card lands"), written
+ * from the rule's words: one two-column card dropped at `point` in a masonry frame showing all its
+ * `columns` (at least two). `others` are the non-dragged places, in stored order, where they stood.
+ * The pointed column is the nearest (the first on a tie), and the moved set of L2.4 is grown by
+ * repeating until nothing is added.
+ */
+export function referenceWideDrop(
+  frame: LayoutFrame,
+  columns: number,
+  others: readonly Placed[],
+  point: { x: number; y: number },
+): ReferenceWideDrop {
+  const { colW, lineOf } = referenceColumnLines(frame, columns)
+  let pointed = 0
+  let best = Infinity
+  for (let k = 0; k < columns; k++) {
+    const d = Math.max(lineOf(k) - point.x, 0, point.x - (lineOf(k) + colW))
+    if (d < best) {
+      best = d
+      pointed = k
+    }
+  }
+  const column = pointed === columns - 1 ? pointed - 1 : pointed
+  const covered = others.map((p) => referenceCovered(frame, columns, p))
+  const inPair = covered.map((cs) => cs.includes(column) || cs.includes(column + 1))
+  const isAbove = others.map((p, i) => inPair[i]! && p.top + p.height / 2 <= point.y)
+  const isBelow = inPair.map((pair, i) => pair && !isAbove[i])
+  const above = others.filter((_, i) => isAbove[i]).map((p) => p.id)
+  const below = others.filter((_, i) => isBelow[i]).map((p) => p.id)
+  const k = isAbove.lastIndexOf(true)
+  const firstBelow = isBelow.indexOf(true)
+
+  if (!(k >= 0 && firstBelow >= 0 && firstBelow < k)) {
+    const index = firstBelow >= 0 ? firstBelow : k >= 0 ? k + 1 : others.length
+    return { index, column, above, below }
+  }
+
+  const moved = new Set<number>()
+  for (let i = 0; i < k; i++) if (isBelow[i]) moved.add(i)
+  const shares = (a: number, b: number) => covered[a]!.some((c) => covered[b]!.includes(c))
+  let grew = true
+  while (grew) {
+    grew = false
+    for (let i = 0; i <= k; i++) {
+      if (moved.has(i)) continue
+      for (const m of moved) {
+        if (m < i && shares(m, i)) {
+          moved.add(i)
+          grew = true
+          break
+        }
+      }
+    }
+  }
+  const stay = others.filter((_, i) => i <= k && !moved.has(i)).map((p) => p.id)
+  const go = others.filter((_, i) => moved.has(i)).map((p) => p.id)
+  const after = others.slice(k + 1).map((p) => p.id)
+  return { index: stay.length, column, order: [...stay, ...go, ...after], above, below }
+}
