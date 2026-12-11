@@ -43,5 +43,5 @@ export type { Sizer } from './placement.ts'
 export { acceptRows } from './accept.ts'
 export { withDependencies } from './resolve.ts'
 
-export { itemWords, proposedWords } from './words.ts'
+export { changeRefs, itemWords, proposedWords } from './words.ts'
 export type { AcceptResult } from './accept.ts'

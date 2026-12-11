@@ -495,16 +495,16 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 - **Reading back** (`proposals`, the tool `list_proposals`) works whether or not Yuriful is running, and gives each change's state: pending, accepted, rejected, or out of date with the reason. There is nowhere to write why you rejected something.
 - **On the canvas** each change is drawn over the board with its number: a new card faded where it would go, a move as an outline where the card would go with a line from it, a resize as the new outline, a deletion crossed out, a wire as a dashed curve, new words or a new caption as the number on the card. Nothing drawn is part of the board: a click goes to what is under it, and it is not saved, copied, selected or in an agent's picture. A proposal that arrives while you drag, type or crop shows when you finish.
 - **Out of date.** If you change something a proposal wanted to change, its change turns grey and says why: `“Gatefold stock” (X9) was moved since.` It can only be rejected; the rest of the proposal still can be accepted. A card proposed below something you deleted goes beside everything else, and says so.
-- **The Proposals button** in the header shows how many changes wait on this board, out-of-date ones included, and is there only while some wait. It opens a panel beside the canvas. Each proposal shows the agent's name, when it was sent and why; each change its number, a sentence saying what it does, the proposed words in full with the words there now beside them, and Accept and Reject. A proposal's words and reason are shown as plain text, never as formatting or a link.
-- **Pressing a change** in the panel brings what it would change into view and rings its number on the canvas, without selecting anything. If it is already in view, nothing moves. Enter or Space on a focused change does the same.
-- **Accept** makes the change as one undo step, as if you had made it yourself. Tick some changes and the proposal's buttons read **Accept ticked** and **Reject ticked**; with none ticked they read **Accept all** and **Reject all**. Several accepted together are one undo step. Undo takes the change off the board and it does not come back as a proposal. Accept first finishes a text you are typing in.
+- **The Proposals button** in the header shows how many changes wait on this board, out-of-date ones included. It is there while some wait, and stays while its panel is open, reading 0 once you have decided them all. It opens a panel beside the canvas. Each proposal shows the agent's name, when it was sent and why; each change its number, a sentence saying what it does (something the same proposal adds is called by its number: `Adds a text in change 1`), the proposed words in full with the words there now beside them, and Accept and Reject. A proposal's words and reason are shown as plain text, never as formatting or a link.
+- **Pressing a change** in the panel brings what it would change into view and rings its number on the canvas, without selecting anything. If it is already in view, nothing moves. For a wire, that is its dashed curve, not the two frames it joins. Enter or Space on a focused change does the same.
+- **Accept** makes the change as one undo step, as if you had made it yourself. Tick some changes and the proposal's buttons read **Accept ticked** and **Reject ticked**; with none ticked they read **Accept all** and **Reject all**. Accept ticked also brings along what a ticked change needs. Several accepted together are one undo step. Undo takes the change off the board and it does not come back as a proposal. Accept first finishes a text you are typing in.
 - **A change that needs another** says so on its button: a card proposed in a frame the same proposal adds reads **Accept with the frame**, and a card proposed below a card it adds reads **Accept with change 3**. Pressing it accepts both as one undo step. Once the change it needs is decided, the button reads **Accept** again; if that change was rejected, the card goes beside everything else and says so.
 - **Reject** changes nothing on the board, is not an undo step, and leaves a text you are typing in open.
 - **A change Accept could not make** (it went out of date as you pressed, or its picture's file is gone) stays in the list with the reason under it.
 - **Show on canvas** in the panel hides the numbers and drawings without closing it. Escape closes the panel. Nothing about the panel is kept: after a reload it is closed, nothing is ticked and the drawings are shown.
 - **Other boards.** A dot on the Boards button means another board in the folder has proposals waiting. The Boards menu and the Boards page show how many after that board's name.
 - Accept and Reject are off on a read-only board, while you crop a picture and while you hold a drag. The panel never takes the focus or changes what is selected when a proposal arrives; when you decide a change with the keyboard, the focus moves to the same button of the next change.
-- **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row, tick box or button that has the focus and nothing else, and Escape only closes the panel. Words you select in the panel are what Copy takes.
+- **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row or button that has the focus and nothing else, Space ticks a tick box, and Escape only closes the panel. A held key presses once, and the second click of a double-click presses nothing. Words you select in the panel are what Copy takes; otherwise Copy, Cut and Paste act on the board, even after you used the panel.
 
 ## Storage, tabs and older builds
 
@@ -642,7 +642,7 @@ When started with `npm run dev` (without a folder), everything is stored in this
   - A note too large to read, or held open by another program, is called missing in what an agent reads, and a long path can cut off the end of "(missing; last known words)".
   - Names, reasons and words reach the agent as written, Markdown characters included; a client that shows Markdown would style them.
   - An agent's name with letters outside ASCII loses those letters in a proposal's author.
-  - A proposal file edited by hand to an impossible time stops `proposals` and `list_proposals` for the whole folder.
+  - A proposal file edited by hand to an impossible time stops `proposals` and `list_proposals` for the whole folder, and opening the Proposals panel then fails until the page is reloaded.
   - Decided proposals are kept and counted each time the Boards list is read: with about 1,200 of them the list takes half a second.
   - An agent's picture upload waits in the same line as a tab's first save of a new board, and can hold that save until it ends.
   - The tools' 120-second limit counts silence, not the whole call.
@@ -655,6 +655,9 @@ When started with `npm run dev` (without a folder), everything is stored in this
   - An Accept waiting for a slow picture finishes a text edit you started after pressing it, and a proposed picture can appear while you type when its download ends then.
   - A note named only by a waiting change keeps the words first read for its preview when the file is edited outside Yuriful; Accept reads the new words. A note lengthened outside Yuriful while a card proposed below it waits can land over that card.
   - A folder in `assets/` named like a stored picture is listed as that picture.
+  - Of two cards proposed below the same card, accepting the second alone puts it where the first was drawn: the drawing shows where each goes when all are accepted together, and one accepted alone takes the first free place.
+  - Locking a card hides the "Now" words of a change waiting on it until it is unlocked.
+  - After renaming the open board, the dot on Boards can show for its own proposals until the Boards menu is next opened.
 
 ## Testing
 

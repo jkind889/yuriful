@@ -17,6 +17,7 @@
 import type { ProposalItem, ResolvedItem } from '../model/proposals/index.ts'
 import type { Rect } from '../model/viewport.ts'
 import { wireCurve } from '../model/wires.ts'
+import type { WireCurve } from '../model/wires.ts'
 import type { PendingProposal, PendingRow } from './pendingProposals.ts'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -35,6 +36,51 @@ export interface PendingScene {
 type Pt = { x: number; y: number }
 
 const center = (r: Rect): Pt => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
+
+/** A scene point on the screen, through the viewport transform `m`. */
+const toScreenAt = (m: readonly number[], p: Pt): Pt => ({ x: m[0]! * p.x + m[2]! * p.y + m[4]!, y: m[1]! * p.x + m[3]! * p.y + m[5]! })
+
+/** A screen point in the scene, through the inverse of `m`. */
+function fromScreenAt(m: readonly number[], p: Pt): Pt {
+  const [a, b, c, d, e, f] = m as [number, number, number, number, number, number]
+  const det = a * d - b * c
+  const x = p.x - e
+  const y = p.y - f
+  return { x: (d * x - c * y) / det, y: (a * y - b * x) / det }
+}
+
+/** A scene rectangle on the screen, as `frameOverlay` takes a frame's box there for the canvas's wires. */
+function screenBoxAt(m: readonly number[], r: Rect) {
+  const a = toScreenAt(m, { x: r.left, y: r.top })
+  const b = toScreenAt(m, { x: r.right, y: r.bottom })
+  return { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) }
+}
+
+/** How far a cubic curve reaches along one axis: its two ends and each point where it turns back. */
+function cubicReach(a: number, b: number, c: number, d: number): [number, number] {
+  // The derivative over 3 is qa t² + qb t + qc.
+  const [u, v, w] = [b - a, c - b, d - c]
+  const qa = u - 2 * v + w
+  const qb = 2 * (v - u)
+  const qc = u
+  const ts: number[] = []
+  if (Math.abs(qa) < 1e-12) {
+    if (Math.abs(qb) > 1e-12) ts.push(-qc / qb)
+  } else {
+    const disc = qb * qb - 4 * qa * qc
+    if (disc >= 0) ts.push((-qb + Math.sqrt(disc)) / (2 * qa), (-qb - Math.sqrt(disc)) / (2 * qa))
+  }
+  const at = (t: number) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t ** 2 * c + t ** 3 * d
+  const values = [a, d, ...ts.filter((t) => t > 0 && t < 1).map(at)]
+  return [Math.min(...values), Math.max(...values)]
+}
+
+/** The box of a cubic curve as drawn: its two ends and its bulge. */
+function curveBox(c: WireCurve): Rect {
+  const [left, right] = cubicReach(c.p0.x, c.cp1.x, c.cp2.x, c.p3.x)
+  const [top, bottom] = cubicReach(c.p0.y, c.cp1.y, c.cp2.y, c.p3.y)
+  return { left, top, right, bottom }
+}
 
 /** The ids of the things a row would change, in order (T40). Additions and wires change nothing that is there. */
 function targetsOf(item: ProposalItem): string[] {
@@ -73,11 +119,12 @@ const union = (a: Rect, b: Rect): Rect => ({ left: Math.min(a.left, b.left), top
 /**
  * T57: the box, in scene units, of what a row would change, as the layer draws it: the box its mark is
  * put on (an addition or a resize at its place, a move across where its items are and would go, a change of words, a caption or a removal on its
- * item, a wire across its two ends, an out-of-date row on the first thing it would change that is still
- * there). Null when the row has no mark (T38), so pressing it brings nothing into view.
+ * item, a wire as its dashed curve is drawn at the present view (its two ends and its bulge), an out-of-date
+ * row on the first thing it would change that is still there). Null when the row has no mark (T38), so
+ * pressing it brings nothing into view.
  * `frames`: `framesAfter` of the row's proposal.
  */
-export function rowBox(item: ProposalItem, row: PendingRow, scene: Pick<PendingScene, 'boxOf'>, frames: ReadonlyMap<string, Rect>): Rect | null {
+export function rowBox(item: ProposalItem, row: PendingRow, scene: Pick<PendingScene, 'boxOf' | 'vpt'>, frames: ReadonlyMap<string, Rect>): Rect | null {
   const r = row.status.state === 'pending' ? row.resolved : undefined
   if (!r) return targetsOf(item).map((t) => scene.boxOf(t)).find((b): b is Rect => b !== null) ?? null
   switch (r.kind) {
@@ -92,7 +139,12 @@ export function rowBox(item: ProposalItem, row: PendingRow, scene: Pick<PendingS
     case 'add-wire': {
       const from = frames.get(r.record.fromFrameId) ?? scene.boxOf(r.record.fromFrameId)
       const to = frames.get(r.record.toFrameId) ?? scene.boxOf(r.record.toFrameId)
-      return from && to ? union(from, to) : null
+      if (!from || !to) return null
+      // The curve the layer draws (W2): taken on the screen, its box given back in the scene.
+      const s = curveBox(wireCurve(screenBoxAt(scene.vpt, from), r.record.fromEdge, screenBoxAt(scene.vpt, to), r.record.toEdge))
+      const a = fromScreenAt(scene.vpt, { x: s.left, y: s.top })
+      const b = fromScreenAt(scene.vpt, { x: s.right, y: s.bottom })
+      return { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y) }
     }
     case 'move':
       // Where each item would go and, when it is on the board, where it is now: the dashed lines between.
@@ -261,23 +313,15 @@ export class PendingLayer {
   }
 
   private toScreen(p: Pt): Pt {
-    const m = this.vpt
-    return { x: m[0]! * p.x + m[2]! * p.y + m[4]!, y: m[1]! * p.x + m[3]! * p.y + m[5]! }
+    return toScreenAt(this.vpt, p)
   }
 
   private fromScreen(p: Pt): Pt {
-    const [a, b, c, d, e, f] = this.vpt as [number, number, number, number, number, number]
-    const det = a * d - b * c
-    const x = p.x - e
-    const y = p.y - f
-    return { x: (d * x - c * y) / det, y: (a * y - b * x) / det }
+    return fromScreenAt(this.vpt, p)
   }
 
-  /** A scene rectangle on the screen, as `frameOverlay` takes a frame's box there for the canvas's wires. */
   private screenBox(r: Rect) {
-    const a = this.toScreen({ x: r.left, y: r.top })
-    const b = this.toScreen({ x: r.right, y: r.bottom })
-    return { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) }
+    return screenBoxAt(this.vpt, r)
   }
 
   /** Places `el` over the scene rectangle `r`. */

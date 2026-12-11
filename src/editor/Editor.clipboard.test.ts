@@ -232,6 +232,53 @@ describe('copy (C2, C3)', () => {
 })
 
 describe('who owns a clipboard event (C1)', () => {
+  it('T66: inside a panel marked data-clipboard="selection" (the Proposals panel), Copy and Cut are the board’s unless words inside it are selected; Paste is always the board’s', async () => {
+    const b = await board()
+    const payload = new Map([[BOARD_CLIPBOARD_TYPE, encodeBoardClipboard({ frames: [], objects: [txt('x', 0, 0, 'x')] }, ['x'])]])
+    const panel = document.createElement('aside')
+    panel.setAttribute('data-clipboard', 'selection')
+    const words = document.createElement('pre')
+    words.textContent = 'Proposed words'
+    const tickBox = document.createElement('input')
+    tickBox.type = 'checkbox'
+    panel.append(words, tickBox)
+    const outside = document.createElement('p')
+    outside.textContent = 'Outside words'
+    document.body.append(panel, outside)
+    const sel = document.getSelection()!
+    try {
+      b.select('n')
+      const n = b.canvas.objects.length
+      // A selection collapsed in the panel (a row or a tick box pressed): the board copies the card.
+      sel.collapse(words.firstChild!, 3)
+      const fromWords = copy(words)
+      expect(fromWords.prevented).toBe(true)
+      expect(decodeBoardClipboard(fromWords.data.get(BOARD_CLIPBOARD_TYPE)!)!.scene.objects.map((o) => o.id)).toEqual(['n'])
+      expect(copy(tickBox).prevented).toBe(true)
+      // Words selected in the panel: Copy and Cut are the panel's, and the cut removes nothing.
+      sel.selectAllChildren(words)
+      expect(copy(words)).toMatchObject({ prevented: false })
+      expect(clipEvent('cut', new Map(), words)).toMatchObject({ prevented: false })
+      expect(b.canvas.objects.length).toBe(n)
+      // A selection reaching outside the panel is not the panel's.
+      const range = document.createRange()
+      range.setStart(words.firstChild!, 0)
+      range.setEnd(outside.firstChild!, 3)
+      sel.removeAllRanges()
+      sel.addRange(range)
+      expect(copy(words).prevented).toBe(true)
+      // Paste is the board's, words selected in the panel or not.
+      sel.selectAllChildren(words)
+      expect(paste(new Map(payload), words).prevented).toBe(true)
+      await tick()
+      expect(b.canvas.objects.length).toBe(n + 1)
+    } finally {
+      sel.removeAllRanges()
+      panel.remove()
+      outside.remove()
+    }
+  })
+
   it('is never the board while a text is edited, in a field, inside a panel that keeps its own clipboard, before load, read-only, mid-gesture or while cropping', async () => {
     const b = await board()
     const payload = new Map([[BOARD_CLIPBOARD_TYPE, encodeBoardClipboard({ frames: [], objects: [txt('x', 0, 0, 'x')] }, ['x'])]])

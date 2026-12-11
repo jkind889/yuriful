@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { ObjectRecord } from '../types.ts'
-import { itemWords } from './index.ts'
-import type { PositionSaw, ProposalItem } from './index.ts'
+import { changeRefs, itemWords } from './index.ts'
+import type { PositionSaw, Proposal, ProposalItem } from './index.ts'
 
 const textSaw: PositionSaw = { kind: 'text', left: 10, top: 20, angle: 0, width: 200, fontSize: 18 }
 const frameSaw: PositionSaw = { kind: 'frame', left: 40, top: 60, width: 420, height: 320 }
@@ -290,4 +290,60 @@ describe('T56: itemWords exported from src/model/proposals/index.ts matches serv
       expect(itemWords(c.item)).toBe(c.expected)
     })
   }
+})
+
+/**
+ * T67: in the panel's sentence, a reference to something the same proposal adds is written `change N`, N being
+ * the row that adds it. `itemWords` takes how to write such a reference (`changeRefs(proposal)` is the panel's);
+ * without it the sentence is the one an agent reads, `#name` byte for byte, as recorded above.
+ */
+describe('T67: the panel writes a reference to what the same proposal adds as change N', () => {
+  const items: ProposalItem[] = [
+    { n: 1, kind: 'add-frame', title: 'Batch A', name: 'batch-a' },
+    { n: 2, kind: 'add-text', words: 'First', name: 'first', place: { in: '#batch-a' } },
+    { n: 3, kind: 'add-image', asset: 'img-a', sourceWidth: 400, sourceHeight: 300, name: 'cover' },
+    { n: 4, kind: 'add-frame', title: 'Side', name: 'side', place: { beside: '#batch-a' } },
+  ]
+  const proposal = { id: 'p-67', items } as unknown as Proposal
+  const cases: ReadonlyArray<{ name: string; item: ProposalItem; agent: string; panel: string }> = [
+    { name: 'place in', item: items[1]!, agent: 'adds a text in #batch-a', panel: 'adds a text in change 1' },
+    {
+      name: 'place in … after',
+      item: { n: 5, kind: 'add-image', asset: 'img-b', sourceWidth: 400, sourceHeight: 300, caption: 'Proof', place: { in: '#batch-a', after: '#first' } },
+      agent: 'adds an image with a caption in #batch-a, after #first',
+      panel: 'adds an image with a caption in change 1, after change 2',
+    },
+    { name: 'place below', item: { n: 6, kind: 'add-text', words: 'Under', place: { below: '#cover' } }, agent: 'adds a text below #cover', panel: 'adds a text below change 3' },
+    { name: 'place beside', item: items[3]!, agent: 'adds the frame “Side” beside #batch-a', panel: 'adds the frame “Side” beside change 1' },
+    { name: 'a wire’s two ends', item: { n: 7, kind: 'add-wire', from: '#batch-a', to: '#side', arrow: true }, agent: 'joins #batch-a to #side with a wire that ends in an arrow', panel: 'joins change 1 to change 4 with a wire that ends in an arrow' },
+    {
+      name: 'a wire from a frame on the board to one the proposal adds',
+      item: { n: 8, kind: 'add-wire', from: 'f-sleeves', to: '#batch-a', labels: { 'f-sleeves': '“Sleeves” (F3)' } },
+      agent: 'joins “Sleeves” (F3) to #batch-a with a wire',
+      panel: 'joins “Sleeves” (F3) to change 1 with a wire',
+    },
+    {
+      name: 'a move’s place in … after',
+      item: { n: 9, kind: 'move', items: ['tx-loose'], place: { in: '#batch-a', after: '#first' }, saw: { 'tx-loose': textSaw }, labels: { 'tx-loose': '“Gatefold stock” (X9)' } },
+      agent: 'moves “Gatefold stock” (X9) in #batch-a, after #first',
+      panel: 'moves “Gatefold stock” (X9) in change 1, after change 2',
+    },
+    {
+      name: 'a move’s place below',
+      item: { n: 10, kind: 'move', items: ['tx-loose'], place: { below: '#cover' }, saw: { 'tx-loose': textSaw }, labels: { 'tx-loose': '“Gatefold stock” (X9)' } },
+      agent: 'moves “Gatefold stock” (X9) below #cover',
+      panel: 'moves “Gatefold stock” (X9) below change 3',
+    },
+  ]
+
+  for (const c of cases) {
+    it(`T67: ${c.name}: change N in the panel, #name for the agent`, () => {
+      expect(itemWords(c.item, changeRefs(proposal))).toBe(c.panel)
+      expect(itemWords(c.item)).toBe(c.agent)
+    })
+  }
+
+  it('T67: the recorded sentences are the same with the panel’s way when they name nothing the proposal adds', () => {
+    for (const c of CASES.filter((x) => !JSON.stringify(x.item).includes('"#'))) expect(itemWords(c.item, changeRefs(proposal)), c.name).toBe(c.expected)
+  })
 })

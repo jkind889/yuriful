@@ -5,39 +5,61 @@
  */
 import { escapeWords } from '../reading/blocksToMarkdown.ts'
 import { anchorId } from '../vaultNames.ts'
-import type { Place, ProposalItem } from './types.ts'
+import type { Place, Proposal, ProposalItem } from './types.ts'
 
-/** A thing an item refers to: its name as the proposal kept it (T1), a `#name` of this proposal as written, else its anchor. */
-const nameIn = (item: ProposalItem, ref: string): string => item.labels?.[ref] ?? (ref.startsWith('#') ? ref : `^${anchorId(ref)}`)
+/** How a sentence writes a `#name` of its own proposal: as written, for the agent (T56). */
+const asWritten = (ref: string): string => ref
 
-function placeWords(item: ProposalItem, place: Place | undefined): string {
-  if (place === undefined) return ' wherever it fits'
-  if ('in' in place) return ` in ${nameIn(item, place.in)}${place.after === undefined ? '' : `, after ${nameIn(item, place.after)}`}`
-  if ('below' in place) return ` below ${nameIn(item, place.below)}`
-  return ` beside ${nameIn(item, place.beside)}`
+/**
+ * T67: the panel's way of writing a `#name` of `proposal`: `change N`, N being the row that adds it. A name
+ * no row adds (which a stored proposal does not hold) stays as written.
+ */
+export function changeRefs(proposal: Proposal): (ref: string) => string {
+  return (ref) => {
+    const name = ref.slice(1)
+    const adds = proposal.items.find((i) => (i.kind === 'add-text' || i.kind === 'add-image' || i.kind === 'add-frame') && i.name === name)
+    return adds ? `change ${adds.n}` : ref
+  }
 }
 
-/** One line saying what an item does. */
-export function itemWords(item: ProposalItem): string {
+type Hash = (ref: string) => string
+
+/** A thing an item refers to: its name as the proposal kept it (T1), a `#name` of this proposal written by `hash`, else its anchor. */
+const nameIn = (item: ProposalItem, ref: string, hash: Hash): string => item.labels?.[ref] ?? (ref.startsWith('#') ? hash(ref) : `^${anchorId(ref)}`)
+
+function placeWords(item: ProposalItem, place: Place | undefined, hash: Hash): string {
+  if (place === undefined) return ' wherever it fits'
+  if ('in' in place) return ` in ${nameIn(item, place.in, hash)}${place.after === undefined ? '' : `, after ${nameIn(item, place.after, hash)}`}`
+  if ('below' in place) return ` below ${nameIn(item, place.below, hash)}`
+  return ` beside ${nameIn(item, place.beside, hash)}`
+}
+
+/**
+ * One line saying what an item does. `hash` writes a `#name` of the item's own proposal: as written by
+ * default (what an agent reads, T56); the panel passes `changeRefs(proposal)` (T67).
+ */
+export function itemWords(item: ProposalItem, hash: Hash = asWritten): string {
+  const name = (ref: string) => nameIn(item, ref, hash)
+  const place = (p: Place | undefined) => placeWords(item, p, hash)
   switch (item.kind) {
     case 'add-text':
-      return item.note !== undefined ? `adds a card of notes/${item.note}${placeWords(item, item.place)}` : `adds a text${placeWords(item, item.place)}`
+      return item.note !== undefined ? `adds a card of notes/${item.note}${place(item.place)}` : `adds a text${place(item.place)}`
     case 'add-image':
-      return `adds an image${item.caption !== undefined ? ' with a caption' : ''}${placeWords(item, item.place)}`
+      return `adds an image${item.caption !== undefined ? ' with a caption' : ''}${place(item.place)}`
     case 'add-frame':
-      return `adds the frame “${escapeWords(item.title)}”${placeWords(item, item.place)}`
+      return `adds the frame “${escapeWords(item.title)}”${place(item.place)}`
     case 'add-wire':
-      return `joins ${nameIn(item, item.from)} to ${nameIn(item, item.to)} with a wire${item.arrow ? ' that ends in an arrow' : ''}`
+      return `joins ${name(item.from)} to ${name(item.to)} with a wire${item.arrow ? ' that ends in an arrow' : ''}`
     case 'move':
-      return `moves ${item.items.map((id) => nameIn(item, id)).join(', ')}${placeWords(item, item.place)}`
+      return `moves ${item.items.map(name).join(', ')}${place(item.place)}`
     case 'resize':
-      return item.times !== undefined ? `resizes ${nameIn(item, item.item)} to ${item.times} times its size` : `resizes ${nameIn(item, item.item)} to ${item.width} wide`
+      return item.times !== undefined ? `resizes ${name(item.item)} to ${item.times} times its size` : `resizes ${name(item.item)} to ${item.width} wide`
     case 'words':
-      return `changes the words of ${nameIn(item, item.item)}`
+      return `changes the words of ${name(item.item)}`
     case 'delete':
-      return `deletes ${nameIn(item, item.item)}`
+      return `deletes ${name(item.item)}`
     case 'caption':
-      return `changes the caption of ${nameIn(item, item.image)}`
+      return `changes the caption of ${name(item.image)}`
   }
 }
 

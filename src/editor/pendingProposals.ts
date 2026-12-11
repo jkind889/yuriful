@@ -194,7 +194,24 @@ export class PendingProposals {
     this.show(next)
   }
 
-  /** T38: rows the tab has just decided leave at once, even in the middle of something (T32: "your own Accept and Reject are shown at once"). */
+  /**
+   * T38: rows the tab has just decided leave at once, and the rows left of that proposal are worked out again
+   * at once on the board as it is now (their states, fall-back sentences and drawing), even in the middle of
+   * something (T32: "your own Accept and Reject are shown at once"). Other proposals wait for the moment to end.
+   * A proposal still waiting for a note's words only loses the decided rows.
+   */
+  private reworkShown(id: string, ns: readonly number[]) {
+    const served = this.served.find((x) => x.id === id)
+    if (!served || !this.host.ready() || !this.shown.some((x) => x.proposal.id === id)) return this.dropShown(id, ns)
+    const p = this.effective(served)
+    const { board } = this.host.board()
+    const undecided = p.items.filter((i) => !i.outcome)
+    if (undecided.some((i) => notesOf(i, board).some((f) => this.wordsOf(f) === undefined))) return this.dropShown(id, ns)
+    const rows = undecided.length === 0 ? null : this.rowsOf(p, board)
+    this.show(this.shown.flatMap((x) => (x.proposal.id !== id ? [x] : rows ? [rows] : [])))
+  }
+
+  /** Takes the rows `ns` of `id` out of what is shown, and nothing else. */
   private dropShown(id: string, ns: readonly number[]) {
     const gone = new Set(ns)
     const next = this.shown.flatMap((p) => {
@@ -400,7 +417,7 @@ export class PendingProposals {
     if (!kept) this.kept.set(id, (kept = new Map()))
     for (const entry of entries) kept.set(entry.n, { entry: { ...entry }, sending: false, dropped: false })
     this.version++
-    this.dropShown(id, entries.map((e) => e.n))
+    this.reworkShown(id, entries.map((e) => e.n))
     this.refresh()
     const file = this.host.boardFile()
     if (file !== null) this.send(file, id)

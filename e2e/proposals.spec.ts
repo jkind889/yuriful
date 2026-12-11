@@ -48,12 +48,13 @@ const COVER_ASSET_ID = 'assetcover7d'
 const COVER_ASSET_FILE = imageFileName({ id: COVER_ASSET_ID, name: 'cover.png', type: 'image/png' })
 
 /** Shared reference board: two frames, one captioned image, and four texts with distinct targets (T15). */
-function makeStudioBoard(extraObjects: readonly ObjectRecord[] = []): BoardState {
+function makeStudioBoard(extraObjects: readonly ObjectRecord[] = [], extraFrames: BoardState['frames'] = []): BoardState {
   return {
     title: 'Studio sleeves',
     frames: [
       { id: 'f-sleeves', name: 'Sleeves', code: 'F3', left: 40, top: 60, width: 420, height: 320 },
       { id: 'f-notes', name: 'Notes', code: 'F4', left: 520, top: 60, width: 380, height: 320 },
+      ...extraFrames,
     ],
     objects: [
       {
@@ -320,10 +321,11 @@ async function withProposalVault(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page }) => Promise<void>,
   opts: {
     extraObjects?: readonly ObjectRecord[]
+    extraFrames?: BoardState['frames']
     withSecondBoard?: boolean
   } = {},
 ) {
-  const seed = writeBoardFile(makeStudioBoard(opts.extraObjects), { id: BOARD_ID, savedBy: 'test-seed' })
+  const seed = writeBoardFile(makeStudioBoard(opts.extraObjects, opts.extraFrames), { id: BOARD_ID, savedBy: 'test-seed' })
   if (seed === null) throw new Error('writeBoardFile failed for studio board')
   const vault = await startVaultProcess({
     folderName: 'Studio',
@@ -580,7 +582,7 @@ test.describe('T56: row sentences, Proposed and Now blocks, status notes', () =>
         [1, 'Adds a text in “Notes” (F4)'],
         [2, 'Adds an image with a caption in “Sleeves” (F3)'],
         [3, 'Adds the frame “Tour” beside “Notes” (F4)'],
-        [4, 'Joins “Notes” (F4) to #tour with a wire that ends in an arrow'],
+        [4, 'Joins “Notes” (F4) to change 3 with a wire that ends in an arrow'],
         [5, 'Moves “Gatefold stock” (X9) in “Notes” (F4)'],
         [6, 'Resizes “Liner width” (R4) to 320 wide'],
         [7, 'Changes the words of “Pressing notes” (GQ)'],
@@ -1798,6 +1800,341 @@ test.describe('Keys in the proposals panel', () => {
       await page.keyboard.press('Control+c')
       await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim())).toBe('Copy these proposed words')
       expect((await readLiveContext(vault)).selectedIds).toEqual(['tx-notes'])
+    })
+  })
+})
+
+// =================================================================================================
+// T68: a decision button acts only on a press that began on it
+// =================================================================================================
+
+test.describe('T68: one press, one decision', () => {
+  const threeCards = (reason: string): ProposalDraftRequest => ({
+    reason,
+    changes: [1, 2, 3].map((i) => ({ kind: 'add-text' as const, words: `Held card ${i}`, place: { in: 'F4' } })),
+  })
+  const outcomes = (vault: VaultProcess, id: string) => readProposalOnDisk(vault.folder, id)?.items.map((i) => i.outcome?.state ?? null)
+
+  test('T68: Enter held on the first Accept through two repeats decides one row; the focus moves on (T62) and the repeats press nothing', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, threeCards('Enter held'))
+      await openPanel(page, 3)
+      const [row1, row2, row3] = [1, 2, 3].map((n) => proposalRow(page, p.id, n)) as [Locator, Locator, Locator]
+      await rowAcceptButton(row1, 1).focus()
+      await page.keyboard.down('Enter')
+      await expect(row1).toHaveCount(0)
+      await expect(rowAcceptButton(row2, 2)).toBeFocused()
+      await page.keyboard.down('Enter') // a repeat: the key is still down
+      await page.waitForTimeout(250)
+      await page.keyboard.down('Enter')
+      await page.waitForTimeout(250)
+      await page.keyboard.up('Enter')
+      await page.waitForTimeout(400)
+      await expect(row2).toBeVisible()
+      await expect(row3).toBeVisible()
+      await expect(proposalsButton(page, 2)).toBeVisible()
+      await expect(page.locator('.scene-layer')).toContainText('Held card 1')
+      await expect(page.locator('.scene-layer')).not.toContainText('Held card 2')
+      await expect.poll(() => outcomes(vault, p.id)).toEqual(['accepted', null, null])
+    })
+  })
+
+  test('T68: Space held on Accept and released decides one row', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, threeCards('Space held'))
+      await openPanel(page, 3)
+      const [row1, row2, row3] = [1, 2, 3].map((n) => proposalRow(page, p.id, n)) as [Locator, Locator, Locator]
+      await rowAcceptButton(row1, 1).focus()
+      await page.keyboard.down('Space')
+      await page.waitForTimeout(150)
+      await page.keyboard.down('Space') // repeats
+      await page.waitForTimeout(150)
+      await page.keyboard.down('Space')
+      await page.waitForTimeout(150)
+      await page.keyboard.up('Space')
+      await expect(row1).toHaveCount(0)
+      await page.waitForTimeout(400)
+      await expect(rowAcceptButton(row2, 2)).toBeFocused()
+      await expect(row2).toBeVisible()
+      await expect(row3).toBeVisible()
+      await expect(proposalsButton(page, 2)).toBeVisible()
+      await expect.poll(() => outcomes(vault, p.id)).toEqual(['accepted', null, null])
+    })
+  })
+
+  test('T68: a double-click on Accept, with a row of the same height below, decides one row', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, threeCards('Double-click'))
+      await openPanel(page, 3)
+      const [row1, row2, row3] = [1, 2, 3].map((n) => proposalRow(page, p.id, n)) as [Locator, Locator, Locator]
+      const b1 = (await rowAcceptButton(row1, 1).boundingBox())!
+      expect((await row1.boundingBox())!.height).toBeCloseTo((await row2.boundingBox())!.height, 0)
+      const at = { x: b1.x + b1.width / 2, y: b1.y + b1.height / 2 }
+      await page.mouse.move(at.x, at.y)
+      // The first click of the double-click decides row 1; the next row's Accept moves under the pointer.
+      await page.mouse.down({ clickCount: 1 })
+      await page.mouse.up({ clickCount: 1 })
+      await expect(row1).toHaveCount(0)
+      const b2 = (await rowAcceptButton(row2, 2).boundingBox())!
+      expect(Math.abs(b2.x + b2.width / 2 - at.x)).toBeLessThan(2)
+      expect(Math.abs(b2.y + b2.height / 2 - at.y)).toBeLessThan(2)
+      // The second click of the double-click (detail 2) decides nothing.
+      await page.mouse.down({ clickCount: 2 })
+      await page.mouse.up({ clickCount: 2 })
+      await page.waitForTimeout(400)
+      await expect(row2).toBeVisible()
+      await expect(row3).toBeVisible()
+      await expect(proposalsButton(page, 2)).toBeVisible()
+      await expect.poll(() => outcomes(vault, p.id)).toEqual(['accepted', null, null])
+    })
+  })
+
+  test('T68: two separate clicks further apart than a double-click decide two rows', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, threeCards('Two clicks'))
+      await openPanel(page, 3)
+      const [row1, row2, row3] = [1, 2, 3].map((n) => proposalRow(page, p.id, n)) as [Locator, Locator, Locator]
+      const b1 = (await rowAcceptButton(row1, 1).boundingBox())!
+      const at = { x: b1.x + b1.width / 2, y: b1.y + b1.height / 2 }
+      await page.mouse.click(at.x, at.y)
+      await expect(row1).toHaveCount(0)
+      await page.waitForTimeout(800)
+      await page.mouse.click(at.x, at.y)
+      await expect(row2).toHaveCount(0)
+      await expect(row3).toBeVisible()
+      await expect.poll(() => outcomes(vault, p.id)).toEqual(['accepted', 'accepted', null])
+    })
+  })
+})
+
+// =================================================================================================
+// A39, T58: the buttons are off while a drag is held
+// =================================================================================================
+
+test.describe('A39, T58: buttons off during a held drag', () => {
+  test('A39, T58: while a drag of a card is held every Accept and Reject is off; releasing it, or Escape, turns them on', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, {
+        reason: 'Waiting through a drag',
+        changes: [
+          { kind: 'add-text', words: 'Drag wait one', place: { in: 'F4' } },
+          { kind: 'add-text', words: 'Drag wait two', place: { in: 'F4' } },
+        ],
+      })
+      await openPanel(page, 2)
+      const block = proposalBlock(page, p.id)
+      const row1 = proposalRow(page, p.id, 1)
+      const buttons = [
+        rowAcceptButton(row1, 1),
+        rowRejectButton(row1, 1),
+        block.getByRole('button', { name: 'Accept all', exact: true }),
+        block.getByRole('button', { name: 'Reject all', exact: true }),
+      ]
+      for (const b of buttons) await expectButtonOn(b)
+
+      const loose = await cardBox(page, 'tx-loose')
+      await drag(page, { x: loose.x + 20, y: loose.y + 12 }, { x: loose.x + 80, y: loose.y + 40 }, { hold: true })
+      for (const b of buttons) await expectButtonOff(b)
+      await page.mouse.up()
+      for (const b of buttons) await expectButtonOn(b)
+
+      const moved = await cardBox(page, 'tx-loose')
+      await drag(page, { x: moved.x + 20, y: moved.y + 12 }, { x: moved.x + 80, y: moved.y + 40 }, { hold: true })
+      for (const b of buttons) await expectButtonOff(b)
+      await page.keyboard.press('Escape')
+      for (const b of buttons) await expectButtonOn(b)
+      await page.mouse.up()
+      for (const b of buttons) await expectButtonOn(b)
+    })
+  })
+})
+
+// =================================================================================================
+// T66: Copy and Cut are the panel's only while words in it are selected; Paste is never the panel's
+// =================================================================================================
+
+test.describe('T66: copy after using the panel', () => {
+  test('T66: after pressing a row and ticking it, a card selected on the canvas is what Copy takes and Paste adds a copy of it; words selected in the panel are still what Copy takes', async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, context, page }) => {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+      const p = await fileProposal(vault, page, {
+        reason: 'Copy after the panel',
+        changes: [{ kind: 'add-text', words: 'Words proposed for copying', place: { in: 'F4' } }],
+      })
+      await openPanel(page, 1)
+      const row1 = proposalRow(page, p.id, 1)
+      await row1.getByText('Adds a text in “Notes” (F4)', { exact: true }).click()
+      await rowTickBox(row1, 1).click()
+      await expect(rowTickBox(row1, 1)).toBeChecked()
+
+      const notes = await cardBox(page, 'tx-notes')
+      await page.mouse.click(notes.x + 20, notes.y + 12)
+      await expect.poll(async () => (await readLiveContext(vault)).selectedIds).toEqual(['tx-notes'])
+      await page.evaluate(() => navigator.clipboard.writeText('nothing copied yet'))
+      await page.keyboard.press('Control+c')
+      await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim())).toBe('Pressing notes')
+
+      const copies = page.locator('.scene-layer [data-id]').filter({ hasText: 'Pressing notes' })
+      await expect(copies).toHaveCount(1)
+      await page.keyboard.press('Control+v')
+      await expect(copies).toHaveCount(2)
+      await expect.poll(async () => (await readLiveContext(vault)).selectedIds).not.toEqual(['tx-notes'])
+
+      // Words selected in a Proposed block, with a card still selected: the clipboard holds the words.
+      const words = row1.getByText('Words proposed for copying', { exact: true })
+      await words.click({ clickCount: 3 })
+      await page.keyboard.press('Control+c')
+      await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim())).toBe('Words proposed for copying')
+      await expect(copies).toHaveCount(2)
+    })
+  })
+})
+
+// =================================================================================================
+// T32, T65, A9: your own decision shows at once on the rows left of that proposal, even mid-edit
+// =================================================================================================
+
+test.describe('T32: your own decision is worked out at once, also while a text is edited', () => {
+  const frameAndCard: ProposalDraftRequest = {
+    reason: 'A card in a new frame',
+    changes: [
+      { kind: 'add-frame', title: 'Gig', width: 300, height: 200, place: { beside: 'F4' }, name: 'gig' },
+      { kind: 'add-text', words: 'Gig card', place: { in: '#gig' } },
+    ],
+  }
+  const startEdit = async (page: Page) => {
+    const notes = await cardBox(page, 'tx-notes')
+    await page.mouse.dblclick(notes.x + 30, notes.y + 14)
+    const editorEl = page.locator('.scene-layer [contenteditable="true"].ProseMirror')
+    await expect(editorEl).toBeVisible()
+    return editorEl
+  }
+
+  test('T32, T65, A9: Reject of the frame row during a text edit: the card’s row reads Accept, says where it goes now, and is drawn there', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, frameAndCard)
+      await openPanel(page, 2)
+      const row2 = proposalRow(page, p.id, 2)
+      const ghost = page.locator('.pending-layer .pending-card', { hasText: 'Gig card' })
+      const inFrame = (await ghost.boundingBox())!
+      const editorEl = await startEdit(page)
+
+      await rowRejectButton(proposalRow(page, p.id, 1), 1).click()
+      await expect(proposalRow(page, p.id, 1)).toHaveCount(0)
+      await expect(editorEl).toBeVisible() // Reject leaves the edit open
+      await expect(rowAcceptButton(row2, 2)).toHaveText('Accept')
+      await expect(row2).toContainText('so this goes beside everything else.')
+      await expect.poll(async () => { const b = await ghost.boundingBox(); return b ? Math.hypot(b.x - inFrame.x, b.y - inFrame.y) : 0 }).toBeGreaterThan(4)
+      const drawn = (await ghost.boundingBox())!
+      await expect(editorEl).toBeVisible()
+
+      // Accepting it puts it where it was drawn.
+      await rowAcceptButton(row2, 2).click()
+      const card = page.locator('.scene-layer [data-id]').filter({ hasText: 'Gig card' })
+      await expect(card).toHaveCount(1)
+      const placed = (await card.boundingBox())!
+      expect(Math.abs(placed.x - drawn.x)).toBeLessThan(3)
+      expect(Math.abs(placed.y - drawn.y)).toBeLessThan(3)
+    })
+  })
+
+  test('T32, T65: Accept of the frame row during a text edit finishes the edit, and the card’s row reads Accept', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, frameAndCard)
+      await openPanel(page, 2)
+      const row2 = proposalRow(page, p.id, 2)
+      await expect(row2.getByRole('button', { name: 'Accept change 2 with the frame', exact: true })).toBeVisible()
+      const editorEl = await startEdit(page)
+      await rowAcceptButton(proposalRow(page, p.id, 1), 1).click()
+      await expect(editorEl).toHaveCount(0)
+      await expect(proposalRow(page, p.id, 1)).toHaveCount(0)
+      await expect(rowAcceptButton(row2, 2)).toHaveText('Accept')
+      await expect(row2).not.toContainText('so this goes')
+    })
+  })
+})
+
+// =================================================================================================
+// T57: pressing a wire's row looks at the wire as drawn, not at both whole frames
+// =================================================================================================
+
+test.describe('T57: a wire’s row brings its curve into view', () => {
+  // Wider than the view together: the curve between their facing edges fits in it, the two frames do not.
+  const wideFrames: BoardState['frames'] = [
+    { id: 'f-west', name: 'West', code: 'W2', left: -600, top: 520, width: 1000, height: 150 },
+    { id: 'f-east', name: 'East', code: 'E2', left: 560, top: 520, width: 1000, height: 150 },
+  ]
+  const wire: ProposalDraftRequest = { reason: 'Join west and east', changes: [{ kind: 'add-wire', from: 'f-west', to: 'f-east' }] }
+
+  test('T57: at 100%, a wire wholly in view leaves the view where it is and rings its mark', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, wire)
+      await openPanel(page, 1)
+      const before = (await readLiveContext(vault)).viewport
+      expect(before.zoom).toBe(1)
+      await proposalRow(page, p.id, 1).locator('.proposal-row-says').click()
+      await expect(highlightedMarks(page)).toHaveCount(1)
+      await expect(mark(page, p.id, 1)).toHaveAttribute('data-highlight', '')
+      await page.waitForTimeout(300)
+      expect((await readLiveContext(vault)).viewport).toEqual(before)
+    }, { extraFrames: wideFrames })
+  })
+
+  test('T57: a wire whose curve is off screen is brought into view', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, wire)
+      await page.mouse.move(640, 400)
+      for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 400)
+      await expect.poll(async () => (await readLiveContext(vault)).visibleIds).not.toContain('tx-notes')
+      await openPanel(page, 1)
+      const panelBox = (await proposalsPanel(page).boundingBox())!
+      const offBefore = (await page.locator('.pending-wire').boundingBox())!
+      expect(offBefore.y + offBefore.height).toBeLessThan(0)
+      const before = (await readLiveContext(vault)).viewport
+      await proposalRow(page, p.id, 1).locator('.proposal-row-says').click()
+      await expect.poll(async () => (await readLiveContext(vault)).viewport).not.toEqual(before)
+      await expect(mark(page, p.id, 1)).toHaveAttribute('data-highlight', '')
+      const curve = (await page.locator('.pending-wire').boundingBox())!
+      expect(curve.y).toBeGreaterThanOrEqual(0)
+      expect(curve.y + curve.height).toBeLessThanOrEqual(800)
+      expect(curve.x).toBeGreaterThanOrEqual(0)
+      expect(curve.x + curve.width).toBeLessThanOrEqual(panelBox.x)
+    }, { extraFrames: wideFrames })
+  })
+})
+
+// =================================================================================================
+// T67: in the panel's sentence, what the same proposal adds is written change N
+// =================================================================================================
+
+test.describe('T67: change N in the panel', () => {
+  test('T67: a card in each of two frames the proposal adds reads “in change 1” and “in change 2”', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, page }) => {
+      const p = await fileProposal(vault, page, {
+        reason: 'Two batches',
+        changes: [
+          { kind: 'add-frame', title: 'Batch A', width: 300, height: 200, name: 'batch-a' },
+          { kind: 'add-frame', title: 'Batch B', width: 300, height: 200, name: 'batch-b' },
+          { kind: 'add-text', words: 'First batch card', place: { in: '#batch-a' } },
+          { kind: 'add-text', words: 'Second batch card', place: { in: '#batch-b' } },
+        ],
+      })
+      await openPanel(page, 4)
+      await expect(proposalRow(page, p.id, 3).locator('.proposal-row-says')).toHaveText('Adds a text in change 1')
+      await expect(proposalRow(page, p.id, 4).locator('.proposal-row-says')).toHaveText('Adds a text in change 2')
     })
   })
 })

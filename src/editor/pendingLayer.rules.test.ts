@@ -220,7 +220,7 @@ describe('W2: the dashed curve is the curve the canvas would draw at the present
 describe('T57: the box a row brings into view, and its highlighted mark', () => {
   const card = rect(70, 440, 220, 40)
   const boxes: Record<string, Rect> = { ...CANVAS, 'tx-loose': card }
-  const scene = { boxOf: (id: string) => boxes[id] ?? null }
+  const scene = { boxOf: (id: string) => boxes[id] ?? null, vpt: [1, 0, 0, 1, 0, 0] }
   const boxOfRow = (p: PendingProposal, i = 0) => rowBox(p.proposal.items[i]!, p.rows[i]!, scene, framesAfter(p))
 
   it('T57: an addition or a resize is its place; a change of words, a caption or a removal is its item on the canvas', () => {
@@ -234,11 +234,50 @@ describe('T57: the box a row brings into view, and its highlighted mark', () => 
     expect(boxOfRow(proposalOf([{ n: 1, resolved: { n: 1, kind: 'caption', imageId: 'f-notes', words: 'x' } as ResolvedItem, item: { kind: 'caption', image: 'f-notes' } }]))).toEqual(NOTES)
   })
 
-  it('T57: a move covers where its items are and where they would go; a wire covers its two ends', () => {
+  it('T57: a move covers where its items are and where they would go', () => {
     const to = rect(560, 500, 220, 40)
     const move = proposalOf([{ n: 1, resolved: { n: 1, kind: 'move', moves: [{ id: 'tx-loose', left: 560, top: 500, box: to }] } as ResolvedItem, item: { kind: 'move', items: ['tx-loose'] } }])
     expect(boxOfRow(move)).toEqual({ left: 70, top: 440, right: 780, bottom: 540 })
-    expect(boxOfRow(proposalOf([wireRow]))).toEqual({ left: 40, top: 60, right: 900, bottom: 380 })
+  })
+
+  /** The box of the curve as drawn, in scene units, found by walking it closely on the screen. */
+  const walkedBox = (from: Rect, fromEdge: 'bottom' | 'right', to: Rect, toEdge: 'top' | 'left', vpt: readonly number[]) => {
+    const c = wireCurve(screenBox(from, vpt), fromEdge, screenBox(to, vpt), toEdge)
+    const xs: number[] = []
+    const ys: number[] = []
+    for (let i = 0; i <= 4000; i++) {
+      const t = i / 4000
+      const [a, b, cc, d] = [(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3]
+      xs.push((a * c.p0.x + b * c.cp1.x + cc * c.cp2.x + d * c.p3.x - vpt[4]!) / vpt[0]!)
+      ys.push((a * c.p0.y + b * c.cp1.y + cc * c.cp2.y + d * c.p3.y - vpt[5]!) / vpt[3]!)
+    }
+    return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
+  }
+  const expectBox = (got: Rect | null, want: Rect) => {
+    expect(got).not.toBeNull()
+    for (const k of ['left', 'top', 'right', 'bottom'] as const) expect(got![k], k).toBeCloseTo(want[k], 1)
+  }
+
+  it('T57: a wire is the dashed curve as drawn: the box round its two ends and its bulge, not its two frames', () => {
+    // Notes' bottom to Sleeves' top: the curve bulges below Notes and above Sleeves.
+    const got = boxOfRow(proposalOf([wireRow]))
+    expectBox(got, walkedBox(NOTES, 'bottom', SLEEVES, 'top', [1, 0, 0, 1, 0, 0]))
+    expect(got!.left).toBeGreaterThan(SLEEVES.left)
+    expect(got!.right).toBeLessThan(NOTES.right)
+    expect(got!.bottom).toBeGreaterThan(NOTES.bottom)
+  })
+
+  it('T57: two frames side by side: the curve’s box lies between their facing edges, at the present view', () => {
+    const west = rect(-600, 520, 1000, 150)
+    const east = rect(560, 520, 1000, 150)
+    const wide = { 'f-west': west, 'f-east': east }
+    const p = proposalOf([{ n: 1, resolved: { n: 1, kind: 'add-wire', record: { id: 'w', fromFrameId: 'f-west', fromEdge: 'right', toFrameId: 'f-east', toEdge: 'left' } } as ResolvedItem, item: { kind: 'add-wire', from: 'f-west', to: 'f-east' } }])
+    for (const vpt of [[1, 0, 0, 1, 0, 0], [0.5, 0, 0, 0.5, 300, -20], [2.5, 0, 0, 2.5, -900, -1200]]) {
+      const got = rowBox(p.proposal.items[0]!, p.rows[0]!, { boxOf: (id) => wide[id as keyof typeof wide] ?? null, vpt }, framesAfter(p))
+      expectBox(got, walkedBox(west, 'right', east, 'left', vpt))
+      expect(got!.left).toBeCloseTo(400, 6)
+      expect(got!.right).toBeCloseTo(560, 6)
+    }
   })
 
   it('T57, T40: an out-of-date row is the first thing it would change that is still there; a row with no mark has no box', () => {

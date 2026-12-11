@@ -4,7 +4,7 @@ import { canDecideIn } from '../editor/Editor.ts'
 import type { Editor, EditorState } from '../editor/Editor.ts'
 import { NO_PROPOSALS } from '../editor/pendingProposals.ts'
 import type { Decided, PendingProposal, PendingRow } from '../editor/pendingProposals.ts'
-import { itemWords, proposedWords } from '../model/proposals/index.ts'
+import { changeRefs, itemWords, proposedWords } from '../model/proposals/index.ts'
 import type { Proposal, ProposalItem } from '../model/proposals/index.ts'
 import { acceptWith } from './acceptWith.ts'
 
@@ -27,9 +27,12 @@ export function usePendingProposals(editor: Editor | null): readonly PendingProp
 /** T53: the rows still to decide, out-of-date rows included. */
 export const waitingRows = (proposals: readonly PendingProposal[]): number => proposals.reduce((sum, p) => sum + p.rows.length, 0)
 
-/** T56: the sentence an agent reads for the row in `list_proposals`, with a capital first letter. */
-const sentenceOf = (item: ProposalItem): string => {
-  const s = itemWords(item)
+/**
+ * T56: the sentence an agent reads for the row in `list_proposals`, with a capital first letter; T67: what it
+ * names that the same proposal adds is written `change N`.
+ */
+const sentenceOf = (proposal: Proposal, item: ProposalItem): string => {
+  const s = itemWords(item, changeRefs(proposal))
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
@@ -129,12 +132,16 @@ export function ProposalPanel({ editor, state, id, onClose }: { editor: Editor; 
   }
   // Like every panel, the canvas's shortcuts work from it (`resolveShortcut` holds them back only from fields).
   // Escape closes it and does nothing else; Space and Enter on a row, a tick box or a button do their own job only.
+  // T68: a key held down repeats nothing: Enter would press each button the focus moves on to (T62).
   const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
       onClose(true)
-    } else if (ownsKey(e)) e.stopPropagation()
+    } else if (ownsKey(e)) {
+      if (e.repeat) e.preventDefault()
+      e.stopPropagation()
+    }
   }
   const onKeyUp = (e: ReactKeyboardEvent<HTMLElement>) => {
     if (e.key === 'Escape' || ownsKey(e)) e.stopPropagation()
@@ -149,7 +156,7 @@ export function ProposalPanel({ editor, state, id, onClose }: { editor: Editor; 
       className="floating proposals"
       aria-label="Proposals"
       tabIndex={-1}
-      data-clipboard="own"
+      data-clipboard="selection"
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
       onFocus={onFocus}
@@ -260,7 +267,7 @@ function ProposalRowView(props: {
   const onKeyDown = (e: ReactKeyboardEvent<HTMLLIElement>) => {
     if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
     e.preventDefault()
-    props.onReveal()
+    if (!e.repeat) props.onReveal() // T68
   }
   return (
     <li
@@ -275,7 +282,7 @@ function ProposalRowView(props: {
       <div className="proposal-row-head">
         <input type="checkbox" data-ctl="tick" aria-label={`Change ${n}`} checked={ticked} onChange={(e) => props.onTick(e.currentTarget.checked)} />
         <span className="proposal-row-n">{n}</span>
-        <span className="proposal-row-says">{sentenceOf(item)}</span>
+        <span className="proposal-row-says">{sentenceOf(props.proposal, item)}</span>
       </div>
       {proposed !== undefined && <Words label="Proposed" words={proposed} />}
       {now !== undefined && <Words label="Now" words={now} />}
@@ -305,7 +312,10 @@ function Words({ label, words }: { label: string; words: string }) {
 
 /**
  * A button that, when off, stays in the page and in the keyboard's order, says it is off and takes no press
- * (T58). `aria-disabled` rather than `disabled`, so the focus can stay on it (T62).
+ * (T58). `aria-disabled` rather than `disabled`, so the focus can stay on it (T62). T68: it acts only on a
+ * press that began on it: the second click of a double-click (`detail` 2 and up) presses nothing, as the
+ * button under the pointer may have moved there with the row the first click decided. A press from the
+ * keyboard or assistive technology has `detail` 0.
  */
 function OffButton({ className, ctl, label, off, onPress, children }: { className: string; ctl: string; label?: string; off: boolean; onPress: () => void; children: string }) {
   return (
@@ -315,8 +325,8 @@ function OffButton({ className, ctl, label, off, onPress, children }: { classNam
       data-ctl={ctl}
       aria-label={label}
       aria-disabled={off || undefined}
-      onClick={() => {
-        if (!off) onPress()
+      onClick={(e) => {
+        if (!off && e.detail <= 1) onPress()
       }}
     >
       {children}

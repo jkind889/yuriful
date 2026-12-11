@@ -4722,12 +4722,25 @@ export class Editor {
    * when the event comes from a field or from a panel that keeps its own clipboard (the Frame tour,
    * an open Jump or Board map panel: `data-clipboard="own"`), before the board has loaded, on a
    * read-only board, while a gesture is unsettled or while cropping: then the board does nothing,
-   * reads nothing and prevents nothing.
+   * reads nothing and prevents nothing. A panel marked `data-clipboard="selection"` (the Proposals panel,
+   * T66) keeps a copy or a cut only while the page's selection holds words and lies inside it; a paste
+   * there is always the board's.
    */
   private ownsClipboardEvent(e: ClipboardEvent): boolean {
     if (!this.editable || this.busy || this.crop || this.state.editingText || this.text.editedTarget()) return false
     if (isEditableTarget(e.target)) return false
-    return !(e.target instanceof Element && e.target.closest('[data-clipboard="own"]'))
+    if (!(e.target instanceof Element)) return true
+    if (e.target.closest('[data-clipboard="own"]')) return false
+    const panel = e.type === 'paste' ? null : e.target.closest('[data-clipboard="selection"]')
+    return !(panel && this.wordsSelectedIn(panel))
+  }
+
+  /** The page's selection holds words, all inside `el`. */
+  private wordsSelectedIn(el: Element): boolean {
+    const sel = this.host.ownerDocument.getSelection()
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || sel.toString() === '') return false
+    for (let i = 0; i < sel.rangeCount; i++) if (!el.contains(sel.getRangeAt(i).commonAncestorContainer)) return false
+    return true
   }
 
   /**
@@ -5439,7 +5452,7 @@ export class Editor {
     const p = this.pendingProposals().find((x) => x.proposal.id === id)
     const row = p?.rows.find((r) => r.n === n)
     const item = p?.proposal.items.find((i) => i.n === n)
-    const box = p && row && item ? rowBox(item, row, { boxOf: this.pendingBoxOf() }, framesAfter(p)) : null
+    const box = p && row && item ? rowBox(item, row, { boxOf: this.pendingBoxOf(), vpt: this.canvas.viewportTransform }, framesAfter(p)) : null
     this.pendingLayer.highlight(box ? { id, n } : null)
     if (box) {
       const vp = this.getViewport()
