@@ -1,6 +1,6 @@
 import { captionPlacement } from '../captions.ts'
 import { DEFAULT_VIEWPORT, round } from '../doc.ts'
-import { reachOf } from '../frameLayout.ts'
+import { arrangedLayout, reachOf } from '../frameLayout.ts'
 import { membersToRelease, ownerAfterManipulation } from '../frames.ts'
 import type { BoardState } from '../ops.ts'
 import { boxOf, oneLineHeight } from '../sizes.ts'
@@ -26,8 +26,8 @@ import type { ResizePatch } from './types.ts'
  */
 
 const centreOf = (r: Rect): Point => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
-/** A frame that keeps its contents arranged in this build (Slice 8, Step 8b). */
-const keepsArranged = (f: FrameRecord | undefined): boolean => f?.layout === 'column' || f?.layout === 'masonry'
+/** A frame that keeps its contents arranged in this build (Slice 8, Steps 8b and 8c-2: Column, Grid, Masonry). */
+const keepsArranged = (f: FrameRecord | undefined): boolean => arrangedLayout(f?.layout) !== undefined
 /** No frame is moved together with a card it owns in one row (T15b), so none counts as co-transformed (O1). */
 const NO_FRAMES: ReadonlySet<string> = new Set()
 

@@ -522,6 +522,21 @@ Step 8c is built as two steps, each reviewed: **8c-2**, Grid in the editor, and 
 - **E6. Arrivals without a point** (pasted with no pointer over the board, added by an agent) go last, as in Column. Turning Grid on from Freeform puts the cards in reading order (Y16).
 - **E7. Reading.** A Grid frame is read in its stored order (M13), which is the order it shows.
 
+#### Grid in the editor as built (Step 8c-2, 11 December 2026)
+
+Built against 37 tests of E1 to E7 written first (28 failed on the code before, as they should); two browser tests were added while building. One question, `arrangedLayout` in `src/model/frameLayout.ts`, now says everywhere whether a frame keeps its cards arranged, so Grid is let through by the editor, the caption outline, the frame's preview and the proposals alike. The arrangement and the drop check take their cards from one place (`FrameArranger.pieceOf`).
+
+What building it settled, each small:
+
+- **A turned note in a grid** sits at the top of its cell and is sized by its letter size to the slot's width, as any note is and as in Column and Masonry. It is not fitted inside the square the way a picture is (E3 could be read either way).
+- **A turned picture with a caption beside it** gets E4 as an upright one does, judged by the box around the picture.
+- **Dropping a card back where it was** (E5) measures every card by the width and height it stood at. Column and Masonry read only the height, so nothing changes for them.
+- **Lowering Columns in a grid** leaves every remembered masonry column alone (E2); in Masonry it still forgets them all, as before.
+
+Four of the tests written first were changed, each by a line or two: a local helper removed once the type allowed `grid`; a nudge of 5 the other way, away from a picture (see the open question below); in the test of a new text, the Text-tool press moved off a card into the gap beside it (a press on a card selects the card) and a wait for a save added before a "not changed" check; and a seeded picture that nothing showed taken out, since opening the board rightly prunes it.
+
+**Open question for the owner, met while building and not new with Grid.** In every layout frame the cards stand 12 apart, and a text released within 14 screen pixels of a picture's edge becomes that picture's caption (the dashed outline shows it before release; Ctrl at release prevents it; the caption-snap preference turns it off). So a note let go in a cell beside or under a picture can become the neighbour's caption instead of taking the cell. The same holds in Column and Masonry since Step 8b. Nothing is changed here; the reviewers of this step are asked to count how often it happens when reordering as a person would, and the answer goes to the owner with drawings before Step 8c-3 (making room while you drag), which shows where a dragged card will land.
+
 #### Making room while you drag (Step 8c-3; Y34 to Y38, F4)
 
 - **D1. What starts it.** A drag of one or more images or texts (a caption goes with its picture), in a selection that holds no frame. Nothing else does: not a frame being dragged, alone or in a selection (Y38), not a scale or a turn, not a file held over the board from outside.

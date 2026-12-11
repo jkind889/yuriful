@@ -9,6 +9,17 @@ import type { Point, Size } from './viewport.ts'
 
 export type FrameLayout = 'column' | 'grid' | 'masonry' | 'rows'
 
+/**
+ * The layouts this build keeps arranged (Steps 8b and 8c-2, rule E1). Rows is stored and read, and
+ * arranged from Step 8d. The editor (`src/editor/frameArrange.ts`) and the proposals' scene ask this
+ * one question, so every rule that speaks of a layout frame holds for each of them alike.
+ */
+export type ArrangedLayout = 'column' | 'grid' | 'masonry'
+
+/** The layout a frame keeps its contents in, when this build arranges it; undefined for freeform and rows. */
+export const arrangedLayout = (layout: FrameLayout | undefined): ArrangedLayout | undefined =>
+  layout === 'column' || layout === 'grid' || layout === 'masonry' ? layout : undefined
+
 /** Inside padding from the frame's left, top and right edges (rule Y6). */
 export const LAYOUT_PAD = 16
 

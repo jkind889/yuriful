@@ -1335,7 +1335,8 @@ export class Editor {
       const order = orderAfterDrop(others, ids, drop)
       const columns = new Map(all.map((o) => [idOf(o) ?? '', itemColumnOf(o)]))
       if (drop.column !== undefined) for (const id of ids) columns.set(id, drop.column)
-      const pieces = new Map(all.map((o) => [idOf(o) ?? '', { id: idOf(o) ?? '', aspect: 1, ...(spanOf(o) === 2 && { span: 2 as const }) }]))
+      // The pieces as the arrangement takes them (rule E5: a text card `flows`); each is measured as it stood.
+      const pieces = new Map(all.map((o) => [idOf(o) ?? '', this.arranger.pieceOf(o)]))
       if (ids.every((id) => stood.has(id)) && dropMovesNothing(s.frame, s.settings, s.placed, order, pieces, columns, remembered)) continue
       if (drop.column !== undefined) for (const o of dropped) setItemLayout(o, { column: drop.column })
       this.restackWithin(order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])))
@@ -1383,19 +1384,22 @@ export class Editor {
   }
 
   /**
-   * The Columns stepper of a masonry frame (rules Z3, M6, L3): raised, nothing changes column and the new
-   * column is empty; lowered, every card forgets its column and all are dealt again. The + stops at 8 and
-   * while one more column would not show. One undo step, under the guards of the layout control.
+   * The Columns stepper of a masonry or grid frame (rules Z3, M6, L3, E2). In masonry: raised, nothing
+   * changes column and the new column is empty; lowered, every card forgets its column and all are dealt
+   * again. In a grid the number alone changes: no card's remembered masonry column is touched (M3). The +
+   * stops at 8 and while one more column would not show. One undo step, under the guards of the layout
+   * control.
    */
   changeColumns(delta: 1 | -1) {
     if (!this.layoutTarget()) return
     this.finishEditing()
     const frame = this.layoutTarget()
     const frameId = frame ? idOf(frame) : undefined
-    if (!frame || frameId === undefined || arrangedLayoutOf(frame) !== 'masonry') return
+    const layout = frame ? arrangedLayoutOf(frame) : undefined
+    if (!frame || frameId === undefined || (layout !== 'masonry' && layout !== 'grid')) return
     const info = this.frameLayoutInfo(frame)
     if (!(delta > 0 ? info.canMore : info.canFewer)) return
-    if (delta < 0) for (const o of this.canvas.getObjects()) if (ownerOf(o) === frameId) setItemLayout(o, { column: undefined })
+    if (delta < 0 && layout === 'masonry') for (const o of this.canvas.getObjects()) if (ownerOf(o) === frameId) setItemLayout(o, { column: undefined })
     setFrameColumns(frame, info.columns + delta)
     this.canvas.requestRenderAll()
     this.commit()

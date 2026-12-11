@@ -26,7 +26,8 @@ const SAME_PLACE = 0.05
  * Rule Y26, last sentence: true when arranging `order`, each card remembering the column `columns`
  * gives it, puts every card of `standing` (the frame as it stood when the drag began, rule L1) where it
  * stood, remembering the column it remembered (`remembered`). Then the drop changes nothing: the stored
- * order is kept and no undo step is made. Each card keeps the size it had (`standing`).
+ * order is kept and no undo step is made. Each card keeps the size it had (`standing`); `pieces` must
+ * mark a text card `flows`, as the editor's arrangement does (rule E5).
  */
 export function dropMovesNothing(
   frame: LayoutFrame,
@@ -50,7 +51,13 @@ export function dropMovesNothing(
       else piece.column = column
       return piece
     }),
-    (id, width) => ({ width, height: stood.get(id)!.height }),
+    // Each card is measured as it stood (rules Y21, E3, E5). Column and masonry read only the height; a
+    // grid reads the whole box, so a picture narrower than its cell is centred in it as it was arranged.
+    // In a grid a card's slot does not depend on the order, so its measure is the one it was given.
+    (id) => {
+      const s = stood.get(id)!
+      return { width: s.width, height: s.height }
+    },
   )
   return placed.every((p) => {
     const s = stood.get(p.id)!

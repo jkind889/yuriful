@@ -166,10 +166,11 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
 const FRAME_LAYOUTS: ReadonlyArray<{ layout: ArrangedLayout | null; label: string }> = [
   { layout: null, label: 'Freeform' },
   { layout: 'column', label: 'Column' },
+  { layout: 'grid', label: 'Grid' },
   { layout: 'masonry', label: 'Masonry' },
 ]
 
-/** A frame's layout (rules Y16 to Y19) and, in masonry, its columns (Z3). */
+/** A frame's layout (rules Y16 to Y19, E1) and, in masonry and grid, its columns (Z3, E2). */
 function FrameLayoutRows({ editor, info, locked }: { editor: Editor; info: FrameLayoutInfo; locked: boolean }) {
   const id = useId()
   return (
@@ -191,7 +192,7 @@ function FrameLayoutRows({ editor, info, locked }: { editor: Editor; info: Frame
           ))}
         </div>
       </div>
-      {info.layout === 'masonry' && (
+      {(info.layout === 'masonry' || info.layout === 'grid') && (
         <div className="inspector-row">
           <span id={`${id}-columns`}>Columns</span>
           <div className="btn-group" role="group" aria-labelledby={`${id}-columns`}>

@@ -2,8 +2,8 @@ import { util } from 'fabric'
 import type { FabricObject } from 'fabric'
 import { captionGap } from '../model/captions.ts'
 import { round, roundPositive } from '../model/doc.ts'
-import { arrange, fitTilted, reachOf, shownColumns } from '../model/frameLayout.ts'
-import type { FrameLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from '../model/frameLayout.ts'
+import { arrange, arrangedLayout, fitTilted, reachOf, shownColumns } from '../model/frameLayout.ts'
+import type { ArrangedLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from '../model/frameLayout.ts'
 import type { Size } from '../model/viewport.ts'
 import {
   captionOf,
@@ -28,13 +28,15 @@ import type { TextData } from './objects.ts'
 // Y20, Y21, Y29, M3 to M5 and M12). The engine (`src/model/frameLayout.ts`) says where each place is;
 // this module says how big each item's place is (`fit`, rule Y21) and puts the item in it.
 
-/** The layouts this build arranges (Step 8b). Rows and grid are stored and read, but arranged from Steps 8c and 8d. */
-export type ArrangedLayout = 'column' | 'masonry'
+// The layouts this build arranges: Column, Grid and Masonry (rule E1). Rows is stored and read, and
+// arranged from Step 8d. One rule, shared with the proposals' scene (`src/model/frameLayout.ts`).
+export { arrangedLayout }
+export type { ArrangedLayout }
 
 /** Columns when a frame stores none (rule Z1). */
 export const DEFAULT_COLUMNS = 3
 
-/** The fewest and most columns a masonry frame may have (rule Z1). */
+/** The fewest and most columns a masonry or grid frame may have (rules Z1, E2). */
 export const MIN_COLUMNS = 1
 export const MAX_COLUMNS = 8
 
@@ -69,9 +71,6 @@ function scaledText(td: TextData, scale: number): TextData {
     ...(td.minHeight !== undefined && { minHeight: round(td.minHeight * scale) }),
   }
 }
-
-export const arrangedLayout = (layout: FrameLayout | undefined): ArrangedLayout | undefined =>
-  layout === 'column' || layout === 'masonry' ? layout : undefined
 
 /** The layout a frame proxy keeps its contents in, when this build arranges it. */
 export const arrangedLayoutOf = (frame: FabricObject): ArrangedLayout | undefined => (isFrame(frame) ? arrangedLayout(frameLayoutOf(frame)) : undefined)
@@ -116,6 +115,19 @@ export function boxOf(obj: FabricObject): Box {
 const union = (a: Box, b: Box): Box => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) })
 
 const isTurned = (angle: number) => Math.abs(angle % 360) > 1e-9
+
+/**
+ * A picture (`shape` at scale 1, turned by `angle`) fitted so that the box around it is `width` wide
+ * (rules Y11, Y21); given `side`, the cell's side in a grid, it is brought down until that box is no
+ * taller than it either, whichever stops it first (rules G5, E3).
+ */
+function fitPicture(shape: Size, angle: number, width: number, side?: number): { scale: number; box: Size } {
+  const turned = isTurned(angle)
+  const at = (w: number) => (turned ? fitTilted(shape, angle, w) : { scale: w / shape.width, box: { width: w, height: (shape.height * w) / shape.width } })
+  const byWidth = at(width)
+  if (side === undefined || !(byWidth.box.height > side)) return byWidth
+  return at((byWidth.box.width * side) / byWidth.box.height)
+}
 
 function rotate(x: number, y: number, deg: number): [number, number] {
   const r = (deg * Math.PI) / 180
@@ -189,6 +201,24 @@ export class FrameArranger {
     return this.host.objects().filter((o) => !isFrame(o) && ownerOf(o) === frameId && !captionOf(o) && (this.host.isEdited(o) || !this.host.isBlank(o)))
   }
 
+  /**
+   * A card as the engine sees it (rules Y5, M3, M12, G3): its id, its `span`, the shape of its box as
+   * drawn, the masonry column it remembers, and for a text card `flows`. The arrangement and the drop
+   * check (rule E5) both take their pieces from here.
+   */
+  pieceOf(obj: FabricObject): LayoutPiece {
+    const column = itemColumnOf(obj)
+    const b = boxOf(obj)
+    const h = b.bottom - b.top
+    return {
+      id: idOf(obj) ?? '',
+      ...(spanOf(obj) === 2 && { span: 2 as const }),
+      aspect: h > 0 ? (b.right - b.left) / h : 1,
+      ...(column !== undefined && { column }),
+      ...(!isImage(obj) && { flows: true as const }),
+    }
+  }
+
   /** A card's place as drawn: the item's box, with its caption's (rule Y21). */
   placeOf(obj: FabricObject): Box {
     const caption = isImage(obj) ? this.host.captionFor(obj) : undefined
@@ -245,17 +275,12 @@ export class FrameArranger {
     if (!settings || !rect || frameId === undefined) return []
     const members = this.members(frameId)
     const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
-    const pieces: LayoutPiece[] = members.map((o) => {
-      const column = itemColumnOf(o)
-      const b = boxOf(o)
-      const h = b.bottom - b.top
-      return { id: idOf(o) ?? '', ...(spanOf(o) === 2 && { span: 2 as const }), aspect: h > 0 ? (b.right - b.left) / h : 1, ...(column !== undefined && { column }) }
-    })
+    const pieces = members.map((o) => this.pieceOf(o))
     const placers = new Map<string, (place: Placed) => Plan>()
-    const fit = (id: string, width: number): Size => {
+    const fit = (id: string, width: number, cell?: number): Size => {
       const obj = byId.get(id)
       if (!obj) return { width, height: width }
-      const { size, place } = isImage(obj) ? this.fitImage(obj, width) : this.fitText(obj, width, this.host.isEdited(obj))
+      const { size, place } = isImage(obj) ? this.fitImage(obj, width, cell) : this.fitText(obj, width, this.host.isEdited(obj))
       placers.set(id, place)
       return size
     }
@@ -276,8 +301,14 @@ export class FrameArranger {
    * are narrowed (or widened) by the same share, so the picture's box, the gap and the caption's width
    * are the slot's width, and the caption wraps to its new width at its own letter size, starting level
    * with the picture's top. A caption's snapped place is not used here (rule Y49).
+   *
+   * In a grid `cell` is the cell's side (rules G5, E3, E4): the picture is fitted inside the slot's
+   * width and the side, whichever stops it first, and its caption above or below is the picture's
+   * width and adds its height. Beside it, when sharing the slot leaves the picture taller than the
+   * side, the picture is brought down to the side and the caption takes the rest of the slot's width.
+   * The size given is the box of picture and caption together.
    */
-  private fitImage(obj: FabricObject, width: number): { size: Size; place: (p: Placed) => Plan } {
+  private fitImage(obj: FabricObject, width: number, cell?: number): { size: Size; place: (p: Placed) => Plan } {
     const rec = toRecord(obj)
     const angle = rec?.angle ?? 0
     const shape = { width: obj.width, height: obj.height }
@@ -296,11 +327,20 @@ export class FrameArranger {
       const raw = picture + capRec.width > 0 ? room / (picture + capRec.width) : 1
       // A pair that already fills the slot (the picture's scale is rounded as stored) keeps its caption's width.
       const share = Math.abs(raw - 1) < 1e-3 ? 1 : raw
-      const capWidth = Math.min(room, roundPositive(capRec.width * share))
+      let capWidth = Math.min(room, roundPositive(capRec.width * share))
+      if (cell !== undefined) {
+        // Rule E4: `limit` is the width at which the picture is exactly the cell's side tall. When sharing
+        // leaves the picture wider (so taller than the side), the caption takes the rest of the slot and
+        // the picture is brought down to the side below. Arranged again, the share is 1 and the caption
+        // keeps the width rounded here, whichever way it was rounded, so nothing changes (Y14).
+        const atSlot = fitPicture(shape, angle, Math.max(1, room - capWidth))
+        const limit = atSlot.box.height > 0 ? (atSlot.box.width * cell) / atSlot.box.height : Infinity
+        if (room - capWidth > limit) capWidth = Math.max(1, roundPositive(room - limit))
+      }
       if (textDataOf(caption)?.width !== capWidth) this.host.setWrapWidth(caption, capWidth)
       slot = Math.max(1, room - capWidth)
     }
-    const fitted = turned ? fitTilted(shape, angle, slot) : { scale: slot / shape.width, box: { width: slot, height: (shape.height * slot) / shape.width } }
+    const fitted = fitPicture(shape, angle, slot, cell)
     const scale = roundPositive(fitted.scale, 5)
     let capHeight = 0
     if (caption) {
@@ -313,7 +353,7 @@ export class FrameArranger {
     }
     const height = !caption ? fitted.box.height : beside ? Math.max(fitted.box.height, capHeight) : fitted.box.height + gap + capHeight
     const place = (p: Placed): Plan => {
-      const boxLeft = p.left + (caption && side === 'left' ? width - fitted.box.width : 0)
+      const boxLeft = p.left + (caption && side === 'left' ? p.width - fitted.box.width : 0)
       const boxTop = p.top + (caption && side === 'top' ? capHeight + gap : 0)
       let left = boxLeft
       let top = boxTop
@@ -326,7 +366,9 @@ export class FrameArranger {
       }
       return { obj, left: round(left), top: round(top), scale, ...(caption && { caption }) }
     }
-    return { size: { width, height }, place }
+    // Beside its caption the pair is the slot's width; otherwise the place is as wide as the picture
+    // (in a grid a picture narrower than its cell is centred in it; the other layouts read the height only).
+    return { size: { width: beside ? width : fitted.box.width, height }, place }
   }
 
   /**
