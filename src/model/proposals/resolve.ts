@@ -358,6 +358,62 @@ function resolveCaption(ctx: Context, item: Extract<ProposalItem, { kind: 'capti
   return newCaptionId === undefined ? r : { ...r, newCaptionId, captionBox: ctx.scene.box(newCaptionId)! }
 }
 
+/**
+ * T18: a resolved row as the board stands after every row, not at its own turn. An addition is the record it
+ * made as that record is at the end, a move or a resize shows its target's box at the end, a caption row the
+ * caption at the end, and a wire added faces its frames as they are at the end (set on `scene` too). So what
+ * the layer draws for rows is exactly what accepting those rows gives.
+ */
+function atTheEnd(scene: Scene, r: ResolvedItem): ResolvedItem {
+  switch (r.kind) {
+    case 'add-text': {
+      const rec = scene.object(r.record.id)
+      return rec?.type === 'text' ? { ...r, record: rec, box: scene.boxOf(rec) } : r
+    }
+    case 'add-image': {
+      const rec = scene.object(r.record.id)
+      if (rec?.type !== 'image') return r
+      const cap = r.caption ? scene.object(r.caption.id) : undefined
+      return { ...r, record: rec, box: scene.boxOf(rec), ...(cap?.type === 'text' && { caption: cap }) }
+    }
+    case 'add-frame': {
+      const rec = scene.record(r.record.id)
+      return rec && isFrameRecord(rec) ? { ...r, record: rec, box: scene.boxOf(rec) } : r
+    }
+    case 'add-wire': {
+      const from = scene.box(r.record.fromFrameId)
+      const to = scene.box(r.record.toFrameId)
+      if (!from || !to) return r
+      const edges = wireEdges(from, to)
+      scene.setWireEdges(r.record.id, edges)
+      return { ...r, record: { ...r.record, ...edges } }
+    }
+    case 'move':
+      return {
+        ...r,
+        moves: r.moves.map((m) => {
+          const rec = scene.record(m.id)
+          if (!rec) return m
+          const now: ResolvedMoveTarget = { id: m.id, left: rec.left, top: rec.top, box: scene.boxOf(rec) }
+          if (!isFrameRecord(rec) && rec.frameId !== undefined) now.frameId = rec.frameId
+          return now
+        }),
+      }
+    case 'resize':
+      return { ...r, box: scene.box(r.id) ?? r.box }
+    case 'words': {
+      const box = scene.box(r.id)
+      return box ? { ...r, box } : r
+    }
+    case 'caption': {
+      const cap = scene.captionOf(r.imageId)
+      return cap ? { ...r, captionBox: scene.boxOf(cap) } : r
+    }
+    case 'delete':
+      return r
+  }
+}
+
 /** What resolving some rows of a proposal gives: each row resolved, each that could not be with why, and the board after. */
 export interface Resolution {
   resolved: ResolvedItem[]
@@ -425,7 +481,7 @@ export function resolveRows(
     if ('why' in r) unresolved.push({ n: item.n, why: r.why })
     else resolved.push(r)
   }
-  return { resolved, unresolved, board: ctx.scene.state(board) }
+  return { resolved: resolved.map((r) => atTheEnd(ctx.scene, r)), unresolved, board: ctx.scene.state(board) }
 }
 
 /**

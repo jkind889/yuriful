@@ -147,7 +147,8 @@ export class Scene {
     const rewrapped: TextRecord = { ...cap, width: first.width }
     const height = cap.height ?? this.measure(rewrapped)
     const placed = captionPlacement(bounds, cap.captionSide, { ...box, width: first.width, height }, cap.captionPosition)
-    this.put({ ...cap, ...placed })
+    // T19: the height measured is kept as the caption's drawn height, so what is placed later sees its real box.
+    this.put({ ...cap, ...placed, ...(cap.height === undefined && { drawnHeight: height }) })
     if (cap.height === undefined) this.heights.set(cap.id, height)
   }
 
@@ -317,6 +318,12 @@ export class Scene {
     this.objects.splice(this.objects.indexOf(image) + 1, 0, newCaption(newId, image, this.boxOf(image), words, this.frames))
     this.layCaption(imageId)
     return null
+  }
+
+  /** A wire's edges set again (T18: a wire added by a proposal faces its frames as they are after every row). */
+  setWireEdges(id: string, edges: Pick<FrameWireRecord, 'fromEdge' | 'toEdge'>): void {
+    const i = this.wires.findIndex((w) => w.id === id)
+    if (i >= 0) this.wires[i] = { ...this.wires[i]!, ...edges }
   }
 
   /** The board as it is here; title and appearance as on `board`. */

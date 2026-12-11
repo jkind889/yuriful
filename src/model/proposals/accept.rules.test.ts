@@ -49,7 +49,7 @@ import { nameOf, statusOf } from './status.ts'
 import { additionNamed, captionOfImage as captionOf, findRecord, referencesOf } from './shared.ts'
 import { ownerAfterManipulation } from '../frames.ts'
 import { boxOf } from '../sizes.ts'
-import type { DraftChange, Proposal, ProposalItem, ResolvedAddFrame, ResolvedAddText, ResolvedItem } from './types.ts'
+import type { DraftChange, Proposal, ProposalItem, ResolvedAddFrame, ResolvedAddText, ResolvedItem, ResolvedMove } from './types.ts'
 
 /** Accepts `items` of `proposal` (all by default) as the editor does, and returns the next board. */
 function acceptAll(board: BoardState, proposal: Proposal, items: readonly ProposalItem[] = proposal.items, sizer = makeSizer(), newId = makeIdGen()): BoardState {
@@ -541,7 +541,9 @@ describe('A20 over subsets (200 seeds) and T3: accepting part of a proposal', ()
 
       // Each row's effect, on the board with the accepted rows before it applied
       let before = board
-      for (const r of rows) {
+      for (const drawnRow of rows) {
+        // T18: what is drawn is the board after every row, so a row's own effect is read with only the rows up to it resolved.
+        const r = resolveItems(proposal.items.filter((i) => wanted.has(i.n) && i.n <= drawnRow.n), proposal, board, sizer, ids()).find((x) => x.n === drawnRow.n)!
         const item = proposal.items.find((i) => i.n === r.n)!
         const after = acceptRows(board, proposal, order.filter((n) => n <= r.n), sizer, ids()).board
         const obj = (id: string) => after.objects.find((o) => o.id === id)
@@ -1248,5 +1250,254 @@ describe('S5/T16: a blank line stays with the paragraph after it', () => {
       while (end < out.length && out[out.length - 1 - end] === '') end++
       expect(end, `${at}: blank lines at the end`).toBe(trailing)
     }
+  })
+})
+
+// ---- Fix round 3: T18 the layer draws the end board, T19 a laid-out caption's height, T20 made ---------
+
+describe('T18: what the layer draws for a row is read from the board after every row', () => {
+  const read = (board: BoardState, draft: DraftChange[]) => {
+    const res = readDraft(draft, makeDraftContext(board))
+    if (!res.ok) throw new Error(res.refusals.join('; '))
+    return makeProposal(res.items)
+  }
+  const both = (board: BoardState, proposal: Proposal) => {
+    const all = proposal.items.map((i) => i.n)
+    return {
+      drawn: resolveItems(proposal.items, proposal, board, makeSizer(), makeIdGen('e')),
+      accepted: acceptRows(board, proposal, all, makeSizer(), makeIdGen('e')).board,
+    }
+  }
+  const recordIn = (board: BoardState, id: string) => [...board.frames, ...board.objects].find((r) => r.id === id)!
+  const frameF = () => makeFrame('f', { name: 'Spread', left: 0, top: 0, width: 600, height: 400 })
+  const far = () => makeCompactText('far', { text: 'Far away', left: 1300, top: 0, width: 200, drawnHeight: 40 })
+
+  it('T18: a card added in a frame that a later row moves is drawn where Accept all lands it', () => {
+    const board = makeBoard({ frames: [frameF()], objects: [far()] })
+    const { drawn, accepted } = both(board, read(board, [
+      { kind: 'add-text', words: 'Stock samples', place: { in: 'f' } },
+      { kind: 'move', items: ['f'], place: { beside: 'far' } },
+    ]))
+    const card = drawn[0] as ResolvedAddText
+    const landed = recordIn(accepted, card.record.id)
+    expect(card.record).toEqual(landed)
+    expect({ left: card.box.left, top: card.box.top }).toEqual({ left: landed.left, top: landed.top })
+    expect(card.record.left).toBeGreaterThan(1300)
+  })
+
+  it('T18: a card added below K, which is in a frame a later row moves, is drawn where it lands', () => {
+    const k = makeImage('k', { frameId: 'f', left: 40, top: 40, sourceWidth: 200, sourceHeight: 100 })
+    const board = makeBoard({ frames: [frameF()], objects: [k, far()] })
+    const { drawn, accepted } = both(board, read(board, [
+      { kind: 'add-text', words: 'Under K', place: { below: 'k' } },
+      { kind: 'move', items: ['f'], place: { beside: 'far' } },
+    ]))
+    const card = drawn[0] as ResolvedAddText
+    expect(card.record.frameId).toBe('f')
+    expect(card.record).toEqual(recordIn(accepted, card.record.id))
+    expect(card.box.top).toBe(recordIn(accepted, 'k').top + 100 + PLACE_GAP)
+  })
+
+  it('T18: a loose card moved into a frame that a later row moves is drawn where it lands', () => {
+    const loose = makeCompactText('loose', { text: 'Loose', left: 800, top: 600, width: 200, drawnHeight: 40 })
+    const board = makeBoard({ frames: [frameF()], objects: [loose, far()] })
+    const { drawn, accepted } = both(board, read(board, [
+      { kind: 'move', items: ['loose'], place: { in: 'f' } },
+      { kind: 'move', items: ['f'], place: { beside: 'far' } },
+    ]))
+    const moved = (drawn[0] as ResolvedMove).moves[0]!
+    const landed = recordIn(accepted, 'loose')
+    expect({ left: moved.left, top: moved.top, frameId: moved.frameId }).toEqual({ left: landed.left, top: landed.top, frameId: 'f' })
+    expect({ left: moved.box.left, top: moved.box.top }).toEqual({ left: landed.left, top: landed.top })
+  })
+
+  it('T18: a picture added with a caption in a frame that a later row moves is drawn with both where they land', () => {
+    const board = makeBoard({ frames: [frameF()], objects: [far()] })
+    const images = new Map([['/tmp/a.png', { asset: 'a-1234.png', width: 200, height: 100 }]])
+    const res = readDraft([
+      { kind: 'add-image', file: '/tmp/a.png', caption: 'Test pressing', place: { in: 'f' } },
+      { kind: 'move', items: ['f'], place: { beside: 'far' } },
+    ], makeDraftContext(board, new Map(), images))
+    if (!res.ok) throw new Error(res.refusals.join('; '))
+    const { drawn, accepted } = both(board, makeProposal(res.items))
+    const pic = drawn[0]
+    if (pic?.kind !== 'add-image' || !pic.caption) throw new Error('no picture')
+    const landed = recordIn(accepted, pic.record.id)
+    expect(pic.record).toEqual(landed)
+    expect(pic.caption).toEqual(recordIn(accepted, pic.caption.id))
+    expect({ left: pic.box.left, top: pic.box.top }).toEqual({ left: landed.left, top: landed.top })
+    expect(pic.record.left).toBeGreaterThan(1300)
+  })
+
+  it('T18: a wire to a frame that a later row moves is drawn with the edges of the end board', () => {
+    const f1 = makeFrame('f1', { name: 'Cover', left: 0, top: 0, width: 400, height: 300 })
+    const f2 = makeFrame('f2', { name: 'Back', left: 600, top: 0, width: 400, height: 300 })
+    const low = makeCompactText('low', { text: 'Low', left: 600, top: 900, width: 200, drawnHeight: 40 })
+    const board = makeBoard({ frames: [f1, f2], objects: [low] })
+    const { drawn, accepted } = both(board, read(board, [
+      { kind: 'add-wire', from: 'f2', to: 'f1' },
+      { kind: 'move', items: ['f1'], place: { below: 'low' } },
+    ]))
+    const wire = drawn.find((r) => r.kind === 'add-wire')!
+    if (wire.kind !== 'add-wire') throw new Error('no wire')
+    const end = (id: string) => rectOf(recordIn(accepted, id).left, recordIn(accepted, id).top, 400, 300)
+    expect({ fromEdge: wire.record.fromEdge, toEdge: wire.record.toEdge }).toEqual(wireEdges(end('f2'), end('f1')))
+    expect(wire.record.toEdge).toBe('top')
+    expect((accepted.wires ?? []).find((w) => w.id === wire.record.id)).toEqual(wire.record)
+  })
+
+  it('T18: for any pending rows, every record and box the layer draws is the one Accept gives for those rows (200 seeds)', () => {
+    const images = new Map([['/tmp/a.png', { asset: 'a-1234.png', width: 800, height: 600 }]])
+    for (let seed = 1; seed <= 200; seed++) {
+      const rng = createRng(seed + 60_000)
+      const board = generateSequence(seed, 4).steps.at(-1)!.after
+      const res = readDraft(generateValidDraft(rng, board, images, { overlap: true }), makeDraftContext(board, new Map(), images))
+      if (!res.ok) throw new Error(`seed=${seed}: ${res.refusals.join('; ')}`)
+      const proposal = makeProposal(res.items)
+      const rows = rng.chance(0.5) ? proposal.items : proposal.items.filter(() => rng.chance(0.6))
+      const drawn = resolveItems(rows, proposal, board, makeSizer(), makeIdGen(`t${seed}`))
+      const out = acceptRows(board, proposal, rows.map((i) => i.n), makeSizer(), makeIdGen(`t${seed}`)).board
+      const at = `seed=${seed}`
+      const find = (id: string) => [...out.frames, ...out.objects].find((r) => r.id === id)
+      const sameCorner = (box: { left: number; top: number }, id: string, what: string) => {
+        const rec = find(id)!
+        expect(rec, `${at}: ${what} ${id} on the board`).toBeDefined()
+        // An image's box, and a turned card's, is its upright bounds: checked through its record instead.
+        if ('type' in rec && (rec.type === 'image' || rec.angle !== 0)) return
+        expect({ left: box.left, top: box.top }, `${at}: ${what} ${id} box`).toEqual({ left: rec.left, top: rec.top })
+      }
+      for (const r of drawn) {
+        switch (r.kind) {
+          case 'add-text':
+          case 'add-frame':
+            expect(r.record, `${at}: row ${r.n} record`).toEqual(find(r.record.id))
+            sameCorner(r.box, r.record.id, `row ${r.n}`)
+            break
+          case 'add-image':
+            expect(r.record, `${at}: row ${r.n} record`).toEqual(find(r.record.id))
+            if (r.caption) expect(r.caption, `${at}: row ${r.n} caption`).toEqual(find(r.caption.id))
+            break
+          case 'add-wire':
+            expect(r.record, `${at}: row ${r.n} wire`).toEqual((out.wires ?? []).find((w) => w.id === r.record.id))
+            break
+          case 'move':
+            for (const m of r.moves) {
+              const rec = find(m.id)!
+              expect({ left: m.left, top: m.top }, `${at}: row ${r.n} ${m.id}`).toEqual({ left: rec.left, top: rec.top })
+              expect(m.frameId, `${at}: row ${r.n} ${m.id} owner`).toBe('type' in rec ? rec.frameId : undefined)
+              sameCorner(m.box, m.id, `row ${r.n}`)
+            }
+            break
+          case 'resize':
+            sameCorner(r.box, r.id, `row ${r.n}`)
+            break
+          case 'words':
+            if (r.box) sameCorner(r.box, r.id, `row ${r.n}`)
+            break
+          case 'caption': {
+            const cap = out.objects.find((o) => o.type === 'text' && o.captionOf === r.imageId)!
+            if (r.captionBox) expect({ left: r.captionBox.left, top: r.captionBox.top }, `${at}: row ${r.n} caption box`).toEqual({ left: cap.left, top: cap.top })
+            break
+          }
+          default:
+            break
+        }
+      }
+    }
+  })
+})
+
+describe('T19: a laid-out caption keeps the height it was measured at', () => {
+  const read = (board: BoardState, draft: DraftChange[]) => {
+    const res = readDraft(draft, makeDraftContext(board))
+    if (!res.ok) throw new Error(res.refusals.join('; '))
+    return makeProposal(res.items)
+  }
+  const reload = (board: BoardState): BoardState => {
+    const doc = parseDoc(serializeDoc(toBoardDoc(board)))!
+    expect(boardStateEqual(doc, board)).toBe(true)
+    return { title: doc.title, frames: doc.frames, objects: doc.objects, ...(doc.wires && doc.wires.length > 0 && { wires: doc.wires }) }
+  }
+  const markAccepted = (proposal: Proposal, n: number): Proposal =>
+    makeProposal(proposal.items.map((i) => (i.n === n ? { ...i, outcome: { state: 'accepted' as const, at: 1_765_000_001_000 } } : i)))
+  const sizer = { textHeight: (t: TextRecord) => (t.captionOf !== undefined ? (t.width <= 120 || t.text.startsWith('Long') ? 160 : 40) : 30) }
+
+  it('T19: a picture narrowed and accepted alone, then a card accepted below its caption, clears the rewrapped caption', () => {
+    const k = makeImage('k', { left: 0, top: 0, scaleX: 1, scaleY: 1, sourceWidth: 240, sourceHeight: 160 })
+    const cap = makeCaption('cap', 'k', { left: 0, top: 166, width: 240, fontSize: 16, text: 'Matte blue and white cover with liner notes', drawnHeight: 40 })
+    const board = makeBoard({ objects: [k, cap] })
+    const proposal = read(board, [
+      { kind: 'resize', item: 'k', width: 120 },
+      { kind: 'add-text', words: 'Back-cover lettering', place: { below: 'cap' } },
+    ])
+    const narrowed = acceptRows(board, proposal, [1], sizer, makeIdGen('a'))
+    const capAfter = narrowed.board.objects.find((o) => o.id === 'cap') as TextRecord
+    expect(capAfter.drawnHeight).toBe(160)
+    const next = reload(narrowed.board)
+    const later = acceptRows(next, markAccepted(proposal, 1), [2], sizer, makeIdGen('b'))
+    const card = later.board.objects.find((o) => o.type === 'text' && o.captionOf === undefined)!
+    expect(card.top).toBe(capAfter.top + 160 + PLACE_GAP)
+  })
+
+  it('T19: a caption row that makes the words longer stores the new height, and a later card clears it', () => {
+    const im = makeImage('im', { left: 0, top: 0, scaleX: 1, scaleY: 1, sourceWidth: 240, sourceHeight: 160 })
+    const cap = makeCaption('cap', 'im', { left: 0, top: 166, width: 240, fontSize: 16, text: 'Short', drawnHeight: 40 })
+    const board = makeBoard({ objects: [im, cap] })
+    const proposal = read(board, [
+      { kind: 'caption', image: 'im', words: 'Long words about the pressing' },
+      { kind: 'add-text', words: 'Under the caption', place: { below: 'cap' } },
+    ])
+    const first = acceptRows(board, proposal, [1], sizer, makeIdGen('a'))
+    expect((first.board.objects.find((o) => o.id === 'cap') as TextRecord).drawnHeight).toBe(160)
+    const later = acceptRows(reload(first.board), markAccepted(proposal, 1), [2], sizer, makeIdGen('b'))
+    const card = later.board.objects.find((o) => o.type === 'text' && o.captionOf === undefined)!
+    expect(card.top).toBe(166 + 160 + PLACE_GAP)
+  })
+
+  it('T19: a caption with a fixed height keeps it, and stores no drawn height', () => {
+    const k = makeImage('k', { left: 0, top: 0, scaleX: 1, scaleY: 1, sourceWidth: 240, sourceHeight: 160 })
+    const cap = makeCaption('cap', 'k', { left: 0, top: 166, width: 240, fontSize: 16, text: 'Matte blue', height: 50 })
+    const board = makeBoard({ objects: [k, cap] })
+    const out = acceptRows(board, read(board, [{ kind: 'resize', item: 'k', width: 120 }]), [1], sizer, makeIdGen()).board
+    const after = out.objects.find((o) => o.id === 'cap') as TextRecord
+    expect(after.height).toBe(50)
+    expect(after.drawnHeight).toBeUndefined()
+    reload(out)
+  })
+})
+
+describe('T20: acceptRows says which records the additions made', () => {
+  const read = (board: BoardState, draft: DraftChange[]) => {
+    const res = readDraft(draft, makeDraftContext(board))
+    if (!res.ok) throw new Error(res.refusals.join('; '))
+    return makeProposal(res.items)
+  }
+
+  it('T20: a row accepted alone, and a #name addition pulled in with a row, are listed in row order', () => {
+    const t = makeCompactText('t', { left: 400, top: 0 })
+    const board = makeBoard({ objects: [t] })
+    const proposal = read(board, [
+      { kind: 'add-frame', title: 'Moodboard', name: 'mood' },
+      { kind: 'add-text', words: 'Loose' },
+      { kind: 'add-text', words: 'Inside', place: { in: '#mood' } },
+    ])
+    const alone = acceptRows(board, proposal, [2], makeSizer(), makeIdGen('a'))
+    expect(alone.made).toEqual([{ n: 2, id: alone.board.objects.find((o) => o.type === 'text' && o.text === 'Loose')!.id }])
+    const pulled = acceptRows(board, proposal, [3], makeSizer(), makeIdGen('b'))
+    expect(pulled.made).toEqual([
+      { n: 1, id: pulled.board.frames[0]!.id },
+      { n: 3, id: pulled.board.objects.find((o) => o.type === 'text' && o.text === 'Inside')!.id },
+    ])
+  })
+
+  it('T20: a row reported in notApplied has no entry', () => {
+    const t = makeCompactText('t', { left: 400, top: 0 })
+    const board = makeBoard({ objects: [t] })
+    const proposal = read(board, [{ kind: 'delete', item: 't' }, { kind: 'add-text', words: 'New card' }])
+    const gone = clone(board)
+    gone.objects = []
+    const out = acceptRows(gone, proposal, [1, 2, 9], makeSizer(), makeIdGen('a'))
+    expect(out.notApplied.map((x) => x.n)).toEqual([1, 9])
+    expect(out.made).toEqual([{ n: 2, id: out.board.objects[0]!.id }])
   })
 })

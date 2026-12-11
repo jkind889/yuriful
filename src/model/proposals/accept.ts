@@ -8,11 +8,15 @@ import type { Proposal } from './types.ts'
  * board is returned and nothing given is changed (A3).
  */
 
-/** What accepting rows did: the next board, the rows applied, and each accepted row that was not, with why. */
+/**
+ * What accepting rows did: the next board, the rows applied, each accepted row that was not with why, and the
+ * record each applied addition made (T20), in row order, so the editor can record it without replaying rows.
+ */
 export interface AcceptResult {
   board: BoardState
   applied: number[]
   notApplied: Array<{ n: number; why: string }>
+  made: Array<{ n: number; id: string }>
 }
 
 /**
@@ -27,6 +31,7 @@ export interface AcceptResult {
  * - `sizer` measures texts as the tab draws them; `newId` makes the ids of new records; `noteWords` gives a
  *   proposed note card its file's words (T6).
  * - Every accepted row is either in `applied` or in `notApplied` with a sentence: none is dropped silently.
+ *   `made` gives the id of the record each applied `add-text`, `add-image` and `add-frame` made (T20).
  *
  * The caller checks first that the proposal is for this board and that every accepted row is still pending
  * (`statusOf`); this function does not. Whatever it is given, the board it returns reads back through
@@ -45,5 +50,6 @@ export function acceptRows(
   const { resolved, unresolved, board: next } = resolveRows(items, proposal, board, sizer, newId, noteWords)
   const missing = [...wanted].filter((n) => !proposal.items.some((item) => item.n === n)).map((n) => ({ n, why: `The proposal has no change ${n}.` }))
   const notApplied = [...unresolved, ...missing].sort((a, b) => a.n - b.n)
-  return { board: next, applied: resolved.map((r) => r.n), notApplied }
+  const made = resolved.flatMap((r) => (r.kind === 'add-text' || r.kind === 'add-image' || r.kind === 'add-frame' ? [{ n: r.n, id: r.record.id }] : []))
+  return { board: next, applied: resolved.map((r) => r.n), notApplied, made }
 }
