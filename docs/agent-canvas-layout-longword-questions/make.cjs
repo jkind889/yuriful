@@ -2,6 +2,8 @@
 // a text card whose longest word is wider than its column sticks out over the next column.
 // Every position is worked out by a small version of each candidate rule, so the drawings are true.
 // Usage: node make.cjs <out dir>   (writes layout-longword-questions.html there)
+//
+// Put to the owner on 11 December 2026 and answered the same day: A, the word is cut at the column's edge (plan rule L5).
 const fs = require('fs')
 const path = require('path')
 const outDir = process.argv[2]

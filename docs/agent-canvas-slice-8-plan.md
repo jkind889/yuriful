@@ -136,7 +136,15 @@ One reviewer built a moodboard in a real browser and used it; the other read the
 - **A note changed in its file while the board is open leaves its frame arranged (Y20),** on screen and in what is saved.
 - **Scaling a selection that holds a layout member leaves that member's letter size, fixed height and shape alone (Y30, Y21).**
 
-**L5, open: a text card whose longest word is wider than its slot.** A card is never narrower than its longest word, so in a narrow column it lies over the next one. Put to the owner on 11 December 2026 as drawings ([agent-canvas-layout-longword-questions/make.cjs](agent-canvas-layout-longword-questions/make.cjs)): as built, the word cut at the column's edge, the card taking two columns, or smaller letters. Nothing is built toward any of them until the owner answers.
+**L5. In a layout frame a text card is exactly as wide as its place, and a word too long for a line is cut at the edge (the owner chose A on 11 December 2026: "user could just make the font size smaller").** As first built, a card was never narrower than its longest word, so in a narrow column it lay over the next one. Drawn in [agent-canvas-layout-longword-questions/make.cjs](agent-canvas-layout-longword-questions/make.cjs). Not chosen: the card taking two columns, smaller letters, leaving it.
+
+1. A text card that belongs to a frame that keeps it arranged wraps as a drawn text box already does (Expected behaviour: drawn boxes wrap at spaces and split overlong words): at spaces where it can, and a word that is longer than a whole line is split where the line ends, without a hyphen. Its least width is its widest single character, not its longest word.
+2. The same holds for the caption of a picture in such a frame (Y21, Y46).
+3. It holds wherever the card is measured, drawn, typed into, pressed and pictured: on the canvas, in the frame's preview and in the pictures agents ask for. So the height the frame gives the next card is the height you see.
+4. Nothing is stored for it. When the card leaves the frame, the frame is deleted or layout is turned off, the card follows its own rule again: a card made by a click is drawn as wide as its longest word when that is wider than its stored width, as any such card is today, and a drawn box goes on splitting. Its record does not change (Y17).
+5. A code block already wraps anywhere and is unchanged.
+
+Known limit: a place narrower than the card's widest single character still shows the card wider than its place.
 
 Dismissed as rare, to record under Known limits at the end of the slice: a text box drawn with the Text tool by dragging up and left out of a frame ends loose; a board that arrives with `span` or `column` on a loose image makes an undo step on a nudge that moves nothing; a stored column number far beyond the number of columns is kept.
 
