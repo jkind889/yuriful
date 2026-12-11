@@ -177,6 +177,29 @@ The tests of rules A28 to A35 were written before the code, at the outside seams
 - **T24. `list_proposals` reads the folder,** so it answers whether or not Yuriful is running, like the reading tools; only `propose_changes` needs it running (decision 1). Both tools' answers begin with the content notice. A time is written as the Boards list writes one. The author of a proposal made without a client name is `Agent`, as the live link names one.
 - **T25. A missing note in `find`** is named by its path with the suffix on its hit line (a hit on a note whose file exists reads as today, without a path). In `live_context` and under a picture the suffix follows the path on the one line those already write.
 
+### After the first reviews of Step 7b (commit fc1c3294, 10 December 2026)
+
+One reviewer proposed, listed and decided through the command line and the agent tools on a scratch folder; the other read the code. Neither found a way to change a board without an accept. Fixed in the round that follows:
+
+- **T26. The command line ends cleanly after an image proposal.** On Windows it stored the proposal, printed its answer and then crashed with a failed exit code, five times of five; an agent that tries again on the exit code leaves the same proposal twice.
+- **T27. A photo's size is the size the editor would give it (T23).** A JPEG's EXIF orientation is read, so a portrait phone photo is stored upright, not sideways. An SVG sized in inches, centimetres, millimetres, points or picas is measured at 96 pixels to the inch instead of being refused.
+- **T28. A proposals folder that cannot be listed never stops the folder from opening.** The Boards list counts that board as 0 waiting, and the other boards' proposals are still listed. Before, one file standing where a board's proposals folder should be made the Boards list fail, and with it every board of the folder.
+- A test that the server measures an image itself, whatever size it is told (T23; a break of that went unnoticed).
+
+Dismissed as rare, to record under Known limits at the end of the slice:
+
+- A copy of a board file that keeps its id (a sync conflict copy) shares the original's proposals, and a decision made through the copy decides the original's.
+- Two Yurifuls writing the same folder at the same moment can both answer that a decision was recorded while only the second is kept; the item of the first shows as waiting again.
+- An image cut off after its first bytes is accepted as an image; an ICO file is refused though the editor opens one; an SVG with only a `viewBox` is given the `viewBox`'s size.
+- A draft with an image over the size limit and another mistake names the other mistake first, so it can take two tries to hear both.
+- A note too large to read, or held by another program, is called missing. In the live view and under a picture, a missing note with a long path loses the end of "(missing; last known words)" to the 80-character line.
+- A card's name that holds Markdown characters is written as it is in the lines an agent reads; a client that renders Markdown would style it. The same holds for a proposal's reason and words: the tools return text under the content notice and render nothing.
+- A client name with letters outside ASCII loses those letters in a proposal's author.
+- A proposal file edited by hand to an impossible time makes `list_proposals` fail for the folder.
+- Decided proposals are kept and counted each time the Boards list is asked for: with about 1,200 of them the list took half a second in the reviewer's measurement.
+- A board file replaced by another under the same name while an agent's proposal is being sent receives the proposal.
+- An agent's image upload waits in the same line as a tab's first save of a new board, which can hold that save until the upload ends.
+
 ### Step 7a: the functions the tests are written against
 
 All in `src/model/proposals/`, exported from `index.ts`, with no DOM, Fabric or Node import.
