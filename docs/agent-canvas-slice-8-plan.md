@@ -125,6 +125,21 @@ Writing the tests of Y16 to Y33 first turned up five places where the rules abov
 
 Left to the implementer of Step 8b, as tests beside the code: the guards of Y19 that no person can reach through the panel (a layout change called while a gesture is unsettled), at the editor's method; the second sentence of Y31 (a font that loads late arranges again); and Y41, Y44 and Y45, which the tests written first do not hold.
 
+### After the first reviews of Step 8b (commit 06f0dcbd, 11 December 2026)
+
+One reviewer built a moodboard in a real browser and used it; the other read the code and proved each point in a browser. Neither found lost work, a crash or a board that could not be saved or opened. Opening a board wrote nothing; Esc, a lost window and a board going read-only in the middle of a drag put everything back; 20 masonry frames of 50 photos cost about 10 ms an edit. Fixed in the round that follows, each a rule above that was not kept:
+
+- **A text made at a point lands at that point (Y24, Y42, Y43).** Clicked into the gap between two cards, a new note went to the bottom of the column (both reviewers).
+- **Every decision about which frame a thing belongs to judges a layout frame by its reach (Y13, Y25, decision 2).** Crop and Fit image on a photo below the frame's bottom edge dropped it from the frame.
+- **Arranging twice changes nothing, tilted text included (Y14).** A tilted paper note changed size by a few hundredths on unrelated edits and on reload, 8 of 70 tried.
+- **Y46. A picture with a caption beside it: both are narrowed by the same share** until picture, gap and caption together are the slot's width (Y21 made exact; both reviewers). As first built the caption kept its width and lay over the next column.
+- **A note changed in its file while the board is open leaves its frame arranged (Y20),** on screen and in what is saved.
+- **Scaling a selection that holds a layout member leaves that member's letter size, fixed height and shape alone (Y30, Y21).**
+
+**L5, open: a text card whose longest word is wider than its slot.** A card is never narrower than its longest word, so in a narrow column it lies over the next one. Put to the owner on 11 December 2026 as drawings ([agent-canvas-layout-longword-questions/make.cjs](agent-canvas-layout-longword-questions/make.cjs)): as built, the word cut at the column's edge, the card taking two columns, or smaller letters. Nothing is built toward any of them until the owner answers.
+
+Dismissed as rare, to record under Known limits at the end of the slice: a text box drawn with the Text tool by dragging up and left out of a frame ends loose; a board that arrives with `span` or `column` on a loose image makes an undo step on a nudge that moves nothing; a stored column number far beyond the number of columns is kept.
+
 ### Making room while you drag (Step 8c; F4)
 
 - **Y34.** While one or more items are dragged and the dragged centre is over a layout frame's reach, that frame's other members are drawn where they would be if the drag ended now. A layout frame the items came from is drawn closed up.
