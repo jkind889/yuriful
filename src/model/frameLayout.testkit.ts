@@ -318,13 +318,15 @@ export interface ReferenceWideDrop {
  * from the rule's words: one two-column card dropped at `point` in a masonry frame showing all its
  * `columns` (at least two). `others` are the non-dragged places, in stored order, where they stood.
  * The pointed column is the nearest (the first on a tie), and the moved set of L2.4 is grown by
- * repeating until nothing is added.
+ * repeating until nothing is added. With a finite `middle` (rule L4) the pair is instead the one whose
+ * shared gap's centre is nearest `middle`, the first on a tie.
  */
 export function referenceWideDrop(
   frame: LayoutFrame,
   columns: number,
   others: readonly Placed[],
   point: { x: number; y: number },
+  middle?: number,
 ): ReferenceWideDrop {
   const { colW, lineOf } = referenceColumnLines(frame, columns)
   let pointed = 0
@@ -336,7 +338,17 @@ export function referenceWideDrop(
       pointed = k
     }
   }
-  const column = pointed === columns - 1 ? pointed - 1 : pointed
+  let column = pointed === columns - 1 ? pointed - 1 : pointed
+  if (typeof middle === 'number' && Number.isFinite(middle)) {
+    let nearest = Infinity
+    for (let c = 0; c + 1 < columns; c++) {
+      const d = Math.abs(lineOf(c) + colW + LAYOUT_GAP / 2 - middle)
+      if (d < nearest) {
+        nearest = d
+        column = c
+      }
+    }
+  }
   const covered = others.map((p) => referenceCovered(frame, columns, p))
   const inPair = covered.map((cs) => cs.includes(column) || cs.includes(column + 1))
   const isAbove = others.map((p, i) => inPair[i]! && p.top + p.height / 2 <= point.y)

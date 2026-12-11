@@ -93,11 +93,13 @@ export interface Drop {
 /**
  * What is being dropped (rule L1): `ids` are the dragged cards that are in the frame's arrangement
  * (none for something arriving from outside); `span` is 2 when exactly one card is dropped and it is
- * two columns wide.
+ * two columns wide. `middle` is the x of the middle of that two-column card as it is shown when let
+ * go, in board coordinates (rule L4).
  */
 export interface Dragged {
   ids: readonly string[]
   span?: 2
+  middle?: number
 }
 
 const isPositive = (n: number) => Number.isFinite(n) && n > 0
@@ -317,7 +319,8 @@ export function fitTilted(size: Size, angle: number, slotWidth: number): { scale
  * with every column showing: the column under the pointer (the nearest when the pointer is in a gap or
  * outside), before the first card in that column whose middle is below the pointer, a two-column card
  * counting for both its columns, or after the last; the result names the column. One two-column card
- * looks at both the columns it will cover (L2). Otherwise (Column, Rows, Grid, and masonry while too
+ * looks at both the columns it will cover (L2): the two nearest its own middle when `dragged.middle`
+ * is given (L4), else those from the column under the pointer. Otherwise (Column, Rows, Grid, and masonry while too
  * narrow): before or after the place pointed at, or the nearest, by its upper or lower half (left or
  * right half in Rows and Grid), with no column. `index` counts the cards not dragged; `0` in an empty
  * frame.
@@ -352,7 +355,7 @@ export function dropAt(
 
   const others = moving.size > 0 ? placed.filter((p) => !moving.has(p.id)) : placed
   if (columns !== undefined) {
-    if (dragged?.span === 2 && dragged.ids.length <= 1 && columns > 1) return dropWide(frame, columns, others, point)
+    if (dragged?.span === 2 && dragged.ids.length <= 1 && columns > 1) return dropWide(frame, columns, others, point, dragged.middle)
     return dropInColumn(frame, columns, others, point)
   }
   const vertical = settings.layout === 'column' || settings.layout === 'masonry'
@@ -376,6 +379,18 @@ function pointedColumn(frame: LayoutFrame, columns: number, point: Point): numbe
   return Number.isFinite(across) ? Math.min(columns - 1, Math.max(0, across)) : 0
 }
 
+/**
+ * Rule L4: the left column of the pair of neighbouring columns whose shared gap is nearest `middle`,
+ * the leftmost on an exact tie, held to the first and last pair. A two-column card standing in a pair
+ * has its middle exactly at the centre of that pair's gap.
+ */
+function nearestPair(frame: LayoutFrame, columns: number, middle: number): number {
+  const step = columnWidth(frame.width, columns) + LAYOUT_GAP
+  // The gap between columns c and c + 1 is centred at frame.left + LAYOUT_PAD + (c + 1) * step - LAYOUT_GAP / 2.
+  const across = (middle - (frame.left + LAYOUT_PAD + step - LAYOUT_GAP / 2)) / step
+  return Math.min(columns - 2, Math.max(0, Math.ceil(across - 0.5)))
+}
+
 /** Whether a place covers the column whose middle is at `middle` (a two-column place covers both). */
 const coversMiddle = (p: Placed, middle: number) => p.left < middle && middle < p.left + p.width
 
@@ -395,7 +410,8 @@ function dropInColumn(frame: LayoutFrame, columns: number, placed: readonly Plac
 
 /**
  * Rule L2: one two-column card dropped in a masonry frame showing all its `columns` (two or more).
- * It covers the pointed column and the one to its right, or to its left from the last column. A card
+ * It covers the two columns whose shared gap is nearest its own `middle` when that is a finite number
+ * (rule L4); otherwise the pointed column and the one to its right, or to its left from the last column. A card
  * of either column is above when its middle is at or above the pointer, below otherwise; the dropped
  * card goes under every above card and over every below card. When a below card is stored before the
  * last above card, one position cannot say that, so the other cards get a new order: the below cards
@@ -403,9 +419,13 @@ function dropInColumn(frame: LayoutFrame, columns: number, placed: readonly Plac
  * shares a column with one, move to just after it, keeping their order. Cards that share a column
  * never change order, so the others keep their places.
  */
-function dropWide(frame: LayoutFrame, columns: number, others: readonly Placed[], point: Point): Drop {
-  const pointed = pointedColumn(frame, columns, point)
-  const column = pointed === columns - 1 ? pointed - 1 : pointed
+function dropWide(frame: LayoutFrame, columns: number, others: readonly Placed[], point: Point, middle?: number): Drop {
+  let column: number
+  if (typeof middle === 'number' && Number.isFinite(middle)) column = nearestPair(frame, columns, middle)
+  else {
+    const pointed = pointedColumn(frame, columns, point)
+    column = pointed === columns - 1 ? pointed - 1 : pointed
+  }
   const middles = Array.from({ length: columns }, (_, c) => columnMiddle(frame, columns, c))
   let last = -1
   let firstBelow = -1
