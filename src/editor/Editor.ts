@@ -5322,7 +5322,7 @@ export class Editor {
         const obj = this.objectById(id)
         if (obj) this.text.mergeIntoEdit(obj, blocks)
       },
-      mapHistory: (pick, fn) => this.mapHistoryTexts(pick, fn),
+      mapHistory: (pick, fn, where) => this.mapHistoryTexts(pick, fn, where),
       persist: () => this.autosaver.markDirty(),
       repoint: (from, to, ids) => {
         if (this.repointCards(from, to, ids)) this.autosaver.markDirty()
@@ -5502,8 +5502,16 @@ export class Editor {
     return out
   }
 
-  private mapHistoryTexts(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord) {
-    this.history.map((scene) => {
+  /**
+   * A change made outside the history that every kept scene must take (a note's words changed outside,
+   * a note renamed, one card's edit of a note saved and shown on its other cards): every history step,
+   * and the scene an open gesture or crop was begun from, which saves store while it is open and
+   * cancelling puts back. Cancelling then undoes the gesture alone: places and sizes go back, a note
+   * card's words and name stay its file's. With `where`, only the scenes whose texts satisfy it.
+   */
+  private mapHistoryTexts(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord, where?: (texts: readonly TextRecord[]) => boolean) {
+    const map = (scene: Scene): Scene => {
+      if (where && !where(scene.objects.filter((o): o is TextRecord => o.type === 'text'))) return scene
       let changed = false
       const objects = scene.objects.map((o) => {
         if (o.type !== 'text' || !pick(o)) return o
@@ -5512,7 +5520,10 @@ export class Editor {
         return next
       })
       return changed ? { ...scene, objects } : scene
-    })
+    }
+    this.history.map(map)
+    if (this.gesture) this.gesture.base = map(this.gesture.base)
+    if (this.crop) this.crop.base = map(this.crop.base)
   }
 
   /** T9: the cards naming `from` (only `ids` when given) name `to`, in every history step too. True when any card on the canvas changed. */

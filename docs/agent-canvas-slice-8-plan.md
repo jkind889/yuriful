@@ -190,6 +190,15 @@ The choices in each area, for the owner. The first and third are drawn; the seco
 
 Fixed once, as a rare fault that loses saved words (the one exception to leaving rare faults): **cancelling a drag just after a note's file changed.** Hold a drag, let another card's note file change from outside, and press Esc: the note goes back to its old words on screen, and the next save of that note writes the old words over the file. It was there before layout frames (the commit before the fix round does the same). Cancelling a drag must put back positions only; a note's words follow its file, as they do through Undo.
 
+As built (11 December 2026), with a second way into the same fault that the reviews of Slice 7's Step 7c found: with two cards showing one note, typing in one and then accepting a proposal, or pressing Esc on a drag held while the save answered, put the old words back on both cards and over the file. Two rules:
+
+- **N1. Cancelling a gesture puts back places and sizes only.** A note's words changed outside, or its file renamed outside, also go into the scene an open gesture or crop began from, which is what saves store while it is open and what cancelling puts back.
+- **N2. After one card's edit of a note is saved, the note's other cards carry the saved words in every kept scene in which the edited card carries them** (history steps, and the scene an open gesture or crop began from). Scenes in which the edited card carries older words are left alone, so Undo of the edit takes every card of the note back together and Redo brings them forward together.
+
+Left alone on purpose: a note card in a layout frame that grows during a gesture that is then cancelled has the right words, and the cards below it may sit where they were before it grew. That is the second of the three areas above.
+
+On the first whole run of the browser tests with this fix, two tests failed that have no note in them: one whose own Yuriful could not start because several test servers were rebuilding the shared dependency cache in `.vite/vault` at once, and `e2e/vault.spec.ts:455` on a time limit. The second whole run passed in full (1,400), and the vault test passed fifteen times over alone and in mixes; taken as load on the computer, not as a fault of the fix.
+
 Dismissed as rare, for Known limits:
 
 - Typing several more lines into a tilted note in Masonry: the box around a tilted note grows wider as it grows taller, so the next column's photo can lie over part of the text until you finish typing, when the note is fitted again. Not chosen: drawing the card being typed into above its neighbours.

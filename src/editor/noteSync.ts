@@ -13,7 +13,8 @@
  *   to the file, changing only the lines touched (`writeNoteMarkdown` over the file as last read, rule
  *   66), against the revision last read. Saves of one note go one at a time, half a second after the
  *   last change, and at once when the edit ends or the page is hidden. Every other card of that note
- *   on the board then shows the same words.
+ *   on the board then shows the same words, as do the other cards in every kept scene (history step, an
+ *   open gesture's or crop's starting scene) in which the edited card holds the saved words.
  * - S3. A save refused as stale (409) is merged line by line with what the file holds now
  *   (`mergeNoteLines`, T3) and saved again over it: nothing outside is overwritten. The merge takes the
  *   card's words as they are when the refusal comes back, typing done while the save was out included.
@@ -165,8 +166,11 @@ export interface NoteSyncHost {
   showBlocks(id: string, blocks: BlockNode[]): void
   /** The edited card takes `blocks` as a change outside its own undo history; `marked`: the lines changed outside to mark. */
   mergeIntoEdit(id: string, blocks: BlockNode[], marked: readonly string[]): void
-  /** Every history step's cards for which `pick` is true take `fn`'s record. */
-  mapHistory(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord): void
+  /**
+   * Every history step's cards for which `pick` is true take `fn`'s record, and so do those of the scene an
+   * open gesture or crop began from; only in the scenes whose texts satisfy `where`, when it is given.
+   */
+  mapHistory(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord, where?: (texts: readonly TextRecord[]) => boolean): void
   /** The board stores its cards as they are now (their last known words, rule 69), with no history step. */
   persist(): void
   /** The cards `ids` (or every card naming `from`) name `to`, in every history step too; marks the board changed when `save`. */
@@ -581,10 +585,24 @@ export class NoteSync {
       s.revision = answer.revision
       s.restore = null
       // Every other card of the note shows what was written.
+      const edited = local.card.id
       for (const card of this.cardsOf(path)) {
-        if (card.id === local.card.id || card.editing) continue
+        if (card.id === edited || card.editing) continue
         if (markdownOfBlocks(card.blocks, card.font, s.doc) !== s.content) this.host.showBlocks(card.id, noteDocToBlocks(s.doc, card.font))
       }
+      // S2: and so does every kept scene in which the edited card holds those words, so a scene rebuilt later
+      // (a cancelled gesture, an accepted proposal, Redo) never brings the other cards' old words back. Scenes
+      // in which the edited card holds older words stay as they are: Undo takes every card of the note back together.
+      const doc = s.doc
+      const saved = s.content
+      this.host.mapHistory(
+        (rec) => rec.noteFile === path && rec.id !== edited,
+        (rec) => {
+          const blocks = noteDocToBlocks(doc, rec.font)
+          return JSON.stringify(blocksOfText(rec)) === JSON.stringify(blocks) ? rec : withBlocks(rec, blocks)
+        },
+        (texts) => texts.some((rec) => rec.id === edited && rec.noteFile === path && markdownOfBlocks(blocksOfText(rec), rec.font, doc) === saved),
+      )
       if (this.differs(path)) this.scheduleSave(path)
       return
     }
