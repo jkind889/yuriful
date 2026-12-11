@@ -297,6 +297,39 @@ Eight of the tests written first were corrected by the implementer, each because
 
 Seen while using it, not changed: a picture added `beside` a card is placed by T9 without regard to frames, so it can land over the corner of a frame next to that card.
 
+#### After the first reviews of Step 7c (commit 48d7bc60, 11 December 2026)
+
+Two reviewers used it in Chromium: Sol (`gpt-6.2-sol`) and Astra (`gpt-6.2-astra`). The coordinator set the priorities.
+
+What held: all nine kinds of change showed live and followed pan and zoom at 25%, 100% and 400%; every Accept was one undo step; decided rows stayed gone after a reload; cut, copy, duplicate, selection, marquee and the agent's picture of the view saw only real records; an Accept made while an earlier save was unanswered stored both once; a proposed note write held back while the file was edited outside kept both lines; a real crop and a real scale held arrivals back and showed them at the end.
+
+To fix:
+
+- **A proposed wire is drawn to a frame's old place when the same proposal moves that frame** (both reviewers). Medium: an agent asked to lay out a flow moves frames and joins them in one proposal. The rule being built: an end of a proposed wire is drawn on the box its frame would have once the shown rows of the same proposal were accepted together; a frame the proposal does not add, move or resize keeps its box on the canvas.
+- **With two cards showing the same note, typing in one and then accepting any proposal put the old words back on both and wrote them over the file** (Astra). It loses typed words, so it is fixed whatever its frequency. It is not a fault of proposals: after a card's edit is saved, the note's other cards are shown the saved words without the kept undo steps taking them, so anything that rebuilds the canvas from a kept step (an Accept, or Esc on a held drag) brings the old words back and the saver takes them as typing. It is the same mechanism as the note fault found in the second reviews of Slice 8's Step 8b, and is fixed with it. The rule being built: after one card's edit of a note is saved, in every kept step in which the edited card carries the saved words, the note's other cards carry them too; Undo of the edit still takes every card back together.
+
+Tests to add, no app change: Accept called while a picture or note is still being read, then a gesture starting, the board turning read-only or the editor closing (removing both guards passed every existing test); a kept decision sent again on the list a reconnect triggers.
+
+Dismissed as rare, for Known limits at the end of the slice:
+
+- Two cards of one note each reworded differently by one proposal and accepted together: both rows say accepted, the file takes one wording (already listed after Step 7a).
+- The same row accepted in two tabs within the same moment: the proposal can record a card id that the saved board does not have, and a later row placed against that card says it is gone.
+- A board file changed from outside, then a row accepted before the tab notices: the row is recorded as accepted and the board on disk has no such card. The same for a board replaced by another under the same file name.
+- A decision answered, then the next asks for the list failing: the row can come back, and accepting it again adds a second copy. The same when another tab decides one row of a batch this tab is sending: the whole batch is refused and the tab forgets its other rows' decisions.
+- A proposal for words the card already has says applied but leaves no undo step, so the next Undo takes back the edit before it; Redo brings it back. Unsure between low and medium; taken as low, since it needs an agent to propose what is already there.
+- A proposal arriving while a wire is being drawn, the wire then dropped on empty canvas or cancelled: its marks wait for the next refresh.
+- A proposed picture whose file is moved or removed after its preview loaded still shows and can be accepted, which stores the picture again.
+- An Accept waiting for a slow picture finishes a text edit started after the press.
+- A proposed picture's preview appearing while a text is being edited, when its download ends then.
+- A note named only by a pending row keeps the words its preview first read when the file is edited outside; Accept reads the new words.
+- An older answer to the list taking effect after a newer ask failed.
+- A folder named like a stored picture is listed as that picture.
+- A note lengthened from outside while its proposed card is pending can land over the card proposed below it.
+
+Not a fault: the command line refuses a separate `caption` row for a picture the same proposal adds; a new picture carries its caption inline (A26), and the refusal says so. The review brief worded this loosely.
+
+Cost, as measured by the reviewers: on 300 items, a median frame interval of 16.7 ms with 0 and with 30 pending rows; on 400 items with 50 pending wording rows, the median time of a release rose from 1.4 ms to 14.9 ms, because every commit works the pending rows out again. Under one frame; left as it is.
+
 ### Step 7d: the panel, made exact (11 December 2026)
 
 A39 to A41 say what the panel is. These say exactly what its tests hold; each is small, decided by the coordinator, and in the decisions note to the owner.
