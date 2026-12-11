@@ -350,6 +350,21 @@ Also found, the same on the commit before, dismissed as rare: Undo, then deletin
 
 Test gaps both reviewers found, to close whichever way is chosen if the code survives: removing the guards on the open card, and always taking the first changed card, passed every committed test.
 
+#### N4. One card of a note on a board (the owner chose the cut, 11 December 2026: "Go with this")
+
+Replaces N2 and N3. N1 stands. Keeping several cards of one note in step on one board is taken out; nothing is built to do it.
+
+1. **A board shows a note on at most one card,** in every undo step.
+2. **Add note…** lists a note the board already shows with the words `On this board`. Choosing it selects that note's card and brings it into view when it is not wholly in view, and adds nothing: no card, no undo step, nothing to save. The picker closes as it does after any choice.
+3. **Choose file…** does not offer a note that another card of the board shows.
+4. **Duplicate, paste and Turn into note** are unchanged: a copy gets a file of its own (T6), and a new note gets a name not yet taken.
+5. **A proposal that adds a card of a note the board already shows is refused when it is filed,** with a sentence naming the note; so is one that adds the same note twice. A change that was fine when filed and finds the note on the board when it is looked at again is out of date, says why, and can only be rejected.
+6. **A board that already holds several cards of one note** (a board from before this rule, or one written by hand) keeps the note on the first of them in stored order. Each of the others is given a file of its own with the words it shows, named as a duplicate's is (T6), with no undo step. Such a board is the one case in which opening may write; a board the app can make still opens without writing anything.
+7. **A note on several boards is untouched:** each board has its one card, and they follow the file as they do today.
+8. **Removed:** the handing round of words between cards of one note (N3's `shareNoteWords` and what it needed; N2 went with N3), and every rule of the tests that needed two cards of one note on a board. What is saved for a note is its one card's words.
+
+Small things decided with it: the picker says `On this board` so that choosing such a note and seeing nothing added is expected; and the sentences of point 5 follow the forms the proposals already use (`… is already on this board.`, `… was added to this board since.`).
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.
