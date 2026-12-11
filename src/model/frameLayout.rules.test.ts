@@ -785,26 +785,6 @@ describe('Y9: justified rows layout (F5)', () => {
   })
 })
 
-// ---- Y10: Grid throws until Step 8c ---------------------------------------------------------
-
-describe('Y10: grid layout throws until Step 8c', () => {
-  it('Y10: arrange with layout "grid" throws an Error mentioning grid (for both empty and non-empty pieces)', () => {
-    const frame: LayoutFrame = { left: 0, top: 0, width: 400, height: 300 }
-    const settings: LayoutSettings = { layout: 'grid', columns: 3, rowHeight: 160 }
-    for (const pieces of [[], [{ id: 'a', aspect: 1 }]] as const) {
-      let caught: unknown
-      try {
-        arrange(frame, settings, pieces, makeAspectFit(pieces))
-      } catch (err) {
-        caught = err
-      }
-      expect(caught).toBeInstanceOf(Error)
-      // Must name grid (not the skeleton's generic "not implemented") so this test fails on the skeleton.
-      expect((caught as Error).message).toMatch(/grid/i)
-    }
-  })
-})
-
 // ---- Y11: fitTilted (spec F1) ---------------------------------------------------------------
 
 describe('Y11: fitTilted (F1)', () => {

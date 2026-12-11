@@ -1,8 +1,8 @@
 import type { Point, Size } from './viewport.ts'
 
 // The arrangement of a layout frame's contents (docs/agent-canvas-slice-8-plan.md, rules Y5 to Y15,
-// with M1 to M13 winning where they differ). Pure: no editor, DOM, Fabric or storage. The editor
-// supplies `fit`, which knows what a piece is. Masonry and rows follow the prototypes the owner chose
+// with M1 to M13 winning where they differ, and G1 to G9 for Grid). Pure: no editor, DOM, Fabric or
+// storage. The editor supplies `fit`, which knows what a piece is. Masonry and rows follow the prototypes the owner chose
 // from (docs/agent-canvas-layout-questions/make.cjs, `masonry`, `rowsGreedy`, `rowH`, `placeRows`;
 // docs/agent-canvas-layout-drop-questions/make.cjs and docs/agent-canvas-layout-columns-questions/make.cjs,
 // `pinned`).
@@ -17,8 +17,8 @@ export const LAYOUT_GAP = 12
 
 /**
  * The narrowest a slot may be (rule M2): about the width at which a note still holds a few words to
- * a line. A masonry frame shows only as many of its columns as fit at this width; a frame narrower
- * than one slot keeps a slot of this width and its contents run past the right edge.
+ * a line. A masonry or grid frame shows only as many of its columns as fit at this width; a frame
+ * narrower than one slot keeps a slot of this width and its contents run past the right edge.
  */
 export const LAYOUT_MIN_SLOT = 120
 
@@ -59,11 +59,19 @@ export interface LayoutPiece {
   id: string
   span?: 2
   aspect: number
-  /** The masonry column the item remembers (rule M3); only masonry reads it. */
+  /** The masonry column the item remembers (rule M3); only masonry reads it, and grid ignores it (G1). */
   column?: number
+  /** A text card (rule G3): it takes its slot's width and its own height. Only grid reads it. */
+  flows?: true
 }
 
-export type Fit = (id: string, width: number) => Size
+/**
+ * The size of piece `id` fitted to a slot `width` wide (rule G3). Column and masonry call it with the
+ * width alone and read only the height. Grid gives a text card the width alone and reads only the
+ * height; it gives any other piece `height` too, the cell's side, and reads the whole box: that piece
+ * fitted so that its picture is no taller than `height` (a caption may make the box taller, G6).
+ */
+export type Fit = (id: string, width: number, height?: number) => Size
 
 export interface Placed {
   id: string
@@ -74,7 +82,8 @@ export interface Placed {
   /**
    * Masonry only, and only while every column shows (rules M4, M5): the column the piece took, the
    * left one of the two for a `span: 2` piece. The editor stores it on the item with the same step.
-   * Absent in the other layouts and in a masonry frame too narrow to show all its columns.
+   * Absent in the other layouts, grid included (G1), and in a masonry frame too narrow to show all
+   * its columns.
    */
   column?: number
 }
@@ -153,8 +162,9 @@ function heightIn(piece: LayoutPiece, width: number, fit: Fit): number {
 }
 
 /**
- * Arranges a layout frame's pieces in board coordinates (rules Y5, Y7, Y9, Y10, Y14, M1, M2, M4, M5).
- * Throws for `layout: 'grid'` until Step 8c (rule Y10).
+ * Arranges a layout frame's pieces in board coordinates (rules Y5, Y7, Y9, Y10, Y14, M1, M2, M4, M5,
+ * and G1 to G9 for grid). One place per piece, in the pieces' order. Column, masonry and grid call
+ * `fit` once per piece, in that order; rows never calls it.
  */
 export function arrange(
   frame: LayoutFrame,
@@ -170,7 +180,7 @@ export function arrange(
     case 'rows':
       return arrangeRows(frame, safeRowHeight(settings.rowHeight), pieces)
     case 'grid':
-      throw new Error('The grid layout is not available yet (Step 8c).')
+      return arrangeGrid(frame, safeColumns(settings.columns), pieces, fit)
   }
 }
 
@@ -243,6 +253,79 @@ function arrangeMasonry(frame: LayoutFrame, columns: number, pieces: readonly La
     for (let c = start; c < start + span; c++) filled[c] = top + height + LAYOUT_GAP
   }
 
+  return placed
+}
+
+/**
+ * The box a grid piece takes in a slot `slotWidth` wide whose cell is `cell` square (rules G3 to G5,
+ * G9). A text card (`flows`) is the slot's width and as tall as `fit` says from the width alone, or
+ * the slot's width over its aspect when `fit` gives no usable height (`heightIn`). Any other piece is
+ * the box `fit` gives for the slot's width and the cell's side, never a stretched row's height; when
+ * either side of that box is zero, negative or not finite, it is the largest box of the piece's aspect
+ * inside the slot's width and the cell's side; a box wider than the slot is held to the slot, its
+ * height kept.
+ */
+function gridBox(piece: LayoutPiece, slotWidth: number, cell: number, fit: Fit): Size {
+  if (piece.flows) return { width: slotWidth, height: heightIn(piece, slotWidth, fit) }
+  const box = fit(piece.id, slotWidth, cell)
+  if (isPositive(box.width) && isPositive(box.height)) return { width: Math.min(box.width, slotWidth), height: box.height }
+  const aspect = safeAspect(piece.aspect)
+  return slotWidth / aspect <= cell ? { width: slotWidth, height: slotWidth / aspect } : { width: cell * aspect, height: cell }
+}
+
+/** A grid piece's cell and box (rule G2): its first column, its slot's width and the box in that slot. */
+interface GridCell {
+  index: number
+  column: number
+  slot: number
+  box: Size
+}
+
+/**
+ * Rules G1, G2, G4 to G7: `shownColumns` columns of square cells as wide as `columnWidth`. Pieces take
+ * cells left to right and top to bottom in order; a `span: 2` piece takes two cells side by side and,
+ * with one cell left in the row, starts the next row, that cell left empty for good. One column
+ * ignores span. A row is the cell's side tall, or its tallest box when that is taller. A text card
+ * sits at its cell's left and its row's top; any other box is centred across its slot and down its
+ * row. No place reports a column (G1).
+ */
+function arrangeGrid(frame: LayoutFrame, columns: number, pieces: readonly LayoutPiece[], fit: Fit): Placed[] {
+  if (pieces.length === 0) return []
+  const shown = shownColumns(frame.width, columns)
+  const cell = columnWidth(frame.width, columns)
+
+  // Every piece's cell and box, in order (one call of `fit` each), split into rows.
+  const rows: GridCell[][] = []
+  let row: GridCell[] = []
+  let column = 0
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i]!
+    const span = shown > 1 && piece.span === 2 ? 2 : 1
+    if (column + span > shown) {
+      rows.push(row)
+      row = []
+      column = 0
+    }
+    const slot = cell * span + LAYOUT_GAP * (span - 1)
+    row.push({ index: i, column, slot, box: gridBox(piece, slot, cell, fit) })
+    column = column + span
+  }
+  rows.push(row)
+
+  const placed = Array<Placed>(pieces.length)
+  let y = LAYOUT_PAD
+  for (const r of rows) {
+    let height = cell
+    for (const c of r) if (c.box.height > height) height = c.box.height
+    for (const c of r) {
+      const piece = pieces[c.index]!
+      const x = LAYOUT_PAD + c.column * (cell + LAYOUT_GAP)
+      const left = piece.flows ? x : x + (c.slot - c.box.width) / 2
+      const top = piece.flows ? y : y + (height - c.box.height) / 2
+      placed[c.index] = { id: piece.id, left: frame.left + left, top: frame.top + top, width: c.box.width, height: c.box.height }
+    }
+    y = y + height + LAYOUT_GAP
+  }
   return placed
 }
 
@@ -497,8 +580,9 @@ function indexByHalves(placed: readonly Placed[], vertical: boolean, point: Poin
  * are past the frame's bottom or right edge. Joining and leaving are judged against it.
  *
  * Only a frame narrower than one slot has contents past its right edge (M2), so only such a frame's
- * reach is widened. In any other frame the rightmost place ends at the inside right edge, and working
- * that back from board coordinates could come out a rounding error wider than the frame.
+ * reach is widened. In any other frame the rightmost place ends at the inside right edge or short of
+ * it (grid holds every box to its slot, G9), and working that back from board coordinates could come
+ * out a rounding error wider than the frame.
  */
 export function reachOf(frame: LayoutFrame, placed: readonly Placed[]): LayoutFrame {
   const narrow = !(insideOf(frame.width) >= LAYOUT_MIN_SLOT)
