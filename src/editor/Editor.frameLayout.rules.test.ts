@@ -11,7 +11,7 @@ import { canvasOf, dragBy, mouse, press, pressCanvas, release, releaseCanvas, ti
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import type { Canvas, FakeObject, FakeTransform } from './testing/fakeFabric.ts'
 import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
-import { insertText, replaceText, startEditing, textAdapterOf } from './testing/editing.ts'
+import { insertText, replaceText, selectText, startEditing, textAdapterOf } from './testing/editing.ts'
 import { FakeNoteApi, VaultSpyStore } from './Editor.proposals.testkit.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
@@ -324,6 +324,82 @@ describe('Y47: a text started inside a layout frame joins it when its first edit
     replaceText(b.editor, 'Free note')
     expect(b.rec(idOf(made as never)!).frameId).toBe('R')
   })
+
+  // Rule Y47.9: nothing done during a new text's first edit makes an undo step of its own. Every command the
+  // panel and the keyboard offer on a text being edited, whichever path it takes (the edit's session, or a step).
+  const duringEdit: Array<[string, (b: Board) => void]> = [
+    ['Font size', (b) => b.editor.setFontSize(36)],
+    ['Font', (b) => b.editor.setTextFont('serif')],
+    ['Heading', (b) => b.editor.setHeading(1)],
+    ['Bold', (b) => b.editor.toggleMark('bold')],
+    ['Inline code', (b) => b.editor.toggleCode()],
+    ['a list', (b) => b.editor.toggleTextBlock('bulletList')],
+    ['a divider', (b) => b.editor.insertTextDivider()],
+    ['Alignment', (b) => b.editor.setTextAlign('center')],
+    ['Colour', (b) => b.editor.setTextColor('#b03a2e')],
+    ['Paper', (b) => b.editor.setTextPaper(true)],
+    ['a link to a frame', (b) => {
+      selectText(b.editor, 0, 5)
+      b.editor.setTextLink('L')
+      selectText(b.editor, 6)
+    }],
+  ]
+  /** Starts a text between the two cards of a frame, types, runs `command`, types more and leaves it. */
+  const typeWith = async (layout: 'column' | 'masonry', command?: (b: Board) => void) => {
+    const b = await board([frameFor(layout)], cardsFor(layout))
+    const before = b.doc()
+    const made = await pressText(b, 40, bottomOf(b, 'a') + 4)
+    const id = idOf(made as never)!
+    insertText(b.editor, 'Night ')
+    command?.(b)
+    insertText(b.editor, 'prints')
+    expect(b.history().canUndo).toBe(false) // nothing recorded while it is typed into
+    b.finishEditing()
+    await flush()
+    const record: Partial<TextRecord> = { ...(b.rec(id) as TextRecord) }
+    delete record.id // ids differ from board to board
+    return { b, before, id, after: b.doc(), made: record }
+  }
+  for (const layout of ['column', 'masonry'] as const) {
+    for (const [what, command] of duringEdit) {
+      it(`${layout}: Y47.9, ${what} changed while a new text is typed: one undo step, the change included`, async () => {
+        const plain = await typeWith(layout)
+        const { b, before, id, after, made } = await typeWith(layout, command)
+        expect(made).not.toEqual(plain.made) // the command did something
+        expect(after.objects.find((o) => o.id === id)!.frameId).toBe('L')
+        expect(after.objects.filter((o) => o.frameId === 'L').map((o) => o.id)).toEqual(['a', id, 'b'])
+        b.editor.undo()
+        expect(b.doc()).toEqual(before)
+        expect(b.editor.getState().canUndo).toBe(false)
+        b.editor.redo()
+        expect(b.doc()).toEqual(after)
+        expect(b.editor.getState().canRedo).toBe(false)
+      })
+    }
+  }
+
+  // Y47.9 changes nothing elsewhere: on the open canvas and in a freeform frame a font size changed while a new
+  // text is typed into still makes everything up to that point an undo step of its own (README, "Undo after you leave").
+  for (const where of ['the open canvas', 'a freeform frame'] as const) {
+    it(`Y47.9 leaves ${where} as it was: type, change the size, type more, Esc makes two undo steps`, async () => {
+      const b = await board([F('R', 600, 0, 600, 600)])
+      const before = b.doc()
+      const made = await pressText(b, where === 'the open canvas' ? 100 : 700, 100)
+      const id = idOf(made as never)!
+      insertText(b.editor, 'Night ')
+      b.editor.setFontSize(36)
+      expect(b.history().canUndo).toBe(true) // the size change made a step at once
+      insertText(b.editor, 'prints')
+      escape(b)
+      await tick()
+      expect(b.rec(id)).toMatchObject({ fontSize: 36, text: 'Night prints', ...(where === 'a freeform frame' && { frameId: 'R' }) })
+      b.editor.undo()
+      expect(b.rec(id)).toMatchObject({ fontSize: 36, text: 'Night ' })
+      b.editor.undo()
+      expect(b.doc()).toEqual(before)
+      expect(b.editor.getState().canUndo).toBe(false)
+    })
+  }
 })
 
 describe('Y44: a loose item carries neither span nor column', () => {

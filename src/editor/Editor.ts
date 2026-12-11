@@ -1134,6 +1134,16 @@ export class Editor {
    */
   private commit(coalesceKey?: string) {
     if (this.applying || !this.editable || this.gesture || this.crop) return
+    // Rule Y47.9: nothing done during the first edit of a new text started in a layout frame makes an undo
+    // step of its own (a font size changed while it is typed into, the one command that records a step during
+    // an edit, or anything else). The change is saved, as typing is, and is part of the one step that ends the
+    // edit, in which the text joins the frame (Y47 point 3).
+    if (this.joining && this.text.editedTarget() === this.joining.obj) {
+      // As `history.push` would: nothing is marked when the board is the step on screen (a blank text is not in it).
+      if (!sceneEqual(this.snapshot(), this.history.current)) this.autosaver.markDirty()
+      this.syncState()
+      return
+    }
     // Rule N3: a note card whose words changed in this step hands them to the note's other cards first, so
     // they are sized (and their layout frames arranged, below) in the same step.
     this.shareNoteWords()
@@ -2952,12 +2962,35 @@ export class Editor {
     e.preventDefault()
     e.stopPropagation()
     const left = this.text.editedTarget()
+    // Rule Y47.8: ending the first edit of a new text started in a layout frame can join it there, which moves
+    // cards. What was under the pointer is found before anything moves, and the press goes to that.
+    const point = this.canvas.getScenePoint(e)
+    const joins = left !== null && this.joining?.obj === left
+    const pressed = joins ? this.pressTargetAt(point) : undefined
     this.finishEditing()
     if (this.text.editedTarget()) return // the edit could not end: nothing else happens
     // Fabric hides an edited text's handles for the whole edit, the press that ends it included:
     // that press never grabs a handle of the text it leaves (they come back once Fabric has taken it).
     const controls = left?.hasControls === true
     if (left && controls) left.hasControls = false
+    // Rule Y47.8: what was pressed has moved from under the pointer: it is selected, and nothing is dragged.
+    if (joins && pressed && this.canvas.searchPossibleTargets([pressed], point).target !== pressed) {
+      if (left && controls) left.hasControls = true
+      this.canvas.discardActiveObject()
+      if (pressed.selectable && this.editable) this.selectByIds([pressed])
+      this.canvas.requestRenderAll()
+      this.syncSelection()
+      return
+    }
+    // Rule Y47.8: whatever joining put in front of what was pressed (or under a press on nothing) takes no
+    // part in this press, so the canvas is given it as it would have been before the join.
+    const passed: FabricObject[] = []
+    if (joins) {
+      for (let found = this.pressTargetAt(point); found && found !== pressed && passed.length < 64; found = this.pressTargetAt(point)) {
+        passed.push(found)
+        found.evented = false
+      }
+    }
     const { clientX, clientY, screenX, screenY, button, buttons, shiftKey, ctrlKey, altKey, metaKey, detail } = e
     try {
       this.canvas.upperCanvasEl.dispatchEvent(
@@ -2965,7 +2998,13 @@ export class Editor {
       )
     } finally {
       if (left && controls) left.hasControls = true
+      for (const o of passed) o.evented = true
     }
+  }
+
+  /** What a press at a scene point lands on among the board's objects (a frame by its label or outline), the selection given no priority. */
+  private pressTargetAt(point: FabricPoint): FabricObject | undefined {
+    return this.canvas.searchPossibleTargets(this.canvas.getObjects(), point).target
   }
 
   /**

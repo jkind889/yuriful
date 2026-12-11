@@ -296,6 +296,22 @@ Dismissed as rare, for Known limits at the end of the slice where worth a senten
 - A note whose file grows while a new frame, a text box or a wire is half drawn and then cancelled lies over the card below until the next edit or a reload (both reviewers). Y48 point 5 is kept for a cancelled drag, scale and turn.
 - A new text opened and left empty while another note's file grew in the meantime leaves an undo step that changes nothing (Sol).
 
+#### Y47.8, Y47.9 and Y49.7 as built (11 December 2026)
+
+Built with a test of each written first and seen to fail on the commit before (the click on the card below opened the new card again; Font size made a second step; the outline lay at the place along the edge in Column and Masonry).
+
+- **Y47.8.** Before the edit ends, the editor notes what the press landed on. After the join, if that thing has moved from under the pointer it is selected and the press goes no further, so nothing is dragged. Otherwise the press goes on as before, and whatever joining put in front of what was pressed, or under a press on nothing, takes no part in that one press.
+- **Y47.9.** One place: the editor's `commit`, which every undo step passes, records nothing while a new text's first edit in a layout frame is open. It saves the board, as typing does, and what was changed is part of the one step in which the text joins.
+- **Y49.7.** Next to a picture in a layout frame the outline is placed as a caption with no snapped place is. The place along the edge is still stored on release (Y49 point 5); outside layout frames the outline is as before.
+
+What building them settled, each small:
+
+- **Y47.8 is about the press that ends a new text's first edit in a layout frame only** (Add text included). The press that ends a later edit of a card already in the frame goes on as before, also when ending that edit moved cards.
+- **Shift held on a card that joining moved selects that card alone,** so the new text is never selected by that press.
+- **Y47.9 holds back every step during that first edit,** not Font size alone. Font size in the panel is the only command that records one today; the rule tests run eleven commands so that one added later is caught.
+- **On the open canvas and in a freeform frame nothing changes:** type, change the size, type more, Esc is still two undo steps there (README, "Undo after you leave"). Two tests pin it.
+- **Over or under a picture the outline has the picture's width and the dragged text's present height.** It is not wrapped again at that width, so a long caption dropped under a wide picture can land shorter than its outline.
+
 #### N3. Every card of a note carries the same words in every undo step
 
 Replaces N2. N1 stands.

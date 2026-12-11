@@ -2309,6 +2309,161 @@ test.describe('Y47: a text started inside a layout frame joins it when its first
   }
 })
 
+test.describe('Y47.8, Y47.9: the press that ends a new text, and what is done while it is typed', () => {
+  type Box = { left: number; top: number; right: number; bottom: number }
+  const holds = (r: Box, p: { x: number; y: number }) => p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom
+  const frameFor = (layout: 'column' | 'masonry') => frameRec('f1', 100, 80, layout === 'column' ? 320 : 452, 600, { layout, ...(layout === 'masonry' && { columns: 3 }) })
+  const cardsFor = (layout: 'column' | 'masonry') => [
+    textRec('c1', 0, 0, 'Liner notes', { frameId: 'f1', surface: 'card', ...(layout === 'masonry' && { column: 0 }) }),
+    textRec('c2', 0, 0, 'Second pressing', { frameId: 'f1', surface: 'card', ...(layout === 'masonry' && { column: 0 }) }),
+    textRec('loose', 700, 120, 'Loose card', { surface: 'card' }),
+  ]
+  /** Back to the board as it opened: no edit, nothing selected, no undo step. */
+  const reset = async (page: Page) => {
+    await page.mouse.up()
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+    for (let i = 0; i < 4 && (await probeState(page)).undoDepth > 0; i++) await page.keyboard.press('Control+z')
+    await expect.poll(async () => (await probeState(page)).undoDepth).toBe(0)
+    await page.keyboard.press('Escape')
+  }
+  const newId = async (page: Page) => {
+    const ids = (await probeDoc(page)).objects.map((m) => m.id)
+    return ids.find((id) => !['c1', 'c2', 'loose'].includes(id))
+  }
+
+  for (const layout of ['column', 'masonry'] as const) {
+    test(`${layout}: Y47.8, the press goes to what was under the pointer when it was made`, async ({ page }) => {
+      const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
+      const origin = o.at(0, 0)
+      const scene = (p: { x: number; y: number }) => ({ x: p.x - origin.x, y: p.y - origin.y })
+      const c1 = (await probeCardRect(page, 'c1'))!
+      const c2 = (await probeCardRect(page, 'c2'))!
+      const opened = await probeDoc(page)
+      // Started in the gap under c1, well right of the column's left edge: the draft lies right of c2's words.
+      const between = scene({ x: c1.left + 100, y: c1.bottom + 4 })
+      const below = scene({ x: c1.left + 100, y: c2.bottom + 40 })
+      const onC2 = { x: c2.left + 12, y: c2.top + 10 } // near its top: the new card takes that place
+      const onC1 = { x: c1.left + 12, y: (c1.top + c1.bottom) / 2 }
+
+      /** Starts a text at a scene point, types in it, and checks the press point is clear of it. */
+      const typeAt = async (at: { x: number; y: number }, press: { x: number; y: number }) => {
+        await startTextAt(page, o, at.x, at.y)
+        await page.keyboard.type('Night prints')
+        const id = (await selectedId(page))!
+        expect(holds((await probeCardRect(page, id))!, press), 'the draft does not cover the press').toBe(false)
+        return id
+      }
+      const joinedAt = async (id: string) => {
+        await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+        expect(objOf(await probeDoc(page), id).frameId).toBe('f1')
+      }
+      /** The joined card is drawn under the pointer (the page draws it a moment after the step). */
+      const coversPress = (id: string, press: { x: number; y: number }, what: string) =>
+        expect.poll(async () => holds((await probeCardRect(page, id))!, press), what).toBe(true)
+
+      // The card below: joining pushed it down and put the new card under the pointer. The card pressed is selected.
+      let id = await typeAt(between, onC2)
+      await page.mouse.click(onC2.x, onC2.y)
+      await joinedAt(id)
+      await coversPress(id, onC2, 'the new card now lies under the pointer')
+      expect((await probeState(page)).selected).toEqual(['c2'])
+      await page.waitForTimeout(400) // no edit opens later either (a click on a selected card)
+      expect((await probeState(page)).editing).toBe(false)
+      const joined = await probeDoc(page)
+      expect(membersOf(joined, 'f1').map((m) => m.id)).toEqual(['c1', id, 'c2'])
+      await reset(page)
+
+      // Pressed and dragged on the card below: nothing is dragged, the new card included; it is the one step.
+      id = await typeAt(between, onC2)
+      await page.mouse.move(onC2.x, onC2.y)
+      await page.mouse.down()
+      await page.mouse.move(onC2.x + 30, onC2.y + 60, { steps: 6 })
+      await page.mouse.move(onC2.x + 60, onC2.y + 160, { steps: 6 })
+      expect((await probeState(page)).selected).toEqual(['c2'])
+      await page.mouse.up()
+      await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+      const dragged = await probeDoc(page)
+      expect(membersOf(dragged, 'f1').map((m) => m.id)).toEqual(['c1', id, 'c2'])
+      for (const m of ['c1', 'c2', 'loose']) {
+        expect(objOf(dragged, m).left, m).toBeCloseTo(objOf(joined, m).left, 1)
+        expect(objOf(dragged, m).top, m).toBeCloseTo(objOf(joined, m).top, 1)
+      }
+      const fromJoined = joined.objects.find((m) => !['c1', 'c2', 'loose'].includes(m.id))!
+      expect(objOf(dragged, id).left).toBeCloseTo(fromJoined.left, 1)
+      expect(objOf(dragged, id).top).toBeCloseTo(fromJoined.top, 1)
+      expect((await probeState(page)).undoDepth).toBe(1)
+      expect((await probeState(page)).selected).toEqual(['c2'])
+      await reset(page)
+
+      // The card above did not move: it is selected, as today.
+      id = await typeAt(between, onC1)
+      await page.mouse.click(onC1.x, onC1.y)
+      await joinedAt(id)
+      expect((await probeState(page)).selected).toEqual(['c1'])
+      await reset(page)
+
+      // Empty frame background where the joined card lands: nothing is selected.
+      const c2Now = (await probeCardRect(page, 'c2'))!
+      const onLanding = { x: c2Now.left + 12, y: c2Now.bottom + 22 }
+      id = await typeAt(below, onLanding)
+      await page.mouse.click(onLanding.x, onLanding.y)
+      await joinedAt(id)
+      await coversPress(id, onLanding, 'the joined card now lies under the pointer')
+      expect((await probeState(page)).selected).toEqual([])
+      expect((await probeState(page)).editing).toBe(false)
+      await reset(page)
+
+      // A loose card, the open canvas, a frame's label: as today.
+      const looseRect = (await probeCardRect(page, 'loose'))!
+      const presses: Array<[string, { x: number; y: number }, string[]]> = [
+        ['a loose card', { x: looseRect.left + 12, y: (looseRect.top + looseRect.bottom) / 2 }, ['loose']],
+        ['the open canvas', o.at(900, 500), []],
+        ["the frame's label", labelOf(o, frameFor(layout)), ['f1']],
+      ]
+      for (const [what, p, selected] of presses) {
+        id = await typeAt(between, p)
+        await page.mouse.click(p.x, p.y)
+        await joinedAt(id)
+        expect((await probeState(page)).selected, what).toEqual(selected)
+        expect((await probeState(page)).editing, what).toBe(false)
+        await reset(page)
+      }
+      expect(await newId(page)).toBeUndefined()
+      expect(await probeDoc(page)).toEqual(opened)
+      expect(o.errors).toEqual([])
+    })
+
+    test(`${layout}: Y47.9, the font size changed in the panel while a new text is typed is part of its one undo step`, async ({ page }) => {
+      const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
+      const before = await probeDoc(page)
+      const c1 = (await probeCardRect(page, 'c1'))!
+      await startTextAt(page, o, c1.left - o.at(0, 0).x + 100, c1.bottom - o.at(0, 0).y + 4)
+      const id = await selectedId(page)
+      await page.keyboard.type('Night ')
+      const size = page.getByLabel('Font size')
+      await size.fill('36')
+      await size.press('Enter')
+      await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+      await page.keyboard.type('prints')
+      expect((await probeState(page)).undoDepth).toBe(0)
+      await page.keyboard.press('Escape')
+      await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+      const after = await probeDoc(page)
+      expect(objOf(after, id)).toMatchObject({ frameId: 'f1', fontSize: 36, text: 'Night prints' })
+      expect(membersOf(after, 'f1').map((m) => m.id)).toEqual(['c1', id, 'c2'])
+      expect((await probeState(page)).undoDepth).toBe(1)
+      await undoButton(page).click()
+      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(0)
+      expect(await probeDoc(page)).toEqual(before)
+      await redoButton(page).click()
+      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(1)
+      expect(await probeDoc(page)).toEqual(after)
+      expect(o.errors).toEqual([])
+    })
+  }
+})
+
 test.describe('Y48: after Undo and Redo, layout frames are arranged again, and nothing moves that the history holds', () => {
   test('Undo and Redo of a reorder, a join, a leave, a frame resize and a layout change put back exactly what was there', async ({ page }) => {
     const f = frameRec('f1', 100, 80, 452, 640, { layout: 'masonry', columns: 3 })
@@ -2500,6 +2655,77 @@ test.describe('Y49: in a layout frame a caption sits square to its picture', () 
           await expect.poll(async () => (await probeState(page)).undoDepth, how).toBe(0)
           expect(await probeDoc(page), how).toEqual(square)
         }
+        expect(o.errors).toEqual([])
+      }
+    })
+  }
+})
+
+test.describe('Y49.7: while a caption is dragged to a picture in a layout frame, the outline is drawn square to it', () => {
+  type Snap = { side: 'under' | 'top' | 'left' | 'right'; imageId: string; position?: number; bounds: { left: number; top: number; right: number; bottom: number }; box: { left: number; top: number; right: number; bottom: number }; size: { fontSize: number } }
+  const heldSnap = (page: Page) => page.evaluate(() => (window.__layoutProbe.feedback() as unknown as { snap: Snap | null }).snap)
+  /** Where the dragged text's middle goes for each side: near one end of that edge, as a person drops a caption. */
+  const target = (side: Snap['side'], p: { left: number; top: number; right: number; bottom: number }, t: { width: number; height: number }) => {
+    const w = p.right - p.left
+    const h = p.bottom - p.top
+    switch (side) {
+      case 'right': return { x: p.right + 6 + t.width / 2, y: p.top + 0.8 * h }
+      case 'left': return { x: p.left - 6 - t.width / 2, y: p.top + 0.8 * h }
+      case 'under': return { x: p.left + 0.2 * w, y: p.bottom + 6 + t.height / 2 }
+      case 'top': return { x: p.left + 0.8 * w, y: p.top - 6 - t.height / 2 }
+    }
+  }
+
+  for (const layout of ['masonry', 'column', 'freeform'] as const) {
+    test(`${layout}: a loose text and an attached caption held at each side of a picture`, async ({ page }) => {
+      const sides = ['right', 'left', 'under', 'top'] as const
+      for (const [dragged, side] of [...sides.map((s) => ['loose', s] as const), ['cap', 'right'] as const]) {
+        const width = layout === 'masonry' ? 452 : layout === 'column' ? 320 : 600
+        const f = frameRec('f', 300, 220, width, 700, layout === 'freeform' ? {} : { layout, ...(layout === 'masonry' && { columns: 3 }) })
+        const o = await openBoard(page, [f], [
+          imageRec('photo', 316, 236, { frameId: 'f', assetId: 'a-sq', ...(layout === 'masonry' && { column: 0 }) }),
+          ...(dragged === 'cap' ? [textRec('cap', 0, 0, 'Frame from the video', { frameId: 'f', captionOf: 'photo', width: 120, fontSize: 14 })] : []),
+          textRec('loose', 40, 120, 'Night prints', { width: 120, fontSize: 14 }),
+        ])
+        const origin = o.at(0, 0)
+        const photo = (await probeCardRect(page, 'photo'))!
+        const text = (await probeCardRect(page, dragged))!
+        const to = target(side, photo, text)
+        const from = { x: (text.left + text.right) / 2, y: (text.top + text.bottom) / 2 }
+        await drag(page, from, to, { hold: true, steps: 12 })
+        await expect.poll(async () => (await heldSnap(page))?.side, `${dragged} ${side}`).toBe(side)
+        const snap = (await heldSnap(page))!
+        expect(snap.imageId).toBe('photo')
+        const b = snap.bounds
+        // The picture as drawn, in scene units.
+        expect(b.left).toBeCloseTo(photo.left - origin.x, 0)
+        expect(b.top).toBeCloseTo(photo.top - origin.y, 0)
+        const gap = captionGap(snap.size.fontSize)
+        const box = snap.box
+        const position = snap.position!
+        expect(Math.abs(position - 0.5), `${dragged} ${side}: near one end`).toBeGreaterThan(0.2)
+        if (layout === 'freeform') {
+          // As before: at the place along the edge.
+          if (side === 'right' || side === 'left') expect((box.top + box.bottom) / 2).toBeCloseTo(b.top + position * (b.bottom - b.top), 0)
+          else expect((box.left + box.right) / 2).toBeCloseTo(b.left + position * (b.right - b.left), 0)
+        } else if (side === 'right' || side === 'left') {
+          // Square: level with the picture's top, against the side it takes.
+          expect(box.top, `${dragged} ${side}`).toBeCloseTo(b.top, 1)
+          if (side === 'right') expect(box.left).toBeCloseTo(b.right + gap, 1)
+          else expect(box.right).toBeCloseTo(b.left - gap, 1)
+        } else {
+          // Square: the picture's width, lined up with it.
+          expect(box.left, `${dragged} ${side}`).toBeCloseTo(b.left, 1)
+          expect(box.right, `${dragged} ${side}`).toBeCloseTo(b.right, 1)
+          if (side === 'under') expect(box.top).toBeCloseTo(b.bottom + gap, 1)
+          else expect(box.bottom).toBeCloseTo(b.top - gap, 1)
+        }
+        // On release the place along the edge is stored (Y49 point 5).
+        await page.mouse.up()
+        await expect.poll(async () => objOf(await probeDoc(page), dragged).captionOf).toBe('photo')
+        const stored = objOf(await probeDoc(page), dragged)
+        expect(stored.captionPosition).toBeCloseTo(position, 3)
+        expect(stored.captionSide ?? 'under').toBe(side === 'under' ? 'under' : side)
         expect(o.errors).toEqual([])
       }
     })
