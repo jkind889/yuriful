@@ -3,7 +3,8 @@
 // Every position is worked out by a small version of each candidate rule, so the drawings are true.
 // Usage: node make.cjs <out dir>   (writes layout-landing-questions.html there)
 //
-// Put to the owner on 10 December 2026. Not answered yet.
+// Put to the owner on 10 December 2026 and answered the same day: question 1, judged against the frame
+// as you see it; question 2, A; question 3, A (plan rules L1 to L3).
 const fs = require('fs')
 const path = require('path')
 const outDir = process.argv[2]

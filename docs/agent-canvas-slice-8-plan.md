@@ -76,17 +76,17 @@ These rules replace what Y6, Y8, Y12 and Y13 above say about the frame's edges, 
 - **M12. An item's shape always comes from what is stored for it** (an image's source size and crop, a text's own width and height), never from where the frame last put it. Otherwise a Rows frame could regroup when a board is reopened (found by both reviews of Step 8a).
 - **M13. Agents read a masonry frame by position,** as they read a freeform frame, because the stored order no longer says where things sit. This replaces Y33 for masonry; Column, Rows and Grid are read in stored order.
 
-### Open after the second reviews of Step 8a (put to the owner 10 December 2026, not answered)
+### Where a card lands (L1 to L3, answered by the owner on 10 December 2026 after the second reviews of Step 8a)
 
-Drawn in [agent-canvas-layout-landing-questions/make.cjs](agent-canvas-layout-landing-questions/make.cjs). Step 8b does not start until these are answered, because each changes what it calls.
+Drawn in [agent-canvas-layout-landing-questions/make.cjs](agent-canvas-layout-landing-questions/make.cjs). These replace what M8, Y12 and Y36 say about a card dragged within its frame and about a two-column card. Where they differ, these win.
 
-- **L1. A card picked up and let go almost at once.** As built, a drop is judged against the frame closed up without the dragged card, so a tall card moved a few pixels swaps with a shorter one under it, in every layout. Proposed: judge the place against the frame as it was when the drag began, with the dragged card still in its place; it moves only when the pointer passes the middle (or half) of another card. Joining and leaving are judged against that same frame's reach. This replaces Y36's "arranged without the dragged items".
-- **L2. A two-column photo dropped beside a taller stack** lands under that stack, far from the pointer, because M8 counts only the pointed column. Where a masonry drop lands was also flagged in the first reviews, so the choice is the owner's: (A) the photo looks at both its columns and the engine returns a new order for their cards; (B) no two-column photos in masonry, only in Grid; (C) leave it and record it.
-- **L3. Pressing + when another column does not fit** counts as a column gone missing (M5), so a hand-arranged frame is dealt out again while showing the same number of columns. Choices: (A) the + stops at what fits; (B) the number goes up and nothing moves until there is room, with remembered columns kept whenever every card's column is still showing; (C) as built.
+- **L1. A drop is judged against the frame as it stood when the drag began.** `dropAt` is given that arrangement, the dragged cards included, and the ids of the dragged cards. While the pointer is inside the place a dragged card had, that card goes back where it was (several dragged together go to that place, in their order). Otherwise the place is found among the other cards, measured where they stood, by M8 or the halves rule (Y12); the dragged cards are not counted. So a card moves only when the pointer passes the middle (or half) of another card. The `index` returned counts the other cards only. Joining and leaving are judged against the reach of that same arrangement. This replaces Y36's "arranged without the dragged items".
+- **L2. A two-column card dropped in masonry looks at both its columns (the owner chose A).** It applies when one card with `span: 2` is dropped in a masonry frame showing all its columns. The card covers the pointed column and the one to its right, or the one to its left when the pointed column is the last, and remembers the left of the two. A card of either column is *above* when its middle is at or above the pointer and *below* otherwise; a two-column card there is counted once. The dropped card lands under every above card and over every below card. Its `index` is right before the first below card, or after the last above card when none is below, or at the end when both columns are empty. Where the stored order cannot say that with one position, because a below card is stored before an above card of the other column, `dropAt` also returns `order`, the ids of the other cards in a new stored order: each below card that stood before the last above card moves to just after the dropped card's place, and with it every card stored after it, up to that place, that shares a column with a moved card; the moved cards keep their order among themselves. Any two cards that share a column keep their order, so arranging `order` without the dropped card gives every card the place it had. `order` is absent when nothing needs moving, and `index` always counts in the order returned. Several cards dropped together land by the pointed column alone (M8), whatever their spans.
+- **L3. The + on Columns stops at what fits (the owner chose A).** The button is off while one more column would not show: `shownColumns(width, columns + 1) < columns + 1`. Nothing changes in the engine. A frame narrowed after its number was set still follows M5.
 
-Dismissed as rare, to record under Known limits at the end of the slice unless L2 is answered B, which removes the first: a two-column photo takes its two columns again as soon as two show, so a masonry frame taken down to one column and back up to two can start its second column partly covered; a drop exactly on the middle of a gap or a card can go either way.
+Dismissed as rare, to record under Known limits at the end of the slice: a two-column photo takes its two columns again as soon as two show, so a masonry frame taken down to one column and back up to two can start its second column partly covered; a drop exactly on the middle of a gap or a card can go either way; several cards dragged together that include a two-column one land by the pointed column only; a two-column card lands under the taller of the above cards of its two columns, which can leave a gap over it in the other column.
 
-For the next engine round whatever the answers: a test that Column and Rows give the same places with and without remembered columns (a break that made Column read them went unnoticed).
+For the engine round that builds L1 and L2: a test that Column and Rows give the same places with and without remembered columns (a break that made Column read them went unnoticed).
 
 ### Turning layout on and off (Step 8b; spec rule 58)
 
@@ -116,7 +116,7 @@ For the next engine round whatever the answers: a test that Column and Rows give
 
 - **Y34.** While one or more items are dragged and the dragged centre is over a layout frame's reach, that frame's other members are drawn where they would be if the drag ended now. A layout frame the items came from is drawn closed up.
 - **Y35. Only a preview.** Records, history and saving see none of it: `getDoc` still gives the board as it was when the drag began.
-- **Y36. No flicker.** The place is worked out against the frame arranged without the dragged items, not against the preview, so it changes only when the pointer crosses into another place's half.
+- **Y36. No flicker.** The place is worked out against the frame as it stood when the drag began (L1), not against the preview, so it changes only when the pointer crosses into another place's half.
 - **Y37.** The dragged items follow the pointer at their own size until release, then take the frame's (Y21).
 - **Y38.** Dragging a frame makes no room anywhere. A locked item cannot be dragged, so it starts none of this.
 - **Y39. The side handles of Y29** are built here, with Grid.
@@ -149,18 +149,19 @@ export interface LayoutSettings { layout: FrameLayout; columns: number; rowHeigh
 export interface LayoutPiece { id: string; span?: 2; aspect: number; column?: number }
 export type Fit = (id: string, width: number) => Size
 export interface Placed { id: string; left: number; top: number; width: number; height: number; column?: number }
-export interface Drop { index: number; column?: number }
+export interface Drop { index: number; column?: number; order?: string[] }
+export interface Dragged { ids: readonly string[]; span?: 2 }
 
 export function shownColumns(frameWidth: number, columns: number): number
 export function columnWidth(frameWidth: number, columns: number): number
 export function arrange(frame: LayoutFrame, settings: LayoutSettings, pieces: readonly LayoutPiece[], fit: Fit): Placed[]
-export function dropAt(frame: LayoutFrame, settings: LayoutSettings, placed: readonly Placed[], point: Point): Drop
+export function dropAt(frame: LayoutFrame, settings: LayoutSettings, placed: readonly Placed[], point: Point, dragged?: Dragged): Drop
 export function reachOf(frame: LayoutFrame, placed: readonly Placed[]): LayoutFrame
 export function fitTilted(size: Size, angle: number, slotWidth: number): { scale: number; box: Size }
 export function spanFromWidth(columnWidth: number, draggedWidth: number): 1 | 2
 ```
 
-This is the shape after the fix round for M1 to M11; `dropAt` replaced the first version's `indexAt`. `Placed.column` is present only in masonry while every column shows.
+This is the shape after the fix round for M1 to M11; `dropAt` replaced the first version's `indexAt`. `Placed.column` is present only in masonry while every column shows. `Dragged` and `Drop.order` come with the round for L1 and L2: `ids` are the dragged cards that are in `placed` (none for something arriving from outside), and `span: 2` is given when exactly one card is dropped and it is two columns wide.
 
 Where M1 to M11 were silent, the fix round chose (small, reported to the owner):
 
@@ -172,7 +173,7 @@ Where M1 to M11 were silent, the fix round chose (small, reported to the owner):
 - A remembered column that is not a whole number counts as none and the item is dealt.
 - Only a frame narrower than one slot has a reach wider than itself.
 
-What Step 8b does with it: pass each item's stored `column` in; store the `column` a place reports, in the same undo step, and leave the stored one alone when a place reports none (narrow frame); when the number of columns is lowered, or masonry is turned on from Freeform, remove every stored column first, pass none, and store what comes back (which is nothing while the frame is too narrow); when masonry is switched to from another layout, pass the stored columns; a duplicate copies its original's `column` and follows it in the order; call `dropAt` on the frame arranged without the dragged items; take a side handle's column width from `columnWidth` and the stepper's display from `shownColumns`.
+What Step 8b does with it: pass each item's stored `column` in; store the `column` a place reports, in the same undo step, and leave the stored one alone when a place reports none (narrow frame); when the number of columns is lowered, or masonry is turned on from Freeform, remove every stored column first, pass none, and store what comes back (which is nothing while the frame is too narrow); when masonry is switched to from another layout, pass the stored columns; a duplicate copies its original's `column` and follows it in the order; call `dropAt` on the frame as it was arranged when the drag began, with the ids of the dragged cards (L1), and judge joining and leaving against that arrangement's reach; when it returns `order`, put the frame's other members into that order within the stack places they already hold, as Y16 does, in the same undo step (L2); keep the + of the Columns control off while one more column would not show (L3); take a side handle's column width from `columnWidth` and the stepper's display from `shownColumns`.
 
 `arrange` with `layout: 'grid'` throws until Step 8c. The properties the seeded tests hold: places never overlap and are never closer than `LAYOUT_GAP`; every place lies between the frame's inside left and right edges; the order of places read by the layout's own rule is the order given; `arrange` is deterministic and idempotent (Y14); removing the last piece changes no other place in column and masonry, and only the last row in rows; `indexAt` at the centre of place `i` is `i` or `i + 1`, and inserting at the index it gives and arranging again puts the piece where the point was or beside it.
 
