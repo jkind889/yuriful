@@ -35,7 +35,6 @@ export interface PendingScene {
 type Pt = { x: number; y: number }
 
 const center = (r: Rect): Pt => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
-const asBox = (r: Rect) => ({ left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
 
 /** The ids of the things a row would change, in order (T40). Additions and wires change nothing that is there. */
 function targetsOf(item: ProposalItem): string[] {
@@ -161,12 +160,12 @@ export class PendingLayer {
         const from = frames.get(r.record.fromFrameId) ?? scene.boxOf(r.record.fromFrameId)
         const to = frames.get(r.record.toFrameId) ?? scene.boxOf(r.record.toFrameId)
         if (!from || !to) return null
-        const c = wireCurve(asBox(from), r.record.fromEdge, asBox(to), r.record.toEdge)
-        const [p0, p1, p2, p3] = [c.p0, c.cp1, c.cp2, c.p3].map((p) => this.toScreen(p))
-        this.path(`${key}:wire`, `M${p0!.x} ${p0!.y} C${p1!.x} ${p1!.y} ${p2!.x} ${p2!.y} ${p3!.x} ${p3!.y}`, 'pending-wire')
-        // The middle of a cubic curve, in the scene.
-        const mid = { x: (c.p0.x + 3 * c.cp1.x + 3 * c.cp2.x + c.p3.x) / 8, y: (c.p0.y + 3 * c.cp1.y + 3 * c.cp2.y + c.p3.y) / 8 }
-        return mid
+        // W2: the curve the canvas would draw for these two boxes now. Like `renderWires`, the boxes are taken
+        // to the screen first and `wireCurve` is applied there, so its limits on the handles are screen pixels.
+        const c = wireCurve(this.screenBox(from), r.record.fromEdge, this.screenBox(to), r.record.toEdge)
+        this.path(`${key}:wire`, `M${c.p0.x} ${c.p0.y} C${c.cp1.x} ${c.cp1.y} ${c.cp2.x} ${c.cp2.y} ${c.p3.x} ${c.p3.y}`, 'pending-wire')
+        // The middle of the cubic curve as drawn, on the screen, given back in the scene for the mark.
+        return this.fromScreen({ x: (c.p0.x + 3 * c.cp1.x + 3 * c.cp2.x + c.p3.x) / 8, y: (c.p0.y + 3 * c.cp1.y + 3 * c.cp2.y + c.p3.y) / 8 })
       }
       case 'move': {
         r.moves.forEach((m, i) => {
@@ -219,6 +218,21 @@ export class PendingLayer {
   private toScreen(p: Pt): Pt {
     const m = this.vpt
     return { x: m[0]! * p.x + m[2]! * p.y + m[4]!, y: m[1]! * p.x + m[3]! * p.y + m[5]! }
+  }
+
+  private fromScreen(p: Pt): Pt {
+    const [a, b, c, d, e, f] = this.vpt as [number, number, number, number, number, number]
+    const det = a * d - b * c
+    const x = p.x - e
+    const y = p.y - f
+    return { x: (d * x - c * y) / det, y: (a * y - b * x) / det }
+  }
+
+  /** A scene rectangle on the screen, as `frameOverlay` takes a frame's box there for the canvas's wires. */
+  private screenBox(r: Rect) {
+    const a = this.toScreen({ x: r.left, y: r.top })
+    const b = this.toScreen({ x: r.right, y: r.bottom })
+    return { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) }
   }
 
   /** Places `el` over the scene rectangle `r`. */

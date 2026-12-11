@@ -731,6 +731,86 @@ test('W1, T18, A37: a proposed wire to a frame its own proposal moves ends on th
   })
 })
 
+test('W2: a proposed wire to an added frame, zoomed in, is drawn as the wire Accept gives, along the whole curve', async ({ browser }) => {
+  await withProposalVault(browser, async ({ vault, page }) => {
+    const proposal = await sendProposal(vault, {
+      reason: 'A tour frame beside Notes, wired from Sleeves',
+      changes: [
+        // Far apart along the wire, so the 140 px limit on its handles bites (at board scale and on the screen).
+        { kind: 'add-frame', title: 'Tour', width: 300, height: 200, place: { beside: 'F4' }, name: 'tour' },
+        { kind: 'add-wire', from: 'F3', to: '#tour' },
+      ],
+    })
+    await expect(mark(page, proposal.id, 1)).toBeVisible()
+    await expect(mark(page, proposal.id, 2)).toBeVisible()
+    const before = await page.evaluate(() => window.__pending.viewport().zoom)
+    await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
+    await expect.poll(async () => (await page.evaluate(() => window.__pending.viewport())).zoom).toBeGreaterThan(before)
+    await page.waitForTimeout(200)
+
+    // The dashed curve, on the page: `M p0 C cp1 cp2 p3`.
+    const dashed = await page.locator('.pending-layer .pending-wire').evaluate((el) => {
+      const n = (el.getAttribute('d') ?? '').match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g)!.map(Number)
+      const o = (el as SVGPathElement).ownerSVGElement!.getBoundingClientRect()
+      return [0, 2, 4, 6].map((i) => ({ x: o.left + n[i]!, y: o.top + n[i + 1]! }))
+    })
+
+    // Record every curve the canvas draws from now on, taken to the page.
+    await page.evaluate(() => {
+      type Pt = { x: number; y: number }
+      const w = window as unknown as { __curves: Pt[][]; __start: Pt | null }
+      w.__curves = []
+      w.__start = null
+      const proto = CanvasRenderingContext2D.prototype
+      const toPage = (ctx: CanvasRenderingContext2D, x: number, y: number): Pt => {
+        const t = ctx.getTransform()
+        const r = ctx.canvas.getBoundingClientRect()
+        const sx = r.width / ctx.canvas.width
+        const sy = r.height / ctx.canvas.height
+        return { x: r.left + (t.a * x + t.c * y + t.e) * sx, y: r.top + (t.b * x + t.d * y + t.f) * sy }
+      }
+      const moveTo = proto.moveTo
+      proto.moveTo = function (x: number, y: number) {
+        w.__start = toPage(this, x, y)
+        return moveTo.call(this, x, y)
+      }
+      const bezier = proto.bezierCurveTo
+      proto.bezierCurveTo = function (a: number, b: number, c: number, d: number, e: number, f: number) {
+        if (w.__start) w.__curves.push([w.__start, toPage(this, a, b), toPage(this, c, d), toPage(this, e, f)])
+        return bezier.call(this, a, b, c, d, e, f)
+      }
+    })
+
+    const accepted = await page.evaluate(([id]) => window.__pending.accept(id!), [proposal.id])
+    expect(accepted).toEqual({ applied: [1, 2], notApplied: [] })
+    await expect(mark(page, proposal.id, 2)).toHaveCount(0)
+
+    const at = (c: Array<{ x: number; y: number }>, t: number) => {
+      const u = 1 - t
+      const k = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
+      return { x: k.reduce((s, w, i) => s + w * c[i]!.x, 0), y: k.reduce((s, w, i) => s + w * c[i]!.y, 0) }
+    }
+    /** The largest gap between the dashed curve and the canvas's curve, sampled along both. */
+    const gap = (c: Array<{ x: number; y: number }>) => {
+      let worst = 0
+      for (let i = 0; i <= 40; i++) {
+        const a = at(dashed, i / 40)
+        const b = at(c, i / 40)
+        worst = Math.max(worst, Math.hypot(a.x - b.x, a.y - b.y))
+      }
+      return worst
+    }
+    // The accepted wire is the canvas curve that starts where the dashed one did; the old wire starts elsewhere.
+    await expect
+      .poll(async () => {
+        const curves = await page.evaluate(() => (window as unknown as { __curves: Array<Array<{ x: number; y: number }>> }).__curves)
+        const mine = curves.filter((c) => Math.hypot(c[0]!.x - dashed[0]!.x, c[0]!.y - dashed[0]!.y) < 4)
+        return mine.length === 0 ? Infinity : gap(mine[mine.length - 1]!)
+      })
+      .toBeLessThanOrEqual(1)
+  })
+})
+
 test('T29: a board opened without a folder (plain dev server) has no pending layer and asks for nothing', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   await installPendingProbe(context)

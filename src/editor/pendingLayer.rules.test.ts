@@ -5,6 +5,10 @@
  * resizes takes the resolved box; any other frame takes its box on the canvas as now (so it follows a drag
  * of that frame, T47). The wire's mark stays at the middle of the curve as drawn. A row that is hidden,
  * decided or not resolved does not move the end.
+ *
+ * Rule W2: the dashed curve of a proposed wire is the curve the canvas would draw for the same two boxes at
+ * the present view: each end's box is taken to the screen first, and `wireCurve` is applied to the screen
+ * boxes, as `renderWires` does. The mark is at the middle of that screen curve.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ItemStatus, Proposal, ProposalItem, ResolvedItem } from '../model/proposals/index.ts'
@@ -15,7 +19,6 @@ import type { PendingScene } from './pendingLayer.ts'
 import type { PendingProposal } from './pendingProposals.ts'
 
 const rect = (left: number, top: number, width: number, height: number): Rect => ({ left, top, right: left + width, bottom: top + height })
-const asBox = (r: Rect) => ({ left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
 
 /** Frames on the canvas now. */
 const NOTES = rect(520, 60, 380, 320)
@@ -130,15 +133,61 @@ describe('W1: an end of a proposed wire follows its own proposal', () => {
     expect(wireEnds().to).toEqual({ x: 40 + 210, y: 60 })
   })
 
-  it('W1: the wire mark sits at the middle of the curve as drawn, through the viewport', () => {
+  it('W1, W2: the wire mark sits at the middle of the curve as drawn, through the viewport', () => {
     const moved = rect(560, 500, 420, 320)
     const move = { n: 1, resolved: { n: 1, kind: 'move', moves: [{ id: 'f-sleeves', left: 560, top: 500, box: moved }] } as ResolvedItem, item: { kind: 'move' as const, items: ['f-sleeves'] } }
     const vpt = [2, 0, 0, 2, 30, -40]
     draw([proposalOf([move, wireRow])], vpt)
-    const c = wireCurve(asBox(NOTES), 'bottom', asBox(moved), 'top')
+    // W2: the curve of the two boxes on the screen, as the canvas draws a wire.
+    const c = wireCurve(screenBox(NOTES, vpt), 'bottom', screenBox(moved, vpt), 'top')
     const mid = { x: (c.p0.x + 3 * c.cp1.x + 3 * c.cp2.x + c.p3.x) / 8, y: (c.p0.y + 3 * c.cp1.y + 3 * c.cp2.y + c.p3.y) / 8 }
     const mark = host.querySelector<HTMLElement>('.pending-mark[data-n="9"]')!
-    expect(mark.style.transform).toBe(`translate(${Math.round(2 * mid.x + 30)}px, ${Math.round(2 * mid.y - 40)}px)`)
+    expect(mark.style.transform).toBe(`translate(${Math.round(mid.x)}px, ${Math.round(mid.y)}px)`)
     expect(wireEnds().to).toEqual({ x: 2 * (560 + 210) + 30, y: 2 * 500 - 40 })
   })
+})
+
+/** A scene box on the screen, as `frameOverlay` takes a frame there (scale, then pan). */
+function screenBox(r: Rect, vpt: readonly number[]) {
+  return { left: r.left * vpt[0]! + vpt[4]!, top: r.top * vpt[3]! + vpt[5]!, width: (r.right - r.left) * vpt[0]!, height: (r.bottom - r.top) * vpt[3]! }
+}
+
+/** The drawn wire's four points, in screen units. */
+function wirePoints(): number[] {
+  const path = host.querySelector('.pending-wire')
+  if (!path) throw new Error('no wire drawn')
+  return (path.getAttribute('d') ?? '').match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g)!.map(Number)
+}
+
+describe('W2: the dashed curve is the curve the canvas would draw at the present view', () => {
+  // Far apart, so the 140 px limit on the handles bites; close, so the 24 px floor does.
+  const A = rect(0, 0, 200, 100)
+  const FAR = rect(1000, 800, 200, 100)
+  const NEAR = rect(220, 0, 200, 100)
+  const wireTo = (toFrameId: string, fromEdge: 'right' | 'bottom', toEdge: 'left' | 'top') => ({
+    n: 9,
+    resolved: { n: 9, kind: 'add-wire', record: { id: 'w-new', fromFrameId: 'f-a', fromEdge, toFrameId, toEdge } } as ResolvedItem,
+    item: { kind: 'add-wire' as const, from: 'f-a', to: toFrameId },
+  })
+  const cases = [
+    { name: 'long, zoom 1.25', to: 'f-far', box: FAR, fromEdge: 'bottom', toEdge: 'top', vpt: [1.25, 0, 0, 1.25, 40, -30] },
+    { name: 'long, zoom 3', to: 'f-far', box: FAR, fromEdge: 'bottom', toEdge: 'top', vpt: [3, 0, 0, 3, -700, -500] },
+    { name: 'short, zoom 1.25', to: 'f-near', box: NEAR, fromEdge: 'right', toEdge: 'left', vpt: [1.25, 0, 0, 1.25, 40, -30] },
+    { name: 'short, zoom 3', to: 'f-near', box: NEAR, fromEdge: 'right', toEdge: 'left', vpt: [3, 0, 0, 3, -120, 60] },
+    { name: 'long, zoom 1', to: 'f-far', box: FAR, fromEdge: 'bottom', toEdge: 'top', vpt: [1, 0, 0, 1, 0, 0] },
+  ] as const
+
+  for (const c of cases) {
+    it(`W2: ${c.name}: the path's four points are wireCurve of the two screen boxes, and the mark is at its middle`, () => {
+      draw([proposalOf([wireTo(c.to, c.fromEdge, c.toEdge)])], c.vpt, { 'f-a': A, [c.to]: c.box })
+      const want = wireCurve(screenBox(A, c.vpt), c.fromEdge, screenBox(c.box, c.vpt), c.toEdge)
+      const got = wirePoints()
+      const expected = [want.p0, want.cp1, want.cp2, want.p3].flatMap((p) => [p.x, p.y])
+      expect(got).toHaveLength(8)
+      got.forEach((v, i) => expect(v, `coordinate ${i}`).toBeCloseTo(expected[i]!, 6))
+      const mid = { x: (want.p0.x + 3 * want.cp1.x + 3 * want.cp2.x + want.p3.x) / 8, y: (want.p0.y + 3 * want.cp1.y + 3 * want.cp2.y + want.p3.y) / 8 }
+      const mark = host.querySelector<HTMLElement>('.pending-mark[data-n="9"]')!
+      expect(mark.style.transform).toBe(`translate(${Math.round(mid.x)}px, ${Math.round(mid.y)}px)`)
+    })
+  }
 })
