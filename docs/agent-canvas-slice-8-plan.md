@@ -276,6 +276,11 @@ Replaces N2. N1 stands.
 
 A test both reviewers asked for: both cards looked at straight after Undo, without waiting for a save. Rewriting every undo step must fail a test.
 
+**Settled by the tests of N3 (11 December 2026).** The tests were written first (`e2e/noteCards.spec.ts`, `src/editor/Editor.noteCards.rules.test.ts`); on the code before the fix 17 of 24 fail and 7 pass, the 7 being what must not break (N3.8, an edit that changes nothing, and steps kept apart when each save answers before the next edit). Writing them turned up two things the points above did not say:
+
+- **N3.4 is about this tab's own typing and saves.** When the file changes from outside while a card of the note is open for typing, the note's other cards take the merged words at once, as they do today (N3.8); they are not held back until the edit ends. When the edit ends, every card holds the same words.
+- **N3.3 covers a format set on a whole note card** (a heading level given to a selected card, for one): it changes the note's words, so every card of the note takes it in that step.
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.
