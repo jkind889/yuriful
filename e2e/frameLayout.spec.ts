@@ -18,10 +18,12 @@ import {
   shownColumns,
 } from '../src/model/frameLayout.ts'
 import type { FrameLayout } from '../src/model/frameLayout.ts'
+import { captionGap } from '../src/model/captions.ts'
 import {
   AUTOSAVE_QUIET_MS,
   drag,
   dropImage,
+  editedText,
   fetchRetrying,
   openApp,
   openBlank,
@@ -1605,7 +1607,7 @@ async function textAt(page: Page, o: Opened, x: number, y: number, words: string
   await expect.poll(async () => (await probeState(page)).editing).toBe(false)
 }
 
-test.describe('Review fix 1 (Y24, Y42, Y43): a text made at a point lands at that point', () => {
+test.describe('Review fix 1 (Y24, Y42, Y43, Y47): a text made at a point lands at that point', () => {
   for (const layout of ['column', 'masonry'] as const) {
     test(`${layout}: between two cards, above the first and below the last; Esc on an empty text leaves no trace`, async ({ page }) => {
       const f = frameRec('f1', 100, 80, layout === 'column' ? 320 : 452, 700, { layout, ...(layout === 'masonry' && { columns: 3 }) })
@@ -1626,7 +1628,7 @@ test.describe('Review fix 1 (Y24, Y42, Y43): a text made at a point lands at tha
       for (const c of cases) {
         let bWhileBlank = 0
         await textAt(page, o, x, c.y, 'A note between', async () => {
-          // From the moment it appears, blank, the new text holds its place: what comes after it has moved.
+          // Rule Y47: while it is typed into, the new text is in no frame and nothing moves for it.
           bWhileBlank = (await probeProxy(page, 'b'))!.top
         })
         const after = await probeDoc(page)
@@ -1636,7 +1638,7 @@ test.describe('Review fix 1 (Y24, Y42, Y43): a text made at a point lands at tha
         expect(membersOf(after, 'f1').map((m) => m.id)).toEqual(c.order(made.id))
         const order = c.order(made.id)
         const at = order.indexOf(made.id)
-        if (at < 2) expect(bWhileBlank).toBeGreaterThan(b.top + 1)
+        expect(bWhileBlank).toBeCloseTo(b.top, 1)
         if (at === 0) expect(made.top).toBeCloseTo(f.top + LAYOUT_PAD, 1)
         if (at === 1) {
           expect(made.top).toBeCloseTo(aBottom + LAYOUT_GAP, 1)
@@ -1983,7 +1985,7 @@ test.describe('Rule L5: a text card in a layout frame is exactly as wide as its 
     expect(o.errors).toEqual([])
   })
 
-  test('typing a word longer than the column into a new card: it is cut at the edge while typing and after', async ({ page }) => {
+  test('a word longer than the column: a new card is cut at the edge once it joins (Y47), and a member is cut while it is typed into and after', async ({ page }) => {
     const o = await openBoard(page, [COLUMN], [textRec('below', 0, 0, 'Next card', { frameId: 'f', width: L5_PLACE })])
     const word = 'Supercalifragilisticexpialidocious'
     await page.keyboard.press('Escape')
@@ -1994,22 +1996,37 @@ test.describe('Rule L5: a text card in a layout frame is exactly as wide as its 
     const live = page.locator('.scene-layer [contenteditable="true"].ProseMirror')
     await expect(live).toBeVisible()
     await page.keyboard.type(word)
-    // While typing: the live card keeps its place's width and its words stay inside it.
     const typedId = (await live.evaluate((el) => el.closest<HTMLElement>('[data-id]')?.dataset.id)) ?? ''
     expect(typedId).not.toBe('')
+    // Rule Y47: while its first edit is open the new card is in no frame, drawn as on the open canvas: not cut.
+    expect(objOf(await probeDoc(page), typedId).frameId).toBeUndefined()
+    await expect(live.locator('.yp-cut-first')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+    // Joined: exactly as wide as its place, the word cut where the line is full.
+    await expect(page.locator(`.scene-objects [data-id="${typedId}"] .yp-cut`)).toHaveCount(1)
+    const joined = await expectInPlace(page, o, typedId, COLUMN.left + LAYOUT_PAD, 'below')
+    expect(joined.card.text).toBe(word)
+
+    // Typed into again, now a member: the live card keeps its place's width and the words stay inside it.
+    const at = (await probeCardRect(page, typedId))!
+    await page.mouse.dblclick(at.left + 10, at.top + 8)
+    await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+    await page.keyboard.press('Control+End')
+    await page.keyboard.type(' and onomatopoeiaonomatopoeia')
     await expect.poll(async () => (await probeCardRect(page, typedId))!.width).toBeCloseTo(L5_PLACE, 0)
     expect(await live.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     const left = o.at(COLUMN.left + LAYOUT_PAD, 0).x
     expect((await probeCardRect(page, typedId))!.right).toBeLessThanOrEqual(left + L5_PLACE + 0.5)
-    // The live card is cut into the same pieces as the card drawn once typing ends: the word starts a line and is cut where the line is full.
-    await expect(live.locator('.yp-cut-first')).toHaveCount(1)
+    // The live card is cut into the same pieces as the card drawn once typing ends.
+    await expect(live.locator('.yp-cut-first')).toHaveCount(2)
     const whileTyping = (await probeCardRect(page, typedId))!.height
     await page.keyboard.press('Escape')
     await expect.poll(async () => (await probeState(page)).editing).toBe(false)
-    await expect(page.locator(`.scene-objects [data-id="${typedId}"] .yp-cut`)).toHaveCount(1)
+    await expect(page.locator(`.scene-objects [data-id="${typedId}"] .yp-cut`)).toHaveCount(2)
     expect((await probeCardRect(page, typedId))!.height).toBeCloseTo(whileTyping, 0)
     const { card } = await expectInPlace(page, o, typedId, COLUMN.left + LAYOUT_PAD, 'below')
-    expect(card.text).toBe(word)
+    expect(card.text).toBe(`${word} and onomatopoeiaonomatopoeia`)
     expect(o.errors).toEqual([])
   })
 
@@ -2137,4 +2154,354 @@ test.describe('Rule L5: a text card in a layout frame is exactly as wide as its 
     }
     expect(o.errors).toEqual([])
   })
+})
+
+// =================================================================================================
+// The owner's answer, the simpler way (docs/agent-canvas-slice-8-plan.md, rules Y47, Y48 and Y49)
+// =================================================================================================
+
+/** The id of the one selected thing (a new text is selected while it is typed into). */
+const selectedId = async (page: Page) => {
+  const sel = (await probeState(page)).selected
+  expect(sel).toHaveLength(1)
+  return sel[0]!
+}
+
+/** A press of the Text tool at a scene point; resolves once the new text has the keyboard. */
+async function startTextAt(page: Page, o: Opened, x: number, y: number) {
+  await page.keyboard.press('Escape') // nothing selected: no handle under the press
+  await page.keyboard.press('t')
+  const p = o.at(x, y)
+  await page.mouse.click(p.x, p.y)
+  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+}
+
+test.describe('Y47: a text started inside a layout frame joins it when its first edit ends', () => {
+  const frameFor = (layout: 'column' | 'masonry') => frameRec('f1', 100, 80, layout === 'column' ? 320 : 452, 700, { layout, ...(layout === 'masonry' && { columns: 3 }) })
+  const cardsFor = (layout: 'column' | 'masonry') => [
+    imageRec('a', 0, 0, { frameId: 'f1', ...(layout === 'masonry' && { column: 0 }) }),
+    imageRec('b', 0, 0, { frameId: 'f1', ...(layout === 'masonry' && { column: 0 }) }),
+    textRec('later', 700, 600, 'Made later'), // after the frame's cards in the stacking order
+  ]
+  const slotFor = (layout: 'column' | 'masonry') => (layout === 'column' ? 320 - 2 * LAYOUT_PAD : columnWidth(452, 3))
+
+  for (const layout of ['column', 'masonry'] as const) {
+    test(`${layout}: between two cards and below the last, it floats as on the open canvas while typed into and joins on leaving, as one undo step`, async ({ page }) => {
+      const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
+      // The open canvas: the same press far from every frame, left empty.
+      await startTextAt(page, o, 700, 400)
+      const refId = await selectedId(page)
+      const ref = (await probeProxy(page, refId))!
+      await page.keyboard.press('Escape')
+      await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+      const before = await probeDoc(page)
+      const a = objOf(before, 'a')
+      const b = objOf(before, 'b')
+      const aBottom = a.top + imageHeight(a)
+      const bBottom = b.top + imageHeight(b)
+      const x = 100 + LAYOUT_PAD + 40
+
+      for (const c of [{ y: aBottom + 4, order: (t: string) => ['a', t, 'b'] }, { y: bBottom + 40, order: (t: string) => ['a', 'b', t] }]) {
+        const bCard = (await probeCardRect(page, 'b'))!
+        await startTextAt(page, o, x, c.y)
+        const id = await selectedId(page)
+        // Point 1: the same box, at the same place, as on the open canvas.
+        const made = (await probeProxy(page, id))!
+        expect(made.left - x).toBeCloseTo(ref.left - 700, 1)
+        expect(made.top - c.y).toBeCloseTo(ref.top - 400, 1)
+        expect(made.width).toBeCloseTo(ref.width, 1)
+        // Point 2: nothing moves for it while it is typed into, and it is in no frame.
+        await page.keyboard.type('Night window')
+        await page.keyboard.press('Enter')
+        await page.keyboard.type('after the rain, a long line that wraps')
+        expect(await probeCardRect(page, 'b')).toEqual(bCard)
+        expect((await probeProxy(page, id))!.width).toBeCloseTo(ref.width, 1)
+        const typing = await probeDoc(page)
+        expect(objOf(typing, id).frameId).toBeUndefined()
+        // Point 6: a save made while it is typed into stores it loose where it was pressed, the cards unmoved.
+        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        const stored = (await storedDoc(page)) as LayoutStoredBoard
+        expect(objOf(stored, id).frameId).toBeUndefined()
+        expect(objOf(stored, id).left).toBeCloseTo(made.left, 1)
+        expect(objOf(stored, 'b').top).toBeCloseTo(b.top, 1)
+        expect((await editedText(page))?.focused).toBe(true) // the text kept the keyboard throughout
+
+        // Point 3: it joins on leaving: at the place pressed, at the frame's width; the cards make room.
+        await page.keyboard.press('Escape')
+        await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+        const after = await probeDoc(page)
+        const t = objOf(after, id)
+        expect(t.frameId).toBe('f1')
+        if (layout === 'masonry') expect(t.column).toBe(0)
+        expect(membersOf(after, 'f1').map((m) => m.id)).toEqual(c.order(id))
+        expect(t.width).toBeCloseTo(slotFor(layout), 1)
+        expect(t.left).toBeCloseTo(100 + LAYOUT_PAD, 1)
+        // On screen: each card one gap under the one before it.
+        const ids = c.order(id)
+        for (let i = 1; i < ids.length; i++) {
+          const prev = (await probeCardRect(page, ids[i - 1]!))!
+          const next = (await probeCardRect(page, ids[i]!))!
+          expect(next.top - prev.bottom).toBeCloseTo(LAYOUT_GAP, 0)
+        }
+        expect((await probeState(page)).undoDepth).toBe(1)
+        await undoButton(page).click()
+        await expect.poll(async () => (await probeState(page)).undoDepth).toBe(0)
+        expect(await probeDoc(page)).toEqual(before)
+        await redoButton(page).click()
+        await expect.poll(async () => (await probeState(page)).undoDepth).toBe(1)
+        expect(await probeDoc(page)).toEqual(after)
+        await undoButton(page).click()
+        await expect.poll(async () => (await probeState(page)).undoDepth).toBe(0)
+      }
+      expect(o.errors).toEqual([])
+    })
+
+    test(`${layout}: left empty by a click elsewhere, Esc, another tool or Undo back to nothing: nothing has changed`, async ({ page }) => {
+      const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
+      const before = await probeDoc(page)
+      const a = objOf(before, 'a')
+      const x = 100 + LAYOUT_PAD + 40
+      const y = a.top + imageHeight(a) + 4
+      const idb = await snapshotIdb(page)
+      const endings: Array<[string, () => Promise<void>]> = [
+        ['a click elsewhere', async () => {
+          const p = o.at(900, 300)
+          await page.mouse.click(p.x, p.y)
+        }],
+        ['Esc', () => page.keyboard.press('Escape')],
+        ['another tool', () => page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Frame', exact: true }).click()],
+      ]
+      for (const [how, end] of endings) {
+        await startTextAt(page, o, x, y)
+        const bCard = (await probeCardRect(page, 'b'))!
+        await end()
+        await expect.poll(async () => (await probeState(page)).editing, how).toBe(false)
+        await page.keyboard.press('Escape') // leaves the Frame tool
+        await page.keyboard.press('v')
+        expect(await probeDoc(page), how).toEqual(before)
+        expect((await probeState(page)).undoDepth, how).toBe(0)
+        expect((await probeState(page)).dirty, how).toBe(false)
+        expect(await probeCardRect(page, 'b'), how).toEqual(bCard)
+      }
+      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      expect(await snapshotIdb(page)).toEqual(idb) // nothing was written
+
+      // Typed, saved, then undone inside the edit back to nothing, and left.
+      await startTextAt(page, o, x, y)
+      await page.keyboard.type('Gone soon')
+      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      for (let i = 0; i < 12 && (await editedText(page))?.value !== ''; i++) await page.keyboard.press('Control+z')
+      expect((await editedText(page))?.value).toBe('')
+      await page.keyboard.press('Escape')
+      await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+      expect(await probeDoc(page)).toEqual(before)
+      expect((await probeState(page)).undoDepth).toBe(0)
+      await waitSaved(page)
+      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      const stored = (await storedDoc(page)) as LayoutStoredBoard
+      expect(stored.objects.map((m) => m.id)).toEqual(before.objects.map((m) => m.id))
+      for (const m of before.objects) {
+        expect(objOf(stored, m.id).left).toBeCloseTo(m.left, 1)
+        expect(objOf(stored, m.id).top).toBeCloseTo(m.top, 1)
+      }
+      expect(o.errors).toEqual([])
+    })
+  }
+})
+
+test.describe('Y48: after Undo and Redo, layout frames are arranged again, and nothing moves that the history holds', () => {
+  test('Undo and Redo of a reorder, a join, a leave, a frame resize and a layout change put back exactly what was there', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 452, 640, { layout: 'masonry', columns: 3 })
+    const o = await openBoard(page, [f], [
+      imageRec('a0', 0, 0, { frameId: 'f1', column: 0 }),
+      imageRec('b0', 0, 0, { frameId: 'f1', column: 0, assetId: 'a-tall' }),
+      imageRec('a1', 0, 0, { frameId: 'f1', column: 1, assetId: 'a-sq' }),
+      imageRec('cap-photo', 0, 0, { frameId: 'f1', column: 2 }),
+      textRec('cap', 0, 0, 'A caption under its photo', { frameId: 'f1', captionOf: 'cap-photo', fontSize: 14 }),
+      textRec('t2', 0, 0, 'A note in the third column that wraps over a few lines', { frameId: 'f1', column: 2, angle: 8 }),
+      imageRec('loose', 680, 120, { scaleX: 0.5, scaleY: 0.5 }),
+    ])
+    const docs = [await probeDoc(page)]
+    const step = async (what: () => Promise<void>) => {
+      const depth = (await probeState(page)).undoDepth
+      await what()
+      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(depth + 1)
+      docs.push(await probeDoc(page))
+    }
+    // A reorder: b0 dragged above a0.
+    const a0 = objOf(docs[0]!, 'a0')
+    await step(() => dragCard(page, o, 'b0', { x: a0.left + 40, y: a0.top + 5 }))
+    // A join: the loose photo into column 1.
+    await step(() => dragCard(page, o, 'loose', { x: 100 + LAYOUT_PAD + columnWidth(452, 3) * 1.5 + LAYOUT_GAP, y: 100 }))
+    // A leave: a1 dragged out.
+    await step(() => dragCard(page, o, 'a1', { x: 800, y: 500 }))
+    // A frame resize: wider by 120.
+    await row(page, 'f1').click()
+    const mr = (await probeControls(page))!.coords.mr!
+    await step(() => drag(page, mr, { x: mr.x + 120, y: mr.y }))
+    // A layout change: Column.
+    await step(() => chooseLayout(page, 'Column'))
+
+    for (let i = docs.length - 2; i >= 0; i--) {
+      await undoButton(page).click()
+      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(i)
+      expect(await probeDoc(page), `undo to step ${i}`).toEqual(docs[i])
+    }
+    for (let i = 1; i < docs.length; i++) {
+      await redoButton(page).click()
+      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(i)
+      expect(await probeDoc(page), `redo to step ${i}`).toEqual(docs[i])
+    }
+    expect(o.errors).toEqual([])
+  })
+})
+
+test.describe('Y49: in a layout frame a caption sits square to its picture', () => {
+  type Side = 'bottom' | 'top' | 'right' | 'left'
+  const overlap = (p: { left: number; right: number; top: number; bottom: number }, q: typeof p) =>
+    Math.max(0, Math.min(p.right, q.right) - Math.max(p.left, q.left)) * Math.max(0, Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top))
+
+  /** Picture and caption as stored, and the slot the frame gives them. */
+  const pair = (doc: LayoutStoredBoard, photo = 'photo', cap = 'cap') => {
+    const p = objOf(doc, photo)
+    const c = objOf(doc, cap)
+    return { p, c, pw: imageWidth(p), ph: imageHeight(p) }
+  }
+
+  for (const layout of ['masonry', 'column'] as const) {
+    for (const side of ['bottom', 'top', 'right', 'left'] as Side[]) {
+      test(`${layout}, a ${side} caption snapped near each end of the edge: square to its picture, inside its place, over nothing; arranging twice changes nothing`, async ({ page }) => {
+        for (const position of [0.08, 0.92]) {
+          const width = layout === 'masonry' ? 452 : 320
+          const f = frameRec('f', 100, 80, width, 900, { layout, ...(layout === 'masonry' && { columns: 3 }) })
+          const col = (n: number) => (layout === 'masonry' ? { column: n } : {})
+          const o = await openBoard(page, [f], [
+            imageRec('first', 0, 0, { frameId: 'f', assetId: 'a-short', ...col(0) }),
+            imageRec('photo', 0, 0, { frameId: 'f', assetId: 'a-sq', ...col(0) }),
+            textRec('cap', 0, 0, 'Frame from the video', { frameId: 'f', captionOf: 'photo', captionSide: side, captionPosition: position, width: 220, fontSize: 14 }),
+            imageRec('next', 0, 0, { frameId: 'f', assetId: 'a-short', ...col(0) }),
+            ...(layout === 'masonry' ? [imageRec('adjacent', 0, 0, { frameId: 'f', assetId: 'a-tall', column: 1 })] : []),
+          ])
+          const d = await probeDoc(page)
+          const { p, c, pw } = pair(d)
+          const slot = layout === 'masonry' ? columnWidth(width, 3) : width - 2 * LAYOUT_PAD
+          const slotLeft = 100 + LAYOUT_PAD
+          const gap = captionGap(14)
+          const capCard = (await probeCardRect(page, 'cap'))!
+          const photoCard = (await probeCardRect(page, 'photo'))!
+          // Point 1: square to the picture.
+          if (side === 'bottom' || side === 'top') {
+            expect(c.left).toBeCloseTo(p.left, 1)
+            expect(c.width!).toBeCloseTo(pw, 0)
+            if (side === 'bottom') expect(capCard.top - photoCard.bottom).toBeCloseTo(gap, 0)
+            else expect(photoCard.top - capCard.bottom).toBeCloseTo(gap, 0)
+          } else {
+            expect(c.top).toBeCloseTo(p.top, 1)
+            if (side === 'right') expect(capCard.left - photoCard.right).toBeCloseTo(gap, 0)
+            else expect(photoCard.left - capCard.right).toBeCloseTo(gap, 0)
+          }
+          // Point 2: the snapped place stays stored.
+          expect(c.captionPosition).toBe(position)
+          // Point 3: one place, never wider than it, and over nothing.
+          const pairLeft = Math.min(photoCard.left, capCard.left)
+          const pairRight = Math.max(photoCard.right, capCard.right)
+          const slotPage = o.at(slotLeft, 0).x
+          expect(pairLeft).toBeGreaterThanOrEqual(slotPage - 0.5)
+          expect(pairRight).toBeLessThanOrEqual(slotPage + slot + 0.5)
+          for (const other of ['first', 'next', ...(layout === 'masonry' ? ['adjacent'] : [])]) {
+            const r = (await probeCardRect(page, other))!
+            expect(overlap(capCard, r), `${position} ${other}`).toBe(0)
+            expect(overlap(photoCard, r), `${position} ${other}`).toBe(0)
+          }
+          const next = (await probeCardRect(page, 'next'))!
+          expect(next.top - Math.max(photoCard.bottom, capCard.bottom)).toBeCloseTo(LAYOUT_GAP, 0)
+          // Point 6: arranging twice changes nothing.
+          await commitStep(page)
+          expect(await probeDoc(page)).toEqual(d)
+          expect((await probeState(page)).undoDepth).toBe(0)
+          expect(o.errors).toEqual([])
+        }
+      })
+    }
+
+    test(`${layout}: a caption beside a picture and taller than it makes the place as tall as the caption`, async ({ page }) => {
+      for (const side of ['right', 'left'] as const) {
+        const width = layout === 'masonry' ? 452 : 320
+        const f = frameRec('f', 100, 80, width, 900, { layout, ...(layout === 'masonry' && { columns: 3 }) })
+        const col = (n: number) => (layout === 'masonry' ? { column: n } : {})
+        const o = await openBoard(page, [f], [
+          imageRec('first', 0, 0, { frameId: 'f', assetId: 'a-short', ...col(0) }),
+          imageRec('photo', 0, 0, { frameId: 'f', assetId: 'a-short', ...col(0) }),
+          textRec('cap', 0, 0, 'A caption of many words that runs down well past the bottom of its short picture', { frameId: 'f', captionOf: 'photo', captionSide: side, captionPosition: 0.5, width: 120, fontSize: 14 }),
+          imageRec('next', 0, 0, { frameId: 'f', assetId: 'a-short', ...col(0) }),
+        ])
+        const d = await probeDoc(page)
+        const { p, c } = pair(d)
+        expect(c.top).toBeCloseTo(p.top, 1)
+        const capCard = (await probeCardRect(page, 'cap'))!
+        const photoCard = (await probeCardRect(page, 'photo'))!
+        const first = (await probeCardRect(page, 'first'))!
+        const next = (await probeCardRect(page, 'next'))!
+        expect(capCard.height).toBeGreaterThan(photoCard.height + 10)
+        expect(capCard.top).toBeGreaterThanOrEqual(first.bottom + LAYOUT_GAP - 0.5) // nothing of the pair lies over the card above
+        expect(next.top - capCard.bottom).toBeCloseTo(LAYOUT_GAP, 0) // the next card starts under the taller of the two
+        await commitStep(page)
+        expect(await probeDoc(page)).toEqual(d)
+        expect(o.errors).toEqual([])
+      }
+    })
+  }
+
+  /** Where a caption snapped at `position` along `side` puts its middle, by the picture as stored. */
+  const snappedMiddle = (doc: LayoutStoredBoard, side: Side, position: number) => {
+    const { p, pw, ph } = pair(doc)
+    return side === 'bottom' || side === 'top' ? p.left + position * pw : p.top + position * ph
+  }
+  const middleOf = async (page: Page, o: Opened, side: Side) => {
+    const r = (await probeCardRect(page, 'cap'))!
+    const origin = o.at(0, 0)
+    return side === 'bottom' || side === 'top' ? (r.left + r.right) / 2 - origin.x : (r.top + r.bottom) / 2 - origin.y
+  }
+
+  for (const layout of ['masonry', 'column'] as const) {
+    test(`${layout}: when the picture leaves (dragged out, frame deleted, layout off) the caption goes back to its snapped place in the same step, and comes back square`, async ({ page }) => {
+      for (const side of ['bottom', 'right'] as const) {
+        const width = layout === 'masonry' ? 452 : 320
+        const f = frameRec('f', 100, 80, width, 700, { layout, ...(layout === 'masonry' && { columns: 3 }) })
+        const col = (n: number) => (layout === 'masonry' ? { column: n } : {})
+        const o = await openBoard(page, [f], [
+          imageRec('photo', 0, 0, { frameId: 'f', assetId: 'a-sq', ...col(0) }),
+          textRec('cap', 0, 0, 'Off to one end', { frameId: 'f', captionOf: 'photo', captionSide: side, captionPosition: 0.85, width: 90, fontSize: 14 }),
+          imageRec('next', 0, 0, { frameId: 'f', assetId: 'a-short', ...col(0) }),
+        ])
+        const square = await probeDoc(page)
+        const ways: Array<[string, () => Promise<void>]> = [
+          ['dragged out', () => dragCard(page, o, 'photo', { x: 800, y: 300 })],
+          ['frame deleted', async () => {
+            await row(page, 'f').click()
+            await page.keyboard.press('Delete')
+          }],
+          ['layout off', async () => {
+            await row(page, 'f').click()
+            await chooseLayout(page, 'Freeform')
+          }],
+        ]
+        for (const [how, leave] of ways) {
+          await leave()
+          await expect.poll(async () => (await probeState(page)).undoDepth, how).toBe(1)
+          const after = await probeDoc(page)
+          expect(objOf(after, 'cap').captionPosition, how).toBe(0.85)
+          expect(await middleOf(page, o, side), `${side} ${how}`).toBeCloseTo(snappedMiddle(after, side, 0.85), 0)
+          // Arranging again changes nothing out here either.
+          await commitStep(page)
+          expect(await probeDoc(page), how).toEqual(after)
+          // Undo: back in the frame, square again, exactly as before.
+          await undoButton(page).click()
+          await expect.poll(async () => (await probeState(page)).undoDepth, how).toBe(0)
+          expect(await probeDoc(page), how).toEqual(square)
+        }
+        expect(o.errors).toEqual([])
+      }
+    })
+  }
 })

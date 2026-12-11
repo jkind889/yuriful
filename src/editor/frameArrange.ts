@@ -7,7 +7,6 @@ import type { FrameLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } fr
 import type { Size } from '../model/viewport.ts'
 import {
   captionOf,
-  captionPositionOf,
   captionSideOf,
   frameColumnsOf,
   frameLayoutOf,
@@ -182,11 +181,12 @@ export class FrameArranger {
 
   /**
    * A frame's cards in stored (stacking) order (rule Y3): what it owns, captions not counted (they go
-   * with their image) and a blank text left out unless it is being typed into or is `include` (a new
-   * text about to be).
+   * with their image) and a blank text left out unless it is being typed into (a member whose words
+   * were all deleted keeps its place until its edit ends). A new text is never a member before its first
+   * edit ends (rule Y47).
    */
-  members(frameId: string, include?: FabricObject | null, exclude?: FabricObject | null): FabricObject[] {
-    return this.host.objects().filter((o) => !isFrame(o) && o !== exclude && ownerOf(o) === frameId && !captionOf(o) && (o === include || this.host.isEdited(o) || !this.host.isBlank(o)))
+  members(frameId: string): FabricObject[] {
+    return this.host.objects().filter((o) => !isFrame(o) && ownerOf(o) === frameId && !captionOf(o) && (this.host.isEdited(o) || !this.host.isBlank(o)))
   }
 
   /** A card's place as drawn: the item's box, with its caption's (rule Y21). */
@@ -197,13 +197,13 @@ export class FrameArranger {
   }
 
   /** The frame as it stands now (rule L1): taken when a drag begins, and before something arrives. */
-  standing(frame: FabricObject, include?: FabricObject | null): Standing | null {
+  standing(frame: FabricObject): Standing | null {
     const settings = layoutSettingsOf(frame)
     const rect = layoutFrameOf(frame)
     const frameId = idOf(frame)
     if (!settings || !rect || frameId === undefined) return null
     const remembers = showsAllColumns(rect, settings)
-    const placed = this.members(frameId, include).map((o): Placed => {
+    const placed = this.members(frameId).map((o): Placed => {
       const b = this.placeOf(o)
       const column = itemColumnOf(o)
       return {
@@ -230,22 +230,20 @@ export class FrameArranger {
 
   /**
    * Works out where every card of every arranged frame goes (rules Y5, Y20, Y21), wrapping texts to
-   * their slots as it goes. `include`: a new blank text that is to take its place before it is typed
-   * into. The text being typed into is only moved (rule Y22). `exclude`: a text left out, as a new text
-   * not yet typed into is left out of what a step records.
+   * their slots as it goes. The text being typed into is only moved (rule Y22).
    */
-  plan(include?: FabricObject | null, exclude?: FabricObject | null): Plan[] {
+  plan(): Plan[] {
     const plans: Plan[] = []
-    for (const frame of this.layoutFrames()) plans.push(...this.planFrame(frame, include, exclude))
+    for (const frame of this.layoutFrames()) plans.push(...this.planFrame(frame))
     return plans
   }
 
-  private planFrame(frame: FabricObject, include?: FabricObject | null, exclude?: FabricObject | null): Plan[] {
+  private planFrame(frame: FabricObject): Plan[] {
     const settings = layoutSettingsOf(frame)
     const rect = layoutFrameOf(frame)
     const frameId = idOf(frame)
     if (!settings || !rect || frameId === undefined) return []
-    const members = this.members(frameId, include, exclude)
+    const members = this.members(frameId)
     const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
     const pieces: LayoutPiece[] = members.map((o) => {
       const column = itemColumnOf(o)
@@ -276,7 +274,8 @@ export class FrameArranger {
    * width; turned, the box around it is (Y11). With a caption, the two take one place: above or below,
    * the caption is the image's width and they share the slot's width; beside it, picture and caption
    * are narrowed (or widened) by the same share, so the picture's box, the gap and the caption's width
-   * are the slot's width, and the caption wraps to its new width at its own letter size.
+   * are the slot's width, and the caption wraps to its new width at its own letter size, starting level
+   * with the picture's top. A caption's snapped place is not used here (rule Y49).
    */
   private fitImage(obj: FabricObject, width: number): { size: Size; place: (p: Placed) => Plan } {
     const rec = toRecord(obj)
@@ -305,7 +304,8 @@ export class FrameArranger {
     const scale = roundPositive(fitted.scale, 5)
     let capHeight = 0
     if (caption) {
-      if (!beside && captionPositionOf(caption) === undefined) {
+      // Rule Y49: above or below, the caption is the picture's width and lines up with it, wherever it was snapped.
+      if (!beside) {
         const w = roundPositive(fitted.box.width)
         if (textDataOf(caption)?.width !== w) this.host.setWrapWidth(caption, w)
       }

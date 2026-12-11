@@ -59,7 +59,7 @@ Caption snapping is on by default. Drag upright text close to any of the four di
 
 To turn snapping off or back on, open **Canvas options** and change **Snap captions to images**. The setting is saved for this browser profile and site address. Earlier builds made snapping opt-in and could save it as off when you changed **Interaction feedback**. A saved off setting stays off until you turn it on.
 
-The caption follows the image, including when the image changes frame. After a snap, its center keeps the same relative position along the chosen edge when the image is resized. Select the image or caption and turn on **Caption background** to add a colored box. Attachment, position and background are saved with the board and can be undone.
+The caption follows the image, including when the image changes frame. After a snap, its center keeps the same relative position along the chosen edge when the image is resized. In a frame that keeps its cards in order, a caption sits square to its picture instead (see below). Select the image or caption and turn on **Caption background** to add a colored box. Attachment, position and background are saved with the board and can be undone.
 
 **Interaction feedback** in **Canvas options** shows which frames may gain or lose items on release. When it is enabled, drag toward the canvas edge to pan while holding the item.
 
@@ -83,6 +83,14 @@ Belonging is decided by what *you moved*, and it is stored; it is never guessed 
 - Moving a frame carries everything it owns. Something owned stays owned until you move it out, or shrink the frame until it no longer contains it (it then becomes loose, even if another frame is underneath).
 - Moving a frame *together with* loose objects leaves them loose; things it already owns stay its own.
 - Deleting a frame keeps its contents on the board.
+
+### Frames that keep their cards in order
+
+Select a frame and choose **Column** or **Masonry** under **Layout** in the panel, and the frame keeps what it owns in order: a column stacks the cards one under another at the frame's width, and masonry deals them into columns (three to begin with; change it with **Columns**). **Freeform** turns it off again.
+
+- **Start a text in one** with the Text tool, between two cards or under the last: it sits where you clicked, over the cards, at the size a new text has anywhere, and nothing moves while you type. Click away or press Esc and it joins the frame at the place you clicked, takes the frame's width, and the cards after it make room. That is one undo step: Undo takes the text out and closes the gap, Redo puts both back. Leave it empty and nothing has changed: no card, no undo step, nothing to save.
+- **Undo and Redo** put back the cards of the step they go to, in their order and columns, and the frame then arranges them again, as it does when the board opens. Usually nothing moves: Undo of a drag, a reorder, a card joining or leaving, a frame resize or a layout change puts everything back exactly. When a note's words changed in its file since that step (or a font finished loading), the cards under the note make room for its words instead of overlapping them, on screen and in what is saved, and the steps you can redo are still there. Pressing Esc in the middle of a drag does the same.
+- **A caption sits square to its picture:** under or over it, as wide as the picture and lined up with it; beside it, starting level with its top. A caption beside a picture that is taller than the picture pushes the next card down, so nothing overlaps. If you had snapped the caption to a place along the edge, that place is kept: the caption goes back to it when the picture leaves the frame (dragged out, the frame deleted, or **Freeform** chosen). Dragging a caption to another side of its picture still moves it there; in the frame only the side counts.
 
 The panel shows how many items a frame owns. **Select with contents** selects a frame plus everything it owns that is not locked, so that you can move them, or scale them together from a corner handle.
 

@@ -6,12 +6,13 @@ import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord, Scene, StoredAss
 import { BoardConflictError } from '../persistence/boardStore.ts'
 import { Editor } from './Editor.ts'
 import type { EditorOptions } from './Editor.ts'
-import { idOf, isText } from './objects.ts'
+import { idOf, isText, setFrameLayout, textDataOf } from './objects.ts'
 import { canvasOf, dragBy, mouse, press, pressCanvas, release, releaseCanvas, tick } from './testing/drive.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import type { Canvas, FakeObject, FakeTransform } from './testing/fakeFabric.ts'
 import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
-import { replaceText, startEditing } from './testing/editing.ts'
+import { insertText, replaceText, startEditing, textAdapterOf } from './testing/editing.ts'
+import { FakeNoteApi, VaultSpyStore } from './Editor.proposals.testkit.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 // The real engine, watched: one test makes `dropAt` also return an `order` (rule Y26, last sentence).
@@ -22,10 +23,11 @@ vi.mock('../model/frameLayout.ts', async (importOriginal) => {
 
 /**
  * Step 8b at the editor's methods, on the fake canvas (docs/agent-canvas-slice-8-plan.md): the
- * Columns readout (Y41), a Text-tool text in a narrow masonry frame (Y42), loose items and the
- * fields they carry (Y44), Duplicate empty (Y45), the layout control's guards (Y19), a late font
- * load (Y31), a drop that changes no place (Y26) and undo and redo (Y20, Y32). Real geometry and
- * Fabric's own event order are proven in e2e/frameLayout.spec.ts.
+ * Columns readout (Y41), a text started inside a layout frame (Y47, which replaced Y42's timing), loose
+ * items and the fields they carry (Y44), Duplicate empty (Y45), the layout control's guards (Y19), a
+ * late font load (Y31), a drop that changes no place (Y26), and Undo, Redo and a cancelled gesture
+ * arranging again (Y48, which replaced the last sentence of Y32). Real geometry and Fabric's own event
+ * order are proven in e2e/frameLayout.spec.ts.
  */
 
 const asset = (id: string): StoredAsset => ({ id, name: `${id}.png`, type: 'image/png', bytes: new Uint8Array([1, 2, 3]).buffer })
@@ -145,22 +147,182 @@ describe('Y41: the Columns readout shows the number set', () => {
   })
 })
 
-describe('Y42: a text started inside a layout frame joins it', () => {
-  it('a Text-tool click near the right edge of a narrow masonry frame: the new text belongs to the frame, takes its place and width, and stays after its first edit ends', async () => {
-    // 200 wide: one column of 168 shows. The default 240-wide box from a press at x 150 has its middle at 270, outside the frame.
-    const b = await board([F('M', 0, 0, 200, 500, { layout: 'masonry' })])
+describe('Y47: a text started inside a layout frame joins it when its first edit ends', () => {
+  type Board = Awaited<ReturnType<typeof board>>
+  // Column: 300 wide, photos of 268 × 134. Masonry: 452 wide, three columns of 132, photos of 132 × 66.
+  const frameFor = (layout: 'column' | 'masonry') => F('L', 0, 0, layout === 'column' ? 300 : 452, 800, { layout, ...(layout === 'masonry' && { columns: 3 }) })
+  const slotFor = (layout: 'column' | 'masonry') => (layout === 'column' ? 300 - 2 * LAYOUT_PAD : columnWidth(452, 3))
+  const cardsFor = (layout: 'column' | 'masonry') => [img('a', 0, 0, { frameId: 'L', ...(layout === 'masonry' && { column: 0 }) }), img('b', 0, 0, { frameId: 'L', ...(layout === 'masonry' && { column: 0 }) })]
+  const ids = (b: Board) => b.canvas.objects.map((o) => idOf(o as never))
+  const bottomOf = (b: Board, id: string) => b.rec(id).top + 100 * ((b.rec(id) as ImageRecord).scaleY ?? 1)
+  const words = (made: FakeObject) => (textDataOf(made as never) as TextRecord).text
+
+  /** A press of the Text tool at a scene point; the new text, being typed into. */
+  const pressText = async (b: Board, x: number, y: number) => {
+    const known = new Set(ids(b))
     b.editor.setTool('text')
-    pressCanvas(b.canvas, 150, 60)
-    releaseCanvas(b.canvas, 150, 60)
+    pressCanvas(b.canvas, x, y)
+    releaseCanvas(b.canvas, x, y)
     await tick()
-    const made = b.canvas.objects.find((o) => isText(o as never))!
-    expect(made.left).toBe(LAYOUT_PAD)
-    expect(made.top).toBe(LAYOUT_PAD)
+    const made = b.canvas.objects.find((o) => isText(o as never) && !known.has(idOf(o as never)))
+    if (!made) throw new Error('no new text')
+    expect(b.editor.getState().editingText).toBe(true)
+    return made
+  }
+
+  for (const layout of ['column', 'masonry'] as const) {
+    it(`${layout}: points 1 to 3, between two cards: drawn as on the open canvas and in no frame while typed into, then it joins there as one undo step`, async () => {
+      const b = await board([frameFor(layout)], cardsFor(layout))
+      // The open canvas first: the same press far from every frame, left empty.
+      const open = await pressText(b, 1000, 1000)
+      const ref = { dx: 1000 - open.left, dy: 1000 - open.top, width: open.width }
+      b.finishEditing()
+      await tick()
+      const before = b.doc()
+      const order = ids(b)
+      const aBottom = bottomOf(b, 'a')
+      const bTop = b.rec('b').top
+      expect(bTop).toBe(aBottom + LAYOUT_GAP)
+
+      const made = await pressText(b, 40, aBottom + 4)
+      const id = idOf(made as never)!
+      // Point 1: the same box at the same place as on the open canvas.
+      expect(made.left).toBe(40 - ref.dx)
+      expect(made.top).toBe(aBottom + 4 - ref.dy)
+      expect(made.width).toBe(ref.width)
+      // Point 2: in no frame, and nothing moves or changes size for it, whatever is typed.
+      replaceText(b.editor, 'A note between\nwith a second line\nand a third')
+      expect(b.rec(id).frameId).toBeUndefined()
+      expect(b.rec(id).column).toBeUndefined()
+      expect(made.width).toBe(ref.width)
+      expect(b.rec('b')).toEqual(before.objects.find((o) => o.id === 'b'))
+      expect(b.obj('b').top).toBe(bTop)
+      expect(b.history().canUndo).toBe(false) // the board's history: while typing, Undo steps the edit's own
+
+      // Point 3: the edit ends with words: it joins after a, at the frame's width, and b makes room.
+      b.finishEditing()
+      const after = b.doc()
+      const t = b.rec(id) as TextRecord
+      expect(t.frameId).toBe('L')
+      if (layout === 'masonry') expect(t.column).toBe(0)
+      expect(after.objects.filter((o) => o.frameId === 'L').map((o) => o.id)).toEqual(['a', id, 'b'])
+      expect(t.width).toBe(slotFor(layout))
+      expect(t.left).toBe(LAYOUT_PAD)
+      expect(t.top).toBe(aBottom + LAYOUT_GAP)
+      expect(b.rec('b').top).toBeGreaterThan(t.top + 3 * 25)
+      expect(b.history().current).toEqual(b.snapshot())
+      // One undo step, the only one: Undo takes the text away and closes the room, Redo brings both back.
+      b.editor.undo()
+      expect(b.doc()).toEqual(before)
+      expect(ids(b)).toEqual(order)
+      expect(b.editor.getState().canUndo).toBe(false)
+      b.editor.redo()
+      expect(b.doc()).toEqual(after)
+    })
+
+    it(`${layout}: point 3, pressed below the last card: it joins at the end`, async () => {
+      const b = await board([frameFor(layout)], cardsFor(layout))
+      const bBottom = bottomOf(b, 'b')
+      const made = await pressText(b, 40, bBottom + 40)
+      replaceText(b.editor, 'At the end')
+      b.finishEditing()
+      const id = idOf(made as never)!
+      expect(b.doc().objects.filter((o) => o.frameId === 'L').map((o) => o.id)).toEqual(['a', 'b', id])
+      expect(b.rec(id).top).toBe(bBottom + LAYOUT_GAP)
+    })
+  }
+
+  // Point 4, each way an edit ends with nothing in it.
+  const escape = (b: Board) => textAdapterOf(b.editor).editedRoot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  const endings: Array<[string, (b: Board) => void]> = [
+    ['a click elsewhere', (b) => b.finishEditing()],
+    ['Esc', escape],
+    ['another tool', (b) => b.editor.setTool('frame')],
+  ]
+  for (const layout of ['column', 'masonry'] as const) {
+    for (const [how, end] of endings) {
+      it(`${layout}: point 4, left empty by ${how}: no card, no undo step, the same stacking order, nothing saved`, async () => {
+        // A card made after the frame's cards stands between them and the new text in the stacking order.
+        const b = await board([frameFor(layout)], [...cardsFor(layout), txt('later', 900, 40, 'Made later')])
+        const before = b.doc()
+        const order = ids(b)
+        await pressText(b, 40, bottomOf(b, 'a') + 4)
+        end(b)
+        await tick()
+        await flush()
+        expect(b.editor.getState().editingText).toBe(false)
+        expect(b.doc()).toEqual(before)
+        expect(ids(b)).toEqual(order)
+        expect(b.editor.getState().canUndo).toBe(false)
+        expect(b.store.saves).toHaveLength(0)
+      })
+    }
+
+    it(`${layout}: points 4 and 6, typed, saved while typed, then undone back to nothing inside the edit and left`, async () => {
+      const b = await board([frameFor(layout)], [...cardsFor(layout), txt('later', 900, 40, 'Made later')])
+      const before = b.doc()
+      const order = ids(b)
+      const made = await pressText(b, 40, bottomOf(b, 'a') + 4)
+      const id = idOf(made as never)!
+      insertText(b.editor, 'Gone soon')
+      await flush()
+      // Point 6: a save made while typing stores what it stores on the open canvas: the text loose where it was pressed, the cards unmoved.
+      const whileTyping = b.store.saves.at(-1)!.doc
+      expect(whileTyping.objects.find((o) => o.id === id)).toMatchObject({ left: made.left, top: made.top })
+      expect(whileTyping.objects.find((o) => o.id === id)!.frameId).toBeUndefined()
+      for (const card of ['a', 'b', 'later']) expect(whileTyping.objects.find((o) => o.id === card)).toMatchObject({ left: b.rec(card).left, top: b.rec(card).top })
+      // Undo inside the edit, back to nothing, then the edit is left.
+      for (let i = 0; i < 20 && words(made) !== ''; i++) b.editor.undo()
+      expect(words(made)).toBe('')
+      b.finishEditing()
+      await tick()
+      await flush()
+      expect(b.doc()).toEqual(before)
+      expect(ids(b)).toEqual(order)
+      expect(b.editor.getState().canUndo).toBe(false)
+      const saved = b.store.saves.at(-1)!.doc
+      expect(saved.objects.map((o) => o.id)).toEqual(before.objects.map((o) => o.id))
+      for (const card of ['a', 'b', 'later']) expect(saved.objects.find((o) => o.id === card)).toMatchObject({ left: b.rec(card).left, top: b.rec(card).top })
+    })
+  }
+
+  it('point 5: near the right edge of a narrow masonry frame, its box mostly outside: it joins the frame it was pressed in', async () => {
+    // 200 wide: one column of 168 shows. The default box from a press at x 150 has its middle well outside the frame.
+    const b = await board([F('M', 0, 0, 200, 500, { layout: 'masonry' })])
+    const made = await pressText(b, 150, 60)
+    expect(made.left + made.width / 2).toBeGreaterThan(200)
     replaceText(b.editor, 'Hook in the second verse')
     const id = idOf(made as never)!
-    expect(b.rec(id)).toMatchObject({ frameId: 'M', width: 200 - 2 * LAYOUT_PAD })
+    expect(b.rec(id).frameId).toBeUndefined()
     b.finishEditing()
     expect(b.rec(id)).toMatchObject({ frameId: 'M', width: 200 - 2 * LAYOUT_PAD, left: LAYOUT_PAD, top: LAYOUT_PAD })
+  })
+
+  it('point 5: typed until its middle lies below the reach of the frame it was pressed in, it still joins that frame', async () => {
+    // L runs from y 0 to 120; its one photo (268 × 134) runs to 150, so its reach runs to 166.
+    const b = await board([F('L', 0, 0, 300, 120, { layout: 'column' })], [img('a', 0, 0, { frameId: 'L' })])
+    const made = await pressText(b, 40, 155)
+    replaceText(b.editor, 'line\n'.repeat(20) + 'line')
+    expect(made.top + made.height / 2).toBeGreaterThan(166 + 100)
+    b.finishEditing()
+    expect(b.rec(idOf(made as never)!)).toMatchObject({ frameId: 'L', top: LAYOUT_PAD + 134 + LAYOUT_GAP })
+  })
+
+  it('point 5: when the frame is no longer a layout frame as the edit ends, the text is owned as any new text is', async () => {
+    const b = await board([F('L', 0, 0, 300, 600, { layout: 'column' })], [img('a', 0, 0, { frameId: 'L' })])
+    const made = await pressText(b, 40, 300)
+    replaceText(b.editor, 'Stays where it is')
+    const at = { left: made.left, top: made.top }
+    setFrameLayout(b.obj('L') as never, undefined) // no person can do this mid-edit: the frame is freeform as the edit ends
+    b.finishEditing()
+    expect(b.rec(idOf(made as never)!)).toMatchObject({ frameId: 'L', ...at })
+  })
+
+  it('point 7: a text started in a freeform frame belongs to it from the press, as before', async () => {
+    const b = await board([F('R', 0, 0, 600, 600)], [img('a', 40, 40, { frameId: 'R' })])
+    const made = await pressText(b, 300, 300)
+    replaceText(b.editor, 'Free note')
+    expect(b.rec(idOf(made as never)!).frameId).toBe('R')
   })
 })
 
@@ -339,8 +501,8 @@ describe('Y26: a drop that changes no place changes nothing', () => {
   })
 })
 
-describe('Y20, Y32: undo and redo restore snapshots and arrange nothing', () => {
-  it('an arranged step comes back to the last bit; a stored step is put back as it is, unarranged', async () => {
+describe('Y48: after Undo, Redo and a cancelled gesture, layout frames are arranged again', () => {
+  it('points 1 to 4: an arranged step comes back to the last bit; a step stored unarranged is arranged after Undo and after Redo, with no step of its own and the redo steps kept', async () => {
     const C = F('C', 0, 0, 337, 800, { layout: 'column' })
     const b = await board([C], [img('a', 0, 0, { frameId: 'C' }), img('b', 0, 0, { frameId: 'C' }), img('c', 0, 0, { frameId: 'C' })])
     const before = b.doc()
@@ -353,16 +515,116 @@ describe('Y20, Y32: undo and redo restore snapshots and arrange nothing', () => 
     b.editor.redo()
     expect(b.doc()).toEqual(after)
 
-    // A step stored unarranged (as no step can be today) is restored as it is.
-    const current = b.history().current
+    // A step stored unarranged (as no step can be, unless something outside the history changed) is arranged when Undo goes to it.
+    const arrangedTop = before.objects.find((o) => o.id === 'c')!.top
     b.editor.undo()
     const restored = b.history().current
     b.history().map((s) => (s === restored ? { ...s, objects: s.objects.map((o) => (o.id === 'c' ? { ...o, left: 99.5, top: 700.25 } : o)) } : s))
     b.editor.redo()
-    expect(b.history().current).toBe(current)
+    expect(b.doc()).toEqual(after)
     b.editor.undo()
-    expect(b.rec('c')).toMatchObject({ left: 99.5, top: 700.25 })
+    expect(b.rec('c')).toMatchObject({ left: LAYOUT_PAD, top: arrangedTop })
+    expect(b.obj('c')).toMatchObject({ left: LAYOUT_PAD, top: arrangedTop })
+    expect(b.history().current).toEqual(b.snapshot()) // what the next step starts from
+    expect(b.editor.getState()).toMatchObject({ canUndo: false, canRedo: true })
+    // And when Redo goes to one.
+    const redone = (b.history() as unknown as { stack: Scene[] }).stack[1]!
+    b.history().map((s) => (s === redone ? { ...s, objects: s.objects.map((o) => (o.id === 'b' ? { ...o, left: 3, top: 400 } : o)) } : s))
+    b.editor.redo()
+    expect(b.doc()).toEqual(after)
+    expect(b.history().current).toEqual(b.snapshot())
+    expect(b.editor.getState()).toMatchObject({ canUndo: true, canRedo: false })
   })
+
+  /** A column frame holding a note card and a card under it, and a loose card, on a board kept in a folder. */
+  const NOTE = 'Grow.md'
+  async function noteBoard() {
+    const notes = new FakeNoteApi({ [NOTE]: 'Short\n' })
+    const doc: BoardDoc = {
+      ...createEmptyDoc(),
+      title: 'Notes',
+      frames: [F('C', 0, 0, 400, 800, { layout: 'column' })],
+      objects: [txt('note', 0, 0, 'Short', { frameId: 'C', noteFile: NOTE }), txt('tail', 0, 0, 'The card below', { frameId: 'C' }), txt('loose', 700, 40, 'A loose card')],
+      viewport: { zoom: 1, panX: 0, panY: 0 },
+    }
+    const store = new VaultSpyStore({ doc, assets: new Map() }, { notes: notes.api })
+    store.holdLoad = false
+    const editor = new Editor(host, store, new FakeAssets(), undefined, { measurer: new FakeCardMeasurer() })
+    editors.push(editor)
+    await editor.init()
+    await tick()
+    await flush()
+    const canvas = canvasOf(editor)
+    const obj = (id: string) => canvas.objects.find((o) => idOf(o as never) === id) as FakeObject
+    const inner = editor as unknown as { getDoc(): BoardDoc; history: { current: Scene }; snapshot(): Scene; enterReadOnly(message: string): void }
+    const changeOutside = async (content: string) => {
+      notes.put(NOTE, content)
+      editor.noteEvent({ type: 'note-changed', path: NOTE, revision: `r${notes.files.get(NOTE)!.rev}`, content, mtimeMs: 0 })
+      await tick()
+      await tick()
+    }
+    const saved = (id: string) => store.saves.at(-1)?.doc.objects.find((o) => o.id === id) as TextRecord | undefined
+    return { editor, store, canvas, obj, inner, changeOutside, saved }
+  }
+  const GROWN = 'Short\n\nAn outside paragraph\n' // two paragraphs: 50 high
+  const SHORT_TAIL = LAYOUT_PAD + 25 + LAYOUT_GAP
+  const GROWN_TAIL = LAYOUT_PAD + 50 + LAYOUT_GAP
+
+  it('points 3 and 4: a note grown in its file, then Undo of an earlier step: no overlap on screen, in the save and in what the next step starts from; Redo is still there', async () => {
+    const env = await noteBoard()
+    expect(env.obj('tail').top).toBe(SHORT_TAIL)
+    env.canvas.setActiveObject(env.obj('loose'))
+    env.editor.getState()
+    env.editor.deleteSelection()
+    await env.changeOutside(GROWN)
+    await tick()
+    expect(env.obj('tail').top).toBe(GROWN_TAIL)
+
+    env.editor.undo()
+    expect(env.obj('loose')).toBeDefined()
+    expect(env.obj('tail').top).toBe(GROWN_TAIL)
+    expect(env.inner.history.current).toEqual(env.inner.snapshot())
+    expect(env.editor.getState()).toMatchObject({ canUndo: false, canRedo: true })
+    await flush()
+    expect(env.saved('tail')!.top).toBe(GROWN_TAIL)
+    expect(env.saved('note')!.text).toContain('An outside paragraph')
+    expect(env.saved('loose')).toBeDefined()
+
+    env.editor.redo()
+    expect(env.canvas.objects.some((o) => idOf(o as never) === 'loose')).toBe(false)
+    expect(env.obj('tail').top).toBe(GROWN_TAIL)
+    env.editor.undo()
+    expect(env.obj('tail').top).toBe(GROWN_TAIL)
+    expect(env.inner.history.current).toEqual(env.inner.snapshot())
+  })
+
+  const cancels: Array<[string, (env: Awaited<ReturnType<typeof noteBoard>>) => void]> = [
+    ['Esc', (env) => env.editor.handleKeyDown(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))],
+    ['a lost window', () => window.dispatchEvent(new Event('blur'))],
+    ['the board going read-only', (env) => env.inner.enterReadOnly('Another tab changed this board.')],
+  ]
+  for (const [how, cancel] of cancels) {
+    it(`point 5: a note grown in its file during a drag cancelled by ${how}: everything is put back, then the frame is arranged, with no step`, async () => {
+      const env = await noteBoard()
+      const looseAt = { left: env.obj('loose').left, top: env.obj('loose').top }
+      const t = press(env.canvas, env.obj('loose'))
+      dragBy(env.canvas, t, 80, 40)
+      await env.changeOutside(GROWN)
+      cancel(env)
+      release(env.canvas, t)
+      await tick()
+      await tick()
+      expect(env.obj('loose')).toMatchObject(looseAt)
+      expect(env.obj('tail').top).toBe(GROWN_TAIL)
+      expect(env.inner.history.current).toEqual(env.inner.snapshot())
+      expect(env.editor.getState().canUndo).toBe(false)
+      await flush()
+      if (how !== 'the board going read-only') {
+        expect(env.saved('tail')!.top).toBe(GROWN_TAIL)
+        expect(env.saved('note')!.text).toContain('An outside paragraph')
+      }
+    })
+  }
 })
 
 describe('Review fix 2: the end of the first edit of a new text judges a layout frame by its reach', () => {

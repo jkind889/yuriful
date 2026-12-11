@@ -34,7 +34,7 @@ import { dropAt, shownColumns } from '../model/frameLayout.ts'
 import type { Dragged, FrameLayout } from '../model/frameLayout.ts'
 import { dropMovesNothing, orderAfterDrop } from '../model/frameLayoutDrop.ts'
 import { readingOrderOf } from '../model/reading/order.ts'
-import { DEFAULT_COLUMNS, FrameArranger, MAX_COLUMNS, MIN_COLUMNS, arrangedLayoutOf, layoutFrameOf } from './frameArrange.ts'
+import { DEFAULT_COLUMNS, FrameArranger, MAX_COLUMNS, MIN_COLUMNS, arrangedLayout, arrangedLayoutOf, layoutFrameOf } from './frameArrange.ts'
 import type { ArrangedLayout, Standing } from './frameArrange.ts'
 import { FRAME_EDGES, draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, portPosition, pruneWires, sameWireEndpoints, wireCurve } from '../model/wires.ts'
 import { collectFrameDestinations } from '../model/frameDestinations.ts'
@@ -637,6 +637,8 @@ export class Editor {
   private readonly scene: DomScene
   /** Keeps layout frames arranged (rule Y20). */
   private readonly arranger: FrameArranger
+  /** Rule Y47: a new text that joins a layout frame when its first edit ends with words in it, and the point it was pressed at. */
+  private joining: { obj: FabricObject; frameId: string; point?: Point } | null = null
   /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
   private wires: FrameWireRecord[] = []
   /**
@@ -727,6 +729,7 @@ export class Editor {
         return file === undefined || !this.notes ? [] : this.notes.marked(file)
       },
       editEnded: (obj) => {
+        if (this.joining?.obj === obj) this.joining = null
         const file = textDataOf(obj)?.noteFile
         if (file !== undefined) this.notes?.editEnded(file)
       },
@@ -736,7 +739,7 @@ export class Editor {
       shownHistory: () => ({ canUndo: this.state.canUndo, canRedo: this.state.canRedo }),
       openLinkPicker: () => this.openLinkPicker(),
       followsLinkClick: (opt) => this.followsLinkClick(opt),
-      keepsOwner: (obj) => this.arranger.layoutFrameOfItem(obj) !== undefined,
+      joinsFrame: (obj) => this.joinNewText(obj),
       ownerFrames: () => this.ownerFrames(),
       cardResized: (obj) => this.layoutCardResized(obj),
     }
@@ -1129,13 +1132,8 @@ export class Editor {
     this.syncCaptions()
     this.dropLooseLayoutFields()
     // Rule Y20: every step is recorded already arranged. No command or gesture arranges by itself.
-    // A new text not yet typed into is not on the board: the step is arranged without it, and it gets
-    // its place back on screen once the step is taken (rule Y24).
-    const typing = this.text.editedTarget()
-    const blank = typing && this.text.isBlank(typing) && this.arranger.layoutFrameOfItem(typing) ? typing : null
-    this.arrangeLayouts(null, blank)
+    this.arrangeLayouts()
     const recorded = this.history.push(this.snapshot(), coalesceKey)
-    if (blank) this.arrangeLayouts(blank)
     if (recorded) {
       this.autosaver.markDirty()
       // T7: a line offering Undo offers it for the last step only.
@@ -1150,15 +1148,14 @@ export class Editor {
   /**
    * Rule Y20: puts the cards of every layout frame in their places (Y21: texts wrapped to their slot,
    * images scaled to it, captions placed again), and stores the column each masonry place reports (M4).
-   * Arranging an arranged board changes nothing (Y14). `include`: a new blank text that takes its
-   * place before it is typed into. A multi-selection holding a card that moves is formed again around
-   * it. True when anything moved.
+   * Arranging an arranged board changes nothing (Y14). A multi-selection holding a card that moves is
+   * formed again around it. True when anything moved.
    */
-  private arrangeLayouts(include: FabricObject | null = null, exclude: FabricObject | null = null): boolean {
+  private arrangeLayouts(): boolean {
     // Rule L5: a card that joined or left an arranged frame (or whose frame turned layout on or off) is
     // drawn by its new wrapping rule before anything is measured.
     this.scene.syncLayoutWrap()
-    const plans = this.arranger.plan(include, exclude)
+    const plans = this.arranger.plan()
     const moving = plans.filter((plan) => this.arranger.changes(plan))
     if (moving.length === 0) return false
     const active = this.canvas.getActiveObject()
@@ -1195,18 +1192,42 @@ export class Editor {
   }
 
   /**
-   * Rule Y31, second sentence: the cards were laid out again (a late font load), so the layout frames are
-   * arranged again, under the same conditions (no gesture), with no history step: the step on screen
-   * becomes what was arranged, as the board's first step does when it opens (decision 3). While a text is
-   * typed into, only the places change; the step that ends the edit holds them.
+   * Layout frames arranged again with no history step, as when the board opens (rule Y31, decision 3): the
+   * step on screen becomes what was arranged, and the steps that can be redone stay. After cards were laid
+   * out again (a late font load, Y31), a note's words arriving from its file (Y20), Undo and Redo, and a
+   * cancelled gesture (Y48). Under the same conditions as any arranging (no gesture). While a text is typed
+   * into, only the places change; the step that ends the edit holds them. True when the step on screen
+   * changed, so what is saved differs from it until the next save.
    */
-  private rearrangeLaidOut() {
-    if (this.disposed || !this.live || this.gesture || this.applying || this.crop) return
+  private rearrangeLaidOut(): boolean {
+    if (this.disposed || !this.live || this.gesture || this.applying || this.crop) return false
     const typing = this.text.editedTarget()
-    if (!this.arrangeLayouts() || typing) return
+    if (!this.arrangeLayouts() || typing) return false
     const next = this.snapshot()
     const current = this.history.current
-    if (!sceneEqual(next, current)) this.history.map((scene) => (scene === current ? next : scene))
+    if (sceneEqual(next, current)) return false
+    this.history.map((scene) => (scene === current ? next : scene))
+    return true
+  }
+
+  /**
+   * Rule Y47, points 3 and 5: the first edit of a new text started in a layout frame ended with words in
+   * it. It joins that frame at the place `dropAt` gives for the point pressed (in masonry, the column it
+   * names), judged against the frame as it stands without it, whatever its box has grown to; the step
+   * that ends the edit then gives it the frame's size and makes room (Y20), as one undo step. Without a
+   * point (Add text) it goes after the rest (M9). False when the text is not such a one, or that frame is
+   * no longer a layout frame on the board: it is then owned as any new text is.
+   */
+  private joinNewText(obj: FabricObject): boolean {
+    const j = this.joining
+    if (!j || j.obj !== obj) return false
+    this.joining = null
+    const frame = this.arranger.layoutFrames().find((f) => idOf(f) === j.frameId)
+    const standing = frame ? this.arranger.standing(frame) : null
+    if (!standing) return false
+    setOwner(obj, j.frameId)
+    this.placeArrivals(j.frameId, [obj], standing, j.point)
+    return true
   }
 
   /** Rule Y22: a card typed into grows, and the cards after it move, with no history step. */
@@ -1266,7 +1287,7 @@ export class Editor {
   private placeArrivals(frameId: string, arrived: readonly FabricObject[], standing: Standing, point: Point | undefined) {
     if (!point || arrived.length === 0) return
     const drop = dropAt(standing.frame, standing.settings, standing.placed, point, { ids: [] })
-    // What arrived is restacked with the rest, a new text not yet typed into (so not yet a member) included.
+    // What arrived is restacked with the rest.
     const members = this.arranger.members(frameId)
     const byId = new Map([...members, ...arrived].map((o) => [idOf(o) ?? '', o]))
     const others = members.filter((o) => !arrived.includes(o)).map((o) => idOf(o) ?? '')
@@ -1389,6 +1410,10 @@ export class Editor {
     if (captions.length === 0) return
     const images = new Map(objects.filter(isImage).map((image) => [idOf(image), image]))
     const recorded = editedCaption ? undefined : new Map(this.history.current.objects.map((record) => [record.id, record]))
+    // Rule Y49, point 4: whether a picture was in a layout frame in the step recorded; a caption whose
+    // picture went in or out (layout turned on or off changes no record of the pair) is placed again.
+    const recordedFrames = editedCaption ? undefined : new Map(this.history.current.frames.map((f) => [f.id, f]))
+    const wasArranged = (rec: Scene['objects'][number] | undefined) => rec?.frameId !== undefined && arrangedLayout(recordedFrames?.get(rec.frameId)?.layout) !== undefined
     const groups = new Set<ActiveSelection>()
     let changed = false
     for (const caption of captions) {
@@ -1405,7 +1430,7 @@ export class Editor {
       const parent = toRecord(image)
       if (rec?.type !== 'text' || parent?.type !== 'image') continue
       // A newly attached caption differs by its attachment fields, or has no prior record.
-      if (recorded && valuesEqual(rec, recorded.get(rec.id)) && valuesEqual(parent, recorded.get(parent.id))) continue
+      if (recorded && valuesEqual(rec, recorded.get(rec.id)) && valuesEqual(parent, recorded.get(parent.id)) && wasArranged(recorded.get(parent.id)) === this.inArrangedFrame(image)) continue
       if (this.positionCaption(caption, image, rec, parent)) {
         changed = true
         if (caption.group instanceof ActiveSelection) groups.add(caption.group)
@@ -1420,14 +1445,17 @@ export class Editor {
     const side = captionSideOf(caption)
     const scale = caption.getObjectScaling()
     const box = { width: rec.width, height: caption.height * scale.y, fontSize: rec.fontSize }
-    let placement = captionPlacement(bounds, side, box, rec.captionPosition)
+    // Rule Y49: while its picture is in a layout frame a caption sits square to it, as one with no snapped
+    // place does; the snapped place stays stored and is used again once the picture leaves the frame.
+    const position = this.inArrangedFrame(image) ? undefined : rec.captionPosition
+    let placement = captionPlacement(bounds, side, box, position)
     // A single grapheme may require more room than the image. The text box has already
     // measured it using the actual styles. Rewrap before placing a caption above an image.
     const width = Math.max(placement.width / scale.x, this.text.minWidthOf(caption))
     const resized = roundPositive(width * scale.x) !== rec.width
     if (resized) {
       this.text.setWrapWidth(caption, width)
-      placement = captionPlacement(bounds, side, { ...box, width: caption.width * scale.x, height: caption.height * scale.y }, rec.captionPosition)
+      placement = captionPlacement(bounds, side, { ...box, width: caption.width * scale.x, height: caption.height * scale.y }, position)
     }
     if (!resized && rec.angle === 0 && rec.left === placement.left && rec.top === placement.top) return false
     if (rec.angle !== 0) caption.set({ angle: -(caption.group?.getTotalAngle() ?? 0) })
@@ -1525,9 +1553,9 @@ export class Editor {
   }
 
   /**
-   * The owner after a change that is not a drag (a crop, Fit image, the end of a new text's first
-   * edit): a card of a layout frame keeps it, since only a drag takes a card out (rules Y13, Y25,
-   * decision 2); anything else by rule O1 on its centre, a layout frame judged by its reach.
+   * The owner after a change that is not a drag (a crop, Fit image): a card of a layout frame keeps it,
+   * since only a drag takes a card out (rules Y13, Y25, decision 2); anything else by rule O1 on its
+   * centre, a layout frame judged by its reach.
    */
   private ownerAfterEdit(obj: FabricObject): string | undefined {
     if (this.arranger.layoutFrameOfItem(obj)) return ownerOf(obj)
@@ -2436,6 +2464,8 @@ export class Editor {
     }
     this.applyRecords(g.base)
     this.gesture = null // also invalidates a queued settlement
+    // Rule Y48, point 5: then layout frames are arranged, as after Undo (a note that grew meanwhile pushes the cards under it).
+    if (this.rearrangeLaidOut()) this.autosaver.markDirty()
     this.syncState()
     return true
   }
@@ -3559,14 +3589,13 @@ export class Editor {
     this.canvas.add(obj)
     // Owner first, in the same step that adds it: typing is saved as it happens, so no
     // save may ever see this text without its owner. (Touches no history.)
-    // Rule Y42: a text placed by the Text tool inside a layout frame joins it wherever its box reaches.
+    // Rule Y47: a text placed by the Text tool inside a layout frame (judged at the press, Y42), or one
+    // whose box lands in a layout frame, belongs to no frame while its first edit is open: it is drawn
+    // over the cards as on the open canvas, and joins that frame when the edit ends with words in it.
     const pressed = anchor === 'top-left' ? this.layoutFrameAt(drag ? { x: drag.left, y: drag.top } : at, standing) : undefined
     const owner = pressed ?? this.ownerForNew(obj, standing)
-    setOwner(obj, owner)
-    if (owner !== undefined && standing.has(owner)) {
-      this.placeArrivals(owner, [obj], standing.get(owner)!, anchor === 'top-left' ? at : undefined)
-      this.arrangeLayouts(obj) // it takes its place, and its slot's width, before it is typed into
-    }
+    if (owner !== undefined && standing.has(owner)) this.joining = { obj, frameId: owner, ...(anchor === 'top-left' && { point: at }) }
+    else setOwner(obj, owner)
     this.canvas.setActiveObject(obj)
     this.text.startEditing(obj)
     this.canvas.requestRenderAll()
@@ -5041,6 +5070,10 @@ export class Editor {
 
   private restoreHistory(scene: Scene) {
     this.applyRecords(scene)
+    // Rule Y48: layout frames are arranged again, with no step of their own. Every step is recorded
+    // arranged (Y20) and arranging twice changes nothing (Y14), so this moves something only when what
+    // is not in the history changed since: a note's words (N1) or a font loaded since.
+    this.rearrangeLaidOut()
     this.autosaver.markDirty()
     if (this.state.notice?.undo) this.setState({ notice: null })
     this.notes?.cardsChanged('history')

@@ -64,8 +64,8 @@ export interface TextHost {
   markedLines?(obj: FabricObject): readonly string[]
   /** The edit of this text has ended and been recorded. */
   editEnded?(obj: FabricObject): void
-  /** The text belongs to a frame that keeps it arranged: a new text stays its member when its first edit ends (rule Y42). */
-  keepsOwner?(obj: FabricObject): boolean
+  /** The first edit of a new text ended with words in it: it joins the layout frame it was started in, if any (rule Y47). True when it did, and its owner is decided. */
+  joinsFrame?(obj: FabricObject): boolean
   /** Every frame as ownership judges it now: a layout frame by its reach (rule Y13). Absent: their rectangles. */
   ownerFrames?(): FrameRecord[]
   /** The edited text's card was sized again while it is typed into (flush point 3; rule Y22). */
@@ -707,7 +707,7 @@ export class DomTextAdapter implements TextAdapter {
           c.requestRenderAll()
           this.host.syncState()
         })
-      } else if (!captionOf(obj) && e.isNew && !this.host.keepsOwner?.(obj)) {
+      } else if (!captionOf(obj) && e.isNew && !this.host.joinsFrame?.(obj)) {
         // A NEW text: its owner is decided once more from where it ended up (its box grew while it was typed).
         setOwner(obj, ownerAfterManipulation(ownerOf(obj), centerOf(obj), this.host.ownerFrames?.() ?? this.host.frameRecords(), NO_FRAMES))
       }

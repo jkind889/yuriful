@@ -167,10 +167,12 @@ export class Scene {
     const bounds = this.boxOf(image)
     const was = this.boxOf(cap)
     const box = { width: cap.width, height: was.bottom - was.top, fontSize: cap.fontSize }
-    const first = captionPlacement(bounds, cap.captionSide, box, cap.captionPosition)
+    // Slice 8, rule Y49: in a layout frame a caption sits square to its picture; its snapped place stays stored.
+    const position = keepsArranged(this.frames.find((f) => f.id === image.frameId)) ? undefined : cap.captionPosition
+    const first = captionPlacement(bounds, cap.captionSide, box, position)
     const rewrapped: TextRecord = { ...cap, width: first.width }
     const height = cap.height ?? this.measure(rewrapped)
-    const placed = captionPlacement(bounds, cap.captionSide, { ...box, width: first.width, height }, cap.captionPosition)
+    const placed = captionPlacement(bounds, cap.captionSide, { ...box, width: first.width, height }, position)
     this.put({ ...cap, ...placed })
     if (cap.height === undefined) this.heights.set(cap.id, height)
   }

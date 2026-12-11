@@ -261,6 +261,19 @@ Replaces the last sentence of Y32 ("Undo and redo restore snapshots and arrange 
 5. Dragging a caption in a layout frame still chooses its side. The place along the edge where it is dropped is stored as it is today and used when the picture leaves.
 6. Arranging twice changes nothing, captions included (Y14).
 
+#### Y47 to Y49 as built (11 December 2026)
+
+Built with the tests of each point written first and seen to fail. What building them settled:
+
+- **Add text, and a Text-tool press just outside a layout frame whose box lands inside it, follow Y47 too** (the owner, asked on 11 December 2026: "Discard the old behavior yes"). Both used to join at once as an empty card. Now the text lies over the cards and joins when its first edit ends with words: Add text after the frame's other cards, the press at the place nearest where it was pressed. No empty card is ever a member of a layout frame before its first edit ends.
+- **Y47 point 4, "not marked as changed", is about an edit in which nothing was typed.** Words typed and then undone inside the edit were saved while they were there, as on the open canvas (point 6); the next save stores the board as it was before.
+- **L5 point 3 does not hold for a new text during its first edit:** it is drawn as on the open canvas until it joins (Y47 point 1), and a long word is cut at the column's edge from the moment it joins. A card that is already a member is cut while typed into, as before.
+- **A cancelled gesture marks the board changed only when arranging afterwards moved something** (Y48 point 5), so that the save matches the screen after a note grew during the gesture.
+- **A caption that leaves a layout frame keeps the width the frame gave it** (as a card keeps its size, Y25). Centred on a snapped place near an end of its picture's edge it can reach past that end, as a snapped caption can anywhere.
+- Y49 point 4 needed the caption placed again when its picture goes into or out of a layout frame: turning layout off changes no record of the pair, so nothing else would have moved it.
+
+Not tested on their own: Y49 point 2 for the frame's preview and an agent's pictures (both draw from the stored places, which the browser tests check), and Y49 point 5 (dragging a caption to another side inside a layout frame), tried by hand only.
+
 #### N3. Every card of a note carries the same words in every undo step
 
 Replaces N2. N1 stands.
