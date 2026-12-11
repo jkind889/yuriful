@@ -167,6 +167,16 @@ Settled as readings, no change: T15(b) is judged on the board as it is when the 
 
 Dismissed as rare, for Known limits at the end of the slice: two cards showing the same note file each reworded differently in one proposal; a placement `in F, after #name` refused when `#name` only lands in F by its place; a frame placed beside its own member; a refusal that names one of two conflicting rows; a note-backed caption reworded through a `caption` row while its file is missing; a caption with no stored height, or a fixed height below the editor's minimum; a rejected addition named by its raw Markdown in a later row's status.
 
+### Settled by the tests of Step 7b (10 December 2026)
+
+The tests of rules A28 to A35 were written before the code, at the outside seams only (routes, tools, command line, live link, files). These are the points they left open, as settled by the coordinator. Each is small; they are in the decisions note to the owner.
+
+- **T21. `asset` in an `add-image` item is the image's id,** the value `ImageRecord.assetId` holds, not its file name (A2's table said file name; the model already copies it into `assetId`, and a save finds the file by that id).
+- **T22. Routes answer as the note routes do.** A stored draft: 201 with `{ ok: true, proposal }`. A draft `readDraft` refuses: 422 with `{ ok: false, error: 'invalid-draft', refusals }`. A list: 200 with `{ ok: true, proposals }`, oldest first, pending when no `state` is given. Outcomes: 200 with `{ ok: true, proposal }`, or 422 with `{ ok: false, error: 'invalid-outcomes', refusals }`, all or nothing; an entry carrying anything besides `n`, `state` and `made` is refused, so there is nowhere to send a reason (P2). A missing board or proposal is 404, a malformed body 400, a body over the limit 413 (the save limit unless one is given for proposals).
+- **T23. An image is checked before anything is uploaded, and the server trusts nothing it is told about one.** The tool reads every image file a draft names first; if one is missing, is not an image the editor can import or is over the upload limit, nothing is uploaded and each is named (T4). Otherwise it uploads them through the existing route and sends the draft with what it stored. The server confirms each named image is in `assets/` before it accepts the item. A draft refused for another reason after its images were uploaded leaves them in `assets/`, as a rejected proposal does; clearing unused images is not part of this slice (known limit).
+- **T24. `list_proposals` reads the folder,** so it answers whether or not Yuriful is running, like the reading tools; only `propose_changes` needs it running (decision 1). Both tools' answers begin with the content notice. A time is written as the Boards list writes one. The author of a proposal made without a client name is `Agent`, as the live link names one.
+- **T25. A missing note in `find`** is named by its path with the suffix on its hit line (a hit on a note whose file exists reads as today, without a path). In `live_context` and under a picture the suffix follows the path on the one line those already write.
+
 ### Step 7a: the functions the tests are written against
 
 All in `src/model/proposals/`, exported from `index.ts`, with no DOM, Fabric or Node import.
