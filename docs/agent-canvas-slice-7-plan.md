@@ -297,6 +297,25 @@ Eight of the tests written first were corrected by the implementer, each because
 
 Seen while using it, not changed: a picture added `beside` a card is placed by T9 without regard to frames, so it can land over the corner of a frame next to that card.
 
+### Step 7d: the panel, made exact (11 December 2026)
+
+A39 to A41 say what the panel is. These say exactly what its tests hold; each is small, decided by the coordinator, and in the decisions note to the owner.
+
+- **T53. The button** is in the header of a board kept in a folder (T29). It shows the number of rows still to decide on this board, out-of-date rows included, since they still wait to be rejected. It is there while that number is above zero or the panel is open, and not otherwise. Its name for assistive technology is `Proposals, 3 waiting`.
+- **T54. The panel** is a side panel named `Proposals`, like the note panel: it is not a dialog, traps no focus and leaves the canvas usable. Escape with the focus inside it closes it and puts the focus on its button (A39). With nothing left to decide it says `Nothing waiting.` and stays open until closed.
+- **T55. A proposal** is headed by the agent's name, the time it was made (in a `time` element carrying the full time) and its reason, as text (A35). Proposals are in the order `pendingProposals` gives, oldest first.
+- **T56. A row** shows its number and one sentence saying what it does. The sentence is the one an agent reads for the row in `list_proposals`, with a capital first letter: `itemWords` moves from the server into the proposals model so the person and the agent read the same words. Where a row proposes words (a new text, a caption, a change of words) they are shown whole under the sentence as `Proposed`, as text; for a change of words or of a caption the present words are shown beside them as `Now`. A long text scrolls inside its own box. A row's out-of-date sentence, or the note that it will be placed another way (T12), is shown under it.
+- **T57. Pressing a row,** anywhere but on its tick box and buttons, brings what it would change into view by the rule a board opened at an item's address uses (`revealViewport`: nothing moves when the whole box can already be seen), without selecting anything, and highlights its mark (`data-highlight` on the mark) until another row is pressed or the panel closes. A row with no mark (T38) brings nothing into view. Enter and Space on a focused row do the same.
+- **T58. When the buttons are off (A39).** Accept, Accept all and Accept ticked are off before the board has loaded, on a read-only board, and on a row or proposal with nothing that can be accepted (every row asked for is out of date). Reject and its two forms are off only before the board has loaded and on a read-only board. A button that is off stays in the page, takes no press and says so to assistive technology. A text being edited is finished by Accept (A22) and left open by Reject (T34).
+- **T59. A row that Accept could not apply** (it went out of date as you pressed, its picture's file is gone) stays in the list with the sentence it was answered with under it, until the list next changes.
+- **T60. The switch** is a tick box named `Show on canvas`, on when the panel opens for the first time (T38).
+- **T61. Ticks (A41)** are kept for a row by its proposal and number while the panel is open; a row that leaves the list takes its tick with it. A tick box is named `Change 3`; a row's buttons `Accept change 3` and `Reject change 3`, reading `Accept` and `Reject`.
+- **T62. It never takes the focus (A38).** The list changing moves no focus and no selection. The one case that must move it: when the row holding the focus leaves the list (you decided it with the keyboard), the focus goes to the same control of the next row, or the row before when it was the last, or the panel when the list is empty.
+- **T63. Other boards (A40).** The dot on the Boards button is on while the Boards list as the tab last had it gives any other board a `pending` above zero. The tab asks for that list when the board has loaded, when the live link says a board other than this one has proposals changed, and when the Boards menu opens. In the list a board with proposals waiting shows their number after its name, named `3 proposals waiting` (`1 proposal waiting`). This board's own number is on the Proposals button, not on the dot.
+- **T64. Nothing here is stored:** whether the panel is open, the ticks, the highlight and the switch are gone when the tab closes.
+
+What the tests are written against is the page itself: the button, the panel, the names above, each row carrying `data-proposal` and `data-n`, and `itemWords` in `src/model/proposals/`.
+
 ### Step 7a: the functions the tests are written against
 
 All in `src/model/proposals/`, exported from `index.ts`, with no DOM, Fabric or Node import.
