@@ -658,6 +658,8 @@ When started with `npm run dev` (without a folder), everything is stored in this
   - Of two cards proposed below the same card, accepting the second alone puts it where the first was drawn: the drawing shows where each goes when all are accepted together, and one accepted alone takes the first free place.
   - Locking a card hides the "Now" words of a change waiting on it until it is unlocked.
   - After renaming the open board, the dot on Boards can show for its own proposals until the Boards menu is next opened.
+  - Two clicks at the same place within your computer's double-click time are a double-click, also when you meant the second for the next change, which has moved under the pointer: the second click accepts or rejects nothing. Click again.
+  - Words you selected in the Proposals panel stay selected when you click the canvas, also once they have scrolled out of sight. Copy and Cut then take those words, not the selected card, until you press a change in the panel or close it.
 
 ## Testing
 
