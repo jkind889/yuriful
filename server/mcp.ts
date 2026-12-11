@@ -3,7 +3,7 @@
  * The agent tools over the Model Context Protocol (agent canvas Slice 4, step 4d: R40 and R41 in
  * docs/agent-canvas-slice-4-plan.md; Slice 6 plan, rules L8 and L11). Hands `TOOLS` and `callTool`
  * from `readingTools.ts` to the protocol's own library, `@modelcontextprotocol/sdk`, over standard
- * input and output: a tool that is not one of the seven gets what `callTool` gives, and a tool that
+ * input and output: a tool that is not one of the nine gets what `callTool` gives, and a tool that
  * gives a picture answers with an image block after its text.
  *
  * It uses only the library's part that reads and writes one message a line on the streams it is
@@ -19,6 +19,7 @@ import type { Readable, Writable } from 'node:stream'
 import type * as ServerModule from '@modelcontextprotocol/sdk/server/index.js'
 import type * as StdioModule from '@modelcontextprotocol/sdk/server/stdio.js'
 import type * as TypesModule from '@modelcontextprotocol/sdk/types.js'
+import { newId } from '../src/model/id.ts'
 import { startAgentLink } from './liveReading.ts'
 import { TOOLS, callTool } from './readingTools.ts'
 
@@ -47,6 +48,8 @@ export async function serve(folder: string, { input, output, err }: Streams): Pr
   server.onerror = (e) => err(`Yuriful's agent tools: ${e.message}\n`)
 
   let agent: string | undefined
+  // A33: every proposal of this session carries one run.
+  const run = newId()
   let link = null as { close(): void } | null
   server.oninitialized = () => {
     agent = server.getClientVersion()?.name
@@ -56,7 +59,7 @@ export async function serve(folder: string, { input, output, err }: Streams): Pr
   const answering = new Set<Promise<unknown>>()
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: TOOLS.map((t) => ({ ...t, inputSchema: { ...t.inputSchema } })) }))
   server.setRequestHandler(CallToolRequestSchema, (request) => {
-    const call = callTool(folder, request.params.name, request.params.arguments, { agent: agent ?? 'Agent' }).then(({ text, isError, image }) => ({
+    const call = callTool(folder, request.params.name, request.params.arguments, { agent: agent ?? 'Agent', run }).then(({ text, isError, image }) => ({
       content: [{ type: 'text' as const, text }, ...(image ? [{ type: 'image' as const, data: image.data, mimeType: image.mimeType }] : [])],
       isError,
     }))

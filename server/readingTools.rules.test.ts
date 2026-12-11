@@ -188,7 +188,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     expect(CONTENT_IN_DESCRIPTION).toBe(EXPECTED_CONTENT_IN_DESCRIPTION)
   })
 
-  it('R40, R26, L11: TOOLS lists exactly the seven read-only tools with descriptions ending in CONTENT_IN_DESCRIPTION and exact JSON Schemas', () => {
+  it('R40, R26, L11, B11: TOOLS lists exactly the nine tools, read-only but for propose_changes, with descriptions ending in CONTENT_IN_DESCRIPTION and exact JSON Schemas', () => {
     const expectedSpecs: Readonly<Record<string, readonly string[]>> = {
       list_boards: [],
       board_outline: ['board'],
@@ -197,10 +197,17 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       find: ['query'],
       live_context: [],
       read_picture: ['target'],
+      propose_changes: ['board', 'reason', 'changes'],
+      list_proposals: [],
     }
-    // L11: arguments a tool may be given, and the kind of each (every required one is a string).
+    // L11: arguments a tool may be given, and the kind of each (every required one is a string but
+    // propose_changes's changes, which is a list).
     const optionalSpecs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       read_picture: { board: 'string', labels: 'boolean', width: 'integer' },
+      list_proposals: { board: 'string', state: 'string' },
+    }
+    const requiredTypes: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+      propose_changes: { changes: 'array' },
     }
     const expectedNames = Object.keys(expectedSpecs)
 
@@ -209,7 +216,8 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     expect(names).toHaveLength(expectedNames.length)
     expect(new Set(names)).toEqual(new Set(expectedNames))
 
-    // Nothing in the tool names or descriptions offers to write, rename, delete or change anything.
+    // Nothing in the tool names or descriptions offers to write, rename, delete or change anything,
+    // but propose_changes, which asks the running Yuriful to keep a proposal (B11).
     const mutationOffer =
       /\b(writes?\s+to|renames?|deletes?|overwrites?|mutates?|modif(?:y|ies)|edits?\s+(?:a|the)|creates?\s+(?:a|new)|saves?\s+(?:a|the)|changes?\s+(?:a|the))\b/i
 
@@ -226,7 +234,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       const lead = beforeNotice.trim()
       expect(lead.length, `${tool.name} has a non-empty description before the notice`).toBeGreaterThan(10)
       expect(lead.endsWith('.'), `${tool.name} description before the notice is a sentence`).toBe(true)
-      expect(lead, `${tool.name} description does not offer to mutate anything`).not.toMatch(mutationOffer)
+      if (tool.name !== 'propose_changes') expect(lead, `${tool.name} description does not offer to mutate anything`).not.toMatch(mutationOffer)
 
       // inputSchema: JSON Schema object with exact `properties` and `required`.
       const schema = tool.inputSchema as unknown
@@ -250,7 +258,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
         const propDef = props[field]
         expect(isRecord(propDef), `${tool.name}.properties.${field} is a schema object`).toBe(true)
         if (!isRecord(propDef)) continue
-        expect(propDef.type, `${tool.name}.properties.${field}.type`).toBe(optional[field] ?? 'string')
+        expect(propDef.type, `${tool.name}.properties.${field}.type`).toBe(optional[field] ?? requiredTypes[tool.name]?.[field] ?? 'string')
         expect(typeof propDef.description, `${tool.name}.properties.${field}.description`).toBe('string')
       }
       if (tool.name === 'read_picture') expect(props.width).toMatchObject({ minimum: 256, maximum: 2048 })
@@ -269,11 +277,13 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
   })
 })
 
-describe('Hints: each tool tells the client it only reads the folder and reaches nothing outside it', () => {
-  it('every one of the seven tools carries annotations exactly { readOnlyHint: true, openWorldHint: false }, no other hint and no title', () => {
-    expect(TOOLS).toHaveLength(7)
+describe('Hints: each tool tells the client whether it only reads the folder, and that it reaches nothing outside it', () => {
+  it('every one of the nine tools but propose_changes carries annotations exactly { readOnlyHint: true, openWorldHint: false }, no other hint and no title', () => {
+    expect(TOOLS).toHaveLength(9)
     for (const tool of TOOLS) {
-      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint: true, openWorldHint: false })
+      // B11: propose_changes alone is not read-only; it still reaches nothing outside the folder.
+      const readOnlyHint = tool.name !== 'propose_changes'
+      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint, openWorldHint: false })
       expect(Object.keys(tool).sort(), `${tool.name} carries no field but name, description, inputSchema and annotations`).toEqual(
         ['annotations', 'description', 'inputSchema', 'name'],
       )

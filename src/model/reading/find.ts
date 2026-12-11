@@ -4,7 +4,7 @@ import type { BoardDoc, TextRecord } from '../types.ts'
 import { anchorId, imageNameOfFile } from '../vaultNames.ts'
 import { blocksOfText, escapeWords } from './blocksToMarkdown.ts'
 import type { ReadingOrder } from './boardToMarkdown.ts'
-import { frameNameOf, joinItems, readingItems, titleOf } from './boardToMarkdown.ts'
+import { MISSING_NOTE, frameNameOf, joinItems, readingItems, titleOf } from './boardToMarkdown.ts'
 
 /**
  * Finding words across boards (agent canvas Slice 4, rule R24, and "Find (R24)" and "The hits as
@@ -26,6 +26,8 @@ export interface Hit {
   code?: string
   kind: HitKind
   line: string
+  /** P12: the `noteFile` of a note card whose file is missing; its hit line names it with `MISSING_NOTE`. */
+  missingNote?: string
 }
 
 export interface FindBoard {
@@ -37,6 +39,8 @@ export interface FindBoard {
   imageFiles: ReadonlyMap<string, string | null>
   /** Optional fresh note contents keyed by `noteFile` so note cards are searched against disk. */
   noteContents?: ReadonlyMap<string, string>
+  /** P12: the `noteFile` of every note card whose file is missing. */
+  missingNotes?: ReadonlySet<string>
 }
 
 export interface FindOptions {
@@ -200,14 +204,17 @@ export function findIn(boards: readonly FindBoard[], q: string, { orderOf, limit
   const sorted = [...boards].sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
   for (const board of sorted) {
     const title = titleOf(board.doc.title)
-    const things: Array<{ kind: HitKind; id: string; code?: string; frame: string | null; lines: () => string[] }> = [
+    const things: Array<{ kind: HitKind; id: string; code?: string; frame: string | null; lines: () => string[]; missingNote?: string }> = [
       { kind: 'board', id: board.id, frame: null, lines: () => [title] },
     ]
     for (const item of readingItems(board.doc, orderOf(board.doc))) {
       const frame = item.frame ? frameNameOf(item.frame) : null
       if (item.kind === 'frame') things.push({ kind: 'frame', id: item.frame.id, code: item.frame.code, frame, lines: () => [frame!] })
-      else if (item.kind === 'text') things.push({ kind: 'text', id: item.text.id, code: item.text.code, frame, lines: () => linesOfText(item.text, board.noteContents) })
-      else if (item.kind === 'caption') things.push({ kind: 'caption', id: item.caption.id, code: item.caption.code, frame, lines: () => linesOfText(item.caption) })
+      else if (item.kind === 'text') {
+        const note = item.text.noteFile
+        const missingNote = note !== undefined && board.noteContents?.has(note) !== true && board.missingNotes?.has(note) === true ? note : undefined
+        things.push({ kind: 'text', id: item.text.id, code: item.text.code, frame, lines: () => linesOfText(item.text, board.noteContents), ...(missingNote !== undefined && { missingNote }) })
+      } else if (item.kind === 'caption') things.push({ kind: 'caption', id: item.caption.id, code: item.caption.code, frame, lines: () => linesOfText(item.caption) })
       else if (item.kind === 'image') {
         const file = board.imageFiles.get(item.image.assetId) ?? null
         if (file !== null) things.push({ kind: 'image', id: item.image.id, code: item.image.code, frame, lines: () => [imageNameOfFile(file)] })
@@ -217,7 +224,7 @@ export function findIn(boards: readonly FindBoard[], q: string, { orderOf, limit
       const line = match(thing.lines(), terms)
       if (line === null) continue
       if (hits.length === limit) return { hits, more: true }
-      hits.push({ file: board.file, title, frame: thing.frame, id: thing.id, ...(thing.code !== undefined && { code: thing.code }), kind: thing.kind, line })
+      hits.push({ file: board.file, title, frame: thing.frame, id: thing.id, ...(thing.code !== undefined && { code: thing.code }), kind: thing.kind, line, ...(thing.missingNote !== undefined && { missingNote: thing.missingNote }) })
     }
   }
   return { hits, more: false }
@@ -231,7 +238,8 @@ function hitLine(hit: Hit): string {
   const code = hit.code ? `[${hit.code}] ` : ''
   if (hit.kind === 'frame') return `- Frame ${code}(${anchor}): ${hit.line}`
   const where = hit.frame === null ? 'in no frame' : `in “${escapeWords(hit.frame)}”`
-  return `- ${LABEL[hit.kind]} ${where} ${code}(${anchor}): ${hit.line}`
+  const missing = hit.missingNote === undefined ? '' : `, notes/${hit.missingNote} ${MISSING_NOTE}`
+  return `- ${LABEL[hit.kind]} ${where} ${code}(${anchor})${missing}: ${hit.line}`
 }
 
 /**

@@ -73,7 +73,7 @@ export type AddTextItem = ProposalItemBase &
 
 export interface AddImageItem extends ProposalItemBase {
   kind: 'add-image'
-  /** File name in `assets/` (stored on `ImageRecord.assetId`). */
+  /** The image's id, the value `ImageRecord.assetId` holds; its file in `assets/` is found with `findImageFile`. */
   asset: string
   sourceWidth: number
   sourceHeight: number

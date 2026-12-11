@@ -565,7 +565,7 @@ describe('a board file another program holds so that it cannot even be read (rul
     const release = await holdExclusively(path.join(dir, 'boards', 'A.board.jsonl'))
     try {
       expect(await loadOwn(v)).toEqual({ state: 'busy', device: 'naky', file: 'A.board.jsonl' })
-      expect((await v.list()).boards.find((r) => r.file === 'A.board.jsonl')).toEqual({ file: 'A.board.jsonl', id: null, title: null, changed: expect.any(Number), state: 'busy' })
+      expect((await v.list()).boards.find((r) => r.file === 'A.board.jsonl')).toEqual({ file: 'A.board.jsonl', id: null, title: null, changed: expect.any(Number), state: 'busy', pending: 0 })
       expect(await saveOwn(v, wholeSave(board('A', [note('n1', 'y')]), first.rev, 'naky'))).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
       expect(await putOwn(v, { id: 'imageone1', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }, { base: first.rev, ids: [] })).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
     } finally {

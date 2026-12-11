@@ -28,10 +28,10 @@ export function vaultStartFetch(info: Record<string, unknown>, rows: readonly Bo
 
 /** One row of the list for a board in each state the list can give (B8; `id` and `title` null when not `ok`). */
 export const LISTED_BOARDS: ReadonlyArray<[string, BoardRow]> = [
-  ['readable', { file: 'Notes.board.jsonl', id: 'b', title: 'Notes', changed: 1, state: 'ok' }],
-  ['from a newer build', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'newer' }],
-  ['unreadable', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'unreadable' }],
-  ['held by another program', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'busy' }],
+  ['readable', { file: 'Notes.board.jsonl', id: 'b', title: 'Notes', changed: 1, state: 'ok', pending: 0 }],
+  ['from a newer build', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'newer', pending: 0 }],
+  ['unreadable', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'unreadable', pending: 0 }],
+  ['held by another program', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'busy', pending: 0 }],
 ]
 
 export async function withVault(

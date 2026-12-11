@@ -60,7 +60,7 @@ export function countsOf(doc: BoardDoc): Counts {
 }
 
 /** A moment as UTC, the ISO way, to the second: `2026-12-06T21:14:05Z`. */
-const utc = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z')
+export const utc = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z')
 
 /** The list of boards (R21): most recently changed first, the same moment by file name. */
 export function boardsToMarkdown(rows: readonly BoardRow[]): string {
@@ -153,9 +153,9 @@ export function findReadingItem(items: readonly ReadingItem[], wanted: string): 
  * after a leading `^`, which means an id; rule L4 of the Slice 6 plan), or for a frame by its name
  * whatever the case, in that order.
  */
-export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order, noteContents }: BoardToMarkdownOptions): Found<{ markdown: string }> {
+export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order, noteContents, missingNotes }: BoardToMarkdownOptions): Found<{ markdown: string }> {
   const items = readingItems(doc, order)
-  const write = (item: ReadingItem) => ({ found: true as const, markdown: joinItems(partItems(items, item).map((i) => itemLines(i, imageFiles, noteContents))) })
+  const write = (item: ReadingItem) => ({ found: true as const, markdown: joinItems(partItems(items, item).map((i) => itemLines(i, imageFiles, noteContents, missingNotes))) })
   const hit = findReadingItem(items, wanted)
   if (hit.found) return write(hit.item)
   const named = hit.named

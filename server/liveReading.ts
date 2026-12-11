@@ -30,7 +30,7 @@ import { AGENT_HEADER, LIVE_PATH, PICTURE_WIDTH } from '../src/persistence/vault
 import { listNames, readWaiting } from './files.ts'
 import { findRunningVault } from './local.ts'
 import { readPreview } from './previews.ts'
-import { Refusal, checkFolder, docOf } from './readingFolder.ts'
+import { Refusal, checkFolder, docOf, missingNotesOf, noteContentsOf } from './readingFolder.ts'
 
 const require = createRequire(import.meta.url)
 
@@ -83,6 +83,9 @@ async function boardNamed(folder: string, wanted: string): Promise<DiskBoard> {
 const notRunning = (folder: string, then: string) => new Refusal(`Yuriful is not running on ${path.basename(folder)}. ${then}`)
 const NO_TAB = 'No Yuriful tab is open on a board right now.'
 
+/** An agent's name as a header can carry it: plain ASCII only, `Agent` when nothing is left. */
+export const headerAgent = (agent: string): string => agent.replace(/[^\x20-\x7e]/g, '').trim() || 'Agent'
+
 /** Asks the running server; null when it cannot be reached. */
 async function askServer<T>(running: { port: number; token: string }, route: string, agent: string | undefined, body?: unknown): Promise<T | null> {
   try {
@@ -91,7 +94,7 @@ async function askServer<T>(running: { port: number; token: string }, route: str
       headers: {
         Authorization: `Bearer ${running.token}`,
         // A header carries plain ASCII only.
-        ...(agent !== undefined && { [AGENT_HEADER]: agent.replace(/[^\x20-\x7e]/g, '').trim() || 'Agent' }),
+        ...(agent !== undefined && { [AGENT_HEADER]: headerAgent(agent) }),
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -119,8 +122,10 @@ interface Named {
 }
 
 /** Every frame and card of the board by id, in reading order, with what each is called. */
-function namedItems(folder: string, doc: BoardDoc): { byId: Map<string, Named>; order: string[]; imageFiles: Map<string, string | null> } {
+function namedItems(folder: string, doc: BoardDoc): { byId: Map<string, Named>; order: string[]; imageFiles: Map<string, string | null>; missingNotes: Set<string> } {
   const imageFiles = findImageFiles(referencedAssetIds(doc.objects), listNames(path.join(folder, 'assets')))
+  // P12: a note card whose file is missing is named so on the one line written for it.
+  const missingNotes = missingNotesOf([doc], noteContentsOf(folder, [doc]))
   const byId = new Map<string, Named>()
   const order: string[] = []
   for (const item of readingItems(doc, readingOrderOf(doc))) {
@@ -129,11 +134,11 @@ function namedItems(folder: string, doc: BoardDoc): { byId: Map<string, Named>; 
     byId.set(rec.id, { item, id: rec.id, code: rec.code })
     order.push(rec.id)
   }
-  return { byId, order, imageFiles }
+  return { byId, order, imageFiles, missingNotes }
 }
 
 /** One line naming a frame or card: what it is, its code and its anchor, and its first words. */
-function lineOf(n: Named, imageFiles: ReadonlyMap<string, string | null>): string {
+function lineOf(n: Named, imageFiles: ReadonlyMap<string, string | null>, missingNotes?: ReadonlySet<string>): string {
   const ref = `${codeRef(n.code)} (${anchorOf(n.id)})`
   switch (n.item.kind) {
     case 'frame':
@@ -145,7 +150,7 @@ function lineOf(n: Named, imageFiles: ReadonlyMap<string, string | null>): strin
     case 'caption':
       return `caption of ${anchorOf(n.item.image.id)}${ref}: ${firstWords(itemLines(n.item, imageFiles))}`
     default:
-      return `text${ref}: ${firstWords(itemLines(n.item, imageFiles))}`
+      return `text${ref}: ${firstWords(itemLines(n.item, imageFiles, undefined, missingNotes))}`
   }
 }
 
@@ -160,7 +165,7 @@ async function contextText(folder: string, agent: string | undefined): Promise<s
   if (!answer.ok) throw new Refusal(NO_TAB)
   const { context } = answer
   const board = await readBoardAt(folder, context.boardFile)
-  const named = board ? namedItems(folder, board.doc) : { byId: new Map<string, Named>(), order: [], imageFiles: new Map<string, string | null>() }
+  const named = board ? namedItems(folder, board.doc) : { byId: new Map<string, Named>(), order: [], imageFiles: new Map<string, string | null>(), missingNotes: new Set<string>() }
   const inOrder = (ids: readonly string[]) => {
     const wanted = new Set(ids)
     return [...named.order.filter((id) => wanted.has(id)), ...ids.filter((id) => !named.byId.has(id))]
@@ -175,14 +180,14 @@ async function contextText(folder: string, agent: string | undefined): Promise<s
     const n = named.byId.get(id)
     if (!n) out.push(unsaved(id), '')
     else if (n.item.kind === 'frame') out.push(`Frame “${escapeWords(frameNameOf(n.item.frame))}”`, `${n.code ? `[${n.code}] ` : ''}${anchorOf(id)}`, '')
-    else out.push(...itemLines(n.item, named.imageFiles), '')
+    else out.push(...itemLines(n.item, named.imageFiles, undefined, named.missingNotes), '')
   }
   const visible = inOrder(context.visibleIds)
   out.push(`## In view (${visible.length})`, '')
   if (visible.length === 0) out.push('Nothing is in view.')
   for (const id of visible) {
     const n = named.byId.get(id)
-    out.push(`- ${n ? lineOf(n, named.imageFiles) : unsaved(id)}`)
+    out.push(`- ${n ? lineOf(n, named.imageFiles, named.missingNotes) : unsaved(id)}`)
   }
   return `${out.join('\n').trimEnd()}\n`
 }
@@ -219,7 +224,7 @@ function legendLines(legend: readonly LiveLegendEntry[], board: DiskBoard | null
   const named = board ? namedItems(folder, board.doc) : null
   return ['Labels drawn on it:', ...legend.map((e) => {
     const n = named?.byId.get(e.id)
-    return `- ${e.code}: ${n ? lineOf(n, named!.imageFiles) : `${e.kind} (${anchorOf(e.id)})`}`
+    return `- ${e.code}: ${n ? lineOf(n, named!.imageFiles, named!.missingNotes) : `${e.kind} (${anchorOf(e.id)})`}`
   })]
 }
 

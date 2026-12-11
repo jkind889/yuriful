@@ -21,8 +21,10 @@ import path from 'node:path'
 import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
 import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import { agentName } from './liveHub.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
+import { readDraftBody, readOutcomesBody } from './proposals.ts'
 import { findInFolder } from './readingFolder.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
@@ -39,6 +41,18 @@ const NOTE_STATUS: Record<string, number> = {
   'not-found': 404,
   exists: 409,
   conflict: 409,
+  busy: 503,
+  'cannot-write': 507,
+}
+
+/** The answers of the proposal routes (Slice 7, T22) by their error. */
+const PROPOSAL_STATUS: Record<string, number> = {
+  'bad-request': 400,
+  'not-found': 404,
+  newer: 409,
+  unreadable: 409,
+  'invalid-draft': 422,
+  'invalid-outcomes': 422,
   busy: 503,
   'cannot-write': 507,
 }
@@ -182,9 +196,10 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   })
 }
 
-function tooLarge(res: ServerResponse, detail: string): void {
+/** `limit`: the most the request may carry, told where a client can use it (an agent's image is checked against it, Slice 7 T23). */
+function tooLarge(res: ServerResponse, detail: string, limit?: number): void {
   res.setHeader('Connection', 'close')
-  send(res, 413, { ok: false, error: 'bad-request', detail })
+  send(res, 413, { ok: false, error: 'bad-request', detail, ...(limit !== undefined && { limit }) })
 }
 
 const sendAnswer = (res: ServerResponse, answer: SaveAnswer | ActionAnswer) => send(res, answer.ok ? 200 : STATUS[answer.error], answer)
@@ -305,6 +320,8 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
     if (pictureInfo(body)?.type !== type) return send(res, 415, { ok: false, error: 'bad-request', detail: `This is not an ${type} picture.` })
     sendPreviewAnswer(res, await vault.putPreview(name, id, frameId, body, revision))
+  } else if ((parts.length === 3 || parts.length === 5) && parts[0] === 'boards' && parts[2] === 'proposals' && (parts.length === 3 || parts[4] === 'outcomes')) {
+    await proposalRoute(vault, req, res, url, parts, limits, live, method, boardName)
   } else if (parts.length >= 3 && parts[0] === 'boards' && parts[parts.length - 1] === 'save') {
     // `/api/boards/<file>/save`; a raw slash in the name makes it more than one segment, and is refused as a name.
     if (!only('POST')) return
@@ -388,7 +405,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       try {
         body = await readBody(req, limits.image)
       } catch (e) {
-        if (e instanceof TooLarge) return tooLarge(res, 'This image is too large.')
+        if (e instanceof TooLarge) return tooLarge(res, 'This image is too large.', limits.image)
         throw e
       }
       const cut = body.indexOf(0x0a)
@@ -405,6 +422,69 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   } else {
     send(res, 404, { ok: false, error: 'bad-request', detail: 'No such route.' })
   }
+}
+
+/**
+ * The proposal routes (Slice 7, A28, A29, T22), after rule 28 and the folder's key like every route:
+ *
+ * - `POST /api/boards/<file>/proposals`               an agent's draft: 201 with the stored proposal, or 422 with every refusal
+ * - `GET  /api/boards/<file>/proposals?state=…`       the board's proposals, oldest first: `pending` (when not given) or `all`
+ * - `POST /api/boards/<file>/proposals/<id>/outcomes` the tab's decisions, all or nothing
+ *
+ * A proposal that arrives, or a decision recorded, is told to every open tab as `{ type: 'proposals', boardFile }`
+ * and nothing more; the tab asks for the list. A refusal tells nobody.
+ */
+async function proposalRoute(
+  vault: Vault,
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  parts: readonly string[],
+  limits: Limits,
+  live: LiveHub | undefined,
+  method: string,
+  boardName: (raw: string, allowNew: boolean) => string | null,
+): Promise<void> {
+  const answer = (body: { ok: boolean; error?: string }, okStatus = 200) => send(res, body.ok ? okStatus : (PROPOSAL_STATUS[body.error ?? ''] ?? 500), body)
+  const allowed = parts.length === 3 ? 'GET, POST' : 'POST'
+  if (!allowed.split(', ').includes(method)) {
+    req.resume()
+    res.setHeader('Allow', allowed)
+    return send(res, 405, { ok: false, error: 'bad-request', detail: `Use ${allowed.split(', ').join(' or ')}.` })
+  }
+  const name = boardName(parts[1]!, false)
+  if (name === null) return void req.resume()
+  if (method === 'GET') {
+    req.resume()
+    const state = url.searchParams.get('state') ?? 'pending'
+    if (state !== 'pending' && state !== 'all') return send(res, 400, { ok: false, error: 'bad-request', detail: 'The state asked for is “pending” or “all”.' })
+    return answer(await vault.proposals(name, state))
+  }
+  let body: unknown
+  try {
+    body = JSON.parse((await readBody(req, limits.proposal ?? limits.save)).toString('utf8'))
+  } catch (e) {
+    if (e instanceof TooLarge) return tooLarge(res, parts.length === 3 ? 'This proposal is too large.' : 'These outcomes are too large.')
+    body = undefined
+  }
+  if (parts.length === 3) {
+    const draft = readDraftBody(body)
+    if (typeof draft === 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: draft })
+    const proposed = await vault.propose(name, draft, agentName(req.headers[AGENT_HEADER.toLowerCase()]))
+    if (proposed.ok) live?.broadcastProposals(name)
+    return answer(proposed, 201)
+  }
+  let id = ''
+  try {
+    id = decodeURIComponent(parts[3]!)
+  } catch {
+    /* no proposal has that id */
+  }
+  const entries = readOutcomesBody(body)
+  if (typeof entries === 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: entries })
+  const decided = await vault.decideProposal(name, id, entries)
+  if (decided.ok) live?.broadcastProposals(name)
+  answer(decided)
 }
 
 /** A note route's answer, with the status its error has (N13). */
@@ -555,6 +635,8 @@ export interface Limits {
   preview?: number
   /** A note's Markdown (N13); `NOTE_LIMIT` when absent. */
   note?: number
+  /** An agent's proposal or a tab's outcomes (Slice 7, T22); `save` when absent. */
+  proposal?: number
 }
 
 /** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */
