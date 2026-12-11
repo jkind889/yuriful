@@ -15,6 +15,8 @@ import { isOtherBoardFile, otherBoardsProblems, ownBoardFiles, seedFromTheStart,
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import { WITHOUT_PHOTO_SPEC_TESTS } from '../src/persistence/testing/otherBoardsShape.ts'
 import type { OtherBoardsPlace } from '../src/persistence/testing/otherBoardsShape.ts'
+import { claimWorkerCache } from './vaultCaches.ts'
+import type { VaultCache } from './vaultCaches.ts'
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const READY_TIMEOUT_MS = 45_000
@@ -116,6 +118,14 @@ function forceKillTree(child: ChildProcessWithoutNullStreams, folder: string): v
   }
 }
 
+/**
+ * A Vite cache folder of this worker's own for a Yuriful server a test starts (`e2e/vaultCaches.ts`):
+ * start the server with `env`, and `release()` once it has stopped for good.
+ */
+export function claimVaultCache(): VaultCache {
+  return claimWorkerCache(test.info().parallelIndex)
+}
+
 interface SpawnedHandle {
   child: ChildProcessWithoutNullStreams
   readyLine: string
@@ -123,10 +133,11 @@ interface SpawnedHandle {
   isExited: () => boolean
 }
 
-async function spawnAndAwaitReady(folder: string, port: number, extraArgs: readonly string[]): Promise<SpawnedHandle> {
+async function spawnAndAwaitReady(folder: string, port: number, extraArgs: readonly string[], env: NodeJS.ProcessEnv): Promise<SpawnedHandle> {
   const spec = npmSpawnSpec([folder, '--port', String(port), ...extraArgs])
   const child = spawn(spec.command, spec.args, {
     cwd: REPO_ROOT,
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: spec.shell,
     detached: process.platform !== 'win32',
@@ -330,12 +341,15 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
   }
 
   const others = otherBoardsFor(folder)
+  const cache = claimVaultCache()
   let current: SpawnedHandle | null = null
   try {
-    current = await spawnAndAwaitReady(folder, port, extraArgs)
+    current = await spawnAndAwaitReady(folder, port, extraArgs, cache.env)
     if (opts.seedBoardFile) await openSeededBoard(folder, port, opts.seedBoardFile.fileName)
     others.seed()
   } catch (err) {
+    // A server that started is left running here, as before; its folder stays its own.
+    if (!current) cache.release()
     try {
       fs.rmSync(parentDir, { recursive: true, force: true })
     } catch {
@@ -399,7 +413,7 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
         throw new Error('Vault process is already running; stop or kill it before restarting.')
       }
       await waitForPortClosed(port)
-      current = await spawnAndAwaitReady(folder, port, extraArgs)
+      current = await spawnAndAwaitReady(folder, port, extraArgs, cache.env)
       lastReadyLine = current.readyLine
     },
     async cleanup() {
@@ -407,6 +421,7 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
       try {
         await killCurrent()
       } finally {
+        cache.release()
         touched = others.check()
         try {
           fs.rmSync(parentDir, { recursive: true, force: true })

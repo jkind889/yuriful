@@ -37,6 +37,10 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   // Traces/screenshots of failures only; this directory is git-ignored.
   outputDir: 'test-results',
+  // The Vite caches of the Yuriful servers the tests start, one per worker (e2e/vaultCaches.ts): this run's
+  // are removed before it starts, in case a killed run left them, and when it ends.
+  globalSetup: './e2e/vaultCaches.setup.ts',
+  globalTeardown: './e2e/vaultCaches.teardown.ts',
   use: {
     baseURL,
     // The browser tests written before paper (Slice 5) create text boxes with the Text tool and check

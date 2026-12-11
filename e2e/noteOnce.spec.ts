@@ -26,7 +26,7 @@ import { APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL, redoButton, undoButton } f
 import { headerSaveStatus, openBoardAddress, snapshotVaultHistory, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
-// Vault specs start their own server per test; run sequentially so servers never race on .vite/vault.
+// Vault specs start their own server per test; run sequentially so servers never race on one Vite cache.
 test.describe.configure({ mode: 'default' })
 
 const BOARD_FILE = 'Notes.board.jsonl'

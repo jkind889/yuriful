@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { APP_READY_MS, AUTOSAVE_QUIET_MS, sceneToPage } from './helpers.ts'
-import { getFreePort, headerSaveFull, headerSaveStatus, leaveNewBoardName, readVaultBoard, waitVaultSaved } from './vaultProcess.ts'
+import { claimVaultCache, getFreePort, headerSaveFull, headerSaveStatus, leaveNewBoardName, readVaultBoard, waitVaultSaved } from './vaultProcess.ts'
 
 test.describe.configure({ mode: 'default' })
 
@@ -20,8 +20,10 @@ const REPO = path.resolve(import.meta.dirname, '..')
 
 /** Starts `npm run vault` on `folder` at `port` (as `node server/vault.mjs`) and waits for its ready line. */
 async function startYuriful(folder: string, port: number): Promise<{ stop: () => Promise<void> }> {
-  const child: ChildProcessWithoutNullStreams = spawn(process.execPath, ['server/vault.mjs', folder, '--port', String(port)], { cwd: REPO, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  const cache = claimVaultCache()
+  const child: ChildProcessWithoutNullStreams = spawn(process.execPath, ['server/vault.mjs', folder, '--port', String(port)], { cwd: REPO, env: cache.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  void exited.then(() => cache.release())
   let out = ''
   let err = ''
   child.stderr.on('data', (c: Buffer) => (err += c.toString('utf8')))

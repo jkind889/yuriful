@@ -45,6 +45,7 @@ import {
   writeRawCopiedMark,
 } from './firstCopyHelpers.ts'
 import {
+  claimVaultCache,
   getFreePort,
   headerSaveFull,
   headerSaveStatus,
@@ -212,7 +213,8 @@ async function runVaultCommand(
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   // The tests judge the command's own words. With both NO_COLOR (from the person's shell) and
   // FORCE_COLOR (set by Playwright for its workers), Node prints its own warning on stderr first.
-  const env = { ...process.env }
+  const cache = claimVaultCache()
+  const env = { ...cache.env }
   delete env.NO_COLOR
   delete env.FORCE_COLOR
   const child = spawn(process.execPath, ['server/vault.mjs', ...args], {
@@ -242,10 +244,12 @@ async function runVaultCommand(
 
     child.once('error', (err) => {
       clearTimeout(timer)
+      cache.release()
       reject(err)
     })
     child.once('close', (code) => {
       clearTimeout(timer)
+      cache.release()
       resolve({ code, stdout, stderr })
     })
   })

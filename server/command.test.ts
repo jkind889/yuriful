@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { parseArgs } from './command.ts'
+import path from 'node:path'
+import { parseArgs, viteCacheDir } from './command.ts'
 
 describe('the vault command’s arguments (rules 1 to 3 and 22)', () => {
   it('reads the folder, the port, the device and --init in any order; the port is 5173 unless given', () => {
@@ -15,5 +16,19 @@ describe('the vault command’s arguments (rules 1 to 3 and 22)', () => {
     expect(parseArgs(['a', '--open'])).toEqual({ error: '--open is not an option.' })
     for (const port of ['0', '65536', 'abc', '5173x', '']) expect(parseArgs(['a', '--port', port])).toHaveProperty('error')
     expect(parseArgs(['a', '--device'])).toEqual({ error: '--device needs a value.' })
+  })
+})
+
+describe('the vault’s Vite cache folder', () => {
+  const root = path.resolve('checkout')
+
+  it('is <root>/.vite/vault when YURIFUL_VITE_CACHE_DIR is not set, or set to nothing', () => {
+    expect(viteCacheDir(root, {})).toBe(path.join(root, '.vite', 'vault'))
+    expect(viteCacheDir(root, { YURIFUL_VITE_CACHE_DIR: '' })).toBe(path.join(root, '.vite', 'vault'))
+  })
+
+  it('is the folder YURIFUL_VITE_CACHE_DIR names when it is set', () => {
+    const own = path.resolve('elsewhere', '.vite', 'e2e-vault-5199-3')
+    expect(viteCacheDir(root, { YURIFUL_VITE_CACHE_DIR: own })).toBe(own)
   })
 })
