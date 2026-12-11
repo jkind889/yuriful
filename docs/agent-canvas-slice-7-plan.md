@@ -200,6 +200,61 @@ Dismissed as rare, to record under Known limits at the end of the slice:
 - A board file replaced by another under the same name while an agent's proposal is being sent receives the proposal.
 - An agent's image upload waits in the same line as a tab's first save of a new board, which can hold that save until the upload ends.
 
+### After the second reviews of Step 7b (commit d085fd51, 10 December 2026)
+
+Both reviews found nothing above low priority, so Step 7b is done. Twenty command-line runs with one image and ten with three all ended cleanly with one proposal each; the photo and SVG sizes matched the browser's in every ordinary case; a folder with a blocked proposals folder opened as usual.
+
+Dismissed as rare, for Known limits: a JPEG whose turn is written after its frame header, or in a second EXIF block, is still stored sideways; an SVG length with a space inside it, of zero, or astronomically large is measured differently from the browser; the tool's 120 second limit measures silence, not the whole call; a proposals folder that lets files be made but not listed takes a new proposal beside the hidden ones; a proposal or a decision for a board whose proposals folder is blocked is refused without naming that folder; an agent session that makes two live reads and is closed within a few hundredths of a second can end with a failed exit code.
+
+### Step 7c: what the tab does, and the seams its tests are written against
+
+Step 7c puts proposals in the tab: it asks for them, draws them over the canvas, and accepts and rejects them through editor methods. The panel, its buttons and the header count are Step 7d; until then nothing on screen calls Accept. The rules are A20 to A27 and A36 to A38 above, T3, T6, T12, T18 to T20, decisions 6 to 9, and these, settled before the tests were written:
+
+- **T29. Only a board kept in a folder has proposals.** A board in the browser's own storage never asks for any and has no layer.
+- **T30. When the tab asks.** Once when the board has loaded; each time the live link says `{ type: 'proposals', boardFile }` for the file it has open; when the live link comes back after a break; and after each decision of its own is answered. When answers arrive out of order the last asked wins. An ask that fails keeps what the tab had.
+- **T31. Each row's state is worked out in the tab,** by `statusOf` on the board as the tab has it now, unsaved changes included, with each note's words as the tab has them. What the layer draws comes from `resolveItems` over the rows of one proposal that are still pending, each proposal on its own against the real board (A25), measured by the tab's own sizer (T19).
+- **T32. Never in the middle of something (A38).** While a gesture is unsettled, a text is being edited or a crop is open, the layer and the list show what they showed before it began; a proposal that arrives and a row that goes out of date are shown when it ends. Panning and zooming are not such a moment: the layer follows them at once. Your own Accept and Reject are shown at once.
+- **T33. Accept.** In order: a text edit is finished (A22); before load, on a read-only board, mid-gesture and mid-crop it does nothing and answers that it did nothing; the rows asked for (all still undecided when none are named) that are pending by T31 go to `acceptRows`, the others are answered as not applied with their sentence; when nothing was applied there is no undo step and nothing is sent; otherwise the board is replaced in one `commit` (one undo step), words on a note card are saved as your own edit would be (A23), and the outcomes `[{ n, state: 'accepted', made? }]` are sent for every row applied, the ones pulled in by A26 included. The selection stays as it was, less anything an accepted delete removed: accepting ten additions does not select ten things.
+- **T34. Reject** sends `[{ n, state: 'rejected' }]` for the rows asked for (all still undecided when none are named), out of date or not. It changes nothing on the board, makes no undo step and does not end a text edit. Before load, on a read-only board, mid-gesture and mid-crop it does nothing.
+- **T35. A decision the server has not taken yet.** A row you decided leaves the list and the layer at once. If Yuriful cannot be reached, or says the file is busy or cannot be written, the tab keeps the outcome and sends it again each time it asks (T30) until it is answered. If the server answers that a row was already decided (another tab did), the tab drops its own outcome and shows what the server has. A change already made on the board stays: it is an undo step like any other.
+- **T36. Undo and redo (decision 8).** Undo after Accept takes the change off the board and the row does not come back; Redo puts the change back. Neither sends anything.
+- **T37. Nothing else sees a pending item (A36).** `getDoc`, a save, history, the pictures and the reading form an agent asks for, copy, Select all, a marquee and every press: each behaves as if no proposal existed. A press on a mark goes to what is under it.
+- **T38. The marks.** The layer holds one mark for each row that has something to show, carrying the proposal's id, the row's number, its kind and whether it is out of date, and showing the number. A row whose target is gone has no mark. The layer can be hidden and shown (A39's switch, wired in Step 7d); hiding removes the marks and nothing else, and is forgotten when the tab closes.
+
+Known limit from T35: a tab closed after an accept changed the board and before the outcome reached Yuriful shows that row as waiting again when the board is next opened.
+
+The seams (names the tests use; everything else is the implementer's):
+
+```ts
+// src/persistence/proposalsClient.ts, made and used as noteApi.ts is
+export interface ProposalsApi {
+  list(boardFile: string, state?: 'pending' | 'all'): Promise<ProposalListAnswer>
+  decide(boardFile: string, id: string, outcomes: readonly ProposalOutcomeEntry[]): Promise<ProposalOutcomesAnswer>
+}
+export function createProposalsApi(request: (path: string, init?: RequestInit) => Promise<Response>): ProposalsApi
+
+// src/persistence/liveClient.ts: LiveTab gains
+onProposals?(boardFile: string): void // called for { type: 'proposals', boardFile }, and once each time the link comes back after a break (with the open board's file)
+
+// src/editor/Editor.ts
+export interface PendingRow { n: number; status: ItemStatus; resolved?: ResolvedItem } // undecided rows only; resolved when the layer has something to draw
+export interface PendingProposal { proposal: Proposal; rows: PendingRow[] }             // proposals with at least one undecided row, oldest first
+export interface Decided { applied: number[]; notApplied: Array<{ n: number; why: string }> }
+class Editor {
+  pendingProposals(): readonly PendingProposal[]  // the same array until something changes; subscribe() listeners are told when it does
+  proposalsChanged(boardFile: string): void       // what App hands to onProposals; asks again when it is this board's file (T30)
+  acceptProposal(id: string, rows?: readonly number[]): Promise<Decided> // T33; resolves once the board is changed, not when the server has answered
+  rejectProposal(id: string, rows?: readonly number[]): Promise<Decided> // T34; applied lists the rows rejected
+  pendingShown(): boolean
+  setPendingShown(shown: boolean): void           // T38
+}
+
+// src/editor/pendingLayer.ts draws the marks in an element with class `pending-layer`, pointer-events none, hidden from assistive technology (the list is its accessible form).
+// Each mark: data-proposal="<id>" data-n="<n>" data-kind="<kind>" data-state="pending" | "out-of-date", its text the row's number.
+```
+
+The editor is given a `ProposalsApi` the way it is given the note calls, and has none in the browser's own storage (T29).
+
 ### Step 7a: the functions the tests are written against
 
 All in `src/model/proposals/`, exported from `index.ts`, with no DOM, Fabric or Node import.
