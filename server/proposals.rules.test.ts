@@ -323,6 +323,32 @@ describe('B3: a draft readDraft refuses is not stored and answers every refusal 
     await pause(100)
     expect(tab.messages.filter((m) => m.type === 'proposals')).toEqual([])
   })
+
+  it('B3 (T23): an uploaded image named in a draft with a wrong width and height is stored with the size read from its file', async () => {
+    const srv = await start()
+    const id = 'uploaded01'
+    const upload = Buffer.concat([Buffer.from(`${JSON.stringify({ name: 'scan.png', type: 'image/png', base: null, ids: [id] })}\n`, 'utf8'), makePng(320, 240)])
+    const put = await apiRequest(srv, 'PUT', `/api/assets/${id}?board=${NEW_BOARD}`, upload, { 'Content-Type': 'application/octet-stream' })
+    expect(put.status).toBe(200)
+    expect(put.json?.ok).toBe(true)
+
+    const res = await postDraft(
+      srv,
+      srv.boardFile,
+      {
+        reason: 'An image told the wrong size',
+        changes: [{ kind: 'add-image', file: 'scan.png' }],
+        images: { 'scan.png': { asset: id, width: 999, height: 777 } },
+      },
+      { agent: 'Codex' },
+    )
+    expect(res.status).toBe(201)
+    const item = (res.json?.proposal as Proposal).items[0]!
+    expect(item).toMatchObject({ kind: 'add-image', asset: id, sourceWidth: 320, sourceHeight: 240 })
+    const stored = readProposalFiles(srv.dir, srv.boardId)
+    expect(stored).toHaveLength(1)
+    expect(stored[0]!.parsed?.items[0]).toMatchObject({ kind: 'add-image', asset: id, sourceWidth: 320, sourceHeight: 240 })
+  })
 })
 
 // ---- B4: Route refusals and the guard ------------------------------------------------------------
@@ -948,6 +974,43 @@ describe('B10: GET /api/boards rows carry pending count', () => {
     // Decide the only item of p2 -> drops to 0.
     expect((await postOutcomes(srv, srv.boardFile, p2.id, [{ n: 1, state: 'rejected' }])).status).toBe(200)
     expect(await pendingMap()).toEqual({ [srv.boardFile]: 0, [secondFile]: 0, 'Broken.board.jsonl': 0 })
+  })
+})
+
+// ---- A board whose proposals cannot be listed never stops the folder from opening ----------------
+
+describe('A board whose place for proposals cannot be listed: the Boards list still answers, and only that board has none', () => {
+  it('with a file standing where one board’s proposals folder should be, every route answers without a 500', async () => {
+    const srv = await start({ withSecondBoard: true })
+    const secondFile = srv.secondFile!
+    const other = await postDraft(srv, secondFile, { reason: 'On the second board', changes: [{ kind: 'add-text', words: 'Second' }] }, { agent: 'Codex' })
+    expect(other.status).toBe(201)
+    const blocked = proposalsDirOf(srv.dir, srv.boardId)
+    fs.mkdirSync(path.dirname(blocked), { recursive: true })
+    fs.writeFileSync(blocked, 'not a folder\n', 'utf8')
+
+    const boards = await apiRequest(srv, 'GET', '/api/boards')
+    expect(boards.status).toBe(200)
+    const rows = (boards.json as unknown as BoardList).boards
+    expect(Object.fromEntries(rows.map((b) => [b.file, b.pending]))).toEqual({ [srv.boardFile]: 0, [secondFile]: 1 })
+
+    for (const state of ['pending', 'all']) {
+      const listed = await getProposals(srv, srv.boardFile, state)
+      expect(listed.status, state).toBe(200)
+      expect(listed.json, state).toEqual({ ok: true, proposals: [] })
+    }
+    const otherListed = await getProposals(srv, secondFile, 'all')
+    expect(otherListed.status).toBe(200)
+    expect((otherListed.json?.proposals as Proposal[]).map((p) => p.id)).toEqual([(other.json?.proposal as Proposal).id])
+
+    // A draft or an outcome for that board is refused as a folder that cannot be written is.
+    const draft = await postDraft(srv, srv.boardFile, { reason: 'Blocked', changes: [{ kind: 'add-text', words: 'Nope' }] }, { agent: 'Codex' })
+    expect(draft.status).toBe(507)
+    expect(draft.json).toMatchObject({ ok: false, error: 'cannot-write' })
+    const outcome = await postOutcomes(srv, srv.boardFile, 'some-proposal', [{ n: 1, state: 'rejected' }])
+    expect(outcome.status).toBe(507)
+    expect(outcome.json).toMatchObject({ ok: false, error: 'cannot-write' })
+    expect(fs.readFileSync(blocked, 'utf8')).toBe('not a folder\n')
   })
 })
 

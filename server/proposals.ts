@@ -132,12 +132,23 @@ export function confirmImages(folder: string, given: Readonly<Record<string, Dra
   return out
 }
 
-/** A board's proposals as they are on disk, each file read once; files that are not proposals of this board are skipped. Oldest first. Writes nothing. */
+/**
+ * A board's proposals as they are on disk, each file read once; files that are not proposals of this
+ * board are skipped. Oldest first. A place for them that cannot be listed (a file standing where the
+ * folder should be, a folder that cannot be read) holds none, so that it never stops the Boards list
+ * or the other boards' proposals from answering. Writes nothing.
+ */
 export function readProposals(folder: string, boardId: string): Proposal[] {
   const dir = proposalsDir(folder, boardId)
   if (dir === null) return []
+  let names: string[]
+  try {
+    names = listNames(dir)
+  } catch {
+    return []
+  }
   const found: Proposal[] = []
-  for (const name of listNames(dir)) {
+  for (const name of names) {
     if (name.startsWith('.') || !name.endsWith('.json')) continue
     const read = readProposalFile(path.join(dir, name), boardId, name.slice(0, -'.json'.length))
     if (read) found.push(read)
@@ -281,6 +292,8 @@ export class ProposalStore {
       const dir = proposalsDir(this.opts.folder, boardId)
       const notFound = { ok: false as const, error: 'not-found' as const, detail: 'This board has no proposal with that id.' }
       if (dir === null || !PROPOSAL_ID.test(id)) return notFound
+      // A place for the board's proposals that is there but cannot be listed is refused as one that cannot be written.
+      writingIn(dir, () => listNames(dir))
       const file = path.join(dir, `${id}.json`)
       const bytes = await readWaiting(file, this.opts.waitMs)
       if (bytes === 'busy') return { ok: false, error: 'busy', detail: 'The proposal’s file is held by another program. Try again in a moment.' }

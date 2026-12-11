@@ -816,6 +816,66 @@ describe('B18: CLI propose and proposals match the tools, exit 0/1, handle file 
   })
 })
 
+// ---- list_proposals when one board's proposals cannot be listed ----------------------------------
+
+describe('list_proposals when one board’s place for proposals cannot be listed', () => {
+  it('with a file standing where Studio’s proposals folder should be, the whole folder is still listed and Studio has none', async () => {
+    const srv = await start({ withSecondBoard: true })
+    const proposed = await callTool(srv.dir, 'propose_changes', { board: 'Second board', reason: 'On the second board', changes: [{ kind: 'add-text', words: 'Second' }] })
+    expect(proposed.isError).not.toBe(true)
+    const blocked = path.join(srv.dir, '.yuriful', 'proposals', srv.boardId)
+    fs.mkdirSync(path.dirname(blocked), { recursive: true })
+    fs.writeFileSync(blocked, 'not a folder\n', 'utf8')
+    const secondId = readStoredProposals(srv.dir, srv.secondId!)[0]!.id
+
+    for (const state of ['pending', 'all']) {
+      const all = await callTool(srv.dir, 'list_proposals', { state })
+      expect(all.isError, state).not.toBe(true)
+      expect(all.text, state).toContain(secondId)
+      expect(all.text, state).not.toContain(`(\`${srv.boardFile}\`)`)
+    }
+    const studio = await callTool(srv.dir, 'list_proposals', { board: 'Studio', state: 'all' })
+    expect(studio.isError).not.toBe(true)
+    expect(stripNotice(studio.text, 'studio')).toBe(`# Proposals on “Studio” (\`${srv.boardFile}\`)\n\n“Studio” (\`${srv.boardFile}\`) has no proposals.\n`)
+  })
+})
+
+// ---- The real command line exits cleanly after proposing an image ---------------------------------
+
+describe('The real command line, as a child process, exits as its answer says once it has stored an image', () => {
+  it('propose with an image exits 0 with the success text, one proposal and one image stored; a refused proposal exits 1; a listing exits 0', async () => {
+    const srv = await start()
+    const filesDir = makeTemp('yuriful-cli-child-')
+    const pngPath = path.join(filesDir, 'scan.png')
+    fs.writeFileSync(pngPath, makePng(320, 240))
+    const changesFile = writeChangesFile(filesDir, 'image.json', [{ kind: 'add-image', file: pngPath, place: { in: 'Sleeves' } }])
+    const assetsBefore = fs.readdirSync(path.join(srv.dir, 'assets'))
+
+    const proposed = await spawnYuriful([srv.dir, 'propose', 'Studio', '--reason', 'Add the scan', '--file', changesFile])
+    expect(proposed.timedOut).toBe(false)
+    expect(proposed.stderr).toBe('')
+    expect(proposed.code).toBe(0)
+    const stored = readStoredProposals(srv.dir, srv.boardId)
+    expect(stored).toHaveLength(1)
+    expect(proposed.stdout).toBe(`Proposal ${stored[0]!.id} waits on “Studio” (\`${srv.boardFile}\`) for the owner to accept or reject. Nothing on the board changes until they accept it.\n\n- 1: adds an image in “Sleeves” (F3)\n`)
+    expect(fs.readdirSync(path.join(srv.dir, 'assets')).filter((name) => !assetsBefore.includes(name))).toHaveLength(1)
+
+    const refusedFile = writeChangesFile(filesDir, 'refused.json', [{ kind: 'delete', item: 'no-such-item' }])
+    const refused = await spawnYuriful([srv.dir, 'propose', 'Studio', '--reason', 'Remove a ghost', '--file', refusedFile])
+    expect(refused.timedOut).toBe(false)
+    expect(refused.code).toBe(1)
+    expect(refused.stdout).toBe('')
+    expect(refused.stderr.trim().length).toBeGreaterThan(0)
+    expect(readStoredProposals(srv.dir, srv.boardId)).toHaveLength(1)
+
+    const listed = await spawnYuriful([srv.dir, 'proposals'])
+    expect(listed.timedOut).toBe(false)
+    expect(listed.stderr).toBe('')
+    expect(listed.code).toBe(0)
+    expect(listed.stdout).toContain(stored[0]!.id)
+  }, 60_000)
+})
+
 // ---- B20 (tool & CLI): missing note words refusal ------------------------------------------------
 
 describe('B20 (tool & CLI): proposing to change the words of a missing note is refused with the P12 sentence', () => {

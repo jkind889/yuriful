@@ -14,6 +14,7 @@
  * item's state is worked out by `statusOf` on the board as saved (A32).
  */
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { referencedAssetIds } from '../src/model/doc.ts'
 import { newId } from '../src/model/id.ts'
@@ -103,20 +104,45 @@ function stateWords(status: ItemStatus): string {
 
 // ---- Proposing (A31, decisions 1 and 2, T23) ---------------------------------------------------------
 
-/** What `serve` answered: its status and its JSON, or null when it could not be reached. */
-async function ask(running: { port: number; token: string }, method: string, route: string, body: string | Buffer, type: string, agent?: string): Promise<{ status: number; json: Record<string, unknown> } | null> {
-  try {
-    const res = await fetch(`http://127.0.0.1:${running.port}${route}`, {
-      method,
-      headers: { Authorization: `Bearer ${running.token}`, 'Content-Type': type, ...(agent !== undefined && { [AGENT_HEADER]: headerAgent(agent) }) },
-      body: typeof body === 'string' ? body : new Uint8Array(body),
-      signal: AbortSignal.timeout(120_000),
-    })
-    const json: unknown = await res.json()
-    return { status: res.status, json: isObj(json) ? json : {} }
-  } catch {
-    return null
-  }
+/**
+ * What `serve` answered: its status and its JSON, or null when it could not be reached. Each request
+ * has a connection of its own, and the answer is given only once that connection is closed, so that
+ * nothing of it is still in flight when the command exits straight after (with `fetch`, a command that
+ * exited just after its second request failed a libuv assertion on Windows, Node 24).
+ */
+function ask(running: { port: number; token: string }, method: string, route: string, body: string | Buffer, type: string, agent?: string): Promise<{ status: number; json: Record<string, unknown> } | null> {
+  const bytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body
+  return new Promise((resolve) => {
+    let answer: { status: number; json: Record<string, unknown> } | null = null
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: running.port,
+        path: route,
+        method,
+        agent: false,
+        timeout: 120_000,
+        headers: { Authorization: `Bearer ${running.token}`, 'Content-Type': type, 'Content-Length': bytes.length, ...(agent !== undefined && { [AGENT_HEADER]: headerAgent(agent) }) },
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (chunk: Buffer) => chunks.push(chunk))
+        res.on('end', () => {
+          try {
+            const json: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+            answer = { status: res.statusCode ?? 0, json: isObj(json) ? json : {} }
+          } catch {
+            answer = null
+          }
+          req.destroy()
+        })
+      },
+    )
+    req.on('timeout', () => req.destroy())
+    req.on('error', () => {})
+    req.on('close', () => resolve(answer))
+    req.end(bytes)
+  })
 }
 
 interface LocalImage {
