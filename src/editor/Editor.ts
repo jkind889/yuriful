@@ -5714,7 +5714,8 @@ export class Editor {
     const info = this.notes.info({ id, noteFile: td.noteFile })
     // The before/after view stays open only on the card it was opened on, while its change is there.
     if (this.noteDiffFor !== null && (this.noteDiffFor !== id || !info.outside)) this.noteDiffFor = null
-    return { path: info.path, missing: info.missing, pending: info.pending, outside: info.outside, canTurnInto: false, canChange, diffOpen: this.noteDiffFor === id }
+    // N5: until its file is first read, the panel treats the card as a waiting copy (`noteCardOf` still counts it).
+    return { path: info.path, missing: info.missing, pending: info.pending || info.reading, outside: info.outside, canTurnInto: false, canChange, diffOpen: this.noteDiffFor === id }
   }
 
   /** The card whose before/after view is open (rule 67), or null. */

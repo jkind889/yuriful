@@ -456,6 +456,60 @@ describe('S9: copies get files of their own (T6)', () => {
     expect(files.files.get('Pressing notes.md')!.content).toBe('Gloss sleeve\n')
     expect(copy.blocks).toEqual([para('Copy words')])
   })
+
+  it('N4: a waiting copy FIRST in stored order (its file could not be made) is still not the note’s card: the file takes only the original’s words', async () => {
+    files.put('Pressing notes.md', 'Matte sleeve\n')
+    const a = cardOf('a', 'Pressing notes.md')
+    sync.opened()
+    await settle()
+    // The copy comes before the original in stored order.
+    const copy: NoteCard = { id: 'copy', noteFile: 'Pressing notes.md', blocks: a.blocks, editing: false }
+    host.cardsNow.unshift(copy)
+    host.history.unshift(rec('copy', 'Pressing notes.md', a.blocks))
+    files.api.create = async () => ({ ok: false, error: 'busy', path: 'Pressing notes.md' })
+    await sync.fork(['copy'])
+    await settle()
+    expect(sync.info(copy).pending).toBe(true)
+    copy.blocks = [para('Copy words')]
+    a.blocks = [para('Gloss sleeve')]
+    changeCards()
+    await settle()
+    expect(files.files.get('Pressing notes.md')!.content).toBe('Gloss sleeve\n')
+    // The copy's words change no file, then or later.
+    copy.blocks = [para('Copy words, again')]
+    changeCards()
+    await settle()
+    expect(files.files.get('Pressing notes.md')!.content).toBe('Gloss sleeve\n')
+    expect(files.ops('save').map((c) => c.args[1])).toEqual(['Gloss sleeve\n'])
+  })
+
+  it('N4: a waiting copy FIRST in stored order whose file is still being made is not the note’s card either', async () => {
+    files.put('Pressing notes.md', 'Matte sleeve\n')
+    const a = cardOf('a', 'Pressing notes.md')
+    sync.opened()
+    await settle()
+    const copy: NoteCard = { id: 'copy', noteFile: 'Pressing notes.md', blocks: a.blocks, editing: false }
+    host.cardsNow.unshift(copy)
+    host.history.unshift(rec('copy', 'Pressing notes.md', a.blocks))
+    let made = () => {}
+    const create = files.api.create
+    files.api.create = async (...args) => {
+      await new Promise<void>((r) => (made = r))
+      return create(...args)
+    }
+    const forked = sync.fork(['copy'])
+    copy.blocks = [para('Copy words')]
+    a.blocks = [para('Gloss sleeve')]
+    changeCards()
+    await settle()
+    expect(sync.info(copy).pending).toBe(true)
+    expect(files.files.get('Pressing notes.md')!.content).toBe('Gloss sleeve\n')
+    made()
+    await forked
+    await settle()
+    expect(copy.noteFile).toBe('Pressing notes 2.md')
+    expect(files.files.get('Pressing notes.md')!.content).toBe('Gloss sleeve\n')
+  })
 })
 
 /** The words the board last stored for the card `id`, or undefined. */
@@ -646,6 +700,193 @@ describe('refusals a person is told about (N18, N19)', () => {
   it('a rename refused because the note is held names the note as it is named now', () => {
     expect(noteRefusalSentence({ ok: false, error: 'busy', path: 'albums/Old name.md' }, 'New name')).toBe('Old name.md is open in another program.')
     expect(noteRefusalSentence({ ok: false, error: 'busy' }, 'New name')).toBe('New name.md is open in another program.')
+  })
+})
+
+/**
+ * Holds every read of `path` until the returned function is called; the held reads then answer from the
+ * files as they are at that moment. `asked` counts the reads asked for, held or not.
+ */
+function holdReads(path: string): { release: () => void; asked: () => number } {
+  let open = () => {}
+  const gate = new Promise<void>((r) => (open = r))
+  let held = true
+  let asked = 0
+  const read = files.api.read
+  files.api.read = async (p) => {
+    if (p === path) asked++
+    if (p === path && held) await gate
+    return read(p)
+  }
+  return {
+    release: () => {
+      held = false
+      open()
+    },
+    asked: () => asked,
+  }
+}
+
+describe('N5: words typed into a note are never replaced by the first reading of its file', () => {
+  it('N5.1: until the first read answers, the card cannot be changed, so nothing typed is replaced; once read, typing saves', async () => {
+    files.put('Pressing notes.md', 'Gloss sleeve\n')
+    const a = cardOf('a', 'Pressing notes.md', [para('Matte sleeve')]) // the words the board stored
+    const reads = holdReads('Pressing notes.md')
+    sync.opened()
+    await settle()
+    expect(reads.asked()).toBe(1)
+    // As the editor does (`canEditText`): the card is typed into only when it can be changed. Type, then pause.
+    const couldType = !sync.readOnly(a)
+    if (couldType) {
+      a.editing = true
+      a.blocks = [para('Matte sleeve, typed before the read')]
+      changeCards()
+      await settle()
+    }
+    reads.release()
+    await settle()
+    // Nothing typed is lost: words that could be typed are on the card and in the file.
+    if (couldType) {
+      expect(markdownOfBlocks(a.blocks, undefined)).toContain('typed before the read')
+      expect(files.files.get('Pressing notes.md')!.content).toContain('typed before the read')
+    }
+    expect(couldType).toBe(false)
+  })
+
+  it('N5.1, N5.2, N5.4: while the read is out the card shows its stored words, is the note’s card, and opening writes nothing; then it shows the file and can be changed', async () => {
+    files.put('Pressing notes.md', 'Gloss sleeve\n')
+    const a = cardOf('a', 'Pressing notes.md', [para('Matte sleeve')])
+    const reads = holdReads('Pressing notes.md')
+    sync.opened()
+    await settle()
+    expect(sync.readOnly(a)).toBe(true)
+    expect(sync.info(a)).toEqual({ path: 'Pressing notes.md', missing: false, pending: false, reading: true, outside: null })
+    expect(sync.badge('Pressing notes.md')).toBeNull()
+    expect(a.blocks).toEqual([para('Matte sleeve')])
+    expect(blocksOfText(host.history[0]!)).toEqual([para('Matte sleeve')])
+    reads.release()
+    await settle()
+    expect(sync.readOnly(a)).toBe(false)
+    expect(sync.info(a).reading).toBe(false)
+    expect(a.blocks).toEqual([para('Gloss sleeve')])
+    expect(blocksOfText(host.history[0]!)).toEqual([para('Gloss sleeve')])
+    // Opening wrote nothing and asked the board to store nothing (S1).
+    expect(files.ops('save')).toEqual([])
+    expect(host.stored).toBeNull()
+    expect(host.notices).toEqual([])
+    a.editing = true
+    a.blocks = [para('Gloss sleeve, typed after the read')]
+    changeCards()
+    await settle()
+    expect(files.files.get('Pressing notes.md')!.content).toBe('Gloss sleeve, typed after the read\n')
+  })
+
+  it('N5.2: a card whose file is not there is missing once the read answers, as before', async () => {
+    const a = cardOf('a', 'Gone.md', [para('last known words')])
+    const reads = holdReads('Gone.md')
+    sync.opened()
+    await settle()
+    expect(sync.readOnly(a)).toBe(true)
+    expect(sync.badge('Gone.md')).toBeNull()
+    reads.release()
+    await settle()
+    expect(sync.readOnly(a)).toBe(true)
+    expect(sync.badge('Gone.md')).toBe('missing')
+    expect(a.blocks).toEqual([para('last known words')])
+  })
+
+  it('N5.2: a read that fails (Yuriful cannot be reached) leaves the card unchangeable, with nothing said, until a read 2 s later succeeds', async () => {
+    files.put('N.md', 'File words\n')
+    const a = cardOf('a', 'N.md', [para('Stored words')])
+    const read = files.api.read
+    let failing = true
+    let asked = 0
+    files.api.read = async (p) => {
+      asked++
+      if (failing) throw new TypeError('Failed to fetch')
+      return read(p)
+    }
+    sync.opened()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(asked).toBe(1)
+    expect(sync.readOnly(a)).toBe(true)
+    expect(sync.badge('N.md')).toBeNull()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(asked).toBe(2) // read again by itself, every 2 s while the board names the note
+    expect(sync.readOnly(a)).toBe(true)
+    expect(a.blocks).toEqual([para('Stored words')])
+    expect(host.notices).toEqual([])
+    failing = false
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(sync.readOnly(a)).toBe(false)
+    expect(a.blocks).toEqual([para('File words')])
+    expect(files.ops('save')).toEqual([])
+  })
+
+  it('N5.3: a note whose words the tab already has (Add note…, Choose file…, Turn into note, a copy’s file) can be changed at once, with no read', async () => {
+    files.put('Placed.md', 'Placed words\n')
+    const reads = holdReads('Placed.md')
+    sync.opened()
+    await settle()
+    // As the editor places it: the words it read are adopted before the card names the note.
+    sync.adopt('Placed.md', 'Placed words\n', files.rev('Placed.md'))
+    const p = cardOf('p', 'Placed.md', [para('Placed words')])
+    expect(sync.readOnly(p)).toBe(false)
+    expect(sync.info(p).reading).toBe(false)
+    changeCards()
+    await settle()
+    expect(reads.asked()).toBe(0)
+    p.editing = true
+    p.blocks = [para('Placed words, typed')]
+    changeCards()
+    await settle()
+    expect(files.files.get('Placed.md')!.content).toBe('Placed words, typed\n')
+  })
+
+  it('N5.3: a copy made of a card still being read gets its file and can be changed at once; the original waits for its read', async () => {
+    files.put('N.md', 'File words\n')
+    const a = cardOf('a', 'N.md', [para('Stored words')])
+    const reads = holdReads('N.md')
+    sync.opened()
+    await settle()
+    const copy = cardOf('copy', 'N.md', a.blocks)
+    await sync.fork(['copy'])
+    await settle()
+    expect(copy.noteFile).toBe('N 2.md')
+    expect(files.files.get('N 2.md')!.content).toBe('Stored words') // the words the card shows, written fresh
+    expect(sync.readOnly(copy)).toBe(false)
+    expect(sync.readOnly(a)).toBe(true)
+    reads.release()
+    await settle()
+    expect(sync.readOnly(a)).toBe(false)
+    expect(a.blocks).toEqual([para('File words')])
+    expect(copy.blocks).toEqual([para('Stored words')])
+    expect(files.files.get('N.md')!.content).toBe('File words\n')
+  })
+
+  it('N5.2: a note renamed in this tab before its first read is read at its new name, and its card can then be changed', async () => {
+    files.put('Old.md', 'File words\n')
+    const a = cardOf('a', 'Old.md', [para('Stored words')])
+    const reads = holdReads('Old.md')
+    sync.opened()
+    await settle()
+    // As the editor renames: the server moves the file, then the tab follows (T9).
+    files.files.set('New.md', files.files.get('Old.md')!)
+    files.files.delete('Old.md')
+    sync.renamed('Old.md', 'New.md')
+    host.repoint('Old.md', 'New.md')
+    expect(sync.readOnly(a)).toBe(true)
+    reads.release()
+    await settle()
+    expect(a.noteFile).toBe('New.md')
+    expect(sync.readOnly(a)).toBe(false)
+    expect(a.blocks).toEqual([para('File words')])
+    expect(sync.badge('New.md')).toBeNull()
+    a.blocks = [para('Typed at the new name')]
+    changeCards()
+    await settle()
+    expect(files.files.get('New.md')!.content).toBe('Typed at the new name\n')
+    expect(files.files.has('Old.md')).toBe(false)
   })
 })
 

@@ -434,6 +434,21 @@ Test gaps both reviewers found, closed with tests only: removing the two checks 
 
 This is the first review of N4. If the review of N5 flags the notes above low again, the area goes back to the owner.
 
+**The owner on the name a missing card still holds (11 December 2026):** "Probably better to leave it as is now then, unless it becomes an annoyance which I doubt since the user would see 'missing note' and would look to find it anyways". Left as it is; no rule about taken names is added.
+
+#### N5 as built (11 December 2026)
+
+1. Until a note's file has been read for the first time after the board opens, its card cannot be changed: it is read-only as a copy waiting for its file is (`readOnly` in `noteSync.ts`), and the panel shows its File field and word-format buttons greyed out. It shows the words the board stored, can be selected, moved and deleted, and is still the note's card (Add note… on it selects it).
+2. When the read answers, the card shows the file's words and can be changed. A missing file makes it a Missing note, as before. A read that fails is asked again every two seconds while the board names the note.
+3. A note whose words the tab already has (placed by Add note…, linked by Choose file…, made by Turn into note, a copy's new file) can be changed at once.
+4. Nothing else changes, and opening a board still writes nothing.
+
+The tests were written first: on the code before, the typed sentence was replaced by the file's words. The two test gaps of the review are closed: a waiting copy first in stored order never writes its words to the original's file, and Choose file… refuses a note placed on the board while its file was being read.
+
+What building it settled, each small: a note renamed in another tab before its first read is read at its new name; a note card added by an accepted proposal is read-only for the moment until its file is read; alignment, colour, paper and height can be set during that moment, since they change the card and not its words.
+
+Left alone, rare: a rewording accepted in the Proposals panel in the moment before the note's own first read answers is replaced by the file's words (the panel reads the note itself, so Accept is possible then); a note whose file cannot be read stays read-only with nothing shown to say why.
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.

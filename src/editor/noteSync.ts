@@ -8,7 +8,11 @@
  * - S1. Every note a card on the board names is read from its file once (`GET /api/notes/<path>`).
  *   The card then shows the file's words; that changes neither the board's history nor its save
  *   status (a refresh, not an edit). A file that is not there leaves the card "missing" (rule 69): its
- *   last known words, read-only.
+ *   last known words, read-only. Until that first read has answered with the file, the card shows the
+ *   words the board stored and cannot be changed, as a waiting copy cannot (N5): nothing typed is then
+ *   replaced by the read. A read that fails is asked again every two seconds while the board names the
+ *   note. A note whose words the tab already has (`adopt`: Add note…, Choose file…, Turn into note, a
+ *   copy's file) needs no read.
  * - S2. A card whose words differ from its file's (typed into, formatted, an undo or redo) writes them
  *   to the file, changing only the lines touched (`writeNoteMarkdown` over the file as last read, rule
  *   66), against the revision last read. Saves of one note go one at a time, half a second after the
@@ -222,6 +226,8 @@ export interface NoteInfo {
   missing: boolean
   /** The card is a copy whose file is being made: it cannot be edited yet. */
   pending: boolean
+  /** N5: the note's file has not been read yet: the card cannot be edited yet, but it is the note's card. */
+  reading: boolean
   outside: { before: string; after: string; at: number } | null
 }
 
@@ -252,12 +258,21 @@ export class NoteSync {
 
   info(card: { id: string; noteFile: string }): NoteInfo {
     const s = this.notes.get(card.noteFile)
-    return { path: card.noteFile, missing: s?.missing === true, pending: this.pending.has(card.id), outside: s?.outside ?? null }
+    return { path: card.noteFile, missing: s?.missing === true, pending: this.pending.has(card.id), reading: this.unread(card.noteFile), outside: s?.outside ?? null }
   }
 
-  /** The card cannot be typed into: its note is missing (rule 69) or its copy's file is not made yet (S9). */
+  /**
+   * The card cannot be typed into: its note is missing (rule 69), its copy's file is not made yet (S9), or
+   * its note's file has not been read yet (N5).
+   */
   readOnly(card: { id: string; noteFile: string }): boolean {
-    return this.pending.has(card.id) || this.notes.get(card.noteFile)?.missing === true
+    return this.pending.has(card.id) || this.notes.get(card.noteFile)?.missing === true || this.unread(card.noteFile)
+  }
+
+  /** N5: the tab has not had the note's words from its file yet (not read, not adopted) and does not know it missing. */
+  private unread(path: string): boolean {
+    const s = this.notes.get(path)
+    return !s || (s.content === null && !s.missing)
   }
 
   /** The note's notes as badges: missing, or changed outside. */
@@ -699,6 +714,8 @@ export class NoteSync {
     if (this.owned.delete(from)) this.owned.add(to)
     const had = this.named.delete(from)
     if (had) this.named.add(to)
+    // N5: a note renamed before its first read answered is read at its new name (the old one is gone).
+    if (had && this.unread(to)) void this.chain(to, () => this.read(to))
     return had
   }
 

@@ -941,3 +941,177 @@ test('N4.1: Undo and Redo through Add note…, delete, Undo, Redo never leaves t
     },
   )
 })
+
+// =================================================================================================
+// N5: words typed into a note are never replaced by the first reading of its file
+// =================================================================================================
+
+/**
+ * Holds the next GET of the note `file` until `release` is called; `seen` settles once it is held. Later GETs
+ * and saves (PUT) of the note pass at once.
+ */
+async function holdNoteRead(page: Page, file: string): Promise<{ seen: Promise<void>; release: () => void; held: () => number }> {
+  const pathname = `/api/notes/${encodeURIComponent(file)}`
+  let release = () => {}
+  const gate = new Promise<void>((r) => (release = r))
+  let noticed = () => {}
+  const seen = new Promise<void>((r) => (noticed = r))
+  let held = 0
+  let open = true
+  await page.route(
+    (url) => url.pathname === pathname,
+    async (route) => {
+      if (route.request().method() === 'GET' && open && held === 0) {
+        held++
+        noticed()
+        await gate
+      }
+      await route.continue()
+    },
+  )
+  return {
+    seen,
+    release: () => {
+      open = false
+      release()
+    },
+    held: () => held,
+  }
+}
+
+// Holds N5.1, N5.2 and N5.4: while a note's first read is out, its card shows the words the board stored and cannot be
+// opened for typing; when the read answers, the card shows the file's words, opening has written nothing, and typing works.
+test('N5: a note card cannot be typed into until its file is first read, so the read replaces nothing typed', async ({ browser }) => {
+  const pressing = card('card-pressing', { text: 'Matte sleeve', noteFile: 'Pressing notes.md' }, { left: 200, top: 160 })
+  await withNoteOnceBoard(
+    browser,
+    { objects: [pressing], notes: { 'Pressing notes.md': 'Gloss sleeve\n' } },
+    async ({ page, vault, writes, note }) => {
+      await expect(cardEl(page, 'card-pressing')).toContainText('Gloss sleeve')
+      const boardBefore = readBoardOnDisk(vault.folder).text
+      // Open the board again with the note's first read held, as on a slow or cloud-synced folder.
+      const read = await holdNoteRead(page, 'Pressing notes.md')
+      writes.clear()
+      try {
+        await page.reload()
+        await expect(undoButton(page)).toBeVisible({ timeout: APP_READY_MS })
+        await read.seen
+        await expect(cardEl(page, 'card-pressing')).toContainText('Matte sleeve')
+
+        // Double-click to type, as a person would, then pause long enough for the board to save.
+        const at = await centre(page, 'card-pressing')
+        await page.mouse.dblclick(at.x, at.y)
+        await page.waitForTimeout(300)
+        const couldType = (await editorEl(page).count()) > 0
+        if (couldType) {
+          await page.keyboard.press('End')
+          await page.keyboard.type(' typed before the read')
+          await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.id === 'card-pressing' && o.text.includes('typed before the read')))
+        } else {
+          // Enter on the selected card does not open it either.
+          await select(page, 'card-pressing')
+          await page.keyboard.press('Enter')
+          await page.waitForTimeout(300)
+          await expect(editorEl(page)).toHaveCount(0)
+          await expect(cardEl(page, 'card-pressing')).toContainText('Matte sleeve')
+        }
+        // As for a copy waiting for its file: the File field and the word-format buttons are off.
+        await page.mouse.click(EMPTY_CANVAS.x, EMPTY_CANVAS.y)
+        await select(page, 'card-pressing')
+        await expect(fileField(page)).toHaveValue('Pressing notes')
+        await expect(fileField(page)).toBeDisabled()
+        await expect(inspector(page).getByRole('button', { name: 'H1 (Heading 1)', exact: true })).toBeDisabled()
+        // It is still the note's card: Add note… on the note selects it and adds nothing.
+        await page.mouse.click(EMPTY_CANVAS.x, EMPTY_CANVAS.y)
+        await expect.poll(async () => (await readLiveContext(vault)).selectedIds).toEqual([])
+        await page.getByRole('button', { name: 'Add note…', exact: true }).click()
+        const placer = page.getByRole('dialog', { name: 'Add note', exact: true })
+        await expect(placer.getByRole('button', { name: /Pressing notes\.md/ })).toContainText('On this board')
+        await placer.getByRole('button', { name: /Pressing notes\.md/ }).click()
+        await expect(placer).toHaveCount(0)
+        await expect(page.locator('.scene-layer [data-id]')).toHaveCount(1)
+        await expect.poll(async () => (await readLiveContext(vault)).selectedIds).toEqual(['card-pressing'])
+        await expect(undoButton(page)).toBeDisabled()
+        expect(read.held()).toBe(1)
+        read.release()
+
+        await expect(cardEl(page, 'card-pressing')).toContainText(couldType ? 'typed before the read' : 'Gloss sleeve')
+        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        // Nothing typed is lost: words that could be typed are on the card and in the file.
+        if (couldType) {
+          await expect(cardEl(page, 'card-pressing')).toContainText('typed before the read')
+          expect(note('Pressing notes.md')).toContain('typed before the read')
+        }
+        expect(couldType, 'the card could be typed into before its file was read').toBe(false)
+      } finally {
+        read.release()
+      }
+
+      // The card shows the file's words, and opening wrote nothing: no note save, no board save.
+      await expect(cardEl(page, 'card-pressing')).toHaveText('Gloss sleeve')
+      await expect(undoButton(page)).toBeDisabled()
+      expect(writes.noteWrites).toEqual([])
+      expect(writes.boardSaves).toEqual([])
+      expect(readBoardOnDisk(vault.folder).text).toBe(boardBefore)
+      expect(note('Pressing notes.md')).toBe('Gloss sleeve\n')
+
+      // Once read, the File field and the word-format buttons are on again.
+      await expect(fileField(page)).toBeEnabled()
+      await expect(inspector(page).getByRole('button', { name: 'H1 (Heading 1)', exact: true })).toBeEnabled()
+
+      // Once read, typing works and reaches the file and the saved board.
+      await edit(page, 'card-pressing')
+      await page.keyboard.press('End')
+      await page.keyboard.type(' typed after the read')
+      await page.keyboard.press('Escape')
+      await expect(cardEl(page, 'card-pressing')).toContainText('Gloss sleeve typed after the read')
+      await expect.poll(() => note('Pressing notes.md'), { timeout: 15_000 }).toBe('Gloss sleeve typed after the read\n')
+      await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.id === 'card-pressing' && o.text.includes('typed after the read')))
+    },
+  )
+})
+
+// Holds N4.3 (and N4.1): a note placed on the board while Choose file… is still reading it is not linked to the missing
+// card as well: the missing card stays missing and one card shows the note, on screen and in the saved board.
+test('N4.3: a note placed by Add note… while Choose file… reads it stays on one card; the missing card stays missing', async ({ browser }) => {
+  const cardA = card('card-a', { text: 'Last known words of A', noteFile: 'Missing A.md' }, { left: 120, top: 120 })
+  await withNoteOnceBoard(
+    browser,
+    { objects: [cardA], notes: { 'Note C.md': 'Words of C\n' } },
+    async ({ page, vault }) => {
+      await expect(page.locator('.note-badge[data-kind="missing"]')).toHaveText('Missing note')
+      const cardsOfC = page.locator('.scene-layer [data-id]').filter({ hasText: 'Words of C' })
+
+      // Choose file… on the missing card picks Note C.md; its read is held.
+      await select(page, 'card-a')
+      await inspector(page).getByRole('button', { name: 'Choose file…', exact: true }).click()
+      const chooser = page.getByRole('dialog', { name: 'Choose file', exact: true })
+      const read = await holdNoteRead(page, 'Note C.md')
+      try {
+        await chooser.getByRole('button', { name: /Note C\.md/ }).click()
+        await read.seen
+        // Meanwhile Add note… places the same note (its own read is not held).
+        await page.keyboard.press('Escape')
+        await expect(chooser).toHaveCount(0)
+        await page.getByRole('button', { name: 'Add note…', exact: true }).click()
+        const placer = page.getByRole('dialog', { name: 'Add note', exact: true })
+        await placer.getByRole('button', { name: /Note C\.md/ }).click()
+        await expect(placer).toHaveCount(0)
+        await expect(cardsOfC).toHaveCount(1)
+        await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.id !== 'card-a' && o.noteFile === 'Note C.md'))
+      } finally {
+        read.release()
+      }
+
+      // The held read answers: the missing card is not linked to the note the board now shows.
+      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await expect(cardEl(page, 'card-a')).toContainText('Last known words of A')
+      await expect(page.locator('.note-badge[data-kind="missing"]')).toHaveCount(1)
+      await expect(cardsOfC).toHaveCount(1)
+      const saved = readBoardOnDisk(vault.folder).objects
+      expect(saved.find((o) => o.id === 'card-a')?.noteFile).toBe('Missing A.md')
+      expect(saved.filter((o) => o.noteFile === 'Note C.md')).toHaveLength(1)
+      assertNoDuplicateNoteFiles(vault.folder)
+    },
+  )
+})
