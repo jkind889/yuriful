@@ -210,8 +210,8 @@ describe('a note changed outside during a gesture keeps its new words when the g
   })
 })
 
-/** Two cards of one note: one card's edit, once saved, is in every kept scene of the other too. */
-describe('a saved edit of one card of a note reaches its other cards in the kept scenes', () => {
+/** Two cards of one note: one card's edit reaches the other in the step it makes (N3.1), which every kept scene then holds. */
+describe('an edit of one card of a note reaches its other cards in the kept scenes', () => {
   const twin = () => text('twin', 'Short', { left: 400, top: 200, noteFile: NOTE })
   const sceneWords = (scene: Scene, id: string) => (scene.objects.find((o) => o.id === id) as TextRecord | undefined)?.text
   /** Card `note` is typed into, the edit ends, and its save answers. */

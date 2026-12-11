@@ -316,6 +316,15 @@ A test both reviewers asked for: both cards looked at straight after Undo, witho
 - **N3.4 is about this tab's own typing and saves.** When the file changes from outside while a card of the note is open for typing, the note's other cards take the merged words at once, as they do today (N3.8); they are not held back until the edit ends. When the edit ends, every card holds the same words.
 - **N3.3 covers a format set on a whole note card** (a heading level given to a selected card, for one): it changes the note's words, so every card of the note takes it in that step.
 
+**N3 as built (11 December 2026).** One place hands the words round: the editor's `commit`, which every undo step passes, finds a note card whose words differ from its record in the step on screen and gives them to the note's other cards before layout frames are arranged and the step is recorded. The steps that reach it: the end of a text edit, an accepted proposal, a format set on a whole card, Restore of a change made outside. Choose file… and Turn into note take their words from the file and have nothing to hand round; Undo and Redo put back steps in which the cards already agree. The handing round at a save's answer, N2's rewriting of chosen steps and its `where` argument are removed. None of the 24 tests written first needed a change; two were added. What building it settled, each small:
+
+- **While a card is open, only its words are saved.** Without that, a pause save was followed by a second save that wrote another card's old words over the typing.
+- **Two cards of one note changed differently in one step** (only a proposal that rewords both can do it): the card typed into last wins, otherwise the front-most, and every card shows that wording.
+- **A board save made while you type** stores the open card with your typing and the note's other cards with the words they had. Reopening reads the file, so every card then shows the typed words.
+- **Only a board kept in a folder** has notes, so nothing changes for a board kept in the browser.
+
+Left alone: going from one card of a note straight into another, the second edit still compares a change from outside against the file as it was when the first edit began. A change from outside, during the second edit, to a line typed in the first would show as a marked clash and not as a quiet replacement. Nothing is lost.
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.

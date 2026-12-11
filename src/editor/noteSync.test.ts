@@ -222,6 +222,7 @@ describe('S2: typing saves only what changed', () => {
     const b = cardOf('b', 'Pressing notes.md')
     sync.opened()
     await settle()
+    const bBefore = b.blocks
     a.editing = true
     a.blocks = a.blocks.map((blk) => (blk.type === 'paragraph' && JSON.stringify(blk).includes('Last line') ? para('Last line, edited') : blk))
     changeCards()
@@ -231,8 +232,11 @@ describe('S2: typing saves only what changed', () => {
     const saved = files.files.get('Pressing notes.md')!.content
     expect(saved).toBe(RICH.replace('Last line', 'Last line, edited'))
     expect(files.ops('save')).toHaveLength(1)
-    // The other card of the note shows what was written.
-    expect(b.blocks).toEqual(a.blocks)
+    // N3.4, N3.5: the save changes no card. The other card of the note keeps its words while the edit is open
+    // (the step that ends the edit hands them round, in the editor), and is never saved over the typing.
+    expect(b.blocks).toBe(bBefore)
+    await settle()
+    expect(files.ops('save')).toHaveLength(1)
   })
 
   it('flush saves at once', async () => {

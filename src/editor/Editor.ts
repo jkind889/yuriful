@@ -141,11 +141,12 @@ import {
   toFrameRecord,
   toRecord,
 } from './objects.ts'
+import type { TextData } from './objects.ts'
 import type { CardMeasurer } from './sceneLayer.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import type { TextAdapter, TextHost } from './textAdapter.ts'
 import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName, noteNameRefusal, noteRefusalSentence, noteStem, withBlocks } from './noteSync.ts'
-import type { NoteCard } from './noteSync.ts'
+import type { NoteCard, NoteTextSource } from './noteSync.ts'
 import { NoteBadgeOverlay } from './noteBadges.ts'
 import { noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
 import { foldCase } from '../model/vaultNames.ts'
@@ -639,6 +640,8 @@ export class Editor {
   private readonly arranger: FrameArranger
   /** Rule Y47: a new text that joins a layout frame when its first edit ends with words in it, and the point it was pressed at. */
   private joining: { obj: FabricObject; frameId: string; point?: Point } | null = null
+  /** Rule N3: the text typed into since the last step, whose words win when several cards of a note changed. */
+  private typedCard: FabricObject | null = null
   /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
   private wires: FrameWireRecord[] = []
   /**
@@ -717,6 +720,8 @@ export class Editor {
       frameRecords: () => this.frameRecords(),
       commit: (coalesceKey) => this.commit(coalesceKey),
       markDirty: () => {
+        // Rule N3: the card typed into last is the one whose words the step that ends the edit hands round.
+        this.typedCard = this.text.editedTarget() ?? this.typedCard
         this.autosaver.markDirty()
         this.notes?.cardsChanged('edit')
       },
@@ -1129,6 +1134,10 @@ export class Editor {
    */
   private commit(coalesceKey?: string) {
     if (this.applying || !this.editable || this.gesture || this.crop) return
+    // Rule N3: a note card whose words changed in this step hands them to the note's other cards first, so
+    // they are sized (and their layout frames arranged, below) in the same step.
+    this.shareNoteWords()
+    this.typedCard = null
     this.syncCaptions()
     this.dropLooseLayoutFields()
     // Rule Y20: every step is recorded already arranged. No command or gesture arranges by itself.
@@ -1141,6 +1150,50 @@ export class Editor {
     }
     this.notes?.cardsChanged(this.deleting ? 'delete' : 'edit')
     this.syncState()
+  }
+
+  /**
+   * Rule N3 (points 1 to 3): every card of a note on the board carries the same words in every undo step.
+   * Run by `commit`, which every step passes, so no command hands words round by itself: the end of a text
+   * edit, an accepted proposal, a format set on a whole card, Restore, and whatever else changes a note
+   * card's words and records a step. A note card whose words (its note's Markdown) differ from its record
+   * in the step on screen changed in this step; when several did and disagree, the one typed into last
+   * wins (a change from outside merged into the other cards while it was open, N3.8), and otherwise the
+   * front-most. Every other card of that note takes those words, sized as any card whose words change.
+   * A card open for typing keeps its words (N3.4), and a copy still waiting for a file of its own (S9) is
+   * left alone. Nothing here touches a save: the file follows the cards (S2).
+   */
+  private shareNoteWords() {
+    if (!this.notes) return
+    const recorded = new Map<string, TextRecord>()
+    for (const o of this.history.current.objects) if (o.type === 'text' && o.noteFile !== undefined) recorded.set(o.id, o)
+    const byNote = new Map<string, { obj: FabricObject; td: TextData; id: string }[]>()
+    for (const obj of this.canvas.getObjects()) {
+      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
+      const id = idOf(obj)
+      if (!td || td.noteFile === undefined || id === undefined) continue
+      const list = byNote.get(td.noteFile)
+      if (list) list.push({ obj, td, id })
+      else byNote.set(td.noteFile, [{ obj, td, id }])
+    }
+    const edited = this.text.editedTarget()
+    for (const [path, cards] of byNote) {
+      if (cards.length < 2) continue
+      const markdown = (rec: NoteTextSource) => markdownOfBlocks(blocksOfText(rec), rec.font)
+      const changed = cards.filter((c) => {
+        const rec = recorded.get(c.id)
+        return c.obj !== edited && rec !== undefined && rec.noteFile === path && markdown(c.td) !== markdown(rec)
+      })
+      if (changed.length === 0) continue
+      const source = changed.find((c) => c.obj === this.typedCard) ?? changed[changed.length - 1]!
+      const words = markdown(source.td)
+      const doc = readNoteMarkdown(words)
+      for (const c of cards) {
+        if (c === source || c.obj === edited || this.notes.info({ id: c.id, noteFile: path }).pending) continue
+        if (markdown(c.td) === words) continue
+        this.text.showContent(c.obj, contentOfBlocks(noteDocToBlocks(doc, c.td.font), c.td))
+      }
+    }
   }
 
   // ---- frames with layout (docs/agent-canvas-slice-8-plan.md, Step 8b) ------------------------
@@ -5387,7 +5440,7 @@ export class Editor {
         const obj = this.objectById(id)
         if (obj) this.text.mergeIntoEdit(obj, blocks)
       },
-      mapHistory: (pick, fn, where) => this.mapHistoryTexts(pick, fn, where),
+      mapHistory: (pick, fn) => this.mapHistoryTexts(pick, fn),
       persist: () => this.autosaver.markDirty(),
       repoint: (from, to, ids) => {
         if (this.repointCards(from, to, ids)) this.autosaver.markDirty()
@@ -5606,14 +5659,12 @@ export class Editor {
 
   /**
    * A change made outside the history that every kept scene must take (a note's words changed outside,
-   * a note renamed, one card's edit of a note saved and shown on its other cards): every history step,
-   * and the scene an open gesture or crop was begun from, which saves store while it is open and
-   * cancelling puts back. Cancelling then undoes the gesture alone: places and sizes go back, a note
-   * card's words and name stay its file's. With `where`, only the scenes whose texts satisfy it.
+   * a note renamed): every history step, and the scene an open gesture or crop was begun from, which
+   * saves store while it is open and cancelling puts back. Cancelling then undoes the gesture alone:
+   * places and sizes go back, a note card's words and name stay its file's (N1).
    */
-  private mapHistoryTexts(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord, where?: (texts: readonly TextRecord[]) => boolean) {
+  private mapHistoryTexts(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord) {
     const map = (scene: Scene): Scene => {
-      if (where && !where(scene.objects.filter((o): o is TextRecord => o.type === 'text'))) return scene
       let changed = false
       const objects = scene.objects.map((o) => {
         if (o.type !== 'text' || !pick(o)) return o
