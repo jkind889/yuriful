@@ -163,6 +163,30 @@ The seven points above are built. What the implementer settled while building th
 
 Every decision of who owns a card now judges a layout frame by its reach: crop, Fit image, the end of a new text's first edit, the highlight while dragging, the highlight while a file is dragged over, and proposals. A drag, a scale and Align already did.
 
+### After the second reviews of Step 8b (commit e4852d8a, 11 December 2026)
+
+**Step 8b is not done.** Both reviews confirmed what the fix round set out to fix: a photo cropped or fitted below the frame's drawn edge keeps its frame, a tilted note no longer creeps, a picture and its side caption share their place's width, a long word is cut at the column's edge wherever the card is drawn, typed into and pictured, and scaling a mixed selection leaves a member alone. Each of the five breaks named in the brief failed a test. A commit on a board of 400 texts in 20 masonry frames took 1.9 ms against 1.7 ms before.
+
+Three areas were flagged above low for the second review in a row. By the rule for an area flagged twice, nothing more is fixed in them until the owner chooses between simplifying, cutting and fixing again; the options are drawn in [agent-canvas-layout-8b-questions/make.cjs](agent-canvas-layout-8b-questions/make.cjs). Step 8c builds on 8b and waits for that answer.
+
+1. **A new text started inside a layout frame.** First review: it landed at the bottom of the frame. This review: it lands where clicked, but when some unrelated card lies between the frame's cards in the stacking order (any card made after them does), clicking between two cards and typing nothing changes the stacking order and leaves an undo step, and typing then takes two steps. Undoing the typing back to nothing and waiting for a save stores the cards with the room for the empty text still open.
+2. **A note whose words change in its file.** First review: the note grew over the card below and that was saved. This review: the frame is arranged when the words arrive, but an Undo of an earlier step afterwards puts the cards back where they stood for the old words, about 300 units of overlap, on screen and in the save; Redo or any edit puts it right. The same when the note is open for typing as the file changes.
+3. **A picture with a caption snapped to a place along its edge.** First review: a caption beside a picture covered the next column. This review: a side caption with no stored place is right, but a caption snapped off-centre above or below makes the pair wider than its place (225 in a place of 140), and one snapped beside the picture that grows taller than it lies over the card above.
+
+Fixed once, as a rare fault that loses saved words (the one exception to leaving rare faults): **cancelling a drag just after a note's file changed.** Hold a drag, let another card's note file change from outside, and press Esc: the note goes back to its old words on screen, and the next save of that note writes the old words over the file. It was there before layout frames (the commit before the fix round does the same). Cancelling a drag must put back positions only; a note's words follow its file, as they do through Undo.
+
+Dismissed as rare, for Known limits:
+
+- Typing several more lines into a tilted note in Masonry: the box around a tilted note grows wider as it grows taller, so the next column's photo can lie over part of the text until you finish typing, when the note is fitted again. Not chosen: drawing the card being typed into above its neighbours.
+- Turning a selection that holds a card of a layout frame and a loose thing: when the turn carries the card's middle out of the frame's reach, the card leaves the frame.
+- Scaling such a selection far enough shows the frame as losing its card, and the card stays. A note at the largest letter size in the selection stops the loose things from growing.
+- A wide picture with a narrow side caption in a place about as narrow as places go: the picture's size settles over three more edits, each an undo step.
+- A card with a word longer than its column, in a frame switched back to Freeform: the height stored for readers stays the tall one until that text next changes.
+- A card dragged out of a layout frame keeps its stored width until the board is reopened; the next save after that stores the width of its longest word, as for any card made by a click.
+- A loose photo lying over a layout frame's reach joins that frame when it is cropped or fitted, as it would join an ordinary frame it lies over.
+
+Not from this step: `e2e/links.spec.ts:132` fails about one run in thirty with a Shift+ArrowRight selection that collapses. It failed 2 of 72 runs on the commit before the fix round and 1 of 96 on this one.
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.
