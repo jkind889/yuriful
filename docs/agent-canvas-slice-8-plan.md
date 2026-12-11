@@ -224,6 +224,58 @@ Dismissed as rare, for Known limits:
 
 Not from this step: `e2e/links.spec.ts:132` fails about one run in thirty with a Shift+ArrowRight selection that collapses. It failed 2 of 72 runs on the commit before the fix round and 1 of 96 on this one.
 
+### The owner's answer: the simpler way in all four areas (11 December 2026)
+
+Asked which of simpler, cut and fix again in each of the four areas above, the owner answered "Go with the simpler option for all 4". The rules below make each exact. Where one replaces an earlier rule it says so; the earlier rule's text above is left as the record of what was built first. The three layout areas are one fix round of Step 8b; the notes are a fix round of their own, after it, because both edit `src/editor/Editor.ts`.
+
+#### Y47. A text started inside a layout frame joins it when its first edit ends
+
+Replaces the timing in Y42 and Y43 for a new text (which frame and which place are unchanged), and the fix round's "while the new text is still empty it is not on the board, so a step recorded meanwhile is arranged without it".
+
+1. A press of the Text tool inside the reach of a layout frame that is the front-most frame under the press starts a new text at the point pressed, exactly as a press on the open canvas does: the same box, the same width, drawn over the cards.
+2. Until its first edit ends it belongs to no frame. It is not in the frame's order, no card moves or changes size for it whatever is typed, and Y22 does not apply to it.
+3. When its first edit ends with words in it, it joins that frame at the place `dropAt` gives for the point pressed (in masonry the column it names), takes the size the frame gives it (Y21, L5), and the other cards make room. All of that is one undo step, and the only one the new text makes: Undo takes the text away and closes the room, Redo brings both back.
+4. When its first edit ends with nothing in it (a click elsewhere, Esc, another tool), nothing has changed: no card, no undo step, the same stacking order, the same saved board, and the board is not marked as changed.
+5. The frame is the one the press chose, also when the box of the text, grown by typing, has its middle outside that frame's reach. If that frame is no longer a layout frame on the board when the edit ends, the text is owned as any new text is.
+6. What a save made during the first edit stores is what it stores for a new text started on the open canvas.
+7. Nothing else changes: a text started in a freeform frame or outside every frame, and a later edit of a text that is already a member (Y22).
+
+The code that kept an empty member out of arranging is removed, not kept beside this.
+
+#### Y48. After Undo, Redo and a cancelled gesture, layout frames are arranged again
+
+Replaces the last sentence of Y32 ("Undo and redo restore snapshots and arrange nothing"). The owner was told this replaces a settled rule when the choice was put.
+
+1. Undo and Redo put back the board of the step they go to: which cards there are, the order of each layout frame's cards, their columns and spans, and everything outside layout frames exactly as recorded.
+2. Then every layout frame is arranged, as when a board opens (Y31): no undo step of its own, and the steps that can be redone are kept.
+3. Because every step is recorded arranged (Y20) and arranging twice changes nothing (Y14), this moves nothing unless something that is not in the history changed since the step was recorded: a note's words, which follow its file (N1), or a font that has loaded since. So Undo of a drag, a reorder, a join, a leave, a frame resize or a change of layout puts back exactly what was there.
+4. What is then on screen is what is saved and what the next step starts from.
+5. The same after Esc, a lost window or the board going read-only cancels a gesture: everything is put back (the first sentence of Y32 stands), then layout frames are arranged the same way. This closes the case left alone under N1, a note that grew during a gesture that was then cancelled.
+
+#### Y49. In a layout frame a caption sits square to its picture
+
+1. While its picture belongs to a layout frame, a caption is placed as a caption with no snapped place is: under or over the picture it is the picture's width and lines up with it; beside the picture it starts level with the picture's top. `captionSide` still says which side.
+2. `captionPosition` stays in the record untouched and is not used while the picture is in a layout frame: not in measuring (Y21, Y46), arranging, drawing, pressing, the frame's preview or the pictures an agent asks for.
+3. Picture and caption take one place, never wider than it (Y21, Y46). A caption beside a picture that is taller than the picture makes the place as tall as the caption: the next card starts below the taller of the two, and nothing of the pair lies over the card above.
+4. When the picture stops belonging to a layout frame (dragged out, Y25; its frame deleted, Y28; layout turned off, Y17), the caption goes back to its snapped place in the same step. This is the one thing that moves when layout is turned off (Y17 otherwise stands).
+5. Dragging a caption in a layout frame still chooses its side. The place along the edge where it is dropped is stored as it is today and used when the picture leaves.
+6. Arranging twice changes nothing, captions included (Y14).
+
+#### N3. Every card of a note carries the same words in every undo step
+
+Replaces N2. N1 stands.
+
+1. When an edit of a note card ends with its words changed, every other card of that note on the board takes those words in the same undo step. Undo takes every card of the note back together and Redo forward together, straight away, with no save to wait for.
+2. That step sizes those cards as a card is sized when its words change, and arranges the layout frames holding them (Y20).
+3. Any other step that changes a note card's words does the same in that step (an accepted proposal that changes them is one; the implementer lists every such place from the code).
+4. While an edit is open, the note's other cards keep the words they had. A save made during a pause in typing writes the file and changes no card.
+5. The answer to a save hands nothing round. The code that did (N2's rewriting of chosen undo steps when a save answers) is removed.
+6. Going from one card of a note straight into another: the first edit ends first, so the second card opens holding the first card's words, and typing nothing in it changes nothing and writes nothing new to the file.
+7. Finishing an edit in a second card while the first card's save is still out: the words of the edit that ended last are what every card, the file and the history end with. Nothing typed is lost.
+8. Words changed in the file from outside still go to every card and every kept scene as they do today (N1), and merge into a card open for typing as they do today.
+
+A test both reviewers asked for: both cards looked at straight after Undo, without waiting for a save. Rewriting every undo step must fail a test.
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.
