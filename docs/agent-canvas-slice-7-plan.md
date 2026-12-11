@@ -319,6 +319,10 @@ The re-reviews of the fix round (commits 9961e73d and b7c33e71; Sol and Astra, 1
 
 - **At any zoom other than 100% the dashed curve of a proposed wire differs in shape from the wire Accept gives,** by up to about 8 px, the ends in place. Medium: a view is seldom at exactly 100%, so most proposed wires are looked at this way. The limits on the curve's handles were applied in board units for the preview and in screen units for the real wire. **W2. The dashed curve is the curve the canvas would draw for the same two boxes at the present view:** each end's box is taken to the screen first and the one curve function is applied to that.
 
+**Step 7c is done** (commit 7d4687b4, W2 built; third reviews by Sol and Astra, 11 December 2026, nothing above low). The dashed curve and the accepted wire matched within 0.011 px in every view tried, from 5% to 800% zoom, panned, and while panning and zooming with the proposal pending (121 combinations in one review). Putting the old curve back failed four unit tests and the browser test. Dismissed, for the styling pass: the middle of a mark with two or three digits sits 1.3 to 4.5 px to the right of a vertical wire, because the mark is placed by its corner. A test to add with Step 7d: the mark's place on a wire between perpendicular edges (the old way of finding the middle passed every committed test, since for opposite edges both ways give the same point).
+
+Two names the tests of Step 7d are written against, chosen by the coordinator: the panel is found as the `complementary` landmark named `Proposals`, and the dot on the Boards button is an element inside it carrying `data-dot`.
+
 The note fault an Accept reached is recorded, with what its reviews found, in the Slice 8 plan ("After the reviews of that fix"); it is a matter of notes, not of proposals, and waits for the owner there.
 
 Dismissed as rare, for Known limits at the end of the slice:
