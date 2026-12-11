@@ -30,6 +30,12 @@ import {
   rectFromDrag,
 } from '../model/frames.ts'
 import type { Box } from '../model/frames.ts'
+import { dropAt, shownColumns } from '../model/frameLayout.ts'
+import type { Dragged, FrameLayout } from '../model/frameLayout.ts'
+import { dropMovesNothing, orderAfterDrop } from '../model/frameLayoutDrop.ts'
+import { readingOrderOf } from '../model/reading/order.ts'
+import { DEFAULT_COLUMNS, FrameArranger, MAX_COLUMNS, MIN_COLUMNS, arrangedLayoutOf, layoutFrameOf } from './frameArrange.ts'
+import type { ArrangedLayout, Standing } from './frameArrange.ts'
 import { FRAME_EDGES, draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, portPosition, pruneWires, sameWireEndpoints, wireCurve } from '../model/wires.ts'
 import { collectFrameDestinations } from '../model/frameDestinations.ts'
 import type { FrameDestination } from '../model/frameDestinations.ts'
@@ -105,6 +111,8 @@ import {
   centerOf,
   createFrameProxy,
   createProxy,
+  frameColumnsOf,
+  frameLayoutOf,
   frameNameOf,
   hasResidualScale,
   idOf,
@@ -112,16 +120,22 @@ import {
   isFrame,
   isImage,
   isLocked,
+  itemColumnOf,
   newId,
   ownerOf,
   setCaption,
+  setFrameColumns,
+  setFrameLayout,
   setFrameName,
+  setItemLayout,
+  setLayoutHandles,
   setImageCrop,
   setImageElement,
   setLocked,
   setOwner,
   shownCropOf,
   setTextData,
+  spanOf,
   textDataOf,
   toFrameRecord,
   toRecord,
@@ -205,8 +219,22 @@ export interface SelectionInfo {
   wire: WireInfo | null
   /** Only for a single selected frame: visual wires attached to it. */
   frameWires: readonly FrameWireSummary[] | null
+  /** Only for a single selected frame: its layout control and Columns stepper (rules Y19, Z3, L3, Y41). */
+  frameLayout: FrameLayoutInfo | null
   /** Slice 5: the note of the one selected text, on a board kept in a folder; null otherwise. */
   note: NoteSelectionInfo | null
+}
+
+/** What the layout control of the one selected frame shows. */
+export interface FrameLayoutInfo {
+  /** The stored layout; null for a freeform frame. */
+  layout: FrameLayout | null
+  /** The number of columns set (Y41: the number set, not the number showing). */
+  columns: number
+  /** The − can lower it (M6). */
+  canFewer: boolean
+  /** The + can raise it: below the most, and one more column would show (L3). */
+  canMore: boolean
 }
 
 /** What the selection panel shows of notes for the one selected text (N16, N19, N20). */
@@ -331,6 +359,10 @@ interface Gesture {
   captionSnap?: CaptionSnapPreview
   /** A drag: the unselected members and captions that follow it. */
   carry?: Carry
+  /** A transform: every layout frame as it stood when it began (rule L1). */
+  standing?: Map<string, Standing>
+  /** A transform's release, in scene coordinates: where a drop lands (rules Y23, Y26). */
+  release?: Point
   /**
    * The Frame tool, or the Text tool (`tool: 'text'`): the rectangle being drawn, in scene
    * coordinates.
@@ -491,6 +523,8 @@ interface StagedImport {
   records: ImageRecord[]
   fromPaste: boolean
   selectionEpoch: number
+  /** Where the files arrived, in scene coordinates, when they arrived at a point (rule Y43). */
+  point?: Point
 }
 
 /**
@@ -575,6 +609,8 @@ export class Editor {
   private deleting = false
   /** What draws the board: the scene layer under the canvas, kept in step with the canvas's proxies. */
   private readonly scene: DomScene
+  /** Keeps layout frames arranged (rule Y20). */
+  private readonly arranger: FrameArranger
   /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
   private wires: FrameWireRecord[] = []
   /**
@@ -629,7 +665,12 @@ export class Editor {
     })
     // The scene layer listens to the canvas before anything else does, so it follows each change
     // before the editor reacts.
-    this.scene = new DomScene(this.canvas, host, this.assets, { measurer: options.measurer, gestureActive: () => this.gesture !== null })
+    this.scene = new DomScene(this.canvas, host, this.assets, {
+      measurer: options.measurer,
+      gestureActive: () => this.gesture !== null,
+      // Rule Y31: cards laid out again (a late font load) arrange the layout frames again, after the layer has finished.
+      cardsLaidOut: () => queueMicrotask(() => this.rearrangeLaidOut()),
+    })
     const textHost: TextHost = {
       canvas: this.canvas,
       editable: () => this.editable,
@@ -662,8 +703,23 @@ export class Editor {
       shownHistory: () => ({ canUndo: this.state.canUndo, canRedo: this.state.canRedo }),
       openLinkPicker: () => this.openLinkPicker(),
       followsLinkClick: (opt) => this.followsLinkClick(opt),
+      keepsOwner: (obj) => this.arranger.layoutFrameOfItem(obj) !== undefined,
+      cardResized: (obj) => this.layoutCardResized(obj),
     }
     this.text = new DomTextAdapter(textHost, this.scene)
+    this.arranger = new FrameArranger({
+      objects: () => this.canvas.getObjects(),
+      captionFor: (image) => this.captionFor(image),
+      setWrapWidth: (text, width) => this.text.setWrapWidth(text, width),
+      syncCard: (text) => this.scene.syncCard(text),
+      placeCaption: (caption, image) => {
+        const rec = toRecord(caption)
+        const parent = toRecord(image)
+        if (rec?.type === 'text' && parent?.type === 'image') this.positionCaption(caption, image, rec, parent)
+      },
+      isBlank: (obj) => this.text.isBlank(obj),
+      isEdited: (obj) => this.text.editedTarget() === obj,
+    })
 
     this.feedback = new FeedbackLayer(new EdgePan(this.canvas, host, (dx, dy) => {
       const vp = this.getViewport()
@@ -830,6 +886,8 @@ export class Editor {
         this.enterReadOnly(outcome.message) // surfaced by a persistent banner
         break
     }
+    // Rule Y31, decision 3: layout frames are arranged on screen as the board opens; nothing is written or marked changed.
+    this.arrangeLayouts()
     this.history.reset(this.snapshot())
     // Rule O3: the strip, over the new empty board the folder's own load gave. Not over one that
     // opened read-only, nor (O10) over a board the load brought back: another tab copied first.
@@ -1029,6 +1087,9 @@ export class Editor {
   private commit(coalesceKey?: string) {
     if (this.applying || !this.editable || this.gesture || this.crop) return
     this.syncCaptions()
+    this.dropLooseLayoutFields()
+    // Rule Y20: every step is recorded already arranged. No command or gesture arranges by itself.
+    this.arrangeLayouts()
     if (this.history.push(this.snapshot(), coalesceKey)) {
       this.autosaver.markDirty()
       // T7: a line offering Undo offers it for the last step only.
@@ -1036,6 +1097,222 @@ export class Editor {
     }
     this.notes?.cardsChanged(this.deleting ? 'delete' : 'edit')
     this.syncState()
+  }
+
+  // ---- frames with layout (docs/agent-canvas-slice-8-plan.md, Step 8b) ------------------------
+
+  /**
+   * Rule Y20: puts the cards of every layout frame in their places (Y21: texts wrapped to their slot,
+   * images scaled to it, captions placed again), and stores the column each masonry place reports (M4).
+   * Arranging an arranged board changes nothing (Y14). `include`: a new blank text that takes its
+   * place before it is typed into. A multi-selection holding a card that moves is formed again around
+   * it. True when anything moved.
+   */
+  private arrangeLayouts(include: FabricObject | null = null): boolean {
+    const plans = this.arranger.plan(include)
+    const moving = plans.filter((plan) => this.arranger.changes(plan))
+    if (moving.length === 0) return false
+    const active = this.canvas.getActiveObject()
+    const regroup = active instanceof ActiveSelection && plans.some((plan) => active.getObjects().includes(plan.obj) || (plan.caption !== undefined && active.getObjects().includes(plan.caption)))
+    const members = regroup ? active.getObjects().slice() : []
+    const epoch = this.selectionEpoch
+    if (regroup) this.canvas.discardActiveObject() // members take their absolute places
+    this.arranger.apply(plans)
+    if (regroup) {
+      this.selectByIds(members)
+      this.selectionEpoch = epoch
+    }
+    this.canvas.requestRenderAll()
+    return true
+  }
+
+  /** Rule Y44: an item that belongs to no frame carries neither `span` nor `column`. Removed in the step in which it left. */
+  private dropLooseLayoutFields() {
+    for (const o of this.canvas.getObjects()) {
+      if (isFrame(o) || ownerOf(o) !== undefined) continue
+      if (spanOf(o) !== undefined || itemColumnOf(o) !== undefined) setItemLayout(o, { span: undefined, column: undefined })
+    }
+  }
+
+  /**
+   * Rule Y31, second sentence: the cards were laid out again (a late font load), so the layout frames are
+   * arranged again, under the same conditions (no gesture), with no history step: the step on screen
+   * becomes what was arranged, as the board's first step does when it opens (decision 3). While a text is
+   * typed into, only the places change; the step that ends the edit holds them.
+   */
+  private rearrangeLaidOut() {
+    if (this.disposed || !this.live || this.gesture || this.applying || this.crop) return
+    const typing = this.text.editedTarget()
+    if (!this.arrangeLayouts() || typing) return
+    const next = this.snapshot()
+    const current = this.history.current
+    if (!sceneEqual(next, current)) this.history.map((scene) => (scene === current ? next : scene))
+  }
+
+  /** Rule Y22: a card typed into grows, and the cards after it move, with no history step. */
+  private layoutCardResized(obj: FabricObject) {
+    if (!this.editable || this.busy || this.crop || this.applying) return
+    if (!this.arranger.layoutFrameOfItem(obj)) return
+    this.arrangeLayouts()
+  }
+
+  /** Rule Y29: a card of a frame that keeps it arranged shows no size handles. */
+  private applyLayoutHandles() {
+    const arranged = new Set(this.arranger.layoutFrames().map((f) => idOf(f)))
+    for (const o of this.canvas.getObjects()) if (!isFrame(o)) setLayoutHandles(o, arranged.has(ownerOf(o)))
+  }
+
+  /**
+   * Puts `order` (things on the canvas) into that order within the stack places they already hold, as
+   * Y16 does. Everything else stays in its place.
+   */
+  private restackWithin(order: readonly FabricObject[]) {
+    const all = this.canvas.getObjects()
+    const slots = order.map((o) => all.indexOf(o)).sort((a, b) => a - b)
+    if (slots.some((i) => i < 0) || order.every((o, k) => all[slots[k]!] === o)) return
+    const next = all.slice()
+    slots.forEach((slot, k) => {
+      next[slot] = order[k]!
+    })
+    const active = this.canvas.getActiveObject()
+    const regroup = active instanceof ActiveSelection ? active.getObjects().slice() : null
+    const epoch = this.selectionEpoch
+    if (regroup) this.canvas.discardActiveObject()
+    next.forEach((o, index) => {
+      if (this.canvas.getObjects()[index] !== o) this.canvas.moveObjectTo(o, index)
+    })
+    if (regroup) {
+      this.selectByIds(regroup)
+      this.selectionEpoch = epoch
+    }
+  }
+
+  /**
+   * The frames as ownership judges them (rules Y13, Y23, Y25, L1): a layout frame by its reach as it
+   * stood (`standing`), unless it is transformed itself; any other frame by its rectangle.
+   */
+  private framesByReach(frames: readonly FrameRecord[], standing: ReadonlyMap<string, Standing>, transformed: ReadonlySet<string> = NO_FRAMES): FrameRecord[] {
+    return frames.map((f) => {
+      const s = standing.get(f.id)
+      return s && !transformed.has(f.id) ? { ...f, left: s.reach.left, top: s.reach.top, width: s.reach.width, height: s.reach.height } : f
+    })
+  }
+
+  /**
+   * Rules Y23, Y24, Y43, M8: things that arrived in a layout frame at `point` go in at the place `dropAt`
+   * gives (in masonry, remembering the column it names). Without a point they stay where the stack puts
+   * them, after the rest, and are dealt (M9). `arrived`: in their stacking order.
+   */
+  private placeArrivals(frameId: string, arrived: readonly FabricObject[], standing: Standing, point: Point | undefined) {
+    if (!point || arrived.length === 0) return
+    const drop = dropAt(standing.frame, standing.settings, standing.placed, point, { ids: [] })
+    const members = this.arranger.members(frameId)
+    const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
+    const others = members.filter((o) => !arrived.includes(o)).map((o) => idOf(o) ?? '')
+    const order = orderAfterDrop(others, arrived.map((o) => idOf(o) ?? ''), drop)
+    for (const o of arrived) setItemLayout(o, { column: drop.column })
+    this.restackWithin(order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])))
+  }
+
+  /**
+   * Rules Y23, Y26, L1, L2, L4: cards dragged and let go at `point` in a layout frame they belong to now
+   * take the place `dropAt` gives against the frame as it stood when the drag began. A drop after which
+   * every card stands where it stood, remembering the column it remembered, changes nothing (Y26).
+   */
+  private dropIntoLayouts(base: Scene, members: readonly FabricObject[], standing: ReadonlyMap<string, Standing>, point: Point, transformed: ReadonlySet<string>) {
+    const cards = members.filter((m) => !isFrame(m) && !captionOf(m))
+    const frames = new Set<string>()
+    for (const m of cards) {
+      const owner = ownerOf(m)
+      if (owner !== undefined && standing.has(owner) && !transformed.has(owner)) frames.add(owner)
+    }
+    const remembered = new Map(base.objects.map((rec) => [rec.id, rec.column]))
+    for (const frameId of frames) {
+      const s = standing.get(frameId)!
+      const all = this.arranger.members(frameId)
+      const byId = new Map(all.map((o) => [idOf(o) ?? '', o]))
+      const dropped = all.filter((o) => cards.includes(o))
+      const ids = dropped.map((o) => idOf(o) ?? '')
+      const stood = new Set(s.placed.map((p) => p.id))
+      const single = dropped.length === 1 ? dropped[0]! : undefined
+      const wide = single !== undefined && spanOf(single) === 2 && stood.has(idOf(single) ?? '')
+      const dragged: Dragged = { ids: ids.filter((id) => stood.has(id)), ...(wide && { span: 2 as const, middle: centerOf(single).x }) }
+      const drop = dropAt(s.frame, s.settings, s.placed, point, dragged)
+      const others = all.filter((o) => !dropped.includes(o)).map((o) => idOf(o) ?? '')
+      const order = orderAfterDrop(others, ids, drop)
+      const columns = new Map(all.map((o) => [idOf(o) ?? '', itemColumnOf(o)]))
+      if (drop.column !== undefined) for (const id of ids) columns.set(id, drop.column)
+      const pieces = new Map(all.map((o) => [idOf(o) ?? '', { id: idOf(o) ?? '', aspect: 1, ...(spanOf(o) === 2 && { span: 2 as const }) }]))
+      if (ids.every((id) => stood.has(id)) && dropMovesNothing(s.frame, s.settings, s.placed, order, pieces, columns, remembered)) continue
+      if (drop.column !== undefined) for (const o of dropped) setItemLayout(o, { column: drop.column })
+      this.restackWithin(order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])))
+    }
+  }
+
+  /** The one selected frame, when a layout command may change it (rule Y19); null otherwise. */
+  private layoutTarget(): FabricObject | null {
+    if (!this.editable || this.busy || this.crop) return null
+    const active = this.canvas.getActiveObject()
+    return active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) ? active : null
+  }
+
+  /**
+   * The layout control (rules Y16 to Y19, M3, M7): `null` is Freeform. Turning layout on from Freeform
+   * puts the frame's cards in reading order within the stack places they hold, with no remembered
+   * column; switching from another layout keeps the order and the columns; turning it off removes the
+   * field and every remembered column and moves nothing. One undo step. Nothing before the board has
+   * loaded, on a read-only board, on a locked frame, mid-gesture or mid-crop; a text edit is finished
+   * first.
+   */
+  chooseLayout(layout: ArrangedLayout | null) {
+    if (!this.layoutTarget()) return
+    this.finishEditing()
+    const frame = this.layoutTarget()
+    const frameId = frame ? idOf(frame) : undefined
+    if (!frame || frameId === undefined) return
+    const current = frameLayoutOf(frame)
+    if ((current ?? null) === layout) return
+    const members = this.arranger.members(frameId)
+    if (layout === null) {
+      setFrameLayout(frame, undefined)
+      for (const o of this.canvas.getObjects()) if (ownerOf(o) === frameId) setItemLayout(o, { column: undefined })
+    } else {
+      if (current === undefined) {
+        const order = readingOrderOf(this.getDoc())(members.map((o) => idOf(o) ?? ''))
+        const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
+        for (const o of members) setItemLayout(o, { column: undefined })
+        this.restackWithin(order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])))
+      }
+      setFrameLayout(frame, layout)
+    }
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  /**
+   * The Columns stepper of a masonry frame (rules Z3, M6, L3): raised, nothing changes column and the new
+   * column is empty; lowered, every card forgets its column and all are dealt again. The + stops at 8 and
+   * while one more column would not show. One undo step, under the guards of the layout control.
+   */
+  changeColumns(delta: 1 | -1) {
+    if (!this.layoutTarget()) return
+    this.finishEditing()
+    const frame = this.layoutTarget()
+    const frameId = frame ? idOf(frame) : undefined
+    if (!frame || frameId === undefined || arrangedLayoutOf(frame) !== 'masonry') return
+    const info = this.frameLayoutInfo(frame)
+    if (!(delta > 0 ? info.canMore : info.canFewer)) return
+    if (delta < 0) for (const o of this.canvas.getObjects()) if (ownerOf(o) === frameId) setItemLayout(o, { column: undefined })
+    setFrameColumns(frame, info.columns + delta)
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  private frameLayoutInfo(frame: FabricObject): FrameLayoutInfo {
+    const columns = frameColumnsOf(frame) ?? DEFAULT_COLUMNS
+    const rect = layoutFrameOf(frame)
+    const fits = rect !== null && shownColumns(rect.width, columns + 1) === columns + 1
+    return { layout: frameLayoutOf(frame) ?? null, columns, canFewer: columns > MIN_COLUMNS, canMore: columns < MAX_COLUMNS && fits }
   }
 
   /** The first caption in back-to-front order is the one that claims the image. */
@@ -1168,9 +1445,27 @@ export class Editor {
     return out
   }
 
-  /** Rule O4: content that has just been created belongs to the front-most frame its centre is inside. */
-  private ownerForNew(obj: FabricObject): string | undefined {
-    return ownerAfterManipulation(undefined, centerOf(obj), this.frameRecords(), NO_FRAMES)
+  /**
+   * Rule O4: content that has just been created belongs to the front-most frame its centre is inside,
+   * a layout frame judged by its reach (rule Y13) as it stands (`standing`, taken before the content was added).
+   */
+  private ownerForNew(obj: FabricObject, standing: ReadonlyMap<string, Standing> = this.arranger.standingAll()): string | undefined {
+    return ownerAfterManipulation(undefined, centerOf(obj), this.framesByReach(this.frameRecords(), standing), NO_FRAMES)
+  }
+
+  /**
+   * The front-most frame at a point, when it is a layout frame (judged by its reach as it stands);
+   * undefined when that frame is any other or there is none.
+   */
+  private layoutFrameAt(point: Point, standing: ReadonlyMap<string, Standing>): string | undefined {
+    const frames = this.framesByReach(this.frameRecords(), standing)
+    const front = ownerAfterManipulation(undefined, point, frames, NO_FRAMES)
+    return front !== undefined && standing.has(front) ? front : undefined
+  }
+
+  /** Decision 5: whether a selection holds a card of a frame that keeps it arranged. */
+  private holdsLayoutCard(objs: readonly FabricObject[]): boolean {
+    return objs.some((o) => this.arranger.layoutFrameOfItem(o) !== undefined)
   }
 
   /** Canvas ids split into the two z-bands, each back to front. */
@@ -1216,6 +1511,7 @@ export class Editor {
         textBlocks: null,
         textLinks: null,
         note: null,
+        frameLayout: null,
         wire: {
           id: wire.id,
           fromFrameId: wire.fromFrameId,
@@ -1270,7 +1566,8 @@ export class Editor {
         backward: !locked && canReorderLayered(order, ids, 'backward'),
         back: !locked && canReorderLayered(order, ids, 'back'),
       },
-      layout: layoutItems.length < 2 ? null : { spaceX: layoutOffsets(bounds, 'space-x') !== null, spaceY: layoutOffsets(bounds, 'space-y') !== null },
+      // Decision 5: align and distribute are off for a selection that holds a card of a layout frame.
+      layout: layoutItems.length < 2 || this.holdsLayoutCard(objs) ? null : { spaceX: layoutOffsets(bounds, 'space-x') !== null, spaceY: layoutOffsets(bounds, 'space-y') !== null },
       image: isImage(single) ? this.imageInfo(single, locked) : null,
       caption: {
         edit: isImage(single) ? (attached ? 'edit' : 'add') : null,
@@ -1289,6 +1586,7 @@ export class Editor {
       textLinks: this.text.isText(single) && textDataOf(single)?.noteFile === undefined ? this.text.linkInfo(single) : null,
       wire: null,
       frameWires,
+      frameLayout: frame ? this.frameLayoutInfo(frame) : null,
       note: this.noteSelection(single, locked),
     }
   }
@@ -1326,6 +1624,7 @@ export class Editor {
   }
 
   private syncState() {
+    this.applyLayoutHandles()
     const active = this.canvas.getActiveObject()
     const wasEditing = this.state.editingText
     const wasCropping = this.state.cropping
@@ -1442,7 +1741,8 @@ export class Editor {
       // Caret and text-selection presses inside an editing textbox stay on the text path.
       if (this.text.isEditing(target)) return
       this.clearFeedback()
-      const g: Gesture = { id: ++this.gestureSeq, kind: 'transform', base: this.snapshot(), transform }
+      // Rule L1: every layout frame as it stands now, against which a drop and its reach are judged.
+      const g: Gesture = { id: ++this.gestureSeq, kind: 'transform', base: this.snapshot(), transform, standing: this.arranger.standingAll() }
       if (transform.action === 'drag') g.carry = this.collectFollowers(target)
       this.gesture = g
       if (transform.action === 'drag') this.feedback.edgePan.start(transform)
@@ -1543,6 +1843,10 @@ export class Editor {
         if (transform !== undefined && transform === g.transform && g.kind === 'transform') {
           const snap = this.feedback.captionSnap
           if (snap && this.getPrefs().captionSnap && e && !suppressesSnap(e)) g.captionSnap = snap
+          if (e && typeof (e as MouseEvent).clientX === 'number') {
+            const at = this.canvas.getScenePoint(e)
+            g.release = { x: at.x, y: at.y }
+          }
           g.kind = 'settling'
           const id = g.id
           queueMicrotask(() => this.settle(id))
@@ -1795,7 +2099,7 @@ export class Editor {
     if (g.captionSnap && this.getPrefs().captionSnap && this.text.isText(target)) {
       members[0] = this.attachSnappedCaption(target, g.captionSnap)
     } else this.detachTransformedCaptions(g.base, members)
-    this.applyOwnership(g.base, members)
+    this.applyOwnership(g.base, members, g.standing, transform.action === 'drag' ? (g.release ?? centerOf(target)) : undefined)
   }
 
   private attachSnappedCaption(text: FabricObject, snap: CaptionSnapPreview): FabricObject {
@@ -1874,18 +2178,28 @@ export class Editor {
    *    (and that were not transformed with it) become loose. They are never transferred.
    * A frame never gains a member by being moved, resized or drawn. Followers and
    * everything stationary keep their owner.
+   *
+   * A layout frame (Slice 8) is judged by its reach as it stood when the gesture began (`standing`,
+   * rules Y13, L1), never releases a member a resize leaves outside it (Y27), and a drag let go at
+   * `drop` puts what it dragged in at its place there (Y23, Y26). An item that changes frame loses its
+   * `span` and `column` (Y44).
    */
-  private applyOwnership(base: Scene, members: readonly FabricObject[]) {
+  private applyOwnership(base: Scene, members: readonly FabricObject[], standing: ReadonlyMap<string, Standing> = this.arranger.standingAll(), drop?: Point) {
     const now = this.snapshot()
     if (sceneEqual(now, base)) return
     const transformed = new Set(members)
     const coTransformed = new Set<string>()
     for (const m of members) if (isFrame(m)) coTransformed.add(idOf(m) ?? '')
 
+    const frames = this.framesByReach(now.frames, standing, coTransformed)
+    const owners = new Map(base.objects.map((rec) => [rec.id, rec.frameId]))
     for (const m of members) {
-      if (!isFrame(m) && !captionOf(m)) setOwner(m, ownerAfterManipulation(ownerOf(m), centerOf(m), now.frames, coTransformed))
+      if (isFrame(m) || captionOf(m)) continue
+      setOwner(m, ownerAfterManipulation(ownerOf(m), centerOf(m), frames, coTransformed))
+      if (ownerOf(m) !== owners.get(idOf(m) ?? '')) setItemLayout(m, { span: undefined, column: undefined })
     }
     for (const id of coTransformed) {
+      if (standing.has(id)) continue // Y27: a layout frame keeps every member, whatever a resize leaves outside it
       const before = base.frames.find((f) => f.id === id)
       const after = now.frames.find((f) => f.id === id)
       if (!before || !after || (before.width === after.width && before.height === after.height)) continue
@@ -1893,6 +2207,7 @@ export class Editor {
       const released = new Set(membersToRelease(after, rest.map((o) => ({ id: idOf(o) ?? '', centre: centerOf(o) }))))
       for (const o of rest) if (released.has(idOf(o) ?? '')) setOwner(o, undefined)
     }
+    if (drop) this.dropIntoLayouts(base, members, standing, drop, coTransformed)
   }
 
   /**
@@ -2038,10 +2353,10 @@ export class Editor {
     }
     this.stagedImports = waiting
     for (const batch of ready) {
-      this.applyImport(
-        batch.records,
-        batch.fromPaste ? { fromPaste: true, preserveSelection: batch.selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() } : undefined,
-      )
+      this.applyImport(batch.records, {
+        ...(batch.fromPaste && { fromPaste: true, preserveSelection: batch.selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() }),
+        ...(batch.point && { point: batch.point }),
+      })
     }
     // In the order they were requested, so the latest request for an image is the one left showing.
     for (const job of this.stagedReplacements.splice(0).sort((a, b) => a.seq - b.seq)) this.applyReplace(job)
@@ -3126,10 +3441,19 @@ export class Editor {
     }
     const obj = this.build(rec, () => undefined)
     if (!this.text.isText(obj)) return
+    // Slice 8: layout frames as they stand before the text arrives (rules Y24, Y42).
+    const standing = this.arranger.standingAll()
     this.canvas.add(obj)
     // Owner first, in the same step that adds it: typing is saved as it happens, so no
     // save may ever see this text without its owner. (Touches no history.)
-    setOwner(obj, this.ownerForNew(obj))
+    // Rule Y42: a text placed by the Text tool inside a layout frame joins it wherever its box reaches.
+    const pressed = anchor === 'top-left' ? this.layoutFrameAt(drag ? { x: drag.left, y: drag.top } : at, standing) : undefined
+    const owner = pressed ?? this.ownerForNew(obj, standing)
+    setOwner(obj, owner)
+    if (owner !== undefined && standing.has(owner)) {
+      this.placeArrivals(owner, [obj], standing.get(owner)!, anchor === 'top-left' ? at : undefined)
+      this.arrangeLayouts(obj) // it takes its place, and its slot's width, before it is typed into
+    }
     this.canvas.setActiveObject(obj)
     this.text.startEditing(obj)
     this.canvas.requestRenderAll()
@@ -3189,7 +3513,7 @@ export class Editor {
     if (this.disposed) return
 
     if (prepared.length > 0) {
-      const batch: StagedImport = { records: prepared, fromPaste, selectionEpoch }
+      const batch: StagedImport = { records: prepared, fromPaste, selectionEpoch, ...(at && { point: center }) }
       if (!this.editable) {
         // The board became read-only while the files were being read.
         this.stagedImports.push(batch)
@@ -3197,10 +3521,10 @@ export class Editor {
       } else if (this.busy || (fromPaste && this.isPasteEditBlocked())) {
         this.stagedImports.push(batch) // applied by idle() once the gesture, edit or crop has settled
       } else {
-        this.applyImport(
-          batch.records,
-          fromPaste ? { fromPaste: true, preserveSelection: selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() } : undefined,
-        )
+        this.applyImport(batch.records, {
+          ...(fromPaste && { fromPaste: true, preserveSelection: selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() }),
+          ...(batch.point && { point: batch.point }),
+        })
       }
     }
     const problems: string[] = []
@@ -3236,7 +3560,7 @@ export class Editor {
   }
 
   /** Adds one imported batch as its own history step. Never called from a Fabric callback. */
-  private applyImport(records: readonly ImageRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean } = {}) {
+  private applyImport(records: readonly ImageRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean; point?: Point } = {}) {
     if (!this.editable || this.busy) return
     if (opts.fromPaste) {
       if (this.isPasteEditBlocked()) return
@@ -3244,16 +3568,22 @@ export class Editor {
       this.finishEditing() // first, so that text being typed is committed as its own step
     }
     const added: FabricObject[] = []
+    // Slice 8: layout frames as they stand before the images arrive (rules Y24, Y43).
+    const standing = this.arranger.standingAll()
+    const arrivals = new Map<string, FabricObject[]>()
     for (const rec of records) {
       const obj = this.build(rec, (id) => this.assets.get(id))
       if (!obj) continue
       this.canvas.add(obj)
-      const owner = this.ownerForNew(obj)
+      const owner = this.ownerForNew(obj, standing)
       setOwner(obj, owner) // same synchronous step as the add and the commit
       this.namePastedImage(rec.assetId, owner)
       added.push(obj)
+      if (owner !== undefined && standing.has(owner)) arrivals.set(owner, [...(arrivals.get(owner) ?? []), obj])
     }
     if (added.length === 0) return
+    // Y43: dropped or pasted at a point, they go in at the place there; otherwise after the rest (M9).
+    for (const [frameId, arrived] of arrivals) this.placeArrivals(frameId, arrived, standing.get(frameId)!, opts.point)
     if (!opts.preserveSelection) {
       const epoch = this.selectionEpoch
       this.canvas.discardActiveObject()
@@ -4011,7 +4341,17 @@ export class Editor {
       if (hit.length === 0) break
       box.left = Math.max(...hit.map((f) => f.left + f.width)) + EMPTY_COPY_GAP
     }
-    const obj = this.buildFrame({ id: newId(), name: copyName(source.name), left: round(box.left), top: round(box.top), width: source.width, height: source.height })
+    // Rule Y45: an empty copy keeps the layout and its columns.
+    const obj = this.buildFrame({
+      id: newId(),
+      name: copyName(source.name),
+      left: round(box.left),
+      top: round(box.top),
+      width: source.width,
+      height: source.height,
+      ...(source.layout !== undefined && { layout: source.layout }),
+      ...(source.columns !== undefined && { columns: source.columns }),
+    })
     this.canvas.insertAt(frames.length, obj)
     this.canvas.discardActiveObject()
     this.canvas.setActiveObject(obj)
@@ -4120,10 +4460,12 @@ export class Editor {
    * the board before (Duplicate: from its source's owner; a paste: as newly created). False when
    * nothing was added.
    */
-  private addCopies(source: { scene: Scene; selected: ReadonlySet<string> }, place: { dx: number; dy: number } | { at: Point }): boolean {
+  private addCopies(source: { scene: Scene; selected: ReadonlySet<string> }, place: { dx: number; dy: number } | { at: Point; pointed?: boolean }): boolean {
     const { scene, selected } = source
     const board = this.snapshot()
     const pasting = 'at' in place
+    // Slice 8: layout frames as they stand, before anything is added (rules Y24, Y43, M9).
+    const standing = this.arranger.standingAll()
     const copiedOwners = new Map<string, string>()
     // A copy is named "… copy", except a pasted frame whose name no frame on the board has: cut then
     // paste is a move, and the frame keeps its name.
@@ -4180,10 +4522,30 @@ export class Editor {
       if (content.length) this.canvas.add(...content)
       const { dx, dy } = pasting ? this.pasteOffset(added, place.at, board) : place
       for (const obj of added) this.placeObject(obj, round(obj.left + dx), round(obj.top + dy))
+      const byReach = this.framesByReach(board.frames, standing)
+      const arrivals = new Map<string, FabricObject[]>()
       for (const { obj, source: rec, copiedOwner } of owners) {
         if (captionOf(obj)) continue // a caption takes its image's owner
-        setOwner(obj, copiedOwner ?? ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), board.frames, NO_FRAMES))
+        if (copiedOwner !== undefined) {
+          setOwner(obj, copiedOwner)
+          continue
+        }
+        // M9: a duplicate of a card of a layout frame stays in it, straight after its source, keeping its column.
+        if (!pasting && rec.frameId !== undefined && standing.has(rec.frameId)) {
+          setOwner(obj, rec.frameId)
+          const original = this.canvas.getObjects().find((o) => idOf(o) === rec.id)
+          if (original) this.canvas.moveObjectTo(obj, this.canvas.getObjects().indexOf(original) + 1)
+          continue
+        }
+        setOwner(obj, ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), byReach, NO_FRAMES))
+        // Y44: a copy that does not stay where its source was takes no span or column with it.
+        const owner = ownerOf(obj)
+        if (owner !== rec.frameId || pasting) setItemLayout(obj, { span: undefined, column: undefined })
+        if (owner !== undefined && standing.has(owner)) arrivals.set(owner, [...(arrivals.get(owner) ?? []), obj])
       }
+      // Y43: a paste at the pointer lands at that point; anything else that arrives in a layout frame is dealt (M9).
+      const pointed = pasting && place.pointed === true ? place.at : undefined
+      for (const [frameId, arrived] of arrivals) this.placeArrivals(frameId, this.canvas.getObjects().filter((o) => arrived.includes(o)), standing.get(frameId)!, pointed)
       if (scene.wires?.length) {
         for (const w of scene.wires) {
           const fromFrameId = copiedOwners.get(w.fromFrameId)
@@ -4325,7 +4687,7 @@ export class Editor {
       this.notify('error', 'Text was not pasted: it could not be added to the board.')
       return false
     }
-    const added = this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at })
+    const added = this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at, pointed: this.pointer !== null })
     if (!added) this.notify('error', 'Text was not pasted: it could not be added to the board.')
     return added
   }
@@ -4349,7 +4711,7 @@ export class Editor {
       if (this.keyRepeating) return
       const read = decodeBoardClipboard(raw)
       if (!read) return
-      this.copyingNotes(() => this.addCopies(read, { at: this.pasteTargetPoint() }))
+      this.copyingNotes(() => this.addCopies(read, { at: this.pasteTargetPoint(), pointed: this.pointer !== null }))
       return
     }
     const images = clipboardImageFiles(data)
@@ -4390,7 +4752,9 @@ export class Editor {
   /** Translates each selected object independently, leaving its shape and stacking alone. */
   layoutSelection(op: Layout) {
     if (!this.editable || this.busy || this.selectionLocked() || this.canvas.getActiveObjects().length < 2) return
+    if (this.holdsLayoutCard(this.canvas.getActiveObjects())) return // decision 5
     this.finishEditing()
+    const standing = this.arranger.standingAll()
     const selected = new Set(this.canvas.getActiveObjects())
     const all = this.canvas.getObjects()
     const members = this.layoutItems(all.filter((o) => selected.has(o))) // stable distribution order for tied bounds
@@ -4416,7 +4780,7 @@ export class Editor {
     }
     const moved = [...moves.keys()]
     this.detachTransformedCaptions(base, moved)
-    this.applyOwnership(base, moved)
+    this.applyOwnership(base, moved, standing)
     this.selectByIds([...selected])
     this.canvas.requestRenderAll()
     this.commit()

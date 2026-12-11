@@ -64,6 +64,10 @@ export interface TextHost {
   markedLines?(obj: FabricObject): readonly string[]
   /** The edit of this text has ended and been recorded. */
   editEnded?(obj: FabricObject): void
+  /** The text belongs to a frame that keeps it arranged: a new text stays its member when its first edit ends (rule Y42). */
+  keepsOwner?(obj: FabricObject): boolean
+  /** The edited text's card was sized again while it is typed into (flush point 3; rule Y22). */
+  cardResized?(obj: FabricObject): void
 }
 
 /** A point on the page (a mouse event's `clientX` and `clientY`); `extend`: a Shift-press, which selects from the caret the text kept. */
@@ -701,7 +705,7 @@ export class DomTextAdapter implements TextAdapter {
           c.requestRenderAll()
           this.host.syncState()
         })
-      } else if (!captionOf(obj) && e.isNew) {
+      } else if (!captionOf(obj) && e.isNew && !this.host.keepsOwner?.(obj)) {
         // A NEW text: its owner is decided once more from where it ended up (its box grew while it was typed).
         setOwner(obj, ownerAfterManipulation(ownerOf(obj), centerOf(obj), this.host.frameRecords(), NO_FRAMES))
       }
@@ -942,6 +946,7 @@ export class DomTextAdapter implements TextAdapter {
     if (this.finishing) return
     this.syncCard(obj, { widen: alignAnchor(td.align) })
     if (!this.host.applying() && this.host.editable()) {
+      if (!this.host.busy() && !this.host.cropping()) this.host.cardResized?.(obj)
       if (!this.host.busy() && !this.host.cropping() && captionOf(obj)) this.host.syncCaptions(obj)
       if (!this.commanding || !isBlankTextDoc(content)) this.host.markDirty()
     }

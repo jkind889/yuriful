@@ -2,6 +2,7 @@ import { boardAppearance } from './appearance.ts'
 import { isValidItemCode } from './codeAlphabet.ts'
 import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, isValidNoteFile, keepLinks, needsRichFence } from './textDoc.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
+import type { FrameLayout } from './frameLayout.ts'
 import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
 import { isFrameEdge, pruneWires, sameWireEndpoints } from './wires.ts'
 
@@ -24,6 +25,27 @@ const isStr = (v: unknown): v is string => typeof v === 'string'
 
 /** `locked` is kept only when it is exactly `true`; anything else is dropped, not fatal. Both wire versions. */
 const lockOf = (raw: Record<string, unknown>): { locked?: true } => (raw.locked === true ? { locked: true } : {})
+
+/** A frame's `layout` this build knows (rule Y1 of the Slice 8 plan). */
+export const isFrameLayout = (v: unknown): v is FrameLayout => v === 'column' || v === 'grid' || v === 'masonry' || v === 'rows'
+
+/** A frame's `columns` (rule Z1): a whole number from 1 to 8. */
+export const isLayoutColumns = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 8
+
+/** An item's remembered masonry `column` (rule M3): a whole number from 0. */
+export const isItemColumn = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+
+/** A frame's `layout` and `columns`, each kept only when valid; anything else is dropped, not fatal (Y1, Z1). */
+const frameLayoutOf = (raw: Record<string, unknown>): { layout?: FrameLayout; columns?: number } => ({
+  ...(isFrameLayout(raw.layout) && { layout: raw.layout }),
+  ...(isLayoutColumns(raw.columns) && { columns: raw.columns }),
+})
+
+/** An item's `span` (only ever 2) and `column`, each kept only when valid; anything else is dropped, not fatal (Y2, M3). */
+const itemLayoutOf = (raw: Record<string, unknown>): { span?: 2; column?: number } => ({
+  ...(raw.span === 2 && { span: 2 as const }),
+  ...(isItemColumn(raw.column) && { column: raw.column }),
+})
 
 /** A short label code (rule L2 of the Slice 6 plan): kept only when it is valid; anything else is dropped, not fatal. */
 const codeOf = (raw: Record<string, unknown>): { code?: string } => (isValidItemCode(raw.code) ? { code: raw.code } : {})
@@ -95,7 +117,7 @@ export function parseObject(raw: unknown, reading: Reading = 'load'): ObjectReco
   if (type === 'image') {
     const { assetId, scaleX, scaleY } = raw
     if (!isStr(assetId) || !isNum(scaleX) || !isNum(scaleY) || scaleX === 0 || scaleY === 0) return null
-    return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...cropOf(raw), ...sourceSizeOf(raw), ...lockOf(raw) }
+    return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...cropOf(raw), ...sourceSizeOf(raw), ...lockOf(raw), ...itemLayoutOf(raw) }
   }
   if (type === 'text') {
     const { text, fontSize, width, minHeight } = raw
@@ -127,6 +149,7 @@ export function parseObject(raw: unknown, reading: Reading = 'load'): ObjectReco
       ...formatting,
       ...canonicalSurface(raw.surface),
       ...lockOf(raw),
+      ...itemLayoutOf(raw),
       ...captionFields(raw),
       ...noteFile,
     }
@@ -140,7 +163,7 @@ function parseFrame(raw: unknown): FrameRecord | null {
   if (!isStr(id) || id === '' || !isStr(name)) return null
   if (!isNum(left) || !isNum(top) || !isNum(width) || !isNum(height) || width <= 0 || height <= 0) return null
   // Like a blank title: a blank name falls back instead of making the board unreadable.
-  return { id, ...codeOf(raw), name: name.trim() === '' ? DEFAULT_FRAME_NAME : name, left, top, width, height, ...lockOf(raw) }
+  return { id, ...codeOf(raw), name: name.trim() === '' ? DEFAULT_FRAME_NAME : name, left, top, width, height, ...lockOf(raw), ...frameLayoutOf(raw) }
 }
 
 function parseWire(raw: unknown): FrameWireRecord | null {
@@ -252,6 +275,11 @@ function storable<T extends ObjectRecord | FrameRecord>(rec: T): T {
   const out = { ...rec }
   for (const k of Object.keys(out) as Array<keyof T>) if (out[k] === undefined) delete out[k]
   if (out.locked !== true) delete out.locked // never store `locked: false`
+  // Layout fields follow `locked` (rule Y4): only a valid value is ever stored.
+  if ('layout' in out && !isFrameLayout(out.layout)) delete out.layout
+  if ('columns' in out && !isLayoutColumns(out.columns)) delete out.columns
+  if ('span' in out && out.span !== 2) delete out.span
+  if ('column' in out && !isItemColumn(out.column)) delete out.column
   if ('crop' in out && out.crop) out.crop = { ...out.crop }
   if ('spans' in out && out.spans) out.spans = out.spans.map((span) => ({ ...span }))
   if ('headings' in out && out.headings) out.headings = [...out.headings]

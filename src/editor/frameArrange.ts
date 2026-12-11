@@ -1,0 +1,354 @@
+import { util } from 'fabric'
+import type { FabricObject } from 'fabric'
+import { captionGap } from '../model/captions.ts'
+import { round, roundPositive } from '../model/doc.ts'
+import { arrange, fitTilted, reachOf, shownColumns } from '../model/frameLayout.ts'
+import type { FrameLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from '../model/frameLayout.ts'
+import type { Size } from '../model/viewport.ts'
+import {
+  captionOf,
+  captionPositionOf,
+  captionSideOf,
+  frameColumnsOf,
+  frameLayoutOf,
+  idOf,
+  isFrame,
+  isImage,
+  itemColumnOf,
+  ownerOf,
+  setItemLayout,
+  setTextData,
+  spanOf,
+  textDataOf,
+  toFrameRecord,
+  toRecord,
+} from './objects.ts'
+
+// Keeping a layout frame's contents arranged in the editor (docs/agent-canvas-slice-8-plan.md, rules
+// Y20, Y21, Y29, M3 to M5 and M12). The engine (`src/model/frameLayout.ts`) says where each place is;
+// this module says how big each item's place is (`fit`, rule Y21) and puts the item in it.
+
+/** The layouts this build arranges (Step 8b). Rows and grid are stored and read, but arranged from Steps 8c and 8d. */
+export type ArrangedLayout = 'column' | 'masonry'
+
+/** Columns when a frame stores none (rule Z1). */
+export const DEFAULT_COLUMNS = 3
+
+/** The fewest and most columns a masonry frame may have (rule Z1). */
+export const MIN_COLUMNS = 1
+export const MAX_COLUMNS = 8
+
+/** Medium rows (rule Z2); the engine takes a row height even where it does not use it. */
+const ROW_HEIGHT = 180
+
+/** A turned text whose fitted scale is this close to 1 keeps its size: arranging it again changes nothing (Y14). */
+const TEXT_SCALE_TOLERANCE = 1e-3
+
+export const arrangedLayout = (layout: FrameLayout | undefined): ArrangedLayout | undefined =>
+  layout === 'column' || layout === 'masonry' ? layout : undefined
+
+/** The layout a frame proxy keeps its contents in, when this build arranges it. */
+export const arrangedLayoutOf = (frame: FabricObject): ArrangedLayout | undefined => (isFrame(frame) ? arrangedLayout(frameLayoutOf(frame)) : undefined)
+
+export function layoutSettingsOf(frame: FabricObject): LayoutSettings | null {
+  const layout = arrangedLayoutOf(frame)
+  return layout ? { layout, columns: frameColumnsOf(frame) ?? DEFAULT_COLUMNS, rowHeight: ROW_HEIGHT } : null
+}
+
+/** The frame as it is stored (rule M1). */
+export function layoutFrameOf(frame: FabricObject): LayoutFrame | null {
+  const rec = toFrameRecord(frame)
+  return rec ? { left: rec.left, top: rec.top, width: rec.width, height: rec.height } : null
+}
+
+/** Whether a masonry frame shows every one of its columns (rules M4, M5). */
+export function showsAllColumns(frame: LayoutFrame, settings: LayoutSettings): boolean {
+  return settings.layout === 'masonry' && shownColumns(frame.width, settings.columns) === settings.columns
+}
+
+/** An axis-aligned box in board coordinates. */
+interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** The axis-aligned box around an item as it is drawn now, whether or not it is in a multi-selection. */
+export function boxOf(obj: FabricObject): Box {
+  const d = util.qrDecompose(obj.calcTransformMatrix())
+  const w = obj.width * Math.abs(d.scaleX)
+  const h = obj.height * Math.abs(d.scaleY)
+  const r = (d.angle * Math.PI) / 180
+  const cos = Math.abs(Math.cos(r))
+  const sin = Math.abs(Math.sin(r))
+  const bw = w * cos + h * sin
+  const bh = w * sin + h * cos
+  return { left: d.translateX - bw / 2, top: d.translateY - bh / 2, right: d.translateX + bw / 2, bottom: d.translateY + bh / 2 }
+}
+
+const union = (a: Box, b: Box): Box => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) })
+
+const isTurned = (angle: number) => Math.abs(angle % 360) > 1e-9
+
+function rotate(x: number, y: number, deg: number): [number, number] {
+  const r = (deg * Math.PI) / 180
+  const c = Math.cos(r)
+  const s = Math.sin(r)
+  return [x * c - y * s, x * s + y * c]
+}
+
+export interface ArrangeHost {
+  /** Every object on the canvas, back to front. */
+  objects(): FabricObject[]
+  /** The caption attached to an image, if any. */
+  captionFor(image: FabricObject): FabricObject | undefined
+  /** Wraps a text at `width` and sizes its proxy from its card. */
+  setWrapWidth(text: FabricObject, width: number): void
+  /** Sizes a text proxy from its card after its data changed. */
+  syncCard(text: FabricObject): void
+  /** Places an attached caption by its image again, as the editor places captions. */
+  placeCaption(caption: FabricObject, image: FabricObject): void
+  /** A text that is blank: not content unless it is being typed into. */
+  isBlank(obj: FabricObject): boolean
+  /** The text being typed into: its card belongs to the edit, so it is only moved (rule Y22). */
+  isEdited(obj: FabricObject): boolean
+}
+
+/** One layout frame as it stands: its rectangle, settings and each card's place (rule L1). */
+export interface Standing {
+  frameId: string
+  frame: LayoutFrame
+  settings: LayoutSettings
+  /** The cards in stored order, each with its place as drawn and, in masonry with every column showing, the column it remembers. */
+  placed: Placed[]
+  /** The frame's reach (rules Y13, M11). */
+  reach: LayoutFrame
+}
+
+/** Where one item goes: computed first, applied after, so a multi-selection can be dissolved in between. */
+interface Plan {
+  obj: FabricObject
+  left: number
+  top: number
+  /** Images only: the scale both ways. */
+  scale?: number
+  /** Masonry with every column showing: the column the place reported. */
+  column?: number
+  caption?: FabricObject
+}
+
+export class FrameArranger {
+  constructor(private readonly host: ArrangeHost) {}
+
+  /** The frames this build arranges, back to front. */
+  layoutFrames(): FabricObject[] {
+    return this.host.objects().filter((o) => arrangedLayoutOf(o) !== undefined)
+  }
+
+  /** The arranged layout frame an item belongs to, if any. */
+  layoutFrameOfItem(obj: FabricObject): FabricObject | undefined {
+    const owner = ownerOf(obj)
+    if (owner === undefined || isFrame(obj)) return undefined
+    return this.layoutFrames().find((f) => idOf(f) === owner)
+  }
+
+  /**
+   * A frame's cards in stored (stacking) order (rule Y3): what it owns, captions not counted (they go
+   * with their image) and a blank text left out unless it is being typed into or is `include` (a new
+   * text about to be).
+   */
+  members(frameId: string, include?: FabricObject | null): FabricObject[] {
+    return this.host.objects().filter((o) => !isFrame(o) && ownerOf(o) === frameId && !captionOf(o) && (o === include || this.host.isEdited(o) || !this.host.isBlank(o)))
+  }
+
+  /** A card's place as drawn: the item's box, with its caption's (rule Y21). */
+  placeOf(obj: FabricObject): Box {
+    const caption = isImage(obj) ? this.host.captionFor(obj) : undefined
+    const box = boxOf(obj)
+    return caption ? union(box, boxOf(caption)) : box
+  }
+
+  /** The frame as it stands now (rule L1): taken when a drag begins, and before something arrives. */
+  standing(frame: FabricObject, include?: FabricObject | null): Standing | null {
+    const settings = layoutSettingsOf(frame)
+    const rect = layoutFrameOf(frame)
+    const frameId = idOf(frame)
+    if (!settings || !rect || frameId === undefined) return null
+    const remembers = showsAllColumns(rect, settings)
+    const placed = this.members(frameId, include).map((o): Placed => {
+      const b = this.placeOf(o)
+      const column = itemColumnOf(o)
+      return {
+        id: idOf(o) ?? '',
+        left: b.left,
+        top: b.top,
+        width: b.right - b.left,
+        height: b.bottom - b.top,
+        ...(remembers && column !== undefined && column < settings.columns && { column }),
+      }
+    })
+    return { frameId, frame: rect, settings, placed, reach: reachOf(rect, placed) }
+  }
+
+  /** Every arranged frame as it stands, by id. */
+  standingAll(): Map<string, Standing> {
+    const out = new Map<string, Standing>()
+    for (const f of this.layoutFrames()) {
+      const s = this.standing(f)
+      if (s) out.set(s.frameId, s)
+    }
+    return out
+  }
+
+  /**
+   * Works out where every card of every arranged frame goes (rules Y5, Y20, Y21), wrapping texts to
+   * their slots as it goes. `include`: a new blank text that is to take its place before it is typed
+   * into. The text being typed into is only moved (rule Y22).
+   */
+  plan(include?: FabricObject | null): Plan[] {
+    const plans: Plan[] = []
+    for (const frame of this.layoutFrames()) plans.push(...this.planFrame(frame, include))
+    return plans
+  }
+
+  private planFrame(frame: FabricObject, include?: FabricObject | null): Plan[] {
+    const settings = layoutSettingsOf(frame)
+    const rect = layoutFrameOf(frame)
+    const frameId = idOf(frame)
+    if (!settings || !rect || frameId === undefined) return []
+    const members = this.members(frameId, include)
+    const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
+    const pieces: LayoutPiece[] = members.map((o) => {
+      const column = itemColumnOf(o)
+      const b = boxOf(o)
+      const h = b.bottom - b.top
+      return { id: idOf(o) ?? '', ...(spanOf(o) === 2 && { span: 2 as const }), aspect: h > 0 ? (b.right - b.left) / h : 1, ...(column !== undefined && { column }) }
+    })
+    const placers = new Map<string, (place: Placed) => Plan>()
+    const fit = (id: string, width: number): Size => {
+      const obj = byId.get(id)
+      if (!obj) return { width, height: width }
+      const { size, place } = isImage(obj) ? this.fitImage(obj, width) : this.fitText(obj, width, this.host.isEdited(obj))
+      placers.set(id, place)
+      return size
+    }
+    const placed = arrange(rect, settings, pieces, fit)
+    return placed.flatMap((p) => {
+      const place = placers.get(p.id)
+      if (!place) return []
+      const plan = place(p)
+      if (p.column !== undefined) plan.column = p.column
+      return [plan]
+    })
+  }
+
+  /**
+   * An image's place (rule Y21, M12): its shape from its picture and crop only, scaled to the slot's
+   * width; turned, the box around it is (Y11). With a caption, the two take one place: above or below,
+   * the caption is the image's width and they share the slot's width; beside it, the caption keeps its
+   * width and the image takes the rest.
+   */
+  private fitImage(obj: FabricObject, width: number): { size: Size; place: (p: Placed) => Plan } {
+    const rec = toRecord(obj)
+    const angle = rec?.angle ?? 0
+    const shape = { width: obj.width, height: obj.height }
+    const caption = this.host.captionFor(obj)
+    const side = caption ? captionSideOf(caption) : undefined
+    const beside = side === 'left' || side === 'right'
+    const capRec = caption ? toRecord(caption) : null
+    const gap = capRec?.type === 'text' ? captionGap(capRec.fontSize) : 0
+    const capWidth = capRec?.type === 'text' ? capRec.width : 0
+    const slot = caption && beside ? Math.max(width / 4, width - gap - capWidth) : width
+    const turned = isTurned(angle)
+    const fitted = turned ? fitTilted(shape, angle, slot) : { scale: slot / shape.width, box: { width: slot, height: (shape.height * slot) / shape.width } }
+    const scale = roundPositive(fitted.scale, 5)
+    let capHeight = 0
+    if (caption) {
+      if (!beside && caption && captionPositionOf(caption) === undefined) {
+        const w = roundPositive(fitted.box.width)
+        if (textDataOf(caption)?.width !== w) this.host.setWrapWidth(caption, w)
+      }
+      capHeight = caption.height * Math.abs(caption.scaleY)
+    }
+    const height = !caption ? fitted.box.height : beside ? Math.max(fitted.box.height, capHeight) : fitted.box.height + gap + capHeight
+    const place = (p: Placed): Plan => {
+      const boxLeft = p.left + (caption && side === 'left' ? width - fitted.box.width : 0)
+      const boxTop = p.top + (caption && side === 'top' ? capHeight + gap : 0)
+      let left = boxLeft
+      let top = boxTop
+      if (turned) {
+        const cx = boxLeft + fitted.box.width / 2
+        const cy = boxTop + fitted.box.height / 2
+        const [ox, oy] = rotate((shape.width * scale) / 2, (shape.height * scale) / 2, angle)
+        left = cx - ox
+        top = cy - oy
+      }
+      return { obj, left: round(left), top: round(top), scale, ...(caption && { caption }) }
+    }
+    return { size: { width, height }, place }
+  }
+
+  /**
+   * A text's place (rule Y21, F2): wrapped to the slot's width at its own letter size, as tall as its
+   * card is drawn (a fixed height stays). Turned, it keeps its shape and is scaled until the box around
+   * it is the slot's width (Y11). The text being typed into is only moved.
+   */
+  private fitText(obj: FabricObject, width: number, typing: boolean): { size: Size; place: (p: Placed) => Plan } {
+    const rec = toRecord(obj)
+    const angle = rec?.angle ?? 0
+    const turned = isTurned(angle)
+    if (!typing) {
+      const td = textDataOf(obj)
+      if (td && !turned) {
+        const w = roundPositive(width)
+        if (td.width !== w) this.host.setWrapWidth(obj, w)
+      } else if (td && turned) {
+        const { scale } = fitTilted({ width: obj.width, height: obj.height }, angle, width)
+        if (Number.isFinite(scale) && scale > 0 && Math.abs(scale - 1) > TEXT_SCALE_TOLERANCE) {
+          setTextData(obj, {
+            ...td,
+            fontSize: roundPositive(td.fontSize * scale, 2),
+            width: roundPositive(td.width * scale),
+            ...(td.height !== undefined && { height: roundPositive(td.height * scale) }),
+            ...(td.minHeight !== undefined && { minHeight: round(td.minHeight * scale) }),
+          })
+          this.host.syncCard(obj)
+        }
+      }
+    }
+    const w = obj.width
+    const h = obj.height
+    const r = (angle * Math.PI) / 180
+    const bh = turned ? w * Math.abs(Math.sin(r)) + h * Math.abs(Math.cos(r)) : h
+    const bw = turned ? w * Math.abs(Math.cos(r)) + h * Math.abs(Math.sin(r)) : w
+    const place = (p: Placed): Plan => {
+      if (!turned) return { obj, left: round(p.left), top: round(p.top) }
+      const cx = p.left + bw / 2
+      const cy = p.top + bh / 2
+      const [ox, oy] = rotate(w / 2, h / 2, angle)
+      return { obj, left: round(cx - ox), top: round(cy - oy) }
+    }
+    return { size: { width, height: bh }, place }
+  }
+
+  /** Whether applying `plan` would move, re-scale or re-column anything. */
+  changes(plan: Plan): boolean {
+    const rec = toRecord(plan.obj)
+    if (!rec) return false
+    if (rec.left !== plan.left || rec.top !== plan.top) return true
+    if (plan.scale !== undefined && rec.type === 'image' && (rec.scaleX !== plan.scale || rec.scaleY !== plan.scale)) return true
+    return plan.column !== undefined && itemColumnOf(plan.obj) !== plan.column
+  }
+
+  /** Puts each item where its plan says. No item may be inside a multi-selection (its left and top are then relative). */
+  apply(plans: readonly Plan[]) {
+    for (const p of plans) {
+      if (p.scale !== undefined) p.obj.set({ scaleX: p.scale, scaleY: p.scale })
+      p.obj.set({ left: p.left, top: p.top })
+      p.obj.setCoords()
+      if (p.column !== undefined && itemColumnOf(p.obj) !== p.column) setItemLayout(p.obj, { column: p.column })
+    }
+    for (const p of plans) if (p.caption) this.host.placeCaption(p.caption, p.obj)
+  }
+}

@@ -1,0 +1,1553 @@
+/**
+ * Real-browser rule tests for Step 8b: frames with layout (docs/agent-canvas-slice-8-plan.md,
+ * rules Y16 to Y32, Z3, M3 to M10, L1 to L4, decisions 1 to 5; spec section 9 rules 56-61 and
+ * section 9.1 rules F1, F3, F8, F11-F14). Written before the implementation.
+ *
+ * Control selectors chosen (Inspector FramePanel, following clean-copy and existing group patterns):
+ * - Layout choice: role="group" name="Layout" -> buttons "Freeform", "Column", "Masonry" (aria-pressed)
+ * - Columns stepper (Masonry only): role="group" name="Columns" ->
+ *     buttons "Fewer columns" (-) and "More columns" (+), readout role="status" name="Columns"
+ */
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import {
+  LAYOUT_GAP,
+  LAYOUT_PAD,
+  columnWidth,
+  fitTilted,
+  shownColumns,
+} from '../src/model/frameLayout.ts'
+import type { FrameLayout } from '../src/model/frameLayout.ts'
+import {
+  AUTOSAVE_QUIET_MS,
+  drag,
+  dropImage,
+  fetchRetrying,
+  openApp,
+  openBlank,
+  pngBuffer,
+  redoButton,
+  releaseHydration,
+  sceneToPage,
+  seedRaw,
+  snapshotIdb,
+  stallHydration,
+  status,
+  storedDoc,
+  tamperIdb,
+  undoButton,
+  waitSaved,
+  withoutSizes,
+} from './helpers.ts'
+import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
+
+// ---- local types extending StoredBoard for Step 8b fields (no non-test file edits) ----------
+
+type LayoutStoredFrame = StoredFrame & { layout?: FrameLayout; columns?: number }
+type LayoutStoredObject = StoredObject & { span?: 2; column?: number }
+type LayoutStoredBoard = Omit<StoredBoard, 'frames' | 'objects'> & {
+  frames?: LayoutStoredFrame[]
+  objects: LayoutStoredObject[]
+}
+
+interface LayoutProbe {
+  doc: () => LayoutStoredBoard
+  state: () => {
+    viewport: View
+    canUndo: boolean
+    canRedo: boolean
+    undoDepth: number
+    dirty: boolean
+    selected: string[]
+    editing: boolean
+    cropping: boolean
+    readOnly: string | null
+  }
+  controls: () => {
+    hasControls: boolean
+    visible: Record<string, boolean>
+    coords: Record<string, { x: number; y: number }>
+  } | null
+  proxy: (id: string) => { left: number; top: number; width: number; height: number; scaleX: number; scaleY: number; angle: number } | null
+  cardRect: (id: string) => { left: number; top: number; width: number; height: number; right: number; bottom: number } | null
+  layoutSelection: (op: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom' | 'space-x' | 'space-y') => void
+}
+
+declare global {
+  interface Window {
+    __layoutProbe: LayoutProbe
+  }
+}
+
+// ---- read-only test probe (same route-injection pattern as e2e/card-height.spec.ts) ---------
+
+async function installProbe(page: Page) {
+  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
+    const response = await fetchRetrying(route)
+    const source = await response.text()
+    await route.fulfill({
+      response,
+      body: `
+      import { Editor as LayoutTestEditor } from '/src/editor/Editor.ts'
+      import { idOf as layoutTestIdOf } from '/src/editor/objects.ts'
+      const layoutOrigInit = LayoutTestEditor.prototype.init
+      LayoutTestEditor.prototype.init = function () {
+        const ed = this
+        window.__layoutProbe = {
+          doc: () => ed.getDoc(),
+          state: () => ({
+            viewport: ed.getViewport(),
+            canUndo: ed.history.canUndo,
+            canRedo: ed.history.canRedo,
+            undoDepth: ed.history.index,
+            dirty: ed.autosaver.hasUnsavedChanges,
+            selected: ed.canvas.getActiveObjects().map((o) => layoutTestIdOf(o)).filter(Boolean),
+            editing: ed.getState().editingText,
+            cropping: ed.getState().cropping,
+            readOnly: ed.getState().readOnly,
+          }),
+          controls: () => {
+            const a = ed.canvas.getActiveObject()
+            if (!a) return null
+            a.setCoords()
+            const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+            const visible = {}
+            const coords = {}
+            for (const k of Object.keys(a.controls ?? {})) {
+              visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
+            }
+            for (const [k, c] of Object.entries(a.oCoords ?? {})) {
+              coords[k] = { x: r.left + c.x, y: r.top + c.y }
+            }
+            return { hasControls: !!a.hasControls, visible, coords }
+          },
+          proxy: (id) => {
+            const o = ed.canvas.getObjects().find((x) => layoutTestIdOf(x) === id)
+            return o ? { left: o.left, top: o.top, width: o.width, height: o.height, scaleX: o.scaleX, scaleY: o.scaleY, angle: o.angle } : null
+          },
+          cardRect: (id) => {
+            const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
+            if (!el) return null
+            const r = el.getBoundingClientRect()
+            return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom }
+          },
+          layoutSelection: (op) => ed.layoutSelection(op),
+        }
+        return layoutOrigInit.call(this)
+      }
+      ${source}
+      `,
+    })
+  })
+}
+
+// ---- fixtures and helpers -------------------------------------------------------------------
+
+const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
+const PIC_WIDE: SeedAsset = { id: 'a-wide', name: 'wide.png', width: 200, height: 100, seed: 1 }
+const PIC_TALL: SeedAsset = { id: 'a-tall', name: 'tall.png', width: 200, height: 300, seed: 2 }
+const PIC_SHORT: SeedAsset = { id: 'a-short', name: 'short.png', width: 200, height: 60, seed: 3 }
+const PIC_SQ: SeedAsset = { id: 'a-sq', name: 'sq.png', width: 120, height: 120, seed: 4 }
+const DEFAULT_ASSETS: SeedAsset[] = [PIC_WIDE, PIC_TALL, PIC_SHORT, PIC_SQ]
+
+const frameRec = (id: string, left: number, top: number, width: number, height: number, extra: Record<string, unknown> = {}) => ({
+  id,
+  name: id,
+  left,
+  top,
+  width,
+  height,
+  ...extra,
+})
+
+const imageRec = (id: string, left: number, top: number, extra: Record<string, unknown> = {}) => ({
+  type: 'image',
+  id,
+  assetId: 'a-wide',
+  left,
+  top,
+  angle: 0,
+  scaleX: 1,
+  scaleY: 1,
+  ...extra,
+})
+
+const textRec = (id: string, left: number, top: number, text: string, extra: Record<string, unknown> = {}) => ({
+  type: 'text',
+  id,
+  left,
+  top,
+  angle: 0,
+  text,
+  fontSize: 20,
+  width: 180,
+  ...extra,
+})
+
+interface Opened {
+  errors: string[]
+  at: (x: number, y: number) => { x: number; y: number }
+}
+
+async function openBoard(
+  page: Page,
+  frames: unknown[],
+  objects: unknown[],
+  opts: { view?: View; assets?: SeedAsset[]; version?: number } = {},
+): Promise<Opened> {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const view = opts.view ?? UNIT
+  const version = opts.version ?? (objects.some((o) => (o as { height?: unknown; blocks?: unknown; surface?: unknown }).height !== undefined) ? 3 : 2)
+  await openBlank(page)
+  await seedRaw(page, version, { version, title: 'Frame layout', frames, objects, viewport: view }, opts.assets ?? DEFAULT_ASSETS)
+  await installProbe(page)
+  await openApp(page)
+  return { errors, at: await sceneToPage(page, view) }
+}
+
+const probeDoc = (page: Page) => page.evaluate(() => window.__layoutProbe.doc())
+const probeState = (page: Page) => page.evaluate(() => window.__layoutProbe.state())
+const probeControls = (page: Page) => page.evaluate(() => window.__layoutProbe.controls())
+const probeCardRect = (page: Page, id: string) => page.evaluate((id) => window.__layoutProbe.cardRect(id), id)
+
+const inspector = (page: Page) => page.locator('.inspector')
+const layoutGroup = (page: Page) => inspector(page).getByRole('group', { name: 'Layout', exact: true })
+const layoutButton = (page: Page, kind: 'Freeform' | 'Column' | 'Masonry') =>
+  layoutGroup(page).getByRole('button', { name: kind, exact: true })
+const columnsGroup = (page: Page) => inspector(page).getByRole('group', { name: 'Columns', exact: true })
+const fewerColumnsBtn = (page: Page) => columnsGroup(page).getByRole('button', { name: 'Fewer columns', exact: true })
+const moreColumnsBtn = (page: Page) => columnsGroup(page).getByRole('button', { name: 'More columns', exact: true })
+const columnsValue = (page: Page) => columnsGroup(page).getByRole('status', { name: 'Columns', exact: true })
+
+const layersList = (page: Page) => page.getByRole('listbox', { name: 'Layers', exact: true })
+const row = (page: Page, id: string) => layersList(page).locator(`[data-layer-id="${id}"]`)
+
+/** Clicks a layout choice in the Frame inspector (asserts visibility first so missing controls fail fast). */
+async function chooseLayout(page: Page, kind: 'Freeform' | 'Column' | 'Masonry') {
+  const btn = layoutButton(page, kind)
+  await expect(btn).toBeVisible()
+  await btn.click()
+}
+
+async function clickColumns(page: Page, dir: 'more' | 'fewer') {
+  const btn = dir === 'more' ? moreColumnsBtn(page) : fewerColumnsBtn(page)
+  await expect(btn).toBeVisible()
+  await btn.click()
+}
+
+const labelOf = (o: Opened, f: { left: number; top: number }) => {
+  const c = o.at(f.left, f.top)
+  return { x: c.x + 12, y: c.y - 14 }
+}
+
+const objOf = (doc: LayoutStoredBoard, id: string): LayoutStoredObject => {
+  const found = doc.objects.find((o) => o.id === id)
+  if (!found) throw new Error(`no object ${id}`)
+  return found
+}
+
+const frameOf = (doc: LayoutStoredBoard, id: string): LayoutStoredFrame => {
+  const found = (doc.frames ?? []).find((f) => f.id === id)
+  if (!found) throw new Error(`no frame ${id}`)
+  return found
+}
+
+const membersOf = (doc: LayoutStoredBoard, frameId: string): LayoutStoredObject[] =>
+  doc.objects.filter((o) => o.frameId === frameId && !o.captionOf)
+
+const assetSize = (assetId: string | undefined) => DEFAULT_ASSETS.find((a) => a.id === assetId) ?? PIC_WIDE
+
+const imageWidth = (o: LayoutStoredObject) => assetSize(o.assetId).width * (o.scaleX ?? 1)
+const imageHeight = (o: LayoutStoredObject) => assetSize(o.assetId).height * (o.scaleY ?? 1)
+
+/** Drag from scene point to scene point (via page coordinates). */
+async function dragScene(page: Page, o: Opened, from: { x: number; y: number }, to: { x: number; y: number }, opts: { hold?: boolean; steps?: number } = {}) {
+  await drag(page, o.at(from.x, from.y), o.at(to.x, to.y), { steps: opts.steps ?? 10, hold: opts.hold })
+}
+
+/** Drag a card by its centre in live scene coordinates to a target scene point. */
+async function dragCard(page: Page, o: Opened, id: string, to: { x: number; y: number }, opts: { hold?: boolean; offsetX?: number; offsetY?: number } = {}) {
+  const p = await page.evaluate((id) => window.__layoutProbe.proxy(id), id)
+  if (!p) throw new Error(`no proxy ${id}`)
+  const cx = p.left + (p.width * p.scaleX) / 2 + (opts.offsetX ?? 0)
+  const cy = p.top + (p.height * p.scaleY) / 2 + (opts.offsetY ?? 0)
+  await dragScene(page, o, { x: cx, y: cy }, to, { hold: opts.hold })
+}
+
+// =================================================================================================
+// 1. Turning layout on, off, and switching (Y16, Y17, Y18, M3, M7, Z1)
+// =================================================================================================
+
+test.describe('Y16–Y18, M3, M7: turning layout on, off and switching', () => {
+  test('Y16: turning Column on puts contents in reading order, one undo step, nothing outside moves', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 320, 440, { name: 'Mood' })
+    const other = frameRec('f2', 520, 80, 260, 260, { name: 'Other' })
+    // Stored order is [bot, right, left], while positional reading order is [left, right, bot].
+    const bot = imageRec('bot', 130, 340, { frameId: 'f1', scaleX: 0.5, scaleY: 0.5 })
+    const right = imageRec('right', 290, 110, { frameId: 'f1', scaleX: 0.5, scaleY: 0.5 })
+    const left = imageRec('left', 120, 110, { frameId: 'f1', scaleX: 0.5, scaleY: 0.5 })
+    const loose = imageRec('loose', 540, 420, { scaleX: 0.5, scaleY: 0.5 })
+    const inOther = imageRec('in-other', 550, 120, { frameId: 'f2', scaleX: 0.5, scaleY: 0.5 })
+
+    const o = await openBoard(page, [f, other], [bot, right, left, loose, inOther])
+    const before = await probeDoc(page)
+
+    await row(page, 'f1').click()
+    await chooseLayout(page, 'Column')
+
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').layout).toBe('column')
+    const after = await probeDoc(page)
+    const state = await probeState(page)
+
+    // One undo step.
+    expect(state.undoDepth).toBe(1)
+
+    // Frame contents are in reading order [left, right, bot] and arranged in one column.
+    expect(membersOf(after, 'f1').map((m) => m.id)).toEqual(['left', 'right', 'bot'])
+    const expectedW = f.width - 2 * LAYOUT_PAD // 288
+    const expectedH = expectedW / 2 // 200x100 aspect = 2 -> height 144
+    const [m0, m1, m2] = membersOf(after, 'f1')
+    expect(m0!.left).toBeCloseTo(f.left + LAYOUT_PAD, 1)
+    expect(m0!.top).toBeCloseTo(f.top + LAYOUT_PAD, 1)
+    expect(imageWidth(m0!)).toBeCloseTo(expectedW, 1)
+    expect(m1!.left).toBeCloseTo(f.left + LAYOUT_PAD, 1)
+    expect(m1!.top).toBeCloseTo(f.top + LAYOUT_PAD + expectedH + LAYOUT_GAP, 1)
+    expect(m2!.top).toBeCloseTo(f.top + LAYOUT_PAD + 2 * (expectedH + LAYOUT_GAP), 1)
+
+    // Nothing outside the frame moved.
+    expect(withoutSizes(objOf(after, 'loose'))).toEqual(withoutSizes(objOf(before, 'loose')))
+    expect(withoutSizes(objOf(after, 'in-other'))).toEqual(withoutSizes(objOf(before, 'in-other')))
+
+    // One undo restores original freeform positions, original stacking order, and removes layout.
+    await undoButton(page).click()
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').layout).toBeUndefined()
+    const undone = await probeDoc(page)
+    expect(membersOf(undone, 'f1').map((m) => m.id)).toEqual(['bot', 'right', 'left'])
+    expect(objOf(undone, 'left').left).toBeCloseTo(120, 1)
+    expect(objOf(undone, 'bot').top).toBeCloseTo(340, 1)
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // Redo brings Column back identically.
+    await redoButton(page).click()
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').layout).toBe('column')
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['left', 'right', 'bot'])
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y17, M3, Z1: turning layout off removes layout and remembered columns, moves nothing, keeps frame.columns, one undo step', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 480, 440, { layout: 'masonry', columns: 3 })
+    const a = imageRec('a', 116, 96, { frameId: 'f1', column: 0, span: 2 })
+    const b = imageRec('b', 400, 96, { frameId: 'f1', column: 2, angle: 15 })
+    const o = await openBoard(page, [f], [a, b])
+
+    await row(page, 'f1').click()
+    const arranged = await probeDoc(page)
+    const beforeA = objOf(arranged, 'a')
+    const beforeB = objOf(arranged, 'b')
+
+    await chooseLayout(page, 'Freeform')
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').layout).toBeUndefined()
+
+    const after = await probeDoc(page)
+    expect((await probeState(page)).undoDepth).toBe(1)
+
+    // Nothing moved; sizes, tilts and spans stay; remembered columns removed (M3); frame.columns kept (Z1).
+    const afterA = objOf(after, 'a')
+    const afterB = objOf(after, 'b')
+    expect(afterA.left).toBeCloseTo(beforeA.left, 1)
+    expect(afterA.top).toBeCloseTo(beforeA.top, 1)
+    expect(afterA.scaleX).toBeCloseTo(beforeA.scaleX!, 4)
+    expect(afterA.span).toBe(2)
+    expect(afterA.column).toBeUndefined()
+
+    expect(afterB.left).toBeCloseTo(beforeB.left, 1)
+    expect(afterB.top).toBeCloseTo(beforeB.top, 1)
+    expect(afterB.angle).toBeCloseTo(15, 1)
+    expect(afterB.column).toBeUndefined()
+
+    expect(frameOf(after, 'f1').columns).toBe(3)
+
+    // Undo restores Masonry and remembered columns in one step.
+    await undoButton(page).click()
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').layout).toBe('masonry')
+    const undone = await probeDoc(page)
+    expect(objOf(undone, 'a').column).toBe(0)
+    expect(objOf(undone, 'b').column).toBe(2)
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y18, M7: Freeform -> Masonry deals in reading order; Masonry -> Column -> Masonry keeps order and remembered columns', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 480, 460)
+    // Stored order [c3, c1, c2]; visual reading order [c1, c2, c3].
+    const c3 = imageRec('c3', 120, 320, { frameId: 'f1', scaleX: 0.5, scaleY: 0.5 })
+    const c1 = imageRec('c1', 120, 100, { frameId: 'f1', scaleX: 0.5, scaleY: 0.5 })
+    const c2 = imageRec('c2', 320, 100, { frameId: 'f1', scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [f], [c3, c1, c2])
+
+    await row(page, 'f1').click()
+    // Freeform -> Masonry: deals in reading order [c1, c2, c3] across default 3 columns.
+    await chooseLayout(page, 'Masonry')
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').layout).toBe('masonry')
+    const afterMasonry = await probeDoc(page)
+    expect((await probeState(page)).undoDepth).toBe(1)
+    expect(membersOf(afterMasonry, 'f1').map((m) => m.id)).toEqual(['c1', 'c2', 'c3'])
+    expect(membersOf(afterMasonry, 'f1').map((m) => m.column)).toEqual([0, 1, 2])
+
+    // Seed a distinct remembered column assignment to verify Column -> Masonry keeps it (M3, M7).
+    const f2 = frameRec('f2', 100, 80, 480, 460, { layout: 'masonry', columns: 3 })
+    await openBoard(
+      page,
+      [f2],
+      [
+        imageRec('m1', 116, 96, { frameId: 'f2', column: 2 }),
+        imageRec('m2', 116, 96, { frameId: 'f2', column: 0 }),
+        imageRec('m3', 116, 96, { frameId: 'f2', column: 2 }),
+      ],
+    )
+    await row(page, 'f2').click()
+    await chooseLayout(page, 'Column')
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f2').layout).toBe('column')
+    const inColumn = await probeDoc(page)
+    expect(membersOf(inColumn, 'f2').map((m) => m.id)).toEqual(['m1', 'm2', 'm3'])
+    expect(membersOf(inColumn, 'f2').map((m) => m.column)).toEqual([2, 0, 2]) // M3: kept when switching layouts
+
+    await chooseLayout(page, 'Masonry')
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f2').layout).toBe('masonry')
+    const backMasonry = await probeDoc(page)
+    expect(membersOf(backMasonry, 'f2').map((m) => m.id)).toEqual(['m1', 'm2', 'm3'])
+    expect(membersOf(backMasonry, 'f2').map((m) => m.column)).toEqual([2, 0, 2]) // M7: remembered columns restored
+    expect(o.errors).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 2. Layout control, Columns stepper & guards (Y19, Z3, L3)
+// =================================================================================================
+
+test.describe('Y19, Z3, L3: panel controls, stepper bounds and guards', () => {
+  test('Y19, Z3, L3: layout options, Columns stepper only for Masonry, - off at 1, + off at 8 and when another column would not fit', async ({ page }) => {
+    // Wide frame fits 8 columns: 8*120 + 7*12 + 32 = 1076 <= 1120.
+    // Zoomed out so the whole frame stays in view.
+    const f = frameRec('f1', 100, 80, 1120, 420)
+    await openBoard(page, [f], [imageRec('i1', 140, 120, { frameId: 'f1' })], { view: { zoom: 0.5, panX: 80, panY: 80 } })
+
+    await row(page, 'f1').click()
+    await expect(layoutGroup(page)).toBeVisible()
+    await expect(layoutButton(page, 'Freeform')).toHaveAttribute('aria-pressed', 'true')
+    await expect(layoutButton(page, 'Column')).toHaveAttribute('aria-pressed', 'false')
+    await expect(layoutButton(page, 'Masonry')).toHaveAttribute('aria-pressed', 'false')
+    await expect(columnsGroup(page)).toHaveCount(0)
+
+    await chooseLayout(page, 'Column')
+    await expect(layoutButton(page, 'Column')).toHaveAttribute('aria-pressed', 'true')
+    await expect(columnsGroup(page)).toHaveCount(0)
+
+    await chooseLayout(page, 'Masonry')
+    await expect(layoutButton(page, 'Masonry')).toHaveAttribute('aria-pressed', 'true')
+    await expect(columnsGroup(page)).toBeVisible()
+    await expect(columnsValue(page)).toHaveText('3')
+    await expect(fewerColumnsBtn(page)).toBeEnabled()
+    await expect(moreColumnsBtn(page)).toBeEnabled()
+
+    // Step down to 1: - disabled at 1.
+    await clickColumns(page, 'fewer') // 2
+    await expect(columnsValue(page)).toHaveText('2')
+    await clickColumns(page, 'fewer') // 1
+    await expect(columnsValue(page)).toHaveText('1')
+    await expect(fewerColumnsBtn(page)).toBeDisabled()
+    await expect(moreColumnsBtn(page)).toBeEnabled()
+
+    // Step up to 8: + disabled at 8.
+    for (let n = 2; n <= 8; n++) {
+      await clickColumns(page, 'more')
+      await expect(columnsValue(page)).toHaveText(String(n))
+    }
+    await expect(moreColumnsBtn(page)).toBeDisabled()
+    await expect(fewerColumnsBtn(page)).toBeEnabled()
+
+    // L3: frame of width 450 fits 3 columns (3*120 + 2*12 + 32 = 416 <= 450) but not 4 (548 > 450).
+    // + must be disabled at 3, and enable once widened past 548.
+    const narrow = frameRec('f-fit', 100, 80, 450, 360, { layout: 'masonry', columns: 3 })
+    expect(shownColumns(450, 3)).toBe(3)
+    expect(shownColumns(450, 4)).toBe(3)
+    const o = await openBoard(page, [narrow], [imageRec('a', 120, 100, { frameId: 'f-fit' })])
+    await row(page, 'f-fit').click()
+    await expect(columnsValue(page)).toHaveText('3')
+    await expect(moreColumnsBtn(page)).toBeDisabled()
+    await expect(fewerColumnsBtn(page)).toBeEnabled()
+
+    // Widen the frame by dragging its right handle (mr) by +160 -> width 610 (fits 4 columns).
+    const mr = (await probeControls(page))!.coords.mr!
+    await drag(page, mr, { x: mr.x + 160, y: mr.y })
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f-fit').width).toBeGreaterThan(560)
+    await expect(moreColumnsBtn(page)).toBeEnabled()
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y19 guard: locked frame disables layout and Columns controls and ignores clicks', async ({ page }) => {
+    const f = frameRec('f-lock', 100, 80, 500, 360, { layout: 'masonry', columns: 3, locked: true })
+    await openBoard(page, [f], [imageRec('a', 120, 100, { frameId: 'f-lock' })])
+
+    await row(page, 'f-lock').click()
+    await expect(layoutGroup(page)).toBeVisible()
+    await expect(layoutButton(page, 'Freeform')).toBeDisabled()
+    await expect(layoutButton(page, 'Column')).toBeDisabled()
+    await expect(layoutButton(page, 'Masonry')).toBeDisabled()
+    await expect(fewerColumnsBtn(page)).toBeDisabled()
+    await expect(moreColumnsBtn(page)).toBeDisabled()
+    expect((await probeState(page)).undoDepth).toBe(0)
+  })
+
+  test('Y19 guard: before load (stalled hydration) and on a read-only board layout cannot change and nothing is written', async ({ context, page }) => {
+    // 1. Stalled hydration: read IndexedDB from a separate page that does not stall IDB.
+    const f = frameRec('f1', 100, 80, 420, 360)
+    const reader = await context.newPage()
+    await openBlank(reader)
+    await seedRaw(reader, 2, { version: 2, title: 'Stalled', frames: [f], objects: [imageRec('i1', 140, 120, { frameId: 'f1' })], viewport: UNIT }, DEFAULT_ASSETS)
+    const before = await snapshotIdb(reader)
+
+    await stallHydration(page)
+    await page.goto('/')
+    await expect(status(page)).toContainText('Loading')
+    await expect(layoutGroup(page)).toHaveCount(0)
+    await page.waitForTimeout(300)
+    expect(await snapshotIdb(reader)).toEqual(before)
+
+    await releaseHydration(page)
+    await expect(page.locator('.toolbar')).toBeVisible()
+    await row(page, 'f1').click()
+    await expect(layoutGroup(page)).toBeVisible()
+    await reader.close()
+
+    // 2. Read-only board (corrupted asset), on a page without the stalled IndexedDB.
+    const roPage = await context.newPage()
+    await openBlank(roPage)
+    await seedRaw(
+      roPage,
+      2,
+      {
+        version: 2,
+        title: 'Corrupt',
+        frames: [frameRec('f1', 100, 80, 420, 360, { layout: 'column' })],
+        objects: [
+          imageRec('i1', 140, 120, { frameId: 'f1', assetId: 'a-wide' }),
+          imageRec('i2', 200, 140, { frameId: 'f1', assetId: 'a-tall' }),
+        ],
+        viewport: UNIT,
+      },
+      [PIC_WIDE, PIC_TALL],
+    )
+    await tamperIdb(roPage, 'corrupt-second-asset')
+    const roBefore = await snapshotIdb(roPage)
+    await roPage.goto('/')
+    await expect(roPage.getByTestId('readonly-banner')).toBeVisible()
+    await expect(layoutGroup(roPage)).toHaveCount(0)
+    await roPage.waitForTimeout(AUTOSAVE_QUIET_MS)
+    expect(await snapshotIdb(roPage)).toEqual(roBefore)
+  })
+
+  test('Y19 guard: text edit finishes first before layout change; crop mode hides frame controls; mid-gesture stays intact', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 360, 400)
+    const t = textRec('t1', 130, 130, 'Initial', { frameId: 'f1' })
+    const img = imageRec('i1', 260, 260, { frameId: 'f1', scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [f], [t, img])
+
+    // 1. Edit text, then select frame and turn Column on: typed text is committed first, then arranged.
+    await page.mouse.dblclick(o.at(160, 142).x, o.at(160, 142).y)
+    await expect.poll(async () => (await probeState(page)).editing).toBe(true)
+    await page.keyboard.type(' words')
+    await row(page, 'f1').click()
+    await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+    await chooseLayout(page, 'Column')
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').layout).toBe('column')
+    expect(objOf(await probeDoc(page), 't1').text).toContain('words')
+    // Undo undoes layout while keeping the committed text edit!
+    await undoButton(page).click()
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').layout).toBeUndefined()
+    expect(objOf(await probeDoc(page), 't1').text).toContain('words')
+
+    // 2. Mid-crop: CropPanel replaces frame panel so layout control is absent.
+    await row(page, 'i1').click()
+    await page.getByRole('button', { name: 'Crop image', exact: true }).click()
+    await expect.poll(async () => (await probeState(page)).cropping).toBe(true)
+    await expect(layoutGroup(page)).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await probeState(page)).cropping).toBe(false)
+
+    // 3. Mid-gesture: dragging the frame with mouse held keeps layout unchanged until released/cancelled.
+    await row(page, 'f1').click()
+    const lbl = labelOf(o, f)
+    await drag(page, lbl, { x: lbl.x + 40, y: lbl.y + 20 }, { hold: true })
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    expect(frameOf(await probeDoc(page), 'f1').layout).toBeUndefined()
+    expect(o.errors).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 3. Masonry remembered columns, changing count, narrow frames (M4, M5, M6)
+// =================================================================================================
+
+test.describe('M4–M6: masonry remembered columns, raising/lowering count, narrow frames', () => {
+  test('M4: card stays in its remembered column across unrelated edits and a full reload', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 500, 420, { layout: 'masonry', columns: 3 })
+    const a = imageRec('a', 116, 96, { frameId: 'f1', column: 2 })
+    const b = imageRec('b', 116, 96, { frameId: 'f1', column: 0 })
+    const loose = imageRec('loose', 660, 120, { scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [f], [a, b, loose])
+
+    const colW = columnWidth(500, 3)
+    const col2Left = f.left + LAYOUT_PAD + 2 * (colW + LAYOUT_GAP)
+    expect(objOf(await probeDoc(page), 'a').left).toBeCloseTo(col2Left, 1)
+    expect(objOf(await probeDoc(page), 'a').column).toBe(2)
+
+    // Unrelated edit: move the loose image.
+    await dragCard(page, o, 'loose', { x: 740, y: 200 })
+    await waitSaved(page)
+    expect(objOf(await probeDoc(page), 'a').column).toBe(2)
+    expect(objOf(await probeDoc(page), 'a').left).toBeCloseTo(col2Left, 1)
+
+    // Full reload: card 'a' is still in column 2!
+    await page.reload()
+    await expect(page.locator('.toolbar')).toBeVisible()
+    await expect.poll(async () => objOf(await probeDoc(page), 'a').column).toBe(2)
+    expect(objOf(await probeDoc(page), 'a').left).toBeCloseTo(col2Left, 1)
+    expect(o.errors).toEqual([])
+  })
+
+  test('M6: raising Columns adds an empty column and moves nothing; lowering deals again and forgets columns (one undo step each)', async ({ page }) => {
+    // 640 wide fits 4 columns (4*120 + 3*12 + 32 = 548 <= 640).
+    const f = frameRec('f1', 80, 80, 640, 420, { layout: 'masonry', columns: 3 })
+    // Deliberately pin cards in non-dealt columns: [2, 0, 2].
+    const c1 = imageRec('c1', 96, 96, { frameId: 'f1', column: 2 })
+    const c2 = imageRec('c2', 96, 96, { frameId: 'f1', column: 0 })
+    const c3 = imageRec('c3', 96, 96, { frameId: 'f1', column: 2 })
+    const o = await openBoard(page, [f], [c1, c2, c3])
+
+    await row(page, 'f1').click()
+
+    // Raise 3 -> 4: every card keeps its exact column [2, 0, 2]; column 3 is empty; width narrows to 4-col width.
+    await clickColumns(page, 'more')
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').columns).toBe(4)
+    const raised = await probeDoc(page)
+    expect((await probeState(page)).undoDepth).toBe(1)
+    expect(membersOf(raised, 'f1').map((m) => m.column)).toEqual([2, 0, 2])
+    expect(imageWidth(objOf(raised, 'c1'))).toBeCloseTo(columnWidth(640, 4), 1)
+
+    // Undo raise: back to 3 columns in one step.
+    await undoButton(page).click()
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').columns).toBe(3)
+    expect((await probeState(page)).undoDepth).toBe(0)
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.column)).toEqual([2, 0, 2])
+
+    // Lower 3 -> 2: old columns forgotten, dealt in order [c1 -> 0, c2 -> 1, c3 -> 0], one undo step.
+    await clickColumns(page, 'fewer')
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').columns).toBe(2)
+    const lowered = await probeDoc(page)
+    expect((await probeState(page)).undoDepth).toBe(1)
+    expect(membersOf(lowered, 'f1').map((m) => m.column)).toEqual([0, 1, 0])
+
+    // Undo lower: restores 3 columns and original pinned columns [2, 0, 2]!
+    await undoButton(page).click()
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').columns).toBe(3)
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.column)).toEqual([2, 0, 2])
+
+    // M6 edge: lowering while frame is too narrow forgets (removes) stored columns too.
+    // Width 300 fits 2 columns (284 <= 300), not 3 (416 > 300) and not 4 (548 > 300).
+    await openBoard(
+      page,
+      [frameRec('fn', 80, 80, 300, 420, { layout: 'masonry', columns: 4 })],
+      [
+        imageRec('n1', 96, 96, { frameId: 'fn', column: 3 }),
+        imageRec('n2', 96, 96, { frameId: 'fn', column: 1 }),
+      ],
+    )
+    await row(page, 'fn').click()
+    await clickColumns(page, 'fewer') // 4 -> 3 (still too narrow to show 3)
+    await expect.poll(async () => frameOf(await probeDoc(page), 'fn').columns).toBe(3)
+    const narrowLowered = await probeDoc(page)
+    expect(objOf(narrowLowered, 'n1').column).toBeUndefined()
+    expect(objOf(narrowLowered, 'n2').column).toBeUndefined()
+    await undoButton(page).click()
+    await expect.poll(async () => frameOf(await probeDoc(page), 'fn').columns).toBe(4)
+    expect(objOf(await probeDoc(page), 'n1').column).toBe(3)
+    expect(objOf(await probeDoc(page), 'n2').column).toBe(1)
+    expect(o.errors).toEqual([])
+  })
+
+  test('M5: narrowing a masonry frame deals temporarily without overwriting stored columns; widening puts each card back', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 500, 460, { layout: 'masonry', columns: 3 })
+    const a = imageRec('a', 116, 96, { frameId: 'f1', column: 2 })
+    const b = imageRec('b', 116, 96, { frameId: 'f1', column: 0 })
+    const c = imageRec('c', 116, 96, { frameId: 'f1', column: 2 })
+    const o = await openBoard(page, [f], [a, b, c])
+
+    await row(page, 'f1').click()
+    const colW3 = columnWidth(500, 3)
+    const col2LeftBefore = f.left + LAYOUT_PAD + 2 * (colW3 + LAYOUT_GAP)
+    expect(objOf(await probeDoc(page), 'a').left).toBeCloseTo(col2LeftBefore, 1)
+
+    // Narrow frame from 500 to ~240 (fits 1 column: 2*120 + 12 + 32 = 284 > 240).
+    const mr1 = (await probeControls(page))!.coords.mr!
+    await drag(page, mr1, { x: mr1.x - 260, y: mr1.y })
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').width).toBeLessThan(270)
+
+    const narrowDoc = await probeDoc(page)
+    // Visually dealt into 1 column (all at left = frame.left + 16), in order [a, b, c].
+    expect(objOf(narrowDoc, 'a').left).toBeCloseTo(f.left + LAYOUT_PAD, 1)
+    expect(objOf(narrowDoc, 'b').left).toBeCloseTo(f.left + LAYOUT_PAD, 1)
+    expect(objOf(narrowDoc, 'c').left).toBeCloseTo(f.left + LAYOUT_PAD, 1)
+    expect(objOf(narrowDoc, 'a').top).toBeLessThan(objOf(narrowDoc, 'b').top)
+    expect(objOf(narrowDoc, 'b').top).toBeLessThan(objOf(narrowDoc, 'c').top)
+
+    // Stored remembered columns untouched (M5)!
+    expect(membersOf(narrowDoc, 'f1').map((m) => m.column)).toEqual([2, 0, 2])
+    // L3: + is disabled while narrow.
+    await expect(moreColumnsBtn(page)).toBeDisabled()
+
+    // Widen frame back past 420 -> all 3 columns show again and every card returns to its remembered column.
+    const mr2 = (await probeControls(page))!.coords.mr!
+    await drag(page, mr2, { x: mr2.x + 260, y: mr2.y })
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').width).toBeGreaterThan(460)
+
+    const wideDoc = await probeDoc(page)
+    const wf = frameOf(wideDoc, 'f1')
+    const colW = columnWidth(wf.width, 3)
+    const col0X = wf.left + LAYOUT_PAD
+    const col2X = wf.left + LAYOUT_PAD + 2 * (colW + LAYOUT_GAP)
+    expect(objOf(wideDoc, 'a').left).toBeCloseTo(col2X, 1)
+    expect(objOf(wideDoc, 'b').left).toBeCloseTo(col0X, 1)
+    expect(objOf(wideDoc, 'c').left).toBeCloseTo(col2X, 1)
+    expect(objOf(wideDoc, 'c').top).toBeGreaterThan(objOf(wideDoc, 'a').top)
+    expect(o.errors).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 4. Staying arranged, typing, resize, height overflow, delete, load, undo/redo (Y20–Y22, Y27, Y28, Y31)
+// =================================================================================================
+
+test.describe('Y20–Y22, Y27, Y28, Y31: staying arranged across edits, resize, delete and reload', () => {
+  test('Y22: typing in a card that grows moves cards after it live and ends as one undo step', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 320, 480, { layout: 'column' })
+    const t1 = textRec('t1', 116, 96, 'One line', { frameId: 'f1' })
+    const t2 = textRec('t2', 116, 160, 'After', { frameId: 'f1' })
+    const o = await openBoard(page, [f], [t1, t2])
+
+    const initialDoc = await probeDoc(page)
+    const initialT2Top = objOf(initialDoc, 't2').top
+    const initialT2ScreenTop = (await probeCardRect(page, 't2'))!.top
+
+    // Double-click t1 to enter text editing.
+    const t1Rect = (await probeCardRect(page, 't1'))!
+    await page.mouse.dblclick(t1Rect.left + 20, t1Rect.top + 12)
+    await expect.poll(async () => (await probeState(page)).editing).toBe(true)
+
+    // Add 4 lines so t1 grows substantially taller.
+    await page.keyboard.press('End')
+    await page.keyboard.type('\nLine two\nLine three\nLine four\nLine five')
+
+    // While STILL editing: t2 on screen has already shifted down, and no board undo step yet!
+    await expect.poll(async () => (await probeCardRect(page, 't2'))!.top).toBeGreaterThan(initialT2ScreenTop + 60)
+    expect((await probeState(page)).editing).toBe(true)
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // Finish edit: one board undo step holding both t1's new text and t2's shifted position.
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await probeState(page)).editing).toBe(false)
+    expect((await probeState(page)).undoDepth).toBe(1)
+    const afterDoc = await probeDoc(page)
+    expect(objOf(afterDoc, 't1').text).toContain('Line five')
+    expect(objOf(afterDoc, 't2').top).toBeGreaterThan(initialT2Top + 60)
+
+    // Undo once restores both t1's text and t2's original top!
+    await undoButton(page).click()
+    await expect.poll(async () => objOf(await probeDoc(page), 't1').text).toBe('One line')
+    expect(objOf(await probeDoc(page), 't2').top).toBeCloseTo(initialT2Top, 1)
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y21: fixed-height text keeps its height; image with caption takes one place at column width', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 320, 560, { layout: 'column' })
+    const fixedText = textRec('t-fix', 116, 96, 'Fixed line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7', {
+      frameId: 'f1',
+      height: 80,
+    })
+    const img = imageRec('i1', 116, 200, { frameId: 'f1', assetId: 'a-wide' })
+    const cap = textRec('cap1', 116, 320, 'Cover caption', { frameId: 'f1', captionOf: 'i1' })
+    const tail = imageRec('tail', 116, 400, { frameId: 'f1', assetId: 'a-short' })
+    const o = await openBoard(page, [f], [fixedText, img, cap, tail], { version: 3 })
+
+    const doc = await probeDoc(page)
+    const colW = f.width - 2 * LAYOUT_PAD // 288
+    const outFix = objOf(doc, 't-fix')
+    const outImg = objOf(doc, 'i1')
+    const outCap = objOf(doc, 'cap1')
+    const outTail = objOf(doc, 'tail')
+
+    // Fixed-height text wrapped to column width, keeps height: 80; next item sits at top + 80 + LAYOUT_GAP.
+    expect(outFix.width).toBeCloseTo(colW, 1)
+    expect(outFix.height).toBeCloseTo(80, 1)
+    expect(outImg.top).toBeCloseTo(f.top + LAYOUT_PAD + 80 + LAYOUT_GAP, 1)
+
+    // Image + caption together scaled to column width, and tail sits below the caption.
+    expect(imageWidth(outImg)).toBeCloseTo(colW, 1)
+    expect(outCap.top).toBeGreaterThanOrEqual(outImg.top + imageHeight(outImg) - 1)
+    expect(outTail.top).toBeGreaterThan(outCap.top + 10)
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y27, decision 2: resizing frame width arranges in same step; shortening height lets contents overflow without releasing members', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 300, 420, { layout: 'column' })
+    const a = imageRec('a', 116, 96, { frameId: 'f1' })
+    const b = imageRec('b', 116, 250, { frameId: 'f1' })
+    const o = await openBoard(page, [f], [a, b])
+
+    await row(page, 'f1').click()
+    const before = await probeDoc(page)
+    const beforeW = imageWidth(objOf(before, 'a'))
+    expect(beforeW).toBeCloseTo(300 - 2 * LAYOUT_PAD, 1)
+
+    // Widen frame by +120 px via mr handle: contents widen and restack in the SAME undo step.
+    const mr = (await probeControls(page))!.coords.mr!
+    await drag(page, mr, { x: mr.x + 120, y: mr.y })
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').width).toBeGreaterThan(400)
+
+    const widened = await probeDoc(page)
+    expect((await probeState(page)).undoDepth).toBe(1)
+    const wf = frameOf(widened, 'f1')
+    expect(imageWidth(objOf(widened, 'a'))).toBeCloseTo(wf.width - 2 * LAYOUT_PAD, 1)
+    expect(objOf(widened, 'b').top).toBeCloseTo(wf.top + LAYOUT_PAD + imageHeight(objOf(widened, 'a')) + LAYOUT_GAP, 1)
+    expect(objOf(widened, 'a').frameId).toBe('f1')
+    expect(objOf(widened, 'b').frameId).toBe('f1')
+
+    // Shorten frame height via mb handle to ~120 (well above b's centre): frame keeps short height, b still belongs!
+    const mb = (await probeControls(page))!.coords.mb!
+    await drag(page, mb, { x: mb.x, y: mb.y - 300 })
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').height).toBeLessThan(180)
+
+    const shortened = await probeDoc(page)
+    const sf = frameOf(shortened, 'f1')
+    expect(sf.height).toBeLessThan(180)
+    expect(objOf(shortened, 'b').top).toBeGreaterThan(sf.top + sf.height) // runs past bottom edge
+    expect(objOf(shortened, 'b').frameId).toBe('f1') // still belongs!
+    expect(objOf(shortened, 'a').frameId).toBe('f1')
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y28, M10: deleting a member closes up its column; deleting the frame leaves contents loose where they are', async ({ page }) => {
+    const f = frameRec('f1', 80, 80, 480, 440, { layout: 'masonry', columns: 3 })
+    const a0 = imageRec('a0', 96, 96, { frameId: 'f1', column: 0 })
+    const b0 = imageRec('b0', 96, 200, { frameId: 'f1', column: 0 })
+    const a1 = imageRec('a1', 250, 96, { frameId: 'f1', column: 1 })
+    const o = await openBoard(page, [f], [a0, b0, a1])
+
+    const before = await probeDoc(page)
+    const a1Before = objOf(before, 'a1')
+    const a0Top = objOf(before, 'a0').top
+    expect(objOf(before, 'b0').top).toBeGreaterThan(a0Top + 40)
+
+    // Delete a0: b0 closes up to top of column 0; a1 in column 1 does not move.
+    await row(page, 'a0').click()
+    await page.keyboard.press('Delete')
+    await expect.poll(async () => (await probeDoc(page)).objects.some((x) => x.id === 'a0')).toBe(false)
+
+    const afterDelMember = await probeDoc(page)
+    expect((await probeState(page)).undoDepth).toBe(1)
+    expect(objOf(afterDelMember, 'b0').top).toBeCloseTo(a0Top, 1)
+    expect(objOf(afterDelMember, 'b0').column).toBe(0)
+    expect(objOf(afterDelMember, 'a1').left).toBeCloseTo(a1Before.left, 1)
+    expect(objOf(afterDelMember, 'a1').top).toBeCloseTo(a1Before.top, 1)
+
+    // Delete the frame itself: b0 and a1 stay right where they are, loose.
+    const b0BeforeFrameDel = objOf(afterDelMember, 'b0')
+    const a1BeforeFrameDel = objOf(afterDelMember, 'a1')
+    await row(page, 'f1').click()
+    await page.keyboard.press('Delete')
+    await expect.poll(async () => ((await probeDoc(page)).frames ?? []).length).toBe(0)
+
+    const afterDelFrame = await probeDoc(page)
+    expect(objOf(afterDelFrame, 'b0').frameId).toBeUndefined()
+    expect(objOf(afterDelFrame, 'a1').frameId).toBeUndefined()
+    expect(objOf(afterDelFrame, 'b0').left).toBeCloseTo(b0BeforeFrameDel.left, 1)
+    expect(objOf(afterDelFrame, 'b0').top).toBeCloseTo(b0BeforeFrameDel.top, 1)
+    expect(objOf(afterDelFrame, 'a1').left).toBeCloseTo(a1BeforeFrameDel.left, 1)
+    expect(objOf(afterDelFrame, 'a1').top).toBeCloseTo(a1BeforeFrameDel.top, 1)
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y31, decision 3: opening a board arranges without history or dirty save; reload + undo/redo stay exact', async ({ page }) => {
+    // Seed unarranged coordinates (like an agent-made board: both cards at (0, 0) at wrong scale).
+    const f = frameRec('f1', 100, 80, 320, 440, { layout: 'column' })
+    const a = imageRec('a', 0, 0, { frameId: 'f1', scaleX: 0.2, scaleY: 0.2 })
+    const b = imageRec('b', 0, 0, { frameId: 'f1', scaleX: 0.2, scaleY: 0.2 })
+    const loose = imageRec('loose', 540, 120, { scaleX: 0.5, scaleY: 0.5 })
+
+    await openBlank(page)
+    await seedRaw(page, 2, { version: 2, title: 'Agent board', frames: [f], objects: [a, b, loose], viewport: UNIT }, [PIC_WIDE])
+    const idbBefore = await snapshotIdb(page)
+    await installProbe(page)
+    await openApp(page)
+    const at = await sceneToPage(page, UNIT)
+
+    // Immediately arranged on screen and in live doc, with NO history step and NO dirty save!
+    const live = await probeDoc(page)
+    const colW = f.width - 2 * LAYOUT_PAD // 288
+    expect(objOf(live, 'a').left).toBeCloseTo(f.left + LAYOUT_PAD, 1)
+    expect(objOf(live, 'a').top).toBeCloseTo(f.top + LAYOUT_PAD, 1)
+    expect(imageWidth(objOf(live, 'a'))).toBeCloseTo(colW, 1)
+    expect(objOf(live, 'b').top).toBeCloseTo(f.top + LAYOUT_PAD + colW / 2 + LAYOUT_GAP, 1)
+
+    const st = await probeState(page)
+    expect(st.canUndo).toBe(false)
+    expect(st.undoDepth).toBe(0)
+    expect(st.dirty).toBe(false)
+    await expect(undoButton(page)).toBeDisabled()
+
+    // Wait past autosave debounce: IndexedDB was NOT rewritten!
+    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    expect(await snapshotIdb(page)).toEqual(idbBefore)
+
+    // Make a real edit (move loose card): arranged positions are saved alongside it.
+    await drag(page, at(590, 145), at(640, 195))
+    await waitSaved(page)
+    const saved = (await storedDoc(page)) as LayoutStoredBoard
+    expect(objOf(saved, 'a').left).toBeCloseTo(f.left + LAYOUT_PAD, 1)
+    expect(imageWidth(objOf(saved, 'a'))).toBeCloseTo(colW, 1)
+
+    // Reload: arranged positions stay exact, no dirty write, and a new edit -> undo -> redo is exact.
+    const idbSaved = await snapshotIdb(page)
+    await page.reload()
+    await expect(page.locator('.toolbar')).toBeVisible()
+    await expect(undoButton(page)).toBeDisabled()
+    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    expect(await snapshotIdb(page)).toEqual(idbSaved)
+
+    const beforeEdit = withoutSizes(await probeDoc(page))
+    await row(page, 'a').click()
+    await page.keyboard.press('Delete')
+    await expect.poll(async () => (await probeDoc(page)).objects.length).toBe(2)
+    const afterEdit = withoutSizes(await probeDoc(page))
+    await undoButton(page).click()
+    await expect.poll(async () => withoutSizes(await probeDoc(page))).toEqual(beforeEdit)
+    await redoButton(page).click()
+    await expect.poll(async () => withoutSizes(await probeDoc(page))).toEqual(afterEdit)
+  })
+})
+
+// =================================================================================================
+// 5. Joining, new items, paste, dropped image, duplicate (Y23, Y24, M8, M9)
+// =================================================================================================
+
+test.describe('Y23, Y24, M8, M9: joining, creating, pasting, dropping and duplicating', () => {
+  test('Y23: dragging a loose card into a Column frame lands by halves at column width; several keep order; moving frame adopts nothing', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 300, 440, { layout: 'column' })
+    const a = imageRec('a', 116, 96, { frameId: 'f1' })
+    const b = imageRec('b', 116, 250, { frameId: 'f1' })
+    const l1 = imageRec('l1', 500, 100, { scaleX: 0.5, scaleY: 0.5 })
+    const l2 = imageRec('l2', 500, 180, { scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [f], [a, b, l1, l2])
+
+    const colW = f.width - 2 * LAYOUT_PAD // 268
+    const aDoc = objOf(await probeDoc(page), 'a')
+    const aH = imageHeight(aDoc) // 134
+
+    // Drag l1 into UPPER half of a -> index 0 ([l1, a, b]).
+    await dragCard(page, o, 'l1', { x: f.left + f.width / 2, y: aDoc.top + aH * 0.25 })
+    await expect.poll(async () => objOf(await probeDoc(page), 'l1').frameId).toBe('f1')
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['l1', 'a', 'b'])
+    expect(imageWidth(objOf(await probeDoc(page), 'l1'))).toBeCloseTo(colW, 1)
+
+    // Undo, then drag l1 into LOWER half of a -> index 1 ([a, l1, b]).
+    await undoButton(page).click()
+    await expect.poll(async () => objOf(await probeDoc(page), 'l1').frameId).toBeUndefined()
+    await dragCard(page, o, 'l1', { x: f.left + f.width / 2, y: aDoc.top + aH * 0.75 })
+    await expect.poll(async () => objOf(await probeDoc(page), 'l1').frameId).toBe('f1')
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['a', 'l1', 'b'])
+
+    // Undo, then drag BOTH l1 and l2 together into lower half of a -> keep their order [a, l1, l2, b]!
+    await undoButton(page).click()
+    await expect.poll(async () => objOf(await probeDoc(page), 'l1').frameId).toBeUndefined()
+    await row(page, 'l1').click()
+    await row(page, 'l2').click({ modifiers: ['Shift'] })
+    // Grab multi-selection around its centre (x=550, y=165) and drag to lower half of a.
+    await dragScene(page, o, { x: 550, y: 165 }, { x: f.left + f.width / 2, y: aDoc.top + aH * 0.75 })
+    await expect.poll(async () => membersOf(await probeDoc(page), 'f1').length).toBe(4)
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['a', 'l1', 'l2', 'b'])
+    expect(imageWidth(objOf(await probeDoc(page), 'l1'))).toBeCloseTo(colW, 1)
+    expect(imageWidth(objOf(await probeDoc(page), 'l2'))).toBeCloseTo(colW, 1)
+
+    // Undo, then move the Column frame over loose card l1 -> l1 stays loose!
+    await undoButton(page).click()
+    await expect.poll(async () => membersOf(await probeDoc(page), 'f1').length).toBe(2)
+    await drag(page, labelOf(o, f), o.at(f.left + 320, f.top - 14))
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').left).toBeGreaterThan(350)
+    const afterMove = await probeDoc(page)
+    expect(objOf(afterMove, 'l1').frameId).toBeUndefined()
+    expect(objOf(afterMove, 'l2').frameId).toBeUndefined()
+    expect(membersOf(afterMove, 'f1').map((m) => m.id)).toEqual(['a', 'b'])
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y23, M8: dragging a loose card into a Masonry frame lands in the pointed column at the pointed height', async ({ page }) => {
+    // 452 wide: inside 420, 3 cols of 132 with 12 gap.
+    // Col 0: 76..208 (mid 142), Col 1: 220..352 (mid 286), Col 2: 364..496 (mid 430).
+    const f = frameRec('f1', 60, 60, 452, 420, { layout: 'masonry', columns: 3 })
+    const a0 = imageRec('a0', 76, 76, { frameId: 'f1', column: 0 })
+    const a1 = imageRec('a1', 220, 76, { frameId: 'f1', column: 1 })
+    const b1 = imageRec('b1', 220, 180, { frameId: 'f1', column: 1 })
+    const a2 = imageRec('a2', 364, 76, { frameId: 'f1', column: 2 })
+    const loose = imageRec('loose', 560, 120, { scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [f], [a0, a1, b1, a2, loose])
+
+    const before = await probeDoc(page)
+    const a1Doc = objOf(before, 'a1')
+    const b1Doc = objOf(before, 'b1')
+    const a0Before = objOf(before, 'a0')
+    const a2Before = objOf(before, 'a2')
+
+    // Drop loose into column 1, between a1's middle and b1's middle.
+    const a1Mid = a1Doc.top + imageHeight(a1Doc) / 2
+    const b1Mid = b1Doc.top + imageHeight(b1Doc) / 2
+    const dropY = (a1Mid + b1Mid) / 2
+    await dragCard(page, o, 'loose', { x: 286, y: dropY })
+
+    await expect.poll(async () => objOf(await probeDoc(page), 'loose').frameId).toBe('f1')
+    const after = await probeDoc(page)
+    const outLoose = objOf(after, 'loose')
+    expect(outLoose.column).toBe(1)
+    expect(imageWidth(outLoose)).toBeCloseTo(columnWidth(452, 3), 1)
+    expect(outLoose.top).toBeGreaterThan(objOf(after, 'a1').top)
+    expect(outLoose.top).toBeLessThan(objOf(after, 'b1').top)
+    // Columns 0 and 2 did not move.
+    expect(objOf(after, 'a0').top).toBeCloseTo(a0Before.top, 1)
+    expect(objOf(after, 'a2').top).toBeCloseTo(a2Before.top, 1)
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y24, M9: new text by click, dropped image and duplicate join in place (duplicate straight after source, same column)', async ({ page }) => {
+    // 660 wide (left 60..720): inside 628, 3 cols of 201.33 with 12 gap.
+    // Col 0: 76..277.33, Col 1: 289.33..490.67 (mid 390), Col 2: 502.67..704 (click at x=515 keeps default 240-wide text centre 635 inside frame).
+    const f = frameRec('f1', 60, 60, 660, 460, { layout: 'masonry', columns: 3 })
+    const a0 = imageRec('a0', 76, 76, { frameId: 'f1', column: 0 })
+    const b0 = imageRec('b0', 76, 200, { frameId: 'f1', column: 0 })
+    const a1 = imageRec('a1', 290, 76, { frameId: 'f1', column: 1 })
+    const o = await openBoard(page, [f], [a0, b0, a1])
+    const colW = columnWidth(660, 3)
+
+    // 1. Click with Text tool in column 2 (x = 515, y = 120) -> joins col 2 wrapped to colW!
+    await page.keyboard.press('t')
+    const pClick = o.at(515, 120)
+    await page.mouse.click(pClick.x, pClick.y)
+    await page.keyboard.type('Column two note')
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await probeDoc(page)).objects.length).toBe(4)
+    const afterText = await probeDoc(page)
+    const newTxt = afterText.objects.find((x) => x.type === 'text')!
+    expect(newTxt.frameId).toBe('f1')
+    expect(newTxt.column).toBe(2)
+    expect(newTxt.width).toBeCloseTo(colW, 1)
+
+    // 2. Duplicate a0 (in col 0, above b0): copy goes straight after a0 and keeps column: 0 (above b0)!
+    await row(page, 'a0').click()
+    await page.keyboard.press('Control+d')
+    await expect.poll(async () => (await probeDoc(page)).objects.length).toBe(5)
+    const afterDup = await probeDoc(page)
+    const ids = membersOf(afterDup, 'f1').map((m) => m.id)
+    const a0Idx = ids.indexOf('a0')
+    const copyId = ids[a0Idx + 1]!
+    expect(copyId).not.toBe('b0')
+    expect(objOf(afterDup, copyId).column).toBe(0)
+    expect(objOf(afterDup, copyId).top).toBeGreaterThan(objOf(afterDup, 'a0').top)
+    expect(objOf(afterDup, copyId).top).toBeLessThan(objOf(afterDup, 'b0').top)
+
+    // 3. Drop an image file onto column 1 of the frame -> joins the frame at colW!
+    const dropPt = o.at(390, 260)
+    await dropImage(page, 'dropped.png', pngBuffer(160, 120, 7).toString('base64'), dropPt)
+    await expect.poll(async () => (await probeDoc(page)).objects.length).toBe(6)
+    const afterDrop = await probeDoc(page)
+    // M8: it goes in after a1 in the stored order, so it is not the last object: find it as the new one.
+    const dropped = afterDrop.objects.find((x) => !afterDup.objects.some((y) => y.id === x.id))!
+    expect(dropped.frameId).toBe('f1')
+    expect(dropped.column).toBe(1)
+    expect(o.errors).toEqual([])
+  })
+
+  test.describe('Y24: paste into layout frame (serial for clipboard)', () => {
+    test.describe.configure({ mode: 'serial' })
+
+    test('Y24: pasting a copied card over a layout frame joins it at the pointer place and column width', async ({ page }) => {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+      const f = frameRec('f1', 100, 80, 300, 420, { layout: 'column' })
+      const a = imageRec('a', 116, 96, { frameId: 'f1' })
+      const b = imageRec('b', 116, 260, { frameId: 'f1' })
+      const loose = imageRec('loose', 520, 140, { scaleX: 0.5, scaleY: 0.5 })
+      const o = await openBoard(page, [f], [a, b, loose])
+
+      const aDoc = objOf(await probeDoc(page), 'a')
+      const aH = imageHeight(aDoc)
+
+      await row(page, 'loose').click()
+      await page.keyboard.press('Control+c')
+      const target = o.at(f.left + f.width / 2, aDoc.top + aH * 0.75)
+      await page.mouse.move(target.x, target.y)
+      await page.keyboard.press('Control+v')
+
+      await expect.poll(async () => (await probeDoc(page)).objects.length).toBe(4)
+      const after = await probeDoc(page)
+      const pasted = after.objects.find((x) => !['a', 'b', 'loose'].includes(x.id))!
+      expect(pasted.frameId).toBe('f1')
+      expect(imageWidth(pasted)).toBeCloseTo(f.width - 2 * LAYOUT_PAD, 1)
+      expect(membersOf(after, 'f1').map((m) => m.id)).toEqual(['a', pasted.id, 'b'])
+      expect(o.errors).toEqual([])
+    })
+  })
+})
+
+// =================================================================================================
+// 6. Leaving a layout frame & reach (Y25, M10, Y13, decision 2)
+// =================================================================================================
+
+test.describe('Y25, M10, Y13: leaving a layout frame and the reach', () => {
+  test('Y25, M10: dragging a card out releases it at its frame-given size, strips span and column, and closes up its column', async ({ page }) => {
+    const f = frameRec('f1', 60, 60, 452, 420, { layout: 'masonry', columns: 3 })
+    const wide = imageRec('wide', 76, 76, { frameId: 'f1', span: 2, column: 0 })
+    const under0 = imageRec('under0', 76, 240, { frameId: 'f1', column: 0 })
+    const col2 = imageRec('col2', 364, 76, { frameId: 'f1', column: 2 })
+    const o = await openBoard(page, [f], [wide, under0, col2])
+
+    const before = await probeDoc(page)
+    const wideBeforeW = imageWidth(objOf(before, 'wide'))
+    const col2BeforeTop = objOf(before, 'col2').top
+
+    // Drag 'wide' far to the right, well outside the frame's reach.
+    await dragCard(page, o, 'wide', { x: 680, y: 200 })
+    await expect.poll(async () => objOf(await probeDoc(page), 'wide').frameId).toBeUndefined()
+
+    const after = await probeDoc(page)
+    const outWide = objOf(after, 'wide')
+    expect(outWide.frameId).toBeUndefined()
+    expect(outWide.span).toBeUndefined()
+    expect(outWide.column).toBeUndefined()
+    expect(imageWidth(outWide)).toBeCloseTo(wideBeforeW, 1) // keeps the size the frame gave it (F2)
+
+    // Column 0 closes up; column 2 stays put.
+    expect(objOf(after, 'under0').top).toBeCloseTo(f.top + LAYOUT_PAD, 1)
+    expect(objOf(after, 'col2').top).toBeCloseTo(col2BeforeTop, 1)
+
+    // Undo puts wide back with its span and column.
+    await undoButton(page).click()
+    await expect.poll(async () => objOf(await probeDoc(page), 'wide').frameId).toBe('f1')
+    expect(objOf(await probeDoc(page), 'wide').span).toBe(2)
+    expect(objOf(await probeDoc(page), 'wide').column).toBe(0)
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y25, Y13, decision 2: a card overflowing past the frame bottom stays owned inside reach and leaves outside reach', async ({ page }) => {
+    // Short frame height 140; two 268x134 images overflow down to y = 80 + 16 + 134 + 12 + 134 = 376.
+    const f = frameRec('f1', 100, 80, 300, 140, { layout: 'column' })
+    const a = imageRec('a', 116, 96, { frameId: 'f1' })
+    const b = imageRec('b', 116, 250, { frameId: 'f1' })
+    const o = await openBoard(page, [f], [a, b])
+
+    const bBefore = objOf(await probeDoc(page), 'b')
+    expect(bBefore.top).toBeGreaterThan(f.top + f.height) // genuinely below stored bottom
+
+    // Small sideways drag while still inside the reach -> stays in frame!
+    await dragCard(page, o, 'b', { x: f.left + f.width / 2 + 10, y: bBefore.top + imageHeight(bBefore) / 2 })
+    await page.waitForTimeout(150)
+    expect(objOf(await probeDoc(page), 'b').frameId).toBe('f1')
+
+    // Drag far right outside the reach -> leaves frame!
+    await dragCard(page, o, 'b', { x: 640, y: 300 })
+    await expect.poll(async () => objOf(await probeDoc(page), 'b').frameId).toBeUndefined()
+    expect(o.errors).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 7. Reordering within a frame & L1 (Y26, L1)
+// =================================================================================================
+
+test.describe('Y26, L1: nudges make no undo step; reordering judged against pre-drag middles', () => {
+  test('Y26, L1: tall card over short card — nudge makes no undo step; moves only past neighbour pre-drag middle (down and up)', async ({ page }) => {
+    // Frame inside width = 268.
+    // Tall (200x300) at width 268 -> height 402 (top 76..478, mid 277).
+    // Short (200x60) at width 268 -> height 80.4 (top 490..570.4, mid 530.2).
+    const f = frameRec('f1', 100, 60, 300, 600, { layout: 'column' })
+    const tall = imageRec('tall', 116, 76, { frameId: 'f1', assetId: 'a-tall' })
+    const short = imageRec('short', 116, 490, { frameId: 'f1', assetId: 'a-short' })
+    const o = await openBoard(page, [f], [tall, short])
+
+    const init = await probeDoc(page)
+    const tDoc = objOf(init, 'tall')
+    const sDoc = objOf(init, 'short')
+    const sMid = sDoc.top + imageHeight(sDoc) / 2
+
+    // 1. Nudge 'tall' 6 px down inside its own place -> stays, NO undo step!
+    await dragCard(page, o, 'tall', { x: f.left + f.width / 2, y: tDoc.top + imageHeight(tDoc) / 2 + 6 })
+    await page.waitForTimeout(150)
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['tall', 'short'])
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // 2. Drag 'tall' so pointer lands in the UPPER half of 'short' (above sMid, even though well past where 'short' would jump without 'tall'):
+    //    under L1 it MUST stay [tall, short] with NO undo step!
+    await dragCard(page, o, 'tall', { x: f.left + f.width / 2, y: sDoc.top + imageHeight(sDoc) * 0.25 })
+    await page.waitForTimeout(150)
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['tall', 'short'])
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // 3. Drag 'tall' so pointer crosses PAST sMid (lower half of 'short'): swaps to [short, tall], 1 undo step!
+    await dragCard(page, o, 'tall', { x: f.left + f.width / 2, y: sMid + 20 })
+    await expect.poll(async () => membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['short', 'tall'])
+    expect((await probeState(page)).undoDepth).toBe(1)
+
+    // 4. Upward case: now short is at top (76..156.4, mid 116.2), tall is below (168.4..570.4).
+    const afterDown = await probeDoc(page)
+    const sTop = objOf(afterDown, 'short')
+    const sTopMid = sTop.top + imageHeight(sTop) / 2
+
+    // Drag 'tall' pointer into LOWER half of 'short' (below sTopMid): stays [short, tall], still undoDepth 1.
+    await dragCard(page, o, 'tall', { x: f.left + f.width / 2, y: sTopMid + 18 })
+    await page.waitForTimeout(150)
+    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['short', 'tall'])
+    expect((await probeState(page)).undoDepth).toBe(1)
+
+    // Drag 'tall' pointer PAST sTopMid into UPPER half of 'short': swaps back to [tall, short], undoDepth 2!
+    await dragCard(page, o, 'tall', { x: f.left + f.width / 2, y: sTop.top + 12 })
+    await expect.poll(async () => membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['tall', 'short'])
+    expect((await probeState(page)).undoDepth).toBe(2)
+    expect(o.errors).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 8. Wide (span: 2) card in Masonry (L2, L4, Y26)
+// =================================================================================================
+
+test.describe('L2, L4, Y26: wide (span: 2) card in Masonry', () => {
+  test('L4, Y26: nudged wide card stays whether held by left half or right half (no undo); dragged one column over by left half moves to next pair', async ({ page }) => {
+    // 452 wide -> 3 cols of 132, gap 12. Step = 144.
+    // Pair (0, 1): x = 76..352 (mid 214). Pair (1, 2): x = 220..496 (mid 358).
+    const f = frameRec('f1', 60, 60, 452, 460, { layout: 'masonry', columns: 3 })
+    const wide = imageRec('wide', 76, 76, { frameId: 'f1', span: 2, column: 0 })
+    const c2 = imageRec('c2', 364, 76, { frameId: 'f1', column: 2 })
+    const o = await openBoard(page, [f], [wide, c2])
+
+    const w0 = objOf(await probeDoc(page), 'wide')
+    const wMidY = w0.top + imageHeight(w0) / 2
+
+    // 1. Hold right half (x = 300, over col 1), nudge 6 px right -> stays in col 0, NO undo step!
+    await dragScene(page, o, { x: 300, y: wMidY }, { x: 306, y: wMidY })
+    await page.waitForTimeout(150)
+    expect(objOf(await probeDoc(page), 'wide').column).toBe(0)
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // 2. Hold left half (x = 120, over col 0), nudge 6 px left -> stays in col 0, NO undo step!
+    await dragScene(page, o, { x: 120, y: wMidY }, { x: 114, y: wMidY })
+    await page.waitForTimeout(150)
+    expect(objOf(await probeDoc(page), 'wide').column).toBe(0)
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // 3. L4 critical case: hold by LEFT half (x = 120) and drag right by one column step (+144 -> pointer at x = 264,
+    //    STILL inside wide's old place 76..352, while wide's middle moves from 214 to 358, pair (1, 2)!).
+    await dragScene(page, o, { x: 120, y: wMidY }, { x: 264, y: wMidY })
+    await expect.poll(async () => objOf(await probeDoc(page), 'wide').column).toBe(1)
+    expect(objOf(await probeDoc(page), 'wide').left).toBeCloseTo(220, 1)
+    expect((await probeState(page)).undoDepth).toBe(1)
+    expect(o.errors).toEqual([])
+  })
+
+  test('L2: wide card dropped beside a taller stack lands under cards above pointer and over cards below pointer in both columns', async ({ page }) => {
+    // 452 wide -> 3 cols of 132.
+    // Col 0: a0 (a-short: 132x39.6, top 76..115.6, mid 95.8), b0 (a-short: top 127.6..167.2, mid 147.4).
+    // Col 1: a1 (a-sq: 132x132, top 76..208, mid 142? Let's make a1 clearly above pointer and b0 clearly below!).
+    // With a0 = a-short (height 39.6 -> 76..115.6, mid 95.8), b0 = a-sq (height 132 -> 127.6..259.6, mid 193.6),
+    // and a1 = a-sq (height 132 -> 76..208, mid 142), b1 = a-short (height 39.6 -> 220..259.6, mid 239.8):
+    // Pointer at y = 165:
+    //   Above (mid <= 165): a0 (95.8), a1 (142).
+    //   Below (mid > 165):  b0 (193.6), b1 (239.8).
+    // Notice b0 (below!) is stored BEFORE a1 (above!), requiring L2's order rewrite!
+    const f = frameRec('f1', 60, 60, 452, 520, { layout: 'masonry', columns: 3 })
+    const a0 = imageRec('a0', 76, 76, { frameId: 'f1', assetId: 'a-short', column: 0 })
+    const b0 = imageRec('b0', 76, 130, { frameId: 'f1', assetId: 'a-sq', column: 0 })
+    const a1 = imageRec('a1', 220, 76, { frameId: 'f1', assetId: 'a-sq', column: 1 })
+    const b1 = imageRec('b1', 220, 220, { frameId: 'f1', assetId: 'a-short', column: 1 })
+    const wide = imageRec('wide', 76, 320, { frameId: 'f1', assetId: 'a-short', span: 2, column: 0 })
+    const o = await openBoard(page, [f], [a0, b0, a1, b1, wide])
+
+    // Drag wide upward to y = 165 over pair (0, 1) (x = 214).
+    await dragCard(page, o, 'wide', { x: 214, y: 165 })
+
+    await expect.poll(async () => {
+      const d = await probeDoc(page)
+      return objOf(d, 'wide').top < objOf(d, 'b0').top
+    }).toBe(true)
+
+    const after = await probeDoc(page)
+    const outA0 = objOf(after, 'a0')
+    const outA1 = objOf(after, 'a1')
+    const outW = objOf(after, 'wide')
+    const outB0 = objOf(after, 'b0')
+    const outB1 = objOf(after, 'b1')
+
+    expect(outW.column).toBe(0)
+    // Under both above cards (a0 and a1):
+    expect(outW.top).toBeGreaterThanOrEqual(outA0.top + imageHeight(outA0) + LAYOUT_GAP - 1)
+    expect(outW.top).toBeGreaterThanOrEqual(outA1.top + imageHeight(outA1) + LAYOUT_GAP - 1)
+    // Over both below cards (b0 and b1):
+    expect(outB0.top).toBeGreaterThanOrEqual(outW.top + imageHeight(outW) + LAYOUT_GAP - 1)
+    expect(outB1.top).toBeGreaterThanOrEqual(outW.top + imageHeight(outW) + LAYOUT_GAP - 1)
+    expect((await probeState(page)).undoDepth).toBe(1)
+    expect(o.errors).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 9. Handles, rotation, multi-selection, locked member, align/distribute (Y29, Y30, F1, D4, D5)
+// =================================================================================================
+
+test.describe('Y29, Y30, F1, decisions 4 & 5: handles, rotation, multi-selection, locked member, align/distribute', () => {
+  const SIZE_HANDLES = ['tl', 'tr', 'bl', 'br', 'ml', 'mr', 'mt', 'mb'] as const
+
+  test('Y29, F1: Column and Masonry members hide all size handles in Step 8b, keep turn handle, and turning arranges again', async ({ page }) => {
+    const fCol = frameRec('f-col', 80, 80, 300, 420, { layout: 'column' })
+    const fMas = frameRec('f-mas', 420, 80, 440, 360, { layout: 'masonry', columns: 3 })
+    const imgCol = imageRec('img-col', 96, 96, { frameId: 'f-col' })
+    const txtCol = textRec('txt-col', 96, 260, 'Note in col', { frameId: 'f-col' })
+    const imgMas = imageRec('img-mas', 436, 96, { frameId: 'f-mas', column: 0 })
+    const txtMas = textRec('txt-mas', 580, 96, 'Note in mas', { frameId: 'f-mas', column: 1 })
+    const loose = imageRec('loose', 420, 480, { scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [fCol, fMas], [imgCol, txtCol, imgMas, txtMas, loose])
+
+    // Every member of Column and Masonry hides all size handles and keeps mtr.
+    for (const id of ['img-col', 'txt-col', 'img-mas', 'txt-mas']) {
+      await row(page, id).click()
+      const c = (await probeControls(page))!
+      expect(c.hasControls, id).toBe(true)
+      expect(c.visible.mtr, `${id} mtr`).toBe(true)
+      for (const h of SIZE_HANDLES) {
+        if (h in c.visible) expect(c.visible[h], `${id} handle ${h}`).toBe(false)
+      }
+    }
+
+    // Contrast: loose image still shows its corner size handles.
+    await row(page, 'loose').click()
+    const looseCtrl = (await probeControls(page))!
+    expect(looseCtrl.visible.br).toBe(true)
+
+    // Turn img-col using its mtr handle: keeps tilt, shrinks to fit column width by fitTilted, txt-col shifts down!
+    await row(page, 'img-col').click()
+    const before = await probeDoc(page)
+    const txtBeforeTop = objOf(before, 'txt-col').top
+    const mtr = (await probeControls(page))!.coords.mtr!
+    await drag(page, mtr, { x: mtr.x + 80, y: mtr.y + 50 })
+
+    await expect.poll(async () => Math.abs(objOf(await probeDoc(page), 'img-col').angle)).toBeGreaterThan(5)
+    const after = await probeDoc(page)
+    const turned = objOf(after, 'img-col')
+    const slotW = fCol.width - 2 * LAYOUT_PAD // 268
+    const expected = fitTilted({ width: PIC_WIDE.width, height: PIC_WIDE.height }, turned.angle, slotW)
+
+    expect(turned.scaleX).toBeCloseTo(expected.scale, 2)
+    expect(turned.scaleY).toBeCloseTo(expected.scale, 2)
+    expect(objOf(after, 'txt-col').top).toBeCloseTo(fCol.top + LAYOUT_PAD + expected.box.height + LAYOUT_GAP, 1)
+    expect(objOf(after, 'txt-col').top).toBeGreaterThan(txtBeforeTop + 10)
+    expect(o.errors).toEqual([])
+  })
+
+  test('Y30: multi-selection holding a layout member can be moved; scaling leaves the layout member at the frame size', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 300, 400, { layout: 'column' })
+    const member = imageRec('member', 116, 96, { frameId: 'f1' })
+    const loose = imageRec('loose', 460, 140, { scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [f], [member, loose])
+
+    const colW = f.width - 2 * LAYOUT_PAD // 268
+    const looseBeforeW = imageWidth(objOf(await probeDoc(page), 'loose'))
+
+    // Select member + loose together and scale up from br handle.
+    await row(page, 'member').click()
+    await row(page, 'loose').click({ modifiers: ['Shift'] })
+    const br = (await probeControls(page))!.coords.br!
+    await drag(page, br, { x: br.x + 80, y: br.y + 50 })
+
+    await expect.poll(async () => imageWidth(objOf(await probeDoc(page), 'loose'))).toBeGreaterThan(looseBeforeW + 15)
+    const afterScale = await probeDoc(page)
+    // Layout member stays at the frame's column width!
+    expect(objOf(afterScale, 'member').frameId).toBe('f1')
+    expect(imageWidth(objOf(afterScale, 'member'))).toBeCloseTo(colW, 1)
+
+    // Move [f1, member, loose] together: loose moves cleanly by drag delta.
+    await row(page, 'f1').click()
+    await row(page, 'member').click({ modifiers: ['Shift'] })
+    await row(page, 'loose').click({ modifiers: ['Shift'] })
+    const looseBeforeMove = objOf(await probeDoc(page), 'loose')
+    await dragScene(page, o, { x: looseBeforeMove.left + 20, y: looseBeforeMove.top + 20 }, { x: looseBeforeMove.left + 60, y: looseBeforeMove.top + 50 })
+    await expect.poll(async () => objOf(await probeDoc(page), 'loose').left).toBeGreaterThan(looseBeforeMove.left + 25)
+    expect(o.errors).toEqual([])
+  })
+
+  test('decision 4 & decision 5: locked member is arranged and cannot be dragged; align and distribute are off when selection holds a layout member', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 300, 440, { layout: 'column' })
+    const a = imageRec('a', 116, 96, { frameId: 'f1' })
+    const locked = imageRec('locked', 200, 300, { frameId: 'f1', locked: true })
+    const b = imageRec('b', 116, 320, { frameId: 'f1' })
+    const l1 = imageRec('l1', 500, 100, { scaleX: 0.5, scaleY: 0.5 })
+    const l2 = imageRec('l2', 560, 220, { scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [f], [a, locked, b, l1, l2])
+
+    // Decision 4: locked member is arranged like the others on load.
+    const colW = f.width - 2 * LAYOUT_PAD
+    const doc = await probeDoc(page)
+    expect(objOf(doc, 'locked').left).toBeCloseTo(f.left + LAYOUT_PAD, 1)
+    expect(imageWidth(objOf(doc, 'locked'))).toBeCloseTo(colW, 1)
+    expect(objOf(doc, 'locked').top).toBeCloseTo(f.top + LAYOUT_PAD + colW / 2 + LAYOUT_GAP, 1)
+
+    // Locked member cannot be dragged.
+    await dragCard(page, o, 'locked', { x: 600, y: 300 })
+    await page.waitForTimeout(150)
+    expect(objOf(await probeDoc(page), 'locked').frameId).toBe('f1')
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // Resizing frame wider arranges the locked member too!
+    await row(page, 'f1').click()
+    const mr = (await probeControls(page))!.coords.mr!
+    await drag(page, mr, { x: mr.x + 80, y: mr.y })
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').width).toBeGreaterThan(360)
+    const wf = frameOf(await probeDoc(page), 'f1')
+    expect(imageWidth(objOf(await probeDoc(page), 'locked'))).toBeCloseTo(wf.width - 2 * LAYOUT_PAD, 1)
+
+    // Decision 5: Align and Distribute are off for [a, b] and for [a, l1].
+    const expectAlignOff = async () => {
+      for (const name of ['Align left edges', 'Align top edges', 'Distribute horizontally', 'Distribute vertically']) {
+        const btn = page.getByRole('button', { name, exact: true })
+        const count = await btn.count()
+        if (count > 0) await expect(btn).toBeDisabled()
+      }
+    }
+
+    await row(page, 'a').click()
+    await row(page, 'b').click({ modifiers: ['Shift'] })
+    await expectAlignOff()
+
+    await row(page, 'a').click()
+    await row(page, 'l1').click({ modifiers: ['Shift'] })
+    await expectAlignOff()
+    // Calling layoutSelection directly must also be a no-op when a layout member is selected.
+    const l1LeftBefore = objOf(await probeDoc(page), 'l1').left
+    await page.evaluate(() => window.__layoutProbe.layoutSelection('left'))
+    expect(objOf(await probeDoc(page), 'l1').left).toBeCloseTo(l1LeftBefore, 1)
+
+    // Control: two loose cards on the same board CAN align!
+    await row(page, 'l1').click()
+    await row(page, 'l2').click({ modifiers: ['Shift'] })
+    await expect(page.getByRole('button', { name: 'Align left edges', exact: true })).toBeEnabled()
+    expect(o.errors).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 10. Esc cancels drag in, out, within and frame resize (Y32)
+// =================================================================================================
+
+test.describe('Y32: Esc cancels drag in, out, within and frame resize with no undo step', () => {
+  test('Y32: Esc during drag in, drag out, drag within and frame resize puts everything back with no undo step', async ({ page }) => {
+    const f = frameRec('f1', 100, 80, 300, 440, { layout: 'column' })
+    const a = imageRec('a', 116, 96, { frameId: 'f1' })
+    const b = imageRec('b', 116, 250, { frameId: 'f1' })
+    const loose = imageRec('loose', 520, 140, { scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [f], [a, b, loose])
+
+    const baseline = withoutSizes(await probeDoc(page))
+    expect(frameOf(baseline, 'f1').layout).toBe('column')
+    const bDoc = objOf(baseline, 'b')
+
+    // 1. Esc during drag IN
+    await dragCard(page, o, 'loose', { x: f.left + f.width / 2, y: f.top + 60 }, { hold: true })
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+    expect(withoutSizes(await probeDoc(page))).toEqual(baseline)
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // 2. Esc during drag OUT
+    await dragCard(page, o, 'a', { x: 640, y: 200 }, { hold: true })
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+    expect(withoutSizes(await probeDoc(page))).toEqual(baseline)
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // 3. Esc during drag WITHIN (past b's middle)
+    await dragCard(page, o, 'a', { x: f.left + f.width / 2, y: bDoc.top + imageHeight(bDoc) * 0.8 }, { hold: true })
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+    expect(withoutSizes(await probeDoc(page))).toEqual(baseline)
+    expect((await probeState(page)).undoDepth).toBe(0)
+
+    // 4. Esc during frame resize
+    await row(page, 'f1').click()
+    const mr = (await probeControls(page))!.coords.mr!
+    await drag(page, mr, { x: mr.x + 120, y: mr.y }, { hold: true })
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+    expect(withoutSizes(await probeDoc(page))).toEqual(baseline)
+    expect((await probeState(page)).undoDepth).toBe(0)
+    expect(o.errors).toEqual([])
+  })
+})
+
+// =================================================================================================
+// 11. Freeform frame regression on a mixed board (MUST PASS NOW AND AFTER STEP 8b)
+// =================================================================================================
+
+test.describe('Freeform frame unchanged on a board that also has a layout frame', () => {
+  test('freeform frame keeps free positioning, size handles, lone-resize release and no-adopt move beside a layout frame', async ({ page }) => {
+    const fFree = frameRec('f-free', 80, 80, 380, 340, { name: 'Freeform' })
+    const fCol = frameRec('f-col', 520, 80, 300, 340, { name: 'Column', layout: 'column' })
+    const fa = imageRec('fa', 110, 120, { frameId: 'f-free', scaleX: 0.5, scaleY: 0.5 }) // 100x50, centre (160, 145)
+    const fb = imageRec('fb', 340, 120, { frameId: 'f-free', scaleX: 0.5, scaleY: 0.5 }) // 100x50, centre (390, 145)
+    const fl = imageRec('fl', 220, 480, { scaleX: 0.5, scaleY: 0.5 }) // loose below f-free
+    const colItem = imageRec('col-item', 540, 120, { frameId: 'f-col', scaleX: 0.5, scaleY: 0.5 })
+    const o = await openBoard(page, [fFree, fCol], [fa, fb, fl, colItem])
+
+    // 1. Freeform member keeps its size handles and moves freely to exact dragged coordinates (not snapped to column).
+    await row(page, 'fa').click()
+    const ctrl = (await probeControls(page))!
+    expect(ctrl.visible.br).toBe(true)
+    expect(ctrl.visible.tl).toBe(true)
+
+    await dragScene(page, o, { x: 160, y: 145 }, { x: 205, y: 215 })
+    await expect.poll(async () => objOf(await probeDoc(page), 'fa').left).toBeCloseTo(155, 0)
+    expect(objOf(await probeDoc(page), 'fa').top).toBeCloseTo(190, 0)
+    expect(objOf(await probeDoc(page), 'fa').frameId).toBe('f-free')
+
+    // 2. Resizing the freeform frame narrower leaves fa unstretched and releases fb once fb's centre is outside.
+    await row(page, 'f-free').click()
+    const mr = (await probeControls(page))!.coords.mr!
+    await drag(page, mr, { x: mr.x - 160, y: mr.y })
+    await expect.poll(async () => objOf(await probeDoc(page), 'fb').frameId).toBeUndefined()
+    const afterResize = await probeDoc(page)
+    expect(objOf(afterResize, 'fa').scaleX).toBeCloseTo(0.5, 4)
+    expect(objOf(afterResize, 'fa').left).toBeCloseTo(155, 0)
+    expect(objOf(afterResize, 'fa').frameId).toBe('f-free')
+
+    // 3. Moving the freeform frame down over loose card fl carries fa by the same delta and never adopts fl.
+    const fBeforeMove = frameOf(afterResize, 'f-free')
+    const faBeforeMove = objOf(afterResize, 'fa')
+    const lbl = labelOf(o, fBeforeMove)
+    await drag(page, lbl, { x: lbl.x + 60, y: lbl.y + 180 })
+    await expect.poll(async () => frameOf(await probeDoc(page), 'f-free').top).toBeGreaterThan(220)
+    const afterMove = await probeDoc(page)
+    const dx = frameOf(afterMove, 'f-free').left - fBeforeMove.left
+    const dy = frameOf(afterMove, 'f-free').top - fBeforeMove.top
+    expect(objOf(afterMove, 'fa').left).toBeCloseTo(faBeforeMove.left + dx, 1)
+    expect(objOf(afterMove, 'fa').top).toBeCloseTo(faBeforeMove.top + dy, 1)
+    expect(objOf(afterMove, 'fl').frameId).toBeUndefined()
+    expect(o.errors).toEqual([])
+  })
+})

@@ -161,7 +161,11 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
 
   const items: ReadingItem[] = []
   const writeBlocks = (frame: FrameRecord | null) => {
-    for (const id of inOrder(blocksOf.get(frame?.id ?? null) ?? [], order)) {
+    const blocks = blocksOf.get(frame?.id ?? null) ?? []
+    // Decision 6 of the Slice 8 plan: a Column, Rows or Grid frame is read in its own order (stacking
+    // order, rule Y3); a masonry frame is read by position like a freeform one (M13).
+    const stored = frame?.layout === 'column' || frame?.layout === 'rows' || frame?.layout === 'grid'
+    for (const id of stored ? blocks : inOrder(blocks, order)) {
       const o = byId.get(id)!
       if (o.type === 'text') {
         items.push({ kind: 'text', text: o, frame })

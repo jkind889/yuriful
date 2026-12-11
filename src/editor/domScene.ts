@@ -44,6 +44,8 @@ export interface DomSceneOptions {
   measurer?: CardMeasurer
   /** A pointer gesture is unsettled: late font loads wait for it (they never change a gesture). */
   gestureActive: () => boolean
+  /** The cards were laid out again and the proxies follow them (a late font load, an item that re-sized by itself). */
+  cardsLaidOut?: () => void
 }
 
 /** One lifted item's SVG drop-shadow filter and the primitives `syncLifted` sets. */
@@ -642,6 +644,7 @@ export class DomScene {
     const active = this.canvas.getActiveObject()
     if (active instanceof ActiveSelection) active.triggerLayout?.()
     this.canvas.requestRenderAll()
+    this.opts.cardsLaidOut?.()
   }
 
   private applyFonts() {
@@ -657,6 +660,7 @@ export class DomScene {
     this.placeAll(this.canvas.getObjects())
     this.syncAllCards(sync)
     this.canvas.requestRenderAll()
+    this.opts.cardsLaidOut?.()
   }
 
   /**
