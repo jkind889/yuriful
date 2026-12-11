@@ -315,6 +315,12 @@ The fix round, as built:
 - **W1. An end of a proposed wire is drawn on the box its frame would have once the shown rows of the same proposal were accepted together** (T18, A37). A frame the proposal adds, moves or resizes takes that box, the last such row winning (T12); any other frame takes its box on the canvas, so it still follows a drag (T47). A row that is out of date, decided or not resolved moves no end, and neither does another proposal (A25). The wire's mark stays at the middle of the curve as drawn.
 - The Accept tests fail with both checks after the wait removed, and pass with either one alone: the second repeats the first with nothing between them that can change the answer. Left as it is.
 
+The re-reviews of the fix round (commits 9961e73d and b7c33e71; Sol and Astra, 11 December 2026): W1 held in every case tried (a frame moved, resized or added and wired; a wire between untouched frames during a drag; the move accepted or rejected alone with the wire still pending). Each of the two breaks named for the wire failed a test. One thing to fix, there before the fix round and in a different mechanism from W1:
+
+- **At any zoom other than 100% the dashed curve of a proposed wire differs in shape from the wire Accept gives,** by up to about 8 px, the ends in place. Medium: a view is seldom at exactly 100%, so most proposed wires are looked at this way. The limits on the curve's handles were applied in board units for the preview and in screen units for the real wire. **W2. The dashed curve is the curve the canvas would draw for the same two boxes at the present view:** each end's box is taken to the screen first and the one curve function is applied to that.
+
+The note fault an Accept reached is recorded, with what its reviews found, in the Slice 8 plan ("After the reviews of that fix"); it is a matter of notes, not of proposals, and waits for the owner there.
+
 Dismissed as rare, for Known limits at the end of the slice:
 
 - Two cards of one note each reworded differently by one proposal and accepted together: both rows say accepted, the file takes one wording (already listed after Step 7a).

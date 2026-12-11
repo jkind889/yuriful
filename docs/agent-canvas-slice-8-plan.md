@@ -197,6 +197,19 @@ As built (11 December 2026), with a second way into the same fault that the revi
 
 Left alone on purpose: a note card in a layout frame that grows during a gesture that is then cancelled has the right words, and the cards below it may sit where they were before it grew. That is the second of the three areas above.
 
+**After the reviews of that fix (commit b7c33e71; Sol and Astra, 11 December 2026): a fourth area for the owner.** N1 held in every case tried: a note's file changed or renamed from outside during a held drag, a held scale and an open crop, cancelled by Esc, a lost window, a lost release and going read-only. N2 held for what it was built for: an accepted proposal, Esc on a drag held while the save answered, Undo and Redo, a card in a layout frame and one outside. But keeping several cards of one note in step on one board was flagged above low again, the second time in code the fix added, so nothing more is fixed there until the owner chooses:
+
+- *Going from one card of a note straight into another* (both reviewers' setup, Astra's finding). Type in card A, then double-click card B of the same note and type nothing. B opened before A's save answered, so it was skipped when the answer came, still holds the old words, and they are saved as if typed: the file and both cards go back. It needs no special timing, was there before the fix, and one Undo brings A's words back.
+- *Finishing an edit in B before A's save has answered* (both reviewers, by holding the answer). A's answer puts A's words on every card, and N2 then writes them into the undo steps over B's finished edit: B's words are gone from the cards, the file and the history. Before the fix, Redo could bring them back for a moment. On this computer a save answers in a few thousandths of a second, so it needs a slow disk or a very fast hand.
+
+The choices:
+
+- Simpler: the other cards of a note take the words at the moment an edit of one of them ends, in the same undo step, not when the file's save answers. Every undo step then has the same words on every card of a note; the save has nothing to hand round afterwards, and the code that does so (and N2's rule about which steps to rewrite) is removed. A person sees the other cards change when they leave the text, not half a second into a pause while typing. One fix round.
+- Cut: one card of a note on a board. **Add note…** on a note the board already shows goes to its card; **Choose file…** does not offer a note the board already shows. A person can no longer show the same note twice on one board (a note on several boards is untouched). One round, mostly in the two pickers.
+- Fix again: keep handing the words round when the save answers; an answer merges into a card that is open for typing the way a change from outside does, and leaves alone a card whose words differ from the file as it was before that save. One round, with two more rules in the code flagged twice.
+
+A test to add whichever is chosen: both cards looked at straight after Undo. Rewriting every undo step instead of only those N2 names passed every test, because the test waits for a save that puts the cards right again.
+
 On the first whole run of the browser tests with this fix, two tests failed that have no note in them: one whose own Yuriful could not start because several test servers were rebuilding the shared dependency cache in `.vite/vault` at once, and `e2e/vault.spec.ts:455` on a time limit. The second whole run passed in full (1,400), and the vault test passed fifteen times over alone and in mixes; taken as load on the computer, not as a fault of the fix.
 
 Dismissed as rare, for Known limits:
