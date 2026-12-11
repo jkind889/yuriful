@@ -280,6 +280,8 @@ A test both reviewers asked for: both cards looked at straight after Undo, witho
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.
 
+**Agreed by the owner (11 December 2026):** having looked at the drawings, the owner agreed with all three drawn choices: every picture fitted to the same square (G5), a caption adding its own height (G6), and the cell left empty before a two-cell picture (G2). G8 was not drawn and stands as decided.
+
 - **G1. Columns and cells.** A grid frame shows `shownColumns` columns of `columnWidth` (M2). A cell is a square of that side. Nothing remembers a column in a grid (M3): `column` is ignored and no place reports one.
 - **G2. Filling.** Pieces take cells left to right, top to bottom, in order. A piece with `span: 2` takes two cells side by side, a slot two columns and one gap wide; when only one cell is left in the row, that cell stays empty and the piece starts the next row. With one column showing, `span` is ignored. **Decided:** the empty cell is left empty, so reading the frame left to right and top to bottom always gives the order the cards are in. Not chosen: the next one-cell card moving up into it, which wastes no cell and puts cards on screen out of their order, so that a card dropped after another can land before it.
 - **G3. Two kinds of piece.** `LayoutPiece.flows` marks a text card. `Fit` takes an optional third argument: `fit(id, width, height)` is the size of the piece fitted to a slot that wide with its picture no taller than `height`. The editor supplies both; the engine still knows nothing of images, text or captions.
@@ -319,6 +321,8 @@ For Step 8c, from Astra switching Grid on in a scratch copy of the editor. Each 
 ### Step 8c, made exact (decided on 11 December 2026 under the owner's go-ahead for the night)
 
 Step 8c is built as two steps, each reviewed: **8c-2**, Grid in the editor, and **8c-3**, making room while you drag together with the side handles. Y34 to Y39 above stand; these rules say exactly what they mean. Where a rule here is a choice the owner was not asked, it says **Decided** and names what was not chosen; the spatial ones are drawn in [agent-canvas-layout-span-questions/make.cjs](agent-canvas-layout-span-questions/make.cjs).
+
+**Agreed by the owner (11 December 2026):** having looked at the drawings, the owner agreed with all four drawn choices: a card grows toward the handle you pull, and takes the column on the other side where there is none (H4); the frame is drawn as letting go would leave it while you pull (H3); in a grid the caption beside a tall picture takes the room the picture leaves (E4). D2 and D9 were not drawn and stand as decided.
 
 #### Grid in the editor (Step 8c-2)
 
