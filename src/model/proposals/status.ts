@@ -1,5 +1,6 @@
 import { valuesEqual } from '../doc.ts'
 import type { BoardState } from '../ops.ts'
+import { cardOfNote } from '../notes/index.ts'
 import type { FrameRecord, ObjectRecord } from '../types.ts'
 import {
   additionName,
@@ -134,6 +135,8 @@ export function statusOf(
     case 'add-text':
     case 'add-image':
     case 'add-frame': {
+      // N4: a board shows a note on one card at most.
+      if (item.kind === 'add-text' && item.note !== undefined && cardOfNote(board.objects, item.note)) return outOfDate(`${item.note} was added to this board since.`)
       if (!item.place) return { state: 'pending' }
       const st = refState(placeTarget(item.place).ref, item, proposal, board, imageFiles)
       if (st.kind === 'gone') return { state: 'pending', note: fallbackNote(st.name) }

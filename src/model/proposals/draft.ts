@@ -6,6 +6,8 @@ import type { ReadingItem } from '../reading/boardToMarkdown.ts'
 import { findReadingItem } from '../reading/readingViews.ts'
 import { MAX_TEXT_LENGTH, isBlankTextDoc, isValidNoteFile, strictContentOfBlocks } from '../textDoc.ts'
 import type { BoardDoc, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
+import { cardOfNote } from '../notes/index.ts'
+import { foldCase } from '../vaultNames.ts'
 import { copyJson, isFrameRecord, markdownOfText, nameOf, placeTarget, positionSawOf, shownWidthOf, wordsBlocks } from './shared.ts'
 import type {
   AddFrameItem,
@@ -128,6 +130,8 @@ interface DraftState {
   names: Map<string, { kind: 'add-text' | 'add-image' | 'add-frame'; place?: Place }>
   /** Wires proposed so far, as `from\u0000to`. */
   wires: Set<string>
+  /** N4: the notes earlier changes add, case folded, with the number of the change that adds each. */
+  notes: Map<string, number>
 }
 
 interface Reading {
@@ -309,6 +313,11 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
         const note = readString(raw, 'note')
         if (!isValidNoteFile(note)) refuse(`${quoted(note)} is not a note file under notes/.`)
         if (safeNoteWords(ctx, note) === null) refuse(`${note} is missing.`)
+        // N4: a board shows a note on one card at most.
+        if (cardOfNote(board.objects, note)) refuse(`${note} is already on this board.`)
+        const twice = r.state.notes.get(foldCase(note))
+        if (twice !== undefined) refuse(`${note} is added by change ${twice}.`)
+        r.state.notes.set(foldCase(note), n)
         body = { note }
       }
       const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
@@ -596,7 +605,7 @@ export function readDraft(draft: unknown, ctx: DraftContext): ReadDraftResult {
     if (!Array.isArray(draft)) return { ok: false, refusals: ['The changes must be a list.'] }
     if (draft.length === 0) return { ok: false, refusals: ['There are no changes.'] }
     if (draft.length > MAX_PROPOSAL_ITEMS) return { ok: false, refusals: [`There are ${draft.length} changes; a proposal holds at most ${MAX_PROPOSAL_ITEMS}.`] }
-    const state: DraftState = { ctx, items: readingItems(ctx.board, (ids) => [...ids]), names: new Map(), wires: new Set() }
+    const state: DraftState = { ctx, items: readingItems(ctx.board, (ids) => [...ids]), names: new Map(), wires: new Set(), notes: new Map() }
     const items: ProposalItem[] = []
     const refused: Array<{ n: number; why: string }> = []
     draft.forEach((raw: unknown, i) => {

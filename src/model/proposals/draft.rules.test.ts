@@ -925,3 +925,24 @@ describe('S1/T15 over generated drafts (seeded)', () => {
     expect(made).toBeGreaterThan(200)
   })
 })
+
+describe('N4.5: the sentences of a note the board shows, or a note added twice', () => {
+  // Holds N4.5 as built: the second change adding a note names the change that adds it first; the first change stands.
+  it('names the change that adds the note first, and refuses only the second', () => {
+    const { board, notes, images } = makeProposalBoard()
+    const res = readDraft(
+      [
+        { kind: 'add-text', note: 'Existing note.md' },
+        { kind: 'add-text', words: 'Between' },
+        { kind: 'add-text', note: 'Existing note.md' },
+      ],
+      makeDraftContext(board, notes, images),
+    )
+    expect(res).toEqual({ ok: false, refusals: ['Change 3: Existing note.md is added by change 1.'] })
+  })
+
+  it('a note the board shows is refused with the sentence the proposals use', () => {
+    const { board, notes, images } = makeProposalBoard()
+    expect(readDraft([{ kind: 'add-text', note: 'Liner draft.md' }], makeDraftContext(board, notes, images))).toEqual({ ok: false, refusals: ['Change 1: Liner draft.md is already on this board.'] })
+  })
+})

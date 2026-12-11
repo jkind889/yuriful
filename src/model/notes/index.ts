@@ -30,3 +30,5 @@ export { mergeNoteLines } from './noteMerge.ts'
 export type { MergeResult, MergedLine } from './noteMerge.ts'
 
 export { noteFileName, sanitizeNoteName, suggestNoteName } from './noteNames.ts'
+
+export { cardOfNote, extraNoteCards } from './noteCards.ts'

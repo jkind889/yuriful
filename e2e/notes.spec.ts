@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { writeBoardFile } from '../src/model/boardFile.ts'
+import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { FrameRecord, ObjectRecord, TextRecord } from '../src/model/types.ts'
 import { APP_READY_MS, undoButton } from './helpers.ts'
@@ -57,10 +57,13 @@ const card = (id: string, extra: Partial<TextRecord> & { text: string }, at: { l
   ...extra,
 })
 
-/** A vault with `boards/Notes.board.jsonl` holding `objects` and `frames`, and `notes/` holding `notes`, open in a page. */
+/**
+ * A vault with `boards/Notes.board.jsonl` holding `objects` and `frames`, `notes/` holding `notes`, and
+ * `boards/Wall.board.jsonl` holding `wall` when it is given, open in a page on the first board.
+ */
 async function withNotesBoard(
   browser: Browser,
-  seed: { objects: ObjectRecord[]; frames?: FrameRecord[]; notes?: Record<string, string> },
+  seed: { objects: ObjectRecord[]; frames?: FrameRecord[]; notes?: Record<string, string>; wall?: ObjectRecord[] },
   run: (env: NotesBoard) => Promise<void>,
 ): Promise<void> {
   const board: BoardState = { title: 'Notes', frames: seed.frames ?? [], objects: seed.objects }
@@ -70,6 +73,11 @@ async function withNotesBoard(
   const notesDir = path.join(vault.folder, 'notes')
   fs.mkdirSync(notesDir, { recursive: true })
   for (const [name, content] of Object.entries(seed.notes ?? {})) fs.writeFileSync(path.join(notesDir, name), content, 'utf8')
+  if (seed.wall) {
+    const wall = writeBoardFile({ title: 'Wall', frames: [], objects: seed.wall }, { id: 'board-notes-wall', savedBy: 'test-seed' })
+    if (!wall) throw new Error('writeBoardFile failed')
+    fs.writeFileSync(path.join(vault.folder, 'boards', 'Wall.board.jsonl'), wall, 'utf8')
+  }
   const context = await newVaultContext(browser)
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: vault.url })
   const page = await context.newPage()
@@ -122,6 +130,13 @@ async function savedObjects(folder: string): Promise<TextRecord[]> {
 
 async function waitSavedBoard(folder: string, ready: (objects: TextRecord[]) => boolean) {
   await expect.poll(async () => ready(await savedObjects(folder)), { timeout: 15_000 }).toBe(true)
+}
+
+/** The texts of `boards/Wall.board.jsonl` as the folder holds it. */
+function wallObjects(folder: string): TextRecord[] {
+  const parsed = readBoardFile(fs.readFileSync(path.join(folder, 'boards', 'Wall.board.jsonl'), 'utf8'))
+  if (!parsed.ok) throw new Error('Wall.board.jsonl does not read')
+  return parsed.board.objects.filter((o): o is TextRecord => o.type === 'text')
 }
 
 test('N16, T1, T4, T8: Turn into note names the file from the first line, drops frame links quietly, and Undo brings the text back as it was', async ({ browser }) => {
@@ -214,11 +229,13 @@ test('N17, T5, T10: Add note… places a note from notes/, and Recently deleted 
   })
 })
 
-test('T6, T7: duplicate and paste make files of their own; the last card bins its file with Undo; one of two placements leaves it', async ({ browser }) => {
+test('T6, T7: duplicate and paste make files of their own; the last card bins its file with Undo; a card on another board leaves it', async ({ browser }) => {
   const a = card('card-a', { text: 'cached', noteFile: 'Sleeve.md' }, { left: 100, top: 100 })
   const s1 = card('card-s1', { text: 'cached', noteFile: 'Shared.md' }, { left: 100, top: 400 })
-  const s2 = card('card-s2', { text: 'cached', noteFile: 'Shared.md' }, { left: 600, top: 400 })
-  await withNotesBoard(browser, { objects: [a, s1, s2], notes: { 'Sleeve.md': 'Matte sleeve\n', 'Shared.md': 'Both places\n' } }, async ({ page, vault, note }) => {
+  // N4: the note's other card is on another board of the folder.
+  const s2 = card('card-s2', { text: 'cached', noteFile: 'Shared.md' }, { left: 100, top: 100 })
+  const last = card('card-last', { text: 'cached', noteFile: 'Last.md' }, { left: 600, top: 400 })
+  await withNotesBoard(browser, { objects: [a, s1, last], wall: [s2], notes: { 'Sleeve.md': 'Matte sleeve\n', 'Shared.md': 'Both places\n', 'Last.md': 'Only here\n' } }, async ({ page, vault, note }) => {
     await expect(cardEl(page, 'card-a')).toContainText('Matte sleeve')
     await select(page, 'card-a')
     await page.getByRole('button', { name: 'Duplicate', exact: true }).click()
@@ -232,7 +249,7 @@ test('T6, T7: duplicate and paste make files of their own; the last card bins it
     await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Sleeve 3.md'))
     expect(note('Sleeve.md')).toBe('Matte sleeve\n')
 
-    // One of two placements: the file stays, nothing is said.
+    // A card of a note another board still shows: the file stays, nothing is said.
     await expect(cardEl(page, 'card-s1')).toContainText('Both places')
     await select(page, 'card-s1')
     await page.keyboard.press('Delete')
@@ -240,31 +257,35 @@ test('T6, T7: duplicate and paste make files of their own; the last card bins it
     expect(note('Shared.md')).toBe('Both places\n')
     await expect(page.locator('.toast-action')).toHaveCount(0)
 
-    // The last one: binned, and Undo brings file and card back.
-    await select(page, 'card-s2')
+    // The last card of a note: binned, and Undo brings file and card back.
+    await expect(cardEl(page, 'card-last')).toContainText('Only here')
+    await select(page, 'card-last')
     await page.keyboard.press('Delete')
-    await expect(page.locator('.toast')).toContainText('Shared.md moved to the bin')
-    await expect.poll(() => note('Shared.md')).toBeNull()
+    await expect(page.locator('.toast')).toContainText('Last.md moved to the bin')
+    await expect.poll(() => note('Last.md')).toBeNull()
     await page.locator('.toast-action').click()
-    await expect.poll(() => note('Shared.md')).toBe('Both places\n')
-    await expect(cardEl(page, 'card-s2')).toContainText('Both places')
+    await expect.poll(() => note('Last.md')).toBe('Only here\n')
+    await expect(cardEl(page, 'card-last')).toContainText('Only here')
   })
 })
 
-test('N19, T9: renaming in the panel renames the file and every card of it; a taken name is refused where it is typed', async ({ browser }) => {
+test('N19, T9: renaming in the panel renames the file and every card of it, on every board; a taken name is refused where it is typed', async ({ browser }) => {
   const c1 = card('card-1', { text: 'cached', noteFile: 'Old name.md' }, { left: 100, top: 100 })
-  const c2 = card('card-2', { text: 'cached', noteFile: 'Old name.md' }, { left: 600, top: 100 })
-  await withNotesBoard(browser, { objects: [c1, c2], notes: { 'Old name.md': 'Words\n', 'Taken.md': 'Other\n' } }, async ({ page, vault, note }) => {
+  // N4: the note's other card is on another board of the folder.
+  const c2 = card('card-2', { text: 'cached', noteFile: 'Old name.md' }, { left: 100, top: 100 })
+  await withNotesBoard(browser, { objects: [c1], wall: [c2], notes: { 'Old name.md': 'Words\n', 'Taken.md': 'Other\n' } }, async ({ page, vault, note }) => {
     await expect(cardEl(page, 'card-1')).toContainText('Words')
     await select(page, 'card-1')
     await fileField(page).fill('New name')
     await fileField(page).press('Enter')
     await expect.poll(() => note('New name.md')).toBe('Words\n')
     expect(note('Old name.md')).toBeNull()
-    await waitSavedBoard(vault.folder, (objs) => objs.filter((o) => o.noteFile === 'New name.md').length === 2)
+    await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.id === 'card-1' && o.noteFile === 'New name.md'))
+    await expect.poll(() => wallObjects(vault.folder).find((o) => o.id === 'card-2')?.noteFile, { timeout: 15_000 }).toBe('New name.md')
     await expect(page.locator('.save-status')).not.toContainText('changed')
 
-    await select(page, 'card-2')
+    await page.mouse.click(900, 650)
+    await select(page, 'card-1')
     await expect(fileField(page)).toHaveValue('New name')
     await fileField(page).fill('Taken')
     await fileField(page).press('Enter')

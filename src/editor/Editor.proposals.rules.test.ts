@@ -295,11 +295,11 @@ describe('T31, A7, A8, A9, A25, T6, T18, T19: live status and independent resolu
 
   it('T31, T6, T18, T19: resolves with the tab sizer, uses note words for a note card addition, and reflects end-of-proposal positions', async () => {
     const doc = makeMoodboardDoc()
-    // Row 1 adds a note card of PRESSING_NOTE inside f-notes; row 2 moves f-notes right/down beside f-sleeves -> T18 moves row 1 with f-notes.
+    // Row 1 adds a note card of LINER_NOTE (N4: one the board does not show yet) inside f-notes; row 2 moves f-notes right/down beside f-sleeves -> T18 moves row 1 with f-notes.
     const p = buildProposal(
       doc,
       [
-        { kind: 'add-text', note: PRESSING_NOTE, place: { in: 'f-notes' } },
+        { kind: 'add-text', note: LINER_NOTE, place: { in: 'f-notes' } },
         { kind: 'move', items: ['f-notes'], place: { below: 'f-sleeves' } },
       ],
       { id: 'p-t18' },
@@ -312,8 +312,8 @@ describe('T31, A7, A8, A9, A25, T6, T18, T19: live status and independent resolu
     expect(r2?.kind).toBe('move')
     if (r1?.kind === 'add-text' && r2?.kind === 'move') {
       // T6: the added note card carries the note's words and was measured by the tab's sizer.
-      expect(r1.record.noteFile).toBe(PRESSING_NOTE)
-      expect(r1.record.text).toContain('Test pressing due 14 March')
+      expect(r1.record.noteFile).toBe(LINER_NOTE)
+      expect(r1.record.text).toContain('Side A opens softly.')
       expect(r1.box.bottom - r1.box.top).toBeGreaterThan(0)
       // T18: the added card's resolved box sits inside f-notes at f-notes's moved destination, not its old top (0).
       const movedFrame = r2.moves[0]!.box

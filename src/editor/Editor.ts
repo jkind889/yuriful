@@ -141,14 +141,13 @@ import {
   toFrameRecord,
   toRecord,
 } from './objects.ts'
-import type { TextData } from './objects.ts'
 import type { CardMeasurer } from './sceneLayer.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import type { TextAdapter, TextHost } from './textAdapter.ts'
 import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName, noteNameRefusal, noteRefusalSentence, noteStem, withBlocks } from './noteSync.ts'
-import type { NoteCard, NoteTextSource } from './noteSync.ts'
+import type { NoteCard } from './noteSync.ts'
 import { NoteBadgeOverlay } from './noteBadges.ts'
-import { noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
+import { extraNoteCards, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
 import { foldCase } from '../model/vaultNames.ts'
 import type { BoardState } from '../model/ops.ts'
 import type { LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
@@ -640,8 +639,6 @@ export class Editor {
   private readonly arranger: FrameArranger
   /** Rule Y47: a new text that joins a layout frame when its first edit ends with words in it, and the point it was pressed at. */
   private joining: { obj: FabricObject; frameId: string; point?: Point } | null = null
-  /** Rule N3: the text typed into since the last step, whose words win when several cards of a note changed. */
-  private typedCard: FabricObject | null = null
   /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
   private wires: FrameWireRecord[] = []
   /**
@@ -720,8 +717,6 @@ export class Editor {
       frameRecords: () => this.frameRecords(),
       commit: (coalesceKey) => this.commit(coalesceKey),
       markDirty: () => {
-        // Rule N3: the card typed into last is the one whose words the step that ends the edit hands round.
-        this.typedCard = this.text.editedTarget() ?? this.typedCard
         this.autosaver.markDirty()
         this.notes?.cardsChanged('edit')
       },
@@ -940,6 +935,7 @@ export class Editor {
     this.setState({ ready: true, copyOffer: this.offer ? { message: this.offer.message, copying: false } : null })
     this.applyToolState()
     this.syncState()
+    this.splitNoteCards()
     this.notes?.opened()
     this.pending?.ask() // T30: once the board has loaded
     if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
@@ -1144,10 +1140,6 @@ export class Editor {
       this.syncState()
       return
     }
-    // Rule N3: a note card whose words changed in this step hands them to the note's other cards first, so
-    // they are sized (and their layout frames arranged, below) in the same step.
-    this.shareNoteWords()
-    this.typedCard = null
     this.syncCaptions()
     this.dropLooseLayoutFields()
     // Rule Y20: every step is recorded already arranged. No command or gesture arranges by itself.
@@ -1160,50 +1152,6 @@ export class Editor {
     }
     this.notes?.cardsChanged(this.deleting ? 'delete' : 'edit')
     this.syncState()
-  }
-
-  /**
-   * Rule N3 (points 1 to 3): every card of a note on the board carries the same words in every undo step.
-   * Run by `commit`, which every step passes, so no command hands words round by itself: the end of a text
-   * edit, an accepted proposal, a format set on a whole card, Restore, and whatever else changes a note
-   * card's words and records a step. A note card whose words (its note's Markdown) differ from its record
-   * in the step on screen changed in this step; when several did and disagree, the one typed into last
-   * wins (a change from outside merged into the other cards while it was open, N3.8), and otherwise the
-   * front-most. Every other card of that note takes those words, sized as any card whose words change.
-   * A card open for typing keeps its words (N3.4), and a copy still waiting for a file of its own (S9) is
-   * left alone. Nothing here touches a save: the file follows the cards (S2).
-   */
-  private shareNoteWords() {
-    if (!this.notes) return
-    const recorded = new Map<string, TextRecord>()
-    for (const o of this.history.current.objects) if (o.type === 'text' && o.noteFile !== undefined) recorded.set(o.id, o)
-    const byNote = new Map<string, { obj: FabricObject; td: TextData; id: string }[]>()
-    for (const obj of this.canvas.getObjects()) {
-      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
-      const id = idOf(obj)
-      if (!td || td.noteFile === undefined || id === undefined) continue
-      const list = byNote.get(td.noteFile)
-      if (list) list.push({ obj, td, id })
-      else byNote.set(td.noteFile, [{ obj, td, id }])
-    }
-    const edited = this.text.editedTarget()
-    for (const [path, cards] of byNote) {
-      if (cards.length < 2) continue
-      const markdown = (rec: NoteTextSource) => markdownOfBlocks(blocksOfText(rec), rec.font)
-      const changed = cards.filter((c) => {
-        const rec = recorded.get(c.id)
-        return c.obj !== edited && rec !== undefined && rec.noteFile === path && markdown(c.td) !== markdown(rec)
-      })
-      if (changed.length === 0) continue
-      const source = changed.find((c) => c.obj === this.typedCard) ?? changed[changed.length - 1]!
-      const words = markdown(source.td)
-      const doc = readNoteMarkdown(words)
-      for (const c of cards) {
-        if (c === source || c.obj === edited || this.notes.info({ id: c.id, noteFile: path }).pending) continue
-        if (markdown(c.td) === words) continue
-        this.text.showContent(c.obj, contentOfBlocks(noteDocToBlocks(doc, c.td.font), c.td))
-      }
-    }
   }
 
   // ---- frames with layout (docs/agent-canvas-slice-8-plan.md, Step 8b) ------------------------
@@ -4646,16 +4594,30 @@ export class Editor {
     const obj = find()
     if (!obj) return false
     this.scene.syncAllCards({ keepWidth: true }) // text proxies are their cards' current size; changes no record
-    const frame = toFrameRecord(obj)
-    let box: Rect
-    if (frame) box = { left: frame.left, top: frame.top, right: frame.left + frame.width, bottom: frame.top + frame.height }
-    else {
-      const xs = obj.getCoords().map((p) => p.x)
-      const ys = obj.getCoords().map((p) => p.y)
-      box = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
-    }
-    this.setViewport(revealViewport(box, this.getViewport(), this.clearPart()))
+    this.setViewport(revealViewport(this.boxOfItem(obj), this.getViewport(), this.clearPart()))
     return true
+  }
+
+  /** A frame's box, or the upright box round an item as it is drawn, in scene units. */
+  private boxOfItem(obj: FabricObject): Rect {
+    const frame = toFrameRecord(obj)
+    if (frame) return { left: frame.left, top: frame.top, right: frame.left + frame.width, bottom: frame.top + frame.height }
+    const xs = obj.getCoords().map((p) => p.x)
+    const ys = obj.getCoords().map((p) => p.y)
+    return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
+  }
+
+  /**
+   * When `box` (scene units) is not wholly inside the part of the canvas a person can see, moves the view where
+   * a board opened at an item's address puts it (`revealViewport`), a move of the view remembered as a pan is.
+   */
+  private revealBox(box: Rect) {
+    const vp = this.getViewport()
+    const clear = this.clearPart()
+    const [left, top] = [box.left * vp.zoom + vp.panX, box.top * vp.zoom + vp.panY]
+    const [right, bottom] = [box.right * vp.zoom + vp.panX, box.bottom * vp.zoom + vp.panY]
+    const inView = left >= clear.left && top >= 0 && right <= clear.right && bottom <= clear.height
+    if (!inView) this.setViewport(revealViewport(box, vp, clear))
   }
 
   /** Duplicates selected objects and the contents of selected frames as one undo step. */
@@ -5579,14 +5541,7 @@ export class Editor {
     const item = p?.proposal.items.find((i) => i.n === n)
     const box = p && row && item ? rowBox(item, row, { boxOf: this.pendingBoxOf(), vpt: this.canvas.viewportTransform }, framesAfter(p)) : null
     this.pendingLayer.highlight(box ? { id, n } : null)
-    if (box) {
-      const vp = this.getViewport()
-      const clear = this.clearPart()
-      const [left, top] = [box.left * vp.zoom + vp.panX, box.top * vp.zoom + vp.panY]
-      const [right, bottom] = [box.right * vp.zoom + vp.panX, box.bottom * vp.zoom + vp.panY]
-      const inView = left >= clear.left && top >= 0 && right <= clear.right && bottom <= clear.height
-      if (!inView) this.setViewport(revealViewport(box, vp, clear))
-    }
+    if (box) this.revealBox(box)
     this.renderPending()
   }
 
@@ -5794,6 +5749,57 @@ export class Editor {
     this.noteBadges.render(items, this.canvas.viewportTransform, this.state.canvasSize)
   }
 
+  /**
+   * N4: the card of the board that shows the note `path` (compared as file names are), leaving out `except`
+   * and a copy still waiting for a file of its own (S9), which is not the note's card.
+   */
+  private noteCardOf(path: string, except?: FabricObject): FabricObject | undefined {
+    const key = foldCase(path)
+    return this.canvas.getObjects().find((obj) => {
+      const td = obj !== except && this.text.isText(obj) ? textDataOf(obj) : undefined
+      return td?.noteFile !== undefined && foldCase(td.noteFile) === key && !this.notes?.info({ id: idOf(obj) ?? '', noteFile: td.noteFile }).pending
+    })
+  }
+
+  /**
+   * N4.2, N4.3: a card of the board shows the note `path`; `besidesSelected` leaves out the selected card (the
+   * one Choose file… points at another note).
+   */
+  noteOnBoard(path: string, besidesSelected = false): boolean {
+    return this.noteCardOf(path, besidesSelected ? this.selectedNoteCard()?.obj : undefined) !== undefined
+  }
+
+  /**
+   * N4.2: selects the card of the note `path`, as a click on its row in the layer list does, and brings it into
+   * view when it is not wholly in view (`revealBox`). Records nothing and saves nothing. False when the board
+   * shows no card of it.
+   */
+  private async showNoteCard(path: string): Promise<boolean> {
+    const obj = this.noteCardOf(path)
+    const id = obj && idOf(obj)
+    if (!obj || id === undefined) return false
+    this.selectLayer(id)
+    // The inspector the selection brings narrows the part a person can see: wait until it is drawn.
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    if (this.disposed || !this.canvas.getObjects().includes(obj)) return true
+    this.scene.syncAllCards({ keepWidth: true }) // text proxies are their cards' current size; changes no record
+    this.revealBox(this.boxOfItem(obj))
+    return true
+  }
+
+  /**
+   * N4.6: a board that shows a note on several cards (one from before rule N4, or written by hand) keeps the
+   * note on the first of them in stored order; each of the others gets a file of its own holding the words
+   * it shows, named as a duplicate's is (T6), with no undo step, and the board is then saved. The one place
+   * this is done: as a board opens, which is the only way a board comes in. Nothing is done on a board that
+   * cannot be changed, and a board with one card per note writes nothing.
+   */
+  private splitNoteCards() {
+    if (!this.notes || !this.editable) return
+    const extra = extraNoteCards(this.history.current.objects).map((rec) => rec.id)
+    if (extra.length > 0) void this.notes.fork(extra)
+  }
+
   /** Runs a Duplicate or a paste; each note card it adds gets a file of its own (T6). */
   private copyingNotes(add: () => boolean) {
     const before = new Set(this.canvas.getObjects().map((o) => idOf(o)))
@@ -5885,10 +5891,15 @@ export class Editor {
     return this.store.notes ? this.store.notes.list() : Promise.resolve({ ok: true, notes: [], deleted: [] })
   }
 
-  /** N17, T5: a card of the note `path` in the middle of the view (staggered off one already there), selected, as one undo step. Gives a sentence when it could not be read. */
+  /**
+   * N17, T5: a card of the note `path` in the middle of the view (staggered off one already there), selected, as
+   * one undo step. Gives a sentence when it could not be read. N4.2: a note the board already shows is not
+   * placed again: its card is selected and brought into view instead, adding nothing and saving nothing.
+   */
   async placeNote(path: string): Promise<string | null> {
     const notes = this.notes
     if (!notes || !this.editable) return null
+    if (await this.showNoteCard(path)) return null
     let answer
     try {
       answer = await this.store.notes!.read(path)
@@ -5897,6 +5908,7 @@ export class Editor {
     }
     if (!answer.ok) return noteRefusalSentence(answer, noteStem(noteBaseName(path)))
     if (!this.editable || this.busy) return null
+    if (await this.showNoteCard(answer.path)) return null // placed meanwhile (an accepted proposal)
     this.finishEditing()
     const fontSize = this.newTextFontSize()
     const surface = newTextSurface()
@@ -5909,11 +5921,14 @@ export class Editor {
     return null
   }
 
-  /** Rule 69: the selected missing note card shows the note `path` and can be edited again, as one undo step. */
+  /**
+   * Rule 69: the selected missing note card shows the note `path` and can be edited again, as one undo step.
+   * N4.3: not a note another card of the board shows (Choose file… does not offer one).
+   */
   async relinkNote(path: string): Promise<string | null> {
     const notes = this.notes
     const card = this.selectedNoteCard()
-    if (!notes || !card || !this.editable) return null
+    if (!notes || !card || !this.editable || this.noteCardOf(path, card.obj)) return null
     let answer
     try {
       answer = await this.store.notes!.read(path)
@@ -5922,7 +5937,7 @@ export class Editor {
     }
     if (!answer.ok) return noteRefusalSentence(answer, noteStem(noteBaseName(path)))
     const td = textDataOf(card.obj)
-    if (!td || !this.editable || this.busy || !this.canvas.getObjects().includes(card.obj)) return null
+    if (!td || !this.editable || this.busy || !this.canvas.getObjects().includes(card.obj) || this.noteCardOf(answer.path, card.obj)) return null
     notes.adopt(answer.path, answer.content, answer.revision)
     setTextData(card.obj, { ...td, noteFile: answer.path })
     this.text.showContent(card.obj, contentOfBlocks(noteDocToBlocks(readNoteMarkdown(answer.content), td.font), td))
@@ -5969,11 +5984,8 @@ export class Editor {
     this.finishEditing()
     // The file gets the words before back byte for byte (its line endings included).
     notes.restoring(card.path)
-    const doc = readNoteMarkdown(before)
-    for (const obj of this.canvas.getObjects()) {
-      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
-      if (td?.noteFile === card.path) this.text.showContent(obj, contentOfBlocks(noteDocToBlocks(doc, td.font), td))
-    }
+    const td = textDataOf(card.obj)
+    if (td) this.text.showContent(card.obj, contentOfBlocks(noteDocToBlocks(readNoteMarkdown(before), td.font), td))
     notes.dismissOutside(card.path)
     this.commit()
   }

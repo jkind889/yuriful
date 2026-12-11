@@ -186,15 +186,13 @@ afterEach(() => {
 })
 
 describe('S1: a board that opens reads its notes', () => {
-  it('shows the file’s words on every card of it, in history too, and saves nothing back (rule 66)', async () => {
+  it('shows the file’s words on its card, in history too, and saves nothing back (rule 66)', async () => {
     files.put('Pressing notes.md', RICH)
     const a = cardOf('a', 'Pressing notes.md')
-    const b = cardOf('b', 'Pressing notes.md')
     sync.opened()
     await settle()
     const expected = noteDocToBlocks(readNoteMarkdown(RICH))
     expect(a.blocks).toEqual(expected)
-    expect(b.blocks).toEqual(expected)
     expect(blocksOfText(host.history[0]!)).toEqual(blocksOfText(withBlocks(host.history[0]!, expected)))
     expect(markdownOfBlocks(blocksOfText(host.history[0]!), undefined, readNoteMarkdown(RICH))).toBe(RICH)
     expect(files.ops('read')).toHaveLength(1)
@@ -219,12 +217,11 @@ describe('S2: typing saves only what changed', () => {
   it('an edited line is written over the file as read; front matter, H4, table, comment and fences stay byte for byte', async () => {
     files.put('Pressing notes.md', RICH)
     const a = cardOf('a', 'Pressing notes.md')
-    const b = cardOf('b', 'Pressing notes.md')
     sync.opened()
     await settle()
-    const bBefore = b.blocks
     a.editing = true
     a.blocks = a.blocks.map((blk) => (blk.type === 'paragraph' && JSON.stringify(blk).includes('Last line') ? para('Last line, edited') : blk))
+    const typed = a.blocks
     changeCards()
     await vi.advanceTimersByTimeAsync(100)
     expect(files.ops('save')).toEqual([]) // half a second after the last change
@@ -232,9 +229,8 @@ describe('S2: typing saves only what changed', () => {
     const saved = files.files.get('Pressing notes.md')!.content
     expect(saved).toBe(RICH.replace('Last line', 'Last line, edited'))
     expect(files.ops('save')).toHaveLength(1)
-    // N3.4, N3.5: the save changes no card. The other card of the note keeps its words while the edit is open
-    // (the step that ends the edit hands them round, in the editor), and is never saved over the typing.
-    expect(b.blocks).toBe(bBefore)
+    // The answer to the save changes no card, and nothing more is saved.
+    expect(a.blocks).toBe(typed)
     await settle()
     expect(files.ops('save')).toHaveLength(1)
   })
@@ -382,18 +378,6 @@ describe('S7, S8: the last card of a note (T7)', () => {
     expect(host.notices).toEqual([])
   })
 
-  it('a second card on this board keeps the file', async () => {
-    files.put('N.md', 'Words\n')
-    cardOf('a', 'N.md')
-    cardOf('b', 'N.md')
-    sync.opened()
-    await settle()
-    host.cardsNow = host.cardsNow.filter((c) => c.id !== 'a')
-    changeCards('delete')
-    await settle()
-    expect(files.ops('remove')).toEqual([])
-  })
-
   it('undoing the placing of a note the tab did not make leaves the file in notes/', async () => {
     files.put('From Obsidian.md', 'Words\n')
     cardOf('a', 'From Obsidian.md')
@@ -446,6 +430,31 @@ describe('S9: copies get files of their own (T6)', () => {
     await settle()
     expect(files.files.has('Pressing notes 2.md')).toBe(false)
     expect(host.notices).toEqual([])
+  })
+
+  it('N4: a copy whose file could not be made stays waiting: read-only, never saved to the first card’s file, and not its card', async () => {
+    files.put('Pressing notes.md', 'Matte sleeve\n')
+    const a = cardOf('a', 'Pressing notes.md')
+    sync.opened()
+    await settle()
+    const copy = cardOf('copy', 'Pressing notes.md', a.blocks)
+    files.api.create = async () => ({ ok: false, error: 'busy', path: 'Pressing notes.md' })
+    await sync.fork(['copy'])
+    await settle()
+    expect(host.notices.map((n) => n.message)).toEqual(['Couldn’t copy Pressing notes.md: Pressing notes.md is open in another program.'])
+    expect(copy.noteFile).toBe('Pressing notes.md')
+    expect(sync.readOnly(copy)).toBe(true)
+    expect(sync.info(copy).pending).toBe(true)
+    // Typing in the first card saves its words; the waiting copy is not the note's card and changes nothing.
+    copy.blocks = [para('Copy words')]
+    changeCards()
+    await settle()
+    expect(files.ops('save')).toEqual([])
+    a.blocks = [para('Gloss sleeve')]
+    changeCards()
+    await settle()
+    expect(files.files.get('Pressing notes.md')!.content).toBe('Gloss sleeve\n')
+    expect(copy.blocks).toEqual([para('Copy words')])
   })
 })
 

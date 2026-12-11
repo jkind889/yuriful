@@ -129,9 +129,9 @@ for (const interruption of ['Esc on a drag', 'Esc on a scale', 'the window losin
   })
 }
 
-// ---- Two cards of one note: one card's saved edit reaches the other in every kept scene ------------
+// ---- A note card's saved edit stays in every kept scene -------------------------------------------
 
-const TWIN_BOARD_FILE = 'Notes.board.jsonl'
+const NOTE_BOARD_FILE = 'Notes.board.jsonl'
 const TYPED = 'Typed words by hand'
 
 /** Spec-only: reaches `Editor.acceptProposal` through `window.__accept`, injected on `/src/main.tsx` (no app hook). */
@@ -177,7 +177,7 @@ async function sendProposal(vault: VaultProcess, body: ProposalDraftRequest): Pr
   const running = await findRunningVault(vault.folder)
   if (!running) throw new Error('Yuriful is not running')
   const info = (await (await fetch(`http://127.0.0.1:${running.port}/api/vault`, { headers: { Authorization: `Bearer ${running.token}` } })).json()) as { vault: string }
-  const res = await fetch(`http://127.0.0.1:${running.port}/api/boards/${encodeURIComponent(TWIN_BOARD_FILE)}/proposals`, {
+  const res = await fetch(`http://127.0.0.1:${running.port}/api/boards/${encodeURIComponent(NOTE_BOARD_FILE)}/proposals`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${running.token}`, [VAULT_HEADER]: info.vault, [AGENT_HEADER]: 'Codex', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -187,22 +187,21 @@ async function sendProposal(vault: VaultProcess, body: ProposalDraftRequest): Pr
   return ans.proposal
 }
 
-type TwinStep = 'Esc on a drag after the save' | 'Esc on a drag the save answers during' | 'an accepted proposal that adds an unrelated card'
+type LaterStep = 'Esc on a drag after the save' | 'Esc on a drag the save answers during' | 'an accepted proposal that adds an unrelated card'
 
-for (const step of ['Esc on a drag after the save', 'Esc on a drag the save answers during', 'an accepted proposal that adds an unrelated card'] as const satisfies readonly TwinStep[]) {
-  test(`two cards of one note: after one card's edit is saved, ${step} leaves both cards and the file on the typed words`, async ({ browser }) => {
+for (const step of ['Esc on a drag after the save', 'Esc on a drag the save answers during', 'an accepted proposal that adds an unrelated card'] as const satisfies readonly LaterStep[]) {
+  test(`a note card: after its edit is saved, ${step} leaves the card, the saved board and the file on the typed words`, async ({ browser }) => {
     const board: BoardState = {
       title: 'Notes',
       frames: [],
       objects: [
         text('note', 'Short', { left: 100, top: 100, noteFile: NOTE }),
-        text('twin', 'Short', { left: 100, top: 300, noteFile: NOTE }),
         text('loose', 'A loose card', { left: 500, top: 100 }),
       ],
     }
-    const seeded = writeBoardFile(board, { id: 'board-note-twins', savedBy: 'test-seed' })
+    const seeded = writeBoardFile(board, { id: 'board-note-later', savedBy: 'test-seed' })
     if (!seeded) throw new Error('writeBoardFile failed')
-    const vault = await startVaultProcess({ folderName: 'Studio', seedBoardFile: { fileName: TWIN_BOARD_FILE, text: seeded } })
+    const vault = await startVaultProcess({ folderName: 'Studio', seedBoardFile: { fileName: NOTE_BOARD_FILE, text: seeded } })
     const notesDir = path.join(vault.folder, 'notes')
     fs.mkdirSync(notesDir, { recursive: true })
     const noteFile = path.join(notesDir, NOTE)
@@ -229,7 +228,6 @@ for (const step of ['Esc on a drag after the save', 'Esc on a drag the save answ
       await openBoardAddress(page, vault)
       await expect(undoButton(page)).toBeVisible({ timeout: APP_READY_MS })
       await expect(cardEl(page, 'note')).toContainText('Short')
-      await expect(cardEl(page, 'twin')).toContainText('Short')
       const looseBefore = (await cardEl(page, 'loose').boundingBox())!
 
       // Card A is typed into and the edit ends.
@@ -247,7 +245,6 @@ for (const step of ['Esc on a drag after the save', 'Esc on a drag the save answ
         releaseSave!()
       }
       await expect.poll(() => fs.readFileSync(noteFile, 'utf8'), { timeout: 15_000 }).toBe(`${TYPED}\n`)
-      await expect(cardEl(page, 'twin')).toHaveText(TYPED)
 
       if (step === 'Esc on a drag after the save') {
         await drag(page, { x: looseBefore.x + 20, y: looseBefore.y + 10 }, { x: looseBefore.x + 140, y: looseBefore.y + 90 }, { hold: true, steps: 8 })
@@ -266,7 +263,6 @@ for (const step of ['Esc on a drag after the save', 'Esc on a drag the save answ
       }
 
       await expect(cardEl(page, 'note')).toHaveText(TYPED)
-      await expect(cardEl(page, 'twin')).toHaveText(TYPED)
 
       // A later change that is saved: the loose card is deleted.
       await page.mouse.click(600, 600)
@@ -280,8 +276,7 @@ for (const step of ['Esc on a drag after the save', 'Esc on a drag the save answ
 
       expect(fs.readFileSync(noteFile, 'utf8')).toBe(`${TYPED}\n`)
       await expect(cardEl(page, 'note')).toHaveText(TYPED)
-      await expect(cardEl(page, 'twin')).toHaveText(TYPED)
-      expect(saved().find((o) => o.id === 'twin')?.text).toBe(TYPED)
+      expect(saved().find((o) => o.id === 'note')?.text).toBe(TYPED)
       expect(errors).toEqual([])
     } finally {
       try {

@@ -210,9 +210,8 @@ describe('a note changed outside during a gesture keeps its new words when the g
   })
 })
 
-/** Two cards of one note: one card's edit reaches the other in the step it makes (N3.1), which every kept scene then holds. */
-describe('an edit of one card of a note reaches its other cards in the kept scenes', () => {
-  const twin = () => text('twin', 'Short', { left: 400, top: 200, noteFile: NOTE })
+/** A note card's edit, once saved, is in the step it made and in every kept scene; Undo and Redo take the card and its file with them. */
+describe('an edit of a note card stays in the kept scenes', () => {
   const sceneWords = (scene: Scene, id: string) => (scene.objects.find((o) => o.id === id) as TextRecord | undefined)?.text
   /** Card `note` is typed into, the edit ends, and its save answers. */
   const editAndSave = async (env: Awaited<ReturnType<typeof setup>>) => {
@@ -224,27 +223,26 @@ describe('an edit of one card of a note reaches its other cards in the kept scen
     await flush()
     expect(env.notes.words(NOTE)).toBe('Typed words\n')
     expect(env.words('note')).toBe('Typed words')
-    expect(env.words('twin')).toBe('Typed words')
   }
 
-  it('the step the edit made carries the saved words on the other card; Undo takes both back, Redo brings both forward', async () => {
-    const env = await setup([twin()])
+  it('the step the edit made carries the saved words; Undo takes the card and the file back, Redo brings both forward', async () => {
+    const env = await setup()
     await editAndSave(env)
-    expect(sceneWords(env.inner.history.current, 'twin')).toBe('Typed words')
+    expect(sceneWords(env.inner.history.current, 'note')).toBe('Typed words')
 
     env.editor.undo()
     await flush()
-    expect([env.words('note'), env.words('twin')]).toEqual(['Short', 'Short'])
+    expect(env.words('note')).toBe('Short')
     expect(env.notes.words(NOTE)).toBe('Short\n')
 
     env.editor.redo()
     await flush()
-    expect([env.words('note'), env.words('twin')]).toEqual(['Typed words', 'Typed words'])
+    expect(env.words('note')).toBe('Typed words')
     expect(env.notes.words(NOTE)).toBe('Typed words\n')
   })
 
-  it('Esc on a later drag keeps both cards and the file on the saved words', async () => {
-    const env = await setup([twin()])
+  it('Esc on a later drag keeps the card and the file on the saved words', async () => {
+    const env = await setup()
     await editAndSave(env)
     const t = press(env.canvas, env.obj('loose'))
     dragBy(env.canvas, t, 80, 40)
@@ -252,12 +250,12 @@ describe('an edit of one card of a note reaches its other cards in the kept scen
     release(env.canvas, t)
     await tick()
     await flush()
-    expect([env.words('note'), env.words('twin')]).toEqual(['Typed words', 'Typed words'])
+    expect(env.words('note')).toBe('Typed words')
     expect(env.notes.words(NOTE)).toBe('Typed words\n')
   })
 
-  it('a save that answers while a drag is held reaches the scene the drag began from', async () => {
-    const env = await setup([twin()])
+  it('a save that answers while a drag is held: Esc keeps the card and the file on the typed words', async () => {
+    const env = await setup()
     env.canvas.setActiveObject(env.obj('note'))
     env.editor.getState()
     startEditing(env.editor, env.obj('note'), 'end')
@@ -272,7 +270,7 @@ describe('an edit of one card of a note reaches its other cards in the kept scen
     release(env.canvas, t)
     await tick()
     await flush()
-    expect([env.words('note'), env.words('twin')]).toEqual(['Typed words', 'Typed words'])
+    expect(env.words('note')).toBe('Typed words')
     expect(env.notes.words(NOTE)).toBe('Typed words\n')
   })
 })

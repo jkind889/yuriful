@@ -14,7 +14,6 @@ import type { Proposal } from '../src/model/proposals/index.ts'
 import type { BoardList, LiveServerMessage } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, NEW_BOARD, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import {
-  EXISTING_NOTE_FILE,
   EXISTING_NOTE_WORDS,
   MISSING_NOTE_FILE,
   STUDIO_BOARD_ID,
@@ -29,6 +28,7 @@ import {
   readProposalFiles,
   sendHttp,
   startProposalServer,
+  writeNoteOnDisk,
 } from './proposals.testkit.ts'
 import type { ProposalServer, TabSocket } from './proposals.testkit.ts'
 import { holdExclusively } from './testing.ts'
@@ -117,12 +117,14 @@ describe('B1: POST /api/boards/<file>/proposals stores and answers a proposal in
     expect(p1.run.length).toBeGreaterThan(0)
     expect(p1.reason).toBe(exact200)
 
+    // N4: a note the board does not show yet (it shows Pressing notes.md already).
+    writeNoteOnDisk(srv.dir, 'Liner notes.md', 'Side A opens softly.\n')
     const messyHeader = await postDraft(
       srv,
       srv.boardFile,
       {
         reason: 'Clean agent name',
-        changes: [{ kind: 'add-text', note: EXISTING_NOTE_FILE }],
+        changes: [{ kind: 'add-text', note: 'Liner notes.md' }],
       },
       { agent: '  Claude   Code  ' },
     )

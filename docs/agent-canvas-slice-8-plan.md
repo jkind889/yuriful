@@ -397,6 +397,22 @@ Replaces N2 and N3. N1 stands. Keeping several cards of one note in step on one 
 
 Small things decided with it: the picker says `On this board` so that choosing such a note and seeing nothing added is expected; and the sentences of point 5 follow the forms the proposals already use (`… is already on this board.`, `… was added to this board since.`).
 
+**N4 as built (11 December 2026).** The tests were written first (`e2e/noteOnce.spec.ts`, ten browser tests on a real folder; `src/model/proposals/noteOnce.rules.test.ts`, five): on the code before, 9 of the 15 failed and 6 passed, the 6 being what must not break. None needed a change. Removed: `shareNoteWords` and `typedCard` in the editor, the choice among several cards in `noteSync.ts`, and the tests of N3 (`e2e/noteCards.spec.ts`, `src/editor/Editor.noteCards.rules.test.ts`); tests that used two cards of one note for something that still exists (an outside change, a cancelled drag, a rename, the bin) now use one card, or the same note on another board. N1 is untouched: a change from outside still reaches every undo step.
+
+How each way a card comes to show a note keeps to point 1: Add note… selects the card already there (looked for before the file is read and again after); Choose file… does not list such a note and refuses one anyway; Turn into note takes a name not yet taken; Duplicate and every paste, from another board or tab too, give the copy a file of its own; a proposal is refused when filed or goes out of date before Accept; Restore changes words only; Undo and Redo put back steps each made by one of these; a second tab's save is never taken in (this tab's next save is refused); and a board that opens is split (point 6), in one place.
+
+What building it settled, each small:
+
+- **Note names are the same whatever their capitals** (`pressing notes.md` is `Pressing notes.md`), as file names are on Windows and macOS.
+- **A proposal that adds one note twice** is refused at the second change: `Change 3: Existing note.md is added by change 1.`
+- **On opening an older board (point 6), each extra card's new file holds the words the board stored for that card,** not the note file's words, so a card whose stored words differed keeps what it showed.
+- **A board opened read-only that holds several cards of one note is not split.** The first card follows the file and the others keep their stored words until the board is opened where it can be changed.
+- **A copy whose file cannot be made stays waiting:** read-only, with the message that the copy failed, until the board is opened again, which gives it its file. Before, it became a second card of the same note. The implementer called this medium; the coordinator counts it small because it takes a failure to reach, and put the alternative to the owner (the copy becomes an ordinary text you can type in).
+- **Choose file… with every note already on the board** shows the picker's existing `No note matches.`
+- **Add note… on a note already shown** waits for the panel of the selection to be drawn before judging whether the card is wholly in view, as opening a board at an item's address does.
+
+Left alone, rare: a proposal filed before this rule that adds one note twice can still put two cards on the board when both rows are accepted together (the next opening splits them); and a missing card whose old file name a rename gives to another note names the same file as that note's card.
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.
