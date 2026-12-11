@@ -173,6 +173,21 @@ Three areas were flagged above low for the second review in a row. By the rule f
 2. **A note whose words change in its file.** First review: the note grew over the card below and that was saved. This review: the frame is arranged when the words arrive, but an Undo of an earlier step afterwards puts the cards back where they stood for the old words, about 300 units of overlap, on screen and in the save; Redo or any edit puts it right. The same when the note is open for typing as the file changes.
 3. **A picture with a caption snapped to a place along its edge.** First review: a caption beside a picture covered the next column. This review: a side caption with no stored place is right, but a caption snapped off-centre above or below makes the pair wider than its place (225 in a place of 140), and one snapped beside the picture that grows taller than it lies over the card above.
 
+The choices in each area, for the owner. The first and third are drawn; the second has nothing to draw that the sentence does not say.
+
+1. A new text started inside a layout frame.
+   - Simpler: the new text floats where you pressed, over the cards, and joins the frame's order at that place when you finish typing. Nothing moves while you type; an empty one leaves no trace because it was never in the order. Adds one fix round; removes the code that makes room for a blank text.
+   - Cut: a new text started in a layout frame goes to the end of the frame, as it did before the fix round; you drag it to where you want it. Adds a small round; removes the same code.
+   - Fix again: keep making room where you pressed, and keep the blank text out of the stacking order, the undo steps and the save until it has a character. Adds a round in the code flagged twice.
+2. A note whose words change in its file.
+   - Simpler: after any Undo or Redo, layout frames are arranged again on screen with no step of their own, as they are when a board opens. This replaces Y32 ("Undo and Redo arrange nothing") with "Undo and Redo put back the order; places always follow from the order and the words as they are now". A person sees no overlap after Undo, and Undo of a pure drag inside a layout frame still puts the card back, because the order is what Undo restores. One fix round.
+   - Cut: a note changed from outside is not arranged for until the next edit in its frame. The overlap the first review found comes back until you touch the frame; nothing is saved until then. A small round.
+   - Fix again: after an Undo, arrange only the frames holding a note whose file changed since the step undone to. A round, and a new remembered state (which notes changed since which step).
+3. A picture with a caption snapped to a place along its edge.
+   - Simpler: inside a layout frame a caption sits square to its picture (centred below, above or beside, by the side it is on); the snapped place is kept and comes back when the picture leaves the frame or the frame goes back to Freeform. One fix round.
+   - Cut: leave it; a caption snapped off-centre can stick out of its place in a layout frame, recorded as a known limit. No round.
+   - Fix again: measure the pair as one box, caption offset included, and fit that box to the place. A round in the fitting code flagged twice.
+
 Fixed once, as a rare fault that loses saved words (the one exception to leaving rare faults): **cancelling a drag just after a note's file changed.** Hold a drag, let another card's note file change from outside, and press Esc: the note goes back to its old words on screen, and the next save of that note writes the old words over the file. It was there before layout frames (the commit before the fix round does the same). Cancelling a drag must put back positions only; a note's words follow its file, as they do through Undo.
 
 Dismissed as rare, for Known limits:
