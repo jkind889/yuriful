@@ -4,6 +4,7 @@ import { sceneEqual } from '../model/doc.ts'
 import { captionWillDetach, previewOwnership } from '../model/feedback.ts'
 import type { OwnershipFeedback } from '../model/feedback.ts'
 import { ownerAfterManipulation } from '../model/frames.ts'
+import type { Box } from '../model/frames.ts'
 import type { FrameRecord, Scene } from '../model/types.ts'
 import type { Point } from '../model/viewport.ts'
 import type { EdgePan } from './edgePan.ts'
@@ -58,6 +59,8 @@ export class FeedbackLayer {
     objects: readonly FabricObject[],
     followers: readonly { obj: FabricObject }[],
     unchanged: () => boolean,
+    /** Each layout frame's reach as it stood when the gesture began (rule Y13). */
+    reaches: ReadonlyMap<string, Box> = new Map(),
   ) {
     const target = transform.target
     const members = target instanceof ActiveSelection ? target.getObjects() : [target]
@@ -80,6 +83,11 @@ export class FeedbackLayer {
       return frame ? [[frame.id, frame] as const] : []
     }))
     const frames = base.frames.map((frame) => projectedFrames.get(frame.id) ?? frame)
+    // As settlement judges: a layout frame not transformed itself by its reach as it stood.
+    const judged = frames.map((frame) => {
+      const reach = co.has(frame.id) ? undefined : reaches.get(frame.id)
+      return reach ? { ...frame, left: reach.left, top: reach.top, width: reach.width, height: reach.height } : frame
+    })
     const transformed = new Map<string, Point>()
     const direct = new Set(members.flatMap((obj) => idOf(obj) ?? []))
     const detached = new Set<string>()
@@ -100,10 +108,11 @@ export class FeedbackLayer {
     if (scale && co.size > 0) {
       for (const obj of objects) {
         const id = idOf(obj)
-        if (id !== undefined && co.has(ownerOf(obj) ?? '') && !transformed.has(id)) stationary.set(id, centerOf(obj))
+        // A layout frame lets go of nothing when resized (rule Y27).
+        if (id !== undefined && co.has(ownerOf(obj) ?? '') && !reaches.has(ownerOf(obj) ?? '') && !transformed.has(id)) stationary.set(id, centerOf(obj))
       }
     }
-    const outcome = previewOwnership(base, transformed, frames, co, stationary, detached, this.captionSnap ?? undefined)
+    const outcome = previewOwnership(base, transformed, judged, co, stationary, detached, this.captionSnap ?? undefined)
     this.outcome = NO_OUTCOME
     if (!outcome.gaining.length && !outcome.losing.length) return
     const same = scale

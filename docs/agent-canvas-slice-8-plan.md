@@ -148,6 +148,21 @@ Known limit: a place narrower than the card's widest single character still show
 
 Dismissed as rare, to record under Known limits at the end of the slice: a text box drawn with the Text tool by dragging up and left out of a frame ends loose; a board that arrives with `span` or `column` on a loose image makes an undo step on a nudge that moves nothing; a stored column number far beyond the number of columns is kept.
 
+### The fix round of Step 8b (11 December 2026)
+
+The seven points above are built. What the implementer settled while building them, each small:
+
+- **A tilted note counts as fitting its column** when the box around it is between 3% narrower and 0.5% wider than the column. Measured again after its letters are resized, a card is never exactly the size asked for; inside that band it is left alone, which is what makes arranging twice change nothing (Y14). It is resized and measured at most six times; if no size lands in the band it keeps the size it had. Known limit: a tilted note can be up to 3% narrower than its column.
+- **A picture and side caption that already fill their place** to within a thousandth keep the caption's width (Y46).
+- **A card scaled as part of a selection goes back to exactly what it was,** place included, and its frame places it again (Y30).
+- **Typing into a new text makes one undo step.** While the new text is still empty it is not on the board, so a step recorded meanwhile is arranged without it.
+- **The text being typed into is never moved in the page** when cards are put in order around it; the others move. Moving it took the keyboard away.
+- **Proposals (A19, ahead of Step 7e):** a proposed resize of a card in a layout frame leaves it in its frame; a proposed move is judged by the frame's reach; a proposed resize of a layout frame lets go of nothing.
+- **A card that leaves a layout frame** is drawn as wide as its longest word again and its stored width is not changed (L5). If it is then edited loose, the wider width is stored, as for any card made by a click.
+- **A code block in a card of a layout frame** handles spaces at the end of a line as a code block in a drawn box does. A line that breaks exactly at its spaces can wrap slightly differently from the same card outside the frame.
+
+Every decision of who owns a card now judges a layout frame by its reach: crop, Fit image, the end of a new text's first edit, the highlight while dragging, the highlight while a file is dragged over, and proposals. A drag, a scale and Align already did.
+
 ### Grid, made exact (Step 8c-1, the engine only; decided on 11 December 2026 under the owner's go-ahead for the night)
 
 The owner settled that a grid's cells are squares and that a tall note stretches its row (F10). Z4 filled that in. Building it needs four things said exactly; they are decided here by the coordinator, the owner having let medium decisions be taken overnight as an experiment, and each is drawn for them to overturn ([agent-canvas-layout-grid-questions/make.cjs](agent-canvas-layout-grid-questions/make.cjs)). The engine part is built first, on its own, because it touches only `src/model/frameLayout.ts`; the editor's side of Grid stays in Step 8c.

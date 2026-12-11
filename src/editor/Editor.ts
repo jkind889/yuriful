@@ -135,6 +135,7 @@ import {
   setOwner,
   shownCropOf,
   setTextData,
+  textDataFrom,
   spanOf,
   textDataOf,
   toFrameRecord,
@@ -519,6 +520,10 @@ const isPrimary = (e: Event): boolean => {
 
 const suppressesSnap = (e: Event) => e instanceof MouseEvent && (e.ctrlKey || e.metaKey)
 
+/** Each layout frame's reach as it stood, by id (rule Y13), for the live ownership highlight. */
+const reachesOf = (standing: ReadonlyMap<string, Standing> | undefined): ReadonlyMap<string, Box> =>
+  new Map([...(standing ?? new Map<string, Standing>()).values()].map((s) => [s.frameId, s.reach]))
+
 interface StagedImport {
   records: ImageRecord[]
   fromPaste: boolean
@@ -670,6 +675,8 @@ export class Editor {
       gestureActive: () => this.gesture !== null,
       // Rule Y31: cards laid out again (a late font load) arrange the layout frames again, after the layer has finished.
       cardsLaidOut: () => queueMicrotask(() => this.rearrangeLaidOut()),
+      // Rule L5: a card of a frame that keeps it arranged wraps as a drawn box (never stored).
+      inLayout: (obj) => this.inArrangedFrame(obj),
     })
     const textHost: TextHost = {
       canvas: this.canvas,
@@ -704,6 +711,7 @@ export class Editor {
       openLinkPicker: () => this.openLinkPicker(),
       followsLinkClick: (opt) => this.followsLinkClick(opt),
       keepsOwner: (obj) => this.arranger.layoutFrameOfItem(obj) !== undefined,
+      ownerFrames: () => this.ownerFrames(),
       cardResized: (obj) => this.layoutCardResized(obj),
     }
     this.text = new DomTextAdapter(textHost, this.scene)
@@ -1089,8 +1097,14 @@ export class Editor {
     this.syncCaptions()
     this.dropLooseLayoutFields()
     // Rule Y20: every step is recorded already arranged. No command or gesture arranges by itself.
-    this.arrangeLayouts()
-    if (this.history.push(this.snapshot(), coalesceKey)) {
+    // A new text not yet typed into is not on the board: the step is arranged without it, and it gets
+    // its place back on screen once the step is taken (rule Y24).
+    const typing = this.text.editedTarget()
+    const blank = typing && this.text.isBlank(typing) && this.arranger.layoutFrameOfItem(typing) ? typing : null
+    this.arrangeLayouts(null, blank)
+    const recorded = this.history.push(this.snapshot(), coalesceKey)
+    if (blank) this.arrangeLayouts(blank)
+    if (recorded) {
       this.autosaver.markDirty()
       // T7: a line offering Undo offers it for the last step only.
       if (this.state.notice?.undo) this.setState({ notice: null })
@@ -1108,8 +1122,11 @@ export class Editor {
    * place before it is typed into. A multi-selection holding a card that moves is formed again around
    * it. True when anything moved.
    */
-  private arrangeLayouts(include: FabricObject | null = null): boolean {
-    const plans = this.arranger.plan(include)
+  private arrangeLayouts(include: FabricObject | null = null, exclude: FabricObject | null = null): boolean {
+    // Rule L5: a card that joined or left an arranged frame (or whose frame turned layout on or off) is
+    // drawn by its new wrapping rule before anything is measured.
+    this.scene.syncLayoutWrap()
+    const plans = this.arranger.plan(include, exclude)
     const moving = plans.filter((plan) => this.arranger.changes(plan))
     if (moving.length === 0) return false
     const active = this.canvas.getActiveObject()
@@ -1124,6 +1141,17 @@ export class Editor {
     }
     this.canvas.requestRenderAll()
     return true
+  }
+
+  /**
+   * Rule L5: whether an item belongs to a frame that keeps it arranged. Asked whenever a card is drawn, so it
+   * stops at once for a loose item and looks among the frames only (they come first in the stacking order).
+   */
+  private inArrangedFrame(obj: FabricObject): boolean {
+    const owner = ownerOf(obj)
+    if (owner === undefined || isFrame(obj)) return false
+    const frame = this.canvas.getObjects().find((o) => isFrame(o) && idOf(o) === owner)
+    return frame !== undefined && arrangedLayoutOf(frame) !== undefined
   }
 
   /** Rule Y44: an item that belongs to no frame carries neither `span` nor `column`. Removed in the step in which it left. */
@@ -1206,8 +1234,9 @@ export class Editor {
   private placeArrivals(frameId: string, arrived: readonly FabricObject[], standing: Standing, point: Point | undefined) {
     if (!point || arrived.length === 0) return
     const drop = dropAt(standing.frame, standing.settings, standing.placed, point, { ids: [] })
+    // What arrived is restacked with the rest, a new text not yet typed into (so not yet a member) included.
     const members = this.arranger.members(frameId)
-    const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
+    const byId = new Map([...members, ...arrived].map((o) => [idOf(o) ?? '', o]))
     const others = members.filter((o) => !arrived.includes(o)).map((o) => idOf(o) ?? '')
     const order = orderAfterDrop(others, arrived.map((o) => idOf(o) ?? ''), drop)
     for (const o of arrived) setItemLayout(o, { column: drop.column })
@@ -1463,6 +1492,21 @@ export class Editor {
     return front !== undefined && standing.has(front) ? front : undefined
   }
 
+  /**
+   * The owner after a change that is not a drag (a crop, Fit image, the end of a new text's first
+   * edit): a card of a layout frame keeps it, since only a drag takes a card out (rules Y13, Y25,
+   * decision 2); anything else by rule O1 on its centre, a layout frame judged by its reach.
+   */
+  private ownerAfterEdit(obj: FabricObject): string | undefined {
+    if (this.arranger.layoutFrameOfItem(obj)) return ownerOf(obj)
+    return ownerAfterManipulation(ownerOf(obj), centerOf(obj), this.framesByReach(this.frameRecords(), this.arranger.standingAll()), NO_FRAMES)
+  }
+
+  /** Every frame as ownership judges it now: a layout frame by its reach as it stands (rule Y13). */
+  private ownerFrames(): FrameRecord[] {
+    return this.framesByReach(this.frameRecords(), this.arranger.standingAll())
+  }
+
   /** Decision 5: whether a selection holds a card of a frame that keeps it arranged. */
   private holdsLayoutCard(objs: readonly FabricObject[]): boolean {
     return objs.some((o) => this.arranger.layoutFrameOfItem(o) !== undefined)
@@ -1669,7 +1713,7 @@ export class Editor {
       return
     }
     const rect = this.host.getBoundingClientRect()
-    this.feedback.showDrop(screenToScene(this.getViewport(), { x: at.clientX - rect.left, y: at.clientY - rect.top }), this.frameRecords())
+    this.feedback.showDrop(screenToScene(this.getViewport(), { x: at.clientX - rect.left, y: at.clientY - rect.top }), this.ownerFrames())
     this.canvas.requestRenderAll()
   }
 
@@ -1760,7 +1804,7 @@ export class Editor {
           ? this.text.findCaptionSnap(target, c.getObjects(), c.getZoom(), this.feedback.captionSnap)
           : null
       }
-      if (prefs.feedback) this.feedback.updateTransform(g.base, transform, c.getObjects(), g.carry?.followers ?? [], () => sceneEqual(this.snapshot(), g.base))
+      if (prefs.feedback) this.feedback.updateTransform(g.base, transform, c.getObjects(), g.carry?.followers ?? [], () => sceneEqual(this.snapshot(), g.base), reachesOf(g.standing))
     }
     // Unselected frame members and captions follow by the same delta.
     c.on('object:moving', (event) => {
@@ -2096,10 +2140,44 @@ export class Editor {
     const members = target instanceof ActiveSelection ? target.getObjects().slice() : [target]
     if (g.carry) this.placeFollowers(g.carry, target)
     this.settleScale(g.base, transform, members)
+    if (isScaleAction(transform)) this.keepLayoutCards(g, members)
     if (g.captionSnap && this.getPrefs().captionSnap && this.text.isText(target)) {
       members[0] = this.attachSnappedCaption(target, g.captionSnap)
     } else this.detachTransformedCaptions(g.base, members)
     this.applyOwnership(g.base, members, g.standing, transform.action === 'drag' ? (g.release ?? centerOf(target)) : undefined)
+  }
+
+  /**
+   * Rules Y30, Y21: a scaled selection leaves the cards of layout frames in it (and their captions) as
+   * they were: letter size, fixed height, crop, shape and place. The frame then puts them where they go;
+   * loose things in the selection keep their new size.
+   */
+  private keepLayoutCards(g: Gesture, members: readonly FabricObject[]) {
+    const before = new Map(g.base.objects.map((rec) => [rec.id, rec]))
+    const kept = members.filter((m) => {
+      const rec = isFrame(m) ? undefined : before.get(idOf(m) ?? '')
+      return rec?.frameId !== undefined && g.standing?.has(rec.frameId) === true
+    })
+    if (kept.length === 0) return
+    const active = this.canvas.getActiveObject()
+    const regroup = active instanceof ActiveSelection ? active.getObjects().slice() : null
+    const epoch = this.selectionEpoch
+    if (regroup) this.canvas.discardActiveObject() // members take their absolute places first
+    for (const m of kept) {
+      const rec = before.get(idOf(m) ?? '')!
+      if (rec.type === 'text') {
+        setTextData(m, textDataFrom(rec))
+        m.set({ scaleX: 1, scaleY: 1, angle: rec.angle, left: rec.left, top: rec.top })
+        this.scene.syncCard(m)
+      } else {
+        m.set({ scaleX: rec.scaleX, scaleY: rec.scaleY, angle: rec.angle, left: rec.left, top: rec.top })
+      }
+      m.setCoords()
+    }
+    if (regroup) {
+      this.selectByIds(regroup)
+      this.selectionEpoch = epoch
+    }
   }
 
   private attachSnappedCaption(text: FabricObject, snap: CaptionSnapPreview): FabricObject {
@@ -3092,7 +3170,7 @@ export class Editor {
       img.set({ left: at.left, top: at.top })
       img.setCoords()
       // A crop changes the image's box, so it counts as resizing it.
-      setOwner(img, ownerAfterManipulation(ownerOf(img), centerOf(img), this.frameRecords(), NO_FRAMES))
+      setOwner(img, this.ownerAfterEdit(img))
     }
     this.applyToolState()
     // The element keeps the last resize or move cursor until Fabric next sets one (on a mouse move): reset it now.
@@ -3191,7 +3269,7 @@ export class Editor {
     setImageCrop(img, out.crop)
     img.set({ left: out.left, top: out.top, scaleX: out.scaleX, scaleY: out.scaleY })
     img.setCoords()
-    if (decidesOwner) setOwner(img, ownerAfterManipulation(ownerOf(img), centerOf(img), this.frameRecords(), NO_FRAMES))
+    if (decidesOwner) setOwner(img, this.ownerAfterEdit(img))
     this.canvas.requestRenderAll()
     this.commit()
   }
@@ -5220,6 +5298,8 @@ export class Editor {
         const obj = this.objectById(id)
         const td = obj && textDataOf(obj)
         if (obj && td) this.text.showContent(obj, contentOfBlocks(blocks, td))
+        // Rules Y20, Y21: the cards after it follow, on screen and in what is saved, with no step of their own.
+        if (obj && this.arranger.layoutFrameOfItem(obj)) queueMicrotask(() => this.rearrangeLaidOut())
       },
       mergeIntoEdit: (id, blocks) => {
         const obj = this.objectById(id)

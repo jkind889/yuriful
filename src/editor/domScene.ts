@@ -5,9 +5,9 @@ import type { FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord } from '
 import type { Size } from '../model/viewport.ts'
 import type { AssetSource } from './assets.ts'
 import type { FrameCanvas } from './FrameCanvas.ts'
-import { SceneLayer, effectiveCardWidth, liveCardWidth, minCardWidth, paperWidth, renderCardBody } from './sceneLayer.ts'
+import { SceneLayer, effectiveCardWidth, isDrawn, liveCardWidth, minCardWidth, paperWidth, renderCardBody } from './sceneLayer.ts'
 import { innerText, paperPad } from '../model/paper.ts'
-import type { CardMeasurer } from './sceneLayer.ts'
+import type { CardMeasurer, LayoutWrap } from './sceneLayer.ts'
 import { canAnimate, stillFrame } from './stillImage.ts'
 import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, setTextData, textDataOf, toRecord } from './objects.ts'
 import type { TextData } from './objects.ts'
@@ -46,6 +46,11 @@ export interface DomSceneOptions {
   gestureActive: () => boolean
   /** The cards were laid out again and the proxies follow them (a late font load, an item that re-sized by itself). */
   cardsLaidOut?: () => void
+  /**
+   * Whether a text belongs to a frame that keeps its cards arranged (rule L5 of the Slice 8 plan): its
+   * card then wraps as a drawn box does. Asked whenever a card is drawn; nothing is stored for it.
+   */
+  inLayout?: (obj: FabricObject) => boolean
 }
 
 /** One lifted item's SVG drop-shadow filter and the primitives `syncLifted` sets. */
@@ -102,6 +107,8 @@ export class DomScene {
   private readonly liftFilters = new Map<string, LiftFilter>()
   /** The widest word of a text in plain sans at a size (`builtCardBound`), by size and text. */
   private readonly plainWords = new Map<string, number>()
+  /** Per text id, whether its proxy was last sized from a card drawn in an arranged frame (rule L5; see `syncLayoutWrap`). */
+  private readonly sizedInLayout = new Map<string, boolean>()
 
   constructor(
     private readonly canvas: FrameCanvas,
@@ -223,14 +230,14 @@ export class DomScene {
     const { widen } = sync
     const origin = sync.hold ?? (widen ? { x: widen, y: 'top' as const } : undefined)
     const anchor = origin ? obj.translateToOriginPoint(obj.getCenterPoint(), origin.x, origin.y) : undefined
-    this.layer.updateItem(this.textRecord(id, td))
+    this.layer.updateItem(this.textRecord(obj, id, td))
     this.shown.set(id, td)
     if (widen) {
       const min = this.minWidthOf(obj)
       if (min > td.width) {
         td = { ...td, width: roundPositive(min) }
         setTextData(obj, td)
-        this.layer.updateItem(this.textRecord(id, td))
+        this.layer.updateItem(this.textRecord(obj, id, td))
         this.shown.set(id, td)
       }
     }
@@ -239,6 +246,26 @@ export class DomScene {
     obj.setCoords()
     this.placed.delete(id)
     this.place(obj)
+  }
+
+  /**
+   * Rule L5 of the Slice 8 plan: every text that joined or left a frame keeping its cards arranged, or
+   * whose frame started or stopped arranging, since its proxy was last sized, is drawn again by its new
+   * rule and its proxy sized from that card. Its record is left alone: a card that leaves is drawn as
+   * wide as its longest word again without storing that width, as when a font loads late.
+   */
+  syncLayoutWrap() {
+    if (this.disposed) return
+    for (const o of this.canvas.getObjects()) {
+      const id = idOf(o)
+      if (!id || !textDataOf(o)) continue
+      if (this.sizedInLayout.get(id) !== this.inLayout(o)) this.syncCard(o, { keepWidth: true })
+    }
+  }
+
+  /** Whether a text's card is drawn as in an arranged frame (rule L5). */
+  inLayout(obj: FabricObject): boolean {
+    return this.opts.inLayout?.(obj) === true
   }
 
   /** Every text proxy sized from its card (`fit`, and after fonts load). */
@@ -257,7 +284,7 @@ export class DomScene {
     const td = textDataOf(obj)
     if (!body || !id || !td) return 0
     // On paper: the words' floor, plus the padding on both sides.
-    const rec = this.textRecord(id, td)
+    const rec = this.textRecord(obj, id, td)
     return this.layer.measurer.measureMinWidth(body, innerText(rec)) + 2 * paperPad(rec).x
   }
 
@@ -268,12 +295,12 @@ export class DomScene {
    * a record by its longest word in plain sans, measured once per text and size), and the live
    * height, never less than the built box's (a wider box wraps into no more lines).
    */
-  builtCardBound(rec: TextRecord): Size | undefined {
+  builtCardBound(rec: TextRecord & LayoutWrap): Size | undefined {
     const live = this.layer.widthOf(rec.id)
     const height = this.layer.heightOf(rec.id)
     if (live === undefined || height === undefined) return undefined
     let width = Math.max(live, rec.width)
-    if (rec.minHeight === undefined) {
+    if (!isDrawn(rec)) {
       const key = `${rec.fontSize}|${rec.surface ?? ''}|${rec.text}`
       let plain = this.plainWords.get(key)
       if (plain === undefined) {
@@ -406,7 +433,7 @@ export class DomScene {
     if (!id) return null
     if (isFrame(o)) return { id, name: frameNameOf(o) ?? '', left: 0, top: 0, width: o.width, height: o.height }
     const td = textDataOf(o)
-    if (td) return this.textRecord(id, td)
+    if (td) return this.textRecord(o, id, td)
     const rec = toRecord(o)
     if (rec?.type !== 'image') return null
     const crop = imageCropOf(o as FabricImage)
@@ -414,8 +441,9 @@ export class DomScene {
     return image
   }
 
-  private textRecord(id: string, td: TextData): TextRecord {
-    return { id, type: 'text', left: 0, top: 0, angle: 0, ...td }
+  /** The record the layer draws a text from: its data, marked when it is in an arranged frame (rule L5). */
+  private textRecord(obj: FabricObject, id: string, td: TextData): TextRecord & LayoutWrap {
+    return { id, type: 'text', left: 0, top: 0, angle: 0, ...td, ...(this.inLayout(obj) && { inLayout: true }) }
   }
 
   /**
@@ -430,11 +458,11 @@ export class DomScene {
     if (!id) return
     const built = textDataOf(o)
     if (build && built) {
-      const width = paperWidth(this.textRecord(id, built), this.host.ownerDocument, effectiveCardWidth)
+      const width = paperWidth(this.textRecord(o, id, built), this.host.ownerDocument, effectiveCardWidth)
       if (width > built.width) {
         const held = { ...built, width }
         setTextData(o, held)
-        this.layer.updateItem(this.textRecord(id, held))
+        this.layer.updateItem(this.textRecord(o, id, held))
         this.shown.set(id, held)
       }
     }
@@ -445,9 +473,10 @@ export class DomScene {
     if (holdWidth && td && width > td.width) {
       const held = { ...td, width }
       setTextData(o, held)
-      this.layer.updateItem(this.textRecord(id, held))
+      this.layer.updateItem(this.textRecord(o, id, held))
       this.shown.set(id, held)
     }
+    this.sizedInLayout.set(id, this.inLayout(o))
     if (o instanceof ProxyRect) o.minTextWidth = Math.min(this.minWidthOf(o), width)
     o.set({ width, height })
     o.setCoords()

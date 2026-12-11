@@ -4,7 +4,8 @@ import type { BlockNode, FrameRecord, ImageRecord, ObjectRecord, Scene, TextReco
 import { DEFAULT_BOARD_STYLE } from '../model/appearance.ts'
 import type { Rect, Size } from '../model/viewport.ts'
 import { FRAME_FILL } from './objects.ts'
-import { DomCardMeasurer, effectiveCardWidth, paperWidth, renderCardBody } from './sceneLayer.ts'
+import { DomCardMeasurer, effectiveCardWidth, inArrangedFrame, paperWidth, renderCardBody } from './sceneLayer.ts'
+import { arrangedLayout } from './frameArrange.ts'
 import { innerText, paperPad } from '../model/paper.ts'
 import type { PaperPad } from '../model/paper.ts'
 import type { CardMeasurer } from './sceneLayer.ts'
@@ -797,8 +798,11 @@ async function renderRegion(
   doc.body.append(host)
   const pending: Array<Promise<[string, DecodedCard] | null>> = []
   const images = new Map<string, Point2[]>()
+  // Rule L5: a card of a frame that keeps it arranged wraps as a drawn box, as on the canvas.
+  const arranged = new Set(scene.frames.filter((f) => arrangedLayout(f.layout) !== undefined).map((f) => f.id))
   try {
-    for (const rec of scene.objects) {
+    for (const stored of scene.objects) {
+      const rec = stored.type === 'text' ? inArrangedFrame(stored, arranged) : stored
       if (rec.type === 'image') {
         const src = opts.getImage(rec.assetId)
         if (!src) continue

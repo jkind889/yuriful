@@ -23,6 +23,7 @@ import {
   toFrameRecord,
   toRecord,
 } from './objects.ts'
+import type { TextData } from './objects.ts'
 
 // Keeping a layout frame's contents arranged in the editor (docs/agent-canvas-slice-8-plan.md, rules
 // Y20, Y21, Y29, M3 to M5 and M12). The engine (`src/model/frameLayout.ts`) says where each place is;
@@ -41,8 +42,34 @@ export const MAX_COLUMNS = 8
 /** Medium rows (rule Z2); the engine takes a row height even where it does not use it. */
 const ROW_HEIGHT = 180
 
-/** A turned text whose fitted scale is this close to 1 keeps its size: arranging it again changes nothing (Y14). */
-const TEXT_SCALE_TOLERANCE = 1e-3
+/**
+ * A turned text already fits its slot when the box around it is this much narrower than the slot at
+ * most, or this much wider at most (rules Y11, Y14). A card measured again after its letters were
+ * resized is never exactly the size asked for (rounding, padding, a line breaking elsewhere): inside
+ * this band it is left as it is, so arranging an arranged board changes nothing.
+ */
+const TURNED_FIT_UNDER = 0.03
+const TURNED_FIT_OVER = 0.005
+/** How many times a turned text is resized and measured again, at most, to land in the band. */
+const TURNED_FIT_TRIES = 6
+
+const turnedWidth = (size: Size, angle: number): number => {
+  const r = (angle * Math.PI) / 180
+  return size.width * Math.abs(Math.cos(r)) + size.height * Math.abs(Math.sin(r))
+}
+
+const fitsTurned = (boxWidth: number, slot: number): boolean => boxWidth >= slot * (1 - TURNED_FIT_UNDER) && boxWidth <= slot * (1 + TURNED_FIT_OVER)
+
+/** A text's data with its letters, width and heights resized by `scale` from `td`, rounded as stored. */
+function scaledText(td: TextData, scale: number): TextData {
+  return {
+    ...td,
+    fontSize: roundPositive(td.fontSize * scale, 2),
+    width: roundPositive(td.width * scale),
+    ...(td.height !== undefined && { height: roundPositive(td.height * scale) }),
+    ...(td.minHeight !== undefined && { minHeight: round(td.minHeight * scale) }),
+  }
+}
 
 export const arrangedLayout = (layout: FrameLayout | undefined): ArrangedLayout | undefined =>
   layout === 'column' || layout === 'masonry' ? layout : undefined
@@ -158,8 +185,8 @@ export class FrameArranger {
    * with their image) and a blank text left out unless it is being typed into or is `include` (a new
    * text about to be).
    */
-  members(frameId: string, include?: FabricObject | null): FabricObject[] {
-    return this.host.objects().filter((o) => !isFrame(o) && ownerOf(o) === frameId && !captionOf(o) && (o === include || this.host.isEdited(o) || !this.host.isBlank(o)))
+  members(frameId: string, include?: FabricObject | null, exclude?: FabricObject | null): FabricObject[] {
+    return this.host.objects().filter((o) => !isFrame(o) && o !== exclude && ownerOf(o) === frameId && !captionOf(o) && (o === include || this.host.isEdited(o) || !this.host.isBlank(o)))
   }
 
   /** A card's place as drawn: the item's box, with its caption's (rule Y21). */
@@ -204,20 +231,21 @@ export class FrameArranger {
   /**
    * Works out where every card of every arranged frame goes (rules Y5, Y20, Y21), wrapping texts to
    * their slots as it goes. `include`: a new blank text that is to take its place before it is typed
-   * into. The text being typed into is only moved (rule Y22).
+   * into. The text being typed into is only moved (rule Y22). `exclude`: a text left out, as a new text
+   * not yet typed into is left out of what a step records.
    */
-  plan(include?: FabricObject | null): Plan[] {
+  plan(include?: FabricObject | null, exclude?: FabricObject | null): Plan[] {
     const plans: Plan[] = []
-    for (const frame of this.layoutFrames()) plans.push(...this.planFrame(frame, include))
+    for (const frame of this.layoutFrames()) plans.push(...this.planFrame(frame, include, exclude))
     return plans
   }
 
-  private planFrame(frame: FabricObject, include?: FabricObject | null): Plan[] {
+  private planFrame(frame: FabricObject, include?: FabricObject | null, exclude?: FabricObject | null): Plan[] {
     const settings = layoutSettingsOf(frame)
     const rect = layoutFrameOf(frame)
     const frameId = idOf(frame)
     if (!settings || !rect || frameId === undefined) return []
-    const members = this.members(frameId, include)
+    const members = this.members(frameId, include, exclude)
     const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
     const pieces: LayoutPiece[] = members.map((o) => {
       const column = itemColumnOf(o)
@@ -246,8 +274,9 @@ export class FrameArranger {
   /**
    * An image's place (rule Y21, M12): its shape from its picture and crop only, scaled to the slot's
    * width; turned, the box around it is (Y11). With a caption, the two take one place: above or below,
-   * the caption is the image's width and they share the slot's width; beside it, the caption keeps its
-   * width and the image takes the rest.
+   * the caption is the image's width and they share the slot's width; beside it, picture and caption
+   * are narrowed (or widened) by the same share, so the picture's box, the gap and the caption's width
+   * are the slot's width, and the caption wraps to its new width at its own letter size.
    */
   private fitImage(obj: FabricObject, width: number): { size: Size; place: (p: Placed) => Plan } {
     const rec = toRecord(obj)
@@ -258,14 +287,25 @@ export class FrameArranger {
     const beside = side === 'left' || side === 'right'
     const capRec = caption ? toRecord(caption) : null
     const gap = capRec?.type === 'text' ? captionGap(capRec.fontSize) : 0
-    const capWidth = capRec?.type === 'text' ? capRec.width : 0
-    const slot = caption && beside ? Math.max(width / 4, width - gap - capWidth) : width
     const turned = isTurned(angle)
+    let slot = width
+    if (caption && beside && capRec?.type === 'text') {
+      // The share comes from the pair as it is drawn now; the caption's new width is rounded as stored
+      // and the picture takes exactly the rest, so arranging the pair again finds the same share (Y14).
+      const picture = rec?.type === 'image' ? turnedWidth({ width: shape.width * rec.scaleX, height: shape.height * rec.scaleY }, angle) : 0
+      const room = Math.max(0, width - gap)
+      const raw = picture + capRec.width > 0 ? room / (picture + capRec.width) : 1
+      // A pair that already fills the slot (the picture's scale is rounded as stored) keeps its caption's width.
+      const share = Math.abs(raw - 1) < 1e-3 ? 1 : raw
+      const capWidth = Math.min(room, roundPositive(capRec.width * share))
+      if (textDataOf(caption)?.width !== capWidth) this.host.setWrapWidth(caption, capWidth)
+      slot = Math.max(1, room - capWidth)
+    }
     const fitted = turned ? fitTilted(shape, angle, slot) : { scale: slot / shape.width, box: { width: slot, height: (shape.height * slot) / shape.width } }
     const scale = roundPositive(fitted.scale, 5)
     let capHeight = 0
     if (caption) {
-      if (!beside && caption && captionPositionOf(caption) === undefined) {
+      if (!beside && captionPositionOf(caption) === undefined) {
         const w = roundPositive(fitted.box.width)
         if (textDataOf(caption)?.width !== w) this.host.setWrapWidth(caption, w)
       }
@@ -303,19 +343,7 @@ export class FrameArranger {
       if (td && !turned) {
         const w = roundPositive(width)
         if (td.width !== w) this.host.setWrapWidth(obj, w)
-      } else if (td && turned) {
-        const { scale } = fitTilted({ width: obj.width, height: obj.height }, angle, width)
-        if (Number.isFinite(scale) && scale > 0 && Math.abs(scale - 1) > TEXT_SCALE_TOLERANCE) {
-          setTextData(obj, {
-            ...td,
-            fontSize: roundPositive(td.fontSize * scale, 2),
-            width: roundPositive(td.width * scale),
-            ...(td.height !== undefined && { height: roundPositive(td.height * scale) }),
-            ...(td.minHeight !== undefined && { minHeight: round(td.minHeight * scale) }),
-          })
-          this.host.syncCard(obj)
-        }
-      }
+      } else if (td && turned) this.fitTurnedText(obj, td, angle, width)
     }
     const w = obj.width
     const h = obj.height
@@ -330,6 +358,31 @@ export class FrameArranger {
       return { obj, left: round(cx - ox), top: round(cy - oy) }
     }
     return { size: { width, height: bh }, place }
+  }
+
+  /**
+   * Rule Y11 for a turned text: its letters, width and heights are resized together until the box
+   * around the card, as it is drawn, is the slot's width (within the band of `fitsTurned`). Each try
+   * starts from what is stored for the card (`td`) and the slot alone, never from an earlier try, so the
+   * outcome depends on nothing else and arranging it again keeps it (Y14). When no try lands in the
+   * band (a line that breaks one way at one size and the other way at the next), the card keeps the
+   * size it has.
+   */
+  private fitTurnedText(obj: FabricObject, td: TextData, angle: number, slot: number) {
+    const drawn = () => turnedWidth({ width: obj.width, height: obj.height }, angle)
+    if (!(slot > 0) || fitsTurned(drawn(), slot)) return
+    let scale = 1
+    for (let i = 0; i < TURNED_FIT_TRIES; i++) {
+      const now = drawn()
+      if (!(now > 0)) break
+      scale *= slot / now
+      if (!Number.isFinite(scale) || scale <= 0) break
+      setTextData(obj, scaledText(td, scale))
+      this.host.syncCard(obj)
+      if (fitsTurned(drawn(), slot)) return
+    }
+    setTextData(obj, td)
+    this.host.syncCard(obj)
   }
 
   /** Whether applying `plan` would move, re-scale or re-column anything. */

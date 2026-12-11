@@ -1,5 +1,6 @@
 import { captionPlacement } from '../captions.ts'
 import { DEFAULT_VIEWPORT, round } from '../doc.ts'
+import { reachOf } from '../frameLayout.ts'
 import { membersToRelease, ownerAfterManipulation } from '../frames.ts'
 import type { BoardState } from '../ops.ts'
 import { boxOf, oneLineHeight } from '../sizes.ts'
@@ -25,6 +26,8 @@ import type { ResizePatch } from './types.ts'
  */
 
 const centreOf = (r: Rect): Point => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
+/** A frame that keeps its contents arranged in this build (Slice 8, Step 8b). */
+const keepsArranged = (f: FrameRecord | undefined): boolean => f?.layout === 'column' || f?.layout === 'masonry'
 /** No frame is moved together with a card it owns in one row (T15b), so none counts as co-transformed (O1). */
 const NO_FRAMES: ReadonlySet<string> = new Set()
 
@@ -120,10 +123,28 @@ export class Scene {
     return next
   }
 
-  /** A18: the frame named by "in", while it is on the board; else ownership as by hand (O1) for `box`. */
-  private ownerFor(current: string | undefined, box: Rect, placedIn: string | undefined): string | undefined {
+  /**
+   * A18: the frame named by "in", while it is on the board; else ownership as by hand (O1) for `box`, a
+   * layout frame judged by its reach (Slice 8, rule Y13). `resized`: the change is not a move, so a card
+   * of a layout frame keeps it (decision 2: only a move takes a card out).
+   */
+  private ownerFor(current: string | undefined, box: Rect, placedIn: string | undefined, resized = false): string | undefined {
     if (placedIn !== undefined && this.hasFrame(placedIn)) return placedIn
-    return ownerAfterManipulation(current, centreOf(box), this.frames, NO_FRAMES)
+    if (resized && keepsArranged(this.frames.find((f) => f.id === current))) return current
+    return ownerAfterManipulation(current, centreOf(box), this.ownerFrames(), NO_FRAMES)
+  }
+
+  /** The frames as ownership judges them: a layout frame by its reach over the cards it holds now (Y13). */
+  private ownerFrames(): FrameRecord[] {
+    return this.frames.map((f) => {
+      if (!keepsArranged(f)) return f
+      const placed = this.objects.filter((o) => o.frameId === f.id).map((o) => {
+        const b = this.boxOf(o)
+        return { id: o.id, left: b.left, top: b.top, width: b.right - b.left, height: b.bottom - b.top }
+      })
+      const reach = reachOf(f, placed)
+      return { ...f, left: reach.left, top: reach.top, width: reach.width, height: reach.height }
+    })
   }
 
   /** A caption ends with its picture's owner (`Editor.syncCaptions`). */
@@ -252,6 +273,7 @@ export class Scene {
       const after: FrameRecord = { ...rec, ...(patch.width !== undefined && { width: patch.width }), ...(patch.height !== undefined && { height: patch.height }) }
       this.frames[this.frames.findIndex((f) => f.id === id)] = after
       if (after.width === rec.width && after.height === rec.height) return null
+      if (keepsArranged(after)) return null // a layout frame lets go of nothing (Y27)
       const members = this.objects.filter((o) => o.frameId === id && !(o.type === 'text' && o.captionOf !== undefined))
       const released = new Set(membersToRelease(after, members.map((o) => ({ id: o.id, centre: centreOf(this.boxOf(o)) }))))
       for (const o of members) {
@@ -262,7 +284,7 @@ export class Scene {
     }
     if (rec.type === 'image') {
       const next: ImageRecord = { ...rec, ...(patch.scaleX !== undefined && { scaleX: patch.scaleX }), ...(patch.scaleY !== undefined && { scaleY: patch.scaleY }) }
-      this.put(this.withOwner(next, this.ownerFor(rec.frameId, this.boxOf(next), undefined)))
+      this.put(this.withOwner(next, this.ownerFor(rec.frameId, this.boxOf(next), undefined, true)))
       this.layCaption(id)
       this.syncCaption(id)
       return null
@@ -270,7 +292,7 @@ export class Scene {
     const next: TextRecord = { ...rec }
     for (const k of ['width', 'height', 'minHeight', 'fontSize'] as const) if (patch[k] !== undefined) next[k] = patch[k]!
     this.setHeight(next)
-    this.put(this.withOwner(next, this.ownerFor(rec.frameId, this.boxOf(next), undefined)))
+    this.put(this.withOwner(next, this.ownerFor(rec.frameId, this.boxOf(next), undefined, true)))
     return null
   }
 

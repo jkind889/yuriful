@@ -807,16 +807,32 @@ export function noWrapRanges(rec: CardSource, doc: Document = document): NoWrapR
 
 // ---- a text card's body ---------------------------------------------------------------------
 
-/** The fields of a text record that decide how its card looks. */
-export type CardSource = Pick<TextRecord, 'text' | 'fontSize' | 'width' | 'minHeight' | 'height' | 'font' | 'align' | 'color' | 'spans' | 'headings' | 'blocks' | 'captionBackground' | 'surface'>
+/**
+ * Rule L5 of the Slice 8 plan: a card (or caption) that belongs to a frame keeping its cards arranged
+ * wraps as a drawn box does, without a drawn box's minimum height, so it is exactly as wide as its
+ * place. Never stored: whoever draws a card from its record marks it from the frame it belongs to
+ * (`inArrangedFrame`), so a card that leaves the frame, or whose frame stops arranging, follows its
+ * own rule again with its record unchanged.
+ */
+export interface LayoutWrap {
+  inLayout?: boolean
+}
 
-/** A drawn box (`minHeight` set) wraps inside overlong words; a click-created one only between words. */
-const isDrawn = (rec: Pick<TextRecord, 'minHeight'>): boolean => rec.minHeight !== undefined
+/** The fields of a text record that decide how its card looks. */
+export type CardSource = Pick<TextRecord, 'text' | 'fontSize' | 'width' | 'minHeight' | 'height' | 'font' | 'align' | 'color' | 'spans' | 'headings' | 'blocks' | 'captionBackground' | 'surface'> & LayoutWrap
+
+/** A drawn box (`minHeight` set), or a card in an arranged frame (L5), wraps inside overlong words; a click-created one only between words. */
+export const isDrawn = (rec: Pick<CardSource, 'minHeight' | 'inLayout'>): boolean => rec.minHeight !== undefined || rec.inLayout === true
+
+/** `rec` marked as drawn in an arranged frame (L5) when it belongs to one of `arranged` (frame ids), else `rec` itself. */
+export function inArrangedFrame<T extends Pick<TextRecord, 'frameId'>>(rec: T, arranged: ReadonlySet<string>): T & LayoutWrap {
+  return rec.frameId !== undefined && arranged.has(rec.frameId) ? { ...rec, inLayout: true } : rec
+}
 
 /** Only the fields of a record that decide what its card's body holds: the width and a fixed height left out (see `applyCardHeight`). */
 function cardLook(rec: CardSource): Omit<CardSource, 'width'> {
-  const { text, fontSize, minHeight, font, align, color, spans, headings, blocks, captionBackground } = rec
-  return { text, fontSize, minHeight, font, align, color, spans, headings, blocks, captionBackground }
+  const { text, fontSize, minHeight, font, align, color, spans, headings, blocks, captionBackground, inLayout } = rec
+  return { text, fontSize, minHeight, font, align, color, spans, headings, blocks, captionBackground, ...(inLayout === true && { inLayout }) }
 }
 
 /**
@@ -1859,8 +1875,18 @@ export class SceneLayer {
     for (const rec of recs) {
       const el = this.items.get(rec.id)?.el
       if (!el) continue
-      if (el !== at) container.insertBefore(el, at)
-      else at = at.nextSibling
+      if (el === at) at = at.nextSibling
+      else if (at && el.parentNode === container && el.contains(this.doc.activeElement)) {
+        // Moving the card being typed into would take the keyboard from it (a new text taking its place
+        // in a layout frame, rule Y24): what stands between here and it moves after it instead, in order.
+        const tail = el.nextSibling
+        while (at && at !== el) {
+          const next: ChildNode | null = at.nextSibling
+          container.insertBefore(at, tail)
+          at = next
+        }
+        at = el.nextSibling
+      } else container.insertBefore(el, at)
     }
   }
 

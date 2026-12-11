@@ -66,6 +66,8 @@ export interface TextHost {
   editEnded?(obj: FabricObject): void
   /** The text belongs to a frame that keeps it arranged: a new text stays its member when its first edit ends (rule Y42). */
   keepsOwner?(obj: FabricObject): boolean
+  /** Every frame as ownership judges it now: a layout frame by its reach (rule Y13). Absent: their rectangles. */
+  ownerFrames?(): FrameRecord[]
   /** The edited text's card was sized again while it is typed into (flush point 3; rule Y22). */
   cardResized?(obj: FabricObject): void
 }
@@ -495,14 +497,14 @@ export class DomTextAdapter implements TextAdapter {
     if (edit && this.redecorateIfStale(edit, obj)) this.scene.syncCard(obj)
   }
 
-  /** What the live card's decorations depend on beyond its document: the record fields `noWrapRanges` reads that the document does not hold. */
-  private decorationBasis(td: TextData | undefined): string {
-    return td ? JSON.stringify([td.width, td.fontSize, td.minHeight, td.font]) : ''
+  /** What the live card's decorations depend on beyond its document: the record fields `noWrapRanges` reads that the document does not hold, and whether it is drawn in an arranged frame (rule L5). */
+  private decorationBasis(obj: FabricObject, td: TextData | undefined): string {
+    return td ? JSON.stringify([td.width, td.fontSize, td.minHeight, td.font, this.scene.inLayout(obj)]) : ''
   }
 
   /** Works the live card's decorations out again when what they depend on changed since they were; true when it did. */
   private redecorateIfStale(edit: LiveEdit, obj: FabricObject): boolean {
-    if (this.decorationBasis(textDataOf(obj)) === this.decorated) return false
+    if (this.decorationBasis(obj, textDataOf(obj)) === this.decorated) return false
     edit.session.redecorate()
     return true
   }
@@ -707,7 +709,7 @@ export class DomTextAdapter implements TextAdapter {
         })
       } else if (!captionOf(obj) && e.isNew && !this.host.keepsOwner?.(obj)) {
         // A NEW text: its owner is decided once more from where it ended up (its box grew while it was typed).
-        setOwner(obj, ownerAfterManipulation(ownerOf(obj), centerOf(obj), this.host.frameRecords(), NO_FRAMES))
+        setOwner(obj, ownerAfterManipulation(ownerOf(obj), centerOf(obj), this.host.ownerFrames?.() ?? this.host.frameRecords(), NO_FRAMES))
       }
       this.host.commit()
     }
@@ -982,10 +984,10 @@ export class DomTextAdapter implements TextAdapter {
   private decorations(obj: FabricObject, doc: PMNode): DecorationSet {
     const td = textDataOf(obj)
     if (!td) return DecorationSet.empty
-    this.decorated = this.decorationBasis(td)
+    this.decorated = this.decorationBasis(obj, td)
     const content = contentFromDoc(doc, boxOf(td))
     // Worked out for the words' own box: inside the paper's padding, as the static card's.
-    const ranges = noWrapRanges(innerText({ ...td, text: content.text, spans: content.spans, headings: content.headings, blocks: content.blocks }), this.scene.layer.root.ownerDocument)
+    const ranges = noWrapRanges(innerText({ ...td, text: content.text, spans: content.spans, headings: content.headings, blocks: content.blocks, ...(this.scene.inLayout(obj) && { inLayout: true }) }), this.scene.layer.root.ownerDocument)
     const out: Decoration[] = []
     // T3: a line a note's live merge marked, matched by its words as the card shows them (bold or a link included), until it is typed into.
     const marked = new Set((this.host.markedLines?.(obj) ?? []).map((l) => l.trim()).filter((l) => l !== ''))

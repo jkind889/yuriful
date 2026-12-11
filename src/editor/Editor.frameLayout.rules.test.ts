@@ -364,3 +364,22 @@ describe('Y20, Y32: undo and redo restore snapshots and arrange nothing', () => 
     expect(b.rec('c')).toMatchObject({ left: 99.5, top: 700.25 })
   })
 })
+
+describe('Review fix 2: the end of the first edit of a new text judges a layout frame by its reach', () => {
+  it('a text typed until its middle lies below the frame, inside its reach, joins the frame', async () => {
+    // C runs from y 100 to 200; its photo (268 × 134) runs to 250, so its reach runs to 266.
+    const b = await board([F('C', 0, 100, 300, 100, { layout: 'column' })], [img('a', 0, 0, { frameId: 'C' })])
+    expect(b.rec('a').top + 134).toBeGreaterThan(200)
+    b.editor.setTool('text')
+    pressCanvas(b.canvas, 20, 10)
+    releaseCanvas(b.canvas, 20, 10)
+    await tick()
+    const made = b.canvas.objects.find((o) => isText(o as never))!
+    // Thirteen lines of 30: its middle at y 205, below the frame and inside the reach.
+    replaceText(b.editor, 'line\n'.repeat(12) + 'line')
+    expect(made.top + made.height / 2).toBeGreaterThan(200)
+    expect(made.top + made.height / 2).toBeLessThan(266)
+    b.finishEditing()
+    expect(b.rec(idOf(made as never)!).frameId).toBe('C')
+  })
+})
