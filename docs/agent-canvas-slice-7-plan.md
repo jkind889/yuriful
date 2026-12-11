@@ -128,7 +128,7 @@
 | --- | --- | --- | --- |
 | **7a** | Pure model: stored form, `readDraft`, `statusOf`, placement, `acceptItems`, sentences. Tests of rules A1 to A26 first, swept over 200 seeds. | `src/model/proposals/*` | none (alongside 8a) |
 | **7b** | Server store and routes, the live announcement, `pending` on board rows, the two tools in MCP and on the command line, image intake, runs, P12. | `server/proposals.ts`, `server/handler.ts`, `server/vault.ts`, `server/liveHub.ts`, `server/readingTools.ts`, `server/readingCommand.ts`, `server/readingFolder.ts`, `src/persistence/vaultApi.ts` | 7a |
-| **7c** | The tab: fetching and the live message, pending state in the editor, measuring and placing, the layer, Accept and Reject. | `src/persistence/proposalsClient.ts`, `src/editor/Editor.ts`, `src/editor/pendingLayer.ts` | 7a, 7b |
+| **7c** | The tab: fetching and the live message, pending state in the editor, measuring and placing, the layer, Accept and Reject. The list of proposals gains `images` (T39). | `src/persistence/proposalsClient.ts`, `src/editor/Editor.ts`, `src/editor/pendingLayer.ts`, `server/vault.ts`, `src/persistence/vaultApi.ts` | 7a, 7b |
 | **7d** | The panel, the header button and dot, the count in the Boards list, README and Expected behaviour, `e2e/proposals.spec.ts`. | `src/ui/ProposalPanel.tsx`, `src/ui/Header.tsx`, `src/ui/BoardList.tsx`, `src/ui/BoardMenu.tsx`, docs | 7c |
 | **7e** | A19: placing into a frame with layout. | `src/model/proposals/placement.ts`, `src/editor/Editor.ts` | 7d and Slice 8's 8b |
 
@@ -254,6 +254,29 @@ class Editor {
 ```
 
 The editor is given a `ProposalsApi` the way it is given the note calls, and has none in the browser's own storage (T29).
+
+#### Settled by the tests of Step 7c (11 December 2026)
+
+The tests were written before the code, against the names above. These are the points they left open, as settled by the coordinator; each is small and is in the decisions note to the owner.
+
+- **T39. The tab is told where a proposed image is kept.** A proposal names an image by its id (T21), and a tab fetches an image by its file's name, so the list of proposals now carries `images`: for every `add-image` row of the proposals listed, its id and the file it is stored as in `assets/`, or null when that file is gone, in the form the board's own load answer uses. The tab fetches each file it does not have yet when the proposals arrive, draws the faded picture from it, and on Accept puts those same bytes on the board. **An accepted image is never uploaded a second time:** the save that follows names the file already in `assets/`, and the folder holds one file for it. A row whose file is gone, or cannot be fetched, is drawn as an empty outline with its number, and Accept answers it as not applied: `The image’s file is gone.`
+- **T40. An out-of-date row is marked on the thing it would have changed** (A37, greyed), with no outline of where it would have gone, while that thing is still on the board; a row whose thing is gone, or that would have added something, has no mark. Only rows still pending are resolved together (T31), so an out-of-date row never shifts where a pending one is drawn, and its `resolved` is absent.
+- **T41. A mark's text is its number and nothing else.** Whatever else is drawn for the row (the faded card with its words, an outline, a line, a dashed curve) is drawn beside the numbered mark, not inside it.
+- **T42. A proposed card of a note the board does not have yet.** When proposals arrive, the tab reads each note file they name that it has not read, as it reads a note for a card (T6). The row is drawn once the words are there. Accept waits for those reads. A note that cannot be read is treated as the model treats a missing one.
+- **T43. Small readings kept as tested.** The link has "come back" at any open that follows a failed or closed connection, also when the very first attempt never opened. `list` with no state may send no `state` or `state=pending`. A live message that is not an object, or a `proposals` message whose `boardFile` is not a non-empty string, is ignored and never stops the link.
+- **T44. Where the calls live.** The board's store carries `proposals?: ProposalsApi` beside `notes?`; the store for the browser's own storage has none (T29). The tab shows what Yuriful lists for the file it has open and does not compare board ids itself; the server lists by the board's id.
+
+Added to the seams:
+
+```ts
+// src/persistence/vaultApi.ts
+export type ProposalListAnswer = { ok: true; proposals: Proposal[]; images: Array<[id: string, file: string | null]> } | ProposalRefusal
+
+// src/persistence/proposalsClient.ts
+interface ProposalsApi {
+  image(id: string, file: string): Promise<StoredAsset | null> // GET /api/assets/<file>; null when it is gone
+}
+```
 
 ### Step 7a: the functions the tests are written against
 
