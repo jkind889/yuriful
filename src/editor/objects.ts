@@ -141,28 +141,36 @@ export function setLocked(obj: FabricObject, locked: boolean) {
   obj.setCoords()
 }
 
-/** The size handles a member of a column or masonry frame hides (rule Y29 as far as Step 8b goes); the turn handle stays. */
+/** The size handles a member of a frame that keeps it arranged hides (rules Y29, H1); the turn handle stays. */
 const SIZE_HANDLES = ['tl', 'tr', 'bl', 'br', 'ml', 'mr', 'mt', 'mb'] as const
 
-/** Which items show their layout handles now, so that the visibility is set only when it changes. */
-const inLayoutHandles = new WeakSet<FabricObject>()
-
 /**
- * Hides an item's size handles while it belongs to a frame that keeps it arranged (rule Y29), and gives
- * back the ones it is made with otherwise (an image: its corners; a text: its corners, sides and bottom).
+ * The handles an item shows besides its turn handle (rules Y29, H1): `free`, the ones it is made with (an
+ * image: its corners; a text: its corners, sides and bottom); `turn`, none (a card of a Column frame or of
+ * one showing a single column, a caption in a layout frame); `sides`, its left and right side handles only,
+ * which set how many columns it takes (a card of a Masonry or Grid frame showing two columns or more).
  */
-export function setLayoutHandles(obj: FabricObject, inLayout: boolean) {
+export type LayoutHandles = 'free' | 'turn' | 'sides'
+
+/** The handles each item shows now, so that the visibility is set only when it changes (absent: `free`, as made). */
+const layoutHandles = new WeakMap<FabricObject, LayoutHandles>()
+
+/** Gives an item the handles of `handles` (rules Y29, H1). A frame keeps its own. */
+export function setLayoutHandles(obj: FabricObject, handles: LayoutHandles) {
   const m = meta.get(obj)
-  if (!m || m.kind === 'frame' || inLayoutHandles.has(obj) === inLayout) return
-  if (inLayout) {
-    inLayoutHandles.add(obj)
-    obj.setControlsVisibility(Object.fromEntries(SIZE_HANDLES.map((h) => [h, false])))
+  if (!m || m.kind === 'frame' || (layoutHandles.get(obj) ?? 'free') === handles) return
+  if (handles === 'free') {
+    layoutHandles.delete(obj)
+    const sides = m.kind === 'text'
+    obj.setControlsVisibility({ tl: true, tr: true, bl: true, br: true, ml: sides, mr: sides, mb: sides, mt: false })
     return
   }
-  inLayoutHandles.delete(obj)
-  const sides = m.kind === 'text'
-  obj.setControlsVisibility({ tl: true, tr: true, bl: true, br: true, ml: sides, mr: sides, mb: sides, mt: false })
+  layoutHandles.set(obj, handles)
+  obj.setControlsVisibility({ ...Object.fromEntries(SIZE_HANDLES.map((h) => [h, false])), ...(handles === 'sides' && { ml: true, mr: true }) })
 }
+
+/** The handles an item shows now (rules Y29, H1). */
+export const layoutHandlesOf = (obj: FabricObject): LayoutHandles => layoutHandles.get(obj) ?? 'free'
 
 export { newId } from '../model/id.ts'
 

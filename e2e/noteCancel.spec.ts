@@ -232,6 +232,9 @@ for (const step of ['Esc on a drag after the save', 'Esc on a drag the save answ
 
       // Card A is typed into and the edit ends.
       const a = (await cardEl(page, 'note').boundingBox())!
+      // The board already shows "Short" while the note file is still loading (N5).
+      await page.mouse.click(a.x + 15, a.y + 10)
+      await expect(page.getByRole('textbox', { name: 'File', exact: true })).toBeEnabled({ timeout: APP_READY_MS })
       await page.mouse.dblclick(a.x + 15, a.y + 10)
       await expect(page.locator('.scene-layer [contenteditable="true"].ProseMirror')).toBeFocused()
       await page.keyboard.press('ControlOrMeta+a')

@@ -86,6 +86,13 @@ export function layoutFrameOf(frame: FabricObject): LayoutFrame | null {
   return rec ? { left: rec.left, top: rec.top, width: rec.width, height: rec.height } : null
 }
 
+/** Rule H1: whether a card of this frame can be made two columns wide by hand: a masonry or grid frame showing two columns or more. */
+export function takesSpan(frame: FabricObject): boolean {
+  const settings = layoutSettingsOf(frame)
+  const rect = layoutFrameOf(frame)
+  return settings !== null && rect !== null && (settings.layout === 'masonry' || settings.layout === 'grid') && shownColumns(rect.width, settings.columns) >= 2
+}
+
 /** Whether a masonry frame shows every one of its columns (rules M4, M5). */
 export function showsAllColumns(frame: LayoutFrame, settings: LayoutSettings): boolean {
   return settings.layout === 'masonry' && shownColumns(frame.width, settings.columns) === settings.columns
@@ -151,6 +158,11 @@ export interface ArrangeHost {
   isBlank(obj: FabricObject): boolean
   /** The text being typed into: its card belongs to the edit, so it is only moved (rule Y22). */
   isEdited(obj: FabricObject): boolean
+  /**
+   * The size a text card with the data `td` would be drawn at in an arranged frame (rules L5, D2), measured
+   * off the board: nothing on it changes.
+   */
+  measureText(td: TextData): Size
 }
 
 /** One layout frame as it stands: its rectangle, settings and each card's place (rule L1). */
@@ -163,6 +175,53 @@ export interface Standing {
   /** The frame's reach (rules Y13, M11). */
   reach: LayoutFrame
 }
+
+/**
+ * Layout frames drawn as letting go would leave them, without storing anything (rules H3, D2, D6): how
+ * the cards would differ from what they are. Built once for every preview: the side handles change a
+ * card's span and column (H3, H4); a drag takes the dragged cards out of the frames they would leave and
+ * holds their places open in the frame they would join (D2). Only `frames` are arranged; every other frame
+ * is untouched.
+ */
+export interface LayoutPreview {
+  /** The frames the preview draws. */
+  frames: ReadonlySet<string>
+  /**
+   * Cards whose span or masonry column would change: the span they would have (absent: one column), and
+   * the column when it changes (absent: the one they remember; null: none).
+   */
+  cards?: ReadonlyMap<string, { span?: 2; column?: number | null }>
+  /**
+   * The cards being dragged, with the captions that go with them: never moved or changed by the preview.
+   * In a frame's `order` such a card holds its place open, sized as the frame would size it (Y21, E3)
+   * without re-wrapping it (D4); in any other frame it is left out, and the frame closes up.
+   */
+  held?: ReadonlySet<string>
+  /** Captions that letting go would take off their pictures (a caption dragged on its own). */
+  detached?: ReadonlySet<string>
+  /** Frames whose cards would be in this order (ids of cards anywhere on the board, held ones included). */
+  order?: ReadonlyMap<string, readonly string[]>
+}
+
+const NO_IDS: ReadonlySet<string> = new Set()
+
+/** A piece as a preview would have it (rules H3, H4, Y44): the span and column the preview gives the card, if any. */
+function previewPiece(piece: LayoutPiece, preview: LayoutPreview | undefined): LayoutPiece {
+  const change = preview?.cards?.get(piece.id)
+  if (!change) return piece
+  const column = change.column === null ? undefined : (change.column ?? piece.column)
+  const rest: LayoutPiece = { ...piece }
+  delete rest.span
+  delete rest.column
+  return { ...rest, ...(change.span === 2 && { span: 2 as const }), ...(column !== undefined && { column }) }
+}
+
+/**
+ * How a card's text is sized while it is fitted: `live` re-wraps and resizes the text on the board, as
+ * arranging does; `measured` (a held card, rule D2) only measures what the text would be, leaving it as
+ * it is drawn.
+ */
+type TextSizing = 'live' | 'measured'
 
 /** Where one item goes: computed first, applied after, so a multi-selection can be dissolved in between. */
 interface Plan {
@@ -260,28 +319,54 @@ export class FrameArranger {
 
   /**
    * Works out where every card of every arranged frame goes (rules Y5, Y20, Y21), wrapping texts to
-   * their slots as it goes. The text being typed into is only moved (rule Y22).
+   * their slots as it goes. The text being typed into is only moved (rule Y22). With `preview`, only its
+   * frames, as letting go would leave them (rules H3, D2): a card left out gets no plan, and nor does the
+   * place held open.
    */
-  plan(): Plan[] {
+  plan(preview?: LayoutPreview): Plan[] {
     const plans: Plan[] = []
-    for (const frame of this.layoutFrames()) plans.push(...this.planFrame(frame))
+    this.detached = preview?.detached ?? NO_IDS
+    try {
+      for (const frame of this.layoutFrames()) {
+        if (preview && !preview.frames.has(idOf(frame) ?? '')) continue
+        plans.push(...this.planFrame(frame, preview))
+      }
+    } finally {
+      this.detached = NO_IDS
+    }
     return plans
   }
 
-  private planFrame(frame: FabricObject): Plan[] {
+  /** Captions a preview takes off their pictures (rule D2): planned as if they were not attached. */
+  private detached: ReadonlySet<string> = NO_IDS
+
+  private captionFor(image: FabricObject): FabricObject | undefined {
+    const caption = this.host.captionFor(image)
+    return caption && !this.detached.has(idOf(caption) ?? '') ? caption : undefined
+  }
+
+  private planFrame(frame: FabricObject, preview?: LayoutPreview): Plan[] {
     const settings = layoutSettingsOf(frame)
     const rect = layoutFrameOf(frame)
     const frameId = idOf(frame)
     if (!settings || !rect || frameId === undefined) return []
-    const members = this.members(frameId)
-    const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
-    const pieces = members.map((o) => this.pieceOf(o))
+    const held = preview?.held ?? NO_IDS
+    const order = preview?.order?.get(frameId)
+    let cards: FabricObject[]
+    if (order) {
+      const all = new Map(this.host.objects().map((o) => [idOf(o) ?? '', o]))
+      cards = order.flatMap((id) => (all.has(id) && !isFrame(all.get(id)!) ? [all.get(id)!] : []))
+    } else cards = this.members(frameId).filter((o) => !held.has(idOf(o) ?? ''))
+    const byId = new Map(cards.map((o) => [idOf(o) ?? '', o]))
+    const pieces = cards.map((o) => previewPiece(this.pieceOf(o), preview))
     const placers = new Map<string, (place: Placed) => Plan>()
     const fit = (id: string, width: number, cell?: number): Size => {
       const obj = byId.get(id)
       if (!obj) return { width, height: width }
-      const { size, place } = isImage(obj) ? this.fitImage(obj, width, cell) : this.fitText(obj, width, this.host.isEdited(obj))
-      placers.set(id, place)
+      // Rule D2: a held card's place is sized as the frame would size it, and nothing is put in it.
+      const sizing: TextSizing = held.has(id) ? 'measured' : 'live'
+      const { size, place } = isImage(obj) ? this.fitImage(obj, width, cell, sizing) : this.fitText(obj, width, this.host.isEdited(obj), sizing)
+      if (sizing === 'live') placers.set(id, place)
       return size
     }
     const placed = arrange(rect, settings, pieces, fit)
@@ -308,17 +393,18 @@ export class FrameArranger {
    * side, the picture is brought down to the side and the caption takes the rest of the slot's width.
    * The size given is the box of picture and caption together.
    */
-  private fitImage(obj: FabricObject, width: number, cell?: number): { size: Size; place: (p: Placed) => Plan } {
+  private fitImage(obj: FabricObject, width: number, cell: number | undefined, sizing: TextSizing): { size: Size; place: (p: Placed) => Plan } {
     const rec = toRecord(obj)
     const angle = rec?.angle ?? 0
     const shape = { width: obj.width, height: obj.height }
-    const caption = this.host.captionFor(obj)
+    const caption = this.captionFor(obj)
     const side = caption ? captionSideOf(caption) : undefined
     const beside = side === 'left' || side === 'right'
     const capRec = caption ? toRecord(caption) : null
     const gap = capRec?.type === 'text' ? captionGap(capRec.fontSize) : 0
     const turned = isTurned(angle)
     let slot = width
+    let capSize: Size | undefined
     if (caption && beside && capRec?.type === 'text') {
       // The share comes from the pair as it is drawn now; the caption's new width is rounded as stored
       // and the picture takes exactly the rest, so arranging the pair again finds the same share (Y14).
@@ -337,7 +423,7 @@ export class FrameArranger {
         const limit = atSlot.box.height > 0 ? (atSlot.box.width * cell) / atSlot.box.height : Infinity
         if (room - capWidth > limit) capWidth = Math.max(1, roundPositive(room - limit))
       }
-      if (textDataOf(caption)?.width !== capWidth) this.host.setWrapWidth(caption, capWidth)
+      capSize = this.wrapText(caption, capWidth, sizing)
       slot = Math.max(1, room - capWidth)
     }
     const fitted = fitPicture(shape, angle, slot, cell)
@@ -345,11 +431,8 @@ export class FrameArranger {
     let capHeight = 0
     if (caption) {
       // Rule Y49: above or below, the caption is the picture's width and lines up with it, wherever it was snapped.
-      if (!beside) {
-        const w = roundPositive(fitted.box.width)
-        if (textDataOf(caption)?.width !== w) this.host.setWrapWidth(caption, w)
-      }
-      capHeight = caption.height * Math.abs(caption.scaleY)
+      if (!beside) capSize = this.wrapText(caption, roundPositive(fitted.box.width), sizing)
+      capHeight = (capSize?.height ?? caption.height) * Math.abs(caption.scaleY)
     }
     const height = !caption ? fitted.box.height : beside ? Math.max(fitted.box.height, capHeight) : fitted.box.height + gap + capHeight
     const place = (p: Placed): Plan => {
@@ -376,19 +459,18 @@ export class FrameArranger {
    * card is drawn (a fixed height stays). Turned, it keeps its shape and is scaled until the box around
    * it is the slot's width (Y11). The text being typed into is only moved.
    */
-  private fitText(obj: FabricObject, width: number, typing: boolean): { size: Size; place: (p: Placed) => Plan } {
+  private fitText(obj: FabricObject, width: number, typing: boolean, sizing: TextSizing): { size: Size; place: (p: Placed) => Plan } {
     const rec = toRecord(obj)
     const angle = rec?.angle ?? 0
     const turned = isTurned(angle)
+    let size: Size = { width: obj.width, height: obj.height }
     if (!typing) {
       const td = textDataOf(obj)
-      if (td && !turned) {
-        const w = roundPositive(width)
-        if (td.width !== w) this.host.setWrapWidth(obj, w)
-      } else if (td && turned) this.fitTurnedText(obj, td, angle, width)
+      if (td && !turned) size = this.wrapText(obj, roundPositive(width), sizing) ?? size
+      else if (td && turned) size = this.fitTurnedText(obj, td, angle, width, sizing)
     }
-    const w = obj.width
-    const h = obj.height
+    const w = size.width
+    const h = size.height
     const r = (angle * Math.PI) / 180
     const bh = turned ? w * Math.abs(Math.sin(r)) + h * Math.abs(Math.cos(r)) : h
     const bw = turned ? w * Math.abs(Math.cos(r)) + h * Math.abs(Math.sin(r)) : w
@@ -410,21 +492,42 @@ export class FrameArranger {
    * band (a line that breaks one way at one size and the other way at the next), the card keeps the
    * size it has.
    */
-  private fitTurnedText(obj: FabricObject, td: TextData, angle: number, slot: number) {
-    const drawn = () => turnedWidth({ width: obj.width, height: obj.height }, angle)
-    if (!(slot > 0) || fitsTurned(drawn(), slot)) return
+  private fitTurnedText(obj: FabricObject, td: TextData, angle: number, slot: number, sizing: TextSizing): Size {
+    const live = sizing === 'live'
+    let size: Size = live ? { width: obj.width, height: obj.height } : this.host.measureText(td)
+    const drawn = () => turnedWidth(size, angle)
+    if (!(slot > 0) || fitsTurned(drawn(), slot)) return size
     let scale = 1
     for (let i = 0; i < TURNED_FIT_TRIES; i++) {
       const now = drawn()
       if (!(now > 0)) break
       scale *= slot / now
       if (!Number.isFinite(scale) || scale <= 0) break
-      setTextData(obj, scaledText(td, scale))
-      this.host.syncCard(obj)
-      if (fitsTurned(drawn(), slot)) return
+      size = this.resizeText(obj, scaledText(td, scale), sizing)
+      if (fitsTurned(drawn(), slot)) return size
     }
-    setTextData(obj, td)
-    this.host.syncCard(obj)
+    return this.resizeText(obj, td, sizing)
+  }
+
+  /**
+   * A text wrapped at `width` at its own letter size: live, the text on the board is re-wrapped (when its
+   * width differs) and its size read back; measured, the size it would be, the text left as it is.
+   * Undefined for something that is not a text.
+   */
+  private wrapText(text: FabricObject, width: number, sizing: TextSizing): Size | undefined {
+    const td = textDataOf(text)
+    if (!td) return undefined
+    if (sizing === 'measured') return this.host.measureText({ ...td, width })
+    if (td.width !== width) this.host.setWrapWidth(text, width)
+    return { width: text.width, height: text.height }
+  }
+
+  /** A text given the data `td`: live, on the board; measured, only measured. The size it then has. */
+  private resizeText(text: FabricObject, td: TextData, sizing: TextSizing): Size {
+    if (sizing === 'measured') return this.host.measureText(td)
+    setTextData(text, td)
+    this.host.syncCard(text)
+    return { width: text.width, height: text.height }
   }
 
   /** Whether applying `plan` would move, re-scale or re-column anything. */
@@ -436,13 +539,16 @@ export class FrameArranger {
     return plan.column !== undefined && itemColumnOf(plan.obj) !== plan.column
   }
 
-  /** Puts each item where its plan says. No item may be inside a multi-selection (its left and top are then relative). */
-  apply(plans: readonly Plan[]) {
+  /**
+   * Puts each item where its plan says. No item may be inside a multi-selection (its left and top are then
+   * relative). A preview (`remember` false) stores no column: what each item remembers stays as it is.
+   */
+  apply(plans: readonly Plan[], remember = true) {
     for (const p of plans) {
       if (p.scale !== undefined) p.obj.set({ scaleX: p.scale, scaleY: p.scale })
       p.obj.set({ left: p.left, top: p.top })
       p.obj.setCoords()
-      if (p.column !== undefined && itemColumnOf(p.obj) !== p.column) setItemLayout(p.obj, { column: p.column })
+      if (remember && p.column !== undefined && itemColumnOf(p.obj) !== p.column) setItemLayout(p.obj, { column: p.column })
     }
     for (const p of plans) if (p.caption) this.host.placeCaption(p.caption, p.obj)
   }

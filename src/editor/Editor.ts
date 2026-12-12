@@ -1,5 +1,5 @@
-import { ActiveSelection, Point as FabricPoint } from 'fabric'
-import type { FabricObject, Transform } from 'fabric'
+import { ActiveSelection, Point as FabricPoint, controlsUtils } from 'fabric'
+import type { FabricObject, TPointerEvent, Transform, TransformActionHandler } from 'fabric'
 import { boardAppearance, boardStyle, DEFAULT_BOARD_STYLE, normalizePresetName, sameBoardStyle } from '../model/appearance.ts'
 import type { BoardAppearance, BoardStyle } from '../model/appearance.ts'
 import { captionImageBounds, captionPlacement, followsDrag } from '../model/captions.ts'
@@ -30,12 +30,12 @@ import {
   rectFromDrag,
 } from '../model/frames.ts'
 import type { Box } from '../model/frames.ts'
-import { dropAt, shownColumns } from '../model/frameLayout.ts'
+import { LAYOUT_GAP, LAYOUT_PAD, columnWidth, dropAt, shownColumns, spanFromWidth } from '../model/frameLayout.ts'
 import type { Dragged, FrameLayout } from '../model/frameLayout.ts'
 import { dropMovesNothing, orderAfterDrop } from '../model/frameLayoutDrop.ts'
 import { readingOrderOf } from '../model/reading/order.ts'
-import { DEFAULT_COLUMNS, FrameArranger, MAX_COLUMNS, MIN_COLUMNS, arrangedLayout, arrangedLayoutOf, layoutFrameOf } from './frameArrange.ts'
-import type { ArrangedLayout, Standing } from './frameArrange.ts'
+import { DEFAULT_COLUMNS, FrameArranger, MAX_COLUMNS, MIN_COLUMNS, arrangedLayout, arrangedLayoutOf, layoutFrameOf, showsAllColumns, takesSpan } from './frameArrange.ts'
+import type { ArrangedLayout, LayoutPreview, Standing } from './frameArrange.ts'
 import { FRAME_EDGES, draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, portPosition, pruneWires, sameWireEndpoints, wireCurve } from '../model/wires.ts'
 import { collectFrameDestinations } from '../model/frameDestinations.ts'
 import type { FrameDestination } from '../model/frameDestinations.ts'
@@ -92,7 +92,7 @@ import { PreviewCapture } from './previewCapture.ts'
 import { canvasToWebpBlob, decodeRegionImages, drawItemLabels, frameBitmapSize, regionBitmapSize, renderFrameToCanvas, renderSceneRegionToCanvas } from './renderFrameBitmap.ts'
 import { LabelOverlay, boxOf, sceneCorners } from './labelOverlay.ts'
 import { pictureRegion } from '../persistence/liveClient.ts'
-import type { LivePicture, LiveView } from '../persistence/liveClient.ts'
+import type { LivePicture, LiveView, RegionItem } from '../persistence/liveClient.ts'
 import { CANVAS_OWNER, WheelLatch, boxHolds, pickWheelOwner } from './wheelGesture.ts'
 import type { WheelOwner } from './wheelGesture.ts'
 import { FeedbackLayer } from './feedbackLayer.ts'
@@ -121,6 +121,7 @@ import {
   isImage,
   isLocked,
   itemColumnOf,
+  layoutHandlesOf,
   newId,
   ownerOf,
   setCaption,
@@ -141,7 +142,7 @@ import {
   toFrameRecord,
   toRecord,
 } from './objects.ts'
-import type { CardMeasurer } from './sceneLayer.ts'
+import type { CardMeasurer, LayoutWrap } from './sceneLayer.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import type { TextAdapter, TextHost } from './textAdapter.ts'
 import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName, noteNameRefusal, noteRefusalSentence, noteStem, withBlocks } from './noteSync.ts'
@@ -376,6 +377,13 @@ interface Gesture {
   standing?: Map<string, Standing>
   /** A transform's release, in scene coordinates: where a drop lands (rules Y23, Y26). */
   release?: Point
+  /** A side handle held on a card of a Masonry or Grid frame (rules H1 to H7). */
+  span?: SpanPull
+  /**
+   * A layout preview drawn during this gesture (rules H3, D2, D6): what it shows (`key`, empty when the
+   * frames are drawn as they stood), the frames it changed and the cards it holds (never moved by it).
+   */
+  preview?: { key: string; frames: ReadonlySet<string>; held: ReadonlySet<string> }
   /**
    * The Frame tool, or the Text tool (`tool: 'text'`): the rectangle being drawn, in scene
    * coordinates.
@@ -391,6 +399,37 @@ interface Gesture {
     target: { frameId: string; edge: FrameEdge } | null
     end: () => void
   }
+}
+
+/**
+ * A side handle held on one card of a Masonry or Grid frame showing two columns or more (rules H1 to H7).
+ * The handle only reports the pointer; the frame is drawn as letting go would leave it (H3).
+ */
+interface SpanPull {
+  card: FabricObject
+  id: string
+  frameId: string
+  corner: 'ml' | 'mr'
+  /** The left and right edges of the card's place when the pull began (rule H2). */
+  left: number
+  right: number
+  /** The frame's column width (rule Y15). */
+  columnWidth: number
+  /** The span the card has. */
+  span: 1 | 2
+  /** In masonry showing all its columns: how many, and the left one the card takes (rule H4). Null in a grid and in masonry too narrow (H5). */
+  columns: { count: number; left: number } | null
+  /** What letting go now would change (the span, and in masonry the column), as last drawn; null for nothing (rules H3, H6). */
+  change: { span?: 2; column?: number } | null
+}
+
+/** No ids. */
+const NO_IDS: ReadonlySet<string> = new Set()
+
+/** What a layout preview shows, as a string: two previews that draw the same thing are equal. */
+function previewKey(p: LayoutPreview): string {
+  const byKey = <T>(entries: Iterable<[string, T]>) => [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return JSON.stringify([[...p.frames].sort(), byKey(p.cards ?? []), [...(p.held ?? [])].sort(), [...(p.detached ?? [])].sort(), byKey(p.order ?? [])])
 }
 
 /**
@@ -756,6 +795,10 @@ export class Editor {
       },
       isBlank: (obj) => this.text.isBlank(obj),
       isEdited: (obj) => this.text.editedTarget() === obj,
+      measureText: (td) => {
+        const rec: TextRecord & LayoutWrap = { id: '', type: 'text', left: 0, top: 0, angle: 0, ...td, inLayout: true }
+        return this.scene.measureRecord(rec)
+      },
     })
 
     this.feedback = new FeedbackLayer(new EdgePan(this.canvas, host, (dx, dy) => {
@@ -1248,10 +1291,214 @@ export class Editor {
     this.arrangeLayouts()
   }
 
-  /** Rule Y29: a card of a frame that keeps it arranged shows no size handles. */
+  /**
+   * Rules Y29, H1: a card of a frame that keeps it arranged shows no size handle, except that a card of a
+   * Masonry or Grid frame showing two columns or more shows its left and right side handles, which set how
+   * many columns it takes. A caption shows none. The turn handle stays. Given whenever the state is synced,
+   * so a change of selection, layout, frame width or number of columns changes them at once.
+   */
   private applyLayoutHandles() {
-    const arranged = new Set(this.arranger.layoutFrames().map((f) => idOf(f)))
-    for (const o of this.canvas.getObjects()) if (!isFrame(o)) setLayoutHandles(o, arranged.has(ownerOf(o)))
+    const sides = new Map(this.arranger.layoutFrames().map((f) => [idOf(f), takesSpan(f)]))
+    for (const o of this.canvas.getObjects()) {
+      if (isFrame(o)) continue
+      const owner = sides.get(ownerOf(o))
+      setLayoutHandles(o, owner === undefined ? 'free' : owner && !captionOf(o) ? 'sides' : 'turn')
+    }
+  }
+
+  /**
+   * Rules H1, H2, H4, H5: a press on `corner` of `target` that pulls its side handle in a Masonry or Grid
+   * frame (it shows its side handles), with the card's place as it stands; null for any other press.
+   */
+  private spanPullOf(target: FabricObject, corner: string, standing: ReadonlyMap<string, Standing>): SpanPull | null {
+    if ((corner !== 'ml' && corner !== 'mr') || target instanceof ActiveSelection || isLocked(target) || layoutHandlesOf(target) !== 'sides') return null
+    const id = idOf(target)
+    const frameId = ownerOf(target)
+    const s = frameId !== undefined ? standing.get(frameId) : undefined
+    const place = s?.placed.find((p) => p.id === id)
+    if (!s || !place || id === undefined) return null
+    const width = columnWidth(s.frame.width, s.settings.columns)
+    const span = spanOf(target) === 2 ? 2 : 1
+    const count = s.settings.columns
+    // Rule H4: the column the card's place starts in (the left of two), as it is drawn.
+    const left = Math.max(0, Math.min(count - span, Math.round((place.left - s.frame.left - LAYOUT_PAD) / (width + LAYOUT_GAP))))
+    const columns = showsAllColumns(s.frame, s.settings) && count >= 2 ? { count, left } : null
+    return { card: target, id, frameId: s.frameId, corner, left: place.left, right: place.left + place.width, columnWidth: width, span, columns, change: null }
+  }
+
+  /**
+   * Rules H4, H5: what the card would store at `span`, or null when that is the span it has. In masonry
+   * with all its columns showing a card grows toward the handle pulled (by its right handle, its column and
+   * the next; by its left, the one before and its own), or to the other side where there is no column, and
+   * remembers the left of the two; brought back to one column it keeps the left of its two by its right
+   * handle, the right by its left. Elsewhere only the span changes.
+   */
+  private spanChange(p: SpanPull, span: 1 | 2): { span?: 2; column?: number } | null {
+    if (span === p.span) return null
+    if (!p.columns) return span === 2 ? { span: 2 } : {}
+    const { count, left } = p.columns
+    if (span === 2) return { span: 2, column: p.corner === 'mr' ? Math.min(left, count - 2) : Math.max(left - 1, 0) }
+    return { column: p.corner === 'mr' ? left : Math.min(left + 1, count - 1) }
+  }
+
+  /**
+   * Rules H2, H3: the side handle moved to the pointer of `e`. The dragged width is measured across the board
+   * from the edge of the card's place opposite the handle (Y15), and the frame is drawn as letting go there
+   * would leave it: the card one column wide or two, never in between, the other cards round it.
+   */
+  private pullSpan(g: Gesture, p: SpanPull, e: TPointerEvent) {
+    const at = this.canvas.getScenePoint(e)
+    const dragged = p.corner === 'mr' ? at.x - p.left : p.right - at.x
+    p.change = this.spanChange(p, spanFromWidth(p.columnWidth, dragged))
+    this.showLayoutPreview(g, p.change ? { frames: new Set([p.frameId]), cards: new Map([[p.id, p.change]]) } : null)
+  }
+
+  /**
+   * Rule H6: a side handle let go. The frame is put back as it stood and the card takes the span (and in
+   * masonry the column) last drawn; the step that ends the gesture arranges it (Y20), so the frame is drawn
+   * as it was while the handle was held, in one undo step, and with none when nothing changed.
+   */
+  private settleSpan(g: Gesture, p: SpanPull) {
+    this.showLayoutPreview(g, null)
+    if (p.change) setItemLayout(p.card, { span: p.change.span, ...(p.change.column !== undefined && { column: p.change.column }) })
+  }
+
+  /**
+   * Draws layout frames as letting go would leave them, during the gesture `g` (rules H3, D2): the frames the
+   * last preview drew are put back as they stood when the gesture began (`g.base`), then the frames of
+   * `preview` are arranged by it. Null puts the frames back alone. Drawn again only when what it shows
+   * changes. Nothing is stored: while the gesture lasts a save, the history, the reading form and the
+   * frames' stored previews are given `g.base` (`getDoc`); the live view and an agent's pictures show what
+   * is drawn, as for any gesture (D6); Esc and the other cancels put every card back (`cancelGesture`,
+   * Y32). A held card (`preview.held`, the cards being dragged) is neither put back nor moved. No other
+   * card of these frames may be in a multi-selection.
+   */
+  private showLayoutPreview(g: Gesture, preview: LayoutPreview | null) {
+    const key = preview ? previewKey(preview) : ''
+    if ((g.preview?.key ?? '') === key) return
+    const held = preview?.held ?? g.preview?.held ?? NO_IDS
+    if (g.preview) this.putBackCards(g.base, g.preview.frames, held)
+    if (preview) this.arranger.apply(this.arranger.plan(preview), false)
+    g.preview = { key, frames: preview?.frames ?? NO_IDS, held }
+    this.canvas.requestRenderAll()
+  }
+
+  /**
+   * Rules D1 to D3, D9: what letting go of the drag `g` at `point` would do to the layout frames, as a
+   * preview, or null when it would change none. Worked out as the release works it out (`applyOwnership`,
+   * `dropIntoLayouts`): each dragged card's owner against the reaches as they stood (Y13, L1), its place
+   * by `dropAt` on the arrangement as it stood, and a drop that moves nothing drawn as the frame stood
+   * (Y26). A selection that holds a frame makes no room (D9).
+   */
+  private dragRoom(g: Gesture, target: FabricObject, point: Point): LayoutPreview | null {
+    const standing = g.standing
+    if (!standing || standing.size === 0) return null
+    const members = target instanceof ActiveSelection ? target.getObjects().slice() : [target]
+    if (members.some((m) => isFrame(m))) return null
+    const idOrEmpty = (o: FabricObject) => idOf(o) ?? ''
+    const before = new Map(g.base.objects.map((rec) => [rec.id, rec]))
+    // A caption dragged without its picture comes off it at release (`detachTransformedCaptions`) and is then a card.
+    const transformed = new Set(members.map(idOrEmpty))
+    const detached = new Set<string>()
+    for (const m of members) {
+      if (!captionOf(m)) continue
+      const rec = toRecord(m)
+      const was = before.get(idOrEmpty(m))
+      if (rec?.type === 'text' && was?.type === 'text' && captionWillDetach(was, rec, transformed)) detached.add(rec.id)
+    }
+    const cards = members.filter((m) => !captionOf(m) || detached.has(idOrEmpty(m)))
+    const frames = this.framesByReach(g.base.frames, standing)
+    const owners = new Map(cards.map((m) => [m, ownerAfterManipulation(ownerOf(m), centerOf(m), frames, NO_FRAMES)]))
+    const touched = new Set<string>()
+    for (const m of cards) {
+      for (const frameId of [ownerOf(m), owners.get(m)]) if (frameId !== undefined && standing.has(frameId)) touched.add(frameId)
+      const image = detached.has(idOrEmpty(m)) ? this.canvas.getObjects().find((o) => idOf(o) === captionOf(m)) : undefined
+      const imageFrame = image && ownerOf(image)
+      if (imageFrame !== undefined && standing.has(imageFrame)) touched.add(imageFrame)
+    }
+    const held = new Set([...members, ...(g.carry?.followers ?? []).map((f) => f.obj)].map(idOrEmpty))
+    const ownerAfter = (o: FabricObject) => (owners.has(o) ? owners.get(o) : ownerOf(o))
+    const isCard = (o: FabricObject) => !isFrame(o) && (!captionOf(o) || detached.has(idOrEmpty(o))) && (this.text.editedTarget() === o || !this.text.isBlank(o))
+    const remembered = new Map(g.base.objects.map((rec) => [rec.id, rec.column]))
+    const shown = new Set<string>()
+    const order = new Map<string, readonly string[]>()
+    const changes = new Map<string, { span?: 2; column?: number | null }>()
+    for (const frameId of touched) {
+      const s = standing.get(frameId)!
+      const all = this.canvas.getObjects().filter((o) => isCard(o) && ownerAfter(o) === frameId)
+      const allIds = all.map(idOrEmpty)
+      const stood = new Set(s.placed.map((p) => p.id))
+      const loses = s.placed.some((p) => !allIds.includes(p.id)) || detached.size > 0
+      const dropped = all.filter((o) => owners.has(o))
+      const ids = dropped.map(idOrEmpty)
+      // Rule Y44: a card that changes frame loses its span and its column.
+      for (const o of dropped) if (ownerOf(o) !== frameId) changes.set(idOrEmpty(o), { column: null })
+      if (dropped.length === 0) {
+        shown.add(frameId)
+        order.set(frameId, allIds)
+        continue
+      }
+      const single = dropped.length === 1 ? dropped[0]! : undefined
+      const wide = single !== undefined && spanOf(single) === 2 && stood.has(idOrEmpty(single))
+      const dragged: Dragged = { ids: ids.filter((id) => stood.has(id)), ...(wide && { span: 2 as const, middle: centerOf(single).x }) }
+      const drop = dropAt(s.frame, s.settings, s.placed, point, dragged)
+      const others = all.filter((o) => !dropped.includes(o)).map(idOrEmpty)
+      const next = orderAfterDrop(others, ids, drop)
+      const columns = new Map(all.map((o) => [idOrEmpty(o), itemColumnOf(o)]))
+      if (drop.column !== undefined) for (const id of ids) columns.set(id, drop.column)
+      const pieces = new Map(all.map((o) => [idOrEmpty(o), this.arranger.pieceOf(o)]))
+      if (ids.every((id) => stood.has(id)) && dropMovesNothing(s.frame, s.settings, s.placed, next, pieces, columns, remembered)) {
+        // Rules Y26, D3: over its own place the frame stands as it stood, unless it loses a card.
+        if (!loses) continue
+        shown.add(frameId)
+        order.set(frameId, allIds)
+        continue
+      }
+      shown.add(frameId)
+      order.set(frameId, next)
+      if (drop.column !== undefined) {
+        for (const o of dropped) {
+          const id = idOrEmpty(o)
+          changes.set(id, { ...(ownerOf(o) === frameId && spanOf(o) === 2 && { span: 2 as const }), column: drop.column })
+        }
+      }
+    }
+    if (shown.size === 0) return null
+    return { frames: shown, cards: changes, held, detached, order }
+  }
+
+  /**
+   * Rules D2, D10: the drag of `g` moved to the pointer of `e`. Every layout frame is drawn as letting go
+   * would leave it, except while the dashed caption outline shows: then every frame stays as it was last
+   * drawn.
+   */
+  private makeRoom(g: Gesture, transform: Transform, e: TPointerEvent) {
+    if (this.feedback.captionSnap) return
+    const at = this.canvas.getScenePoint(e)
+    this.showLayoutPreview(g, this.dragRoom(g, transform.target, { x: at.x, y: at.y }))
+  }
+
+  /**
+   * Puts the cards of `frames` (and the captions of their pictures) back as `base` holds them: place, size,
+   * angle and, for a text, its wrap width and letter size. Cards in `except` stay as they are.
+   */
+  private putBackCards(base: Scene, frames: ReadonlySet<string>, except: ReadonlySet<string>) {
+    if (frames.size === 0) return
+    const records = new Map(base.objects.map((rec) => [rec.id, rec]))
+    const members = new Set(base.objects.flatMap((rec) => (rec.frameId !== undefined && frames.has(rec.frameId) && !except.has(rec.id) ? [rec.id] : [])))
+    for (const o of this.canvas.getObjects()) {
+      const rec = isFrame(o) ? undefined : records.get(idOf(o) ?? '')
+      if (!rec || except.has(rec.id)) continue
+      if (!members.has(rec.id) && !(rec.type === 'text' && rec.captionOf !== undefined && members.has(rec.captionOf))) continue
+      if (rec.type === 'text') {
+        setTextData(o, textDataFrom(rec))
+        o.set({ scaleX: 1, scaleY: 1, angle: rec.angle, left: rec.left, top: rec.top })
+        this.scene.syncCard(o)
+      } else {
+        o.set({ scaleX: rec.scaleX, scaleY: rec.scaleY, angle: rec.angle, left: rec.left, top: rec.top })
+      }
+      o.setCoords()
+    }
   }
 
   /**
@@ -1865,6 +2112,17 @@ export class Editor {
       // Rule L1: every layout frame as it stands now, against which a drop and its reach are judged.
       const g: Gesture = { id: ++this.gestureSeq, kind: 'transform', base: this.snapshot(), transform, standing: this.arranger.standingAll() }
       if (transform.action === 'drag') g.carry = this.collectFollowers(target)
+      else {
+        // Rules H1 to H3: a card's side handle in a Masonry or Grid frame only reports the pointer. Fabric
+        // neither scales nor re-wraps the card; it fires the event its own handle would, and the frame is
+        // drawn as letting go would leave it.
+        const span = this.spanPullOf(target, transform.corner, g.standing!)
+        if (span) {
+          g.span = span
+          const report: TransformActionHandler = () => true
+          transform.actionHandler = controlsUtils.wrapWithFireEvent(isImage(target) ? 'scaling' : 'resizing', report)
+        }
+      }
       this.gesture = g
       if (transform.action === 'drag') this.feedback.edgePan.start(transform)
     })
@@ -1872,7 +2130,12 @@ export class Editor {
     let lastSnapMove: Event | undefined
     const previewTransform = ({ e, transform }: { e: Event; transform: Transform }) => {
       const g = this.gesture
-      if (g?.kind !== 'transform' || g.transform !== transform || !(e instanceof MouseEvent)) return
+      if (g?.kind !== 'transform' || g.transform !== transform) return
+      if (g.span) {
+        this.pullSpan(g, g.span, e as TPointerEvent)
+        return
+      }
+      if (!(e instanceof MouseEvent)) return
       const prefs = this.getPrefs()
       if (prefs.captionSnap && transform.action === 'drag') {
         lastSnapMove = e
@@ -1881,6 +2144,7 @@ export class Editor {
           ? this.text.findCaptionSnap(target, c.getObjects(), c.getZoom(), this.feedback.captionSnap)
           : null
       }
+      if (transform.action === 'drag') this.makeRoom(g, transform, e)
       if (prefs.feedback) this.feedback.updateTransform(g.base, transform, c.getObjects(), g.carry?.followers ?? [], () => sceneEqual(this.snapshot(), g.base), reachesOf(g.standing))
     }
     // Unselected frame members and captions follow by the same delta.
@@ -1892,7 +2156,7 @@ export class Editor {
     })
     const previewResize = (event: { e: Event; transform: Transform }) => {
       const image = event.transform.target
-      if (this.gesture?.transform === event.transform && isImage(image)) {
+      if (this.gesture?.transform === event.transform && isImage(image) && !this.gesture.span) {
         const caption = this.captionFor(image)
         const record = caption && toRecord(caption)
         const parent = toRecord(image)
@@ -2213,6 +2477,9 @@ export class Editor {
 
   /** A performed transform: followers, the scale limit with folding and baking, then ownership. */
   private settleTransform(g: Gesture, transform: Transform) {
+    if (g.span) return this.settleSpan(g, g.span) // rule H6: a side handle sets a span, and nothing else
+    // Rules D2, D5: the frames go back as they stood and the release arranges them where the preview drew them.
+    this.showLayoutPreview(g, null)
     const target = transform.target
     // Taken before anything is dissolved: these objects are "the transformed set".
     const members = target instanceof ActiveSelection ? target.getObjects().slice() : [target]
@@ -5366,8 +5633,8 @@ export class Editor {
     return { left: a.x, top: a.y, right: b.x, bottom: b.y }
   }
 
-  /** Every frame and card on the canvas with its upright box in the scene, back to front. */
-  private liveItems() {
+  /** Every frame and card on the canvas with its upright box in the scene, back to front, as drawn (rule D6). */
+  private liveItems(): RegionItem[] {
     return this.canvas.getObjects().flatMap((obj) => {
       const id = idOf(obj)
       if (id === undefined || this.text.isBlank(obj)) return []

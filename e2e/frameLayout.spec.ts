@@ -1355,14 +1355,16 @@ test.describe('Y29, Y30, F1, decisions 4 & 5: handles, rotation, multi-selection
     const loose = imageRec('loose', 420, 480, { scaleX: 0.5, scaleY: 0.5 })
     const o = await openBoard(page, [fCol, fMas], [imgCol, txtCol, imgMas, txtMas, loose])
 
-    // Every member of Column and Masonry hides all size handles and keeps mtr.
+    // Every member of Column and Masonry hides all size handles and keeps mtr; since Step 8c-3 (rule H1) a
+    // member of a Masonry frame showing two columns or more shows its left and right side handles.
     for (const id of ['img-col', 'txt-col', 'img-mas', 'txt-mas']) {
       await row(page, id).click()
       const c = (await probeControls(page))!
       expect(c.hasControls, id).toBe(true)
       expect(c.visible.mtr, `${id} mtr`).toBe(true)
+      const sides = id.endsWith('-mas')
       for (const h of SIZE_HANDLES) {
-        if (h in c.visible) expect(c.visible[h], `${id} handle ${h}`).toBe(false)
+        if (h in c.visible) expect(c.visible[h], `${id} handle ${h}`).toBe(sides && (h === 'ml' || h === 'mr'))
       }
     }
 
