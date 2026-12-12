@@ -1478,6 +1478,25 @@ export class Editor {
     this.showLayoutPreview(g, this.dragRoom(g, transform.target, { x: at.x, y: at.y }))
   }
 
+  /** Re-evaluate snapping and the gap together, even when only Ctrl or Cmd changed. */
+  private previewDrag(g: Gesture, transform: Transform, e: MouseEvent) {
+    if (this.getPrefs().captionSnap) {
+      this.feedback.captionSnap = this.state.tool === 'select' && !suppressesSnap(e)
+        ? this.text.findCaptionSnap(transform.target, this.canvas.getObjects(), this.canvas.getZoom(), this.feedback.captionSnap)
+        : null
+    }
+    this.makeRoom(g, transform, e)
+  }
+
+  private updateSnapModifier(e: KeyboardEvent) {
+    const g = this.gesture
+    if (g?.kind !== 'transform' || g.transform?.action !== 'drag' || !this.getPrefs().captionSnap) return
+    const pointer = this.feedback.edgePan.updateModifiers(e)
+    if (!pointer) return
+    this.previewDrag(g, g.transform, pointer)
+    this.canvas.requestRenderAll()
+  }
+
   /**
    * Puts the cards of `frames` (and the captions of their pictures) back as `base` holds them: place, size,
    * angle and, for a text, its wrap width and letter size. Cards in `except` stay as they are.
@@ -2137,14 +2156,10 @@ export class Editor {
       }
       if (!(e instanceof MouseEvent)) return
       const prefs = this.getPrefs()
-      if (prefs.captionSnap && transform.action === 'drag') {
+      if (transform.action === 'drag') {
         lastSnapMove = e
-        const { target } = transform
-        this.feedback.captionSnap = this.state.tool === 'select' && !suppressesSnap(e)
-          ? this.text.findCaptionSnap(target, c.getObjects(), c.getZoom(), this.feedback.captionSnap)
-          : null
+        this.previewDrag(g, transform, e)
       }
-      if (transform.action === 'drag') this.makeRoom(g, transform, e)
       if (prefs.feedback) this.feedback.updateTransform(g.base, transform, c.getObjects(), g.carry?.followers ?? [], () => sceneEqual(this.snapshot(), g.base), reachesOf(g.standing))
     }
     // Unselected frame members and captions follow by the same delta.
@@ -3048,8 +3063,12 @@ export class Editor {
     ro.observe(this.host)
     this.cleanups.push(() => ro.disconnect())
 
-    const onKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e)
+    const onKeyDown = (e: KeyboardEvent) => {
+      this.updateSnapModifier(e)
+      this.handleKeyDown(e)
+    }
     const onKeyUp = (e: KeyboardEvent) => {
+      this.updateSnapModifier(e)
       this.text.onKeyUp() // what the key typed has arrived by now, if it typed anything
       if (e.code === 'Space' && this.spaceHeld) {
         this.spaceHeld = false

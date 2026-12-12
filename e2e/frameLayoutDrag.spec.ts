@@ -1375,6 +1375,16 @@ test.describe('D10: at a picture edge cards hold still while the dashed caption 
     expect((await probeFeedback(page)).snap).toMatchObject({ imageId: 'p1', side: 'right' })
     expectSameBoxes(await readBoxes(page, ['p1', 'p2']), beforeOutline, 'frozen while centre is inside f1 with outline showing')
 
+    // Change the modifier without moving the pointer. The gap must open before release.
+    await page.keyboard.down('Control')
+    await afterFrame(page)
+    expect((await probeFeedback(page)).snap).toBeNull()
+    const unlatched = await readBoxes(page, ['p1', 'p2'])
+    expect(unlatched.p1!.top).toBeGreaterThan(init1.p1!.top + 10)
+    await page.keyboard.up('Control')
+    await afterFrame(page)
+    expect((await probeFeedback(page)).snap).toMatchObject({ imageId: 'p1', side: 'right' })
+
     // Move away until the outline goes: preview follows the pointer again (D2)!
     await moveNoteLeftTo(Math.round(p1Right - 120)) // deep inside f1, upper half of p1
     expect((await probeFeedback(page)).snap).toBeNull()
@@ -1412,6 +1422,12 @@ test.describe('D10: at a picture edge cards hold still while the dashed caption 
     }
     const ctrlHeld = await readBoxes(page, ['p1', 'p2'])
     expect(ctrlHeld.p1!.top).toBeGreaterThan(init2.p1!.top + 10) // opened room right at the edge!
+    await page.keyboard.up('Control')
+    await afterFrame(page)
+    expect((await probeFeedback(page)).snap).toMatchObject({ imageId: 'p1' })
+    await page.keyboard.down('Control')
+    await afterFrame(page)
+    expect((await probeFeedback(page)).snap).toBeNull()
     await page.mouse.up()
     await page.keyboard.up('Control')
     await expect.poll(async () => (await probeState(page)).undoDepth).toBe(1)

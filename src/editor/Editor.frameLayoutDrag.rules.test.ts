@@ -262,6 +262,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   host = document.createElement('div')
+  // With jsdom's zero-size host every held drag starts edge pan. Only real Fabric can replay that transform.
+  host.getBoundingClientRect = () => new DOMRect(0, 0, 1280, 900)
   document.body.appendChild(host)
 })
 afterEach(() => {
