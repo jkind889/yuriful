@@ -638,6 +638,9 @@ When started with `npm run dev` (without a folder), everything is stored in this
 - Ink past the sides of a fixed-height box (a long list number, an overhanging italic) is cut off at the box's edge.
 - On a turned box that has been scrolled, the fades make the text a little softer. To read it crisply, scroll it back to the top, choose **Auto height**, or turn the box upright.
 - A caption keeps its image when you drag its bottom handle (changing its width detaches it), and is placed again against the image when you let go: a caption above its image moves up so that its bottom edge meets the image.
+- **Frames that keep their cards in order:**
+  - A note let go within reach of a picture's edge becomes that picture's caption, as anywhere on the board, and the cards stand close enough that this can happen when you only meant to move the note. The dashed outline shows it before you let go. Undo, or dragging the caption away, puts it right; hold Ctrl or Cmd as you let go, or turn off **Snap captions to images**, to move the note without captioning.
+  - In a grid, a caption under or over a picture is as wide as the picture, so under a tall, narrow picture its words wrap a word or a few letters to a line, and in very large letters can run a little into the card below. **Detach caption** makes it a note as wide as its cell.
 - **Proposals from an agent:**
   - A name holding Markdown characters is shown in the panel as the agent reads it, with a backslash before each (`“Draft \*one\*”`).
   - When an agent moves a paragraph, or adds one just before a paragraph it also rewords, a blank line, an underline or a font on a few words can be lost or land on the neighbouring paragraph; you put it back by hand.
