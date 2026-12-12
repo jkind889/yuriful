@@ -176,6 +176,7 @@ export class PendingLayer {
   private readonly el: HTMLDivElement
   private readonly svg: SVGSVGElement
   private readonly parts = new Map<string, Part>()
+  private readonly markPositions = new Set<string>()
   private vpt: readonly number[] = [1, 0, 0, 1, 0, 0]
   /** T57: the row whose mark carries `data-highlight`, as `<proposal id>\u0000<n>`, or null. */
   private highlighted: string | null = null
@@ -193,6 +194,7 @@ export class PendingLayer {
 
   /** Draws `scene`, or nothing when `shown` is false (A39's switch; T38: hiding removes the marks and nothing else). */
   render(shown: boolean, scene: PendingScene) {
+    this.markPositions.clear()
     for (const part of this.parts.values()) part.used = false
     if (shown) {
       this.vpt = scene.vpt
@@ -352,8 +354,13 @@ export class PendingLayer {
     else delete el.dataset.highlight
     const text = String(item.n)
     if (el.textContent !== text) el.textContent = text
+    // A new card can take the exact slot of a card whose words also change. Keep both numbers visible.
     const p = this.toScreen(at)
-    el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`
+    let x = Math.round(p.x)
+    const y = Math.round(p.y)
+    while (this.markPositions.has(`${x},${y}`)) x += 32
+    this.markPositions.add(`${x},${y}`)
+    el.style.transform = `translate(${x}px, ${y}px)`
   }
 
   private ghostText(key: string, box: Rect, text: string, fontSize: number, caption = false) {

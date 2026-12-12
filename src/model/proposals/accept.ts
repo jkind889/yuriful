@@ -49,7 +49,13 @@ export function acceptRows(
   const items = proposal.items.filter((item) => wanted.has(item.n))
   const { resolved, unresolved, board: next } = resolveRows(items, proposal, board, sizer, newId, noteWords)
   const missing = [...wanted].filter((n) => !proposal.items.some((item) => item.n === n)).map((n) => ({ n, why: `The proposal has no change ${n}.` }))
-  const notApplied = [...unresolved, ...missing].sort((a, b) => a.n - b.n)
+  const applied: number[] = []
+  const notApplied = [...unresolved, ...missing]
+  for (const row of resolved) {
+    if (row.kind === 'resize' && row.keptSize) notApplied.push({ n: row.n, why: 'The frame layout keeps this card at its current size.' })
+    else applied.push(row.n)
+  }
+  notApplied.sort((a, b) => a.n - b.n)
   const made = resolved.flatMap((r) => (r.kind === 'add-text' || r.kind === 'add-image' || r.kind === 'add-frame' ? [{ n: r.n, id: r.record.id }] : []))
-  return { board: next, applied: resolved.map((r) => r.n), notApplied, made }
+  return { board: next, applied, notApplied, made }
 }

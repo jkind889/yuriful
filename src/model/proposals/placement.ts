@@ -131,6 +131,8 @@ export function wireEdges(from: Rect, to: Rect): { fromEdge: FrameEdge; toEdge: 
 export interface Sizer {
   /** inLayout is a measurement hint only. Long words wrap at the slot edge (L5). */
   textHeight(draft: TextRecord & { inLayout?: boolean }): number
+  /** Outside a layout the tab can widen a click-created note to its longest word. */
+  looseWidth?(draft: TextRecord): number
 }
 
 export { resolveItems } from './resolve.ts'

@@ -5965,7 +5965,10 @@ export class Editor {
       // T32: a gesture unsettled, a text being edited or a crop open; panning and zooming are not such a moment.
       quiet: () => this.gesture === null && this.crop === null && this.text.editedTarget() === null,
       board: () => this.proposalBoard(),
-      sizer: { textHeight: (rec) => this.scene.measureRecord(rec).height },
+      sizer: {
+        textHeight: (rec) => this.scene.measureRecord(rec).height,
+        looseWidth: (rec) => this.scene.measureRecord(rec).width,
+      },
       noteWords: (file) => {
         if (!this.notes) return undefined
         if (this.notes.badge(file) === 'missing') return null

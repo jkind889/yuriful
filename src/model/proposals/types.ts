@@ -253,6 +253,8 @@ export interface ResolvedResize extends ResolvedItemBase {
   kind: 'resize'
   id: string
   patch: ResizePatch
+  /** The layout fitted the card back to its original size. Keep the outline but report no change on Accept. */
+  keptSize?: true
   box: Rect
 }
 

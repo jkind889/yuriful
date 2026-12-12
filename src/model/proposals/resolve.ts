@@ -157,8 +157,8 @@ function takeOrder(ctx: Context, id: string, spot: OrderSpot | undefined): void 
       seen.add(next)
       after = next
     }
+    // Only the named anchor gains a follower. A sibling must never become the next sibling's anchor.
     ctx.chain.set(spot.anchor!, id)
-    ctx.chain.set(after, id)
   } else if (after === id) {
     return
   }
@@ -412,7 +412,16 @@ function resolveResize(ctx: Context, item: Extract<ProposalItem, { kind: 'resize
     patch.width = roundPositive(item.width!)
   }
   ctx.scene.resize(rec.id, patch)
-  return { ...base, kind: 'resize', id: rec.id, patch, box: ctx.scene.box(rec.id)! }
+  // Check at this row's turn, before a later change can independently alter the slot (T12).
+  ctx.scene.settle()
+  const fitted = ctx.scene.object(rec.id)
+  const keptSize = fitted && ctx.scene.arranges(fitted.frameId) && !isFrameRecord(rec) && rec.frameId === fitted.frameId && (
+    rec.type === 'image' && fitted.type === 'image'
+      ? rec.scaleX === fitted.scaleX && rec.scaleY === fitted.scaleY
+      : rec.type === 'text' && fitted.type === 'text' && rec.width === fitted.width && rec.fontSize === fitted.fontSize &&
+        rec.height === fitted.height && rec.minHeight === fitted.minHeight && rec.scale === fitted.scale
+  )
+  return { ...base, kind: 'resize', id: rec.id, patch, box: ctx.scene.box(rec.id)!, ...(keptSize && { keptSize: true }) }
 }
 
 function resolveWords(ctx: Context, item: Extract<ProposalItem, { kind: 'words' }>, base: Base): ResolvedWords | Unresolved {

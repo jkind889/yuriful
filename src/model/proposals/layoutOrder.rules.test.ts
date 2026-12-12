@@ -125,6 +125,26 @@ describe('A19 with Y3: a caption as the place stands for its picture', () => {
     return makeBoard({ frames: [f], objects: [first, photo, cap, last] })
   }
 
+  it('an explicit credit follows its named reference even after two additions shared the same anchor', () => {
+    const { accepted } = acceptAll(column(), [
+      { kind: 'add-text', name: 'one', words: 'Reference one', place: { below: 'first' } },
+      { kind: 'add-text', words: 'Reference two', place: { below: 'first' } },
+      { kind: 'add-text', words: 'Credit for one', place: { in: 'fc', after: '#one' } },
+    ])
+    const [one, two, credit] = accepted.made.map((m) => m.id)
+    expect(members(accepted.board, 'fc')).toEqual(['first', one, credit, two, 'photo', 'last'])
+  })
+
+  it('T12: a resize cancelled by the column is reported while an independent addition still applies', () => {
+    const { accepted } = acceptAll(column(), [
+      { kind: 'resize', item: 'photo', times: 2 },
+      { kind: 'add-text', words: 'Keep this', place: { in: 'fc' } },
+    ])
+    expect(accepted.applied).toEqual([2])
+    expect(accepted.notApplied).toEqual([{ n: 1, why: 'The frame layout keeps this card at its current size.' }])
+    expect(find(accepted.board, 'photo')).toMatchObject({ scaleX: 0.67, scaleY: 0.67 })
+  })
+
   for (const place of [{ below: 'cap' }, { beside: 'cap' }, { in: 'fc', after: 'cap' }] as const) {
     it(`${JSON.stringify(place)} goes next after the picture, under its caption`, () => {
       const { accepted } = acceptAll(column(), [{ kind: 'add-text', words: 'After the proof', place }])

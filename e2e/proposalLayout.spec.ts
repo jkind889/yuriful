@@ -376,18 +376,23 @@ test('Grid: pending ghosts match accepted arrangement for a wrapped long-word te
       changes: [
         { kind: 'add-text', words: longWordNote, place: { beside: 'G3' } },
         { kind: 'add-image', file: 'portrait.png', place: { in: 'f-grid', after: 'G4' } },
+        { kind: 'words', item: 'G4', words: 'Revised credit' },
       ],
       images: { 'portrait.png': { asset: portraitId, width: 180, height: 360 } },
     })
 
     for (const n of [1, 2]) await expect(mark(page, proposal.id, n)).toBeVisible()
+    // The new note lands exactly where G4 is now. Both numbers must remain readable.
+    const addition = await mustBox(mark(page, proposal.id, 1), 'addition')
+    const edit = await mustBox(mark(page, proposal.id, 3), 'credit')
+    expect(Math.abs(edit.x - addition.x) >= addition.width || Math.abs(edit.y - addition.y) >= addition.height).toBe(true)
     const ghostImg = page.locator('.pending-layer img.pending-picture')
     await expect(ghostImg).toHaveCount(1)
     await expect
       .poll(() => ghostImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth === 180))
       .toBe(true)
 
-    await proposalsButton(page, 2).click()
+    await proposalsButton(page, 3).click()
     await expect(proposalsPanel(page)).toBeVisible()
 
     const ghostTextBox = await mustBox(
@@ -636,6 +641,38 @@ test('Masonry: plain in deals to shortest column, #name partial accept pulls dep
       await expect(page.locator('.pending-layer .pending-mark')).toHaveCount(0)
     },
   )
+})
+
+test('Rows: when a loose URL widens, its outline and the credit beside it use that width', async ({ browser }) => {
+  const board: BoardState = {
+    title: 'Layout proposals',
+    frames: [{ id: 'row', name: 'Links', left: 40, top: 60, width: 332, height: 300, layout: 'rows' }],
+    objects: [
+      { type: 'text', id: 'link', code: 'N3', frameId: 'row', text: 'https://example.com/photos/bluepaperandlinenarchive', left: 56, top: 76, angle: 0, width: 200, fontSize: 20, scale: 1.5 },
+      { type: 'text', id: 'aside', code: 'X9', text: 'Aside', left: 440, top: 80, angle: 0, width: 120, fontSize: 18 },
+    ],
+  }
+  await withLayoutVault(browser, board, {}, 'link', async ({ vault, page }) => {
+    const proposal = await sendProposal(vault, {
+      reason: 'Move the source out and credit it',
+      changes: [
+        { kind: 'move', items: ['N3'], place: { beside: 'X9' } },
+        { kind: 'add-text', words: 'Photo credit', place: { beside: 'N3' } },
+      ],
+    })
+    await expect(mark(page, proposal.id, 2)).toBeVisible()
+    const outline = await mustBox(page.locator('.pending-layer .pending-outline'), 'link')
+    await proposalsButton(page, 2).click()
+    await proposalBlock(page, proposal.id).getByRole('button', { name: 'Accept all', exact: true }).click()
+    await expect(mark(page, proposal.id, 2)).toHaveCount(0)
+    await waitVaultSaved(page, vault.folderName)
+    const saved = readVaultBoard(vault.folder)!.parsed.board
+    const credit = saved.objects.find((o) => o.type === 'text' && o.text === 'Photo credit')!
+    const link = await sceneBox(page, 'link')
+    expect(link.width).toBeGreaterThan(300)
+    expectBoxMatches(link, outline)
+    expect(credit.left).toBeGreaterThanOrEqual(link.x + link.width - 1)
+  })
 })
 
 test('Rows: a proposed replacement fits the row and the outgoing note keeps its drawn size through Undo and reload', async ({ browser }) => {

@@ -227,8 +227,12 @@ export class Scene {
         Object.assign(next, scaledText(next, scale))
         if (next.height !== undefined) next.height = heldFixedHeight(next.height, next.fontSize, next.surface)
       }
-      this.setHeight(next)
-    } else if (this.arranges(rec.frameId) !== this.arranges(owner)) this.setHeight(next)
+    }
+    const leaving = this.arranges(rec.frameId) && !this.arranges(owner)
+    if (leaving && !next.captionOf && this.sizer?.looseWidth) {
+      next.width = roundPositive(this.sizer.looseWidth(next))
+    }
+    if (leaving || this.arranges(owner)) this.setHeight(next)
     return next
   }
 
