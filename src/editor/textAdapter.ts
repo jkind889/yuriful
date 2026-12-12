@@ -953,7 +953,8 @@ export class DomTextAdapter implements TextAdapter {
     this.syncCard(obj, { widen: alignAnchor(td.align) })
     if (!this.host.applying() && this.host.editable()) {
       if (!this.host.busy() && !this.host.cropping()) this.host.cardResized?.(obj)
-      if (!this.host.busy() && !this.host.cropping() && captionOf(obj)) this.host.syncCaptions(obj)
+      // In Rows the top of the edited caption stays put until the edit ends, even above a photo (R8).
+      if (!this.host.busy() && !this.host.cropping() && captionOf(obj) && !isTile(obj)) this.host.syncCaptions(obj)
       if (!this.commanding || !isBlankTextDoc(content)) this.host.markDirty()
     }
     this.host.canvas.requestRenderAll()

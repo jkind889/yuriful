@@ -487,12 +487,14 @@ export class FrameArranger {
     const caption = this.captionFor(obj)
     const side = caption ? captionSideOf(caption) : undefined
     const beside = side === 'left' || side === 'right'
-    const capRec = caption ? toRecord(caption) : null
-    const gap = capRec?.type === 'text' ? captionGap(capRec.fontSize) : 0
+    // A Rows caption held over this layout is measured at its folded width and letter size (R6, R9).
+    const folded = caption && sizing === 'measured' && isTile(caption)
+    const capRec = caption && (folded ? measuredDataOf(caption) : textDataOf(caption))
+    const gap = capRec ? captionGap(capRec.fontSize) : 0
     const turned = isTurned(angle)
     let slot = width
     let capSize: Size | undefined
-    if (caption && beside && capRec?.type === 'text') {
+    if (caption && beside && capRec) {
       // The share comes from the pair as it is drawn now; the caption's new width is rounded as stored
       // and the picture takes exactly the rest, so arranging the pair again finds the same share (Y14).
       const picture = rec?.type === 'image' ? turnedWidth({ width: shape.width * rec.scaleX, height: shape.height * rec.scaleY }, angle) : 0
@@ -519,7 +521,7 @@ export class FrameArranger {
     if (caption) {
       // Rule Y49: above or below, the caption is the picture's width and lines up with it, wherever it was snapped.
       if (!beside) capSize = this.wrapText(caption, roundPositive(fitted.box.width), sizing)
-      capHeight = (capSize?.height ?? caption.height) * Math.abs(caption.scaleY)
+      capHeight = (capSize?.height ?? caption.height) * (folded ? 1 : Math.abs(caption.scaleY))
     }
     const height = !caption ? fitted.box.height : beside ? Math.max(fitted.box.height, capHeight) : fitted.box.height + gap + capHeight
     const place = (p: Placed): Plan => {

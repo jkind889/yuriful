@@ -1461,12 +1461,12 @@ test.describe('R8, Y47: typing in a Rows frame', () => {
     expect(o.errors).toEqual([])
   })
 
-  test('R8: editing a caption of a picture in a Rows frame moves nothing while typing and arranges once when finished', async ({ page }) => {
+  for (const side of ['top', 'bottom'] as const) test(`R8: editing a ${side} caption in Rows keeps its top still until the edit ends`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 1000 })
     const f = frameRec('f1', 60, 60, 600, 680, { layout: 'rows' })
     const o = await openBoard(page, [f], [
       imageRec('p0', 0, 0, { frameId: 'f1', assetId: 'a-wide' }),
-      textRec('cap0', 0, 0, 'Initial caption', { frameId: 'f1', captionOf: 'p0', fontSize: 14, width: 200 }),
+      textRec('cap0', 0, 0, 'Initial caption', { frameId: 'f1', captionOf: 'p0', ...(side === 'top' && { captionSide: side }), fontSize: 14, width: 200 }),
       imageRec('p1', 0, 0, { frameId: 'f1', assetId: 'a-wide' }),
       imageRec('r1a', 0, 0, { frameId: 'f1', assetId: 'a-wide' }),
       imageRec('r1b', 0, 0, { frameId: 'f1', assetId: 'a-wide' }),
@@ -1487,7 +1487,9 @@ test.describe('R8, Y47: typing in a Rows frame', () => {
     expect(await probeCardRect(page, 'p1')).toEqual(p1Before)
     expect(await probeCardRect(page, 'r1a')).toEqual(r1aBefore)
     expect(objOf(await probeDoc(page), 'cap0').scale).toBe(capScaleBefore)
-    expect((await probeCardRect(page, 'cap0'))!.height).toBeGreaterThan(capRect.height + 10)
+    const typing = (await probeCardRect(page, 'cap0'))!
+    expect(typing.height).toBeGreaterThan(capRect.height + 10)
+    expect(typing.top).toBeCloseTo(capRect.top, 0)
     expect((await probeState(page)).undoDepth).toBe(0)
 
     await page.keyboard.press('Escape')
@@ -1551,6 +1553,27 @@ test.describe('R8, Y47: typing in a Rows frame', () => {
 // =================================================================================================
 
 test.describe('R9 (release): joining by halves, reordering across rows, and dropping back in place', () => {
+  for (const side of ['bottom', 'right'] as const) test(`R9: the gap from Rows to Column fits a photo with a ${side} caption`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 })
+    const rows = frameRec('src', 40, 60, 540, 640, { layout: 'rows' })
+    const column = frameRec('dest', 650, 60, 340, 700, { layout: 'column' })
+    const o = await openBoard(page, [rows, column], [
+      imageRec('photo', 0, 0, { frameId: 'src', assetId: 'a-wide' }),
+      textRec('cap', 0, 0, 'Two tones of blue and a stripe of gold across the centre', {
+        frameId: 'src', captionOf: 'photo', ...(side === 'right' && { captionSide: side }), fontSize: 18, width: 130,
+      }),
+      imageRec('next', 0, 0, { frameId: 'dest', assetId: 'a-wide' }),
+    ])
+    const next = await sceneBoxOf(page, o, 'next')
+    await dragCard(page, o, 'photo', { x: next.left + next.width / 2, y: next.top + 25 }, { hold: true })
+    const preview = (await probeCardRect(page, 'next'))!
+    await page.mouse.up()
+    await expect.poll(async () => membersOf(await probeDoc(page), 'dest').map(m => m.id)).toEqual(['photo', 'next'])
+    const landed = (await probeCardRect(page, 'next'))!
+    expect(landed.top).toBeCloseTo(preview.top, 0)
+    expect(o.errors).toEqual([])
+  })
+
   test('R9, Y23, Y25, Y26: loose picture dropped on left/right half of a tile joins before/after; dragging tile to another row reorders; dropping back in place changes nothing', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 1000 })
     const f = frameRec('f1', 60, 60, 600, 560, { layout: 'rows' })
