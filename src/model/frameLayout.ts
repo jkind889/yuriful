@@ -10,15 +10,24 @@ import type { Point, Size } from './viewport.ts'
 export type FrameLayout = 'column' | 'grid' | 'masonry' | 'rows'
 
 /**
- * The layouts this build keeps arranged (Steps 8b and 8c-2, rule E1). Rows is stored and read, and
- * arranged from Step 8d. The editor (`src/editor/frameArrange.ts`) and the proposals' scene ask this
- * one question, so every rule that speaks of a layout frame holds for each of them alike.
+ * The layouts this build keeps arranged (Steps 8b, 8c-2 and 8d, rules E1 and R1): all four. The editor
+ * (`src/editor/frameArrange.ts`) and the proposals' scene ask this one question, so every rule that
+ * speaks of a layout frame holds for each of them alike.
  */
-export type ArrangedLayout = 'column' | 'grid' | 'masonry'
+export type ArrangedLayout = FrameLayout
 
-/** The layout a frame keeps its contents in, when this build arranges it; undefined for freeform and rows. */
+/** The layout a frame keeps its contents in, when this build arranges it; undefined for freeform. */
 export const arrangedLayout = (layout: FrameLayout | undefined): ArrangedLayout | undefined =>
-  layout === 'column' || layout === 'grid' || layout === 'masonry' ? layout : undefined
+  layout === 'column' || layout === 'grid' || layout === 'masonry' || layout === 'rows' ? layout : undefined
+
+/** A Rows frame's stored row size (rules Z1, R2); absent means Medium. */
+export type RowSize = 'small' | 'large'
+
+/** The row heights of Small, Medium and Large, in board units (rule Z2): constants for the styling pass. */
+export const ROW_HEIGHTS = { small: 120, medium: 180, large: 240 } as const
+
+/** The row height of a Rows frame storing `rowSize` (absent: Medium). */
+export const rowHeightOf = (rowSize: RowSize | undefined): number => ROW_HEIGHTS[rowSize ?? 'medium']
 
 /** Inside padding from the frame's left, top and right edges (rule Y6). */
 export const LAYOUT_PAD = 16

@@ -66,7 +66,7 @@ import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
 import type { LayerDropSide, LayerOp } from '../model/layers.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
-import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
+import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
 import { stampItemCodes } from '../model/itemCodes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
@@ -114,12 +114,14 @@ import {
   frameColumnsOf,
   frameLayoutOf,
   frameNameOf,
+  frameRowSizeOf,
   hasResidualScale,
   idOf,
   imageSizeOf,
   isFrame,
   isImage,
   isLocked,
+  isTile,
   itemColumnOf,
   layoutHandlesOf,
   newId,
@@ -128,6 +130,7 @@ import {
   setFrameColumns,
   setFrameLayout,
   setFrameName,
+  setFrameRowSize,
   setItemLayout,
   setLayoutHandles,
   setImageCrop,
@@ -136,6 +139,7 @@ import {
   setOwner,
   shownCropOf,
   setTextData,
+  setTile,
   textDataFrom,
   spanOf,
   textDataOf,
@@ -241,7 +245,12 @@ export interface FrameLayoutInfo {
   canFewer: boolean
   /** The + can raise it: below the most, and one more column would show (L3). */
   canMore: boolean
+  /** A Rows frame only: the row size set (R2), Medium when the frame stores none. */
+  rowSize?: RowSizeChoice
 }
+
+/** The Small, Medium and Large choice of a Rows frame (rule R2). */
+export type RowSizeChoice = 'small' | 'medium' | 'large'
 
 /** What the selection panel shows of notes for the one selected text (N16, N19, N20). */
 export interface NoteSelectionInfo {
@@ -1206,12 +1215,15 @@ export class Editor {
    * formed again around it. True when anything moved.
    */
   private arrangeLayouts(): boolean {
+    // Rule R6: a text that stopped being a tile of a Rows frame takes the size it was drawn at as its own,
+    // before anything is measured, so another layout fits it from there.
+    const folded = this.foldLeftTiles()
     // Rule L5: a card that joined or left an arranged frame (or whose frame turned layout on or off) is
     // drawn by its new wrapping rule before anything is measured.
     this.scene.syncLayoutWrap()
     const plans = this.arranger.plan()
     const moving = plans.filter((plan) => this.arranger.changes(plan))
-    if (moving.length === 0) return false
+    if (moving.length === 0) return folded
     const active = this.canvas.getActiveObject()
     const regroup = active instanceof ActiveSelection && plans.some((plan) => active.getObjects().includes(plan.obj) || (plan.caption !== undefined && active.getObjects().includes(plan.caption)))
     const members = regroup ? active.getObjects().slice() : []
@@ -1220,6 +1232,39 @@ export class Editor {
     this.arranger.apply(plans)
     if (regroup) {
       this.selectByIds(members)
+      this.selectionEpoch = epoch
+    }
+    this.canvas.requestRenderAll()
+    return true
+  }
+
+  /**
+   * Rule R6: every text drawn at a tile's scale that is no longer a tile of a Rows frame (dragged out, pasted
+   * or duplicated elsewhere, its frame deleted, the layout changed or turned off, its picture gone out) has
+   * the scale folded into its letter size, wrap width and heights, as a corner drag is folded, and is an
+   * ordinary text at the size it was drawn. True when any was.
+   */
+  private foldLeftTiles(): boolean {
+    const objects = this.canvas.getObjects()
+    const rows = new Set(objects.flatMap((o) => (isFrame(o) && arrangedLayoutOf(o) === 'rows' ? [idOf(o)] : [])))
+    const images = new Map(objects.flatMap((o) => (isImage(o) ? [[idOf(o), o] as const] : [])))
+    const left = objects.filter((o) => {
+      if (!isTile(o)) return false
+      const picture = captionOf(o) !== undefined ? images.get(captionOf(o)) : undefined
+      const owner = picture ? ownerOf(picture) : ownerOf(o)
+      return owner === undefined || !rows.has(owner)
+    })
+    if (left.length === 0) return false
+    const active = this.canvas.getActiveObject()
+    const regroup = active instanceof ActiveSelection && left.some((o) => active.getObjects().includes(o)) ? active.getObjects().slice() : null
+    const epoch = this.selectionEpoch
+    if (regroup) this.canvas.discardActiveObject() // the texts take their absolute places first
+    for (const o of left) {
+      setTile(o, false)
+      this.text.normalizeScale(o)
+    }
+    if (regroup) {
+      this.selectByIds(regroup)
       this.selectionEpoch = epoch
     }
     this.canvas.requestRenderAll()
@@ -1446,7 +1491,7 @@ export class Editor {
       const next = orderAfterDrop(others, ids, drop)
       const columns = new Map(all.map((o) => [idOrEmpty(o), itemColumnOf(o)]))
       if (drop.column !== undefined) for (const id of ids) columns.set(id, drop.column)
-      const pieces = new Map(all.map((o) => [idOrEmpty(o), this.arranger.pieceOf(o)]))
+      const pieces = new Map(all.map((o) => [idOrEmpty(o), this.arranger.pieceOf(o, frameId)]))
       if (ids.every((id) => stood.has(id)) && dropMovesNothing(s.frame, s.settings, s.placed, next, pieces, columns, remembered)) {
         // Rules Y26, D3: over its own place the frame stands as it stood, unless it loses a card.
         if (!loses) continue
@@ -1509,15 +1554,25 @@ export class Editor {
       const rec = isFrame(o) ? undefined : records.get(idOf(o) ?? '')
       if (!rec || except.has(rec.id)) continue
       if (!members.has(rec.id) && !(rec.type === 'text' && rec.captionOf !== undefined && members.has(rec.captionOf))) continue
-      if (rec.type === 'text') {
-        setTextData(o, textDataFrom(rec))
-        o.set({ scaleX: 1, scaleY: 1, angle: rec.angle, left: rec.left, top: rec.top })
-        this.scene.syncCard(o)
-      } else {
-        o.set({ scaleX: rec.scaleX, scaleY: rec.scaleY, angle: rec.angle, left: rec.left, top: rec.top })
-      }
-      o.setCoords()
+      this.restoreCard(o, rec)
     }
+  }
+
+  /**
+   * Puts a card back as `rec` holds it: place, angle and size; for a text its card data and, for a tile of a
+   * Rows frame, the scale it is drawn at (rule R5). Not inside a multi-selection.
+   */
+  private restoreCard(o: FabricObject, rec: ObjectRecord) {
+    if (rec.type === 'text') {
+      setTextData(o, textDataFrom(rec))
+      const s = rec.scale ?? 1
+      setTile(o, rec.scale !== undefined)
+      o.set({ scaleX: s, scaleY: s, angle: rec.angle, left: rec.left, top: rec.top })
+      this.scene.syncCard(o)
+    } else {
+      o.set({ scaleX: rec.scaleX, scaleY: rec.scaleY, angle: rec.angle, left: rec.left, top: rec.top })
+    }
+    o.setCoords()
   }
 
   /**
@@ -1602,7 +1657,7 @@ export class Editor {
       const columns = new Map(all.map((o) => [idOf(o) ?? '', itemColumnOf(o)]))
       if (drop.column !== undefined) for (const id of ids) columns.set(id, drop.column)
       // The pieces as the arrangement takes them (rule E5: a text card `flows`); each is measured as it stood.
-      const pieces = new Map(all.map((o) => [idOf(o) ?? '', this.arranger.pieceOf(o)]))
+      const pieces = new Map(all.map((o) => [idOf(o) ?? '', this.arranger.pieceOf(o, frameId)]))
       if (ids.every((id) => stood.has(id)) && dropMovesNothing(s.frame, s.settings, s.placed, order, pieces, columns, remembered)) continue
       if (drop.column !== undefined) for (const o of dropped) setItemLayout(o, { column: drop.column })
       this.restackWithin(order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])))
@@ -1671,11 +1726,28 @@ export class Editor {
     this.commit()
   }
 
+  /**
+   * The Small, Medium and Large choice of a Rows frame (rules R2, Z3): rows 120, 180 or 240 tall. Medium is
+   * stored as nothing. The frame arranges in the same step, one undo step; choosing the size it has does
+   * nothing. Only for a Rows frame, under the guards of the layout control.
+   */
+  chooseRowSize(size: RowSizeChoice) {
+    if (!this.layoutTarget()) return
+    this.finishEditing()
+    const frame = this.layoutTarget()
+    if (!frame || arrangedLayoutOf(frame) !== 'rows') return
+    const stored = size === 'medium' ? undefined : size
+    if (frameRowSizeOf(frame) === stored) return
+    setFrameRowSize(frame, stored)
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
   private frameLayoutInfo(frame: FabricObject): FrameLayoutInfo {
     const columns = frameColumnsOf(frame) ?? DEFAULT_COLUMNS
     const rect = layoutFrameOf(frame)
     const fits = rect !== null && shownColumns(rect.width, columns + 1) === columns + 1
-    return { layout: frameLayoutOf(frame) ?? null, columns, canFewer: columns > MIN_COLUMNS, canMore: columns < MAX_COLUMNS && fits }
+    return { layout: frameLayoutOf(frame) ?? null, columns, canFewer: columns > MIN_COLUMNS, canMore: columns < MAX_COLUMNS && fits, ...(arrangedLayoutOf(frame) === 'rows' && { rowSize: frameRowSizeOf(frame) ?? 'medium' }) }
   }
 
   /** The first caption in back-to-front order is the one that claims the image. */
@@ -1725,11 +1797,21 @@ export class Editor {
     const bounds = captionImageBounds(parent, imageSizeOf(image))
     const side = captionSideOf(caption)
     const scale = caption.getObjectScaling()
-    const box = { width: rec.width, height: caption.height * scale.y, fontSize: rec.fontSize }
+    // Rule R4: a caption that is a tile of a Rows frame is drawn `scale` times its own size, its gap too; the
+    // frame gives it its wrap width (`FrameArranger.rowsTile`), so it is only placed here.
+    const tile = rec.scale
+    const box = { width: rec.width * (tile ?? 1), height: caption.height * scale.y, fontSize: rec.fontSize, ...(tile !== undefined && { scale: tile }) }
     // Rule Y49: while its picture is in a layout frame a caption sits square to it, as one with no snapped
     // place does; the snapped place stays stored and is used again once the picture leaves the frame.
     const position = this.inArrangedFrame(image) ? undefined : rec.captionPosition
     let placement = captionPlacement(bounds, side, box, position)
+    if (tile !== undefined) {
+      if (rec.angle === 0 && rec.left === placement.left && rec.top === placement.top) return false
+      if (rec.angle !== 0) caption.set({ angle: -(caption.group?.getTotalAngle() ?? 0) })
+      caption.setXY(new FabricPoint(placement.left, placement.top))
+      caption.setCoords()
+      return true
+    }
     // A single grapheme may require more room than the image. The text box has already
     // measured it using the actual styles. Rewrap before placing a caption above an image.
     const width = Math.max(placement.width / scale.x, this.text.minWidthOf(caption))
@@ -2523,17 +2605,7 @@ export class Editor {
     const regroup = active instanceof ActiveSelection ? active.getObjects().slice() : null
     const epoch = this.selectionEpoch
     if (regroup) this.canvas.discardActiveObject() // members take their absolute places first
-    for (const m of kept) {
-      const rec = before.get(idOf(m) ?? '')!
-      if (rec.type === 'text') {
-        setTextData(m, textDataFrom(rec))
-        m.set({ scaleX: 1, scaleY: 1, angle: rec.angle, left: rec.left, top: rec.top })
-        this.scene.syncCard(m)
-      } else {
-        m.set({ scaleX: rec.scaleX, scaleY: rec.scaleY, angle: rec.angle, left: rec.left, top: rec.top })
-      }
-      m.setCoords()
-    }
+    for (const m of kept) this.restoreCard(m, before.get(idOf(m) ?? '')!)
     if (regroup) {
       this.selectByIds(regroup)
       this.selectionEpoch = epoch
@@ -4823,6 +4895,7 @@ export class Editor {
       height: source.height,
       ...(source.layout !== undefined && { layout: source.layout }),
       ...(source.columns !== undefined && { columns: source.columns }),
+      ...(source.rowSize !== undefined && { rowSize: source.rowSize }),
     })
     this.canvas.insertAt(frames.length, obj)
     this.canvas.discardActiveObject()

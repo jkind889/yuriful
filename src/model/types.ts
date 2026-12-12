@@ -1,5 +1,5 @@
 import type { BoardAppearance } from './appearance.ts'
-import type { FrameLayout } from './frameLayout.ts'
+import type { FrameLayout, RowSize } from './frameLayout.ts'
 
 /** In-memory document version. The wire format may be older; see `StoredDoc`. */
 export const DOC_VERSION = 3
@@ -201,6 +201,12 @@ export interface TextRecord extends RecordBase {
   captionBackground?: string
   /** Forward-slash relative path of the linked `.md` file under `notes/` (note card). */
   noteFile?: string
+  /**
+   * How many times larger a tile of a Rows frame is drawn than its own size (rule R5 of the Slice 8
+   * plan): a positive, finite number, absent meaning 1. Only on a text that belongs to a Rows frame or
+   * is the caption of a picture that does; everything else stored for the text is its own, unscaled.
+   */
+  scale?: number
 }
 
 export type ObjectRecord = ImageRecord | TextRecord
@@ -221,6 +227,8 @@ export interface FrameRecord {
   layout?: FrameLayout
   /** Masonry columns, a whole number from 1 to 8 (rule Z1); absent means 3. Kept when the layout changes. */
   columns?: number
+  /** The row size of a Rows frame (rules Z1, R2); absent means Medium. Kept when the layout changes. */
+  rowSize?: RowSize
 }
 
 /** Which edge of a frame a visual wire attaches to. */

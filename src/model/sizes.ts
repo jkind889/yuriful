@@ -10,7 +10,7 @@
  */
 import { captionImageBounds } from './captions.ts'
 import { sourceToScene } from './crop.ts'
-import { roundPositive, valuesEqual } from './doc.ts'
+import { roundPositive, textScaleOf, valuesEqual } from './doc.ts'
 import { LINE_PITCH } from './lineHeight.ts'
 import { heldFixedHeight, paperPad } from './paper.ts'
 import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from './types.ts'
@@ -172,6 +172,10 @@ function textHeightOf(rec: TextRecord): number {
 export function boxOf(record: FrameRecord | ObjectRecord, doc: BoardDoc): Rect {
   void doc // the box needs nothing else from the board today; it is the board's record either way
   if (!('type' in record)) return { left: record.left, top: record.top, right: record.left + record.width, bottom: record.top + record.height }
-  if (record.type === 'text') return uprightBox(record, record.width, textHeightOf(record))
+  if (record.type === 'text') {
+    // Rule R5: a tile of a Rows frame is drawn `scale` times its own size; anything but a positive number is 1.
+    const s = textScaleOf(record)
+    return uprightBox(record, record.width * s, textHeightOf(record) * s)
+  }
   return captionImageBounds(record as ImageRecord, sourceSizeOf(record) ?? STAND_IN_IMAGE)
 }

@@ -1,5 +1,5 @@
 import { captionPlacement } from '../captions.ts'
-import { DEFAULT_VIEWPORT, round } from '../doc.ts'
+import { DEFAULT_VIEWPORT, round, roundPositive, textScaleOf } from '../doc.ts'
 import { arrangedLayout, reachOf } from '../frameLayout.ts'
 import { membersToRelease, ownerAfterManipulation } from '../frames.ts'
 import type { BoardState } from '../ops.ts'
@@ -26,7 +26,7 @@ import type { ResizePatch } from './types.ts'
  */
 
 const centreOf = (r: Rect): Point => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
-/** A frame that keeps its contents arranged in this build (Slice 8, Steps 8b and 8c-2: Column, Grid, Masonry). */
+/** A frame that keeps its contents arranged in this build (Slice 8, Steps 8b to 8d: Column, Grid, Masonry, Rows). */
 const keepsArranged = (f: FrameRecord | undefined): boolean => arrangedLayout(f?.layout) !== undefined
 /** No frame is moved together with a card it owns in one row (T15b), so none counts as co-transformed (O1). */
 const NO_FRAMES: ReadonlySet<string> = new Set()
@@ -158,7 +158,8 @@ export class Scene {
   /**
    * T17: a picture's caption laid out by the editor's rule (`Editor.positionCaption`): placed with
    * `captionPlacement`, rewrapped to the width that gives, measured again at that width, and placed again with
-   * the height measured. Called whenever a row changes a caption's words or its picture's box.
+   * the height measured. Called whenever a row changes a caption's words or its picture's box. A caption of
+   * a picture in a Rows frame is placed at the size it is drawn (its `scale`, rule R4) and keeps its own width.
    */
   private layCaption(imageId: string): void {
     const image = this.object(imageId)
@@ -166,14 +167,16 @@ export class Scene {
     if (!image || !cap) return
     const bounds = this.boxOf(image)
     const was = this.boxOf(cap)
-    const box = { width: cap.width, height: was.bottom - was.top, fontSize: cap.fontSize }
+    const s = textScaleOf(cap)
+    const box = { width: cap.width * s, height: was.bottom - was.top, fontSize: cap.fontSize, ...(s !== 1 && { scale: s }) }
     // Slice 8, rule Y49: in a layout frame a caption sits square to its picture; its snapped place stays stored.
     const position = keepsArranged(this.frames.find((f) => f.id === image.frameId)) ? undefined : cap.captionPosition
     const first = captionPlacement(bounds, cap.captionSide, box, position)
-    const rewrapped: TextRecord = { ...cap, width: first.width }
+    const own = s === 1 ? first.width : roundPositive(first.width / s)
+    const rewrapped: TextRecord = { ...cap, width: own }
     const height = cap.height ?? this.measure(rewrapped)
-    const placed = captionPlacement(bounds, cap.captionSide, { ...box, width: first.width, height }, position)
-    this.put({ ...cap, ...placed })
+    const placed = captionPlacement(bounds, cap.captionSide, { ...box, width: own * s, height: height * s }, position)
+    this.put({ ...cap, ...placed, ...(s !== 1 && { width: own }) })
     if (cap.height === undefined) this.heights.set(cap.id, height)
   }
 

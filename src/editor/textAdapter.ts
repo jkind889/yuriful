@@ -13,7 +13,7 @@ import type { CaptionSnapPreview } from './captionSnapLayer.ts'
 import type { CardSync, DomScene, WidthAnchor } from './domScene.ts'
 import type { TextBlockInfo, TextFormatInfo } from './Editor.ts'
 import type { FrameCanvas } from './FrameCanvas.ts'
-import { ProxyRect, captionOf, captionSideOf, centerOf, createProxy, idOf, isLocked, ownerOf, setOwner, setTextData, textDataOf, toRecord } from './objects.ts'
+import { ProxyRect, captionOf, captionSideOf, centerOf, createProxy, idOf, isLocked, isTile, ownerOf, setOwner, setTextData, textDataOf, toRecord } from './objects.ts'
 import type { TextData } from './objects.ts'
 import { BLOCK_KINDS, boxBlocks, boxCommandContent, boxFormat, clearRangeFonts, rangeLinks, setBoxLevel, setRangeLink, toggleBlockKind, toggleBoxMark } from './textRules.ts'
 import type { BlockKind, LinkReadout } from './textRules.ts'
@@ -402,11 +402,12 @@ export class DomTextAdapter implements TextAdapter {
   /**
    * Folds a residual scale into the card exactly once, as `normalizeTextScale` does for a text
    * box: font size and wrap width (and a drawn minimum height and a fixed height) times the scale,
-   * the scale back to 1, and the proxy sized from the card again. No limit of its own.
+   * the scale back to 1, and the proxy sized from the card again. No limit of its own. A tile of a Rows
+   * frame keeps its scale (rule R5): it is folded only once it stops being a tile (`Editor.foldLeftTiles`).
    */
   normalizeScale(obj: FabricObject): boolean {
     const td = textDataOf(obj)
-    if (!td) return false
+    if (!td || isTile(obj)) return false
     const sx = Math.abs(obj.scaleX)
     const sy = Math.abs(obj.scaleY)
     if (Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001) return false
@@ -631,6 +632,8 @@ export class DomTextAdapter implements TextAdapter {
     this.edit = { session, target: obj, id, body, covering, saved: { hasControls: obj.hasControls, hasBorders: obj.hasBorders }, isNew: this.host.isNew(obj) }
     this.endedByKey = null
     this.scene.layer.setEditing(id)
+    // A note or caption in a Rows frame grows over the row below while typed, drawn in front of it (R8).
+    if (isTile(obj)) this.scene.layer.elementOf(id)?.classList.add('is-raised')
     const view = session.mount(body)
     // A text with a fixed height stays where it was scrolled: the caret goes on the word pressed.
     this.scene.layer.restoreScroll(id)
@@ -692,6 +695,7 @@ export class DomTextAdapter implements TextAdapter {
     obj.set(e.saved)
     for (const el of e.covering) el.classList.remove('is-covering')
     c.wrapperEl.style.pointerEvents = ''
+    this.scene.layer.elementOf(e.id)?.classList.remove('is-raised')
     this.scene.layer.setEditing(null)
     this.syncCard(obj, { widen: alignAnchor(td?.align) })
     c.requestRenderAll()

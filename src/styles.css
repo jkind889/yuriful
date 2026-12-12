@@ -730,6 +730,11 @@ button:disabled {
   display: flex;
   gap: 1px;
 }
+/* A frame's five layouts are wider than the panel beside their label: they go on to a second line */
+.btn-group.frame-layouts {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 /* The text panel's lists, quote, code block and divider: one row across the panel */
 .block-row {
   display: flex;
@@ -1364,6 +1369,10 @@ button:disabled {
 .scene-item.is-covering {
   pointer-events: auto;
   cursor: default;
+}
+/* A note typed in a Rows frame, in front of the row below it grows over (R8) */
+.scene-item.is-raised {
+  z-index: 1;
 }
 
 /* prose:start (inlined by src/editor/renderFrameBitmap.ts as PROSE_CSS; a test keeps the two equal) */

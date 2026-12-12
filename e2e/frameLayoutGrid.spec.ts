@@ -381,9 +381,9 @@ test.describe('E1: Layout control, turning Grid on and off', () => {
 
     await row(page, 'f1').click()
     await expect(layoutGroup(page)).toBeVisible()
-    // Exact order: Freeform, Column, Grid, Masonry.
+    // Exact order: Freeform, Column, Grid, Masonry, then Rows (Step 8d, R1).
     const labels = await layoutGroup(page).getByRole('button').allTextContents()
-    expect(labels).toEqual(['Freeform', 'Column', 'Grid', 'Masonry'])
+    expect(labels).toEqual(['Freeform', 'Column', 'Grid', 'Masonry', 'Rows'])
     await expect(layoutButton(page, 'Freeform')).toHaveAttribute('aria-pressed', 'true')
 
     await chooseLayout(page, 'Grid')

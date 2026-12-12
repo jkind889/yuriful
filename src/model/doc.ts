@@ -2,7 +2,7 @@ import { boardAppearance } from './appearance.ts'
 import { isValidItemCode } from './codeAlphabet.ts'
 import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, isValidNoteFile, keepLinks, needsRichFence } from './textDoc.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
-import type { FrameLayout } from './frameLayout.ts'
+import type { FrameLayout, RowSize } from './frameLayout.ts'
 import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
 import { isFrameEdge, pruneWires, sameWireEndpoints } from './wires.ts'
 
@@ -35,10 +35,20 @@ export const isLayoutColumns = (v: unknown): v is number => typeof v === 'number
 /** An item's remembered masonry `column` (rule M3): a whole number from 0. */
 export const isItemColumn = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
 
-/** A frame's `layout` and `columns`, each kept only when valid; anything else is dropped, not fatal (Y1, Z1). */
-const frameLayoutOf = (raw: Record<string, unknown>): { layout?: FrameLayout; columns?: number } => ({
+/** A frame's `rowSize` (rules Z1, R2): `'small'` or `'large'`; Medium is stored as nothing. */
+export const isRowSize = (v: unknown): v is RowSize => v === 'small' || v === 'large'
+
+/** A text's `scale` in a Rows frame (rule R5): a positive, finite number. */
+export const isTextScale = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+
+/** How many times its own size a text is drawn (rule R5): its `scale` when that is valid, else 1. */
+export const textScaleOf = (rec: { scale?: number }): number => (isTextScale(rec.scale) ? rec.scale : 1)
+
+/** A frame's `layout`, `columns` and `rowSize`, each kept only when valid; anything else is dropped, not fatal (Y1, Z1, R2). */
+const frameLayoutOf = (raw: Record<string, unknown>): { layout?: FrameLayout; columns?: number; rowSize?: RowSize } => ({
   ...(isFrameLayout(raw.layout) && { layout: raw.layout }),
   ...(isLayoutColumns(raw.columns) && { columns: raw.columns }),
+  ...(isRowSize(raw.rowSize) && { rowSize: raw.rowSize }),
 })
 
 /** An item's `span` (only ever 2) and `column`, each kept only when valid; anything else is dropped, not fatal (Y2, M3). */
@@ -152,9 +162,25 @@ export function parseObject(raw: unknown, reading: Reading = 'load'): ObjectReco
       ...itemLayoutOf(raw),
       ...captionFields(raw),
       ...noteFile,
+      ...(isTextScale(raw.scale) && { scale: raw.scale }),
     }
   }
   return null
+}
+
+/**
+ * Rule R5: a text keeps a `scale` only while it is a tile of a Rows frame: it belongs to one, or it is the
+ * caption of a picture that does (the picture's frame decides for a caption). Any other `scale` is dropped.
+ */
+export function dropStrayScales(frames: readonly FrameRecord[], objects: readonly ObjectRecord[]) {
+  const rows = new Set(frames.flatMap((f) => (f.layout === 'rows' ? [f.id] : [])))
+  const images = new Map(objects.flatMap((o) => (o.type === 'image' ? [[o.id, o] as const] : [])))
+  for (const rec of objects) {
+    if (rec.type !== 'text' || rec.scale === undefined) continue
+    const picture = rec.captionOf !== undefined ? images.get(rec.captionOf) : undefined
+    const owner = picture ? picture.frameId : rec.frameId
+    if (owner === undefined || !rows.has(owner)) delete rec.scale
+  }
 }
 
 function parseFrame(raw: unknown): FrameRecord | null {
@@ -179,8 +205,8 @@ function parseWire(raw: unknown): FrameWireRecord | null {
  * is wrong or the version is unknown; callers must not overwrite the stored value in
  * that case. Membership (`frameId`) is restored as stored and never recomputed.
  */
-export function parseDoc(raw: unknown, opts: { keepLinks?: boolean } = {}): BoardDoc | null {
-  return readDoc(raw, 'load', opts.keepLinks === true)
+export function parseDoc(raw: unknown, opts: { keepLinks?: boolean; keepScales?: boolean } = {}): BoardDoc | null {
+  return readDoc(raw, 'load', opts.keepLinks === true, opts.keepScales === true)
 }
 
 /**
@@ -192,7 +218,7 @@ export function isLoadableDoc(raw: unknown): boolean {
   return readDoc(raw, 'check') !== null
 }
 
-function readDoc(raw: unknown, reading: Reading, keepAllLinks = false): BoardDoc | null {
+function readDoc(raw: unknown, reading: Reading, keepAllLinks = false, keepScales = false): BoardDoc | null {
   if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== 4) || !Array.isArray(raw.objects)) return null
   const seen = new Set<string>()
   const hasFrames = raw.version !== 1
@@ -231,6 +257,8 @@ function readDoc(raw: unknown, reading: Reading, keepAllLinks = false): BoardDoc
       delete rec.captionPosition
     }
   }
+  // A clipboard payload keeps them (`keepScales`): where it is pasted decides (rule R6).
+  if (!keepScales) dropStrayScales(frames, objects)
 
   const wires: FrameWireRecord[] = []
   if (raw.version === 4 || (hasFrames && raw.wires !== undefined)) {
@@ -278,6 +306,8 @@ function storable<T extends ObjectRecord | FrameRecord>(rec: T): T {
   // Layout fields follow `locked` (rule Y4): only a valid value is ever stored.
   if ('layout' in out && !isFrameLayout(out.layout)) delete out.layout
   if ('columns' in out && !isLayoutColumns(out.columns)) delete out.columns
+  if ('rowSize' in out && !isRowSize(out.rowSize)) delete out.rowSize
+  if ('scale' in out && !isTextScale(out.scale)) delete out.scale
   if ('span' in out && out.span !== 2) delete out.span
   if ('column' in out && !isItemColumn(out.column)) delete out.column
   if ('crop' in out && out.crop) out.crop = { ...out.crop }

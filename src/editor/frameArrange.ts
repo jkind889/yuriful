@@ -2,21 +2,26 @@ import { util } from 'fabric'
 import type { FabricObject } from 'fabric'
 import { captionGap } from '../model/captions.ts'
 import { round, roundPositive } from '../model/doc.ts'
-import { arrange, arrangedLayout, fitTilted, reachOf, shownColumns } from '../model/frameLayout.ts'
+import { arrange, arrangedLayout, fitTilted, reachOf, rowHeightOf, shownColumns } from '../model/frameLayout.ts'
 import type { ArrangedLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from '../model/frameLayout.ts'
+import { cornerInBox, fitTile, pictureTile, textTile, tileAspect } from '../model/frameLayoutRows.ts'
+import type { RowsTile } from '../model/frameLayoutRows.ts'
 import type { Size } from '../model/viewport.ts'
 import {
   captionOf,
   captionSideOf,
   frameColumnsOf,
   frameLayoutOf,
+  frameRowSizeOf,
   idOf,
   isFrame,
   isImage,
+  isTile,
   itemColumnOf,
   ownerOf,
   setItemLayout,
   setTextData,
+  setTile,
   spanOf,
   textDataOf,
   toFrameRecord,
@@ -28,8 +33,8 @@ import type { TextData } from './objects.ts'
 // Y20, Y21, Y29, M3 to M5 and M12). The engine (`src/model/frameLayout.ts`) says where each place is;
 // this module says how big each item's place is (`fit`, rule Y21) and puts the item in it.
 
-// The layouts this build arranges: Column, Grid and Masonry (rule E1). Rows is stored and read, and
-// arranged from Step 8d. One rule, shared with the proposals' scene (`src/model/frameLayout.ts`).
+// The layouts this build arranges: Column, Grid, Masonry and Rows (rules E1, R1). One rule, shared with
+// the proposals' scene (`src/model/frameLayout.ts`).
 export { arrangedLayout }
 export type { ArrangedLayout }
 
@@ -40,8 +45,6 @@ export const DEFAULT_COLUMNS = 3
 export const MIN_COLUMNS = 1
 export const MAX_COLUMNS = 8
 
-/** Medium rows (rule Z2); the engine takes a row height even where it does not use it. */
-const ROW_HEIGHT = 180
 
 /**
  * A turned text already fits its slot when the box around it is this much narrower than the slot at
@@ -77,7 +80,7 @@ export const arrangedLayoutOf = (frame: FabricObject): ArrangedLayout | undefine
 
 export function layoutSettingsOf(frame: FabricObject): LayoutSettings | null {
   const layout = arrangedLayoutOf(frame)
-  return layout ? { layout, columns: frameColumnsOf(frame) ?? DEFAULT_COLUMNS, rowHeight: ROW_HEIGHT } : null
+  return layout ? { layout, columns: frameColumnsOf(frame) ?? DEFAULT_COLUMNS, rowHeight: rowHeightOf(frameRowSizeOf(frame)) } : null
 }
 
 /** The frame as it is stored (rule M1). */
@@ -205,6 +208,24 @@ export interface LayoutPreview {
 
 const NO_IDS: ReadonlySet<string> = new Set()
 
+/** Makes a text a tile of a Rows frame drawn at `scale` (rule R5). */
+function setTileScale(text: FabricObject, scale: number) {
+  setTile(text, true)
+  text.set({ scaleX: scale, scaleY: scale })
+  text.setCoords()
+}
+
+/**
+ * A text's data as a frame it is held over would measure it (rule D2): a tile of a Rows frame with its scale
+ * folded in, as it will be once it leaves (rule R6), any other text as it is.
+ */
+function measuredDataOf(text: FabricObject): TextData | undefined {
+  const td = textDataOf(text)
+  if (!td || !isTile(text)) return td
+  const s = (Math.abs(text.scaleX) + Math.abs(text.scaleY)) / 2
+  return Math.abs(s - 1) < 0.001 ? td : scaledText(td, s)
+}
+
 /** A piece as a preview would have it (rules H3, H4, Y44): the span and column the preview gives the card, if any. */
 function previewPiece(piece: LayoutPiece, preview: LayoutPreview | undefined): LayoutPiece {
   const change = preview?.cards?.get(piece.id)
@@ -233,6 +254,8 @@ interface Plan {
   /** Masonry with every column showing: the column the place reported. */
   column?: number
   caption?: FabricObject
+  /** Rows (rule R4): the scale a text tile, or the caption of a picture, is drawn at. */
+  tileScale?: number
 }
 
 export class FrameArranger {
@@ -262,10 +285,13 @@ export class FrameArranger {
 
   /**
    * A card as the engine sees it (rules Y5, M3, M12, G3): its id, its `span`, the shape of its box as
-   * drawn, the masonry column it remembers, and for a text card `flows`. The arrangement and the drop
-   * check (rule E5) both take their pieces from here.
+   * drawn, the masonry column it remembers, and for a text card `flows`. In a Rows frame (`frameId`, by
+   * default the card's own) the shape is its tile's, from what is stored for it (rule R3). The arrangement
+   * and the drop check (rule E5) both take their pieces from here.
    */
-  pieceOf(obj: FabricObject): LayoutPiece {
+  pieceOf(obj: FabricObject, frameId: string | undefined = ownerOf(obj)): LayoutPiece {
+    const frame = frameId !== undefined && !isFrame(obj) ? this.layoutFrames().find((f) => idOf(f) === frameId) : undefined
+    if (frame && arrangedLayoutOf(frame) === 'rows') return { id: idOf(obj) ?? '', aspect: tileAspect(this.rowsTile(obj, rowHeightOf(frameRowSizeOf(frame)), 'measured')) }
     const column = itemColumnOf(obj)
     const b = boxOf(obj)
     const h = b.bottom - b.top
@@ -350,6 +376,9 @@ export class FrameArranger {
     const rect = layoutFrameOf(frame)
     const frameId = idOf(frame)
     if (!settings || !rect || frameId === undefined) return []
+    // Rule R8: while a card of a Rows frame, or a caption of one of its pictures, is typed into, nothing in
+    // the frame moves or changes size; the step that ends the edit arranges it.
+    if (settings.layout === 'rows' && this.host.objects().some((o) => !isFrame(o) && ownerOf(o) === frameId && this.host.isEdited(o))) return []
     const held = preview?.held ?? NO_IDS
     const order = preview?.order?.get(frameId)
     let cards: FabricObject[]
@@ -357,8 +386,9 @@ export class FrameArranger {
       const all = new Map(this.host.objects().map((o) => [idOf(o) ?? '', o]))
       cards = order.flatMap((id) => (all.has(id) && !isFrame(all.get(id)!) ? [all.get(id)!] : []))
     } else cards = this.members(frameId).filter((o) => !held.has(idOf(o) ?? ''))
+    if (settings.layout === 'rows') return this.planRows(rect, settings, cards, held)
     const byId = new Map(cards.map((o) => [idOf(o) ?? '', o]))
-    const pieces = cards.map((o) => previewPiece(this.pieceOf(o), preview))
+    const pieces = cards.map((o) => previewPiece(this.pieceOf(o, frameId), preview))
     const placers = new Map<string, (place: Placed) => Plan>()
     const fit = (id: string, width: number, cell?: number): Size => {
       const obj = byId.get(id)
@@ -377,6 +407,63 @@ export class FrameArranger {
       if (p.column !== undefined) plan.column = p.column
       return [plan]
     })
+  }
+
+  /**
+   * Rules Y9, R3, R4: a Rows frame's cards as tiles of the shape what is stored for them gives (`rowsTile`),
+   * placed by `arrange` from their aspects alone (it never calls `fit`), each tile then drawn at the one
+   * factor its place gives it. A held card (rule D2) has its place held open and is not moved.
+   */
+  private planRows(rect: LayoutFrame, settings: LayoutSettings, cards: readonly FabricObject[], held: ReadonlySet<string>): Plan[] {
+    const tiles = cards.map((o) => this.rowsTile(o, settings.rowHeight, held.has(idOf(o) ?? '') ? 'measured' : 'live'))
+    const pieces = cards.map((o, i): LayoutPiece => ({ id: idOf(o) ?? '', aspect: tileAspect(tiles[i]!) }))
+    const index = new Map(pieces.map((p, i) => [p.id, i]))
+    const placed = arrange(rect, settings, pieces, () => ({ width: 0, height: 0 }))
+    return placed.flatMap((p) => {
+      const i = index.get(p.id)
+      return i === undefined || held.has(p.id) ? [] : [this.placeTile(cards[i]!, tiles[i]!, p)]
+    })
+  }
+
+  /**
+   * Rule R3: a card's tile at `rowHeight`, from what is stored for it (M12), never from where the frame put
+   * it. A picture: its cropped size, turned, with its caption (above or below, wrapped to the picture's width
+   * at one row height: live, the caption on the board takes that wrap width; measured, it is only measured).
+   * A text: its own wrap width and height, turned; it is never wrapped again here.
+   */
+  private rowsTile(obj: FabricObject, rowHeight: number, sizing: TextSizing): RowsTile {
+    const angle = toRecord(obj)?.angle ?? 0
+    const own = { width: obj.width, height: obj.height }
+    if (!isImage(obj)) return textTile(own, angle)
+    const caption = this.captionFor(obj)
+    const td = caption ? textDataOf(caption) : undefined
+    if (!caption || !td) return pictureTile(own, angle, rowHeight)
+    const heightAt = (width: number): number => {
+      const now = textDataOf(caption)
+      if (now?.width === width) return caption.height
+      if (sizing === 'live') {
+        this.host.setWrapWidth(caption, width)
+        return caption.height
+      }
+      return this.host.measureText({ ...td, width }).height
+    }
+    return pictureTile(own, angle, rowHeight, { side: captionSideOf(caption), fontSize: td.fontSize, width: td.width, heightAt })
+  }
+
+  /** Rule R4: where a card goes in its place, and the scale it is drawn at (a picture's and its caption's, or a text's). */
+  private placeTile(obj: FabricObject, tile: RowsTile, place: Placed): Plan {
+    const fit = fitTile(tile, place)
+    const angle = toRecord(obj)?.angle ?? 0
+    const factor = roundPositive(fit.factor, 5)
+    const corner = (box: { x: number; y: number }, scale: number) => (isTurned(angle) ? cornerInBox(box, { width: obj.width * scale, height: obj.height * scale }, angle) : box)
+    if (fit.picture) {
+      const scale = roundPositive(fit.picture.scale, 5)
+      const at = corner({ x: fit.picture.left, y: fit.picture.top }, scale)
+      const caption = tile.caption ? this.captionFor(obj) : undefined
+      return { obj, left: round(at.x), top: round(at.y), scale, ...(caption && { caption, tileScale: factor }) }
+    }
+    const at = corner({ x: place.left, y: place.top }, factor)
+    return { obj, left: round(at.x), top: round(at.y), tileScale: factor }
   }
 
   /**
@@ -465,7 +552,7 @@ export class FrameArranger {
     const turned = isTurned(angle)
     let size: Size = { width: obj.width, height: obj.height }
     if (!typing) {
-      const td = textDataOf(obj)
+      const td = sizing === 'measured' ? measuredDataOf(obj) : textDataOf(obj)
       if (td && !turned) size = this.wrapText(obj, roundPositive(width), sizing) ?? size
       else if (td && turned) size = this.fitTurnedText(obj, td, angle, width, sizing)
     }
@@ -515,7 +602,7 @@ export class FrameArranger {
    * Undefined for something that is not a text.
    */
   private wrapText(text: FabricObject, width: number, sizing: TextSizing): Size | undefined {
-    const td = textDataOf(text)
+    const td = sizing === 'measured' ? measuredDataOf(text) : textDataOf(text)
     if (!td) return undefined
     if (sizing === 'measured') return this.host.measureText({ ...td, width })
     if (td.width !== width) this.host.setWrapWidth(text, width)
@@ -536,6 +623,11 @@ export class FrameArranger {
     if (!rec) return false
     if (rec.left !== plan.left || rec.top !== plan.top) return true
     if (plan.scale !== undefined && rec.type === 'image' && (rec.scaleX !== plan.scale || rec.scaleY !== plan.scale)) return true
+    if (plan.tileScale !== undefined) {
+      const tile = plan.caption ?? plan.obj
+      const tileRec = plan.caption ? toRecord(plan.caption) : rec
+      if (tileRec?.type === 'text' && (!isTile(tile) || tileRec.scale !== plan.tileScale)) return true
+    }
     return plan.column !== undefined && itemColumnOf(plan.obj) !== plan.column
   }
 
@@ -546,10 +638,16 @@ export class FrameArranger {
   apply(plans: readonly Plan[], remember = true) {
     for (const p of plans) {
       if (p.scale !== undefined) p.obj.set({ scaleX: p.scale, scaleY: p.scale })
+      // Rule R5: a text tile is drawn at its scale, which its proxy carries and its record stores.
+      if (p.tileScale !== undefined && !p.caption) setTileScale(p.obj, p.tileScale)
       p.obj.set({ left: p.left, top: p.top })
       p.obj.setCoords()
       if (remember && p.column !== undefined && itemColumnOf(p.obj) !== p.column) setItemLayout(p.obj, { column: p.column })
     }
-    for (const p of plans) if (p.caption) this.host.placeCaption(p.caption, p.obj)
+    for (const p of plans) {
+      if (!p.caption) continue
+      if (p.tileScale !== undefined) setTileScale(p.caption, p.tileScale)
+      this.host.placeCaption(p.caption, p.obj)
+    }
   }
 }

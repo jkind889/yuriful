@@ -4,7 +4,7 @@ import { clampCrop, storedCrop } from '../model/crop.ts'
 import { round, roundPositive } from '../model/doc.ts'
 import { canonicalTextFormatting } from '../model/richText.ts'
 import { heldFixedHeight, minFixedHeight } from '../model/paper.ts'
-import type { FrameLayout } from '../model/frameLayout.ts'
+import type { FrameLayout, RowSize } from '../model/frameLayout.ts'
 import type { CaptionSide, CropRect, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../model/types.ts'
 import type { Point, Size } from '../model/viewport.ts'
 
@@ -22,9 +22,15 @@ interface Meta {
   name?: string
   /** Locked (content and frames). Absent means unlocked. */
   locked?: true
-  /** Frames only: how the frame keeps its contents arranged (absent: freeform), and its masonry columns. */
+  /** Frames only: how the frame keeps its contents arranged (absent: freeform), its masonry columns and its row size. */
   layout?: FrameLayout
   columns?: number
+  rowSize?: RowSize
+  /**
+   * Texts only: a tile of a Rows frame (rule R5). Its proxy's scale is then the scale it is drawn at, stored
+   * as `scale` beside its own sizes; on any other text a scale is a corner drag's, folded into its sizes.
+   */
+  tile?: true
   /** Content only: two columns wide (Y2), and the masonry column it remembers (M3). */
   span?: 2
   column?: number
@@ -74,6 +80,10 @@ export const isLocked = (obj: FabricObject): boolean => meta.get(obj)?.locked ==
 export const frameLayoutOf = (obj: FabricObject): FrameLayout | undefined => meta.get(obj)?.layout
 /** A frame's stored `columns` (rule Z1); undefined when absent (which means 3). */
 export const frameColumnsOf = (obj: FabricObject): number | undefined => meta.get(obj)?.columns
+/** A frame's stored `rowSize` (rules Z1, R2); undefined when absent (which means Medium). */
+export const frameRowSizeOf = (obj: FabricObject): RowSize | undefined => meta.get(obj)?.rowSize
+/** Whether a text is a tile of a Rows frame, drawn at its proxy's scale (rule R5). */
+export const isTile = (obj: FabricObject): boolean => meta.get(obj)?.tile === true
 /** An item's `span` (rule Y2). */
 export const spanOf = (obj: FabricObject): 2 | undefined => meta.get(obj)?.span
 /** An item's remembered masonry column (rule M3). */
@@ -93,6 +103,22 @@ export function setFrameColumns(obj: FabricObject, columns: number | undefined) 
   if (m?.kind !== 'frame') return
   if (columns === undefined) delete m.columns
   else m.columns = columns
+}
+
+/** Sets or clears a frame's `rowSize`. Changes nothing else. */
+export function setFrameRowSize(obj: FabricObject, rowSize: RowSize | undefined) {
+  const m = meta.get(obj)
+  if (m?.kind !== 'frame') return
+  if (rowSize === undefined) delete m.rowSize
+  else m.rowSize = rowSize
+}
+
+/** Marks a text as a tile of a Rows frame, or not (rule R5). Changes nothing else: not its scale. */
+export function setTile(obj: FabricObject, tile: boolean) {
+  const m = meta.get(obj)
+  if (m?.kind !== 'text') return
+  if (tile) m.tile = true
+  else delete m.tile
 }
 
 /** Sets or clears an item's `span` and remembered column. Frames have neither. */
@@ -197,10 +223,11 @@ const itemLayoutMeta = (rec: { span?: 2; column?: number }): { span?: 2; column?
   ...(rec.column !== undefined && { column: rec.column }),
 })
 
-/** A frame's `layout` and `columns` when set, else nothing (rule Y4). */
-const frameLayoutMeta = (rec: { layout?: FrameLayout; columns?: number }): { layout?: FrameLayout; columns?: number } => ({
+/** A frame's `layout`, `columns` and `rowSize` when set, else nothing (rules Y4, Z1). */
+const frameLayoutMeta = (rec: { layout?: FrameLayout; columns?: number; rowSize?: RowSize }): { layout?: FrameLayout; columns?: number; rowSize?: RowSize } => ({
   ...(rec.layout !== undefined && { layout: rec.layout }),
   ...(rec.columns !== undefined && { columns: rec.columns }),
+  ...(rec.rowSize !== undefined && { rowSize: rec.rowSize }),
 })
 
 /** `{ locked: true }` when set, else nothing: never an explicit `false` or `undefined`. */
@@ -344,12 +371,15 @@ export function createProxy(rec: ObjectRecord, getImage: (assetId: string) => HT
     applyLockFlags(proxy, 'image', rec.locked === true)
     return proxy
   }
-  const proxy = new ProxyRect({ ...SELECTION_STYLE, ...PROXY_STYLE, left: rec.left, top: rec.top, angle: rec.angle, width: rec.width, height: rec.height ?? rec.minHeight ?? 0 })
+  // Rule R5: a tile of a Rows frame is drawn at its scale, which its proxy carries (the scene layer, hit
+  // testing and the selection box all follow the proxy's transform).
+  const tile = rec.scale !== undefined && Number.isFinite(rec.scale) && rec.scale > 0 ? rec.scale : undefined
+  const proxy = new ProxyRect({ ...SELECTION_STYLE, ...PROXY_STYLE, left: rec.left, top: rec.top, angle: rec.angle, width: rec.width, height: rec.height ?? rec.minHeight ?? 0, ...(tile !== undefined && { scaleX: tile, scaleY: tile }) })
   // A text box's handles: the sides change the wrap width (Fabric's `changeWidth`), the bottom one
   // fixes the height (`textHeightControl`), the corners scale.
   proxy.controls = { ...controlsUtils.createTextboxDefaultControls(), mb: textHeightControl() }
   proxy.setControlsVisibility({ mt: false })
-  meta.set(proxy, { id: rec.id, kind: 'text', ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec) })
+  meta.set(proxy, { id: rec.id, kind: 'text', ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec), ...(tile !== undefined && { tile: true as const }) })
   setCaption(proxy, rec.captionOf, rec.captionSide, rec.captionPosition)
   proxyText.set(proxy, textDataFrom(rec))
   applyLockFlags(proxy, 'text', rec.locked === true)
@@ -376,8 +406,12 @@ export function createFrameProxy(rec: FrameRecord): FabricObject {
   return rect
 }
 
-/** A text proxy's record, from its card data and its transform. */
+/**
+ * A text proxy's record, from its card data and its transform. A tile of a Rows frame (rule R5) stores its
+ * own sizes and the scale it is drawn at; any other text folds a scale into its sizes, as a corner drag does.
+ */
 function proxyTextRecord(td: TextData, m: Meta, base: { id: string; left: number; top: number; angle: number }, owner: { frameId?: string; locked?: true; span?: 2; column?: number }, sx: number, sy: number): TextRecord {
+  if (m.tile) return { ...proxyTextRecord(td, { ...m, tile: undefined }, base, owner, 1, 1), scale: roundPositive((sx + sy) / 2, 5) }
   const s = (sx + sy) / 2
   const { font, align, color, spans, headings, blocks } = td
   const fontSize = roundPositive(td.fontSize * s, 2)

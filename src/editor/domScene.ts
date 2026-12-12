@@ -9,7 +9,7 @@ import { SceneLayer, effectiveCardWidth, isDrawn, liveCardWidth, minCardWidth, p
 import { innerText, paperPad } from '../model/paper.ts'
 import type { CardMeasurer, LayoutWrap } from './sceneLayer.ts'
 import { canAnimate, stillFrame } from './stillImage.ts'
-import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, setTextData, textDataOf, toRecord } from './objects.ts'
+import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, isTile, setTextData, textDataOf, toRecord } from './objects.ts'
 import type { TextData } from './objects.ts'
 
 /** Which point of a text's box stays where it is when its width changes: its alignment edge. */
@@ -509,13 +509,14 @@ export class DomScene {
    * release. A text in a selection being scaled takes that height as its proxy's too, so its border
    * agrees; a text scaled alone keeps its proxy's (Fabric works its scale out from it as the pointer
    * moves), and its card can then reach a little below its border until it settles. True when the card
-   * was drawn again.
+   * was drawn again. A text in a Rows frame keeps its scale (rule R5), so its card is drawn at its own
+   * height times that scale and nothing is held.
    */
   private holdScaledHeight(o: FabricObject, id: string): boolean {
     const td = textDataOf(o)
     if (!td) return false
     let held: number | undefined
-    if (td.height !== undefined) {
+    if (td.height !== undefined && !isTile(o)) {
       const { sx, sy } = absoluteScaleOf(o)
       const rec = sx !== 1 || sy !== 1 ? toRecord(o) : null
       if (rec?.type === 'text' && rec.height !== undefined) held = rec.height / sy
