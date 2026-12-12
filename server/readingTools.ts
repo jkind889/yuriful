@@ -109,6 +109,7 @@ const ARGUMENTS = {
       '{ "kind": "delete", "item": an image or a text };',
       '{ "kind": "caption", "image": …, "words": Markdown }.',
       'An addition may take "place" and "name". "place" is { "in": frame }, { "in": frame, "after": thing }, { "below": thing } or { "beside": thing }; left out, it goes wherever it fits. "name" lets a later change of the same proposal refer to it as "#name".',
+      'In an arranged frame, "below" and "beside" a card both put the next card after it in order. "in" appends unless you give "after". Masonry deals new cards to the shortest column at their turn.',
       'One proposal changes each thing once.',
     ].join(' '),
   },

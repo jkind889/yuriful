@@ -1,4 +1,5 @@
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFrameName, parseObject, roundPositive, valuesEqual } from '../doc.ts'
+import { arrangedLayout } from '../frameLayout.ts'
 import { MIN_FRAME_SIZE } from '../frames.ts'
 import { paperPad } from '../paper.ts'
 import { readingItems } from '../reading/boardToMarkdown.ts'
@@ -243,6 +244,27 @@ function readFrameRef(r: Reading, v: unknown, field: string): Ref {
   return ref
 }
 
+/**
+ * Whether an earlier addition goes into the existing frame `frameId` (T5, A19): placed in it, or, when the frame
+ * keeps its contents arranged, below or beside one of its cards (or an addition that goes into it), since such a
+ * card joins the frame next after that card.
+ */
+function addedInto(r: Reading, named: { kind: string; place?: Place }, frameId: string, seen = new Set<string>()): boolean {
+  if (named.kind === 'add-frame' || !named.place) return false
+  const p = named.place
+  if ('in' in p) return p.in === frameId
+  if (!arrangedLayout(r.state.ctx.board.frames.find((f) => f.id === frameId)?.layout)) return false
+  const ref = 'below' in p ? p.below : p.beside
+  if (ref.startsWith('#')) {
+    const next = r.state.names.get(ref.slice(1))
+    if (!next || seen.has(ref)) return false
+    seen.add(ref)
+    return addedInto(r, next, frameId, seen)
+  }
+  const rec = r.state.ctx.board.objects.find((o) => o.id === ref)
+  return rec !== undefined && rec.frameId === frameId
+}
+
 /** A place (A2, T5), with every reference resolved to a stored id or kept as `#name`. */
 function readPlace(r: Reading, v: unknown, opts: { frame: boolean }): Place {
   if (!isObj(v)) return refuse('“place” must be one of { in }, { in, after }, { below } or { beside }.')
@@ -258,7 +280,9 @@ function readPlace(r: Reading, v: unknown, opts: { frame: boolean }): Place {
     if (!has(v, 'after')) return { in: refId(frame) }
     const after = readRef(r, v.after, 'after')
     const inFrame = 'hash' in after
-      ? after.kind !== 'add-frame' && after.place !== undefined && 'in' in after.place && after.place.in === refId(frame)
+      ? 'hash' in frame
+        ? after.kind !== 'add-frame' && after.place !== undefined && 'in' in after.place && after.place.in === frame.hash
+        : addedInto(r, after, frame.rec.id)
       : !isFrameRecord(after.rec) && !('hash' in frame) && after.rec.frameId === frame.rec.id
     if (!inFrame) {
       const what = 'hash' in after ? quoted(after.hash) : nameIt(r, after.rec)

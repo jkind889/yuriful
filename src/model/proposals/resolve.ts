@@ -1,5 +1,6 @@
 import { captionGap, captionImageBounds } from '../captions.ts'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clamp, normalizeFrameName, round, roundPositive } from '../doc.ts'
+import { LAYOUT_PAD } from '../frameLayout.ts'
 import { DEFAULT_FRAME_SCREEN, MIN_FRAME_SIZE } from '../frames.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
 import type { BoardState } from '../ops.ts'
@@ -86,7 +87,15 @@ interface Context {
   noteWords?: (file: string) => string | null
   /** Each pending addition resolved so far, by `#name`. */
   made: Map<string, string>
+  /**
+   * P8 in a layout frame's order: for a card something was placed after, the last thing placed after it so
+   * far, so several things with the same place go in one after another, in proposal order (A19).
+   */
+  chain: Map<string, string>
 }
+
+/** Where a card goes in a layout frame's order (A19): last, or next after `anchor` (a tile, Slice 8 rule Y3). */
+type OrderSpot = { frameId: string; anchor?: string }
 
 type Base = { n: number; dependsOn?: number[] }
 
@@ -114,9 +123,54 @@ function target(ctx: Context, item: ProposalItem, ref: string): Target {
 }
 
 /**
+ * A19: the layout frame and the place in its order a card's place names, or null when it names none. "In" a
+ * layout frame is last, or next after X when X is still one of its cards (T5); "below" or "beside" a card
+ * of a layout frame is next after that card's tile (a caption stands for its picture, Y3). Anything else,
+ * a freeform frame's included, is placed on the board as before.
+ */
+function layoutSpot(ctx: Context, item: ProposalItem, t: ReturnType<typeof placeTarget>, where: Extract<Target, { kind: 'live' }>): OrderSpot | null {
+  const { scene } = ctx
+  if (t.how === 'in') {
+    if (!where.isFrame || !scene.arranges(where.id)) return null
+    if (t.after !== undefined) {
+      const after = target(ctx, item, t.after)
+      const tile = after.kind === 'live' && !after.isFrame ? scene.tileOf(after.id) : undefined
+      if (tile?.frameId === where.id) return { frameId: where.id, anchor: tile.id }
+    }
+    return { frameId: where.id }
+  }
+  if (where.isFrame) return null
+  const tile = scene.tileOf(where.id)
+  return tile?.frameId !== undefined && scene.arranges(tile.frameId) ? { frameId: tile.frameId, anchor: tile.id } : null
+}
+
+/**
+ * Puts `id`, now a card of `spot.frameId`, at the place in the order `spot` names (A19). Several things placed
+ * after one card go in one after another in proposal order (P8): each after the last placed after it so far.
+ */
+function takeOrder(ctx: Context, id: string, spot: OrderSpot | undefined): void {
+  if (!spot) return
+  let after = spot.anchor
+  if (after !== undefined && after !== id) {
+    const seen = new Set([id, after])
+    for (let next = ctx.chain.get(after); next !== undefined && !seen.has(next) && ctx.scene.object(next)?.frameId === spot.frameId; next = ctx.chain.get(after)) {
+      seen.add(next)
+      after = next
+    }
+    ctx.chain.set(spot.anchor!, id)
+    ctx.chain.set(after, id)
+  } else if (after === id) {
+    return
+  }
+  ctx.scene.placeInOrder(id, spot.frameId, after)
+}
+
+/**
  * Where a footprint of `size` goes for `place` (A13, A9, T5, T9), or null when its place cannot be used and it
  * must not fall back. `owner` is the frame a card placed "in" a live frame belongs to, wherever its centre
- * lands (A18). `except` are the things on their way somewhere in the same move (A14).
+ * lands (A18). `except` are the things on their way somewhere in the same move (A14). In a layout frame
+ * (A19) a card's place is a place in the frame's order, `order`; the frame's arrangement gives its position
+ * when the row settles, so `at` is only where it waits until then.
  */
 function position(
   ctx: Context,
@@ -124,7 +178,7 @@ function position(
   place: Place | undefined,
   size: Size,
   opts: { isFrame: boolean; fallBack: boolean; except?: ReadonlySet<string> },
-): { at: Point; note?: string; owner?: string } | null {
+): { at: Point; note?: string; owner?: string; order?: OrderSpot } | null {
   const { scene } = ctx
   const anywhere = () => placeAnywhere(size, scene.obstacles(true, opts.except))
   if (!place) return { at: anywhere() }
@@ -134,6 +188,11 @@ function position(
     if (!opts.fallBack) return null
     const note = where.kind === 'fallback' ? `${where.name} is gone, so this goes beside everything else.` : undefined
     return { at: anywhere(), ...(note !== undefined && { note }) }
+  }
+  const spot = opts.isFrame ? null : layoutSpot(ctx, item, t, where)
+  if (spot) {
+    const frame = scene.box(spot.frameId)!
+    return { at: { x: frame.left + LAYOUT_PAD, y: frame.top + LAYOUT_PAD }, owner: spot.frameId, order: spot }
   }
   const others = scene.obstacles(opts.isFrame, opts.except)
   if (t.how === 'below') return { at: placeBelow(where.box, size, others) }
@@ -215,6 +274,7 @@ function resolveAddText(ctx: Context, item: Extract<ProposalItem, { kind: 'add-t
   const placed = position(ctx, item, item.place, size, { isFrame: false, fallBack: true })!
   const record: TextRecord = { ...draft, left: round(placed.at.x), top: round(placed.at.y) }
   ctx.scene.addText(record, size.height, placed.owner)
+  takeOrder(ctx, record.id, placed.order)
   if (item.name !== undefined) ctx.made.set(`#${item.name}`, record.id)
   return {
     ...base,
@@ -246,6 +306,7 @@ function resolveAddImage(ctx: Context, item: Extract<ProposalItem, { kind: 'add-
   const placed = position(ctx, item, item.place, footprint, { isFrame: false, fallBack: true })!
   const record: ImageRecord = { ...image, left: round(placed.at.x), top: round(placed.at.y) }
   ctx.scene.addImage(record, caption, placed.owner)
+  takeOrder(ctx, id, placed.order)
   if (item.name !== undefined) ctx.made.set(`#${item.name}`, id)
   return {
     ...base,
@@ -319,6 +380,7 @@ function resolveMove(ctx: Context, item: Extract<ProposalItem, { kind: 'move' }>
     const left = round(placed.at.x - footprint.left + rec.left)
     const top = round(placed.at.y - footprint.top + rec.top)
     scene.moveOne(id, left, top, placed.owner)
+    takeOrder(ctx, id, placed.order)
     for (const f of [id, ...followersOf(scene, id)]) moving.delete(f)
     const now = scene.record(id)!
     const moved: ResolvedMoveTarget = { id, left, top, box: scene.boxOf(now) }
@@ -453,7 +515,7 @@ export function resolveRows(
   noteWords?: (file: string) => string | null,
 ): Resolution {
   const wanted = new Map(withDependencies(proposal, items).map((item) => [item.n, item]))
-  const ctx: Context = { proposal, board, scene: new Scene(board, sizer), newId, made: new Map(), ...(noteWords && { noteWords }) }
+  const ctx: Context = { proposal, board, scene: new Scene(board, sizer), newId, made: new Map(), chain: new Map(), ...(noteWords && { noteWords }) }
   const resolved: ResolvedItem[] = []
   const unresolved: Array<{ n: number; why: string }> = []
   for (const item of [...wanted.values()].sort((a, b) => a.n - b.n)) {
@@ -489,6 +551,8 @@ export function resolveRows(
         r = resolveCaption(ctx, item, base)
         break
     }
+    // Slice 8, rule Y20: the layout frames this row changed are arranged before the next row sees the board.
+    ctx.scene.settle()
     if ('why' in r) unresolved.push({ n: item.n, why: r.why })
     else resolved.push(r)
   }

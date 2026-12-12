@@ -2,10 +2,11 @@ import { util } from 'fabric'
 import type { FabricObject } from 'fabric'
 import { captionGap } from '../model/captions.ts'
 import { round, roundPositive } from '../model/doc.ts'
-import { arrange, arrangedLayout, fitTilted, reachOf, rowHeightOf, shownColumns } from '../model/frameLayout.ts'
+import { arrange, arrangedLayout, reachOf, rowHeightOf, shownColumns } from '../model/frameLayout.ts'
 import type { ArrangedLayout, LayoutFrame, LayoutPiece, LayoutSettings, Placed } from '../model/frameLayout.ts'
 import { cornerInBox, fitTile, pictureTile, textTile, tileAspect } from '../model/frameLayoutRows.ts'
 import type { RowsTile } from '../model/frameLayoutRows.ts'
+import { TURNED_FIT_TRIES, cornerFor, fitPicture, fitSideCaption, fitsTurned, isTurned, scaledText, turnedHeight, turnedWidth } from '../model/layoutFit.ts'
 import type { Size } from '../model/viewport.ts'
 import {
   captionOf,
@@ -44,36 +45,6 @@ export const DEFAULT_COLUMNS = 3
 /** The fewest and most columns a masonry or grid frame may have (rules Z1, E2). */
 export const MIN_COLUMNS = 1
 export const MAX_COLUMNS = 8
-
-
-/**
- * A turned text already fits its slot when the box around it is this much narrower than the slot at
- * most, or this much wider at most (rules Y11, Y14). A card measured again after its letters were
- * resized is never exactly the size asked for (rounding, padding, a line breaking elsewhere): inside
- * this band it is left as it is, so arranging an arranged board changes nothing.
- */
-const TURNED_FIT_UNDER = 0.03
-const TURNED_FIT_OVER = 0.005
-/** How many times a turned text is resized and measured again, at most, to land in the band. */
-const TURNED_FIT_TRIES = 6
-
-const turnedWidth = (size: Size, angle: number): number => {
-  const r = (angle * Math.PI) / 180
-  return size.width * Math.abs(Math.cos(r)) + size.height * Math.abs(Math.sin(r))
-}
-
-const fitsTurned = (boxWidth: number, slot: number): boolean => boxWidth >= slot * (1 - TURNED_FIT_UNDER) && boxWidth <= slot * (1 + TURNED_FIT_OVER)
-
-/** A text's data with its letters, width and heights resized by `scale` from `td`, rounded as stored. */
-function scaledText(td: TextData, scale: number): TextData {
-  return {
-    ...td,
-    fontSize: roundPositive(td.fontSize * scale, 2),
-    width: roundPositive(td.width * scale),
-    ...(td.height !== undefined && { height: roundPositive(td.height * scale) }),
-    ...(td.minHeight !== undefined && { minHeight: round(td.minHeight * scale) }),
-  }
-}
 
 /** The layout a frame proxy keeps its contents in, when this build arranges it. */
 export const arrangedLayoutOf = (frame: FabricObject): ArrangedLayout | undefined => (isFrame(frame) ? arrangedLayout(frameLayoutOf(frame)) : undefined)
@@ -123,28 +94,6 @@ export function boxOf(obj: FabricObject): Box {
 }
 
 const union = (a: Box, b: Box): Box => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) })
-
-const isTurned = (angle: number) => Math.abs(angle % 360) > 1e-9
-
-/**
- * A picture (`shape` at scale 1, turned by `angle`) fitted so that the box around it is `width` wide
- * (rules Y11, Y21); given `side`, the cell's side in a grid, it is brought down until that box is no
- * taller than it either, whichever stops it first (rules G5, E3).
- */
-function fitPicture(shape: Size, angle: number, width: number, side?: number): { scale: number; box: Size } {
-  const turned = isTurned(angle)
-  const at = (w: number) => (turned ? fitTilted(shape, angle, w) : { scale: w / shape.width, box: { width: w, height: (shape.height * w) / shape.width } })
-  const byWidth = at(width)
-  if (side === undefined || !(byWidth.box.height > side)) return byWidth
-  return at((byWidth.box.width * side) / byWidth.box.height)
-}
-
-function rotate(x: number, y: number, deg: number): [number, number] {
-  const r = (deg * Math.PI) / 180
-  const c = Math.cos(r)
-  const s = Math.sin(r)
-  return [x * c - y * s, x * s + y * c]
-}
 
 export interface ArrangeHost {
   /** Every object on the canvas, back to front. */
@@ -491,7 +440,6 @@ export class FrameArranger {
     const folded = caption && sizing === 'measured' && isTile(caption)
     const capRec = caption && (folded ? measuredDataOf(caption) : textDataOf(caption))
     const gap = capRec ? captionGap(capRec.fontSize) : 0
-    const turned = isTurned(angle)
     let slot = width
     let capSize: Size | undefined
     if (caption && beside && capRec) {
@@ -499,19 +447,7 @@ export class FrameArranger {
       // and the picture takes exactly the rest, so arranging the pair again finds the same share (Y14).
       const picture = rec?.type === 'image' ? turnedWidth({ width: shape.width * rec.scaleX, height: shape.height * rec.scaleY }, angle) : 0
       const room = Math.max(0, width - gap)
-      const raw = picture + capRec.width > 0 ? room / (picture + capRec.width) : 1
-      // A pair that already fills the slot (the picture's scale is rounded as stored) keeps its caption's width.
-      const share = Math.abs(raw - 1) < 1e-3 ? 1 : raw
-      let capWidth = Math.min(room, roundPositive(capRec.width * share))
-      if (cell !== undefined) {
-        // Rule E4: `limit` is the width at which the picture is exactly the cell's side tall. When sharing
-        // leaves the picture wider (so taller than the side), the caption takes the rest of the slot and
-        // the picture is brought down to the side below. Arranged again, the share is 1 and the caption
-        // keeps the width rounded here, whichever way it was rounded, so nothing changes (Y14).
-        const atSlot = fitPicture(shape, angle, Math.max(1, room - capWidth))
-        const limit = atSlot.box.height > 0 ? (atSlot.box.width * cell) / atSlot.box.height : Infinity
-        if (room - capWidth > limit) capWidth = Math.max(1, roundPositive(room - limit))
-      }
+      const capWidth = fitSideCaption(shape, angle, picture, capRec.width, room, cell)
       capSize = this.wrapText(caption, capWidth, sizing)
       slot = Math.max(1, room - capWidth)
     }
@@ -527,16 +463,8 @@ export class FrameArranger {
     const place = (p: Placed): Plan => {
       const boxLeft = p.left + (caption && side === 'left' ? p.width - fitted.box.width : 0)
       const boxTop = p.top + (caption && side === 'top' ? capHeight + gap : 0)
-      let left = boxLeft
-      let top = boxTop
-      if (turned) {
-        const cx = boxLeft + fitted.box.width / 2
-        const cy = boxTop + fitted.box.height / 2
-        const [ox, oy] = rotate((shape.width * scale) / 2, (shape.height * scale) / 2, angle)
-        left = cx - ox
-        top = cy - oy
-      }
-      return { obj, left: round(left), top: round(top), scale, ...(caption && { caption }) }
+      const corner = cornerFor(boxLeft, boxTop, fitted.box, { width: shape.width * scale, height: shape.height * scale }, angle)
+      return { obj, ...corner, scale, ...(caption && { caption }) }
     }
     // Beside its caption the pair is the slot's width; otherwise the place is as wide as the picture
     // (in a grid a picture narrower than its cell is centred in it; the other layouts read the height only).
@@ -558,18 +486,9 @@ export class FrameArranger {
       if (td && !turned) size = this.wrapText(obj, roundPositive(width), sizing) ?? size
       else if (td && turned) size = this.fitTurnedText(obj, td, angle, width, sizing)
     }
-    const w = size.width
-    const h = size.height
-    const r = (angle * Math.PI) / 180
-    const bh = turned ? w * Math.abs(Math.sin(r)) + h * Math.abs(Math.cos(r)) : h
-    const bw = turned ? w * Math.abs(Math.cos(r)) + h * Math.abs(Math.sin(r)) : w
-    const place = (p: Placed): Plan => {
-      if (!turned) return { obj, left: round(p.left), top: round(p.top) }
-      const cx = p.left + bw / 2
-      const cy = p.top + bh / 2
-      const [ox, oy] = rotate(w / 2, h / 2, angle)
-      return { obj, left: round(cx - ox), top: round(cy - oy) }
-    }
+    const bh = turned ? turnedHeight(size, angle) : size.height
+    const bw = turned ? turnedWidth(size, angle) : size.width
+    const place = (p: Placed): Plan => ({ obj, ...cornerFor(p.left, p.top, { width: bw, height: bh }, size, angle) })
     return { size: { width, height: bh }, place }
   }
 

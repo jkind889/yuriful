@@ -14,6 +14,8 @@
  * alone, on the item. A row out of date is marked, greyed, on the thing it would have changed while that is
  * still on the board, with nothing else (T40).
  */
+import { textScaleOf } from '../model/doc.ts'
+import type { TextRecord } from '../model/types.ts'
 import type { ProposalItem, ResolvedItem } from '../model/proposals/index.ts'
 import type { Rect } from '../model/viewport.ts'
 import { wireCurve } from '../model/wires.ts'
@@ -21,6 +23,12 @@ import type { WireCurve } from '../model/wires.ts'
 import type { PendingProposal, PendingRow } from './pendingProposals.ts'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
+
+function captionBox(cap: TextRecord): Rect {
+  const scale = textScaleOf(cap)
+  const height = cap.height ?? cap.drawnHeight ?? cap.fontSize * 1.25
+  return { left: cap.left, top: cap.top, right: cap.left + cap.width * scale, bottom: cap.top + height * scale }
+}
 
 /** What the layer draws from, at one moment. */
 export interface PendingScene {
@@ -134,7 +142,7 @@ export function rowBox(item: ProposalItem, row: PendingRow, scene: Pick<PendingS
       return r.box
     case 'add-image': {
       const cap = r.caption
-      return cap ? union(r.box, { left: cap.left, top: cap.top, right: cap.left + cap.width, bottom: cap.top + (cap.drawnHeight ?? cap.fontSize * 1.25) }) : r.box
+      return cap ? union(r.box, captionBox(cap)) : r.box
     }
     case 'add-wire': {
       const from = frames.get(r.record.fromFrameId) ?? scene.boxOf(r.record.fromFrameId)
@@ -236,15 +244,15 @@ export class PendingLayer {
   private drawResolved(key: string, r: ResolvedItem, scene: PendingScene, frames: ReadonlyMap<string, Rect>): Pt | null {
     switch (r.kind) {
       case 'add-text':
-        this.ghostText(`${key}:card`, r.box, r.record.text, r.record.fontSize)
+        this.ghostText(`${key}:card`, r.box, r.record.text, r.record.fontSize * textScaleOf(r.record))
         return { x: r.box.left, y: r.box.top }
       case 'add-image': {
         // `box` is the picture's own box (`captionImageBounds`); its caption is drawn below it.
         this.ghostImage(`${key}:img`, r.box, scene.imageSrc(r.record.assetId))
         if (r.caption) {
           const cap = r.caption
-          const capBox = { left: cap.left, top: cap.top, right: cap.left + cap.width, bottom: cap.top + (cap.drawnHeight ?? cap.fontSize * 1.25) }
-          this.ghostText(`${key}:cap`, capBox, cap.text, cap.fontSize)
+          const capBox = captionBox(cap)
+          this.ghostText(`${key}:cap`, capBox, cap.text, cap.fontSize * textScaleOf(cap), true)
         }
         return { x: r.box.left, y: r.box.top }
       }
@@ -348,9 +356,11 @@ export class PendingLayer {
     el.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`
   }
 
-  private ghostText(key: string, box: Rect, text: string, fontSize: number) {
+  private ghostText(key: string, box: Rect, text: string, fontSize: number, caption = false) {
     const el = this.part(key, () => document.createElement('div'))
     el.className = 'pending-ghost pending-card'
+    // A caption has no paper margins. Card padding alone can exceed its measured height.
+    if (caption) el.style.padding = '0'
     if (el.textContent !== text) el.textContent = text
     el.style.fontSize = `${Math.max(1, fontSize * Math.hypot(this.vpt[0]!, this.vpt[1]!))}px`
     this.place(el, box)

@@ -129,7 +129,8 @@ export function wireEdges(from: Rect, to: Rect): { fromEdge: FrameEdge; toEdge: 
 
 /** Callback for measuring a draft text card's drawn height at its wrap width (rule A12): the tab's `DomScene.measureRecord`. */
 export interface Sizer {
-  textHeight(draft: TextRecord): number
+  /** inLayout is a measurement hint only. Long words wrap at the slot edge (L5). */
+  textHeight(draft: TextRecord & { inLayout?: boolean }): number
 }
 
 export { resolveItems } from './resolve.ts'
