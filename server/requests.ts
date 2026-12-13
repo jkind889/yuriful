@@ -17,6 +17,8 @@ const idsOk = (v: string[]) => Array.isArray(v) && v.length && v.every(id => tex
 
 function validTarget(t: RequestTarget) {
   if (!t || !idsOk(t.ids)) return false
+  if (t.source !== undefined && (!t.source || !Number.isFinite(t.source.width) || t.source.width <= 0 ||
+      !Number.isFinite(t.source.height) || t.source.height <= 0)) return false
   const r = t.region
   return r === undefined || (t.ids.length === 1 && r && point(r) && r.x >= 0 && r.y >= 0 &&
     Number.isFinite(r.width) && r.width > 0 && Number.isFinite(r.height) && r.height > 0)
@@ -71,7 +73,9 @@ export function requests(folder: string, board: {id:string; doc:BoardDoc}, agent
         (image.sourceWidth && r.x + r.width > image.sourceWidth + .01) ||
         (image.sourceHeight && r.y + r.height > image.sourceHeight + .01))) throw new CardRefusal('Mark a region of the picture.')
     const box = boundsOfTargets(targets.map(o => boxOf(o, board.doc)))!
-    card = { id: newId(), version: 1, at: Date.now(), target: { ids: target.ids, ...(r && { region: r }) },
+    const source = r && 'type' in image && image.type === 'image' && image.sourceWidth && image.sourceHeight
+      ? { width:image.sourceWidth, height:image.sourceHeight } : target.source
+    card = { id: newId(), version: 1, at: Date.now(), target: { ids: target.ids, ...(r && { region: r, source }) },
       words: action.words.trim(), x: box.right + 32, y: box.top }
     if (action.action === 'ask') {
       if (!choicesOk(action.choices)) throw new CardRefusal('Give 2 to 10 distinct choices of up to 200 characters each.')

@@ -64,6 +64,8 @@
   box-shadow: 0 10px 40px #171f4226;
 }
 .annotation-editor::backdrop { background: #18224024; }
+.pin-choices[open] { display: grid; gap: 10px; }
+.pin-choices .secondary-btn { text-align: left; height: auto; white-space: normal; overflow-wrap: anywhere; padding: 8px; }
 .annotation-editor label { font-weight: 600; }
 .annotation-editor textarea {
   display: block;

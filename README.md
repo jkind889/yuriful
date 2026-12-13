@@ -526,7 +526,9 @@ Yuriful checks that it can open each new picture before saving an agent's work d
 
 ### Pin a detail or ask an agent
 
-Select a picture, choose **Pin note** and drag over the part you mean. Write the note and choose **Save note**. Click its number to read, change or delete it. Escape cancels marking. The pin follows the picture through moves, turns and crops. A pin outside the crop stays dimmed on its nearest edge and still opens. Undoing a picture deletion brings its pins back.
+Select a picture, choose **Pin note** and drag over the part you mean. Write the note and choose **Save note**. Click its number to read, change or delete it. Escape cancels marking. The pin follows the picture through moves, turns and crops. A pin outside the crop stays dimmed on its nearest edge and still opens. If markers overlap, click the number with a plus and choose a note. Undoing a picture deletion brings its pins back.
+
+Replacing a picture keeps pins and requests over the same relative area. For example, a request about the top left quarter stays there even if the new picture has twice as many pixels across.
 
 On a saved folder board, select a frame or one or more cards and choose **Ask agent**. For part of a picture, use **Ask about an area** on the picture or inside a pin. Post your question and drag the card by its heading to place it. A line follows the selection. Removing the last target leaves the question where you put it.
 

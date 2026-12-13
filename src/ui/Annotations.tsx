@@ -3,7 +3,7 @@ import type { PointerEvent, Ref } from 'react'
 import { canDecideIn, type Editor, type EditorState } from '../editor/Editor.ts'
 import { clipTo, pinAnchor, regionFromDrag } from '../model/imagePins.ts'
 import { sourceToScene, uncroppedPlacement } from '../model/crop.ts'
-import type { ImageRecord, CropRect, Viewport } from '../model/types.ts'
+import type { ImagePin, ImageRecord, CropRect, Viewport } from '../model/types.ts'
 import type { RequestTarget } from '../model/requests.ts'
 import { screenToScene, type Point } from '../model/viewport.ts'
 import { Conversation, targetBox, useRequests, type RequestBoard } from './RequestCards.tsx'
@@ -26,6 +26,39 @@ function corners(image: ImageRecord, r: CropRect, vp: Viewport) {
     const p = sourceToScene({ x: r.x + dx! * r.width, y: r.y + dy! * r.height }, at)
     return [vp.panX + p.x * vp.zoom, vp.panY + p.y * vp.zoom].join(',')
   }).join(' ')
+}
+
+type Marker = { image: ImageRecord; pin: ImagePin; number: number; at: ReturnType<typeof pinAnchor> }
+
+function pinGroups(images: Map<string, ImageRecord>, zoom: number) {
+  const groups: Marker[][] = []
+  for (const image of images.values()) {
+    image.pins?.forEach((pin, i) => {
+      const at = pinAnchor(image, pin.region)
+      const marker = { image, pin, number: i + 1, at }
+      // A crop can put several pins on the very same edge or corner.
+      const group = groups.find(([first]) => first && Math.hypot(first.at.x - at.x, first.at.y - at.y) * zoom < 20)
+      if (group) group.push(marker)
+      else groups.push([marker])
+    })
+  }
+  return groups
+}
+
+function PinChoices({ pins, open, close }: { pins: Marker[]; open(pin: Marker): void; close(): void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  return <dialog ref={ref} className="annotation-editor pin-choices" aria-label="Choose a pin"
+    onKeyDown={e => e.stopPropagation()} onCancel={close}>
+    <strong>Choose a pin</strong>
+    {pins.map(m => <button className="secondary-btn" key={m.image.id + ':' + m.pin.id}
+      onClick={() => open(m)}>{m.number}. {m.pin.words}</button>)}
+    <button className="text-btn" onClick={close}>Cancel</button>
+  </dialog>
 }
 
 function Composer({ draft, close, save, remove, disabled, ask, error }: {
@@ -71,6 +104,7 @@ export function Annotations({ ref, editor, board, state }: {
 }) {
   const [, paint] = useReducer(n => n + 1, 0)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [choices, setChoices] = useState<Marker[] | null>(null)
   const [mark, setMark] = useState<{ start: Point; region: CropRect | null } | null>(null)
   const [hover, setHover] = useState<{ image: string; pin: string } | null>(null)
   const { cards, save, error, retry } = useRequests(board)
@@ -126,28 +160,38 @@ export function Annotations({ ref, editor, board, state }: {
     const limit = state.canvasSize.width - width - 260
     const x = Math.max(72, Math.min(limit, right <= limit ? right : left))
     const y = Math.max(16, Math.min(state.canvasSize.height - 160, box.top * vp.zoom + vp.panY))
-    if (await save({ action: 'create', words, target, ...screenToScene(vp, {x, y}) })) close()
+    // Some older boards have no stored image dimensions until their next edit.
+    const marked = target.region && selected?.sourceWidth && selected.sourceHeight
+      ? { ...target, source: { width:selected.sourceWidth, height:selected.sourceHeight } } : target
+    if (await save({ action: 'create', words, target:marked, ...screenToScene(vp, {x, y}) })) close()
   }
 
   const active = hover && images.get(hover.image)
   const highlighted = active && active.pins?.find(p => p.id === hover.pin)
   const visible = highlighted && active?.crop ? clipTo(highlighted.region, active.crop) : highlighted?.region
+  const openPin = ({image, pin}: Marker) => {
+    setChoices(null)
+    setDraft({mode:'pin', target:{ ids:[image.id], region:pin.region }, pinId:pin.id, words:pin.words, asset:image.assetId})
+  }
   return <>
+    {choices && <PinChoices pins={choices} open={openPin} close={() => setChoices(null)} />}
     {!state.cropping && <div className="annotation-layer">
       {active && visible && <svg aria-hidden="true" className="pin-region">
         <polygon points={corners(active, visible, vp)} />
       </svg>}
-      {[...images.values()].flatMap(image => image.pins?.map((pin, i) => {
-        const at = pinAnchor(image, pin.region)
+      {pinGroups(images, vp.zoom).map(group => {
+        const { image, pin, number, at } = group[0]!
+        const multiple = group.length > 1
         const show = () => setHover({image: image.id, pin: pin.id})
         return <button type="button" key={image.id + ':' + pin.id} className="pin-marker" data-outside={at.outside}
           style={{ left: at.x * vp.zoom + vp.panX, top: at.y * vp.zoom + vp.panY }}
-          aria-label={'Open pin ' + (i + 1) + (at.outside ? ', outside crop' : '')} title={pin.words}
+          aria-label={multiple ? 'Choose from ' + group.length + ' pins' : 'Open pin ' + number + (at.outside ? ', outside crop' : '')}
+          title={multiple ? 'Choose a pin' : pin.words}
           onMouseEnter={show} onMouseLeave={() => setHover(null)} onFocus={show} onBlur={() => setHover(null)}
-          onClick={() => setDraft({mode:'pin', target:{ ids:[image.id], region:pin.region }, pinId:pin.id, words:pin.words, asset:image.assetId})}>
-          {i + 1}
+          onClick={() => multiple ? setChoices(group) : openPin(group[0]!)}>
+          {number}{multiple && '+'}
         </button>
-      }) ?? [])}
+      })}
       {board && cards.map(card => <Conversation key={card.id} card={card} view={view} save={save} disabled={blocked}
         pending={editor.pendingProposals().some(p => p.proposal.id === card.answer?.proposal)} openProposal={board.openProposal} />)}
     </div>}

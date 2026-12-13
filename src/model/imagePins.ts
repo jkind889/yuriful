@@ -171,20 +171,18 @@ export function regionFromDrag(image: ImageRecord, a: Point, b: Point): CropRect
 
 /**
  * Pins moved to a replacement picture (P5): each region the same fraction of the new original as of
- * the old one, rounded as stored and kept inside it. A region that no longer has any area is dropped
- * with its pin only when the new size makes it vanish, which a real picture never does.
+ * the old one, rounded as stored and kept inside it. Even a tiny region keeps its note.
  */
 export function remapPins(pins: readonly ImagePin[], from: Size, to: Size): ImagePin[] {
-  if (!(from.width > 0 && from.height > 0 && to.width > 0 && to.height > 0)) return copyPins(pins)
+  return pins.map(p => ({ ...p, region: remapRegion(p.region, from, to) }))
+}
+
+export function remapRegion(r: CropRect, from: Size, to: Size): CropRect {
+  if (!(from.width > 0 && from.height > 0 && to.width > 0 && to.height > 0)) return { ...r }
   const sx = to.width / from.width
   const sy = to.height / from.height
-  const out: ImagePin[] = []
-  for (const p of pins) {
-    const scaled = { x: p.region.x * sx, y: p.region.y * sy, width: p.region.width * sx, height: p.region.height * sy }
-    const region = clipRegion(scaled, to) ?? keepTiny(scaled, to)
-    if (region) out.push({ id: p.id, region, words: p.words })
-  }
-  return out
+  const scaled = { x: r.x * sx, y: r.y * sy, width: r.width * sx, height: r.height * sy }
+  return clipRegion(scaled, to) ?? keepTiny(scaled, to) ?? { ...r }
 }
 
 /** A region too small to survive rounding keeps a positive side of its own (like `roundPositive`). */

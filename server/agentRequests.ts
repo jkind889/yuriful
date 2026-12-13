@@ -1,7 +1,7 @@
 import { readingItems } from '../src/model/reading/boardToMarkdown.ts'
 import { readingOrderOf } from '../src/model/reading/order.ts'
 import { findReadingItem, idOf } from '../src/model/reading/readingViews.ts'
-import type { RequestCard } from '../src/model/requests.ts'
+import { requestRegion, type RequestCard } from '../src/model/requests.ts'
 import { ask } from './agentProposals.ts'
 import type { Proposer } from './agentProposals.ts'
 import { agentName } from './liveHub.ts'
@@ -57,7 +57,9 @@ export async function agentRequest(folder: string, input: RequestInput, context:
         const q = card.question
         if (action === 'replies' ? !q?.reply || q.agent !== agent : !!q || !!card.answer) continue
         const status = q ? 'Reply: ' + q.reply : card.claimed ? 'Claimed by ' + card.claimed : 'Open'
-        const where = card.target.ids.join(', ') + (card.target.region ? ' · source pixels ' + JSON.stringify(card.target.region) : '')
+        const item = card.target.region && board.doc.objects.find(o => o.id === card.target.ids[0])
+        const region = requestRegion(card.target, item?.type === 'image' ? item : undefined)
+        const where = card.target.ids.join(', ') + (region ? ' · source pixels ' + JSON.stringify(region) : '')
         lines.push([board.file + ' · ' + card.id, 'About ' + where, card.words, status].join('\n'))
       }
     }

@@ -1,9 +1,17 @@
-import type { CropRect } from './types.ts'
-import type { Point, Rect } from './viewport.ts'
+import type { CropRect, ImageRecord } from './types.ts'
+import type { Point, Rect, Size } from './viewport.ts'
+import { remapRegion } from './imagePins.ts'
 
 export interface RequestTarget {
   ids: string[]
   region?: CropRect
+  source?: Size
+}
+
+// Derive from the original mark, so Replace and Undo never edit a conversation.
+export function requestRegion(target: RequestTarget, image?: ImageRecord) {
+  if (!target.region || !target.source || !image?.sourceWidth || !image.sourceHeight) return target.region
+  return remapRegion(target.region, target.source, {width:image.sourceWidth, height:image.sourceHeight})
 }
 
 export interface RequestCard extends Point {

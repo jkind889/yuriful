@@ -48,8 +48,14 @@ test('a pin follows the original through crop and Undo, and its request receives
     await words.fill('Dry edges')
     await button('Save note').click()
     await expect.poll(() => record().pins?.[0]?.words).toBe('Dry edges')
-    const pin = page.locator('.pin-marker')
+    const pin = page.locator('.pin-marker').first()
     await expect(pin).toHaveAttribute('data-outside','false')
+    // The crop puts both pins on the same point on its right edge.
+    await button('Pin note').click()
+    await drag(page,{ x:b.x + .60*b.width, y:a.y },{ x:b.x + .73*b.width, y:end.y })
+    await words.fill('Rough grain')
+    await button('Save note').click()
+    await expect.poll(() => record().pins?.length).toBe(2)
     await button('Crop image').click()
     await drag(page,{x:b.x+b.width,y:b.y+b.height/2},{x:b.x+b.width*.55,y:b.y+b.height/2})
     await page.keyboard.press('Enter')
@@ -57,10 +63,13 @@ test('a pin follows the original through crop and Undo, and its request receives
     await expect.poll(() => record().crop?.width ?? 400).toBeLessThan(300)
     const result = await tool('read_item',{board,item})
     expect(result.text).toContain('Dry edges')
-    expect(result.pins).toMatchObject([{outside:true,words:'Dry edges',mimeType:'image/png'}])
-    await pin.click()
-    await expect(words).toHaveValue('Dry edges')
-    await button('Cancel').click()
+    expect(result.pins).toMatchObject([{outside:true,words:'Dry edges',mimeType:'image/png'},{outside:true,words:'Rough grain',mimeType:'image/png'}])
+    for (const note of ['Dry edges','Rough grain']) {
+      await page.locator('.pin-marker').last().click()
+      await page.getByRole('button',{name:new RegExp(note)}).click()
+      await expect(words).toHaveValue(note)
+      await button('Cancel').click()
+    }
     await undoButton(page).click()
     await expect(pin).toHaveAttribute('data-outside','false')
     await expect.poll(() => record().crop).toBeUndefined()
@@ -93,6 +102,28 @@ test('a pin follows the original through crop and Undo, and its request receives
     await waitForBoardReady(page,board)
     await expect(grip).toBeVisible()
     await expect.poll(top).toBeCloseTo(box.y + 80,0)
+    // The agent and connector both follow the region through Replace and Undo.
+    const original = record().pins![0]!.region
+    const checkRegion = async () => {
+      const region = record().pins![0]!.region
+      expect((await tool('list_requests',{board})).text).toContain(JSON.stringify(region))
+      const dot = (await page.locator('.request-line circle').boundingBox())!
+      const mark = (await pin.boundingBox())!
+      expect(dot.x + dot.width/2).toBeCloseTo(mark.x + mark.width/2,0)
+      expect(dot.y + dot.height/2).toBeCloseTo(mark.y + mark.height/2,0)
+    }
+    await select()
+    const chooser = page.waitForEvent('filechooser')
+    await button('Replace image').click()
+    await (await chooser).setFiles({name:'large.png',mimeType:'image/png',buffer:pngBuffer(800,520,1,'quadrants')})
+    await expect.poll(() => record().pins![0]!.region.x).toBeCloseTo(original.x*2,1)
+    await checkRegion()
+    await undoButton(page).click()
+    await expect.poll(() => record().pins![0]!.region).toEqual(original)
+    await checkRegion()
+    await page.reload()
+    await waitForBoardReady(page,board)
+    await expect(card).toBeVisible()
     const requests = (await tool('list_requests',{board})).text
     expect(requests).toContain(id)
     expect(requests).toContain('source pixels')

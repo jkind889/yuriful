@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import type { CardAction, RequestCard, RequestTarget } from '../model/requests.ts'
-import { boundsOfTargets, edgeToward } from '../model/requests.ts'
+import { boundsOfTargets, edgeToward, requestRegion } from '../model/requests.ts'
 import type { Point, Rect } from '../model/viewport.ts'
 import { pinAnchor } from '../model/imagePins.ts'
 import { VAULT_HEADER } from '../persistence/vaultApi.ts'
@@ -21,7 +21,7 @@ export function targetBox(target: RequestTarget, view: View): Rect | null {
   if (target.region) {
     const image = view.images.get(target.ids[0]!)
     if (!image) return null
-    const { x, y } = pinAnchor(image, target.region)
+    const { x, y } = pinAnchor(image, requestRegion(target, image)!)
     return { left: x, top: y, right: x, bottom: y }
   }
   const ids = new Set(target.ids)

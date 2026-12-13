@@ -218,7 +218,7 @@ The rules are in [the Slice 8 plan](agent-canvas-slice-8-plan.md) (Y1 to Y49). T
 
 ## Pins and requests
 
-- Replacing the picture keeps each pin at the same relative position and size. Earlier builds can discard pins when saving. The board format version is unchanged.
+- Markers that overlap offer a choice of notes. Replacing the picture keeps each pin and request at the same relative position and size. Use the current pixel dimensions for the connector and the agent's readout, including after Undo. Earlier builds can discard pins when saving. The board format version is unchanged.
 
 - [Slice 10](agent-canvas-slice-10-plan.md) follows rules 71 to 75, R1, R2 and D7. A pin stores plain words and an original-pixel rectangle on the image. Show its marker in the visible portion or dim it on the nearest edge if cropped out. Keep the note readable. Image deletion and Undo include the pins.
 - Reading an image by id or code gives the words, region, crop status and the original detail. Return PNGs up to 1,024 pixels on the long side. Keep text when decoding fails or the source exceeds 64 MiB or 120 million pixels.
