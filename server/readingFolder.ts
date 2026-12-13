@@ -16,6 +16,7 @@
  * answer to the next.
  */
 import fs from 'node:fs'
+import { readCompanion } from './imageCompanion.ts'
 import path from 'node:path'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import { createEmptyDoc, referencedAssetIds } from '../src/model/doc.ts'
@@ -27,7 +28,7 @@ import { boardsToMarkdown, countsOf, outlineOf, partOf, whichBoard } from '../sr
 import type { BoardRow } from '../src/model/reading/readingViews.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { BoardDoc } from '../src/model/types.ts'
-import { findImageFiles } from '../src/model/vaultNames.ts'
+import { findImageFiles, imageTypeOfFileName } from '../src/model/vaultNames.ts'
 import { listNames, readWaiting } from './files.ts'
 import { noteKey, readSafeNoteFile, realNotesFolder, walkSafeNotesDir } from './notes.ts'
 
@@ -101,7 +102,10 @@ const imageFilesOf = (doc: BoardDoc, assets: readonly string[]) => findImageFile
 export const docOf = (board: BoardState): BoardDoc => ({ ...createEmptyDoc(), ...board })
 
 /** What the reading form of one board is made from (R8 to R19): its file's name, its images as found among the names in `assets/`, and the order. */
-const optionsOf = (file: string, doc: BoardDoc, assets: readonly string[]) => ({ file, imageFiles: imageFilesOf(doc, assets), order: readingOrderOf(doc) })
+const detailsIn = (folder?:string) => (name:string) => folder && imageTypeOfFileName(name)
+  ? readCompanion(folder,name) : {owner:'',agent:'',source:'',colours:[]}
+const optionsOf = (file: string, doc: BoardDoc, assets: readonly string[], folder?: string) => ({ file,
+  details: detailsIn(folder), imageFiles: imageFilesOf(doc, assets), order: readingOrderOf(doc) })
 
 /**
  * What a board gives (R8 to R19): the reading form of the board `doc` held in the board file `file`,
@@ -110,8 +114,8 @@ const optionsOf = (file: string, doc: BoardDoc, assets: readonly string[]) => ({
  * (T11). In the reading file a note card stays one line naming its file and its first line, so the file
  * is never out of date after a note is edited while Yuriful is closed.
  */
-export function markdownOf(file: string, doc: BoardDoc, assets: readonly string[]): string {
-  return boardToMarkdown(doc, optionsOf(file, doc, assets))
+export function markdownOf(file: string, doc: BoardDoc, assets: readonly string[], folder?: string): string {
+  return boardToMarkdown(doc, optionsOf(file, doc, assets, folder))
 }
 
 /** The board a name means (R25), refused when it cannot be read (R20). */
@@ -220,7 +224,7 @@ function findAmong(folder: string, boards: readonly Board[], query: string, limi
   const noteContents = noteContentsOf(folder, ok.map((b) => b.doc))
   // P12: an agent's find names a missing note; the board list's search has no line to show it on.
   const missingNotes = markMissing ? missingNotesOf(ok.map((b) => b.doc), noteContents) : undefined
-  const readable = ok.map((b): FindBoard => ({ file: b.file, id: b.id, changed: b.changed, doc: b.doc, imageFiles: imageFilesOf(b.doc, assets), noteContents, ...(missingNotes && { missingNotes }) }))
+  const readable = ok.map((b): FindBoard => ({ file: b.file, id: b.id, changed: b.changed, doc: b.doc, imageFiles: imageFilesOf(b.doc, assets), details: detailsIn(folder), noteContents, ...(missingNotes && { missingNotes }) }))
   const notSearched = boards.flatMap((b) => (b.state === 'ok' ? [] : [b.file])).sort(byName)
   return { ...findIn(readable, query, { orderOf: readingOrderOf, limit }), notSearched }
 }
@@ -258,7 +262,7 @@ async function textOf(given: string, asked: Reading): Promise<string> {
   const assets = listNames(path.join(folder, 'assets'))
   // T11: a note card is read with its note's words as they are on disk now (the reading file keeps one line).
   const noteContents = noteContentsOf(folder, [board.doc])
-  const options = { ...optionsOf(board.file, board.doc, assets), noteContents, missingNotes: missingNotesOf([board.doc], noteContents) }
+  const options = { ...optionsOf(board.file, board.doc, assets, folder), noteContents, missingNotes: missingNotesOf([board.doc], noteContents) }
   if (asked.item === undefined) return boardToMarkdown(board.doc, options)
   const part = partOf(board.doc, asked.item, options)
   if (!part.found) throw new Refusal(part.message)

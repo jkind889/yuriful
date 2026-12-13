@@ -51,6 +51,7 @@ import {
   headerSaveFull,
   headerSaveStatus,
   listVaultAssets,
+  withCompanions,
   listVaultBoardFiles,
   ownBoardsOnly,
   readVaultBoard,
@@ -185,7 +186,7 @@ function expectCopiedFolder(
   const expectedAssetFiles = assets
     .map((a) => imageFileName({ id: a.id, name: a.name, type: 'image/png' }))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  expect(listVaultAssets(folder)).toEqual(expectedAssetFiles)
+  expect(listVaultAssets(folder)).toEqual(withCompanions(expectedAssetFiles))
   for (const a of assets) {
     const fileName = imageFileName({ id: a.id, name: a.name, type: 'image/png' })
     expect(Buffer.compare(fs.readFileSync(path.join(folder, 'assets', fileName)), assetBuffers[a.id]!)).toBe(0)

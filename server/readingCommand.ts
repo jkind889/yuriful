@@ -9,7 +9,9 @@
  *                                        | propose <board> --reason <line> --file <changes.json> | proposals [<board>] [--all]
  *                                        | create-board --file <board.json>
  *                                        | requests [<board>] | claim <board> <id> | answer <board> <id> --file <answer.json>
- *                                        | ask <board> --file <question.json> | replies [<board>] | mcp
+ *                                        | ask <board> --file <question.json> | replies [<board>]
+ *                                        | undescribed | claim-images [<limit>] | describe-image <asset> --file <answer.json>
+ *                                        | similar <board> <item> | mcp
  *
  * Started by `yuriful.mjs`, which loads this file through Vite as `vault.mjs` loads `command.ts`.
  * Node only.
@@ -30,6 +32,9 @@
  * `requests`, `claim`, `answer`, `ask` and `replies` go through `agentRequests.ts`, as the tools
  * `list_requests`, `claim_request`, `answer_request`, `ask_question` and `list_replies` do (Slice 10,
  * rules 73 to 75): they ask the Yuriful running on the folder, by "Command line", and change no saved board.
+ * `undescribed`, `claim-images`, `describe-image` and `similar` go through `agentImages.ts`, as the tools
+ * `list_undescribed`, `claim_images`, `describe_image` and `find_similar` do (Slice 11, rule 76): they ask
+ * the Yuriful running on the folder, by "Command line".
  *
  * `mcp` serves the agent tools (`mcp.ts`) on standard input and output until the input ends, then
  * ends with code 0. A folder that is not Yuriful's is refused first, before a word of the protocol.
@@ -42,7 +47,9 @@ import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { createAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures } from './pinPictures.ts'
+import { agentImages } from './agentImages.ts'
 import { agentRequest } from './agentRequests.ts'
+import { IMAGE_CLAIM } from './readingTools.ts'
 import { liveContext, livePicture } from './liveReading.ts'
 import type { PictureAsk } from './liveReading.ts'
 import { serve } from './mcp.ts'
@@ -56,6 +63,7 @@ export const USAGE = [
   'running Yuriful to keep a proposal, which changes no board until the owner accepts it, and create-board asks',
   'it to make a new board. follow-up can edit untouched items on closed agent boards directly. claim, answer and',
   'ask keep their words beside the board and change nothing on it; any change to a board comes as a proposal.',
+  'claim-images and describe-image keep claims and agent descriptions with the images.',
   '',
   '  boards                          every board, most recently changed first',
   '  outline <board>                 a board\'s frames and what each holds',
@@ -97,6 +105,13 @@ export const USAGE = [
   '      --file <question.json>      a JSON file holding { "items", "words", "choices" }: items lists ids or',
   '                                  label codes, and choices the answers the owner can choose from',
   '  replies [<board>]               the owner\'s answers to the questions you asked, on a board or on every board',
+  '  undescribed                     whether the owner asks for image descriptions, and how many images are free to',
+  '                                  claim; needs Yuriful running, as all three below',
+  `  claim-images [<limit>]          claim images to describe for 15 minutes, ${IMAGE_CLAIM.default} unless told, at most ${IMAGE_CLAIM.max}; each with`,
+  '                                  its board and item, its asset and the path of its file to open in an image viewer',
+  '  describe-image <asset>          give the description of an image you claimed',
+  '      --file <answer.json>        a JSON file holding { "description" }',
+  '  similar <board> <item>          the pictures on any board that look like that picture, closest first',
   '  mcp                             the same readings as tools over the Model Context Protocol, for an agent\'s client to start',
   '',
   'A board is named by its file or its title. Put a name that holds spaces in quotes.',
@@ -112,7 +127,7 @@ export interface Io {
   output?: Writable
 }
 
-const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'create-board', 'requests', 'claim', 'answer', 'ask', 'replies', 'mcp'] as const
+const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'create-board', 'requests', 'claim', 'answer', 'ask', 'replies', 'undescribed', 'claim-images', 'describe-image', 'similar', 'mcp'] as const
 
 type Asked =
   | Reading
@@ -124,6 +139,16 @@ type Asked =
   | { command: 'proposals'; board?: string; all: boolean }
   | { command: 'create-board'; file: string }
   | RequestAsked
+  | ImageAsked
+
+/** What an image command asks for; these go through `agentImages.ts`. */
+type ImageAsked =
+  | { command: 'undescribed' }
+  | { command: 'claim-images'; limit?: number }
+  | { command: 'describe-image'; asset: string; file: string }
+  | { command: 'similar'; board: string; item: string }
+
+const isImage = (asked: Asked): asked is ImageAsked => ['undescribed', 'claim-images', 'describe-image', 'similar'].includes(asked.command)
 
 /** What a request command asks for; these go through `agentRequests.ts`. */
 type RequestAsked =
@@ -249,6 +274,43 @@ function requestOf(command: RequestAsked['command'], args: readonly string[]): R
   return { command, board: names[0]!, file: file! }
 }
 
+/** The words after an image command: a limit for `claim-images`, an asset and `--file` for `describe-image`, a board and item for `similar`. */
+function imageOf(command: ImageAsked['command'], args: readonly string[]): ImageAsked {
+  const names: string[] = []
+  let file: string | undefined
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (arg === '--file' && command === 'describe-image') {
+      const value = args[++i]
+      if (value === undefined) throw new Refusal(`${arg} needs a value.`)
+      file = value
+    } else if (arg.startsWith('--')) throw new Refusal(`${arg} is not an option of ${command}.`)
+    else names.push(arg)
+  }
+  switch (command) {
+    case 'undescribed':
+      if (names.length > 0) throw new Refusal('undescribed takes nothing after it.')
+      return { command }
+    case 'claim-images': {
+      if (names.length > 1) throw new Refusal('claim-images takes at most one number.')
+      if (names.length === 0) return { command }
+      const limit = /^\d{1,2}$/.test(names[0]!) ? Number(names[0]) : NaN
+      if (!(limit >= 1 && limit <= IMAGE_CLAIM.max)) throw new Refusal(`claim-images takes a number from 1 to ${IMAGE_CLAIM.max}.`)
+      return { command, limit }
+    }
+    case 'describe-image':
+      if (names.length === 0) throw new Refusal('describe-image needs the image’s asset, as claim-images gives it.')
+      if (names.length > 1) throw new Refusal('describe-image takes one asset.')
+      if (file === undefined || file === '') throw new Refusal('describe-image needs --file: a JSON file holding the description.')
+      return { command, asset: names[0]!, file }
+    case 'similar':
+      if (names.length === 0) throw new Refusal('similar needs a board: its file or its title.')
+      if (names.length === 1) throw new Refusal('similar needs a picture of the board: its id or label code.')
+      if (names.length > 2) throw new Refusal('similar takes a board and one picture. Put a name that holds spaces in quotes.')
+      return { command, board: names[0]!, item: names[1]! }
+  }
+}
+
 /** The JSON in a file a command names; refused when it cannot be read or is not JSON. */
 function jsonIn(file: string, holds: string): unknown {
   let text: string
@@ -320,6 +382,28 @@ function requestInput(asked: RequestAsked): Parameters<typeof agentRequest>[1] {
   }
 }
 
+/** The description in the file `describe-image` names, as the describe_image tool takes it. */
+function descriptionIn(file: string): string {
+  const shape = 'Write it as a JSON object: { "description": … }.'
+  const given = objectIn(file, 'the description of an image', shape)
+  if (typeof given.description !== 'string') throw new Refusal(`${file} needs "description" as a string. ${shape}`)
+  return given.description
+}
+
+/** What an image command asks `agentImages.ts` for; the file it names is read here. */
+function imageInput(asked: ImageAsked): Parameters<typeof agentImages>[1] {
+  switch (asked.command) {
+    case 'undescribed':
+      return { action: 'list' }
+    case 'claim-images':
+      return { action: 'claim', ...(asked.limit !== undefined && { limit: asked.limit }) }
+    case 'describe-image':
+      return { action: 'describe', asset: asked.asset, description: descriptionIn(asked.file) }
+    case 'similar':
+      return { action: 'similar', board: asked.board, item: asked.item }
+  }
+}
+
 /** The list of changes in the file `propose` names; refused when it cannot be read or is not a JSON list. */
 function changesIn(file: string): unknown[] {
   const changes = jsonIn(file, 'the list of changes, as the propose_changes tool takes them')
@@ -331,7 +415,7 @@ function changesIn(file: string): unknown[] {
 function parse(rest: readonly string[]): Asked {
   const [command, ...args] = rest
   if (!(COMMANDS as readonly string[]).includes(command!)) {
-    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, requests, claim, answer, ask, replies and mcp.`)
+    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar and mcp.`)
   }
   const c = command as (typeof COMMANDS)[number]
   if ((c === 'boards' || c === 'mcp' || c === 'live') && args.length > 0) throw new Refusal(`${c} takes nothing after it.`)
@@ -359,6 +443,11 @@ function parse(rest: readonly string[]): Asked {
     case 'answer':
     case 'ask':
       return requestOf(c, args)
+    case 'undescribed':
+    case 'claim-images':
+    case 'describe-image':
+    case 'similar':
+      return imageOf(c, args)
     case 'outline':
       return { command: c, board: args[0]! }
     case 'read':
@@ -427,10 +516,12 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     return 0
   }
 
-  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'create-board' || isRequest(asked)) {
+  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'create-board' || isRequest(asked) || isImage(asked)) {
     let result
     try {
-      result = isRequest(asked)
+      result = isImage(asked)
+        ? await agentImages(given!, imageInput(asked), { agent: 'Command line' })
+        : isRequest(asked)
         ? await agentRequest(given!, requestInput(asked), { agent: 'Command line' })
         : asked.command === 'proposals'
         ? await listProposals(given!, { ...(asked.board !== undefined && { board: asked.board }), state: asked.all ? 'all' : 'pending' })

@@ -44,10 +44,13 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
     const { frames } = readOutline({ ...given })
     const running = await findRunningVault(folder)
     if (!running) throw new Error('Start Yuriful on this folder to create a board.')
-    const sources = new Set(frames.flatMap(f => f.cards.flatMap(c => c.kind === 'image' ? [c.source] : [])))
+    const sources = new Map<string, string>()
+    for (const frame of frames) for (const c of frame.cards) {
+      if (c.kind === 'image' && !sources.get(c.source)) sources.set(c.source, c.description)
+    }
     const images: Record<string, DraftImage> = Object.create(null)
     const ready = []
-    for (const source of sources) {
+    for (const source of sources.keys()) {
       let image
       if (/^https?:\/\//i.test(source)) {
         const { bytes, name } = await fetchOutlineImage(source, 32 * 1024 * 1024)
@@ -64,7 +67,7 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
     }
     for (const { source, image } of ready) {
       const asset = newId()
-      const reply = await ask(running, 'PUT', `/api/assets/${asset}?board=${NEW_BOARD}`, uploadBody(image, asset), 'application/octet-stream', who.agent)
+      const reply = await ask(running, 'PUT', `/api/assets/${asset}?board=${NEW_BOARD}`, uploadBody(image, asset, /^https?:/i.test(source) ? source.split(/[?#]/)[0] : undefined, sources.get(source)), 'application/octet-stream', who.agent)
       if (!reply?.json.ok) throw new Error(String(reply?.json.detail ?? 'Yuriful could not store the picture.'))
       images[source] = { asset, width: image.info.width, height: image.info.height }
     }

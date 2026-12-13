@@ -274,6 +274,11 @@ export function listVaultBoardFiles(folder: string): string[] {
   return ownBoardFiles(folder)
 }
 
+/** A copied picture has both its original bytes and a Markdown companion (Slice 11). */
+export function withCompanions(files: readonly string[]) {
+  return files.flatMap(name => [name, name.replace(/\.[^.]+$/, '.md')]).sort()
+}
+
 export function listVaultAssets(folder: string): string[] {
   const dir = path.join(folder, 'assets')
   if (!fs.existsSync(dir)) return []

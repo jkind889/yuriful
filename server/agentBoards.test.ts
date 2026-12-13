@@ -106,6 +106,8 @@ it('keeps the original board, gives collisions separate files and ids, and drops
   if (!file.ok) throw Error(file.detail)
   expect(file.board.frames.map(f => f.layout)).toEqual(['masonry', 'column'])
   expect(file.board.objects[0]).toMatchObject({ type: 'image', agentDescription: 'Sun' })
+  const companion = fs.readdirSync(path.join(dir, 'assets')).find(name => name.startsWith('cover-') && name.endsWith('.md'))!
+  expect(fs.readFileSync(path.join(dir, 'assets', companion), 'utf8')).toContain('## Agent description\n\nSun')
   expect(file.board.objects[1]).toMatchObject({ captionOf: file.board.objects[0]!.id, text: 'Credit' })
   expect(file.board.wires?.[0]).toMatchObject({ fromFrameId: file.board.frames[0]!.id, toFrameId: file.board.frames[1]!.id })
   expect(await createAgentBoard(dir, { ...given, outline: '## Bad\n![Missing](no-such-photo.png)' }, who)).toMatchObject({ ok: false })

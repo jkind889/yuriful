@@ -57,8 +57,8 @@ const headLength = (boardFile: string): number => BOM.length + Buffer.byteLength
 export type Wanted = { kind: 'write'; text: string } | { kind: 'remove' } | { kind: 'leave' }
 
 /** Point 2: what the reading file of the board file `boardFile`, read as `read`, is to be. `assets`: the names in `assets/`. */
-export function wantedFor(boardFile: string, read: ReadBoardFile, assets: readonly string[]): Wanted {
-  if (read.ok) return { kind: 'write', text: markdownOf(boardFile, docOf(read.board), assets) }
+export function wantedFor(boardFile: string, read: ReadBoardFile, assets: readonly string[], folder?: string): Wanted {
+  if (read.ok) return { kind: 'write', text: markdownOf(boardFile, docOf(read.board), assets, folder) }
   // The newer Yuriful on the other computer wrote whatever reading file this board has.
   return read.reason === 'newer' ? { kind: 'leave' } : { kind: 'remove' }
 }
@@ -189,6 +189,8 @@ To read without opening files, from Yuriful's own folder:
     npm run --silent yuriful -- <this folder> find <words>
 
 With Yuriful running, create_board makes a new board from a Markdown outline. Use propose_changes for changes that should wait for approval. follow_up can change untouched items on a closed agent board directly.
+
+Use list_undescribed for the standing image request. Take a batch with claim_images, open each image locally and use describe_image with its asset id. Leave a picture undescribed if you cannot see it. find_similar returns related pictures across boards.
 
 Use list_requests to find questions, claim_request to take one and answer_request to reply. Link a proposal by its id. Ask a question with choices using ask_question, then check list_replies. Use read_item on a picture to see its pinned details.
 

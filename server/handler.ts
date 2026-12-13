@@ -25,6 +25,7 @@ import { agentName } from './liveHub.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
+import { imageAction } from './imageLibrary.ts'
 import { readAgentBoard } from './agentBoards.ts'
 import { readDraftBody, readOutcomesBody } from './proposals.ts'
 import { findInFolder } from './readingFolder.ts'
@@ -237,6 +238,24 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   }
   if (parts.length === 1 && parts[0] === 'vault') {
     if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
+  } else if (parts.length === 2 && parts[0] === 'images') {
+    const action = parts[1]!
+    const reading = method === 'GET' && action === 'details'
+    if (!reading && !only('POST')) return void req.resume()
+    try {
+      const input = reading ? {asset:url.searchParams.get('asset')} : JSON.parse((await readBody(req, 32 * 1024)).toString('utf8'))
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Choose a picture.')
+      if (action === 'details' && !reading) {
+        input.asset = url.searchParams.get('asset')
+        if (!('owner' in input)) throw Error('Give the words to save.')
+      }
+      const agent = req.headers.authorization ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : null
+      const answer = await imageAction(vault, action, input, agent, () => res.destroyed)
+      if (!res.destroyed) send(res, 200, {ok:true, ...answer})
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res,'This description is too long.')
+      if (!res.destroyed) send(res, 400, {ok:false, detail:e instanceof Error ? e.message : 'Could not open this picture.'})
+    }
   } else if (parts.length === 1 && parts[0] === 'agent-boards') {
     if (!only('POST')) return void req.resume()
     let input
@@ -449,7 +468,8 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
         return send(res, 400, { ok: false, error: 'bad-request', detail: 'An image comes after a line of JSON that says what it is.' })
       }
       const mine = Array.isArray(head.mine) ? head.mine.filter((m) => typeof m === 'string') : []
-      sendAnswer(res, await vault.putImage({ id: name, name: head.name, type: head.type, bytes: body.subarray(cut + 1) }, { base: head.base, mine, ids: head.ids, id: head.id }, board!))
+      sendAnswer(res, await vault.putImage({ id: name, name: head.name, type: head.type, source: typeof head.source === 'string' ? head.source : undefined,
+        agentDescription: req.headers.authorization && typeof head.agentDescription === 'string' ? head.agentDescription : undefined, bytes: body.subarray(cut + 1) }, { base: head.base, mine, ids: head.ids, id: head.id }, board!))
     }
   } else {
     send(res, 404, { ok: false, error: 'bad-request', detail: 'No such route.' })

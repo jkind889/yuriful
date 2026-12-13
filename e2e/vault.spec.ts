@@ -22,6 +22,7 @@ import {
   headerSaveFull,
   headerSaveStatus,
   listVaultAssets,
+  withCompanions,
   listVaultBoardFiles,
   ownBoardsOnly,
   readVaultBoard,
@@ -772,7 +773,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
       await expect(label).toHaveText('Train window.png')
       await expect(page.locator('.layers-list')).not.toContainText(reducedId(image.assetId))
       // Nothing was written again for it.
-      expect(listVaultAssets(vault.folder)).toEqual([file])
+      expect(listVaultAssets(vault.folder)).toEqual(withCompanions([file]))
       expect(errors).toEqual([])
     })
   })

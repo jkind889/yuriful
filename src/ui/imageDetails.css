@@ -1,0 +1,270 @@
+/* Image details (Slice 11): a side panel beside the inspector's column, like the proposals panel. */
+.overlays > .image-details {
+  top: 16px;
+  right: 260px; /* clear of the inspector and the layer list */
+  width: 300px;
+  max-width: calc(100% - 280px);
+  max-height: calc(100% - 84px); /* clear of the zoom controls */
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  z-index: 6;
+}
+.overlays > .image-details.beside-proposals {
+  right: 572px;
+}
+@media (max-width: 900px) {
+  /* No room for two panels beside the column: this one covers the proposals panel's place. */
+  .overlays > .image-details,
+  .overlays > .image-details.beside-proposals {
+    right: 260px;
+    max-width: calc(100% - 276px);
+    min-width: 200px;
+  }
+}
+
+.image-details-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.image-details-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.image-details-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.image-details-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+  font-size: 12px;
+}
+.image-details-body p {
+  margin: 0;
+}
+.image-details-quiet {
+  color: var(--muted);
+}
+.image-details-problem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+/* The main colours as one strip of paint chips, in the order the picture gives them. */
+.image-details-colours {
+  display: flex;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgb(29 34 48 / 0.08);
+}
+.image-details-colours li {
+  flex: 1;
+}
+
+.image-details-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  margin: 0;
+}
+.image-details-facts dt {
+  color: var(--muted);
+}
+.image-details-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.image-details-facts a {
+  color: var(--accent-strong);
+}
+
+.image-details-owner {
+  display: grid;
+  gap: 4px;
+}
+.image-details-owner label,
+.image-details-agent h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.image-details-owner textarea {
+  width: 100%;
+  min-height: 72px;
+  max-height: 240px;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.image-details-owner textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+.image-details-owner textarea:disabled {
+  background: var(--bg);
+  color: var(--muted);
+}
+.image-details-owner-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.owner-status {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.owner-failed {
+  color: var(--danger);
+}
+.owner-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.image-details-agent {
+  display: grid;
+  gap: 4px;
+}
+.image-details-agent p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.image-details-similar {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.similar-find {
+  justify-self: start;
+}
+.similar-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--muted);
+}
+.similar-bar {
+  grid-column: 1 / -1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent-soft);
+  overflow: hidden;
+}
+.similar-bar span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: similar-sweep 1.4s ease-in-out infinite;
+}
+@keyframes similar-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .similar-bar span {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+}
+
+.similar-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+.similar-match {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 4px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.similar-match:hover {
+  background: var(--bg);
+}
+.similar-match:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.similar-match img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--bg);
+}
+.similar-words {
+  display: grid;
+  min-width: 0;
+}
+.similar-name,
+.similar-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.similar-where {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* The inspector's button while the panel is open for this image. */
+.details-btn[aria-expanded='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+.image-details-owner-foot[hidden] {
+  display: none;
+}
