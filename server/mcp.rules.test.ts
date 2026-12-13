@@ -138,7 +138,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
     expect(exit.timedOut).toBe(false)
   }, 30_000)
 
-  it('Hints: every tool in tools/list but propose_changes carries annotations exactly { readOnlyHint: true, openWorldHint: false } (propose_changes: readOnlyHint false), and its name, description and inputSchema are TOOLS’s', async () => {
+  it('Hints: every tool in tools/list but propose_changes, follow_up and create_board carries annotations exactly { readOnlyHint: true, openWorldHint: false } (propose_changes: readOnlyHint false; create_board: readOnlyHint false, openWorldHint true), and its name, description and inputSchema are TOOLS’s', async () => {
     const dir = makeTempDir('yuriful-mcp-hint-')
     makeMcpVault(dir)
     const server = launchMcp(dir, 'process')
@@ -151,7 +151,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
     const wireTools = listRes.result.tools
     expect(Array.isArray(wireTools)).toBe(true)
     if (!Array.isArray(wireTools)) return
-    expect(wireTools).toHaveLength(9)
+    expect(wireTools).toHaveLength(11)
     expect(wireTools.map((t: unknown) => (isRecord(t) ? t.name : undefined))).toEqual(TOOLS.map((t) => t.name))
 
     for (const [i, expected] of TOOLS.entries()) {
@@ -160,7 +160,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
         name: expected.name,
         description: expected.description,
         inputSchema: expected.inputSchema,
-        annotations: { readOnlyHint: expected.name !== 'propose_changes', openWorldHint: false },
+        annotations: { readOnlyHint: expected.name !== 'propose_changes' && expected.name !== 'follow_up' && expected.name !== 'create_board', openWorldHint: expected.name === 'create_board' },
       })
     }
 
@@ -234,7 +234,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
     expect(exit.timedOut).toBe(false)
   }, 30_000)
 
-  it('R40: tools/call of a tool that is not one of the nine returns a result with isError true and the sentence callTool gives, not a protocol error', async () => {
+  it('R40: tools/call of a tool that is not one of the ten returns a result with isError true and the sentence callTool gives, not a protocol error', async () => {
     const dir = makeTempDir('yuriful-mcp-unknown-')
     makeMcpVault(dir)
     const server = launchMcp(dir)

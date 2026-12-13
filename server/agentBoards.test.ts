@@ -1,0 +1,155 @@
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
+import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
+import { createAgentBoard, readAgentBoard } from './agentBoards.ts'
+import { proposeChanges } from './agentProposals.ts'
+import { connectTab, makePng, startProposalServer } from './proposals.testkit.ts'
+import type { ProposalServer } from './proposals.testkit.ts'
+import { run } from './readingCommand.ts'
+import { createTempDir, removeDirQuietly, runInProcess } from './readingCommand.testkit.ts'
+import { callTool } from './readingTools.ts'
+import { historyKey, Vault } from './vault.ts'
+
+const running: ProposalServer[] = []
+afterEach(async () => {
+  for (const s of running.splice(0)) await s.close()
+})
+
+const who = { agent: 'Sleeve study', run: 'research_1' }
+const given = { title: 'Print', request: 'Compare these finishes', outline: '## Matte\nSoft light\n\n## Gloss\nSharp light' }
+
+it('creates through the CLI and adds a card through MCP with two separate run identities', async () => {
+  const server = await startProposalServer()
+  running.push(server)
+  const { dir, vault } = server
+  const file = path.join(dir, 'study.json')
+  fs.writeFileSync(file, JSON.stringify({ title: 'Missing outline' }))
+  expect(await runInProcess(run, [dir, 'create-board', '--file', file])).toMatchObject({ code: 1, out: '' })
+  expect(await callTool(dir, 'create_board', { ...given, outline: 'No frame' }, who)).toMatchObject({ isError: true })
+  expect((await vault.list()).boards.filter(r => !isOtherBoardFile(r.file))).toHaveLength(1)
+  fs.writeFileSync(file, JSON.stringify(given))
+  const created = await runInProcess(run, [dir, 'create-board', '--file', file])
+  expect(created).toMatchObject({ code: 0, err: '' })
+  const row = (await vault.list()).boards.find(r => r.title === given.title)!
+  expect(row.origin?.agent).toBe('Command line')
+  const changes = [{ kind: 'add-text', words: 'Texture', place: { in: 'Matte' } }]
+  const result = await callTool(dir, 'follow_up', { board: row.file, reason: 'Add detail', changes }, who)
+  expect(result.text).toContain('applied')
+  expect((await vault.history(row.file)).at(-1)?.author).toEqual({ kind: 'agent', name: who.agent, run: who.run })
+  fs.writeFileSync(file, JSON.stringify(changes))
+  const proposed = await runInProcess(run, [dir, 'follow-up', server.boardFile, '--reason', 'Add detail', '--file', file])
+  expect(proposed.code).toBe(1) // No Matte frame on the personal board.
+  fs.writeFileSync(file, JSON.stringify([{ kind: 'add-text', words: 'Texture' }]))
+  const pending = await runInProcess(run, [dir, 'follow-up', server.boardFile, '--reason', 'Add detail', '--file', file])
+  expect(pending.out).toContain('waits')
+  expect(await vault.load(server.boardFile)).toMatchObject({ rev: server.boardRev })
+})
+
+it('switches to a proposal if a tab connects while the direct save is staged', async () => {
+  const dir = createTempDir()
+  let opening = false
+  let open = false
+  const vault = await Vault.open(dir, { device: 'test', onStep(step) { if (opening && step === 'temp') open = true } })
+  try {
+    const { doc } = readAgentBoard(dir, { ...given, run: who.run, images: {} })
+    const created = await vault.createAgentBoard(doc, who.agent, given.request, who.run)
+    if (!created.ok) throw Error(created.error)
+    const row = (await vault.list()).boards.find(r => r.file === created.file)!
+    opening = true
+    const result = await vault.followUp(row.file, row.id!, { reason: 'One more', changes: [{ kind: 'add-text', words: 'Extra' }] }, who.agent, () => open)
+    expect(result).toMatchObject({ ok: true })
+    expect(await vault.load(row.file)).toMatchObject({ rev: created.rev })
+    expect((await vault.list()).boards.find(r => r.file === created.file)?.pending).toBe(1)
+  } finally {
+    vault.close()
+    removeDirQuietly(dir)
+  }
+})
+
+async function fixture() {
+  const server = await startProposalServer()
+  running.push(server)
+  const { dir, vault } = server
+  const result = await createAgentBoard(dir, given, who)
+  expect(result).toMatchObject({ ok: true })
+  const row = (await vault.list()).boards.find(r => r.title === given.title)!
+  const read = async () => {
+    const loaded = await vault.load(row.file)
+    if (loaded.state !== 'ok') throw Error(loaded.state)
+    const parsed = readBoardFile(loaded.text)
+    if (!parsed.ok) throw Error(parsed.detail)
+    return { ...parsed, rev: loaded.rev }
+  }
+  const follow = (changes: unknown[]) => proposeChanges(dir, { board: row.file, reason: 'Edit the draft', changes }, who, true)
+  return { server, dir, vault, row, read, follow }
+}
+
+it('keeps the original board, gives collisions separate files and ids, and drops attribution on a personal copy', async () => {
+  const { server, dir, vault, row, read } = await fixture()
+  const { meta, board } = await read()
+  expect(row.origin).toEqual({ ...who, at: expect.any(Number), request: given.request })
+  expect(meta.origin).toEqual(row.origin)
+  expect(board.frames.map(f => f.name)).toEqual(['Matte', 'Gloss'])
+  expect(board.frames[1]!.left).toBeGreaterThan(board.frames[0]!.left + board.frames[0]!.width)
+  expect(board.frames[0]!.top).toBe(board.frames[1]!.top)
+  expect((await vault.history(row.file))[0]?.author).toEqual({ kind: 'agent', name: who.agent, run: who.run })
+  const image = path.join(dir, 'cover.png')
+  fs.writeFileSync(image, makePng(40, 30))
+  const result = await createAgentBoard(dir, { ...given, outline: `## Cover\nlinks to: Notes\n![Sun](<${image.replaceAll('\\', '/')}>)\n*Credit*\n\n## Notes\nPaper` }, who)
+  expect(result).toMatchObject({ ok: true })
+  const other = (await vault.list()).boards.find(r => r.title === given.title && r.id !== row.id)!
+  expect(other.file).not.toBe(row.file)
+  const file = readBoardFile(fs.readFileSync(path.join(dir, 'boards', other.file), 'utf8'))
+  if (!file.ok) throw Error(file.detail)
+  expect(file.board.frames.map(f => f.layout)).toEqual(['masonry', 'column'])
+  expect(file.board.objects[0]).toMatchObject({ type: 'image', agentDescription: 'Sun' })
+  expect(file.board.objects[1]).toMatchObject({ captionOf: file.board.objects[0]!.id, text: 'Credit' })
+  expect(file.board.wires?.[0]).toMatchObject({ fromFrameId: file.board.frames[0]!.id, toFrameId: file.board.frames[1]!.id })
+  expect(await createAgentBoard(dir, { ...given, outline: '## Bad\n![Missing](no-such-photo.png)' }, who)).toMatchObject({ ok: false })
+  expect((await vault.list()).boards.filter(r => !isOtherBoardFile(r.file))).toHaveLength(3)
+  const duplicate = await vault.duplicate(row.file, row.id)
+  if (!duplicate.ok) throw Error(duplicate.error)
+  expect((await vault.list()).boards.find(r => r.file === duplicate.file)).not.toHaveProperty('origin')
+  expect(await vault.rename(row.file, 'Foil', row.id)).toMatchObject({ ok: true })
+  expect((await vault.list()).boards.find(r => r.id === row.id)?.origin).toEqual(row.origin)
+  expect(await vault.load(server.boardFile)).toMatchObject({ rev: server.boardRev })
+})
+
+it('separates edits by the actual person history and protects edits to a member through its frame', async () => {
+  const { row, vault, read, follow } = await fixture()
+  const { board, meta, rev } = await read()
+  const [first, second] = board.objects
+  const text = writeBoardFile({ ...board, objects: [{ ...first!, left: first!.left + 1 }, second!] }, meta)!
+  expect(await vault.save(row.file, { base: rev, text, rev: createHash('sha256').update(text).digest('hex') })).toMatchObject({ ok: true })
+  const result = await follow([{ kind: 'words', item: first!.id, words: 'Hidden' }, { kind: 'words', item: second!.id, words: 'Crisp' }])
+  expect(result).toMatchObject({ ok: true })
+  const saved = await read()
+  expect(saved.board.objects).toMatchObject([{ text: 'Soft light' }, { text: 'Crisp' }])
+  expect((await vault.history(row.file)).map(h => h.author.kind)).toEqual(['agent', 'person', 'agent'])
+  expect(await follow([{ kind: 'move', items: [board.frames[0]!.id], place: { below: board.frames[1]!.id } }])).toMatchObject({ ok: true })
+  expect((await read()).rev).toEqual(saved.rev)
+  expect((await vault.list()).boards.find(r => r.id === row.id)?.pending).toBe(2)
+})
+
+it('keeps explicit proposals, connected tabs, and boards without trustworthy history out of direct writes', async () => {
+  const { server, dir, row, vault, read, follow } = await fixture()
+  const { rev, board, meta } = await read()
+  const changes = [{ kind: 'words', item: board.objects[0]!.id, words: 'New words' }]
+  expect(await proposeChanges(dir, { board: row.file, reason: 'Compare', changes }, who)).toMatchObject({ ok: true })
+  const tab = await connectTab(server, row.file)
+  try {
+    expect(await follow(changes)).toMatchObject({ ok: true })
+    expect((await read()).rev).toBe(rev)
+  } finally {
+    tab.close()
+  }
+  await expect.poll(() => server.hub.hasBoard(row.file, meta.id)).toBe(false)
+  const history = path.join(dir, '.yuriful', 'local', vault.device, 'history', historyKey(meta.id) + '.jsonl')
+  fs.truncateSync(history)
+  expect(await follow(changes)).toMatchObject({ ok: true })
+  expect((await read()).rev).toBe(rev)
+  expect((await vault.list()).boards.find(r => r.id === row.id)?.pending).toBe(3)
+})

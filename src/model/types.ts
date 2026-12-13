@@ -53,6 +53,7 @@ export interface ImageRecord extends RecordBase {
   type: 'image'
   /** Key into the asset store; bytes are never inlined in the document. */
   assetId: string
+  agentDescription?: string
   scaleX: number
   scaleY: number
   /**

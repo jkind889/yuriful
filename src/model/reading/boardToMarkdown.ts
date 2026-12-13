@@ -109,7 +109,7 @@ function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | 
   const file = imageFiles.get(image.assetId) ?? null
   if (file === null) return ['*(image: file missing)*', anchorLine(image)]
   const path = `../assets/${file}`.replace(/\r\n|\r|\n/g, ' ').replace(/[\\<>]/g, '\\$&')
-  return [`![${escapeWords(imageNameOfFile(file))}](<${path}>)`, anchorLine(image)]
+  return [`![${escapeWords(image.agentDescription ?? imageNameOfFile(file))}](<${path}>)`, anchorLine(image)]
 }
 
 /** A board's title as the reading form names it: "Untitled board" stands in for one with no words. */

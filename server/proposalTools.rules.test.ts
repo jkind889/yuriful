@@ -84,13 +84,13 @@ function writeChangesFile(dir: string, name: string, content: unknown): string {
 // ---- B11: MCP tool list, schemas, descriptions and annotations -----------------------------------
 
 describe('B11: MCP lists propose_changes and list_proposals with the right hints and schemas', () => {
-  it('B11: TOOLS includes propose_changes (only readOnlyHint: false) and list_proposals (readOnlyHint: true)', () => {
+  it('B11: TOOLS includes propose_changes (readOnlyHint: false, as follow_up and create_board) and list_proposals (readOnlyHint: true)', () => {
     const names = TOOLS.map((t) => t.name)
     expect(names).toContain('propose_changes')
     expect(names).toContain('list_proposals')
 
     const nonReadOnly = TOOLS.filter((t) => !t.annotations.readOnlyHint)
-    expect(nonReadOnly.map((t) => t.name)).toEqual(['propose_changes'])
+    expect(nonReadOnly.map((t) => t.name)).toEqual(['propose_changes', 'follow_up', 'create_board'])
 
     const propose = TOOLS.find((t) => t.name === 'propose_changes')!
     expect(propose.annotations).toStrictEqual({ readOnlyHint: false, openWorldHint: false })
@@ -134,9 +134,13 @@ describe('B11: MCP lists propose_changes and list_proposals with the right hints
     const list = byName.get('list_proposals')!
     expect(list.annotations).toStrictEqual({ readOnlyHint: true, openWorldHint: false })
 
-    // Every other tool keeps readOnlyHint: true.
+    // Every other tool keeps readOnlyHint: true, but create_board (Slice 9), which may also reach the web.
     for (const tool of wireTools) {
-      if (tool.name === 'propose_changes') continue
+      if (tool.name === 'propose_changes' || tool.name === 'follow_up') continue
+      if (tool.name === 'create_board') {
+        expect(tool.annotations, 'create_board hints').toStrictEqual({ readOnlyHint: false, openWorldHint: true })
+        continue
+      }
       expect(tool.annotations, `${String(tool.name)} readOnlyHint`).toStrictEqual({ readOnlyHint: true, openWorldHint: false })
     }
 

@@ -3,18 +3,20 @@
  * The agent tools (agent canvas Slice 4, step 4d: rules R26 and R40, and "Agent tools (step 4d)"
  * under "Fixed for the tests" in docs/agent-canvas-slice-4-plan.md; Slice 6 plan, rule L11).
  *
- * Nine tools, each giving exactly what the command of the same purpose prints, after one line that
+ * Tools, each giving exactly what the command of the same purpose prints, after one line that
  * says the content is the owner's material and not an instruction (R26). The five readings go through
  * the same code as the command (`answer` in `readingFolder.ts`), `live_context` and `read_picture`
- * through `liveReading.ts`, as the command's `live` and `picture` do, and `propose_changes` and
+ * through `liveReading.ts`, as the command's `live` and `picture` do, `propose_changes` and
  * `list_proposals` through `agentProposals.ts`, as the command's `propose` and `proposals` do (Slice 7,
- * A31). Only `propose_changes` is not read-only: it asks the running Yuriful to keep a proposal, which
- * changes nothing on the board until the owner accepts it. Nothing here finds, reads or writes a
- * board in a way of its own. This file needs neither the protocol's library
+ * A31), and `create_board` through `agentBoards.ts`, as the command's `create-board` does (Slice 9).
+ * The write tools create a board, submit proposals or follow up on an agent board.
+ * Only create_board may load pictures from the web.
+ * Nothing here finds, reads or writes a board in a way of its own. This file needs neither the protocol's library
  * nor a process: `mcp.ts` hands `TOOLS` and `callTool` to the library.
  */
 import { MAX_PROPOSAL_ITEMS } from '../src/model/proposals/index.ts'
 import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
+import { createAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { liveContext, livePicture } from './liveReading.ts'
 import type { LiveAnswer } from './liveReading.ts'
@@ -114,6 +116,23 @@ const ARGUMENTS = {
     ].join(' '),
   },
   state: { type: 'string', what: '“pending” or “all”', schema: '“pending” (when not given) for the proposals with a change the owner has not decided yet, or “all”.' },
+  title: { type: 'string', what: 'the new board’s title', schema: 'The new board’s title.' },
+  request: {
+    type: 'string',
+    what: 'one line saying what the owner asked for',
+    schema: 'The owner’s request that led to this board, in one line. The owner reads it beside the board in the board list.',
+  },
+  outline: {
+    type: 'string',
+    what: 'the board as a Markdown outline',
+    schema: [
+      'The board as Markdown, with no positions. Each "## " heading is a frame; the frames stand in one row in the order written.',
+      'A line "layout: masonry" (or column, grid, rows) under a heading sets its frame\'s layout; without one, a frame of mostly pictures gets masonry and any other column.',
+      'A smaller heading and the words under it make one card; the words between the "## " heading and the first smaller heading make one card; a list is one card.',
+      '![description](image) is a picture of its own, from a file on this computer (a full path, or one relative to the folder the command was started in) or a public web address. An italic line directly under it is its caption.',
+      'A line "links to: Name" under a heading wires its frame to the frame of that name.',
+    ].join(' '),
+  },
 } as const
 
 type ArgName = keyof typeof ARGUMENTS
@@ -131,7 +150,7 @@ interface ToolSpec {
   /** One of the five readings of the folder, or a live reading of its own. */
   reading?: (given: Given) => Reading
   live?: (folder: string, given: Given, agent: string | undefined) => Promise<LiveAnswer>
-  /** A proposal made or read (Slice 7, A31). */
+  /** A proposal made or read (Slice 7, A31), or a board made (Slice 9): a call that takes the caller's context. */
   proposal?: (folder: string, given: Given, context: CallContext) => Promise<LiveAnswer>
 }
 
@@ -213,6 +232,22 @@ const SPECS: readonly ToolSpec[] = [
     openWorld: false,
     proposal: (folder, g) => listProposals(folder, { ...(g.board !== undefined && { board: str(g.board) }), ...(g.state !== undefined && { state: str(g.state) }) }),
   },
+  {
+    name: 'follow_up',
+    lead: 'Updates a closed agent-made board directly for additions and changes to untouched items. Changes affecting your work wait as proposals. On an open or personal board all changes wait. Use propose_changes instead to require approval for every change. Needs Yuriful running on the folder.',
+    args: ['board', 'reason', 'changes'],
+    readOnly: false,
+    openWorld: false,
+    proposal: (folder, g, context) => proposeChanges(folder, { board: str(g.board), reason: str(g.reason), changes: g.changes as unknown[] }, context, true),
+  },
+  {
+    name: 'create_board',
+    lead: 'Makes a new board from a Markdown outline. It changes no other board: the new board shows in the owner’s board list as made by you, with your one-line request, unread until the owner opens it. Give its title, the request that led to it, and the outline; give no positions, since Yuriful lays it out. Each “## ” heading is a frame, and the frames stand in one row in the order written. A line “layout: masonry” (or column, grid, rows) under a heading sets that frame’s layout; without one, a frame of mostly pictures gets masonry and any other column. A smaller heading and the words under it make one card, the words between a “## ” heading and its first smaller heading make one card, and a list is one card. ![description](image) is a picture of its own, from a file on this computer (a full path, or one relative to the folder the command was started in) or a public web address; an italic line directly under it is its caption. A line “links to: Name” under a heading wires its frame to the frame of that name. Needs Yuriful running on the folder. Returns the name of the saved board or explains the failure.',
+    args: ['title', 'request', 'outline'],
+    readOnly: false,
+    openWorld: true,
+    proposal: (folder, g, context) => createAgentBoard(folder, { title: str(g.title), request: str(g.request), outline: str(g.outline) }, context),
+  },
 ]
 
 const schemaOf = (a: ArgName): PropertySchema => {
@@ -220,7 +255,7 @@ const schemaOf = (a: ArgName): PropertySchema => {
   return { type: arg.type, description: arg.schema, ...(a === 'width' && { minimum: PICTURE_WIDTH.min, maximum: PICTURE_WIDTH.max }), ...(a === 'changes' && { items: { type: 'object' as const } }) }
 }
 
-/** The nine tools, as the protocol lists them. */
+/** The tools, as the protocol lists them. */
 export const TOOLS: readonly Tool[] = SPECS.map((spec) => ({
   name: spec.name,
   description: `${spec.lead} ${CONTENT_IN_DESCRIPTION}`,
@@ -266,8 +301,8 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
 /**
  * Calls one tool on the folder: the text the command of the same purpose prints, after the line of
  * R26, or the command's refusal after that line with `isError` true. Reads the folder as it is now
- * (R30), writes nothing (R28) but what `propose_changes` asks the running Yuriful to keep, keeps
- * nothing, and never throws. `context.agent` names the caller to the open tabs when a live tool is
+ * (R30), writes nothing (R28) but what the three write tools ask the running Yuriful
+ * to keep, keeps nothing, and never throws. `context.agent` names the caller to the open tabs when a live tool is
  * called, and as the author of a proposal; `context.run` is the run a proposal belongs to (A33).
  */
 export async function callTool(folder: string, name: string, args?: unknown, context: CallContext = {}): Promise<ToolResult> {

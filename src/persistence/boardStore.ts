@@ -136,6 +136,7 @@ export class UnstorableBoardError extends Error {
 
 /** Who made a recorded change to the board (agent canvas Slice 2 plan, rule 22). */
 export type EntryAuthor =
+  | { kind: 'agent'; name: string; run: string }
   | { kind: 'person'; device: string }
   | { kind: 'yuriful'; why: 'import' | 'duplicate' }
   | { kind: 'unrecorded' }

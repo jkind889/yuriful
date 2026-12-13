@@ -188,7 +188,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     expect(CONTENT_IN_DESCRIPTION).toBe(EXPECTED_CONTENT_IN_DESCRIPTION)
   })
 
-  it('R40, R26, L11, B11: TOOLS lists exactly the nine tools, read-only but for propose_changes, with descriptions ending in CONTENT_IN_DESCRIPTION and exact JSON Schemas', () => {
+  it('R40, R26, L11, B11: TOOLS lists exactly the eleven tools, read-only but for propose_changes, follow_up and create_board, with descriptions ending in CONTENT_IN_DESCRIPTION and exact JSON Schemas', () => {
     const expectedSpecs: Readonly<Record<string, readonly string[]>> = {
       list_boards: [],
       board_outline: ['board'],
@@ -199,6 +199,8 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       read_picture: ['target'],
       propose_changes: ['board', 'reason', 'changes'],
       list_proposals: [],
+      follow_up: ['board', 'reason', 'changes'],
+      create_board: ['title', 'request', 'outline'],
     }
     // L11: arguments a tool may be given, and the kind of each (every required one is a string but
     // propose_changes's changes, which is a list).
@@ -208,6 +210,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     }
     const requiredTypes: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       propose_changes: { changes: 'array' },
+      follow_up: { changes: 'array' },
     }
     const expectedNames = Object.keys(expectedSpecs)
 
@@ -217,7 +220,8 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     expect(new Set(names)).toEqual(new Set(expectedNames))
 
     // Nothing in the tool names or descriptions offers to write, rename, delete or change anything,
-    // but propose_changes, which asks the running Yuriful to keep a proposal (B11).
+    // but propose_changes, which asks the running Yuriful to keep a proposal (B11), and create_board,
+    // which asks it to make a new board (Slice 9).
     const mutationOffer =
       /\b(writes?\s+to|renames?|deletes?|overwrites?|mutates?|modif(?:y|ies)|edits?\s+(?:a|the)|creates?\s+(?:a|new)|saves?\s+(?:a|the)|changes?\s+(?:a|the))\b/i
 
@@ -234,7 +238,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       const lead = beforeNotice.trim()
       expect(lead.length, `${tool.name} has a non-empty description before the notice`).toBeGreaterThan(10)
       expect(lead.endsWith('.'), `${tool.name} description before the notice is a sentence`).toBe(true)
-      if (tool.name !== 'propose_changes') expect(lead, `${tool.name} description does not offer to mutate anything`).not.toMatch(mutationOffer)
+      if (tool.name !== 'propose_changes' && tool.name !== 'follow_up' && tool.name !== 'create_board') expect(lead, `${tool.name} description does not offer to mutate anything`).not.toMatch(mutationOffer)
 
       // inputSchema: JSON Schema object with exact `properties` and `required`.
       const schema = tool.inputSchema as unknown
@@ -278,12 +282,13 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
 })
 
 describe('Hints: each tool tells the client whether it only reads the folder, and that it reaches nothing outside it', () => {
-  it('every one of the nine tools but propose_changes carries annotations exactly { readOnlyHint: true, openWorldHint: false }, no other hint and no title', () => {
-    expect(TOOLS).toHaveLength(9)
+  it('every one of the eleven tools but propose_changes, follow_up and create_board carries annotations exactly { readOnlyHint: true, openWorldHint: false }, no other hint and no title', () => {
+    expect(TOOLS).toHaveLength(11)
     for (const tool of TOOLS) {
-      // B11: propose_changes alone is not read-only; it still reaches nothing outside the folder.
-      const readOnlyHint = tool.name !== 'propose_changes'
-      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint, openWorldHint: false })
+      // B11: propose_changes is not read-only; it still reaches nothing outside the folder. Slice 9:
+      // create_board is not read-only either, and may fetch a picture from a web address.
+      const readOnlyHint = tool.name !== 'propose_changes' && tool.name !== 'follow_up' && tool.name !== 'create_board'
+      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint, openWorldHint: tool.name === 'create_board' })
       expect(Object.keys(tool).sort(), `${tool.name} carries no field but name, description, inputSchema and annotations`).toEqual(
         ['annotations', 'description', 'inputSchema', 'name'],
       )

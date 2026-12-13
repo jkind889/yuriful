@@ -18,6 +18,8 @@
  * has gone since this store held it is looked for by its id ("For step 3c").
  */
 import type { TabBoard } from '../model/boardAddress.ts'
+import type { BoardOrigin } from '../model/boardFile.ts'
+import { markAgentBoardOpened } from './viewStore.ts'
 import { readBoardFile, writeBoardFile } from '../model/boardFile.ts'
 import { referencedAssetIds } from '../model/doc.ts'
 import { newId } from '../model/id.ts'
@@ -141,6 +143,7 @@ export class HttpBoardStore implements BoardStore {
   private readonly base: string
   private readonly headers: Record<string, string>
   private device: string | null = null
+  private origin?: BoardOrigin
   private boardId: string | null = null
   /** The id a new board is given; kept until a save of it succeeds, so a retry writes the same text. */
   private newBoardId: string | null = null
@@ -226,7 +229,7 @@ export class HttpBoardStore implements BoardStore {
     if (answer.state !== 'ok' || this.file !== file || this.last !== before || this.pending || !this.lastBoard) return null
     const key = foldCase(from)
     const expected: BoardState = { ...this.lastBoard, objects: this.lastBoard.objects.map((o) => (o.type === 'text' && o.noteFile !== undefined && foldCase(o.noteFile) === key ? { ...o, noteFile: to } : o)) }
-    const text = writeBoardFile(expected, { id: this.boardId, savedBy: answer.device })
+    const text = writeBoardFile(expected, { origin: this.origin, id: this.boardId, savedBy: answer.device })
     if (text === null || textRevision(text) !== answer.rev) return null
     this.last = { rev: answer.rev, canonical: answer.rev }
     this.lastBoard = expected
@@ -322,6 +325,7 @@ export class HttpBoardStore implements BoardStore {
       await this.fetchInfo()
       this.last = null
       this.lastBoard = null
+      this.origin = undefined
       this.boardId = null
       return null
     }
@@ -329,7 +333,8 @@ export class HttpBoardStore implements BoardStore {
     const read = readBoardFile(answer.text)
     if (!read.ok) throw read.reason === 'newer' ? new NewerBoardError() : new UnreadableBoardError()
     this.boardId = read.meta.id
-    const canonical = writeBoardFile(read.board, { id: read.meta.id, savedBy: answer.device })
+    this.origin = read.meta.origin
+    const canonical = writeBoardFile(read.board, { ...read.meta, savedBy: answer.device })
     this.last = { rev: answer.rev, canonical: canonical === null ? answer.rev : textRevision(canonical) }
     this.lastBoard = read.board
 
@@ -348,6 +353,7 @@ export class HttpBoardStore implements BoardStore {
     )
     // Rules 26 and 27: the view is this browser's own for this board, or the default.
     const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
+    if (this.origin && assets.size === answer.images.length) markAgentBoardOpened(read.meta.id)
     this.tell('opened')
     return { doc, assets, token: { kind: 'rev', rev: answer.rev } }
   }
@@ -364,7 +370,7 @@ export class HttpBoardStore implements BoardStore {
     const id = expected.kind === 'absent' ? (this.newBoardId ??= newId()) : (this.boardId ?? newId())
     // Rule 26: the view is kept in this browser, whatever happens to the save.
     this.views.set(id, doc.viewport)
-    const text = writeBoardFile(board, { id, savedBy: this.device ?? '' })
+    const text = writeBoardFile(board, { id, origin: this.origin, savedBy: this.device ?? '' })
     if (text === null) throw new UnstorableBoardError()
     const rev = textRevision(text)
     const base = expected.kind === 'rev' ? expected.rev : null
@@ -460,7 +466,7 @@ export class HttpBoardStore implements BoardStore {
     this.views.set(id, doc.viewport)
     const board = stateOf(doc)
     if ([...referencedAssetIds(board.objects)].some((assetId) => !this.held.has(assetId))) return false
-    const text = writeBoardFile(board, { id, savedBy: this.device })
+    const text = writeBoardFile(board, { id, origin: this.origin, savedBy: this.device })
     if (text === null) return false
     const rev = textRevision(text)
     if (rev === from.rev || rev === this.closing) return false

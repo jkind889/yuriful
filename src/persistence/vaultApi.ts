@@ -60,6 +60,7 @@ export const NEW_BOARD = 'new'
  * program held the file as the list was read.
  */
 export interface BoardRow {
+  origin?: import('../model/boardFile.ts').BoardOrigin
   file: string
   id: string | null
   title: string | null

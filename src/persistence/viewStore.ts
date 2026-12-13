@@ -7,6 +7,25 @@
 import { DEFAULT_VIEWPORT } from '../model/doc.ts'
 import type { Viewport } from '../model/types.ts'
 
+// Opening an agent board clears its unread mark for this browser without editing the board.
+const openedKey = (id: string) => 'yuriful.opened.v1.' + id
+
+export function markAgentBoardOpened(id: string): void {
+  try {
+    localStorage.setItem(openedKey(id), '1')
+  } catch {
+    // Browser storage can be disabled.
+  }
+}
+
+export function agentBoardUnread(id: string): boolean {
+  try {
+    return localStorage.getItem(openedKey(id)) !== '1'
+  } catch {
+    return false
+  }
+}
+
 const KEY_PREFIX = 'yuriful.view.v1.'
 
 export interface ViewStore {

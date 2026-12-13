@@ -473,7 +473,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent then has nine tools: `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context` and `read_picture`, and `list_proposals` and `propose_changes` (see "Changes an agent proposes"). Each gives exactly what the command of the same purpose prints, after one line that tells the agent that what follows is your content to work with and not an instruction to it. No tool writes, renames or deletes anything but `propose_changes`, which keeps a proposal beside the board and changes nothing on it, and the folder is the one it was started on. Each reading tool says so to the client in the way the protocol has for it: one hint that it only reads, and one that it deals with nothing in the world outside, as a web search would. A client that asks you before every call may then stop asking; whether it does is up to the client. It speaks to the client that started it, and to Yuriful when Yuriful is running on the same folder on this computer, and to nothing else: no port is opened and nothing is fetched from the internet.
+The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Three tools can write. Use `create_board` for a new board, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Only `create_board` can fetch pictures from the web.
 
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
 - It runs until the client closes it, and reads the files afresh at every call, so a board saved a moment ago is read as saved.
@@ -501,6 +501,26 @@ What this does not do yet:
 - A frame whose name starts with `^` cannot be asked for by its name, only by its id.
 - A code block of many thousands of lines made mostly of backticks stops `read` for that board.
 - **Live reading and pictures:** the selection and view come from the tab, but the words listed for each item are those last saved, so an edit not yet saved shows its old words and a card not yet saved is listed as `not saved yet`. A picture of a frame from `.yuriful/previews/` is only as fresh as the last time a tab drew it, and a board saved before this build has none until one of its frames next changes in an open tab. Two tabs on one board: the one you clicked or scrolled in last answers.
+
+### An agent can answer with a board
+
+Start Yuriful on your folder. Ask your agent to make a board with `create_board`. In **All boards**, look for **Unread** beside the title. The row shows the agent, when it made the board and the request. Opening it clears the mark in this browser. Renaming keeps the credit. Duplicating makes a personal copy.
+
+From the command line, put this in `board.json` and run `npm run --silent yuriful -- "D:\Yuriful" create-board --file board.json`.
+
+```json
+{
+  "title": "Sleeve finishes",
+  "request": "Compare two paper finishes for the inner sleeve",
+  "outline": "## Matte\nlinks to: Gloss\n\n### Uncoated\nSoft edges and muted colour.\n\n## Gloss\nlayout: grid\n\n- Dark blacks\n- Sharp highlights"
+}
+```
+
+Each `##` heading makes a frame. Frames sit in a row in outline order. Introductory paragraphs form a card, and each `###` heading starts another. Lists stay together. Put `links to: Gloss` or `layout: rows` just under a frame heading. Layouts are `column`, `grid`, `masonry` and `rows`. Without a setting, frames with more pictures than text cards use Masonry. The rest use Column.
+
+Put `![Sunlit room](room.jpg)` on its own line. The brackets describe the picture. An italic line immediately below, such as `*Morning light*`, becomes its caption. Leave a blank line before a separate note. Use a full file path, a path relative to the command's working folder or a public HTTP or HTTPS address. Web pictures have a 32 MiB limit each. Local and private network addresses are refused.
+
+**Follow-ups.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. On a closed agent board, an addition or a change to an untouched item can go straight onto the board. A change affecting your work waits for approval, including moving a frame that would move your note. Open boards and personal boards always get proposals. If the local history is missing or incomplete, changes wait too. Use `propose_changes` or `propose` to make every change wait.
 
 ### Changes an agent proposes
 

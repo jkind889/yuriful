@@ -70,6 +70,7 @@ export function linkNotes(vault: { onNoteEvent(listener: (event: NoteWatchEvent)
 }
 
 export interface LiveHub {
+  hasBoard(file: string, id: string): boolean
   /** Answers an upgrade to `/api/live`; false for any other address, which is left to whoever else listens. */
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean
   /** What the tab used most recently shows. `agent`: who asks, pulsing every tab's header. */
@@ -252,6 +253,10 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
       if (role === 'tab' && !url.searchParams.get('board')) return void refuseUpgrade(socket, 400, 'A tab names the board it has open.'), true
       wss.handleUpgrade(req, socket, head, (ws) => accept(ws, url))
       return true
+    },
+
+    hasBoard(file, id) {
+      return [...tabs.values()].some(tab => tab.board === file || tab.context?.boardFile === file || tab.context?.boardId === id)
     },
 
     context(agent) {

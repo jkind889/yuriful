@@ -103,6 +103,7 @@ import { NoteWatcher } from './noteWatcher.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
 import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
 import type { PreviewEntry, PreviewType } from './previews.ts'
+import { directChanges } from './agentFollowUp.ts'
 import { draftProposal, ProposalStore } from './proposals.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 import { docOf } from './readingFolder.ts'
@@ -858,6 +859,56 @@ export class Vault {
     return { ok: true, proposals, images }
   }
 
+  /** Only this path can stamp the first operation as an agent. A tab's SaveRequest cannot do so. */
+  createAgentBoard(doc: BoardDoc, agent: string, request: string, run: string): Promise<SaveAnswer> {
+    return this.serialNew(async () => {
+      const at = this.now()
+      const meta = { id: this.freeId(), savedBy: this.device, origin: { agent, request, run, at } }
+      const text = writeBoardFile(doc, meta)
+      const back = text && readBoardFile(text)
+      if (!text || !back || !back.ok || diffBoards(doc, back.board).length) {
+        return { ok: false, error: 'unstorable', detail: 'Check the outline. Saving would change its contents.' } as const
+      }
+      return this.saveNow(null, { base: null, text, rev: sha256(text), at }, undefined, undefined, { author: { kind: 'agent', name: agent, run } })
+    })
+  }
+
+  /** Check ownership and write in the same per-board queue as a tab save. */
+  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean): Promise<ProposalDraftAnswer> {
+    const slot = this.slot(file)
+    return this.serial(slot, async (): Promise<ProposalDraftAnswer> => {
+      const cur = await this.refresh(slot, id)
+      if (cur.kind === 'other' || cur.kind === 'none') return { ok: false, error: 'not-found', detail: 'The board changed. Read it again.' }
+      if (cur.kind === 'busy' || !cur.read.ok || !cur.read.meta.origin || isOpen()) return this.propose(file, draft, agent)
+      const { meta, board } = cur.read
+      const doc = docOf(board)
+      const checked = draftProposal(this.folder, { id, doc, rev: cur.rev }, draft, agent, this.now())
+      if (!checked.ok) return { ok: false, error: 'invalid-draft', refusals: checked.refusals }
+      let direct
+      try {
+        const history = readHistory(this.folder, this.device, file)
+        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal)
+      } catch {
+        // A missing or damaged history grants no direct editing rights.
+        return this.propose(file, draft, agent)
+      }
+      if (!direct || isOpen()) return this.propose(file, draft, agent)
+      const text = writeBoardFile(direct.board, { ...meta, savedBy: this.device })
+      if (!text) return this.propose(file, draft, agent)
+      const { proposal } = direct
+      const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, isOpen })
+      if (!saved.ok && saved.error === 'conflict' && isOpen()) return this.propose(file, draft, agent)
+      if (!saved.ok) return { ok: false, error: 'bad-request', detail: 'The board could not be updated. Check it before trying again.' }
+      try {
+        const stored = await this.proposalStore.create(proposal)
+        if (stored.ok) return { ok: true, proposal }
+      } catch {
+        // The board is already saved. Never suggest repeating additions that succeeded.
+      }
+      return { ok: false, error: 'bad-request', detail: 'The direct edits were saved, but the proposal record was not. Read the board before sending any remaining changes.' }
+    })
+  }
+
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
   async propose(file: string, draft: ProposalDraftRequest, agent: string): Promise<ProposalDraftAnswer> {
     const board = await this.proposalBoard(file)
@@ -923,7 +974,7 @@ export class Vault {
       if (!bytes) continue
       const read = readBoardFile(bytes.toString('utf8'))
       // P11: how many of the board's proposals still wait on a decision.
-      rows.push(read.ok ? { file, id: read.meta.id, title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id) } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
+      rows.push(read.ok ? { file, id: read.meta.id, ...(read.meta.origin && { origin: read.meta.origin }), title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id) } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
     }
     rows.sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
     const deleted: DeletedRow[] = this.binEntries().map(({ entry, at, file }) => {
@@ -1059,7 +1110,7 @@ export class Vault {
       if (!read.ok) return Vault.GONE
       const next = normalizeTitle(title)
       if (next === read.board.title) return { ok: true, file: slot.file }
-      const text = writeBoardFile({ ...read.board, title: next }, { id: read.meta.id, savedBy: this.device })
+      const text = writeBoardFile({ ...read.board, title: next }, { ...read.meta, savedBy: this.device })
       if (text === null) return { ok: false, error: 'unstorable', detail: 'This title cannot be stored.' }
       const answer = await this.saveNow(slot, { base: rev, rev: sha256(text), text }, found.cur)
       if (answer.ok) return { ok: true, file: answer.file }
@@ -1476,7 +1527,7 @@ export class Vault {
   }
 
   /** A save, to the board of `slot`, or to a new board file when `slot` is null. `known`: the board file as just read in this turn of the slot's line. */
-  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void): Promise<SaveAnswer> {
+  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void, agent?: { author: Extract<EntryAuthor, { kind: 'agent' }>; isOpen?: () => boolean }): Promise<SaveAnswer> {
     const bad = (detail: string): SaveAnswer => ({ ok: false, error: 'bad-request', detail })
     const mine = Array.isArray(req.mine) ? req.mine.filter(isRev) : []
     if ((req.base !== null && typeof req.base !== 'string') || !isRev(req.rev)) return bad('A save names the revision it expects as a SHA-256 hash.')
@@ -1516,7 +1567,7 @@ export class Vault {
       ;({ board, meta } = read)
       text = req.text
     } else {
-      const written = applied && fromBase ? writeBoardFile(applied, { id: fromBase.meta.id, savedBy: this.device }) : null
+      const written = applied && fromBase ? writeBoardFile(applied, { ...fromBase.meta, savedBy: this.device }) : null
       const read = written !== null && sha256(written) === req.rev ? readBoardFile(written) : null
       if (!read?.ok || written === null) return { ok: false, error: 'need-board' }
       ;({ board, meta } = read)
@@ -1549,6 +1600,7 @@ export class Vault {
       // the check (a sync tool holding the file while it writes another computer's version) is never
       // replaced. The save is refused as a conflict and the board that arrived is recorded.
       const unchanged = (): boolean | null => {
+        if (agent?.isOpen?.()) return false
         try {
           const bytes = readOrNull(full)
           return bytes !== null && sha256(bytes) === cur.rev
@@ -1609,7 +1661,7 @@ export class Vault {
       if (check && diffBoards(check, board).length === 0) ops = given
     }
     ops ??= diffBoards(end, board)
-    const author: EntryAuthor = req.author?.kind === 'yuriful' && req.author.why === 'import' ? { kind: 'yuriful', why: 'import' } : { kind: 'person', device: this.device }
+    const author: EntryAuthor = agent?.author ?? (req.author?.kind === 'yuriful' && req.author.why === 'import' ? { kind: 'yuriful', why: 'import' } : { kind: 'person', device: this.device })
     const at = typeof req.at === 'number' && Number.isFinite(req.at) ? req.at : this.now()
     const recorded = ops.length > 0 && this.append(hist, { at, author, rev: req.rev, ops }, board)
     await this.step('history')
@@ -1794,7 +1846,7 @@ export class Vault {
       const { board, meta } = cur.read
       const ids = new Set(board.objects.filter(names).map((o) => o.id))
       if (ids.size === 0) continue
-      const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: to } : o)) }, { id: meta.id, savedBy: this.device })
+      const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: to } : o)) }, { ...meta, savedBy: this.device })
       if (text === null) return { ok: false, refusal: { ok: false, error: 'cannot-write', reason: 'other', place: `${this.name}/boards/${file}`, code: 'BOARD_UPDATE_FAILED', message: `${file} cannot be written with the new name.` } }
       plan.push({ slot, cur, text, ids })
     }
@@ -1828,7 +1880,7 @@ export class Vault {
         const cur = await this.refresh(slot)
         if (cur.kind !== 'file' || !cur.read.ok) continue
         const { board, meta } = cur.read
-        const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: from } : o)) }, { id: meta.id, savedBy: this.device })
+        const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: from } : o)) }, { ...meta, savedBy: this.device })
         if (text !== null) await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text }, cur)
       } catch (e) {
         console.error(`Yuriful could not put back the note cards of ${slot.file}:`, e)

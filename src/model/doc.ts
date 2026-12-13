@@ -127,7 +127,7 @@ export function parseObject(raw: unknown, reading: Reading = 'load'): ObjectReco
   if (type === 'image') {
     const { assetId, scaleX, scaleY } = raw
     if (!isStr(assetId) || !isNum(scaleX) || !isNum(scaleY) || scaleX === 0 || scaleY === 0) return null
-    return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...cropOf(raw), ...sourceSizeOf(raw), ...lockOf(raw), ...itemLayoutOf(raw) }
+    return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...(isStr(raw.agentDescription) && raw.agentDescription && { agentDescription: raw.agentDescription }), ...cropOf(raw), ...sourceSizeOf(raw), ...lockOf(raw), ...itemLayoutOf(raw) }
   }
   if (type === 'text') {
     const { text, fontSize, width, minHeight } = raw

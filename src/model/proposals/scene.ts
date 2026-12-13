@@ -307,8 +307,8 @@ export class Scene {
   }
 
   /** Arranges every layout frame a row changed (Y20), in board order, and forgets them. */
-  settle(): void {
-    for (const f of this.frames) if (this.touched.has(f.id) && keepsArranged(f)) this.arrangeFrame(f)
+  settle(all = false): void {
+    for (const f of this.frames) if ((all || this.touched.has(f.id)) && keepsArranged(f)) this.arrangeFrame(f)
     this.touched.clear()
   }
 

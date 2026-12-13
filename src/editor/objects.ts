@@ -16,6 +16,7 @@ interface Meta {
   id: string
   kind: 'image' | 'text' | 'frame'
   assetId?: string
+  agentDescription?: string
   /** Content only: the frame that owns it. */
   frameId?: string
   /** Frames only. */
@@ -366,7 +367,7 @@ export function createProxy(rec: ObjectRecord, getImage: (assetId: string) => HT
       height: crop?.height ?? natural.height,
     })
     proxy.setControlsVisibility({ ml: false, mr: false, mt: false, mb: false })
-    meta.set(proxy, { id: rec.id, kind: 'image', assetId: rec.assetId, ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec) })
+    meta.set(proxy, { id: rec.id, kind: 'image', assetId: rec.assetId, ...(rec.agentDescription && { agentDescription: rec.agentDescription }), ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec) })
     proxyImage.set(proxy, { natural, cropX: crop?.x ?? 0, cropY: crop?.y ?? 0 })
     applyLockFlags(proxy, 'image', rec.locked === true)
     return proxy
@@ -511,6 +512,7 @@ export function toRecord(obj: FabricObject): ObjectRecord | null {
     ...base,
     type: 'image',
     assetId: m.assetId,
+    ...(m.agentDescription && { agentDescription: m.agentDescription }),
     scaleX: roundPositive(sx, 5),
     scaleY: roundPositive(sy, 5),
     ...(crop && { crop }),
@@ -560,6 +562,7 @@ export function setImageElement(img: FabricObject, assetId: string, el: HTMLImag
   const m = meta.get(img)
   if (!m || m.kind !== 'image' || !proxyImage.has(img)) return
   // A new data object tells the scene layer to draw the new picture.
+  if (m.assetId !== assetId) delete m.agentDescription
   m.assetId = assetId
   const natural = naturalSizeOf(el)
   proxyImage.set(img, { natural, cropX: 0, cropY: 0 })

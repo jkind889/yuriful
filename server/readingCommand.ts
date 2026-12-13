@@ -6,7 +6,8 @@
  *
  *   npm run --silent yuriful -- <folder> boards | outline <board> | read <board> [<frame or card>] | find <words…>
  *                                        | live | picture <target> [--board <board>] [--no-labels] [--width <n>] [--out <file>]
- *                                        | propose <board> --reason <line> --file <changes.json> | proposals [<board>] [--all] | mcp
+ *                                        | propose <board> --reason <line> --file <changes.json> | proposals [<board>] [--all]
+ *                                        | create-board --file <board.json> | mcp
  *
  * Started by `yuriful.mjs`, which loads this file through Vite as `vault.mjs` loads `command.ts`.
  * Node only.
@@ -21,6 +22,9 @@
  * `propose` and `proposals` go through `agentProposals.ts`, as the tools `propose_changes` and
  * `list_proposals` do (Slice 7, A31): `propose` asks the Yuriful running on the folder to keep a
  * proposal, by "Command line", each call a run of its own (A33); `proposals` reads the folder.
+ * `create-board` goes through `agentBoards.ts`, as the tool `create_board` does (Slice 9): it asks the
+ * Yuriful running on the folder to make a new board, by "Command line", from the title, request and
+ * outline its JSON file holds.
  *
  * `mcp` serves the agent tools (`mcp.ts`) on standard input and output until the input ends, then
  * ends with code 0. A folder that is not Yuriful's is refused first, before a word of the protocol.
@@ -30,6 +34,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
+import { createAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { liveContext, livePicture } from './liveReading.ts'
 import type { PictureAsk } from './liveReading.ts'
@@ -40,8 +45,9 @@ import type { Reading } from './readingFolder.ts'
 export const USAGE = [
   'Usage: npm run --silent yuriful -- <folder> <command>',
   '',
-  'Reads a Yuriful folder and prints Markdown. It changes nothing in the folder, except that propose asks the',
-  'running Yuriful to keep a proposal, which changes no board until the owner accepts it.',
+  'Reads a Yuriful folder and prints Markdown. Three commands can write. propose asks the',
+  'running Yuriful to keep a proposal, which changes no board until the owner accepts it, and create-board asks',
+  'it to make a new board. follow-up can edit untouched items on closed agent boards directly.',
   '',
   '  boards                          every board, most recently changed first',
   '  outline <board>                 a board\'s frames and what each holds',
@@ -62,8 +68,17 @@ export const USAGE = [
   '  propose <board>                 propose changes for the owner to accept or reject; needs Yuriful running',
   '      --reason <line>             one line saying why, at most 200 characters',
   '      --file <changes.json>       a JSON file holding the list of changes, as the propose_changes tool takes them',
+  '  follow-up <board>               same options as propose. Applies eligible changes and proposes the rest',
   '  proposals [<board>]             the proposals waiting on a board, or on every board, with each change\'s state',
   '      --all                       decided ones too',
+  '  create-board                    make a new board from a Markdown outline; needs Yuriful running',
+  '      --file <board.json>         a JSON file holding { "title", "request", "outline" }, as the create_board tool',
+  '                                  takes them: the request in one line; in the outline each "## " heading is a',
+  '                                  frame, "layout: masonry" (or column, grid, rows) under it sets its layout, a',
+  '                                  smaller heading with its words or a list is one card, ![description](image) is',
+  '                                  a picture from a file (a full path, or relative to the folder you run this in)',
+  '                                  or a public web address, an italic line under it its caption, and',
+  '                                  "links to: Name" wires the frame to the frame of that name',
   '  mcp                             the same readings as tools over the Model Context Protocol, for an agent\'s client to start',
   '',
   'A board is named by its file or its title. Put a name that holds spaces in quotes.',
@@ -79,7 +94,7 @@ export interface Io {
   output?: Writable
 }
 
-const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'mcp'] as const
+const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'create-board', 'mcp'] as const
 
 type Asked =
   | Reading
@@ -87,7 +102,9 @@ type Asked =
   | { command: 'live' }
   | { command: 'picture'; ask: PictureAsk; out?: string }
   | { command: 'propose'; board: string; reason: string; file: string }
+  | { command: 'follow-up'; board: string; reason: string; file: string }
   | { command: 'proposals'; board?: string; all: boolean }
+  | { command: 'create-board'; file: string }
 
 /** The query of `find`: its words joined with spaces; one that holds a space, and no quote of its own, is put in quotes. */
 const queryOf = (words: readonly string[]) => words.map((w) => (/\s/.test(w) && !/["“”]/.test(w) ? `"${w}"` : w)).join(' ')
@@ -120,7 +137,7 @@ function pictureOf(args: readonly string[]): Asked {
 }
 
 /** The words after `propose`: its board, its reason and the file of its changes. */
-function proposeOf(args: readonly string[]): Asked {
+function proposeOf(args: readonly string[], command: 'propose' | 'follow-up'): Asked {
   let board: string | undefined
   let reason: string | undefined
   let file: string | undefined
@@ -131,14 +148,14 @@ function proposeOf(args: readonly string[]): Asked {
       if (value === undefined) throw new Refusal(`${arg} needs a value.`)
       if (arg === '--reason') reason = value
       else file = value
-    } else if (arg.startsWith('--')) throw new Refusal(`${arg} is not an option of propose.`)
+    } else if (arg.startsWith('--')) throw new Refusal(`${arg} is not an option of ${command}.`)
     else if (board === undefined) board = arg
-    else throw new Refusal('propose takes one board. Put a name that holds spaces in quotes.')
+    else throw new Refusal(`${command} takes one board. Put a name that holds spaces in quotes.`)
   }
-  if (board === undefined) throw new Refusal('propose needs a board: its file or its title.')
-  if (reason === undefined) throw new Refusal('propose needs --reason: one line saying why.')
-  if (file === undefined || file === '') throw new Refusal('propose needs --file: a JSON file holding the list of changes.')
-  return { command: 'propose', board, reason, file }
+  if (board === undefined) throw new Refusal(`${command} needs a board: its file or its title.`)
+  if (reason === undefined) throw new Refusal(`${command} needs --reason: one line saying why.`)
+  if (file === undefined || file === '') throw new Refusal(`${command} needs --file: a JSON file holding the list of changes.`)
+  return { command, board, reason, file }
 }
 
 /** The words after `proposals`: a board, or none for every board, and `--all`. */
@@ -154,8 +171,24 @@ function proposalsOf(args: readonly string[]): Asked {
   return { command: 'proposals', ...(board !== undefined && { board }), all }
 }
 
-/** The list of changes in the file `propose` names; refused when it cannot be read or is not a JSON list. */
-function changesIn(file: string): unknown[] {
+/** The words after `create-board`: the file of the new board. */
+function createBoardOf(args: readonly string[]): Asked {
+  let file: string | undefined
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (arg === '--file') {
+      const value = args[++i]
+      if (value === undefined) throw new Refusal(`${arg} needs a value.`)
+      file = value
+    } else if (arg.startsWith('--')) throw new Refusal(`${arg} is not an option of create-board.`)
+    else throw new Refusal('create-board takes nothing but --file: a JSON file holding the title, the request and the outline.')
+  }
+  if (file === undefined || file === '') throw new Refusal('create-board needs --file: a JSON file holding the title, the request and the outline.')
+  return { command: 'create-board', file }
+}
+
+/** The JSON in a file a command names; refused when it cannot be read or is not JSON. */
+function jsonIn(file: string, holds: string): unknown {
   let text: string
   try {
     text = fs.readFileSync(path.resolve(file), 'utf8')
@@ -163,12 +196,28 @@ function changesIn(file: string): unknown[] {
     const code = (e as NodeJS.ErrnoException).code
     throw new Refusal(code === 'ENOENT' || code === 'ENOTDIR' ? `${file} was not found.` : `${file} could not be read.`)
   }
-  let changes: unknown
   try {
-    changes = JSON.parse(text)
+    return JSON.parse(text)
   } catch {
-    throw new Refusal(`${file} is not JSON. It holds the list of changes, as the propose_changes tool takes them.`)
+    throw new Refusal(`${file} is not JSON. It holds ${holds}.`)
   }
+}
+
+/** The title, request and outline in the file `create-board` names; refused unless it is a JSON object holding the three as strings. */
+function boardIn(file: string): { title: string; request: string; outline: string } {
+  const board = jsonIn(file, 'the title, the request and the outline, as the create_board tool takes them')
+  const shape = 'Write them as a JSON object: { "title": …, "request": …, "outline": … }.'
+  if (typeof board !== 'object' || board === null || Array.isArray(board)) throw new Refusal(`${file} does not hold a board. ${shape}`)
+  const given = board as Record<string, unknown>
+  for (const key of ['title', 'request', 'outline'] as const) {
+    if (typeof given[key] !== 'string') throw new Refusal(`${file} needs "${key}" as a string. ${shape}`)
+  }
+  return { title: given.title as string, request: given.request as string, outline: given.outline as string }
+}
+
+/** The list of changes in the file `propose` names; refused when it cannot be read or is not a JSON list. */
+function changesIn(file: string): unknown[] {
+  const changes = jsonIn(file, 'the list of changes, as the propose_changes tool takes them')
   if (!Array.isArray(changes)) throw new Refusal(`${file} does not hold a list of changes. Write them as a JSON list: [ { "kind": … }, … ].`)
   return changes
 }
@@ -177,7 +226,7 @@ function changesIn(file: string): unknown[] {
 function parse(rest: readonly string[]): Asked {
   const [command, ...args] = rest
   if (!(COMMANDS as readonly string[]).includes(command!)) {
-    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals and mcp.`)
+    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board and mcp.`)
   }
   const c = command as (typeof COMMANDS)[number]
   if ((c === 'boards' || c === 'mcp' || c === 'live') && args.length > 0) throw new Refusal(`${c} takes nothing after it.`)
@@ -193,9 +242,12 @@ function parse(rest: readonly string[]): Asked {
     case 'picture':
       return pictureOf(args)
     case 'propose':
-      return proposeOf(args)
+    case 'follow-up':
+      return proposeOf(args, c)
     case 'proposals':
       return proposalsOf(args)
+    case 'create-board':
+      return createBoardOf(args)
     case 'outline':
       return { command: c, board: args[0]! }
     case 'read':
@@ -264,12 +316,14 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     return 0
   }
 
-  if (asked.command === 'propose' || asked.command === 'proposals') {
+  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'create-board') {
     let result
     try {
       result = asked.command === 'proposals'
         ? await listProposals(given!, { ...(asked.board !== undefined && { board: asked.board }), state: asked.all ? 'all' : 'pending' })
-        : await proposeChanges(given!, { board: asked.board, reason: asked.reason, changes: changesIn(asked.file) }, { agent: 'Command line' })
+        : asked.command === 'create-board'
+          ? await createAgentBoard(given!, boardIn(asked.file), { agent: 'Command line' })
+          : await proposeChanges(given!, { board: asked.board, reason: asked.reason, changes: changesIn(asked.file) }, { agent: 'Command line' }, asked.command === 'follow-up')
     } catch (e) {
       if (!(e instanceof Refusal)) throw e
       result = { ok: false as const, sentence: e.message }
