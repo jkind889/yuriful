@@ -1961,11 +1961,17 @@ test('P1, P2, Q1 and copy-and-paste rules through the real clipboard: quote/numb
   await select('First', 2, 'Third', 2)
   await expect.poll(async () => { const e = await editedText(page); return [e?.start, e?.end] }).toEqual([2, 8])
   await page.keyboard.press('Control+x')
-  await expect.poll(async () => (await editedText(page))?.value).toBe('Fiird\nFourth\nnested')
+  // Observe the cut on disk so the original fixture cannot satisfy the paste check.
+  await storedWhen(page, d => byId(d, 't').text === 'Fiird\nFourth\nnested')
   await page.keyboard.press('Control+v')
   await expect.poll(async () => (await editedText(page))?.value).toBe('First\nThird\nFourth\nnested')
   await page.keyboard.press('Escape')
-  const done = await storedWhen(page, (d) => byId(d, 'r').text === 'Revi!ew' && byId(d, 'codeDest').text === 'Revnoteiew' && byId(d, 'lr').blocks !== undefined)
+  const done = await storedWhen(page, d =>
+    byId(d, 't').text === 'First\nThird\nFourth\nnested' &&
+    byId(d, 'r').text === 'Revi!ew' &&
+    byId(d, 'codeDest').text === 'Revnoteiew' &&
+    byId(d, 'lr').blocks !== undefined,
+  )
   expect(byId(done, 'q').blocks).toEqual(quoted)
   expect(byId(done, 'n').blocks).toEqual(numberedLines)
   expect(byId(done, 'codeDest').blocks).toBeUndefined()

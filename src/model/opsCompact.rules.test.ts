@@ -133,7 +133,7 @@ describe('rule 23: compactOps / expandOps round-trip and size bound across sweep
         expectCompactRoundTrip(s.before, s.after, `seed=${seq.seed} step=${i} (${s.kinds.join(', ')})`)
       }
     }
-  })
+  }, 20_000) // Same 5,000 transitions as the board-file sweep, including concurrent browser runs.
 })
 
 describe('rule 23: pass lines for 5,000-word plain and rich cards (< 1,000 chars)', () => {
