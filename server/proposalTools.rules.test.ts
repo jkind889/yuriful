@@ -4,7 +4,7 @@
  * Rules for the proposal MCP tools and CLI commands (agent canvas Slice 7, Step 7b: rules B11 to B18
  * and B20 tool/CLI half; plan rules A31 to A33, A35, decisions 1 and 2, spec rules 14, 34, 50, 82, P2, P12).
  *
- * Exercises only outside seams: `TOOLS`, `callTool`, real MCP stdio child processes (`startMcpServer`),
+ * Exercises only outside seams: `TOOLS`, `callTool`, MCP streams (`startMcpServer`),
  * the CLI `run` / `USAGE` / `spawnYuriful`, and files on disk.
  */
 import fs from 'node:fs'
@@ -50,8 +50,8 @@ function makeTemp(prefix = 'yuriful-propose-files-'): string {
   return dir
 }
 
-function launchMcp(folder: string): McpProcess {
-  const proc = startMcpServer(folder)
+function launchMcp(folder: string, mode: 'streams' | 'process' = 'streams'): McpProcess {
+  const proc = startMcpServer(folder, mode)
   mcps.push(proc)
   return proc
 }
@@ -112,7 +112,7 @@ describe('B11: MCP lists propose_changes and list_proposals with the right hints
     expect(list.inputSchema.properties.state?.type).toBe('string')
   })
 
-  it('B11: tools/list over real MCP stdio exposes propose_changes and list_proposals with matching annotations and schemas', async () => {
+  it('B11: tools/list over MCP streams exposes propose_changes and list_proposals with matching annotations and schemas', async () => {
     const srv = await start()
     const mcp = launchMcp(srv.dir)
     await mcp.initialize()
@@ -648,7 +648,7 @@ describe('B17: runs and author names across MCP sessions and command-line calls'
 
     // MCP Session 2: client "Claude Code", one proposal.
     srv.advanceClock(1000)
-    const mcp2 = launchMcp(srv.dir)
+    const mcp2 = launchMcp(srv.dir, 'process')
     await initializeMcpWithName(mcp2, 'Claude Code')
     const call3 = await mcp2.request('tools/call', {
       name: 'propose_changes',

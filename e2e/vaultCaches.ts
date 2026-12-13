@@ -1,5 +1,5 @@
 /**
- * The Vite cache folders of the Yuriful servers the browser tests start (`npm run vault`).
+ * The Vite cache folders of the Yuriful servers the browser tests start (`node server/vault.mjs`).
  *
  * Several workers start servers at the same moment. Sharing one cache (`.vite/vault`), one server would
  * replace the optimised dependencies while another was serving them: a server failing to start with

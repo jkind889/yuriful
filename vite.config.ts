@@ -18,6 +18,8 @@ export default defineConfig({
   // (worktrees, a reviewer's copy) would otherwise rebuild each other's dependency cache while their
   // dev servers run, and pages then fail to load. `server/command.ts` keeps the vault's beside it.
   cacheDir: '.vite/dev',
+  // The Node compile cache alone can add thousands of files to each new vault watcher.
+  server: { watch: { ignored: ['**/.vite/**'] } },
   build: {
     // Fabric.js alone is about a quarter of the bundle; a single chunk is fine for a desktop editor. The
     // editor also imports ProseMirror and the whole text engine (the scene layer, live editing),

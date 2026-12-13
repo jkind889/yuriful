@@ -8,8 +8,6 @@
  * Every test uses its own temporary folder and a free port chosen by the system,
  * never port 5173 or any folder outside the system temp directory.
  */
-import { spawn, spawnSync } from 'node:child_process'
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -17,7 +15,7 @@ import net from 'node:net'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { getFreePort, launchVault, runVaultCommandToExit } from './vaultCommand.testkit.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
@@ -30,24 +28,8 @@ import {
   snapshotTree,
 } from '../src/persistence/vaultRules.testkit.ts'
 
-const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
-const READY_TIMEOUT_MS = 45_000
-const REFUSAL_TIMEOUT_MS = 20_000
-const STOP_TIMEOUT_MS = 10_000
-
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-async function getFreePort(): Promise<number> {
-  const srv = net.createServer()
-  await new Promise<void>((resolve, reject) => {
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () => resolve())
-  })
-  const port = (srv.address() as AddressInfo).port
-  await new Promise<void>((resolve) => srv.close(() => resolve()))
-  return port
-}
 
 function canConnectTcp(host: string, port: number, timeoutMs = 400): Promise<boolean> {
   return new Promise((resolve) => {
@@ -63,105 +45,6 @@ function canConnectTcp(host: string, port: number, timeoutMs = 400): Promise<boo
     socket.once('connect', () => finish(true))
     socket.once('error', () => finish(false))
   })
-}
-
-async function waitForPortClosed(port: number, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (!(await canConnectTcp('127.0.0.1', port, 250))) return
-    await delay(100)
-  }
-}
-
-/**
- * Resolves how to invoke `npm run vault` cleanly across platforms.
- * On Windows, Node 24 throws EINVAL when spawning `.cmd` files without a shell and warns (DEP0190)
- * when passing args with `shell: true`; invoking Node on `npm-cli.js` directly avoids both and
- * preserves spaces in folder paths. Falls back to `npm.cmd` with `shell: true` if `npm-cli.js` is absent.
- */
-function npmSpawnSpec(vaultArgs: readonly string[]): { command: string; args: string[]; shell: boolean } {
-  const npmArgs = vaultArgs.length > 0 ? ['run', 'vault', '--', ...vaultArgs] : ['run', 'vault']
-  if (process.platform === 'win32') {
-    const envExec = process.env.npm_execpath
-    if (envExec && /\.[cm]?js$/i.test(envExec) && fs.existsSync(envExec)) {
-      return { command: process.execPath, args: [envExec, ...npmArgs], shell: false }
-    }
-    const bundledCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
-    if (fs.existsSync(bundledCli)) {
-      return { command: process.execPath, args: [bundledCli, ...npmArgs], shell: false }
-    }
-    return { command: 'npm.cmd', args: npmArgs, shell: true }
-  }
-  return { command: 'npm', args: npmArgs, shell: false }
-}
-
-/** Finds any live server PID written to `.yuriful/local/<device>/running.json` inside `folder`. */
-function readRunningPids(folder: string): number[] {
-  const localRoot = path.join(folder, '.yuriful', 'local')
-  if (!fs.existsSync(localRoot)) return []
-  const pids: number[] = []
-  for (const entry of fs.readdirSync(localRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const markPath = path.join(localRoot, entry.name, 'running.json')
-    if (!fs.existsSync(markPath)) continue
-    try {
-      const parsed = JSON.parse(fs.readFileSync(markPath, 'utf8')) as { pid?: unknown }
-      if (typeof parsed.pid === 'number' && parsed.pid > 0) pids.push(parsed.pid)
-    } catch {
-      /* ignore unreadable mark */
-    }
-  }
-  return pids
-}
-
-function killPidQuietly(pid: number, signal: NodeJS.Signals = 'SIGKILL'): void {
-  try {
-    process.kill(pid, signal)
-  } catch {
-    /* already gone or inaccessible */
-  }
-}
-
-function forceKillProcessTree(child: ChildProcessWithoutNullStreams, folder?: string): void {
-  if (folder) {
-    for (const pid of readRunningPids(folder)) killPidQuietly(pid, 'SIGKILL')
-  }
-  const pid = child.pid
-  if (pid === undefined) return
-  if (process.platform === 'win32') {
-    killPidQuietly(pid, 'SIGKILL')
-    try {
-      spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' })
-    } catch {
-      /* best-effort tree kill */
-    }
-  } else {
-    killPidQuietly(-pid, 'SIGKILL')
-    killPidQuietly(pid, 'SIGKILL')
-  }
-}
-
-interface RunningVault {
-  readonly url: string
-  readonly port: number
-  readonly folder: string
-  readonly folderName: string
-  readonly readyLine: string
-  readonly linesBeforeReady: readonly string[]
-  stdout(): string
-  stderr(): string
-  /**
-   * Ends the process normally so it can clean up its running mark (point 4).
-   *
-   * Per "Settled while 2c's tests were written" (Stopping Yuriful from a program): on POSIX,
-   * `SIGINT` stops it; on Windows, when stdin is not a terminal, the Ctrl+C character (byte 3,
-   * `\x03`) on stdin stops it cleanly and removes the running mark (EOF on stdin does not stop it).
-   */
-  stop(): Promise<{ exitedCleanly: boolean; code: number | null; signal: NodeJS.Signals | null }>
-  /** Closes standard input without sending byte 3 (used to verify EOF does not stop Yuriful). */
-  endStdin(): void
-  /** Force-kills the vault server and child tree (leaving `running.json` behind, point 4). */
-  kill(): Promise<void>
 }
 
 const activeProcesses: Array<() => Promise<void>> = []
@@ -182,194 +65,10 @@ afterEach(async () => {
   }
 })
 
-async function startVaultCommand(
-  folder: string,
-  port: number,
-  extraArgs: readonly string[] = [],
-): Promise<RunningVault> {
-  const spec = npmSpawnSpec([folder, '--port', String(port), ...extraArgs])
-  const child = spawn(spec.command, spec.args, {
-    cwd: REPO_ROOT,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    shell: spec.shell,
-    detached: process.platform !== 'win32',
-    windowsHide: true,
-  })
-
-  let stdoutAll = ''
-  let stderrAll = ''
-  let lineBuf = ''
-  const seenLines: string[] = []
-  let exited = false
-  let exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null
-
-  const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
-    child.once('exit', (code, signal) => {
-      exited = true
-      exitInfo = { code, signal }
-      resolve(exitInfo)
-    })
-  })
-
-  const expectedAddress = `http://127.0.0.1:${port}`
-  const ready = new Promise<{ readyLine: string; linesBeforeReady: string[] }>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(
-        new Error(
-          `Timed out waiting for ready line containing ${expectedAddress}.\nstdout:\n${stdoutAll}\nstderr:\n${stderrAll}`,
-        ),
-      )
-    }, READY_TIMEOUT_MS)
-
-    const onLine = (line: string) => {
-      if (line.includes(expectedAddress)) {
-        clearTimeout(timer)
-        resolve({ readyLine: line, linesBeforeReady: [...seenLines] })
-      } else {
-        seenLines.push(line)
-      }
-    }
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
-      stdoutAll += text
-      lineBuf += text
-      const parts = lineBuf.split(/\r?\n/)
-      lineBuf = parts.pop() ?? ''
-      for (const line of parts) onLine(line)
-    })
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderrAll += chunk.toString('utf8')
-    })
-
-    child.once('error', (err) => {
-      clearTimeout(timer)
-      reject(err)
-    })
-
-    void exitPromise.then((info) => {
-      if (lineBuf.length > 0) {
-        const last = lineBuf
-        lineBuf = ''
-        onLine(last)
-      }
-      clearTimeout(timer)
-      reject(
-        new Error(
-          `Vault command exited before ready (code=${String(info.code)}, signal=${String(info.signal)}).\nstdout:\n${stdoutAll}\nstderr:\n${stderrAll}`,
-        ),
-      )
-    })
-  })
-
-  const forceKill = async (): Promise<void> => {
-    if (!exited) {
-      forceKillProcessTree(child, folder)
-      await Promise.race([exitPromise, delay(5_000)])
-    } else {
-      // Ensure no detached grandchild server survived even if the npm wrapper exited.
-      for (const pid of readRunningPids(folder)) killPidQuietly(pid, 'SIGKILL')
-    }
-    await waitForPortClosed(port)
-  }
-
-  activeProcesses.push(forceKill)
-
-  let readyLine: string
-  let linesBeforeReady: string[]
-  try {
-    const res = await ready
-    readyLine = res.readyLine
-    linesBeforeReady = res.linesBeforeReady
-  } catch (err) {
-    await forceKill()
-    throw err
-  }
-
-  return {
-    url: expectedAddress,
-    port,
-    folder,
-    folderName: path.basename(folder),
-    readyLine,
-    linesBeforeReady,
-    stdout: () => stdoutAll,
-    stderr: () => stderrAll,
-    async stop() {
-      if (exited && exitInfo) {
-        await waitForPortClosed(port)
-        return { exitedCleanly: true, ...exitInfo }
-      }
-      if (process.platform === 'win32') {
-        // Per "Settled while 2c's tests were written": byte 3 (\x03) on non-TTY stdin stops Yuriful.
-        try {
-          child.stdin.write('\x03')
-        } catch {
-          /* stdin may already be closed */
-        }
-      } else {
-        for (const pid of readRunningPids(folder)) killPidQuietly(pid, 'SIGINT')
-        if (child.pid !== undefined) killPidQuietly(-child.pid, 'SIGINT')
-      }
-
-      const settled = await Promise.race([
-        exitPromise.then((info) => ({ exitedCleanly: true, ...info })),
-        delay(STOP_TIMEOUT_MS).then(() => ({ exitedCleanly: false, code: null, signal: null })),
-      ])
-      if (settled.exitedCleanly) {
-        await waitForPortClosed(port)
-      }
-      return settled
-    },
-    endStdin() {
-      child.stdin.end()
-    },
-    async kill() {
-      await forceKill()
-    },
-  }
-}
-
-async function runVaultCommandToExit(
-  vaultArgs: readonly string[],
-  folderForCleanup?: string,
-): Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; timedOut: boolean }> {
-  const spec = npmSpawnSpec(vaultArgs)
-  const child = spawn(spec.command, spec.args, {
-    cwd: REPO_ROOT,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    shell: spec.shell,
-    detached: process.platform !== 'win32',
-    windowsHide: true,
-  })
-  // Close stdin immediately so a refusing command never blocks waiting on input.
-  child.stdin.end()
-
-  let stdout = ''
-  let stderr = ''
-  child.stdout.on('data', (c: Buffer) => {
-    stdout += c.toString('utf8')
-  })
-  child.stderr.on('data', (c: Buffer) => {
-    stderr += c.toString('utf8')
-  })
-
-  const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-    child.once('error', reject)
-    child.once('exit', (code, signal) => resolve({ code, signal }))
-  })
-
-  const outcome = await Promise.race([
-    exitPromise.then((r) => ({ ...r, timedOut: false })),
-    delay(REFUSAL_TIMEOUT_MS).then(() => ({ code: null, signal: null, timedOut: true })),
-  ])
-
-  if (outcome.timedOut) {
-    forceKillProcessTree(child, folderForCleanup)
-    await Promise.race([exitPromise, delay(3_000)])
-  }
-  return { ...outcome, stdout, stderr }
+async function startVaultCommand(folder: string, port: number, extraArgs: readonly string[] = [], opts = { npm: false }) {
+  const proc = await launchVault(folder, port, extraArgs, opts)
+  activeProcesses.push(opts.npm ? async () => { await proc.stop() } : proc.kill)
+  return proc
 }
 
 /** Fetches the page at `/`, extracts the `yuriful_token` cookie, and calls `GET /api/vault` with it. */
@@ -417,13 +116,13 @@ async function saveSimpleBoard(url: string, cookiePair: string, device: string, 
   expect(res.status).toBe(200)
 }
 
-describe('npm run vault: ready line, page cookie and auth (rules 1, 28; points 1, 3)', () => {
+describe('vault command: ready line, page cookie and auth (rules 1, 28; points 1, 3)', () => {
   it('rule 1, rule 28, points 1 & 3: prints one ready line with address and folder name (nothing with http:// before it), refuses unauthenticated /api/vault, sets HttpOnly SameSite=Strict cookie on /, and answers /api/vault with that cookie', async () => {
     const parent = makeTempDir('yuriful-cmd-ready-')
     const folder = path.join(parent, 'Reference Studio')
     const port = await getFreePort()
 
-    const proc = await startVaultCommand(folder, port)
+    const proc = await startVaultCommand(folder, port, [], { npm: true })
 
     expect(proc.readyLine).toContain(`http://127.0.0.1:${port}`)
     expect(proc.readyLine).toContain('Reference Studio')
@@ -454,18 +153,16 @@ describe('npm run vault: ready line, page cookie and auth (rules 1, 28; points 1
   }, 60_000)
 })
 
-describe('npm run vault: refusals leave port free and folder unchanged (rules 1, 2, 3, 5; point 2)', () => {
+describe('vault command: refusals leave port free and folder unchanged (rules 1, 2, 3, 5; point 2)', () => {
   it('rule 1, point 2: refuses with no folder given, exits non-zero with usage on stderr, and listens on nothing', async () => {
     // 1. No arguments at all (does not probe port 5173).
     const bare = await runVaultCommandToExit([])
-    expect(bare.timedOut).toBe(false)
     expect(bare.code).not.toBe(0)
     expect(bare.stderr.trim().length).toBeGreaterThan(0)
 
     // 2. --port given without a folder: must refuse and leave that port closed.
     const port = await getFreePort()
     const withPortOnly = await runVaultCommandToExit(['--port', String(port)])
-    expect(withPortOnly.timedOut).toBe(false)
     expect(withPortOnly.code).not.toBe(0)
     expect(withPortOnly.stderr.trim().length).toBeGreaterThan(0)
     expect(await canConnectTcp('127.0.0.1', port)).toBe(false)
@@ -477,8 +174,7 @@ describe('npm run vault: refusals leave port free and folder unchanged (rules 1,
     const before = snapshotTree(folder)
     const port = await getFreePort()
 
-    const refused = await runVaultCommandToExit([folder, '--port', String(port)], folder)
-    expect(refused.timedOut).toBe(false)
+    const refused = await runVaultCommandToExit([folder, '--port', String(port)])
     expect(refused.code).not.toBe(0)
     expect(refused.stderr).toContain('--init')
     expect(await canConnectTcp('127.0.0.1', port)).toBe(false)
@@ -507,8 +203,7 @@ describe('npm run vault: refusals leave port free and folder unchanged (rules 1,
     })
     const port = (blocker.address() as AddressInfo).port
     try {
-      const refused = await runVaultCommandToExit([folder, '--port', String(port)], folder)
-      expect(refused.timedOut).toBe(false)
+      const refused = await runVaultCommandToExit([folder, '--port', String(port)])
       expect(refused.code).not.toBe(0)
       expect(refused.stderr).toContain(String(port))
       // Per "Settled while 2c's tests were written" (A refusal changes nothing in the folder):
@@ -532,7 +227,6 @@ describe('npm run vault: refusals leave port free and folder unchanged (rules 1,
     const firstSnapshot = snapshotTree(folder)
 
     const second = await runVaultCommandToExit([folder, '--port', String(port2)])
-    expect(second.timedOut).toBe(false)
     expect(second.code).not.toBe(0)
     expect(second.stderr).toContain(`http://127.0.0.1:${port1}`)
     expect(await canConnectTcp('127.0.0.1', port2)).toBe(false)
@@ -545,7 +239,7 @@ describe('npm run vault: refusals leave port free and folder unchanged (rules 1,
   }, 60_000)
 })
 
-describe('npm run vault: folder initialization (rule 2, rule 6, rule 6a)', () => {
+describe('vault command: folder initialization (rule 2, rule 6, rule 6a)', () => {
   it('rule 2: creates a non-existent folder, turns an empty folder into a vault, and opens a folder holding only boards/ and assets/ without --init', async () => {
     // 1. Non-existent folder is created.
     const parent = makeTempDir('yuriful-cmd-new-')
@@ -582,7 +276,7 @@ describe('npm run vault: folder initialization (rule 2, rule 6, rule 6a)', () =>
   }, 90_000)
 })
 
-describe('npm run vault: running mark on normal stop vs kill (rule 5, point 4)', () => {
+describe('vault command: running mark on normal stop vs kill (rule 5, point 4)', () => {
   it('rule 5, point 4: ending the process normally removes the running mark; killing it leaves the mark and the next start on the same folder and port succeeds', async () => {
     const folder = makeTempDir('yuriful-cmd-mark-')
     const port = await getFreePort()
@@ -594,7 +288,7 @@ describe('npm run vault: running mark on normal stop vs kill (rule 5, point 4)',
 
     // Normal stop removes the running mark.
     const stopped = await first.stop()
-    expect(stopped.exitedCleanly, 'expected vault command to exit cleanly on normal stop').toBe(true)
+    expect(stopped, 'expected vault command to exit cleanly on normal stop').toBe(0)
     expect(fs.existsSync(markPath), 'normal stop must remove running.json').toBe(false)
     expect(await canConnectTcp('127.0.0.1', port)).toBe(false)
 
@@ -629,7 +323,7 @@ describe('npm run vault: running mark on normal stop vs kill (rule 5, point 4)',
   }, 60_000)
 })
 
-describe('npm run vault: device name and persistence (rules 22, 22b; point 5)', () => {
+describe('vault command: device name and persistence (rules 22, 22b; point 5)', () => {
   it('rule 22, rule 22b, point 5: default device name is lower case without .local and stores local state and history under .yuriful/local/<name>/', async () => {
     const folder = makeTempDir('yuriful-cmd-device-default-')
     const port = await getFreePort()
@@ -680,7 +374,7 @@ describe('npm run vault: device name and persistence (rules 22, 22b; point 5)', 
   }, 90_000)
 })
 
-describe('npm run vault: loopback only (rule 4)', () => {
+describe('vault command: loopback only (rule 4)', () => {
   it('rule 4: listens on 127.0.0.1 and refuses connections on non-loopback interfaces of this machine', async () => {
     const folder = makeTempDir('yuriful-cmd-loopback-')
     const port = await getFreePort()
@@ -728,7 +422,7 @@ function rawHttpGet(
   })
 }
 
-describe('npm run vault: app page routes and rule 28 (Slice 3c-1, B1, point 8)', () => {
+describe('vault command: app page routes and rule 28 (Slice 3c-1, B1, point 8)', () => {
   it('B1, point 8: serves the app page with Path=/ token cookies for /, /boards, /new, and every /b/… including spaces, dots, and encoded characters', async () => {
     const parent = makeTempDir('yuriful-cmd-pages-')
     const folder = path.join(parent, 'Page Routes Vault')

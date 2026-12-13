@@ -8,7 +8,9 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { PassThrough } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
+import { run } from './readingCommand.ts'
 import { REPO_ROOT, YURIFUL_MJS } from './readingCommand.testkit.ts'
 
 export interface JsonRpcError {
@@ -88,22 +90,46 @@ function forceKillTree(child: ChildProcessWithoutNullStreams): void {
   }
 }
 
-/**
- * Starts `node server/yuriful.mjs <folder> mcp` as a real child process with piped stdio.
- * Captures every byte of stdout and stderr and parses newline-delimited JSON-RPC responses by hand.
- */
-export function startMcpServer(folder: string): McpProcess {
+type Exit = { code: number | null; signal: NodeJS.Signals | null }
+
+// Tool behaviour uses the CLI's own streams. Keep real pipes for process exit,
+// clean stdout, and the live connection between two processes.
+function streamSession(folder: string) {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const stderr = new PassThrough()
+  const closed = run([folder, 'mcp'], {
+    input: stdin, output: stdout,
+    out: (text) => stdout.write(text),
+    err: (text) => stderr.write(text),
+  }).then((code): Exit => ({ code, signal: null }))
+  return { stdin, stdout, stderr, closed, kill: () => stdin.end() }
+}
+
+function processSession(folder: string) {
   const child = spawn(process.execPath, [YURIFUL_MJS, folder, 'mcp'], {
     cwd: REPO_ROOT,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   })
 
-  // Prevent unhandled EPIPE errors if the child exits while stdin is written to.
-  child.stdin.on('error', () => {
-    /* exit handler rejects pending requests with full diagnostics */
+  const closed = new Promise<Exit>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', (code, signal) => resolve({ code, signal }))
   })
+  child.stdin.on('error', () => { /* the close handler reports early exits */ })
+  return {
+    stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, closed,
+    kill: () => {
+      child.stdin.destroy()
+      forceKillTree(child)
+    },
+  }
+}
 
+/** Parse newline-delimited JSON-RPC identically for either transport. */
+export function startMcpServer(folder: string, mode: 'process' | 'streams' = 'process'): McpProcess {
+  const session = mode === 'process' ? processSession(folder) : streamSession(folder)
   const outChunks: Buffer[] = []
   const errChunks: Buffer[] = []
   const stdoutLines: string[] = []
@@ -157,7 +183,7 @@ export function startMcpServer(folder: string): McpProcess {
     }
   }
 
-  child.stdout.on('data', (chunk: Buffer) => {
+  session.stdout.on('data', (chunk: Buffer) => {
     outChunks.push(chunk)
     lineBuffer += decoder.write(chunk)
     let newlineAt = lineBuffer.indexOf('\n')
@@ -169,25 +195,22 @@ export function startMcpServer(folder: string): McpProcess {
     }
   })
 
-  child.stderr.on('data', (chunk: Buffer) => {
+  session.stderr.on('data', (chunk: Buffer) => {
     errChunks.push(chunk)
   })
 
-  const exitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-    child.once('error', (err) => {
-      exited = true
-      rejectAllPending(`Failed to spawn mcp server: ${err.message}`)
-      reject(err)
-    })
-    child.once('close', (code, signal) => {
-      exited = true
-      exitResult = { code, signal }
-      const tail = lineBuffer + decoder.end()
-      lineBuffer = ''
-      if (tail.length > 0) handleCompleteLine(tail)
-      rejectAllPending(`MCP server exited early (code=${String(code)}, signal=${String(signal)})`)
-      resolve(exitResult)
-    })
+  const exitPromise = session.closed.then((result) => {
+    exited = true
+    exitResult = result
+    const tail = lineBuffer + decoder.end()
+    lineBuffer = ''
+    if (tail.length > 0) handleCompleteLine(tail)
+    rejectAllPending(`MCP server exited early (code=${String(result.code)}, signal=${String(result.signal)})`)
+    return result
+  }, (err: Error) => {
+    exited = true
+    rejectAllPending(`MCP server failed: ${err.message}`)
+    throw err
   })
   // Prevent Node unhandledRejection if the child fails to spawn before waitForExit/kill attaches.
   exitPromise.catch(() => undefined)
@@ -198,7 +221,7 @@ export function startMcpServer(folder: string): McpProcess {
         `Cannot write to exited MCP server (code=${String(exitResult?.code)}, stderr=${JSON.stringify(getRawStderr())})`,
       )
     }
-    child.stdin.write(`${JSON.stringify(message)}\n`, 'utf8')
+    session.stdin.write(`${JSON.stringify(message)}\n`, 'utf8')
   }
 
   const request = (method: string, params?: Record<string, unknown>, timeoutMs = 20_000): Promise<JsonRpcResponse> => {
@@ -269,8 +292,8 @@ export function startMcpServer(folder: string): McpProcess {
   }
 
   const closeInputAndWait = async (timeoutMs = 10_000): Promise<McpExitOutcome> => {
-    if (!exited && !child.stdin.writableEnded) {
-      child.stdin.end()
+    if (!exited && !session.stdin.writableEnded) {
+      session.stdin.end()
     }
     return waitForExit(timeoutMs)
   }
@@ -278,12 +301,7 @@ export function startMcpServer(folder: string): McpProcess {
   const kill = async (): Promise<void> => {
     rejectAllPending('MCP server killed by test cleanup')
     if (exited) return
-    try {
-      child.stdin.destroy()
-    } catch {
-      /* ignore */
-    }
-    forceKillTree(child)
+    session.kill()
     await Promise.race([
       exitPromise.catch(() => undefined),
       new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
