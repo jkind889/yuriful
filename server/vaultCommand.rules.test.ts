@@ -174,7 +174,8 @@ describe('vault command: refusals leave port free and folder unchanged (rules 1,
     const before = snapshotTree(folder)
     const port = await getFreePort()
 
-    const refused = await runVaultCommandToExit([folder, '--port', String(port)])
+    // Check the package script too. It must never opt a personal folder into --init.
+    const refused = await runVaultCommandToExit([folder, '--port', String(port)], { npm: true })
     expect(refused.code).not.toBe(0)
     expect(refused.stderr).toContain('--init')
     expect(await canConnectTcp('127.0.0.1', port)).toBe(false)

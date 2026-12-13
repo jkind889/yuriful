@@ -100,9 +100,9 @@ function launch(args: readonly string[], { npm, env }: LaunchOptions) {
   return { child, closed, exited, kill, out: () => stdout, err: () => stderr }
 }
 
-/** Wait for a refusal. The bare invocation also checks npm script wiring. */
-export async function runVaultCommandToExit(args: readonly string[]) {
-  const proc = launch(args, { npm: args.length === 0 })
+/** A refusal must exit on its own. A stalled or signalled command fails the check. */
+export async function runVaultCommandToExit(args: readonly string[], opts: LaunchOptions = {}) {
+  const proc = launch(args, opts)
   proc.child.stdin.end()
   try {
     const code = await within(proc.closed, 20_000, () => 'Expected the vault command to refuse and exit')
