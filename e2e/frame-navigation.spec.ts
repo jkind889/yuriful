@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures.ts'
 import { albumLayer, FRAME, FRONT, openFeel, readView } from './feel-helpers.ts'
-import { AUTOSAVE_QUIET_MS, drag, quickBoardSaves, snapshotIdb, storedDoc, undoButton } from './helpers.ts'
+import { waitAutosaveQuiet, drag, quickBoardSaves, snapshotIdb, storedDoc, undoButton } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
 
@@ -24,7 +24,7 @@ test('search and map jumps keep the first view, including a repeat jump', async 
   const map = page.getByRole('region', { name: 'Board map' })
   await expect(map.getByTestId('board-map-viewport')).toBeVisible()
   await map.getByRole('button', { name: `Jump to ${FRONT.name}` }).click()
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(snapshot)
   await map.getByRole('button', { name: `Jump to ${FRAME.name}` }).click()
   expect(await readView(page)).not.toEqual(front)
@@ -88,7 +88,7 @@ test('tour steps through detached previews and Escape leaves the exact board sta
   await expect(selected).toHaveAttribute('aria-selected', 'true')
   expect(await readView(page)).toEqual(view)
   await expect(undoButton(page)).toBeDisabled()
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(before)
 })
 

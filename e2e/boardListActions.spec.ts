@@ -41,11 +41,14 @@ import {
   setPageMarker,
   waitForBoardReady,
   waitForListReady,
-  withBoardsVault,
+  withBoardsVault as withRawBoardsVault,
   writeSeedBoard,
   writeSeedBoardWithImage,
 } from './boardPages.ts'
 import { searchBox } from './boardSearchPages.ts'
+
+const withBoardsVault: typeof withRawBoardsVault = (browser, opts, run) =>
+  withRawBoardsVault(browser, { ...opts, quickSaves: test.info() }, run)
 
 const OTHER_TAB_CONFLICT_MESSAGE =
   'This board was changed in another tab, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved.'
@@ -2054,7 +2057,7 @@ test.describe('each action carries the row’s id (K1, K3, K6)', () => {
 // =================================================================================================
 
 test.describe('two tabs and B32 board list link (B23, B32, B36, points 10 and 11)', () => {
-  test('B23, rule 34, point 11: board renamed in the list while open in another tab with an edit waiting refuses that tab’s save as changed in another tab, and Reload opens it under its new name', async ({ browser }) => {
+  test('B23, rule 34, point 11: board renamed in the list while open in another tab with an edit waiting refuses that tab’s save as changed in another tab, and Reload opens it under its new name', { tag: '@save-timing' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -2132,7 +2135,7 @@ test.describe('two tabs and B32 board list link (B23, B32, B36, points 10 and 11
     )
   })
 
-  test('B32, point 10, point 11: deleting an open board from the list turns the other tab read-only with B32’s exact sentence and a "board list" link to /boards that leaves with no warning', { tag: '@board-order' }, async ({ browser }) => {
+  test('B32, point 10, point 11: deleting an open board from the list turns the other tab read-only with B32’s exact sentence and a "board list" link to /boards that leaves with no warning', { tag: ['@board-order', '@save-timing'] }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -2246,7 +2249,7 @@ test.describe('two tabs and B32 board list link (B23, B32, B36, points 10 and 11
     )
   })
 
-  test('B36, point 11: duplicating a board while the original has an edit waiting in another tab does not include that waiting edit in the copy', { tag: '@board-order' }, async ({ browser }) => {
+  test('B36, point 11: duplicating a board while the original has an edit waiting in another tab does not include that waiting edit in the copy', { tag: ['@board-order', '@save-timing'] }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(

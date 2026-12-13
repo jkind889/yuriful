@@ -13,6 +13,7 @@ import {
   SELECT_ALL,
   settleEditFocus,
   AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   dbVersion,
   decodePng,
   drag,
@@ -256,7 +257,7 @@ test('divider-only-and-ticked-box-cards-are-kept', async ({ page }) => {
     await page.keyboard.type(t)
     await page.keyboard.press('Escape')
   }
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   // Nothing of them is stored (as for a blank text before: its first typed character may schedule a
   // save, which then stores the board without it, exactly as it was).
   expect((await snapshotIdb(page)).doc).toEqual(before.doc)
@@ -342,7 +343,7 @@ test('tab-indents-in-lists-and-exits-elsewhere', async ({ page }) => {
   await page.keyboard.press('Control+Home')
   await page.keyboard.press('Tab')
   expect(await editedText(page)).toMatchObject({ value: 'one\ntwo\nafter', start: 0, focused: true })
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(byId(await storedDoc(page), 't').blocks).toEqual([bullets([p('one')], [p('two')]), p('after')])
   // Tab in a plain line ends the edit.
   await page.keyboard.press('Control+End')
@@ -379,7 +380,7 @@ test('a-card-cannot-grow-past-the-stored-bounds', async ({ page }) => {
   const deepBefore = byId(await storedDoc(page), 'd').blocks
   await page.keyboard.press('Tab')
   expect(await editedText(page)).toMatchObject({ focused: true })
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(byId(await storedDoc(page), 'd').blocks).toEqual(deepBefore)
   await expect(status(page)).toContainText('Saved on this device')
   await page.keyboard.press('Escape')
@@ -436,7 +437,7 @@ test('every block typed for real is stored as typed, survives a reload without r
   await page.reload()
   await expect(status(page)).toContainText('Saved on this device')
   await expect(page.getByTestId('readonly-banner')).toHaveCount(0)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(beforeReload)
   expect(texts(await storedDoc(page))[0]).toEqual(rec)
   await expect(page.locator('.scene-layer ol')).toHaveAttribute('start', '3')
@@ -699,7 +700,7 @@ test('a board that goes read-only mid-edit keeps the text and its blocks on scre
   await expect.poll(() => editedText(page)).toBeNull()
   await expect(page.locator('.scene-layer li')).toHaveCount(2)
   await expect(page.locator('.scene-layer li').nth(1)).toContainText('two three')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(written)
   expect(errors).toEqual([])
 })
@@ -906,7 +907,7 @@ test('2, S3: refused block conversions (mid-list over 999,999,999 and whole-box 
   await expect(page.locator('.scene-layer ol > li')).toHaveCount(3)
   expect(await page.locator('.scene-layer ol').getAttribute('start')).toBe('999999999')
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(byId(await storedDoc(page), 'm').blocks).toEqual(beforeM.blocks)
   // 2: Whole-box Quote on 5-deep nested bullets is refused; later writing survives reload.
   await newText(page, at, 80, 80)
@@ -921,7 +922,7 @@ test('2, S3: refused block conversions (mid-list over 999,999,999 and whole-box 
   const rec = texts(before).find((t) => t.id !== 'm')!
   await page.locator('.layer-row', { hasText: 'Side A' }).click()
   await btn('Quote').click()
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   await expect(status(page)).toContainText('Saved on this device')
   expect(byId(await storedDoc(page), rec.id)).toEqual(withoutSizes(rec))
   await expect(undoButton(page)).toBeEnabled()
@@ -1250,7 +1251,7 @@ test('S4: autosave while an over-limit candidate is open saves the last valid te
   // The composition ends over the bound: it is taken back, the A stays.
   await cdp.send('Input.insertText', { text: 'か' })
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   await expect(status(page)).toContainText('Saved on this device')
   await page.reload()
   await expect(status(page)).toContainText('Saved on this device')
@@ -1419,7 +1420,7 @@ test('V1: every input kind over a selected divider across all shapes: page, sess
     live.push(expected)
     await page.keyboard.press('Escape')
   }
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   await expect(status(page)).toContainText('Saved on this device')
   const stored = await storedDoc(page)
   for (const { shape, input, i } of cases) {
@@ -1477,7 +1478,7 @@ test('W2: a composition cancelled over a selected divider, or over a selection i
     await expect(undoButton(page), `${name}: no undo step`).toBeDisabled()
     await page.keyboard.press('Escape')
   }
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   for (const i of shapes.keys()) expect(byId(await storedDoc(page), `w${i}`).blocks, shapes[i]![0]).toEqual(byId(seeded, `w${i}`).blocks)
   await page.reload()
   await expect(status(page)).toContainText('Saved on this device')

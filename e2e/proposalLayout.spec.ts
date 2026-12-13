@@ -23,7 +23,7 @@ import type {
   ProposalDraftRequest,
 } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, NEW_BOARD, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, pngBuffer, undoButton } from './helpers.ts'
+import { APP_READY_MS, pngBuffer, quickBoardSaves, undoButton, waitAutosaveQuiet } from './helpers.ts'
 import {
   openBoardAddress,
   ownBoardsOnly,
@@ -169,6 +169,7 @@ async function withLayoutVault(
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
+    await quickBoardSaves({ page }, test.info())
     await openBoardAddress(page, vault)
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await expect(page.locator(`.scene-layer [data-id="${readyId}"]`)).toBeVisible()
@@ -230,7 +231,7 @@ test('Column: pending ghosts and move outline match accepted arrangement for wra
   }
 
   await withLayoutVault(browser, board, { [SEED_PHOTO_FILE]: pngBuffer(400, 240, 2) }, 't-a', async ({ vault, page }) => {
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     const diskBefore = readVaultBoard(vault.folder)!.text
     const aBefore = await sceneBox(page, 't-a')
     const bBefore = await sceneBox(page, 't-b')

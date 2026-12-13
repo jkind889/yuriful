@@ -31,6 +31,7 @@ import { newVaultContext } from './boardPages.ts'
 import {
   APP_READY_MS,
   AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   SELECT_ALL,
   drag,
   editedText,
@@ -594,7 +595,7 @@ test.describe('R2: Small, Medium and Large row sizes', () => {
     await expect.poll(async () => (await probeDoc(page)).frames?.length).toBe(1)
     expect(await probeDoc(page)).toEqual(beforeReload)
     expect((await probeState(page)).dirty).toBe(false)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbBefore)
     expect(o.errors).toEqual([])
   })
@@ -1007,7 +1008,7 @@ test.describe('M12, Y14: reload writes nothing and arranging again changes nothi
     expectScale(objOf(opened, 'n0').scale, 'n0 opened scale')
     expect((await probeState(page)).undoDepth).toBe(0)
     expect((await probeState(page)).dirty).toBe(false)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbBefore)
 
     // Arrange again via commitStep: identical, still 0 undo steps (Y14).
@@ -1030,7 +1031,7 @@ test.describe('M12, Y14: reload writes nothing and arranging again changes nothi
     const boxesAfter = await Promise.all(['p0', 'n0', 'p1', 'n1'].map((id) => probeCardRect(page, id)))
     expect(boxesAfter).toEqual(boxesBefore)
     expect((await probeState(page)).dirty).toBe(false)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbSaved)
 
     // Nudge the frame by its label: every scale stays identical (M1, M12, Y14).
@@ -1605,7 +1606,7 @@ test.describe('R9 (release): joining by halves, reordering across rows, and drop
     expect(await probeDoc(page)).toEqual(initialDoc)
     expect((await probeState(page)).undoDepth).toBe(0)
     expect((await probeState(page)).dirty).toBe(false)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbBefore)
 
     // 2. Drop looseL on LEFT half of b -> joins before b: [a, looseL, b, c, d].

@@ -34,6 +34,7 @@ import { AGENT_HEADER, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import {
   APP_READY_MS,
   AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   drag,
   editedText,
   fetchRetrying,
@@ -872,7 +873,7 @@ test.describe('E5: dropping back in place and reordering in a Grid frame', () =>
       expect((await probeState(page)).dirty, `dirty ${id}`).toBe(false)
     }
 
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbBefore)
 
     // Real reorder: drag last card (capImg) onto left half of first card (note).
@@ -1194,7 +1195,7 @@ test.describe('E7, Y31: saving, reloading without writing, and stored order matc
     expect(imageHeight(objOf(opened, 'r0c0'))).toBeCloseTo(cell, 1)
     expect((await probeState(page)).undoDepth).toBe(0)
     expect((await probeState(page)).dirty).toBe(false)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbBefore)
 
     // Save once via an unrelated edit (move loose card).
@@ -1211,7 +1212,7 @@ test.describe('E7, Y31: saving, reloading without writing, and stored order matc
     expect(afterReload).toEqual(beforeReload)
     expect((await probeState(page)).undoDepth).toBe(0)
     expect((await probeState(page)).dirty).toBe(false)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbSaved)
 
     // E7: stored order is the visual order shown, row by row, left to right.

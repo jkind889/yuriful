@@ -2,7 +2,7 @@ import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { CENTRE, FRAME, FRONT, IMAGE, NO_FEEDBACK, VIEW, albumLayer, canvasBox, fileDrag, liftShadow, openAlbumFeel, openFeel, readFeedback, readView, sampleViewTwice } from './feel-helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'
-import { quickBoardSaves, AUTOSAVE_QUIET_MS, drag, editedText, imageFile, openApp, openBlank, redoButton, seedMilestone1, snapshotIdb, pollStored, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, waitAutosaveQuiet, drag, editedText, imageFile, openApp, openBlank, redoButton, seedMilestone1, snapshotIdb, pollStored, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 
 test('Canvas options works by keyboard and persists independently of the board', async ({ page }) => {
   await openBlank(page)
@@ -463,7 +463,7 @@ test('a fresh press on the board title cancels an abandoned image and caption dr
   await session.send('Input.dispatchMouseEvent', { ...click, type: 'mousePressed', buttons: 1 })
   await session.send('Input.dispatchMouseEvent', { ...click, type: 'mouseReleased', buttons: 0 })
   await session.detach()
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect((await storedDoc(page)).objects.slice(0, 2)).toEqual(before.objects.slice(0, 2))
   expect(await snapshotIdb(page)).toEqual(initial)
   await expect(undoButton(page)).toBeDisabled()

@@ -11,7 +11,7 @@ import {
   quickBoardSaves,
   SELECT_ALL,
   settleEditFocus,
-  AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   drag,
   editedText,
   openApp,
@@ -181,7 +181,7 @@ test.describe('a stored formatted text', () => {
     const beforeIdb = await snapshotIdb(page)
     const before = await storedDoc(page)
     await expect(page.getByTestId('readonly-banner')).toHaveCount(0)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(beforeIdb) // opening alone writes nothing
     await expect(undoButton(page)).toBeDisabled()
 
@@ -202,7 +202,7 @@ test.describe('a stored formatted text', () => {
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
     await expect(status(page)).toContainText('Saved on this device')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect((await storedDoc(page)).objects).toEqual(moved.objects) // no drift from loading
     await expect(undoButton(page)).toBeDisabled()
     expect(errors).toEqual([])
@@ -261,7 +261,7 @@ test.describe('a stored formatted text', () => {
     expect(t.left).toBe(100)
     expect({ ...t, fontSize: 0, width: 0, top: 0 }).toEqual({ ...rec, fontSize: 0, width: 0, top: 0 }) // formatting unchanged
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await storedDoc(page)).toEqual(scaled) // deselecting changes nothing
 
     // Every line, the heading included, is drawn k times larger: the ink is k times taller.
@@ -717,7 +717,7 @@ test.describe('changing the size of a formatted text', () => {
     expect(t.width).toBeCloseTo(300 * k, 1)
     expect({ ...t, fontSize: 0, width: 0, left: 0, top: 0 }).toEqual({ ...rec, fontSize: 0, width: 0, left: 0, top: 0 })
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await storedDoc(page)).toEqual(scaled)
     await undoButton(page).click()
     await storedWhen(page, (d) => d.frames![0]!.width === 700)

@@ -9,7 +9,7 @@ import type { Page } from '@playwright/test'
 import {
   quickBoardSaves,
   SELECT_ALL,
-  AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   drag,
   imageFile,
   openApp,
@@ -59,7 +59,7 @@ test.describe('durable scene', () => {
     await title.fill('Renamed while dragging')
     await title.press('Enter')
     await drag(page, at(CENTRE.x, CENTRE.y), at(CENTRE.x + 150, CENTRE.y + 80), { hold: true })
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
 
     const during = await storedDoc(page)
     expect(during.title).toBe('Renamed while dragging')
@@ -79,7 +79,7 @@ test.describe('durable scene', () => {
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
   })
 })
@@ -92,7 +92,7 @@ test.describe('cancelling', () => {
     await page.keyboard.press('Escape')
     await page.mouse.move(at(CENTRE.x + 260, CENTRE.y + 130).x, at(CENTRE.x + 260, CENTRE.y + 130).y, { steps: 4 }) // still held: must move nothing
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before) // not even a rewrite of the same document
     await expect(undoButton(page)).toBeDisabled()
 
@@ -113,7 +113,7 @@ test.describe('cancelling', () => {
     await page.evaluate(() => window.dispatchEvent(new Event('blur'))) // the window lost focus (e.g. alt-tab)
     await page.mouse.move(at(CENTRE.x + 240, CENTRE.y + 120).x, at(CENTRE.x + 240, CENTRE.y + 120).y, { steps: 3 })
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
     await drag(page, at(CENTRE.x, CENTRE.y), at(CENTRE.x + 30, CENTRE.y)) // it is back where it was, and still draggable
@@ -131,7 +131,7 @@ test.describe('cancelling', () => {
     await drag(page, handle, { x: handle.x + 150, y: handle.y + 100 }, { hold: true, steps: 10 })
     await page.keyboard.press('Escape')
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
     await expect(page.locator('.inspector-title')).toHaveText('2 objects') // the selection is re-formed
@@ -161,7 +161,7 @@ test.describe('cancelling', () => {
     const before = await snapshotIdb(page)
     await page.mouse.click(at(CENTRE.x, CENTRE.y).x, at(CENTRE.x, CENTRE.y).y)
     await expect(page.locator('.inspector-title')).toHaveText('Image')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
   })
@@ -219,7 +219,7 @@ test.describe('a text that ends blank', () => {
     await page.mouse.click(at(800, 450).x, at(800, 450).y)
     await page.keyboard.type('   ')
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(JSON.parse((await snapshotIdb(page)).doc).objects).toEqual(JSON.parse(before.doc).objects)
     await expect(undoButton(page)).toBeDisabled()
     expect(errors).toEqual([])
@@ -252,7 +252,7 @@ test.describe('pointer buttons', () => {
       // After the primary release the pointer moves nothing.
       const settled = await snapshotIdb(page)
       await page.mouse.move(start.x + 300, start.y + 200, { steps: 4 })
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(await snapshotIdb(page)).toEqual(settled)
 
       // Exactly one undo step for the whole drag.
@@ -272,7 +272,7 @@ test.describe('pointer buttons', () => {
     await page.mouse.down({ button: 'right' })
     await page.mouse.move(start.x + 100, start.y + 50, { steps: 4 })
     await page.mouse.up({ button: 'right' })
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(page.locator('.inspector')).toHaveCount(0)
     await expect(undoButton(page)).toBeDisabled()
@@ -363,7 +363,7 @@ test.describe('scaling', () => {
 
     // Deselecting must not change anything (the text scale was folded into its font size).
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect((await storedDoc(page)).objects).toEqual(after)
 
     // The canvas object itself carries the folded size, not a leftover scale: selected on its
@@ -389,7 +389,7 @@ test.describe('scaling', () => {
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
     await expect(status(page)).toContainText('Saved on this device')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect((await storedDoc(page)).objects).toEqual(after) // no drift from loading
     expect(errors).toEqual([])
   })
@@ -404,7 +404,7 @@ test.describe('scaling', () => {
     await page.keyboard.press(SELECT_ALL)
     const handle = at(300, 200)
     await drag(page, handle, { x: handle.x - 200, y: handle.y - 150 }, { steps: 10 })
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
 

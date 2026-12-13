@@ -18,7 +18,7 @@ import type { BoardState } from '../src/model/ops.ts'
 import { findRunningVault } from '../server/local.ts'
 import { pictureInfo } from '../server/previews.ts'
 import { CONTENT_NOTICE, callTool } from '../server/readingTools.ts'
-import { APP_READY_MS, drag, sceneToPage } from './helpers.ts'
+import { APP_READY_MS, drag, quickBoardSaves, sceneToPage } from './helpers.ts'
 import { openBoardAddress, readVaultBoard, snapshotVaultHistory, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
@@ -44,6 +44,7 @@ async function withLiveVault(browser: Browser, run: (env: { vault: VaultProcess;
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
+    await quickBoardSaves({ page }, test.info())
     await openBoardAddress(page, vault)
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await expect(page.locator('.scene-layer [data-id="t-loose"]')).toBeVisible()
@@ -306,6 +307,7 @@ test('L11, spec rules 32 and 33: read_picture draws a frame, the selection and t
 })
 
 test('L8: a board kept in this browser opens no live link', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const links: string[] = []
   page.on('websocket', (ws) => links.push(ws.url()))
   await page.goto('/')

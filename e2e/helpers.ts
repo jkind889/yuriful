@@ -33,13 +33,13 @@ export const AUTOSAVE_QUIET_MS = 1000
 
 /**
  * Wait long enough for an autosave that should not happen to prove it stayed quiet.
- * Uses 250 ms when `__quickBoardSave` is active on `page` (and not `@save-timing` /
+ * Uses 180 ms when `__quickBoardSave` is active on `page` (and not `@save-timing` /
  * `YURIFUL_REAL_SAVE_DELAY=1`), otherwise `AUTOSAVE_QUIET_MS` (1000 ms).
  */
 export async function waitAutosaveQuiet(page: Page, info: TestInfo): Promise<void> {
   const realDelay = info.tags.includes('@save-timing') || process.env.YURIFUL_REAL_SAVE_DELAY === '1'
   const quick = !realDelay && (await page.evaluate(() => '__quickBoardSave' in window).catch(() => false))
-  await page.waitForTimeout(quick ? 250 : AUTOSAVE_QUIET_MS)
+  await page.waitForTimeout(quick ? 180 : AUTOSAVE_QUIET_MS)
 }
 
 /**
@@ -96,8 +96,13 @@ function quadrantPixel(x: number, y: number, width: number, height: number): rea
   return dark ? q.map((c) => Math.round(c * 0.55)) : q
 }
 
+const pngCache = new Map<string, Buffer>()
+
 /** A valid RGB PNG with a diagonal gradient, so different sizes/seeds differ byte-for-byte; or `quadrantsPng`'s pattern. */
 export function pngBuffer(width: number, height: number, seed = 0, pattern: 'gradient' | 'quadrants' = 'gradient'): Buffer {
+  const key = `${width}x${height}:${seed}:${pattern}`
+  const cached = pngCache.get(key)
+  if (cached) return Buffer.from(cached)
   const stride = width * 3 + 1
   const raw = Buffer.alloc(stride * height)
   if (pattern === 'gradient') {
@@ -129,12 +134,14 @@ export function pngBuffer(width: number, height: number, seed = 0, pattern: 'gra
   ihdr.writeUInt32BE(height, 4)
   ihdr[8] = 8 // bit depth
   ihdr[9] = 2 // truecolor
-  return Buffer.concat([
+  const png = Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk('IHDR', ihdr),
     chunk('IDAT', zlib.deflateSync(raw)),
     chunk('IEND', Buffer.alloc(0)),
   ])
+  pngCache.set(key, png)
+  return Buffer.from(png)
 }
 
 export const imageFile = (name: string, width: number, height: number, seed = 0) => ({
@@ -226,7 +233,7 @@ export async function waitForSaveLabel(page: Page, label: string, timeout: numbe
   await page.waitForFunction(
     text => document.querySelector('.save-status')?.textContent?.includes(text),
     label,
-    { polling: 50, timeout },
+    { polling: 25, timeout },
   )
   await expect(status(page)).toContainText(label, { timeout })
 }
@@ -487,7 +494,7 @@ export function pollStored<T>(page: Page, select: (doc: StoredBoard) => T) {
 
 /** Check just after the short and normal save delays, then allow for a slow write. */
 export function pollForSave<T>(read: () => T | Promise<T>, timeout = 5000) {
-  return expect.poll(read, { intervals: [80, 220, 230, 100, 200], timeout })
+  return expect.poll(read, { intervals: [65, 65, 100, 150, 200], timeout })
 }
 
 /** Return the exact snapshot that passed. */

@@ -27,7 +27,7 @@ import type {
   ProposalDraftRequest,
 } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, NEW_BOARD, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, drag, pngBuffer, undoButton } from './helpers.ts'
+import { APP_READY_MS, drag, pngBuffer, quickBoardSaves, undoButton, waitAutosaveQuiet } from './helpers.ts'
 import {
   openBoardAddress,
   ownBoardsOnly,
@@ -341,6 +341,7 @@ async function withProposalVault(
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
+    await quickBoardSaves({ page }, test.info())
     await openBoardAddress(page, vault)
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await expect(page.locator('.scene-layer [data-id="tx-loose"]')).toBeVisible()
@@ -410,6 +411,7 @@ test.describe('T53: header button', () => {
   })
 
   test('T53: never shown on a board kept in the browser', async ({ page }) => {
+    await quickBoardSaves({ page }, test.info())
     await page.goto('/')
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await expect(anyProposalsButton(page)).toHaveCount(0)
@@ -863,6 +865,7 @@ test.describe('T58: button states and text editing', () => {
 
       // Open a second tab on the same board, edit & save there, then edit in tab1 to turn tab1 read-only.
       const tab2 = await context.newPage()
+      await quickBoardSaves({ page: tab2 }, test.info())
       await openBoardAddress(tab2, vault)
       await expect(tab2.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
       await expect(tab2.locator('.scene-layer [data-id="tx-delete"]')).toBeVisible()
@@ -1119,13 +1122,13 @@ test.describe('A21, A27, T3: Accept and Reject through the page, end to end', ()
       expect(readProposalOnDisk(vault.folder, p.id)?.items[0]?.outcome?.made).toBe(created!.id)
 
       // Reject row 2 via the page button: board bytes stay identical, proposal file records rejected.
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       const boardBytesBeforeReject = readVaultBoard(vault.folder)!.bytes
       await rowRejectButton(proposalRow(page, p.id, 2), 2).click()
       await expect(proposalRow(page, p.id, 2)).toHaveCount(0)
       await expect(mark(page, p.id, 2)).toHaveCount(0)
       await expect.poll(() => readProposalOnDisk(vault.folder, p.id)?.items[1]?.outcome?.state).toBe('rejected')
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(readVaultBoard(vault.folder)!.bytes.equals(boardBytesBeforeReject)).toBe(true)
 
       // Reload: only row 3 waits in the panel and on the canvas.
@@ -1232,7 +1235,7 @@ test.describe('T60, T38: Show on canvas switch', () => {
   }) => {
     test.setTimeout(90_000)
     await withProposalVault(browser, async ({ vault, page }) => {
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       const boardBytesBefore = readVaultBoard(vault.folder)!.bytes
       const historyBefore = snapshotVaultHistory(vault.folder)
 
@@ -1256,7 +1259,7 @@ test.describe('T60, T38: Show on canvas switch', () => {
       await expect(proposalRow(page, p.id, 1)).toBeVisible()
       await expect(proposalRow(page, p.id, 2)).toBeVisible()
       await expect(undoButton(page)).toBeDisabled()
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(readVaultBoard(vault.folder)!.bytes.equals(boardBytesBefore)).toBe(true)
       expect(snapshotVaultHistory(vault.folder)).toBe(historyBefore)
 
@@ -1453,6 +1456,7 @@ test.describe('T63, A40: other boards dot and counts', () => {
 
         // Open Tour posters in a second page and decide all three proposals through its panel.
         const tab2 = await context.newPage()
+        await quickBoardSaves({ page: tab2 }, test.info())
         await tab2.goto(`${vault.url}/b/${encodeURIComponent('Tour posters')}`)
         await expect(tab2.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
         await expect(mark(tab2, pB1.id, 1)).toBeVisible()

@@ -41,11 +41,17 @@ import {
   spacePan,
   trackNonGetRequests,
   watchHeaderStatus,
-  withSearchVault,
+  withSearchVault as withRawSearchVault,
   writeSearchBoard,
 } from './boardSearchPages.ts'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL } from './helpers.ts'
+import { APP_READY_MS, SELECT_ALL, quickBoardSaves, waitAutosaveQuiet } from './helpers.ts'
 import { headerSaveStatus } from './vaultProcess.ts'
+
+const withSearchVault: typeof withRawSearchVault = (browser, opts, run) =>
+  withRawSearchVault(browser, opts, async (env) => {
+    await quickBoardSaves({ page: env.page }, test.info())
+    await run(env)
+  })
 
 const BASE_MS = new Date(2026, 11, 6, 12, 0, 0, 0).getTime()
 
@@ -83,7 +89,7 @@ async function waitForRememberedView(
 
 /** Rule V1: since the board said "Saved to Yuriful" as it loaded, its header's words have not changed, also for a moment. */
 async function expectStatusUntouchedSinceLoad(page: Page): Promise<void> {
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await readHeaderStatusSinceLoad(page, 'Saved to Yuriful')).toEqual(['Saved to Yuriful'])
 }
 
@@ -754,7 +760,7 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
         await expectLandedOnTarget(page, { id: 'tx-far', initialZoom: 1, expectedInspectorTitle: 'Text' })
         await expect(headerSaveStatus(page)).toHaveText('Saved to Yuriful', { timeout: APP_READY_MS })
         await watchHeaderStatus(page)
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         expect(await readHeaderStatusLog(page)).toEqual(['Saved to Yuriful'])
         expect(await readHeaderStatusSinceLoad(page, 'Saved to Yuriful')).toEqual(['Saved to Yuriful'])
 
@@ -806,7 +812,7 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
         await expectStatusUntouchedSinceLoad(page)
 
         // Nothing was saved across all four opens.
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         await expect(headerSaveStatus(page)).toHaveText('Saved to Yuriful')
         expect(nonGets.list()).toEqual([])
         expect(snapshotFolderWithMtimes(vault.folder)).toBe(beforeFolder)
@@ -926,7 +932,7 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
         expect(Math.abs(afterReload.panX - rememberedView.panX)).toBeLessThanOrEqual(2)
         expect(Math.abs(afterReload.panY - rememberedView.panY)).toBeLessThanOrEqual(2)
 
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         expect(nonGets.list()).toEqual([])
         expect(snapshotFolderWithMtimes(vault.folder)).toBe(beforeFolder)
         expect(errors).toEqual([])
@@ -1004,7 +1010,7 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
         await expect(page).toHaveURL(`${vault.url}/b/Broken`)
         expect(await page.evaluate(() => history.length)).toBe(historyBeforeBroken + 1)
 
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         expect(nonGets.list()).toEqual([])
         expect(snapshotFolderWithMtimes(vault.folder)).toBe(beforeFolder)
         expect(errors).toEqual([])

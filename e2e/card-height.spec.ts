@@ -13,7 +13,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { quickBoardSaves, AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, fetchRetrying, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, status, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, AUTOSAVE_QUIET_MS, waitAutosaveQuiet, dbVersion, decodePng, drag, editedText, fetchRetrying, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, status, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -915,7 +915,7 @@ test('a board that goes read-only mid-edit in a scrolled fixed-height text keeps
   await page.waitForTimeout(NEW_GESTURE_MS)
   await wheel(page, at(await pt(page, 300, 150), -90, 1))
   expect((await scrollOf(page, 'c')).top).toBe(top - 90)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(written)
   expect(errors).toEqual([])
 })

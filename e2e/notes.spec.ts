@@ -11,7 +11,7 @@ import path from 'node:path'
 import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { FrameRecord, ObjectRecord, TextRecord } from '../src/model/types.ts'
-import { pollForSave, APP_READY_MS, undoButton } from './helpers.ts'
+import { pollForSave, APP_READY_MS, quickBoardSaves, undoButton } from './helpers.ts'
 import { newVaultContext } from './boardPages.ts'
 import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
@@ -86,6 +86,7 @@ async function withNotesBoard(
     return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null
   }
   try {
+    await quickBoardSaves({ page }, test.info())
     await openBoardAddress(page, vault)
     await expect(undoButton(page)).toBeVisible({ timeout: APP_READY_MS })
     await run({ vault, context, page, errors, notesDir, note })

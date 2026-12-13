@@ -3,7 +3,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -164,7 +164,7 @@ test.describe('a locked object on the canvas', () => {
     await expect.poll(() => selectedRows(page)).toEqual(['other'])
     await expect(title(page)).toHaveText('Image')
     await expect(undoButton(page)).toBeDisabled()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before) // nothing was written
 
     // Unlock in the inspector: it drags again.
@@ -279,7 +279,7 @@ test.describe('locked text', () => {
     await page.mouse.dblclick(o.at(130, 412).x, o.at(130, 412).y)
     expect(await editedText(page)).toBeNull()
     await page.keyboard.type('zz')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(obj(await storedDoc(page), 't').text).toBe('hello world')
 
     // With the Text tool, a click on the locked image places a new text there.

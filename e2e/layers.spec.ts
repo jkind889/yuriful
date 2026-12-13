@@ -3,7 +3,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
-import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, drag, editHasFocus, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -161,7 +161,7 @@ test.describe('dragging layer rows', () => {
     await expect.poll(() => rowIds(page)).toEqual(['b', 'a', 'frame'])
     await expect.poll(() => selectedRows(page)).toEqual(['b'])
     await expect(undoButton(page)).toBeDisabled()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
 
     await drag(page, await start(), await target(), { hold: true })

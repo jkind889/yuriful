@@ -11,7 +11,7 @@ import { writeBoardFile } from '../src/model/boardFile.ts'
 import { LAYOUT_GAP } from '../src/model/frameLayout.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { TextRecord } from '../src/model/types.ts'
-import { APP_READY_MS, redoButton, undoButton } from './helpers.ts'
+import { APP_READY_MS, quickBoardSaves, redoButton, undoButton } from './helpers.ts'
 import { newVaultContext } from './boardPages.ts'
 import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
 
@@ -58,6 +58,7 @@ async function withNoteBoard(browser: Browser, body: (env: { page: Page; grow: (
   page.on('pageerror', (e) => errors.push(e.message))
   const saved = () => (readVaultBoard(vault.folder)?.parsed.board.objects ?? []).filter((o): o is TextRecord => o.type === 'text')
   try {
+    await quickBoardSaves({ page }, test.info())
     await openBoardAddress(page, vault)
     await expect(undoButton(page)).toBeVisible({ timeout: APP_READY_MS })
     await expect(cardEl(page, 'note')).toContainText('Short words')

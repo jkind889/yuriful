@@ -20,7 +20,7 @@ import type { FrameLayout } from '../src/model/frameLayout.ts'
 import type { CanvasPrefs } from '../src/model/prefs.ts'
 import { canvasBox, fileDrag } from './feel-helpers.ts'
 import {
-  AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   drag,
   fetchRetrying,
   openApp,
@@ -898,7 +898,7 @@ test.describe('D6: only a preview (records, storage, undo, Esc, drop back and ag
     // 1. Drag 'a' past 'b' so preview opens, hold past autosave debounce, check getDoc / IDB / undoDepth.
     await dragCard(page, o, 'a', { x: midX, y: beforeBoxes.b!.top + beforeBoxes.b!.height * 0.8 }, { hold: true })
     expect((await probeBox(page, 'b')).top).toBeCloseTo(f.top + LAYOUT_PAD, 0) // preview is active
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await probeDoc(page)).toEqual(beforeDoc)
     expect(await snapshotIdb(page)).toEqual(idbBefore)
     expect((await probeState(page)).undoDepth).toBe(0)

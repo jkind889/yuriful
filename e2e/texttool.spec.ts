@@ -6,7 +6,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
-import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -157,7 +157,7 @@ test.describe('dragging out a text box', () => {
     expect(await editing(page)).toBe(true)
     await page.keyboard.press('Escape')
     await drag(page, at(100, 400), at(400, 600)) // the Select tool now: a marquee, no text
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(texts(await storedDoc(page))).toEqual([])
     await expect(undoButton(page)).toBeDisabled()
     expect(await editing(page)).toBe(false)
@@ -266,7 +266,7 @@ test.describe('cancelling, other buttons, single use', () => {
     await drag(page, at(100, 100), at(400, 300), { hold: true })
     await page.evaluate(() => window.dispatchEvent(new Event('blur')))
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(texts(await storedDoc(page))).toEqual([])
     await expect(undoButton(page)).toBeDisabled()
     await expect(tool(page, 'Text')).toHaveAttribute('aria-pressed', 'true')

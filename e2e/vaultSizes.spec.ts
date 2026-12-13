@@ -20,7 +20,7 @@ import { writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { ImageRecord, TextRecord } from '../src/model/types.ts'
 import { imageFileName } from '../src/model/vaultNames.ts'
-import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, dropImage, pngBuffer, quickBoardSaves, sceneToPage } from './helpers.ts'
+import { SELECT_ALL, APP_READY_MS, waitAutosaveQuiet, drag, dropImage, pngBuffer, quickBoardSaves, sceneToPage } from './helpers.ts'
 import {
   headerSaveStatus,
   ownBoardsOnly,
@@ -450,7 +450,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
         await page.getByRole('button', { name: 'Zoom out', exact: true }).click()
         await expect(page.locator('.zoom-readout')).toHaveText('100%')
 
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         expect(Buffer.compare(fs.readFileSync(before.filePath), before.bytes)).toBe(0)
         expect(snapshotVaultHistory(vault.folder)).toBe(beforeHistory)
 

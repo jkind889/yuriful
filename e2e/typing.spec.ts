@@ -7,7 +7,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
-import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -312,7 +312,7 @@ test.describe('Backspace, in-edit undo, and history', () => {
         await waitSaved(page)
         await page.reload()
         await expect(status(page)).toContainText('Saved on this device')
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         expect(byId(await storedDoc(page), 't')).toEqual(want)
       }
     }
@@ -325,7 +325,7 @@ test.describe('Backspace, in-edit undo, and history', () => {
     await page.mouse.click(at(300, 300).x, at(300, 300).y)
     await typeKeys(page, '# ')
     await page.keyboard.press('Escape') // blank: discarded, no step
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect((await storedDoc(page)).objects).toEqual([])
     await expect(undoButton(page)).toBeDisabled()
     await page.keyboard.press('t')
@@ -430,7 +430,7 @@ test.describe('slice 3 review follow-ups', () => {
     await page.keyboard.up('Backspace')
     expect(await edited(page)).toMatchObject({ value: 'abc', start: 0, end: 0 })
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(byId(await storedDoc(page), 't')).toEqual(rec) // no heading stored
     await expect(undoButton(page)).toBeDisabled() // the edit changed nothing in the end
     // With italic pending from the panel, typing `**b**x` gives "b" bold+italic and "x" italic only.

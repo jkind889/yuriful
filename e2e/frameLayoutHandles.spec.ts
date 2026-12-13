@@ -15,7 +15,7 @@ import {
 import type { Fit, FrameLayout, LayoutFrame, LayoutPiece, Placed } from '../src/model/frameLayout.ts'
 import {
   APP_READY_MS,
-  AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   fetchRetrying,
   openApp,
   openBlank,
@@ -294,7 +294,7 @@ async function reloadAndVerifyNoWrite(page: Page, expectedDoc: LayoutStoredBoard
   expect(await probeDoc(page)).toEqual(expectedDoc)
   expect((await probeState(page)).undoDepth).toBe(0)
   expect((await probeState(page)).dirty).toBe(false)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(idbBefore)
 }
 
@@ -653,7 +653,7 @@ test.describe('H6: release, undo/redo, no-op pull, mid-pull isolation and Esc', 
     expect(await probeDoc(page)).toEqual(beforeDoc)
     expect((await probeState(page)).undoDepth).toBe(0)
     expect((await probeState(page)).dirty).toBe(false)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(beforeIdb)
     expect(o.errors).toEqual([])
   })
@@ -697,7 +697,7 @@ test.describe('H6: release, undo/redo, no-op pull, mid-pull isolation and Esc', 
     expect(await probeDoc(page)).toEqual(beforeDoc)
     expect((await probeState(page)).undoDepth).toBe(0)
     expect((await probeState(page)).dirty).toBe(false)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(beforeIdb)
     expect(o.errors).toEqual([])
   })

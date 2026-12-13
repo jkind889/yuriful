@@ -20,7 +20,7 @@ import {
 import type { FrameLayout } from '../src/model/frameLayout.ts'
 import { captionGap } from '../src/model/captions.ts'
 import {
-  AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   drag,
   dropImage,
   editedText,
@@ -582,7 +582,7 @@ test.describe('Y19, Z3, L3: panel controls, stepper bounds and guards', () => {
     await roPage.goto('/')
     await expect(roPage.getByTestId('readonly-banner')).toBeVisible()
     await expect(layoutGroup(roPage)).toHaveCount(0)
-    await roPage.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(roPage, test.info())
     expect(await snapshotIdb(roPage)).toEqual(roBefore)
   })
 
@@ -946,7 +946,7 @@ test.describe('Y20–Y22, Y27, Y28, Y31: staying arranged across edits, resize, 
     await expect(undoButton(page)).toBeDisabled()
 
     // Wait past autosave debounce: IndexedDB was NOT rewritten!
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbBefore)
 
     // Make a real edit (move loose card): arranged positions are saved alongside it.
@@ -961,7 +961,7 @@ test.describe('Y20–Y22, Y27, Y28, Y31: staying arranged across edits, resize, 
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
     await expect(undoButton(page)).toBeDisabled()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(idbSaved)
 
     const beforeEdit = withoutSizes(await probeDoc(page))
@@ -2092,7 +2092,7 @@ test.describe('Y47: a text started inside a layout frame joins it when its first
         const typing = await probeDoc(page)
         expect(objOf(typing, id).frameId).toBeUndefined()
         // Point 6: a save made while it is typed into stores it loose where it was pressed, the cards unmoved.
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         const stored = (await storedDoc(page)) as LayoutStoredBoard
         expect(objOf(stored, id).frameId).toBeUndefined()
         expect(objOf(stored, id).left).toBeCloseTo(made.left, 1)
@@ -2156,13 +2156,13 @@ test.describe('Y47: a text started inside a layout frame joins it when its first
         expect((await probeState(page)).dirty, how).toBe(false)
         expect(await probeCardRect(page, 'b'), how).toEqual(bCard)
       }
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(await snapshotIdb(page)).toEqual(idb) // nothing was written
 
       // Typed, saved, then undone inside the edit back to nothing, and left.
       await startTextAt(page, o, x, y)
       await page.keyboard.type('Gone soon')
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       for (let i = 0; i < 12 && (await editedText(page))?.value !== ''; i++) await page.keyboard.press('Control+z')
       expect((await editedText(page))?.value).toBe('')
       await page.keyboard.press('Escape')
@@ -2170,7 +2170,7 @@ test.describe('Y47: a text started inside a layout frame joins it when its first
       expect(await probeDoc(page)).toEqual(before)
       expect((await probeState(page)).undoDepth).toBe(0)
       await waitSaved(page)
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       const stored = (await storedDoc(page)) as LayoutStoredBoard
       expect(stored.objects.map((m) => m.id)).toEqual(before.objects.map((m) => m.id))
       for (const m of before.objects) {

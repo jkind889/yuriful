@@ -8,7 +8,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -189,7 +189,7 @@ test.describe('cropping', () => {
     await expect(cropHelp(page)).toBeHidden()
     expect(differing(await whole(), before)).toBe(0)
 
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(stored)
     await expect(undoButton(page)).toBeDisabled()
     expect(o.errors).toEqual([])
@@ -342,7 +342,7 @@ test.describe('ending crop mode and moving around in it', () => {
     await expect(cropHelp(page)).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(cropHelp(page)).toBeHidden()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
   })
@@ -451,7 +451,7 @@ test.describe('frames and locks', () => {
     await page.mouse.dblclick(o.at(260, 210).x, o.at(260, 210).y)
     await page.waitForTimeout(300)
     await expect(cropHelp(page)).toHaveCount(0)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
   })
 })
@@ -481,7 +481,7 @@ test.describe('a multi-selection with a cropped image', () => {
 
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     const again = await resaveFromCanvas(page, 'Re-saved') // re-serialized from the reloaded canvas, not the untouched row
     expect(obj(again, 'P')).toEqual(p)
     expect(obj(again, 'Q')).toEqual(q)
@@ -565,7 +565,7 @@ test.describe('final review fixes', () => {
     await expect(redoButton(page)).toBeEnabled()
     await expect(undoButton(page)).toBeDisabled()
     expect(differing(await region(page, o.at(180, 130), 280, 200), before)).toBe(0)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(obj(await storedDoc(page), 'P')).toEqual(image('P', 200, 150))
     expect(o.errors).toEqual([])
   })

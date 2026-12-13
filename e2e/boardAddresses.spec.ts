@@ -3,7 +3,7 @@ import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, imageFile, seedRaw } from './helpers.ts'
+import { APP_READY_MS, imageFile, quickBoardSaves, seedRaw, waitAutosaveQuiet } from './helpers.ts'
 import { completeBoard, openBlankAt, writeRawCopiedMark } from './firstCopyHelpers.ts'
 import { headerSaveStatus, listVaultBoardFiles, waitVaultSaved } from './vaultProcess.ts'
 import {
@@ -23,9 +23,12 @@ import {
   titleInput,
   waitForBoardReady,
   waitForListReady,
-  withBoardsVault,
+  withBoardsVault as withRawBoardsVault,
   writeSeedBoard,
 } from './boardPages.ts'
+
+const withBoardsVault: typeof withRawBoardsVault = (browser, opts, run) =>
+  withRawBoardsVault(browser, { ...opts, quickSaves: test.info() }, run)
 
 const T_OLDER = new Date(2026, 11, 5, 10, 0, 0, 0).getTime()
 const T_NEWER = new Date(2026, 11, 6, 14, 0, 0, 0).getTime()
@@ -293,7 +296,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
           .toEqual({ start: 0, end: 'Untitled board'.length, value: 'Untitled board' })
 
         // Nothing is written in boards/ for /new until the first edit.
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         expect(listVaultBoardFiles(vault.folder)).toEqual(filesBefore)
 
         // Set a marker on window to verify the first save changes the address in place without a reload.
@@ -429,6 +432,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     try {
       const page = await context.newPage()
       page.on('pageerror', (e) => errors.push(e.message))
+      await quickBoardSaves({ page }, test.info())
 
       // Opening a board must succeed even when writing the last board to localStorage throws.
       await page.goto(`${vault.url}/b/Sleeves`)
@@ -625,6 +629,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     try {
       const page = await context.newPage()
       page.on('pageerror', (e) => errors.push(e.message))
+      await quickBoardSaves({ page }, test.info())
 
       await page.goto(`${vault.url}/b/Moodboard`)
       await waitForBoardReady(page, 'Moodboard')
@@ -722,7 +727,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await expect(headerSaveStatus(page)).toContainText('Not saved yet')
 
       // S5: nothing is written until the first edit.
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
 
       await page.keyboard.type('Tour posters')
@@ -758,7 +763,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await waitForBoardReady(page, UNTITLED)
       await expectNameSelected(page)
 
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
       expect(errors).toEqual([])
     })
@@ -776,7 +781,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await page.mouse.click(host.x + host.width / 2, host.y + host.height / 2)
       await expect(titleInput(page)).not.toBeFocused()
       await expect(titleInput(page)).toHaveValue(UNTITLED)
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
       await expect(headerSaveStatus(page)).toContainText('Not saved yet')
 
@@ -787,7 +792,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await page.keyboard.press('Escape')
       await expect(titleInput(page)).not.toBeFocused()
       await expect(titleInput(page)).toHaveValue(UNTITLED)
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
 
       // The name left, T is the text tool again: the note is the first edit.
@@ -810,7 +815,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await expect(titleInput(page)).toBeFocused()
       await expect(titleInput(page)).toHaveValue('t')
       await expect(page.locator('.scene-layer [contenteditable="true"]')).toHaveCount(0)
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
 
       // A click on the canvas leaves the name, keeping what was typed: that is the first edit.

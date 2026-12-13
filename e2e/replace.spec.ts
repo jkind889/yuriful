@@ -8,7 +8,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { FileChooser, Page } from '@playwright/test'
-import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -190,7 +190,7 @@ test.describe('replace image', () => {
     let snapshot = await snapshotIdb(page)
     await chooser.setFiles(picture('late.png', 400, 100))
     await expect(toast(page)).toContainText('could not be replaced: it is no longer on the board.')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(snapshot)
 
     await select(page, o.at(720, 230))
@@ -200,7 +200,7 @@ test.describe('replace image', () => {
     snapshot = await snapshotIdb(page)
     await chooser.setFiles(picture('late.png', 400, 100))
     await expect(toast(page)).toContainText('could not be replaced: it is locked. Unlock it and try again.')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(snapshot)
     expect(obj(await storedDoc(page), 'Q').assetId).toBe('q2')
     expect(o.errors).toEqual([])
@@ -234,7 +234,7 @@ test.describe('replace image', () => {
     const after = await snapshotIdb(page)
     const doc = JSON.parse(after.doc) as StoredBoard
     expect(doc.objects.map((x) => (x as unknown as { assetId: string }).assetId).sort()).toEqual(['q2', newId].sort())
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     const later = await snapshotIdb(page)
     expect(later.doc).toBe(after.doc)
     expect(later.updatedAt).toBe(after.updatedAt)

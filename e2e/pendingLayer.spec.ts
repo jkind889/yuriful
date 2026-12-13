@@ -31,9 +31,11 @@ import {
   drag,
   fetchRetrying,
   pngBuffer,
+  quickBoardSaves,
   redoButton,
   sceneToPage,
   undoButton,
+  waitAutosaveQuiet,
 } from './helpers.ts'
 import {
   listVaultAssets,
@@ -270,6 +272,7 @@ async function withProposalVault(
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
+    await quickBoardSaves({ page }, test.info())
     await openBoardAddress(page, vault)
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await expect(page.locator('.scene-layer [data-id="tx-loose"]')).toBeVisible()
@@ -441,7 +444,7 @@ test('T37, A36: press, drag, marquee and double-click on a mark reach what is un
   })
 })
 
-test('T32, A38: proposals arriving during a drag or a text edit show only when it ends, taking no focus and moving no selection', async ({ browser }) => {
+test('T32, A38: proposals arriving during a drag or a text edit show only when it ends, taking no focus and moving no selection', { tag: '@save-timing' }, async ({ browser }) => {
   await withProposalVault(browser, async ({ vault, page }) => {
     // 1. Arrive mid-drag: hold mouse button down while dragging tx-loose.
     const loose = await cardBox(page, 'tx-loose')
@@ -488,7 +491,7 @@ test('T32, A38: proposals arriving during a drag or a text edit show only when i
   })
 })
 
-test('T37, A3, A36: board file on disk, its history and its preview do not change while proposals arrive and are drawn', async ({ browser }) => {
+test('T37, A3, A36: board file on disk, its history and its preview do not change while proposals arrive and are drawn', { tag: '@save-timing' }, async ({ browser }) => {
   await withProposalVault(browser, async ({ vault, page }) => {
     // Make one small save first so a frame preview is written to disk before our snapshot.
     const loose = await cardBox(page, 'tx-loose')
@@ -521,7 +524,7 @@ test('T37, A3, A36: board file on disk, its history and its preview do not chang
 
 test('T33, T34, T36, A21, A27, T3: accept (1 undo step, 1 save, stored outcome), undo/redo, reject, and reload', async ({ browser }) => {
   await withProposalVault(browser, async ({ vault, page }) => {
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     const historyBefore = snapshotVaultHistory(vault.folder)
 
     const proposal = await sendProposal(vault, {
@@ -575,7 +578,7 @@ test('T33, T34, T36, A21, A27, T3: accept (1 undo step, 1 save, stored outcome),
     await expect(mark(page, proposal.id, 3)).toHaveCount(0)
     await expect(mark(page, proposal.id, 4)).toBeVisible()
     await expect.poll(() => readProposalOnDisk(vault.folder, proposal.id)?.items[2]?.outcome?.state).toBe('rejected')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(readVaultBoard(vault.folder)!.text).toBe(boardBeforeReject)
 
     // Reload: only row 4 still waits.
@@ -593,6 +596,7 @@ test('T30, A29: a second tab on the same board sees a row go when the first tab 
     const tab2 = await context.newPage()
     const tab2Errors: string[] = []
     tab2.on('pageerror', (e) => tab2Errors.push(e.message))
+    await quickBoardSaves({ page: tab2 }, test.info())
     await openBoardAddress(tab2, vault)
     await expect(tab2.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await expect(tab2.locator('.scene-layer [data-id="tx-loose"]')).toBeVisible()
@@ -825,6 +829,7 @@ test('T29: a board opened without a folder (plain dev server) has no pending lay
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
+    await quickBoardSaves({ page }, test.info())
     await page.goto('/')
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await page.waitForTimeout(500)

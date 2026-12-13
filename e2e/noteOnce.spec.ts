@@ -22,7 +22,7 @@ import { foldCase } from '../src/model/vaultNames.ts'
 import type { LiveContext, LiveContextAnswer, ProposalDraftAnswer, ProposalDraftRequest } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import { newVaultContext } from './boardPages.ts'
-import { pollForSave, APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL, redoButton, undoButton } from './helpers.ts'
+import { pollForSave, APP_READY_MS, SELECT_ALL, quickBoardSaves, redoButton, undoButton, waitAutosaveQuiet } from './helpers.ts'
 import { headerSaveStatus, openBoardAddress, snapshotVaultHistory, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
@@ -260,6 +260,7 @@ async function withNoteOnceBoard(
     return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null
   }
   try {
+    await quickBoardSaves({ page }, test.info())
     await page.goto(`${vault.url}${addressOf(boardFile)}`)
     await expect(undoButton(page)).toBeVisible({ timeout: APP_READY_MS })
     await runTest({ vault, context, page, notesDir, writes, note })
@@ -335,7 +336,7 @@ test('N4.2: Add note… shows "On this board", selects an in-view card without m
       await expect(undoButton(page)).toBeDisabled()
       await expect(headerSaveStatus(page)).not.toContainText(/Unsaved|Saving/i)
 
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect((await readLiveContext(vault)).viewport).toEqual(vpBefore)
       expect(writes.boardSaves).toEqual([])
       expect(writes.noteWrites).toEqual([])
@@ -394,7 +395,7 @@ test('N4.2: Add note… on a note whose card is far out of view selects it and b
       await expect(undoButton(page)).toBeDisabled()
       await expect(headerSaveStatus(page)).not.toContainText(/Unsaved|Saving/i)
 
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(writes.boardSaves).toEqual([])
       expect(writes.noteWrites).toEqual([])
       expect(readBoardOnDisk(vault.folder).text).toBe(boardBefore)
@@ -760,7 +761,7 @@ test('N4.6: a hand-written board with three cards of one note keeps the first an
       await expect(editorEl(page)).toHaveCount(0)
 
       await pollForSave(() => note(file2)?.trim(), 15_000).toBe('Only in second copy')
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(note('Pressing notes.md')).toBe('Pressing details\n')
       expect(note(file3)).toBe(file3Before)
       await expect(cardEl(page, 'c1')).toHaveText('Pressing details')
@@ -771,7 +772,7 @@ test('N4.6: a hand-written board with three cards of one note keeps the first an
 })
 
 // Holds N4.6 (and N4.1): a valid board (one card per note) opens with zero board saves and zero note saves.
-test('N4.6: opening a board with one card per note writes nothing at all (no board save and no note save)', async ({ browser }) => {
+test('N4.6: opening a board with one card per note writes nothing at all (no board save and no note save)', { tag: '@save-timing' }, async ({ browser }) => {
   const c1 = card('c1', { text: 'Pressing details', noteFile: 'Pressing notes.md' }, { left: 80, top: 80 })
   const c2 = card('c2', { text: 'Side A', noteFile: 'Tracklist.md' }, { left: 420, top: 80 })
   const plain = card('c3', { text: 'Loose caption' }, { left: 80, top: 300 })
@@ -796,12 +797,13 @@ test('N4.6: opening a board with one card per note writes nothing at all (no boa
   const writes = watchWrites(page)
 
   try {
+    await quickBoardSaves({ page }, test.info())
     await openBoardAddress(page, vault)
     await expect(undoButton(page)).toBeVisible({ timeout: APP_READY_MS })
     await expect(cardEl(page, 'c1')).toHaveText('Pressing details')
     await expect(cardEl(page, 'c2')).toHaveText('Side A')
 
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(writes.boardSaves).toEqual([])
     expect(writes.noteWrites).toEqual([])
     expect(readBoardOnDisk(vault.folder).text).toBe(boardBefore)
@@ -845,6 +847,7 @@ test('N4.7: the same note on two boards of one folder stays linked to its file a
       const page2Errors: string[] = []
       page2.on('pageerror', (e) => page2Errors.push(e.message))
       try {
+        await quickBoardSaves({ page: page2 }, test.info())
         await page2.goto(`${vault.url}${addressOf('Board Two.board.jsonl')}`)
         await expect(undoButton(page2)).toBeVisible({ timeout: APP_READY_MS })
         await expect(cardEl(page2, 'b2-note')).toHaveText('Original shared words')
@@ -978,7 +981,7 @@ async function holdNoteRead(page: Page, file: string): Promise<{ seen: Promise<v
 
 // Holds N5.1, N5.2 and N5.4: while a note's first read is out, its card shows the words the board stored and cannot be
 // opened for typing; when the read answers, the card shows the file's words, opening has written nothing, and typing works.
-test('N5: a note card cannot be typed into until its file is first read, so the read replaces nothing typed', { tag: '@smoke' }, async ({ browser }) => {
+test('N5: a note card cannot be typed into until its file is first read, so the read replaces nothing typed', { tag: ['@smoke', '@save-timing'] }, async ({ browser }) => {
   const pressing = card('card-pressing', { text: 'Matte sleeve', noteFile: 'Pressing notes.md' }, { left: 200, top: 160 })
   await withNoteOnceBoard(
     browser,
@@ -1033,7 +1036,7 @@ test('N5: a note card cannot be typed into until its file is first read, so the 
         read.release()
 
         await expect(cardEl(page, 'card-pressing')).toContainText(couldType ? 'typed before the read' : 'Gloss sleeve')
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         // Nothing typed is lost: words that could be typed are on the card and in the file.
         if (couldType) {
           await expect(cardEl(page, 'card-pressing')).toContainText('typed before the read')
@@ -1101,7 +1104,7 @@ test('N4.3: a note placed by Add note… while Choose file… reads it stays on 
       }
 
       // The held read answers: the missing card is not linked to the note the board now shows.
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       await expect(cardEl(page, 'card-a')).toContainText('Last known words of A')
       await expect(page.locator('.note-badge[data-kind="missing"]')).toHaveCount(1)
       await expect(cardsOfC).toHaveCount(1)

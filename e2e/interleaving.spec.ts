@@ -3,7 +3,7 @@ import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { quickBoardSaves, waitSaved, SELECT_ALL, AUTOSAVE_QUIET_MS, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, waitSaved, SELECT_ALL, waitAutosaveQuiet, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -442,7 +442,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await page.mouse.up()
     await expect(page.locator('.inspector')).toHaveCount(0)
     await expectTracked(page, ['F', 'T', 'I2'], 'after a pan on a read-only board')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     const after = await snapshotIdb(page)
     expect(after).toEqual(before) // not one byte written, pruned or upgraded
     await expect(status(page)).toContainText('Not saving')
@@ -937,7 +937,7 @@ test.describe('the DOM renderer keeps the layer and the proxies together', () =>
     await frames(page, 4)
     await expectTracked(page, ['t', 'i'], 'after the gesture')
     expect(await page.evaluate(() => (document.querySelector('.scene-layer [data-id="t"]') as HTMLElement).style.width)).not.toBe(widthBefore)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before) // a font load writes nothing
     expect(errors).toEqual([])
   })
@@ -1541,7 +1541,7 @@ test.describe('crop mode on the DOM renderer through interruptions (Slice 2c-iii
     expect(await pRecord(page)).toEqual(before)
     expect(await shownWidth(page)).toBe('160px')
     await expectTracked(page, ['P'], 'after Esc')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(start)
     expect((await page.evaluate(() => window.__dom.state())).canUndo).toBe(false)
 
@@ -1655,7 +1655,7 @@ test.describe('crop mode on the DOM renderer through interruptions (Slice 2c-iii
     expect((await page.evaluate(() => window.__dom.state())).cropping).toBe(false)
     expect(await pRecord(page)).toEqual(before)
     expect(await shownWidth(page)).toBe('160px')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(other)).toEqual(written)
     expect(errors).toEqual([])
   })

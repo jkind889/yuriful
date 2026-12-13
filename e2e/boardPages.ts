@@ -6,7 +6,7 @@
  * browser context so every test works in all three recording shapes.
  */
 import { expect } from '@playwright/test'
-import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Locator, Page, TestInfo } from '@playwright/test'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -16,7 +16,7 @@ import type { ReadBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import { imageFileName } from '../src/model/vaultNames.ts'
 import type { ActionAnswer, VaultAnswer } from '../src/persistence/vaultApi.ts'
-import { APP_READY_MS, sceneToPage, undoButton } from './helpers.ts'
+import { APP_READY_MS, quickBoardSaves, sceneToPage, undoButton } from './helpers.ts'
 import { acquireWarmedContext, withWarmedContext } from './fixtures.ts'
 import { ownBoardsOnly, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
@@ -113,6 +113,7 @@ export function writeSeedBoard(folder: string, spec: SeedBoardSpec): string {
 export interface BoardsVaultOptions {
   folderName?: string
   boards?: readonly SeedBoardSpec[]
+  quickSaves?: TestInfo
 }
 
 /** Starts a vault process on a temporary folder and populates `boards/` before any browser tab opens it. */
@@ -156,6 +157,7 @@ export async function withBoardsVault(
     await withWarmedContext(browser, async (context) => {
       await ownBoardsOnly(context)
       const page = await context.newPage()
+      if (opts.quickSaves) await quickBoardSaves({ page }, opts.quickSaves)
       const errors: string[] = []
       page.on('pageerror', (e) => errors.push(e.message))
       await run({ vault, context, page, errors })

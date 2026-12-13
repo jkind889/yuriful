@@ -7,8 +7,10 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { fetchRetrying, openApp, openBlank, sceneToPage, seedRaw } from './helpers.ts'
+import { fetchRetrying, openApp, openBlank, quickBoardSaves, sceneToPage, seedRaw } from './helpers.ts'
 import type { SeedAsset, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 interface PictureProbe {
   undoDepth: () => number

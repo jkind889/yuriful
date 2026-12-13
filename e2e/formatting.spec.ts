@@ -9,7 +9,7 @@ import type { Locator, Page } from '@playwright/test'
 import {
   quickBoardSaves,
   SELECT_ALL,
-  AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   drag,
   editHasFocus,
   editedText,
@@ -176,7 +176,7 @@ test.describe('marks on a range while editing', () => {
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
     await expect(status(page)).toContainText('Saved on this device')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(byId(await storedDoc(page), 't')).toEqual(want) // loading rewrote nothing
     expect(errors).toEqual([])
   })
@@ -236,7 +236,7 @@ test.describe('marks with only a caret and panel state', () => {
     await caretAt(page, at(110, 312), 3)
     await bold.click()
     await expect(bold).toHaveAttribute('aria-pressed', 'true')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(byId(await storedDoc(page), 't2')).toEqual(rec2)
     await page.keyboard.type('XY')
     const typed = await storedWhen(page, (d) => byId(d, 't2').text === 'abcXY')
@@ -496,7 +496,7 @@ test.describe('guards and lifecycle', () => {
     await page.keyboard.press('Control+b')
     await page.keyboard.press('Control+i')
     await expect(button(page, 'Bold')).toHaveCount(0)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     expect(errors).toEqual([])
   })

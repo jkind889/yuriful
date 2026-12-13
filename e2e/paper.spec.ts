@@ -10,7 +10,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { quickBoardSaves, AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, AUTOSAVE_QUIET_MS, waitAutosaveQuiet, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -477,7 +477,7 @@ test('a board from before paper: loading writes nothing, and an edit stores it i
   const old = textRec('old', 100, 100, { text: 'plain' })
   const { errors } = await open(page, [old])
   const before = await snapshotIdb(page)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(before)
   await selectById(page, 'old')
   const from = await pt(page, 130, 110)
@@ -816,7 +816,7 @@ test('a stored fixed height below the least one (upright and turned) opens uncha
   const other = textRec('other', 100, 700, { text: 'another text' })
   const { errors } = await open(page, [...recs, other])
   const before = await snapshotIdb(page)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(before)
   // Drawn at the least one (96 bare, 192 on paper)…
   const hUpright = await heights(page, 'upright')

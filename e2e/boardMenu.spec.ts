@@ -4,7 +4,7 @@ import type { Dialog, Locator, Page, Route } from '@playwright/test'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import type { TextRecord } from '../src/model/types.ts'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
-import { APP_READY_MS, imageFile, sceneToPage, undoButton } from './helpers.ts'
+import { APP_READY_MS, imageFile, quickBoardSaves, sceneToPage, undoButton } from './helpers.ts'
 import { headerSaveStatus, waitVaultSaved } from './vaultProcess.ts'
 import {
   addNoteOnCanvas,
@@ -15,7 +15,7 @@ import {
   titleInput,
   waitForBoardReady,
   waitForListReady,
-  withBoardsVault,
+  withBoardsVault as withRawBoardsVault,
   deleteBoardViaApi,
 } from './boardPages.ts'
 import {
@@ -32,6 +32,9 @@ import {
   readBoardOnDisk,
   routeOwnBoardsWhileStopped,
 } from './boardMenuPages.ts'
+
+const withBoardsVault: typeof withRawBoardsVault = (browser, opts, run) =>
+  withRawBoardsVault(browser, { ...opts, quickSaves: test.info() }, run)
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 // Seeded timestamps stay safely in the past so any board saved during a test is strictly newer.
@@ -66,6 +69,7 @@ test.describe('header button presence, read-only states, and disabled states (B1
 
         const tab2 = await context.newPage()
         tab2.on('pageerror', (e) => errors.push(e.message))
+        await quickBoardSaves({ page: tab2 }, test.info())
         await tab2.goto(`${vault.url}/b/Moodboard`)
         await waitForBoardReady(tab2, 'Moodboard')
 
@@ -379,6 +383,7 @@ test.describe('loading the list at each opening and handling Yuriful stopped (B1
         // Save a new board in a second tab.
         const tab2 = await context.newPage()
         tab2.on('pageerror', (e) => errors.push(e.message))
+        await quickBoardSaves({ page: tab2 }, test.info())
         await tab2.goto(`${vault.url}/new`)
         await waitForBoardReady(tab2, 'Untitled board')
         await retitleBoardInPage(tab2, 'Zine covers')
@@ -614,7 +619,7 @@ test.describe('keys, clicks, navigation, unsaved edits, new tabs, and self-link 
     )
   })
 
-  test('B6, B17, point 5 (rule 36): switching through the menu straight after an edit either writes the edit to the folder or raises beforeunload, and delivers it when accepted', { tag: '@board-order' }, async ({ browser }) => {
+  test('B6, B17, point 5 (rule 36): switching through the menu straight after an edit either writes the edit to the folder or raises beforeunload, and delivers it when accepted', { tag: ['@board-order', '@save-timing'] }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -653,7 +658,7 @@ test.describe('keys, clicks, navigation, unsaved edits, new tabs, and self-link 
     )
   })
 
-  test('B6, B17, point 5 (rule 36): with a save held in flight, following a menu link raises the leave warning; dismissing stays on the board and accepting leaves and saves', async ({ browser }) => {
+  test('B6, B17, point 5 (rule 36): with a save held in flight, following a menu link raises the leave warning; dismissing stays on the board and accepting leaves and saves', { tag: '@save-timing' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -1002,7 +1007,7 @@ test.describe('the pointer moves the focus in the Boards menu (N1 to N4)', () =>
 })
 
 test.describe('the open board’s row while the menu is open (F1 to F3)', () => {
-  test('F1, F2: renamed and the menu opened at once, the marked row has the name field’s name, follows the address when the save lands, and opens the board', { tag: ['@smoke', '@board-order'] }, async ({ browser }) => {
+  test('F1, F2: renamed and the menu opened at once, the marked row has the name field’s name, follows the address when the save lands, and opens the board', { tag: ['@smoke', '@board-order', '@save-timing'] }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -1071,7 +1076,7 @@ test.describe('the open board’s row while the menu is open (F1 to F3)', () => 
     )
   })
 
-  test('F1, F3: on a new board, the menu opened before the first save and again with it held marks no row, also once the address has followed the save', async ({ browser }) => {
+  test('F1, F3: on a new board, the menu opened before the first save and again with it held marks no row, also once the address has followed the save', { tag: '@save-timing' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
