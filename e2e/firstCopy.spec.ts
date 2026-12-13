@@ -53,7 +53,6 @@ import {
 } from './firstCopyHelpers.ts'
 import type { PlainDevServer } from './firstCopyHelpers.ts'
 import {
-  getFreePort,
   headerSaveFull,
   headerSaveStatus,
   listVaultAssets,
@@ -949,10 +948,9 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     }
   })
 
-  test('rule 33a (point 8): without a copied mark, the plain dev server works as today (editable)', async ({ browser }) => {
+  // These cases start on a plain board. Only the switch above needs the previous vault port.
+  test('rule 33a (point 8): without a copied mark, the plain app stays editable', async ({ browser, baseURL }) => {
     test.setTimeout(90_000)
-    const port = await getFreePort()
-    const devServer = await startPlainDevServer(port)
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
     await ownBoardsOnly(context)
     try {
@@ -960,7 +958,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       const errors: string[] = []
       page.on('pageerror', (e) => errors.push(e.message))
 
-      await openBlankAt(page, devServer.url)
+      await openBlankAt(page, baseURL!)
       await seedRaw(page, 1, {
         version: 1,
         title: 'Plain Dev Board',
@@ -968,7 +966,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         viewport: UNIT,
       })
 
-      await page.goto(`${devServer.url}/`)
+      await page.goto(`${baseURL}/`)
       await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
       await waitSaved(page)
       await expect(banner(page)).toHaveCount(0)
@@ -980,53 +978,43 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       await expect.poll(async () => (await storedDoc(page)).title).toBe('Plain Dev Edited')
       expect(errors).toEqual([])
     } finally {
-      try {
-        await context.close()
-      } finally {
-        await devServer.stop()
-      }
+      await context.close()
     }
   })
 
-  test('rule 33a (point 8): with an unreadable mark (not JSON, or JSON without a folder name), the plain dev server works as today (editable)', async ({ browser }) => {
+  test('rule 33a (point 8): with an unreadable mark (not JSON, or JSON without a folder name), the plain app stays editable', async ({ browser, baseURL }) => {
     test.setTimeout(90_000)
-    const port = await getFreePort()
-    const devServer = await startPlainDevServer(port)
-    try {
-      for (const badMark of ['not json', JSON.stringify({ at: 1_700_000_000_000 })]) {
-        const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
-        await ownBoardsOnly(context)
-        try {
-          const page = await context.newPage()
-          const errors: string[] = []
-          page.on('pageerror', (e) => errors.push(e.message))
+    for (const badMark of ['not json', JSON.stringify({ at: 1_700_000_000_000 })]) {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+      await ownBoardsOnly(context)
+      try {
+        const page = await context.newPage()
+        const errors: string[] = []
+        page.on('pageerror', (e) => errors.push(e.message))
 
-          await openBlankAt(page, devServer.url)
-          await seedRaw(page, 1, {
-            version: 1,
-            title: 'Bad Mark Board',
-            objects: [{ type: 'text', id: 'b-1', left: 120, top: 140, angle: 0, text: 'Still editable', fontSize: 20, width: 220 }],
-            viewport: UNIT,
-          })
-          await writeRawCopiedMark(page, badMark)
+        await openBlankAt(page, baseURL!)
+        await seedRaw(page, 1, {
+          version: 1,
+          title: 'Bad Mark Board',
+          objects: [{ type: 'text', id: 'b-1', left: 120, top: 140, angle: 0, text: 'Still editable', fontSize: 20, width: 220 }],
+          viewport: UNIT,
+        })
+        await writeRawCopiedMark(page, badMark)
 
-          await page.goto(`${devServer.url}/`)
-          await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
-          await waitSaved(page)
-          await expect(banner(page)).toHaveCount(0)
-          await expect(titleInput(page)).toBeEnabled()
+        await page.goto(`${baseURL}/`)
+        await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+        await waitSaved(page)
+        await expect(banner(page)).toHaveCount(0)
+        await expect(titleInput(page)).toBeEnabled()
 
-          await titleInput(page).fill('Bad Mark Edited')
-          await titleInput(page).press('Enter')
-          await waitSaved(page)
-          await expect.poll(async () => (await storedDoc(page)).title).toBe('Bad Mark Edited')
-          expect(errors).toEqual([])
-        } finally {
-          await context.close()
-        }
+        await titleInput(page).fill('Bad Mark Edited')
+        await titleInput(page).press('Enter')
+        await waitSaved(page)
+        await expect.poll(async () => (await storedDoc(page)).title).toBe('Bad Mark Edited')
+        expect(errors).toEqual([])
+      } finally {
+        await context.close()
       }
-    } finally {
-      await devServer.stop()
     }
   })
 })
