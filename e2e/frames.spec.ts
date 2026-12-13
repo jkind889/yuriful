@@ -176,7 +176,7 @@ test.describe('drawing a frame with the Frame tool', () => {
     const o = await openLegacy(page, [image('i1', 300, 200), image('i2', 560, 260)])
     expect(await dbVersion(page)).toBe(1)
 
-    await page.keyboard.press('f')
+    await page.getByRole('button', { name: 'Frame', exact: true }).click()
     await drag(page, o.at(250, 150), o.at(820, 450))
     await expect(title(page)).toHaveText('Frame') // created, selected, back in the Select tool
     await waitSaved(page)
@@ -679,11 +679,12 @@ test.describe('frame panel and toolbar', () => {
   test('renaming in the panel: Enter commits, Esc reverts, blank falls back; one undo restores the old name', async ({ page }) => {
     const o = await openFramed(page, [A], [])
     const label = labelOf(o, A)
-    await page.mouse.click(label.x, label.y)
+    await page.mouse.dblclick(label.x, label.y)
     const name = nameField(page)
+    await expect(name).toBeFocused()
     await expect(name).toHaveValue('Cover')
 
-    await name.fill('  Back   cover ')
+    await page.keyboard.type('  Back   cover ')
     await name.press('Enter')
     await expect(name).toHaveValue('Back cover') // normalized, and shown as stored
     let doc = await storedWhen(page, (d) => frameOf(d, 'A').name === 'Back cover')
