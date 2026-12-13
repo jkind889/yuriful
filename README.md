@@ -520,7 +520,9 @@ Each `##` heading makes a frame. Frames sit in a row in outline order. Introduct
 
 Put `![Sunlit room](room.jpg)` on its own line. The brackets describe the picture. An italic line immediately below, such as `*Morning light*`, becomes its caption. Leave a blank line before a separate note. Use a full file path, a path relative to the command's working folder or a public HTTP or HTTPS address. Web pictures have a 32 MiB limit each. Local and private network addresses are refused.
 
-**Follow-ups.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. On a closed agent board, an addition or a change to an untouched item can go straight onto the board. A change affecting your work waits for approval, including moving a frame that would move your note. Open boards and personal boards always get proposals. If the local history is missing or incomplete, changes wait too. Use `propose_changes` or `propose` to make every change wait.
+Yuriful checks that it can open each new picture before saving an agent's work directly. If a picture is damaged, the board stays as it was. Files already uploaded may remain in `assets/`.
+
+**Follow-ups.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. On a closed agent board, an addition or a change to an untouched item can go straight onto the board. Renaming a board leaves its cards available for follow-ups. A change affecting your work waits for approval, including moving a frame that would move your note. Open boards and personal boards always get proposals. If the local history is missing or incomplete, changes wait too. Use `propose_changes` or `propose` to make every change wait.
 
 ### Changes an agent proposes
 

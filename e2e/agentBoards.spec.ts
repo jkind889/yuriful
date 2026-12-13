@@ -37,6 +37,11 @@ test('an answer arrives unread, fits the actual words on open and keeps its orig
     const picture = (await tile(photo!.id).boundingBox())!
     expect(picture.y).toBeGreaterThan(words.y + words.height)
     expect((await tile(caption!.id).boundingBox())!.y).toBeGreaterThan(picture.y + picture.height)
+    const follow = (board: string, words: string) => callTool(vault.folder, 'follow_up', {
+      board, reason: 'Shorten the note', changes: [{ kind: 'words', item: text!.id, words }],
+    }, { agent: 'Studio', run: 'next' })
+    expect((await follow('Sleeve study', 'Unaccepted')).text).toContain('waits')
+    await expect(page.getByRole('button', { name: /Proposals/i })).toBeVisible()
     await retitleBoardInPage(page, 'Sleeve print')
     await waitVaultSaved(page, vault.folderName)
     await page.reload()
@@ -45,6 +50,9 @@ test('an answer arrives unread, fits the actual words on open and keeps its orig
     await page.goto(`${vault.url}/boards`)
     await expect(row).toContainText('Sleeve print')
     await expect(row).not.toContainText('Unread')
+    // Renaming saved measured card positions, but nobody edited those cards.
+    expect((await follow('Sleeve print', 'Brighter')).text).toContain('applied')
+    expect(records()[0]).toMatchObject({ text: 'Brighter' })
     expect(errors).toEqual([])
   })
 })

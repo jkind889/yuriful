@@ -103,7 +103,7 @@ import { NoteWatcher } from './noteWatcher.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
 import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
 import type { PreviewEntry, PreviewType } from './previews.ts'
-import { directChanges } from './agentFollowUp.ts'
+import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.ts'
 import { draftProposal, ProposalStore } from './proposals.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 import { docOf } from './readingFolder.ts'
@@ -302,7 +302,7 @@ function lastLine(file: string): string | null {
 }
 
 /** Every line of a history file with its operations in full, replayed from an empty board. Throws when a line does not follow from the one before. */
-function replay(file: string): { lines: HistoryLine[]; end: BoardState } {
+function replay(file: string, touched?: Set<string>): { lines: HistoryLine[]; end: BoardState } {
   const text = readOrNull(file)?.toString('utf8') ?? ''
   const lines: HistoryLine[] = []
   let board = EMPTY_BOARD
@@ -311,7 +311,9 @@ function replay(file: string): { lines: HistoryLine[]; end: BoardState } {
     const line = parseLine(raw)
     if (!line) throw new Error('a history line cannot be read')
     const ops = expandOps(line.ops, board)
+    const before = board
     board = applyOps(board, ops)
+    if (touched && line.author.kind !== 'agent') recordTouches(touched, before, board, ops)
     lines.push({ v: 1, at: line.at, author: line.author, base: line.base, rev: line.rev, ops })
   }
   return { lines, end: board }
@@ -376,7 +378,7 @@ function resolveKey(index: HistoryIndex, local: string, file: string, id: string
  * This computer's history of the board file `boardFile`, read without a running server and without
  * writing anything. Empty when this computer keeps none for it.
  */
-export function readHistory(folder: string, device: string, boardFile: string): HistoryLine[] {
+export function readHistory(folder: string, device: string, boardFile: string, touched?: Set<string>): HistoryLine[] {
   const local = path.join(folder, '.yuriful', 'local', deviceName(device))
   const index = readIndex(local)
   const boards = path.join(folder, 'boards')
@@ -395,7 +397,7 @@ export function readHistory(folder: string, device: string, boardFile: string): 
     // A new history would start at this file's next request: until then it has none.
     key = found.follow && !(found.key in index) && !fs.existsSync(historyPathOf(local, found.key)) ? undefined : found.key
   } else key = Object.keys(index).find((k) => index[k]!.file === boardFile)
-  return key === undefined ? [] : replay(historyPathOf(local, key)).lines
+  return key === undefined ? [] : replay(historyPathOf(local, key), touched).lines
 }
 
 /** Rule 2, looked at without touching anything: why this folder cannot be opened as a vault, or null. */
@@ -864,6 +866,7 @@ export class Vault {
     return this.serialNew(async () => {
       const at = this.now()
       const meta = { id: this.freeId(), savedBy: this.device, origin: { agent, request, run, at } }
+      doc = withoutEstimates(doc)
       const text = writeBoardFile(doc, meta)
       const back = text && readBoardFile(text)
       if (!text || !back || !back.ok || diffBoards(doc, back.board).length) {
@@ -886,8 +889,9 @@ export class Vault {
       if (!checked.ok) return { ok: false, error: 'invalid-draft', refusals: checked.refusals }
       let direct
       try {
-        const history = readHistory(this.folder, this.device, file)
-        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal)
+        const touched = new Set<string>()
+        const history = readHistory(this.folder, this.device, file, touched)
+        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal, touched)
       } catch {
         // A missing or damaged history grants no direct editing rights.
         return this.propose(file, draft, agent)
@@ -898,7 +902,7 @@ export class Vault {
       const { proposal } = direct
       const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, isOpen })
       if (!saved.ok && saved.error === 'conflict' && isOpen()) return this.propose(file, draft, agent)
-      if (!saved.ok) return { ok: false, error: 'bad-request', detail: 'The board could not be updated. Check it before trying again.' }
+      if (!saved.ok) return { ok: false, error: 'bad-request', detail: saved.error === 'bad-request' ? saved.detail : 'The board could not be updated. Check it before trying again.' }
       try {
         const stored = await this.proposalStore.create(proposal)
         if (stored.ok) return { ok: true, proposal }
@@ -1578,6 +1582,22 @@ export class Vault {
     const found = findImageFiles(referencedAssetIds(board.objects), listNames(this.assets))
     const missing = [...found].filter(([, file]) => file === null).map(([id]) => id)
     if (missing.length > 0) return { ok: false, error: 'missing', ids: missing }
+    // A direct write has no tab to decode new images before accepting them. A header
+    // can survive a partial download, leaving the board read-only on its first open.
+    if (agent && found.size) {
+      const existing = referencedAssetIds(baseBoard?.objects ?? [])
+      for (const [id, file] of found) {
+        if (!file || existing.has(id)) continue
+        try {
+          const { loadImage } = await import('@napi-rs/canvas')
+          const image = await loadImage(await fs.promises.readFile(path.join(this.assets, file)))
+          if (image.width && image.height) continue
+        } catch {
+          // Refuse the whole write rather than storing a broken reference.
+        }
+        return bad(`Yuriful could not open ${file}. Check the picture and try again.`)
+      }
+    }
     await this.step('image')
 
     // Rules 16 and 17: a temporary file beside the board, flushed, then moved over it in one step.

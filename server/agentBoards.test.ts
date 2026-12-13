@@ -118,6 +118,23 @@ it('keeps the original board, gives collisions separate files and ids, and drops
   expect(await vault.load(server.boardFile)).toMatchObject({ rev: server.boardRev })
 })
 
+it('refuses an incomplete image before a direct write can leave a board read-only', async () => {
+  const { dir, vault, read, follow } = await fixture()
+  const { rev } = await read()
+  const before = await vault.list()
+  const file = path.join(dir, 'interrupted.png')
+  const bytes = makePng(120, 80)
+  fs.writeFileSync(file, bytes.subarray(0, 24))
+  const outline = `## Art\n![Sun](<${file.replaceAll('\\', '/')}>)`
+  expect.soft(await createAgentBoard(dir, { ...given, outline }, who)).toMatchObject({ ok: false })
+  expect.soft(await follow([{ kind: 'add-image', file }])).toMatchObject({ ok: false })
+  expect(await vault.list()).toEqual(before)
+  expect((await read()).rev).toBe(rev)
+  fs.writeFileSync(file, bytes)
+  expect(await follow([{ kind: 'add-image', file }])).toMatchObject({ ok: true })
+  expect((await read()).board.objects.at(-1)?.type).toBe('image')
+})
+
 it('separates edits by the actual person history and protects edits to a member through its frame', async () => {
   const { row, vault, read, follow } = await fixture()
   const { board, meta, rev } = await read()
