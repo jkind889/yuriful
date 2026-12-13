@@ -62,7 +62,16 @@ test('a picture keeps both descriptions outside board history and opens a visual
     }
     await page.goto(vault.url + '/boards')
     await searchBox(page).fill('mosaic silkscreen')
-    await expect(searchResults(page).locator('a[href$="#' + photo.id + '"]')).toHaveCount(1)
+    const original = searchResults(page).locator('a[href$="#' + photo.id + '"]')
+    await original.click()
+    await waitForBoardReady(page,board)
+    await page.getByRole('button',{name:'Image details',exact:true}).click()
+    await expect(draft).toHaveValue('Silkscreen underlay')
+    // A reload with the caret still in the field must send the last keystroke.
+    await draft.fill('Silkscreen underlay, second edition')
+    page.once('dialog', dialog => void dialog.accept())
+    await page.reload()
+    await expect.poll(() => tool('read_item',{board,item:photo.id})).toContain('second edition')
     expect(errors).toEqual([])
   })
 })

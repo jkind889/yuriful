@@ -5,7 +5,7 @@ import type { AnnotationHandle, RequestBoard } from './Annotations.tsx'
 import { HistoryControls, ZoomControls } from './Controls.tsx'
 import { BoardMap } from './BoardMap.tsx'
 import { CloseIcon } from './icons.tsx'
-import { ImageDetailsPanel } from './ImageDetails.tsx'
+import { guardDescriptionDrafts, ImageDetailsPanel } from './ImageDetails.tsx'
 import { Inspector } from './Inspector.tsx'
 import { LayerPanel } from './LayerPanel.tsx'
 import { NotePicker } from './NotePicker.tsx'
@@ -54,6 +54,8 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
   const [layersOpen, setLayersOpen] = useState(true)
   const toggleLayers = useCallback(() => setLayersOpen((v) => !v), [])
   // Image details (Slice 11): the image it was opened for, on a saved folder board. It stays with that image.
+  const hasFolder = !!requests
+  useEffect(() => hasFolder ? guardDescriptionDrafts() : undefined, [hasFolder])
   const [detailsFor, setDetailsFor] = useState<string | null>(null)
 
   useEffect(() => {

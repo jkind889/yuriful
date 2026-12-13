@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import { addressOf } from '../model/boardAddress.ts'
 import { VAULT_HEADER } from '../persistence/vaultApi.ts'
 import { CloseIcon } from './icons.tsx'
@@ -198,6 +199,21 @@ export function ownerDraft(key: string, make: () => OwnerDraft): OwnerDraft {
   drafts.set(key, made)
   return made
 }
+// A closed panel can still have a save in flight or a failed draft.
+// Warn until every edit has settled, including words typed during a save.
+export function guardDescriptionDrafts() {
+  const beforeLeave = (event: BeforeUnloadEvent) => {
+    for (const draft of drafts.values()) {
+      if (!draft.dirty && draft.get().status !== 'saving') continue
+      void draft.flush()
+      event.preventDefault()
+      event.returnValue = ''
+    }
+  }
+  window.addEventListener('beforeunload', beforeLeave)
+  return () => window.removeEventListener('beforeunload', beforeLeave)
+}
+
 /** Tests only. */
 export const forgetDrafts = () => drafts.clear()
 
@@ -297,6 +313,7 @@ export function ImageDetailsPanel({ target, board, vault, editable, beside, onCl
       className={`floating image-details${beside ? ' beside-proposals' : ''}`}
       aria-label="Image details"
       data-testid="image-details"
+      data-clipboard="selection"
       onKeyDown={onKeyDown}
     >
       <div className="image-details-head">
@@ -395,6 +412,7 @@ function OwnerField({ draft, editable }: { draft: OwnerDraft; editable: boolean 
     <div className="image-details-owner">
       <label htmlFor={`owner-${draft.asset}`}>Your description</label>
       <textarea
+        {...{ [SETTLE_ON_LEAVE]: '' }}
         id={`owner-${draft.asset}`}
         value={state.text}
         maxLength={OWNER_LIMIT}
@@ -407,7 +425,7 @@ function OwnerField({ draft, editable }: { draft: OwnerDraft; editable: boolean 
         <span className={`owner-status owner-${state.status}`} role={state.status === 'failed' ? 'alert' : 'status'}>
           {words}
         </span>
-        {state.status === 'failed' && <button type="button" className="text-btn" onClick={() => void draft.retry()}>Try again</button>}
+        {state.status === 'failed' && <button type="button" className="text-btn" disabled={!editable} onClick={() => void draft.retry()}>Try again</button>}
         {near && <span className="owner-count">{state.text.length}/{OWNER_LIMIT}</span>}
       </div>
     </div>
