@@ -3,6 +3,11 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { OTHER_BOARDS_ENV, OTHER_BOARDS_FILES, otherBoardsPlaces } from './src/persistence/testing/otherBoardsShape.ts'
 
+// Reuse the worker across isolated DOMs. Keep the block round-trip checks
+// in a process of their own: they compare prototypes across structuredClone.
+// The long seeded text sweep also benefits from a dedicated process.
+const domTests = ['src/editor/**/*.test.ts', 'src/ui/**/*.test.ts']
+const dedicated = ['src/editor/Editor.blocks.test.ts', 'src/editor/textBlocksRule.test.ts']
 const modelTests = ['src/model/**/*.test.ts']
 // Tests from before paper make bare text boxes, as when they were written (see the file).
 const setupFiles = ['src/editor/testing/bareNewText.ts']
@@ -28,9 +33,17 @@ export default defineConfig({
         test: {
           name: 'one board',
           include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'server/**/*.test.ts'],
-          exclude: modelTests,
+          exclude: [...modelTests, ...domTests],
           setupFiles,
         },
+      },
+      {
+        extends: true,
+        test: { name: 'DOM', include: domTests, exclude: dedicated, pool: 'vmThreads', setupFiles },
+      },
+      {
+        extends: true,
+        test: { name: 'blocks', include: dedicated, setupFiles },
       },
       {
         extends: true,

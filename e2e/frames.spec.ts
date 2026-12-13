@@ -4,6 +4,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
+  quickBoardSaves,
   SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   dbVersion,
@@ -27,6 +28,8 @@ import {
   withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const FRAME = { id: 'f1', name: 'Cover', left: 100, top: 100, width: 400, height: 300 }
 
@@ -995,7 +998,7 @@ test.describe('a mixed selection', () => {
 test.describe('gestures on a frame', () => {
   const A = frameRec('A', 300, 200, 400, 300)
 
-  test('a save during a held frame drag stores the new title and the pre-drag frame and members; release stores the final ones', async ({ page }) => {
+  test('a save during a held frame drag stores the new title and the pre-drag frame and members; release stores the final ones', { tag: '@save-timing' }, async ({ page }) => {
     const o = await openFramed(page, [A], [image('member', 350, 250, { frameId: 'A' })])
     const before = await storedDoc(page)
     const titleInput = page.locator('input[aria-label="Board title"]')

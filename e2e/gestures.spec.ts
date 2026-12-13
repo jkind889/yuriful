@@ -7,6 +7,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
+  quickBoardSaves,
   SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   drag,
@@ -25,6 +26,8 @@ import {
   withoutSizes,
 } from './helpers.ts'
 import type { StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const VIEW: View = { zoom: 1, panX: 0, panY: 0 }
 const IMAGE = { type: 'image', id: 'img', left: 300, top: 200, angle: 0, assetId: 'a1', scaleX: 1, scaleY: 1 }
@@ -50,7 +53,7 @@ const byId = (objects: StoredObject[], id: string) => {
 }
 
 test.describe('durable scene', () => {
-  test('a save during a held drag stores the new title and the pre-drag geometry; release stores the final geometry', async ({ page }) => {
+  test('a save during a held drag stores the new title and the pre-drag geometry; release stores the final geometry', { tag: '@save-timing' }, async ({ page }) => {
     const { errors, at } = await open(page)
     const title = page.locator('input[aria-label="Board title"]')
     await title.fill('Renamed while dragging')

@@ -7,8 +7,10 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 

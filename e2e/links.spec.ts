@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, pollStored, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, pollStored, storedDoc, undoButton, waitSaved } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 /**
  * Links from words in a text to a frame of the board (rules L1 to L17), with real keys and the real

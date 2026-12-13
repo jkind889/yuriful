@@ -9,7 +9,9 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
+  quickBoardSaves,
   SELECT_ALL,
+  settleEditFocus,
   AUTOSAVE_QUIET_MS,
   dbVersion,
   decodePng,
@@ -33,6 +35,8 @@ import {
   withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, StoredObject } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 
@@ -1213,10 +1217,12 @@ test('S3, T2: Numbered list merges mixed and nested selections into one list (in
   await expect(page.locator('.scene-layer ol', { hasText: 'Cover' })).toHaveCount(1)
   await expect(page.locator('.scene-layer ol', { hasText: 'Cover' }).locator(':scope > li')).toHaveCount(2)
   await page.keyboard.press('Escape')
-  const mid = await storedWhen(page, (d) => texts(d).length === 3 && JSON.stringify(byId(d, 'L').blocks) === JSON.stringify(one))
-  expect(texts(mid).some((t) => JSON.stringify(t.blocks) === JSON.stringify(nested))).toBe(true)
   const numbered = [{ type: 'orderedList', items: [{ blocks: [p('Album'), { type: 'orderedList', items: [{ blocks: [p('Track')] }] }] }, { blocks: [p('Cover')] }] }]
-  const id2 = texts(mid).find((t) => JSON.stringify(t.blocks) === JSON.stringify(numbered))!.id
+  // The third card can already be saved as bullets before the conversion.
+  const numberedCard = (d: StoredBoard) => texts(d).find(t => JSON.stringify(t.blocks) === JSON.stringify(numbered))
+  const mid = await storedWhen(page, d => texts(d).length === 3 && JSON.stringify(byId(d, 'L').blocks) === JSON.stringify(one) && !!numberedCard(d))
+  expect(texts(mid).some((t) => JSON.stringify(t.blocks) === JSON.stringify(nested))).toBe(true)
+  const id2 = numberedCard(mid)!.id
   await page.evaluate((id) => window.__writing.select(id), id2)
   await btn('Checklist').click()
   await expect(btn('Checklist')).toHaveAttribute('aria-pressed', 'true')
@@ -1226,7 +1232,7 @@ test('S3, T2: Numbered list merges mixed and nested selections into one list (in
   expect(errors).toEqual([])
 })
 
-test('S4: autosave while an over-limit candidate is open saves the last valid text: the status stays saved, and a reload has the typed A', async ({ page }) => {
+test('S4: autosave while an over-limit candidate is open saves the last valid text: the status stays saved, and a reload has the typed A', { tag: '@save-timing' }, async ({ page }) => {
   const base = 'x'.repeat(499999)
   const { errors, at } = await open(page, [textRec('c', 100, 100, { fontSize: 8, width: 1200, text: base, blocks: [{ type: 'codeBlock', text: base }] })])
   await page.mouse.dblclick(at(110, 106).x, at(110, 106).y)
@@ -1927,12 +1933,14 @@ test('P1, P2, Q1 and copy-and-paste rules through the real clipboard: quote/numb
   // P2: a word of code pastes as plain words.
   await editAtEnd(page, at(150, 332))
   await select('const note = 1;', 6, 'const note = 1;', 10)
-  await page.waitForTimeout(100)
+  await expect.poll(() => editedText(page)).toMatchObject({ start: 6, end: 10 })
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Escape')
   await editAtEnd(page, at(530, 332))
+  await settleEditFocus(page)
   await page.keyboard.press('Home')
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+  await expect.poll(() => editedText(page)).toMatchObject({ start: 3, end: 3 })
   await page.keyboard.press('Control+v')
   await expect.poll(async () => (await editedText(page))?.value).toBe('Revnoteiew')
   await page.keyboard.press('Escape')
@@ -1952,6 +1960,7 @@ test('P1, P2, Q1 and copy-and-paste rules through the real clipboard: quote/numb
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Escape')
   await editAtEnd(page, at(530, 192))
+  await settleEditFocus(page)
   await page.keyboard.press('Home')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Control+v')

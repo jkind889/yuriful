@@ -3,6 +3,10 @@
 import { spawn } from 'node:child_process'
 import { availableParallelism, totalmem } from 'node:os'
 import { once } from 'node:events'
+import { resolve } from 'node:path'
+
+// Workers and real vault commands repeatedly load the same Node dependencies.
+process.env.NODE_COMPILE_CACHE ??= resolve('.vite/node-compile')
 
 async function run(script, ...args) {
   const child = spawn(process.execPath, [process.env.npm_execpath, 'run', script, '--', ...args], { stdio: 'inherit' })

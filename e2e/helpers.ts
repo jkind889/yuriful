@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import type { APIResponse, BrowserContext, Page, Route } from '@playwright/test'
+import type { APIResponse, BrowserContext, Page, Route, TestInfo } from '@playwright/test'
 import zlib from 'node:zlib'
 
 /**
@@ -20,6 +20,12 @@ export async function fetchRetrying(route: Route, tries = 4): Promise<APIRespons
       await new Promise((resolve) => setTimeout(resolve, 50 * (i + 1)))
     }
   }
+}
+
+/** Opt in only for interaction specs. Keep timing-sensitive cases on the usual delay. */
+export async function quickBoardSaves({ page }: { page: Page }, info: TestInfo) {
+  if (info.tags.includes('@save-timing') || process.env.YURIFUL_REAL_SAVE_DELAY === '1') return
+  await page.addInitScript(() => { Object.assign(window, { __quickBoardSave: true }) })
 }
 
 /** Allow the real 500 ms debounce and another full interval for the write. */
@@ -453,9 +459,9 @@ export async function storedDoc(page: Page): Promise<StoredBoard> {
   }))
 }
 
-/** Read IndexedDB around the real 500 ms save, including a second try for slow writes. */
+/** Read IndexedDB after either the short interaction delay or the usual 500 ms. */
 export function pollStored<T>(page: Page, select: (doc: StoredBoard) => T) {
-  return expect.poll(async () => select(await storedDoc(page)), { intervals: [100, 200, 230, 100, 200], timeout: 5000 })
+  return expect.poll(async () => select(await storedDoc(page)), { intervals: [80, 220, 230, 100, 200], timeout: 5000 })
 }
 
 /** Return the exact snapshot that passed. */
@@ -580,6 +586,15 @@ export function editedText(page: Page): Promise<EditedText | null> {
 
 /** The text being edited has the keyboard (see `editedText`). */
 export const editHasFocus = async (page: Page) => (await editedText(page))?.focused === true
+
+/**
+ * After focus, ProseMirror can restore its selection 20 ms later if Home has
+ * put the caret back where focus started. Queue behind that callback on the
+ * same page before positioning the caret. A render frame can run too early.
+ */
+export async function settleEditFocus(page: Page) {
+  await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 25)))
+}
 
 // ---- what the page shows -----------------------------------------------------------------------
 

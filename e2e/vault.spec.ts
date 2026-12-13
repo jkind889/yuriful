@@ -348,7 +348,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     })
   })
 
-  test('rule 29 and Words on screen: stopping Yuriful shows unreachable status, stays editable, and saves both edits automatically when Yuriful is back', { tag: '@vault-process' }, async ({ browser }) => {
+  test('rule 29 and Words on screen: stopping Yuriful shows unreachable status, stays editable, and saves both edits automatically when Yuriful is back', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultBrowser(browser, { folderName: 'Offline Vault' }, async ({ vault, page, errors }) => {
       await openVaultPage(page, vault)
@@ -399,7 +399,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     })
   })
 
-  test('rule 29: Retry saves at once when Yuriful is back, and leaving while unreachable raises beforeunload', { tag: '@vault-process' }, async ({ browser }) => {
+  test('rule 29: Retry saves at once when Yuriful is back, and leaving while unreachable raises beforeunload', async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultBrowser(browser, { folderName: 'Retry Vault' }, async ({ vault, page, errors }) => {
       await openVaultPage(page, vault)

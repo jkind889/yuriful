@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, pollStored, storedDoc, storedWhen as savedAfter, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, pollStored, storedDoc, storedWhen as savedAfter, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const layer = (page: Page, id: string) => page.getByRole('option').and(page.locator(`[data-layer-id="${id}"]`))
@@ -550,7 +552,7 @@ test('a second mouse button does not settle the drag, a mid-drag save sees the b
   await undoRedo(page, before, moved)
 })
 
-test('loading and a stale tab guard Enter, and a conflict rolls back a held caption transform', async ({ context, page }) => {
+test('loading and a stale tab guard Enter, and a conflict rolls back a held caption transform', { tag: '@save-timing' }, async ({ context, page }) => {
   const before = await fixture(page, undefined, { open: false })
   await stallHydration(page)
   await page.goto('/')

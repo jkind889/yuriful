@@ -8,7 +8,9 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
+  quickBoardSaves,
   SELECT_ALL,
+  settleEditFocus,
   AUTOSAVE_QUIET_MS,
   drag,
   editedText,
@@ -31,6 +33,8 @@ import {
   withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 const RED = '#c0392b'
@@ -164,9 +168,7 @@ async function inkIn(page: Page, left: number, top: number, width: number, heigh
 async function caretAt(page: Page, p: { x: number; y: number }, n: number) {
   await page.mouse.dblclick(p.x, p.y)
   await expect.poll(() => editedText(page)).toMatchObject({ focused: true })
-  // Go straight to the start. Select-all followed by Left races the
-  // double-click's selection change when the browser is busy.
-  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+  await settleEditFocus(page)
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
   await expect.poll(() => editedText(page)).toMatchObject({ start: 0, end: 0 })
   for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight')
@@ -277,7 +279,7 @@ test.describe('a stored formatted text', () => {
 })
 
 test.describe('typing into a formatted text', () => {
-  test('typing in the middle of a bold run extends it; the typing save mid-edit is already right; Esc then one undo restores it', async ({ page }) => {
+  test('typing in the middle of a bold run extends it; the typing save mid-edit is already right; Esc then one undo restores it', { tag: '@save-timing' }, async ({ page }) => {
     const rec = textRec('t', 100, 100, 'plain bold rest', { spans: [{ start: 6, end: 10, bold: true }] })
     const { errors, at } = await open(page, [rec])
     await caretAt(page, at(130, 112), 8) // between "bo" and "ld"

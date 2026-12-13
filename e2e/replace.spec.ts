@@ -8,8 +8,10 @@
  */
 import { expect, test } from '@playwright/test'
 import type { FileChooser, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 const PAT: SeedAsset = { id: 'q1', name: 'quadrants.png', width: 240, height: 160, pattern: 'quadrants' }

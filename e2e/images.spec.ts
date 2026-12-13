@@ -8,8 +8,10 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 /** 240 x 160 source pixels: quadrants 120 x 80. */
@@ -265,7 +267,7 @@ test.describe('what is saved while cropping', () => {
   const CROP = { x: 20, y: 10, width: 200, height: 140 }
   const cropped = () => image('P', 200, 150, { crop: CROP })
 
-  test('a save during crop mode stores the board from before it; Enter in the title field does not apply; applying stores the crop', async ({ page }) => {
+  test('a save during crop mode stores the board from before it; Enter in the title field does not apply; applying stores the crop', { tag: '@save-timing' }, async ({ page }) => {
     const o = await openSeeded(page, [], [cropped()])
     await select(page, o.at(300, 220))
     await openCrop(page) // the whole original lies at (180, 140); the box spans x 200..400, y 150..290

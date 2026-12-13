@@ -2,6 +2,7 @@
 // probes import, so a probe patches the same Editor that the app instantiates.
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 
 const entries = [
@@ -29,6 +30,7 @@ const entries = [
 process.env.NODE_ENV = 'development'
 const result = await build({
   configFile: false,
+  resolve: { alias: { '../persistence/autosave.ts': fileURLToPath(new URL('./interactionAutosave.ts', import.meta.url)) } },
   mode: 'development',
   logLevel: 'error',
   build: {

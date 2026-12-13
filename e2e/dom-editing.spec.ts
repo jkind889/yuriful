@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Browser, CDPSession, Page } from '@playwright/test'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { SELECT_ALL, asPressed, fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, asPressed, waitSaved, fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -392,8 +392,7 @@ async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Ste
     })
   }
   // Leave any edit open at the end as it is: typing is saved as it happens.
-  await page.waitForTimeout(800)
-  await expect(status(page)).toContainText('Saved on this device')
+  await waitSaved(page)
   const saved = await stored(page)
   expect(errors).toEqual([])
   await context.close()

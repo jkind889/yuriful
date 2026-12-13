@@ -7,6 +7,7 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import {
+  quickBoardSaves,
   SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   drag,
@@ -31,6 +32,8 @@ import {
   withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 

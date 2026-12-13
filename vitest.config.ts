@@ -8,11 +8,11 @@ import viteConfig from './vite.config.ts'
 class LongestFirst extends BaseSequencer {
   async sort(files: TestSpecification[]) {
     const ordered = await super.sort(files)
-    // On a fresh checkout there are no timings yet. Start the three history
-    // sweeps together even then, leaving Vitest's order intact for the rest.
+    // On a fresh checkout there are no timings yet. Start the long file, command
+    // and text sweeps together, leaving Vitest's order intact for the rest.
     const timings = new Map(ordered.map(file => {
       const cached = this.ctx.cache.getTestSpecificationResult(file)
-      const estimate = file.moduleId.endsWith('/vaultHistory.rules.test.ts') ? Number.MAX_SAFE_INTEGER : 0
+      const estimate = /\/(vaultHistory\.rules|vaultCommand\.rules|textBlocksRule)\.test\.ts$/.test(file.moduleId) ? Number.MAX_SAFE_INTEGER : 0
       return [file, cached?.duration ?? estimate]
     }))
     return ordered.sort((a, b) => timings.get(b)! - timings.get(a)!)

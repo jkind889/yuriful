@@ -2,8 +2,10 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import type { SnapSide } from '../src/model/captionSnap.ts'
 import { albumLayer, openAlbumFeel, readFeedback } from './feel-helpers.ts'
-import { drag, editedText, openApp, redoButton, screenPixel, snapshotIdb, pollStored, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, drag, editedText, openApp, redoButton, screenPixel, snapshotIdb, pollStored, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const title = (page: Page) => page.getByRole('textbox', { name: 'Board title' })
@@ -298,7 +300,7 @@ for (const interruption of ['Esc', 'blur', 'lost release'] as const) {
   })
 }
 
-test('during a caption preview autosave stores the old scene and a later conflicting save cancels', async ({ page }) => {
+test('during a caption preview autosave stores the old scene and a later conflicting save cancels', { tag: '@save-timing' }, async ({ page }) => {
   const { at, before } = await fixture(page)
   await holdAt(page, at, ...landing.right)
   expect((await heldSnap(page))?.side).toBe('right')

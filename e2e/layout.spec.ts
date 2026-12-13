@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { openApp, openBlank, redoButton, seedRaw, pollStored, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, openApp, openBlank, redoButton, seedRaw, pollStored, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const asset = { id: 'art', name: 'Tide.png', width: 100, height: 60 }
 const image = (id: string, left: number, top: number, extra: Record<string, unknown> = {}) => ({

@@ -794,7 +794,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
     })
   })
 
-  test('rule O10: after copying into Album-review, stopping Yuriful and starting the plain app on the same port shows the read-only sentence naming Album-review', { tag: '@vault-process' }, async ({ browser }) => {
+  test('rule O10: after copying into Album-review, stopping Yuriful and starting the plain app on the same port shows the read-only sentence naming Album-review', async ({ browser }) => {
     test.setTimeout(120_000)
     const vault = await startVaultProcess({ folderName: 'Album-review' })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
