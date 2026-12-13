@@ -85,7 +85,7 @@ export function outlineOf(doc: BoardDoc, { order }: { order: ReadingOrder }): st
 }
 
 /** The id an item is found by, for the items that have one of their own. */
-function idOf(item: ReadingItem): string | null {
+export function idOf(item: ReadingItem): string | null {
   switch (item.kind) {
     case 'frame':
       return item.frame.id

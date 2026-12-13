@@ -54,6 +54,7 @@ import {
   uncroppedPlacement,
 } from '../model/crop.ts'
 import type { CropHit, CropRect, Placement } from '../model/crop.ts'
+import { clipRegion, freshPinId, isPinRegion, pinWordsOf } from '../model/imagePins.ts'
 import { History } from '../model/history.ts'
 import { layoutOffsets } from '../model/layout.ts'
 import type { Layout } from '../model/layout.ts'
@@ -66,7 +67,7 @@ import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
 import type { LayerDropSide, LayerOp } from '../model/layers.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
-import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
+import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImagePin, ImageRecord, ObjectRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
 import { stampItemCodes } from '../model/itemCodes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
@@ -117,6 +118,8 @@ import {
   frameRowSizeOf,
   hasResidualScale,
   idOf,
+  hasImagePins,
+  imagePinsOf,
   imageSizeOf,
   isFrame,
   isImage,
@@ -135,6 +138,7 @@ import {
   setLayoutHandles,
   setImageCrop,
   setImageElement,
+  setImagePins,
   setLocked,
   setOwner,
   shownCropOf,
@@ -3828,6 +3832,87 @@ export class Editor {
     this.commit()
   }
 
+  // ---- pins (agent canvas spec rules 71, 72 and R1; src/model/imagePins.ts) ------------------
+
+  /**
+   * The image as a pin reads it: its record with its original's size as `sourceWidth` and
+   * `sourceHeight`, ready for `pinAnchor` and `regionFromDrag`. Null when it is not an image on
+   * the board (or its picture is not decoded). Changes nothing.
+   */
+  pinImageRecord(imageId: string): ImageRecord | null {
+    if (!this.live) return null
+    const img = this.canvas.getObjects().find((o) => idOf(o) === imageId)
+    const rec = isImage(img) ? toRecord(img) : null
+    if (rec?.type !== 'image' || !img) return null
+    const size = imageSizeOf(img)
+    return { ...rec, sourceWidth: size.width, sourceHeight: size.height }
+  }
+
+  /**
+   * The image a pin command changes: an unlocked image on an editable board that is not busy, after
+   * the current edit has been left (an open crop is applied first, as its own step, as Replace does).
+   */
+  private pinImage(imageId: string): FabricObject | null {
+    if (!this.editable || this.busy) return null
+    const find = () => this.canvas.getObjects().find((o) => idOf(o) === imageId)
+    const before = find()
+    if (!isImage(before) || isLocked(before)) return null
+    this.finishEditing()
+    const img = find()
+    return isImage(img) && !isLocked(img) && this.editable && !this.busy ? img : null
+  }
+
+  /** Writes an image's pins as one history step. */
+  private writePins(img: FabricObject, pins: readonly ImagePin[]) {
+    setImagePins(img, pins)
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  /**
+   * Pins `words` to `region` of an image's original (rules 71, P1 to P3): one undo step. The region is
+   * clipped to the original and rounded as stored; the words are trimmed. Refused (false, nothing
+   * changes) on a board that is not editable or is busy, for a locked image or one not on the board,
+   * for a region with nothing inside the original, and for words that are empty or over 2000
+   * characters. The new pin is the image's last.
+   */
+  addImagePin(imageId: string, region: CropRect, words: string): boolean {
+    const text = pinWordsOf(words)
+    if (text === null || !isPinRegion(region)) return false
+    const img = this.pinImage(imageId)
+    if (!img) return false
+    const clipped = clipRegion(region, imageSizeOf(img))
+    if (!clipped) return false
+    const pins = imagePinsOf(img)
+    this.writePins(img, [...pins, { id: freshPinId(pins, newId), region: clipped, words: text }])
+    return true
+  }
+
+  /** Changes a pin's words (one undo step; none when they are the same). Refused as `addImagePin` is, and for a pin the image does not have. */
+  editImagePin(imageId: string, pinId: string, words: string): boolean {
+    const text = pinWordsOf(words)
+    if (text === null) return false
+    const img = this.pinImage(imageId)
+    if (!img) return false
+    const pins = imagePinsOf(img)
+    const pin = pins.find((p) => p.id === pinId)
+    if (!pin) return false
+    if (pin.words === text) return true
+    pin.words = text
+    this.writePins(img, pins)
+    return true
+  }
+
+  /** Removes a pin (one undo step). Refused as `addImagePin` is, and for a pin the image does not have. */
+  deleteImagePin(imageId: string, pinId: string): boolean {
+    const img = this.pinImage(imageId)
+    if (!img) return false
+    const pins = imagePinsOf(img)
+    if (!pins.some((p) => p.id === pinId)) return false
+    this.writePins(img, pins.filter((p) => p.id !== pinId))
+    return true
+  }
+
   // ---- captions -----------------------------------------------------------------------
 
   private captionImage(): FabricObject | undefined {
@@ -5735,6 +5820,30 @@ export class Editor {
       const name = kind === 'frame' ? frameNameOf(obj) : undefined
       return [{ id, kind, box: boxOf(sceneCorners(obj)), ...(code !== undefined && { code }), ...(name !== undefined && { name }) }]
     })
+  }
+
+  // Read scene transforms after Fabric paints, including a held multi-selection.
+  watchAnnotations(draw: () => void) {
+    this.canvas.on('after:render', draw)
+    return () => { this.canvas.off('after:render', draw) }
+  }
+
+  annotationView(withTargets: boolean, focused?: string) {
+    const images = new Map<string, ImageRecord>()
+    for (const obj of this.canvas.getObjects()) {
+      if (!isImage(obj) || (!withTargets && !hasImagePins(obj) && (!focused || idOf(obj) !== focused))) continue
+      const rec = toRecord(obj)
+      if (rec?.type !== 'image') continue
+      const size = imageSizeOf(obj)
+      images.set(rec.id, { ...rec, sourceWidth: size.width, sourceHeight: size.height })
+    }
+    return { images, items: withTargets ? this.liveItems() : [], vp: this.getViewport() }
+  }
+
+  annotationSelection() {
+    if (!canDecideIn(this.state)) return []
+    this.finishEditing()
+    return this.selectedIds()
   }
 
   /** Rule L8: what this tab shows, for the live link; null until the board has opened. Reads only. */

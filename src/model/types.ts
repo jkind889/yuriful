@@ -49,6 +49,17 @@ export interface CropRect {
   height: number
 }
 
+/**
+ * A pin (agent canvas spec rules 71, 72, R1; `src/model/imagePins.ts`): a note on a region of an image's
+ * original picture, in its source pixels like a crop, so moving, resizing or cropping the image never moves
+ * it. Its id is unique among its image's pins. Its words are plain text, trimmed, 1 to 2000 characters.
+ */
+export interface ImagePin {
+  id: string
+  region: CropRect
+  words: string
+}
+
 export interface ImageRecord extends RecordBase {
   type: 'image'
   /** Key into the asset store; bytes are never inlined in the document. */
@@ -71,6 +82,8 @@ export interface ImageRecord extends RecordBase {
    */
   sourceWidth?: number
   sourceHeight?: number
+  /** The image's pins, in the order they were made. Never stored empty. */
+  pins?: ImagePin[]
 }
 
 /** A named font choice. The board stores the id, never a font name (see src/editor/fonts.ts). */

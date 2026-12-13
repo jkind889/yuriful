@@ -138,7 +138,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
     expect(exit.timedOut).toBe(false)
   }, 30_000)
 
-  it('Hints: every tool in tools/list but propose_changes, follow_up and create_board carries annotations exactly { readOnlyHint: true, openWorldHint: false } (propose_changes: readOnlyHint false; create_board: readOnlyHint false, openWorldHint true), and its name, description and inputSchema are TOOLS’s', async () => {
+  it('Hints: every tool in tools/list but the six write tools (propose_changes, follow_up, create_board, claim_request, answer_request, ask_question) carries annotations exactly { readOnlyHint: true, openWorldHint: false } (propose_changes: readOnlyHint false; create_board: readOnlyHint false, openWorldHint true), and its name, description and inputSchema are TOOLS’s', async () => {
     const dir = makeTempDir('yuriful-mcp-hint-')
     makeMcpVault(dir)
     const server = launchMcp(dir, 'process')
@@ -151,7 +151,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
     const wireTools = listRes.result.tools
     expect(Array.isArray(wireTools)).toBe(true)
     if (!Array.isArray(wireTools)) return
-    expect(wireTools).toHaveLength(11)
+    expect(wireTools).toHaveLength(16)
     expect(wireTools.map((t: unknown) => (isRecord(t) ? t.name : undefined))).toEqual(TOOLS.map((t) => t.name))
 
     for (const [i, expected] of TOOLS.entries()) {
@@ -160,7 +160,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
         name: expected.name,
         description: expected.description,
         inputSchema: expected.inputSchema,
-        annotations: { readOnlyHint: expected.name !== 'propose_changes' && expected.name !== 'follow_up' && expected.name !== 'create_board', openWorldHint: expected.name === 'create_board' },
+        annotations: { readOnlyHint: !['propose_changes', 'follow_up', 'create_board', 'claim_request', 'answer_request', 'ask_question'].includes(expected.name), openWorldHint: expected.name === 'create_board' },
       })
     }
 

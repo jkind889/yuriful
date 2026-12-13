@@ -90,7 +90,7 @@ describe('B11: MCP lists propose_changes and list_proposals with the right hints
     expect(names).toContain('list_proposals')
 
     const nonReadOnly = TOOLS.filter((t) => !t.annotations.readOnlyHint)
-    expect(nonReadOnly.map((t) => t.name)).toEqual(['propose_changes', 'follow_up', 'create_board'])
+    expect(nonReadOnly.map((t) => t.name)).toEqual(['propose_changes', 'follow_up', 'create_board', 'claim_request', 'answer_request', 'ask_question'])
 
     const propose = TOOLS.find((t) => t.name === 'propose_changes')!
     expect(propose.annotations).toStrictEqual({ readOnlyHint: false, openWorldHint: false })
@@ -136,7 +136,7 @@ describe('B11: MCP lists propose_changes and list_proposals with the right hints
 
     // Every other tool keeps readOnlyHint: true, but create_board (Slice 9), which may also reach the web.
     for (const tool of wireTools) {
-      if (tool.name === 'propose_changes' || tool.name === 'follow_up') continue
+      if (['propose_changes', 'follow_up', 'claim_request', 'answer_request', 'ask_question'].includes(String(tool.name))) continue
       if (tool.name === 'create_board') {
         expect(tool.annotations, 'create_board hints').toStrictEqual({ readOnlyHint: false, openWorldHint: true })
         continue

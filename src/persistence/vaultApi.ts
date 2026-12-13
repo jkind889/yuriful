@@ -323,6 +323,7 @@ export type LiveServerMessage =
   | { type: 'agents'; agents: Array<{ id: string; name: string }> }
   | { type: 'pulse'; agent: string; what: 'context' | 'picture'; at: number }
   | { type: 'render-request'; requestId: string; target: string; labels: boolean; width: number }
+  | { type: 'requests'; boardFile: string }
   | { type: 'proposals'; boardFile: string }
   | LiveNoteMessage
 

@@ -473,7 +473,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Three tools can write. Use `create_board` for a new board, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Only `create_board` can fetch pictures from the web.
+The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `create_board` for a new board, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Only `create_board` can fetch pictures from the web.
 
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
 - It runs until the client closes it, and reads the files afresh at every call, so a board saved a moment ago is read as saved.
@@ -524,6 +524,28 @@ Yuriful checks that it can open each new picture before saving an agent's work d
 
 **Follow-ups.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. On a closed agent board, an addition or a change to an untouched item can go straight onto the board. Renaming a board leaves its cards available for follow-ups. A change affecting your work waits for approval, including moving a frame that would move your note. Open boards and personal boards always get proposals. If the local history is missing or incomplete, changes wait too. Use `propose_changes` or `propose` to make every change wait.
 
+### Pin a detail or ask an agent
+
+Select a picture, choose **Pin note** and drag over the part you mean. Write the note and choose **Save note**. Click its number to read, change or delete it. Escape cancels marking. The pin follows the picture through moves, turns and crops. A pin outside the crop stays dimmed on its nearest edge and still opens. Undoing a picture deletion brings its pins back.
+
+On a saved folder board, select a frame or one or more cards and choose **Ask agent**. For part of a picture, use **Ask about an area** on the picture or inside a pin. Post your question and drag the card by its heading to place it. A line follows the selection. Removing the last target leaves the question where you put it.
+
+The request waits for an agent to check in. Its name appears when it claims the request. Its answer appears below your question. **View proposal** opens any linked changes for you to accept or reject. An agent can also leave a question with choices. Click one to reply.
+
+Conversations live beside the board. Moving a request and choosing an answer leave Undo alone. Deleting the conversation removes its replies and leaves any separate proposal intact. Renaming keeps conversations. Copies start without them.
+
+| Agent task | MCP tool | Command after the folder name |
+| --- | --- | --- |
+| Find outstanding requests | `list_requests` | `requests [board]` |
+| Take one | `claim_request` | `claim <board> <id>` |
+| Reply and optionally link a proposal | `answer_request` | `answer <board> <id> --file answer.json` |
+| Ask about items on a board | `ask_question` | `ask <board> --file question.json` |
+| Check for replies | `list_replies` | `replies [board]` |
+
+For example, use `{"words":"The second photo uses a dry brush."}` for an answer. To suggest board changes, send a proposal first and include its id as `"proposal"`. For a question, use `{"items":["K4"],"words":"Which finish?","choices":["Matte","Gloss"]}`. Claims and replies use the agent's displayed name. Command-line calls share the name Command line.
+
+Reading a picture with `read_item` includes the pinned details cut from the original, even outside the crop. The command `read <board> <item>` prints the paths to those PNGs in a temporary folder. Details are limited to 1,024 pixels on the long side. If the original is missing, unreadable, over 64 MiB or over 120 million pixels, the notes are still available.
+
 ### Changes an agent proposes
 
 An agent can suggest changes to a board without making them. It sends a proposal: one line saying why, and a numbered list of changes. A change adds a text, a picture or a frame, joins two frames with a wire, moves, resizes or deletes a card, or rewrites a text's words or a picture's caption. Nothing on the board changes until you accept.
@@ -563,6 +585,8 @@ When started with `npm run dev` (without a folder), everything is stored in this
 - If another tab holds the database while a frame is first being saved, the save fails after a few seconds with a Retry; close the other tab and retry.
 
 ### Known limits
+
+- Saving a pinned picture in a build from before pins were added can remove its pins. Use the current build to edit boards with pins.
 
 - One board per folder is what the page shows (when started on a folder), or one board per browser profile and origin (with `npm run dev`).
 - **Several boards in one folder:** Yuriful now keeps every board file in `boards/` apart. Each has its own saves and its own history on this computer, and saving one never touches another board's file, history or images. The list shows them all and each has its own address (see "Boards and their addresses"). Two tabs opened on an empty folder and each edited before the other has saved make two board files (`Untitled board` and `Untitled board 2`). Each tab's address becomes its own board's, and both are in the list. In the same way, with **Copy it here too** left showing in one tab while a board is started in another tab on the same empty folder, pressing the button still copies: the folder then holds both boards. And if the answer to a new board's first save is lost while another program holds the new file open, the next save makes a second file for the same board; both stay in the folder. This computer's history of a board is now kept by the board's own id, so it stays with the board when its file is renamed, and begins when the board is first opened here. A history that an earlier build kept under the file's name is left where it is and is no longer read or added to. In a few rare cases this history loses its thread while the board itself is untouched. When a file is moved and a different board is put under its old name, the moved board starts a new history and the earlier lines stay on disk, unread. When two files hold the same board (the copy a sync tool makes when two computers disagree) and either the list of histories is lost or the answer to a new board's first save is lost, the history can go to the other file; in the second case the next edit is refused as changed outside and stays in the tab until a reload. And when a second tab opens and saves a new board in the instant before its first history line is written, that history can no longer be replayed. A folder made by hand under the name of a board file Yuriful has opened makes that board answer with an error, and Yuriful will not start on the vault again until that folder is moved away; the boards are untouched.

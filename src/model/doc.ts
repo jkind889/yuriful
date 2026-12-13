@@ -1,9 +1,10 @@
 import { boardAppearance } from './appearance.ts'
+import { copyPins, pinsOf } from './imagePins.ts'
 import { isValidItemCode } from './codeAlphabet.ts'
 import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, isValidNoteFile, keepLinks, needsRichFence } from './textDoc.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
 import type { FrameLayout, RowSize } from './frameLayout.ts'
-import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
+import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ImagePin, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
 import { isFrameEdge, pruneWires, sameWireEndpoints } from './wires.ts'
 
 export const MIN_ZOOM = 0.05
@@ -95,6 +96,12 @@ const cropOf = (raw: Record<string, unknown>): { crop?: CropRect } => {
   return { crop: { x, y, width, height } }
 }
 
+/** An image's `pins`, each read leniently (rules P1 to P3 of `imagePins.ts`); a bad one is dropped, not fatal. */
+const pinsFieldOf = (raw: Record<string, unknown>): { pins?: ImagePin[] } => {
+  const pins = pinsOf(raw.pins)
+  return pins ? { pins } : {}
+}
+
 /** A stored size (rule Z9 of the Slice 4 plan): kept only when it is a finite number above zero. */
 const isSize = (v: unknown): v is number => isNum(v) && v > 0
 
@@ -127,7 +134,7 @@ export function parseObject(raw: unknown, reading: Reading = 'load'): ObjectReco
   if (type === 'image') {
     const { assetId, scaleX, scaleY } = raw
     if (!isStr(assetId) || !isNum(scaleX) || !isNum(scaleY) || scaleX === 0 || scaleY === 0) return null
-    return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...(isStr(raw.agentDescription) && raw.agentDescription && { agentDescription: raw.agentDescription }), ...cropOf(raw), ...sourceSizeOf(raw), ...lockOf(raw), ...itemLayoutOf(raw) }
+    return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...(isStr(raw.agentDescription) && raw.agentDescription && { agentDescription: raw.agentDescription }), ...cropOf(raw), ...sourceSizeOf(raw), ...pinsFieldOf(raw), ...lockOf(raw), ...itemLayoutOf(raw) }
   }
   if (type === 'text') {
     const { text, fontSize, width, minHeight } = raw
@@ -311,6 +318,11 @@ function storable<T extends ObjectRecord | FrameRecord>(rec: T): T {
   if ('span' in out && out.span !== 2) delete out.span
   if ('column' in out && !isItemColumn(out.column)) delete out.column
   if ('crop' in out && out.crop) out.crop = { ...out.crop }
+  if ('pins' in out) {
+    // Never stored empty, and never a reference shared with the live document.
+    if (Array.isArray(out.pins) && out.pins.length > 0) out.pins = copyPins(out.pins)
+    else delete out.pins
+  }
   if ('spans' in out && out.spans) out.spans = out.spans.map((span) => ({ ...span }))
   if ('headings' in out && out.headings) out.headings = [...out.headings]
   if ('type' in out && out.type === 'text') {

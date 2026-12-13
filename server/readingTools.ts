@@ -8,8 +8,12 @@
  * the same code as the command (`answer` in `readingFolder.ts`), `live_context` and `read_picture`
  * through `liveReading.ts`, as the command's `live` and `picture` do, `propose_changes` and
  * `list_proposals` through `agentProposals.ts`, as the command's `propose` and `proposals` do (Slice 7,
- * A31), and `create_board` through `agentBoards.ts`, as the command's `create-board` does (Slice 9).
- * The write tools create a board, submit proposals or follow up on an agent board.
+ * A31), `create_board` through `agentBoards.ts`, as the command's `create-board` does (Slice 9), and
+ * the five request tools through `agentRequests.ts`, as the commands `requests`, `claim`, `answer`, `ask`
+ * and `replies` do (Slice 10, rules 73 to 75).
+ * The write tools create a board, submit proposals, follow up on an agent board, or claim, answer and
+ * ask beside a board. The request tools change no saved board: words are kept beside it, and every change
+ * to a board comes as a proposal of its own.
  * Only create_board may load pictures from the web.
  * Nothing here finds, reads or writes a board in a way of its own. This file needs neither the protocol's library
  * nor a process: `mcp.ts` hands `TOOLS` and `callTool` to the library.
@@ -18,6 +22,8 @@ import { MAX_PROPOSAL_ITEMS } from '../src/model/proposals/index.ts'
 import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { createAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
+import { pinPictures, type PinPicture } from './pinPictures.ts'
+import { agentRequest } from './agentRequests.ts'
 import { liveContext, livePicture } from './liveReading.ts'
 import type { LiveAnswer } from './liveReading.ts'
 import { answer } from './readingFolder.ts'
@@ -34,8 +40,8 @@ export interface PropertySchema {
   description: string
   minimum?: number
   maximum?: number
-  /** What a list holds (`changes`: objects). */
-  items?: { type: 'object' }
+  /** What a list holds (`changes`: objects; `items` and `choices`: strings). */
+  items?: { type: 'object' | 'string' }
 }
 
 export interface ToolSchema {
@@ -66,6 +72,7 @@ export interface ToolResult {
   isError: boolean
   /** A picture (`read_picture`), given beside the text. */
   image?: { data: string; mimeType: string }
+  pins?: PinPicture[]
 }
 
 /** Who calls a tool: the agent's client, named so that open tabs' headers can say so (V1), and the run of its session (Slice 7, A33). */
@@ -116,6 +123,23 @@ const ARGUMENTS = {
     ].join(' '),
   },
   state: { type: 'string', what: '“pending” or “all”', schema: '“pending” (when not given) for the proposals with a change the owner has not decided yet, or “all”.' },
+  id: { type: 'string', what: 'a request’s id, as list_requests gives it', schema: 'The request’s id, as list_requests gives it.' },
+  words: {
+    type: 'string',
+    what: 'your words in plain text',
+    schema: 'Plain text shown on the request card. Allow up to 2,000 characters for a question or 16,000 for an answer.',
+  },
+  proposal: {
+    type: 'string',
+    what: 'the id of a proposal you made with propose_changes for this request',
+    schema: 'The id of a proposal you made with propose_changes for this request, which the request then links to. Leave it out to answer in words only.',
+  },
+  items: {
+    type: 'array',
+    what: 'a list of the ids or label codes of the frames and cards you ask about',
+    schema: 'The frames and cards you ask about, each by its id or its label code (e.g. K4), as read_item names them.',
+  },
+  choices: { type: 'array', what: 'a list of the answers the owner can choose from, each a string', schema: 'The answers the owner can choose from, each a short line.' },
   title: { type: 'string', what: 'the new board’s title', schema: 'The new board’s title.' },
   request: {
     type: 'string',
@@ -150,11 +174,17 @@ interface ToolSpec {
   /** One of the five readings of the folder, or a live reading of its own. */
   reading?: (given: Given) => Reading
   live?: (folder: string, given: Given, agent: string | undefined) => Promise<LiveAnswer>
-  /** A proposal made or read (Slice 7, A31), or a board made (Slice 9): a call that takes the caller's context. */
+  /** A proposal made or read (Slice 7, A31), a board made (Slice 9) or a request (Slice 10): a call that takes the caller's context. */
   proposal?: (folder: string, given: Given, context: CallContext) => Promise<LiveAnswer>
 }
 
 const str = (v: Given[ArgName]) => v as string
+
+/** The arguments that are lists of strings; every other list holds objects. */
+const STRING_LISTS: ReadonlySet<ArgName> = new Set(['items', 'choices'])
+
+/** The board, when one is given, for the request tools that take one optionally. */
+const boardIfGiven = (g: Given) => (g.board !== undefined ? { board: str(g.board) } : {})
 
 const SPECS: readonly ToolSpec[] = [
   {
@@ -183,7 +213,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'read_item',
-    lead: 'Reads one frame, with everything under it, or one card of a board, exactly as it stands in read_board (a note card with its note’s words as they are on disk now), found by its id, its short label code (e.g. K4) or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
+    lead: 'A picture includes its pinned regions as images, even outside the current crop. Reads one frame, with everything under it, or one card of a board, exactly as it stands in read_board (a note card with its note’s words as they are on disk now), found by its id, its short label code (e.g. K4) or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
     args: ['board', 'item'],
     readOnly: true,
     openWorld: false,
@@ -248,11 +278,56 @@ const SPECS: readonly ToolSpec[] = [
     openWorld: true,
     proposal: (folder, g, context) => createAgentBoard(folder, { title: str(g.title), request: str(g.request), outline: str(g.outline) }, context),
   },
+  {
+    name: 'list_requests',
+    lead: 'Lists the requests the owner has pinned to a frame, a selection or part of a picture for agents, on a board or on every board when none is named: each with its id, its board, what it is about, the owner’s words and which agent has claimed it, if any. Claim one with claim_request before answering it. Needs Yuriful running on the folder.',
+    args: [],
+    optional: ['board'],
+    readOnly: true,
+    openWorld: false,
+    proposal: (folder, g, context) => agentRequest(folder, { action: 'list', ...boardIfGiven(g) }, context),
+  },
+  {
+    name: 'claim_request',
+    lead: 'Claims a request, so that the owner and other agents see that you have it. The saved board stays unchanged. Needs Yuriful running on the folder.',
+    args: ['board', 'id'],
+    readOnly: false,
+    openWorld: false,
+    proposal: (folder, g, context) => agentRequest(folder, { action: 'claim', board: str(g.board), id: str(g.id) }, context),
+  },
+  {
+    name: 'answer_request',
+    lead: 'Answers a request in words. Your words are kept beside the board, not on it, and shown directly under the owner’s request with your name and the time: the saved board stays unchanged. Anything you want to change on the board goes in a proposal of its own: make it with propose_changes first and give its id as proposal, so the request links to it; the owner accepts or rejects each change there. Needs Yuriful running on the folder.',
+    args: ['board', 'id', 'words'],
+    optional: ['proposal'],
+    readOnly: false,
+    openWorld: false,
+    proposal: (folder, g, context) =>
+      agentRequest(folder, { action: 'answer', board: str(g.board), id: str(g.id), words: str(g.words), ...(g.proposal !== undefined && { proposal: str(g.proposal) }) }, context),
+  },
+  {
+    name: 'ask_question',
+    lead: 'Pins a question for the owner beside the frames or cards you are unsure about, with the choices they can answer from. The question is kept beside the board, not on it: the saved board stays unchanged. list_replies gives you the owner’s answer the next time you ask. Needs Yuriful running on the folder.',
+    args: ['board', 'items', 'words', 'choices'],
+    readOnly: false,
+    openWorld: false,
+    proposal: (folder, g, context) =>
+      agentRequest(folder, { action: 'ask', board: str(g.board), items: g.items as string[], words: str(g.words), choices: g.choices as string[] }, context),
+  },
+  {
+    name: 'list_replies',
+    lead: 'Gives the owner’s answers to the questions you pinned with ask_question, on a board or on every board when none is named. Needs Yuriful running on the folder.',
+    args: [],
+    optional: ['board'],
+    readOnly: true,
+    openWorld: false,
+    proposal: (folder, g, context) => agentRequest(folder, { action: 'replies', ...boardIfGiven(g) }, context),
+  },
 ]
 
 const schemaOf = (a: ArgName): PropertySchema => {
   const arg = ARGUMENTS[a]
-  return { type: arg.type, description: arg.schema, ...(a === 'width' && { minimum: PICTURE_WIDTH.min, maximum: PICTURE_WIDTH.max }), ...(a === 'changes' && { items: { type: 'object' as const } }) }
+  return { type: arg.type, description: arg.schema, ...(a === 'width' && { minimum: PICTURE_WIDTH.min, maximum: PICTURE_WIDTH.max }), ...(a === 'changes' && { items: { type: 'object' as const } }), ...(STRING_LISTS.has(a) && { items: { type: 'string' as const } }) }
 }
 
 /** The tools, as the protocol lists them. */
@@ -288,7 +363,9 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
       : kind === 'boolean' ? typeof value === 'boolean'
       : kind === 'array' ? Array.isArray(value)
       : typeof value === 'number' && Number.isInteger(value) && value >= PICTURE_WIDTH.min && value <= PICTURE_WIDTH.max
-    if (!fits) return `“${a}” of ${spec.name} must be ${kind === 'string' ? 'a string: ' : ''}${ARGUMENTS[a].what}.`
+    if (!fits || (STRING_LISTS.has(a) && !(value as unknown[]).every((v) => typeof v === 'string'))) {
+      return `“${a}” of ${spec.name} must be ${kind === 'string' ? 'a string: ' : ''}${ARGUMENTS[a].what}.`
+    }
     if (kind === 'string' && ((a === 'query' || a === 'target' ? (value as string).trim() : value) === '')) {
       if (optional.has(a)) return `“${a}” of ${spec.name} must not be empty: ${ARGUMENTS[a].what}.`
       return `${spec.name} needs “${a}”: ${ARGUMENTS[a].what}.`
@@ -301,7 +378,7 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
 /**
  * Calls one tool on the folder: the text the command of the same purpose prints, after the line of
  * R26, or the command's refusal after that line with `isError` true. Reads the folder as it is now
- * (R30), writes nothing (R28) but what the three write tools ask the running Yuriful
+ * (R30), writes nothing (R28) but what the write tools ask the running Yuriful
  * to keep, keeps nothing, and never throws. `context.agent` names the caller to the open tabs when a live tool is
  * called, and as the author of a proposal; `context.run` is the run a proposal belongs to (A33).
  */
@@ -315,5 +392,11 @@ export async function callTool(folder: string, name: string, args?: unknown, con
     return live.ok ? wrapped(live.text, false, live.image) : wrapped(live.sentence, true)
   }
   const result = await answer(folder, spec.reading!(given))
-  return result.ok ? wrapped(result.text, false) : wrapped(result.sentence, true)
+  if (!result.ok) return wrapped(result.sentence, true)
+  const response = wrapped(result.text, false)
+  if (name === 'read_item') {
+    const pins = await pinPictures(folder, str(given.board), str(given.item))
+    if (pins.length) response.pins = pins
+  }
+  return response
 }

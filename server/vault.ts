@@ -830,7 +830,7 @@ export class Vault {
    * outside the board's waiting line and without its history, so that nothing a proposal does reaches
    * the board, its revision, its history or its pictures (A3). Proposals belong to the board's id (B8).
    */
-  private async proposalBoard(file: string): Promise<{ id: string; rev: string; doc: BoardDoc } | ProposalRefusal> {
+  async proposalBoard(file: string): Promise<{ id: string; rev: string; doc: BoardDoc } | ProposalRefusal> {
     const notFound: ProposalRefusal = { ok: false, error: 'not-found', detail: `No board is stored as ${file}.` }
     if (!this.isListed(file)) return notFound
     let bytes: Buffer | null | 'busy'

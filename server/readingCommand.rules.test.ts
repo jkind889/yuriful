@@ -829,7 +829,7 @@ describe('L11: live and picture', () => {
       [[dir, 'picture', 'K4', '--width', 'wide'], '--width needs a number from 256 to 2048.\n'],
       [[dir, 'picture', 'K4', '--board'], '--board needs a value.\n'],
       [[dir, 'picture', 'K4', '--colour'], '--colour is not an option of picture.\n'],
-      [[dir, 'paint'], 'paint is not a command. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board and mcp.\n'],
+      [[dir, 'paint'], 'paint is not a command. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, requests, claim, answer, ask, replies and mcp.\n'],
     ]
     for (const [argv, err] of cases) expect(await runInProcess(run, argv), argv.join(' ')).toEqual({ code: 1, out: '', err })
   })

@@ -1,4 +1,5 @@
 import { DEFAULT_FRAME_NAME } from '../doc.ts'
+import { pinOutsideCrop } from '../imagePins.ts'
 import { isBlankTextDoc, plainTextOf } from '../textDoc.ts'
 import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
 import { DEFAULT_TITLE } from '../types.ts'
@@ -104,12 +105,27 @@ function noteItem(text: TextRecord, noteContents?: ReadonlyMap<string, string>, 
   return [head, '', ...written.lines, ...(written.endsInListOrQuote ? [''] : []), anchorLine(text)]
 }
 
-/** An image and its anchor (R17). The path is written between `<` and `>`, so spaces survive. */
+/**
+ * An image's pins (rules 71 and R1 of the agent canvas spec), one list item each in the order they were
+ * made: the region of the original in source pixels, whether the crop shows none of it, then the words
+ * on one line. Followed by one empty line, so the anchor is not read as part of the last item.
+ */
+function pinLines(image: ImageRecord): string[] {
+  if (!image.pins || image.pins.length === 0) return []
+  const lines = image.pins.map((pin) => {
+    const { x, y, width, height } = pin.region
+    const outside = pinOutsideCrop(image, pin.region) ? ', outside the crop' : ''
+    return `- Pin (region x ${x}, y ${y}, ${width} × ${height} px${outside}): ${escapeWords(pin.words)}`
+  })
+  return [...lines, '']
+}
+
+/** An image, its pins and its anchor (R17). The path is written between `<` and `>`, so spaces survive. */
 function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | null>): string[] {
   const file = imageFiles.get(image.assetId) ?? null
-  if (file === null) return ['*(image: file missing)*', anchorLine(image)]
+  if (file === null) return ['*(image: file missing)*', ...pinLines(image), anchorLine(image)]
   const path = `../assets/${file}`.replace(/\r\n|\r|\n/g, ' ').replace(/[\\<>]/g, '\\$&')
-  return [`![${escapeWords(image.agentDescription ?? imageNameOfFile(file))}](<${path}>)`, anchorLine(image)]
+  return [`![${escapeWords(image.agentDescription ?? imageNameOfFile(file))}](<${path}>)`, ...pinLines(image), anchorLine(image)]
 }
 
 /** A board's title as the reading form names it: "Untitled board" stands in for one with no words. */

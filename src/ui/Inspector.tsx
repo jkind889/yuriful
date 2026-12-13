@@ -619,7 +619,7 @@ function LayoutPanel({ editor, layout }: { editor: Editor; layout: NonNullable<S
   )
 }
 
-export function Inspector({ editor, selection, cropping, onReplace, frames }: {
+export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk }: {
   editor: Editor
   selection: SelectionInfo
   cropping: boolean
@@ -627,6 +627,8 @@ export function Inspector({ editor, selection, cropping, onReplace, frames }: {
   frames: readonly FrameDestination[]
   /** The parent owns the file input, which stays mounted while the file dialog is open. */
   onReplace: () => void
+  annotate?: (mode: 'pin' | 'request' | 'area') => void
+  canAsk?: boolean
 }) {
   const sizeId = useId()
   const isFrame = selection.kind === 'frame'
@@ -658,6 +660,14 @@ export function Inspector({ editor, selection, cropping, onReplace, frames }: {
       }}
     >
       <div className="inspector-title">{heading(selection)}</div>
+
+      {annotate && (canAsk || (selection.kind === 'image' && !selection.locked)) && (
+        <div className="annotation-actions">
+          {selection.kind === 'image' && !selection.locked && <button type="button" className="secondary-btn" onClick={() => annotate('pin')}>Pin note</button>}
+          {canAsk && <button type="button" className="secondary-btn" onClick={() => annotate('request')}>Ask agent</button>}
+          {canAsk && selection.kind === 'image' && <button type="button" className="text-btn" onClick={() => annotate('area')}>Ask about an area</button>}
+        </div>
+      )}
 
       {isFrame && <FramePanel editor={editor} selection={selection} />}
 
