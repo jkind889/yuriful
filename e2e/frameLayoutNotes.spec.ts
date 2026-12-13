@@ -1,7 +1,7 @@
 /**
  * A note card in a layout frame whose file is changed outside Yuriful while the board is open
  * (docs/agent-canvas-slice-8-plan.md, rules Y20, Y21 and Y48; review fix 5 of Step 8b). Runs its own
- * `npm run vault` process on a temporary folder and a free port (`e2e/vaultProcess.ts`).
+ * vault server on a temporary folder and a free port (`e2e/vaultProcess.ts`).
  */
 import { expect, test } from '@playwright/test'
 import type { Browser, Page } from '@playwright/test'

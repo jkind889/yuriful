@@ -60,8 +60,6 @@ import {
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
-test.describe.configure({ mode: 'default' })
-
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 
@@ -597,7 +595,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
     })
   })
 
-  test('rule W8: stopping Yuriful still shows "Can’t reach Yuriful", retries automatically, and saves when Yuriful is back', async ({ browser }) => {
+  test('rule W8: stopping Yuriful still shows "Can’t reach Yuriful", retries automatically, and saves when Yuriful is back', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultContext(browser, { folderName: 'Morning references' }, async ({ vault, page, errors }) => {
       await openVaultPage(page, vault)

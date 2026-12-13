@@ -4,7 +4,7 @@
  * L5, G1–G7, E3).
  *
  * Uses Column, Grid, Masonry and Rows frames,
- * starts real `npm run vault` servers on temporary scratch folders via `e2e/vaultProcess.ts`,
+ * starts real vault servers on temporary scratch folders via `e2e/vaultProcess.ts`,
  * drives Accept and Undo strictly through the page UI, and uses no clipboard APIs.
  */
 import { expect, test } from '@playwright/test'

@@ -4,7 +4,7 @@
  * pulse, `live_context` and `read_picture` against a real tab, and the saved picture once the tab has
  * closed.
  *
- * Every test starts its own `npm run vault` process on its own temporary folder and free port
+ * Every test starts its own vault server on its own temporary folder and free port
  * (`e2e/vaultProcess.ts`), drives a real Chromium tab on it, calls the agent tools in this process
  * as an agent's client would, and cleans up in `finally`.
  */

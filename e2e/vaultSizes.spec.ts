@@ -2,7 +2,7 @@
  * Real-browser tests for step 4a-0: "the board says how big its cards are"
  * (docs/agent-canvas-slice-4-plan.md, rules Z1 to Z8).
  *
- * Every test starts its own `npm run vault` process on its own temporary folder and free port
+ * Every test starts its own vault server on its own temporary folder and free port
  * (`e2e/vaultProcess.ts`), runs in an isolated browser context, reads the real `.board.jsonl`
  * file from disk after saves, and cleans up its temporary folder in `finally`.
  *
@@ -31,8 +31,6 @@ import {
   openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 const banner = (page: Page) => page.getByTestId('readonly-banner')

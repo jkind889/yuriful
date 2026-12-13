@@ -21,6 +21,7 @@ import {
   snapshotIdb,
   status,
   storedDoc,
+  storedWhen,
   undoButton,
   waitSaved,
   withoutSizes,
@@ -169,11 +170,6 @@ const frameOf = (doc: StoredBoard, id: string) => {
   const found = (doc.frames ?? []).find((f) => f.id === id)
   if (!found) throw new Error(`no stored frame ${id}`)
   return withoutSizes(found)
-}
-/** Waits until the stored board satisfies `check`, then returns it. */
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 
 test.describe('drawing a frame with the Frame tool', () => {

@@ -27,6 +27,7 @@ import {
   snapshotIdb,
   status,
   storedDoc,
+  storedWhen,
   undoButton,
   redoButton,
   withoutSizes,
@@ -124,10 +125,6 @@ const byId = (doc: StoredBoard, id: string): StoredObject & Record<string, unkno
   return withoutSizes(found as StoredObject & Record<string, unknown>)
 }
 const texts = (doc: StoredBoard) => doc.objects.filter((o) => o.type === 'text') as Array<StoredObject & Record<string, unknown>>
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
-}
 
 /** A new text with the Text tool, clicked at scene point `(x, y)`, being edited. */
 async function newText(page: Page, at: (x: number, y: number) => { x: number; y: number }, x: number, y: number) {

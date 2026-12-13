@@ -2,7 +2,7 @@
  * Cancelling a gesture undoes the gesture alone: a note changed outside Yuriful while a drag or a
  * scale is held keeps its new words when the gesture is put back (Esc, the window losing focus), and a
  * later saved change never writes the old words over the file. Found by a review on 2026-12-11. Runs
- * its own `npm run vault` process on a temporary folder and a free port (`e2e/vaultProcess.ts`).
+ * its own vault server on a temporary folder and a free port (`e2e/vaultProcess.ts`).
  */
 import { expect, test } from '@playwright/test'
 import type { BrowserContext, Page } from '@playwright/test'

@@ -1,0 +1,70 @@
+// One immutable app per Playwright invocation. Preserve the module URLs the browser
+// probes import, so a probe patches the same Editor that the app instantiates.
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { build } from 'vite'
+
+const entries = [
+  'src/main.tsx',
+  'src/editor/Editor.ts',
+  'src/editor/cropLayer.ts',
+  'src/editor/frameArrange.ts',
+  'src/editor/objects.ts',
+  'src/editor/renderFrameBitmap.ts',
+  'src/editor/sceneLayer.ts',
+  'src/editor/stillImage.ts',
+  'src/editor/testing/fabricTextOracle.ts',
+  'src/editor/testing/textHarness.ts',
+  'src/editor/textSchema.ts',
+  'src/editor/textSession.ts',
+  'src/model/crop.ts',
+  'src/model/richText.ts',
+  'src/model/textDoc.ts',
+  'src/persistence/boardStore.ts',
+  'src/persistence/prefsStore.ts',
+  'src/persistence/testing/legacyStoreV1.ts',
+]
+
+// Use development React and the existing development-only bare-text preference.
+process.env.NODE_ENV = 'development'
+const result = await build({
+  configFile: false,
+  mode: 'development',
+  logLevel: 'error',
+  build: {
+    write: false,
+    cssCodeSplit: false,
+    cssMinify: false,
+    target: 'esnext',
+    rolldownOptions: {
+      input: Object.fromEntries(entries.map(file => [file, file])),
+      preserveEntrySignatures: 'strict',
+      output: { entryFileNames: '[name]', chunkFileNames: 'chunks/[name]-[hash].js' },
+    },
+  },
+})
+
+const files = new Map()
+for (const asset of result.output) {
+  if (asset.type === 'chunk') files.set('/' + asset.fileName, ['text/javascript', Buffer.from(asset.code)])
+  else if (asset.fileName.endsWith('.css')) files.set('/src/styles.css', ['text/css', Buffer.from(asset.source)])
+}
+files.set('/favicon.svg', ['image/svg+xml', readFileSync('public/favicon.svg')])
+const html = readFileSync('index.html', 'utf8').replace('</head>', '<link rel="stylesheet" href="/src/styles.css"></head>')
+// Send each worker the same frontend once, independent of its vault requests.
+const bundle = JSON.stringify([['/', ['text/html', html]], ...Array.from(files, ([path, [type, bytes]]) => [path, [type, bytes.toString()]])])
+createServer((req, res) => {
+  const path = req.url.split('?')[0]
+  if (path === '/__test_bundle') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(bundle)
+    return
+  }
+  const file = files.get(path)
+  if (!file && path !== '/' && path !== '/index.html' && !req.headers.accept?.includes('text/html')) {
+    res.writeHead(404).end()
+    return
+  }
+  const [type, body] = file ?? ['text/html', html]
+  res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': file ? 'private, max-age=3600, immutable' : 'no-store' })
+  res.end(body)
+}).listen(Number(process.argv[2]), '127.0.0.1')

@@ -22,8 +22,8 @@ export async function fetchRetrying(route: Route, tries = 4): Promise<APIRespons
   }
 }
 
-/** The autosave debounce is 500ms; "nothing was written" checks wait well past it. */
-export const AUTOSAVE_QUIET_MS = 1500
+/** Allow the real 500 ms debounce and another full interval for the write. */
+export const AUTOSAVE_QUIET_MS = 1000
 
 /**
  * How long a test waits for the app to appear after a page is opened or reloaded. Several browser
@@ -191,7 +191,17 @@ export function tamperIdb(page: Page, fn: 'corrupt-second-asset' | 'add-orphan' 
 export const status = (page: Page) => page.locator('.save-status')
 
 export async function waitSaved(page: Page) {
-  await expect(status(page)).toContainText('Saved on this device')
+  await waitForSaveLabel(page, 'Saved on this device', 5000)
+}
+
+/** Watch the same header text without sleeping past the actual save. */
+export async function waitForSaveLabel(page: Page, label: string, timeout: number) {
+  await page.waitForFunction(
+    text => document.querySelector('.save-status')?.textContent?.includes(text),
+    label,
+    { polling: 50, timeout },
+  )
+  await expect(status(page)).toContainText(label, { timeout })
 }
 
 /**
@@ -429,7 +439,29 @@ export function albumSpread(): { doc: StoredBoard; assets: SeedAsset[] } {
 
 /** The stored document, parsed. */
 export async function storedDoc(page: Page): Promise<StoredBoard> {
-  return JSON.parse((await snapshotIdb(page)).doc) as StoredBoard
+  // Asset checks use snapshotIdb. Reading text or geometry needs just the current row.
+  return page.evaluate(() => new Promise<StoredBoard>((resolve, reject) => {
+    const open = indexedDB.open('yuriful')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('boards', 'readonly')
+      const board = tx.objectStore('boards').get('current')
+      tx.oncomplete = () => resolve(board.result?.doc ?? null)
+      tx.onabort = () => reject(tx.error)
+      db.close()
+    }
+  }))
+}
+
+/** Poll around the 500 ms debounce and return the exact snapshot that passed. */
+export async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
+  let doc!: StoredBoard
+  await expect.poll(async () => {
+    doc = await storedDoc(page)
+    return check(doc)
+  }, { intervals: [100, 200, 230, 100, 200], timeout: 5000 }).toBe(true)
+  return doc
 }
 
 const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight']

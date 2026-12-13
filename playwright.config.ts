@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os'
 import { defineConfig, devices } from '@playwright/test'
 import { OTHER_BOARDS_SPEC_TESTS, OTHER_BOARDS_SPECS, otherBoardsPlaces, SINGLE_BOARD_SPEC_TESTS } from './src/persistence/testing/otherBoardsShape.ts'
 
@@ -8,7 +9,7 @@ import { OTHER_BOARDS_SPEC_TESTS, OTHER_BOARDS_SPECS, otherBoardsPlaces, SINGLE_
  * Browser selection (portable by default):
  *   - default: Playwright's bundled Chromium  ->  `npm run test:e2e:install` once
  *   - PW_CHANNEL=msedge | chrome               ->  use a browser already installed on this machine
- *   - E2E_PORT=NNNN                            ->  dev-server port (default 5199)
+ *   - E2E_PORT=NNNN                            ->  test server port (default 5199)
  */
 const port = Number(process.env.E2E_PORT ?? 5199)
 const baseURL = `http://127.0.0.1:${port}`
@@ -34,10 +35,11 @@ const secondShapeLeavesOut: RegExp[] = [
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
+  workers: Math.max(1, Math.min(18, Math.floor(availableParallelism() * 0.75))),
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
-  // Traces/screenshots of failures only; this directory is git-ignored.
+  // Screenshots on failure. CI also records traces. Use --trace on locally to investigate.
   outputDir: 'test-results',
   // The Vite caches of the Yuriful servers the tests start, one per worker (e2e/vaultCaches.ts): this run's
   // are removed before it starts, in case a killed run left them, and when it ends.
@@ -50,7 +52,7 @@ export default defineConfig({
     // they were written (BARE_NEW_TEXT_KEY in src/editor/Editor.ts, read by development builds only).
     // e2e/paper.spec.ts starts from an empty storage state to test paper itself.
     storageState: { cookies: [], origins: [{ origin: baseURL, localStorage: [{ name: 'yuriful:test:bare-new-text', value: '1' }] }] },
-    trace: 'retain-on-failure',
+    trace: process.env.CI ? 'retain-on-failure' : 'off',
     screenshot: 'only-on-failure',
   },
   projects: [
@@ -69,9 +71,9 @@ export default defineConfig({
     })),
   ],
   webServer: {
-    command: `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
+    command: `node e2e/serve.mjs ${port}`,
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 60_000,
   },
 })

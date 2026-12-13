@@ -25,6 +25,7 @@ import {
   snapshotIdb,
   status,
   storedDoc,
+  storedWhen,
   undoButton,
   waitSaved,
   withoutSizes,
@@ -60,10 +61,6 @@ const byId = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no object ${id}`)
   return withoutSizes(found)
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 
 /** Enters editing of the text under `p` and puts the caret after `n` characters (graphemes). */

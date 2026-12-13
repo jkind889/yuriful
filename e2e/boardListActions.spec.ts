@@ -5,7 +5,7 @@
  * two-tab interactions (rules B10, B11, B14, B15, B19, B20, B22, B23, B27 to B36, and
  * "Settled before the tests of 3c-2 were written", points 1 to 12).
  *
- * Every vault test starts its own `npm run vault` process on a temporary folder and free port,
+ * Every vault test starts its own vault server on a temporary folder and free port,
  * runs in all three recording shapes (`OTHER_BOARDS_SPECS`), and checks both the page (by roles
  * and accessible names) and the folder on disk (`boards/`, `assets/`, and `.yuriful/local/<device>/bin/`).
  */
@@ -58,8 +58,6 @@ import {
   writeSeedBoardWithImage,
 } from './boardPages.ts'
 import { searchBox } from './boardSearchPages.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const OTHER_TAB_CONFLICT_MESSAGE =
   'This board was changed in another tab, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved.'
@@ -1677,7 +1675,7 @@ test.describe('refusals at the foot (B34, B15, point 9)', () => {
     )
   })
 
-  test('point 9, B15 (real stopped Yuriful): an action when Yuriful is stopped shows "Can’t reach Yuriful. Reload to try again." at the foot and keeps the rows on screen', async ({ browser }) => {
+  test('point 9, B15 (real stopped Yuriful): an action when Yuriful is stopped shows "Can’t reach Yuriful. Reload to try again." at the foot and keeps the rows on screen', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(

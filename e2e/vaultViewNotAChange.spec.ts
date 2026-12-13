@@ -2,7 +2,7 @@
  * Real-browser tests for Slice 2e ("In a folder, the view is not a change to save",
  * docs/agent-canvas-slice-2-plan.md, rules V1 to V7).
  *
- * Every vault test runs against its own `npm run vault` process on a temporary folder and a free
+ * Every vault test runs against its own vault server on a temporary folder and a free
  * port (`e2e/vaultProcess.ts`), never port 5173 or the shared e2e dev server port. Only the final
  * V7 test runs against the plain e2e dev server to confirm browser-storage behaviour is unchanged.
  */
@@ -24,8 +24,6 @@ import {
   openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 const banner = (page: Page) => page.getByTestId('readonly-banner')
@@ -450,7 +448,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
     )
   })
 
-  test('rule V4: while Yuriful is unreachable, panning and zooming keep "Can’t reach Yuriful" and preserve both the offline edit and view once Yuriful is back', async ({ browser }) => {
+  test('rule V4: while Yuriful is unreachable, panning and zooming keep "Can’t reach Yuriful" and preserve both the offline edit and view once Yuriful is back', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     const seed = makeSeedBoard()
     await withVaultBrowser(

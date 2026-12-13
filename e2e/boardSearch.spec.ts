@@ -3,7 +3,7 @@
  * docs/agent-canvas-slice-4-plan.md: rules R42 to R44, "Settled before the tests of 4e were
  * written" points 1 to 11, and rule V1 of Slice 2).
  *
- * Vault tests each start a fresh `npm run vault` process on a temporary folder and free port
+ * Vault tests each start a separate vault server on a temporary folder and free port
  * (never port 5173) with `ownBoardsOnly` applied, so they run cleanly in all three recording
  * shapes. Search words are chosen not to match the two other boards of `otherBoards.ts`.
  */
@@ -57,8 +57,6 @@ import {
 } from './boardSearchPages.ts'
 import { APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL, waitSaved } from './helpers.ts'
 import { headerSaveStatus } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const BASE_MS = new Date(2026, 11, 6, 12, 0, 0, 0).getTime()
 
@@ -669,7 +667,7 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
     )
   })
 
-  test('point 6: when Yuriful stops while searching, the page shows "Can’t reach Yuriful. Reload to try again."', async ({ browser }) => {
+  test('point 6: when Yuriful stops while searching, the page shows "Can’t reach Yuriful. Reload to try again."', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withSearchVault(

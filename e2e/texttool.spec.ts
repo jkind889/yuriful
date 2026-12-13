@@ -6,7 +6,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -22,10 +22,6 @@ async function open(page: Page, objects: unknown[], opts: { view?: View; frames?
   else await seedMilestone1(page, { version: 1, title: 'Text tool', objects, viewport: view })
   await openApp(page)
   return { errors, at: await sceneToPage(page, view) }
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 const texts = (doc: StoredBoard) => doc.objects.filter((o) => o.type === 'text')
 const tool = (page: Page, name: string): Locator => page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name, exact: true })

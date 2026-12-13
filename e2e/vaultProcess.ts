@@ -15,6 +15,8 @@ import { isOtherBoardFile, otherBoardsProblems, ownBoardFiles, seedFromTheStart,
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import { WITHOUT_PHOTO_SPEC_TESTS } from '../src/persistence/testing/otherBoardsShape.ts'
 import type { OtherBoardsPlace } from '../src/persistence/testing/otherBoardsShape.ts'
+import { waitForSaveLabel } from './helpers.ts'
+import { startFastVaultServer } from './fastVaultServer.ts'
 import { claimWorkerCache } from './vaultCaches.ts'
 import type { VaultCache } from './vaultCaches.ts'
 
@@ -322,7 +324,6 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
   const parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-e2e-vault-'))
   const folderName = opts.folderName ?? 'Studio Vault'
   const folder = path.join(parentDir, folderName)
-  const port = await getFreePort()
   const extraArgs: string[] = []
   if (opts.device) extraArgs.push('--device', opts.device)
   if (opts.init) extraArgs.push('--init')
@@ -341,6 +342,38 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
   }
 
   const others = otherBoardsFor(folder)
+  // Keep actual process behaviour for startup, shutdown, restart and command options.
+  if (!opts.init && opts.device === undefined && !test.info().tags.includes('@vault-process') && process.env.YURIFUL_E2E_VAULT_MODE !== 'process') {
+    let server: Awaited<ReturnType<typeof startFastVaultServer>> | undefined
+    const remove = () => fs.rmSync(parentDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    try {
+      server = await startFastVaultServer(folder, test.info().project.use.baseURL!)
+      if (opts.seedBoardFile) await openSeededBoard(folder, server.port, opts.seedBoardFile.fileName)
+      others.seed()
+    } catch (error) {
+      await server?.close()
+      remove()
+      throw error
+    }
+    const { port, close } = server
+    const url = 'http://127.0.0.1:' + port
+    const requireProcess = async (): Promise<void> => { throw new Error('Tag this test @vault-process to exercise the command lifecycle') }
+    return {
+      folder, folderName, port, url,
+      get readyLine(): string { throw new Error('Tag this test @vault-process to read the command output') },
+      stop: requireProcess, kill: requireProcess, restart: requireProcess,
+      async cleanup() {
+        try {
+          await close()
+          expect(others.check(), 'the two other boards in the folder were touched').toEqual([])
+        } finally {
+          remove()
+        }
+      },
+    }
+  }
+
+  const port = await getFreePort()
   const cache = claimVaultCache()
   let current: SpawnedHandle | null = null
   try {
@@ -506,7 +539,7 @@ export async function headerSaveFull(page: Page): Promise<string> {
 }
 
 export async function waitVaultSaved(page: Page, folderName: string, timeout = 15_000): Promise<void> {
-  await expect(headerSaveStatus(page)).toContainText(`Saved to ${folderName}`, { timeout })
+  await waitForSaveLabel(page, `Saved to ${folderName}`, timeout)
 }
 
 // ---- Opening the test's own board (Slice 3, step 3c, point 9) -----------------------------------

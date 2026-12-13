@@ -7,7 +7,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -40,10 +40,6 @@ const byId = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no object ${id}`)
   return withoutSizes(found)
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 
 /** Enters editing of the text under `p` and puts the caret at its very end (Fabric's Ctrl+End only goes to the end of the line). */
@@ -146,7 +142,6 @@ test.describe('the text shown in the edit and its caret agree with the record af
     expect(errors).toEqual([])
   })
 })
-
 
 test.describe('each shortcut, typed for real and stored after leaving the edit', () => {
   test('bold and italic: what is typed straight afterwards is plain (real Fabric copies the neighbouring style)', async ({ page }) => {

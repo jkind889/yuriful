@@ -60,8 +60,6 @@ import {
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
-test.describe.configure({ mode: 'default' })
-
 // Exact strings from the plan (O3, O4, O6, O10 / rule 33a) and `src/persistence/hydrate.ts`.
 const MISSING_ONE_IMAGE_MSG =
   '1 saved image could not be loaded. The board is read-only so the original and its images stay exactly as stored.'
@@ -406,7 +404,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
     })
   })
 
-  test('table row 6 (rule O6): Press the button while Yuriful is stopped — empty board stays, shows copy-failed notice, and the strip stays', async ({ browser }) => {
+  test('table row 6 (rule O6): Press the button while Yuriful is stopped — empty board stays, shows copy-failed notice, and the strip stays', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultContext(browser, { folderName: 'Album-review' }, async ({ vault, page, errors }) => {
       const { idbBefore, versionBefore, rowBefore } = await seedMoodboardWithMark(page, vault.url)
@@ -796,7 +794,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
     })
   })
 
-  test('rule O10: after copying into Album-review, stopping Yuriful and starting the plain app on the same port shows the read-only sentence naming Album-review', async ({ browser }) => {
+  test('rule O10: after copying into Album-review, stopping Yuriful and starting the plain app on the same port shows the read-only sentence naming Album-review', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(120_000)
     const vault = await startVaultProcess({ folderName: 'Album-review' })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })

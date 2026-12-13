@@ -10,7 +10,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, withoutSizes } from './helpers.ts'
+import { AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.use({ storageState: { cookies: [], origins: [] }, launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
@@ -136,10 +136,6 @@ const byId = (doc: StoredBoard, id: string): StoredObject & Record<string, unkno
   return withoutSizes(found as StoredObject & Record<string, unknown>)
 }
 const texts = (doc: StoredBoard) => doc.objects.filter((o) => o.type === 'text') as Array<StoredObject & Record<string, unknown>>
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
-}
 
 async function selectById(page: Page, id: string) {
   await page.evaluate((id) => window.__paper.select(id), id)

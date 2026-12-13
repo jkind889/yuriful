@@ -2,7 +2,7 @@
  * Real-browser tests for Step 7d of Slice 7 (the proposals panel: A21, A27, A35, A38 to A41,
  * T3, T38, T53 to T64).
  *
- * Every vault test starts its own `npm run vault` process on a temporary folder and free port
+ * Every vault test starts its own vault server on a temporary folder and free port
  * (`e2e/vaultProcess.ts`), sends real proposals through `POST /api/boards/<file>/proposals` with
  * the folder's key, and drives the app strictly through the page (never calling Editor's proposal
  * methods directly). Viewport and selection reads use the server's real `GET /api/live/context`

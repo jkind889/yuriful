@@ -1,6 +1,6 @@
 /**
  * Real-browser tests for Step 5d of the Slice 5 plan (notes as files: N16 to N20, T1 to T11, spec
- * rules 64 to 69). Every test runs its own `npm run vault` process on a temporary folder and a free
+ * rules 64 to 69). Every test runs its own vault server on a temporary folder and a free
  * port (`e2e/vaultProcess.ts`) and drives the files in `notes/` from the file system, as Obsidian or
  * another editor would. Synthetic album-sleeve notes only.
  */

@@ -83,7 +83,7 @@ Explain changes through the experience of using the canvas. Use plain, direct la
 - `npm run dev` serves the working tree, by default on port 5173. The owner often has one running: every saved file hot-reloads into their open tab, on their real board.
 - `npm run vault -- <folder>` serves the working tree on `127.0.0.1:5173` by default unless `--port` is given. Never start it without `--port` and never on a folder of the owner's. Vault browser tests start their own on temporary folders and free ports (`e2e/vaultProcess.ts`).
 - Do not start, stop, restart or kill a dev server or preview you do not own. Identify the process that owns a port before touching it; never use a broad kill.
-- `npm run test:e2e` starts its own dev server on `127.0.0.1:5199` (override with `E2E_PORT`) and reuses one already listening there. It needs a dev server rather than a build, because the tests load `legacyStoreV1.ts` from it. Tests run in isolated browser contexts and must never use the owner's board. Concurrent runs need different ports.
+- `npm run test:e2e` serves a fresh development bundle on `127.0.0.1:5199` (override with `E2E_PORT`). Choose a free port. If a browser probe imports another source module directly, add it to the entries in `e2e/serve.mjs` so it shares the app's copy. Tests run in isolated browser contexts and must never use the owner's board. Concurrent runs need different ports. Tag tests that depend on the vault command or its lifecycle with `@vault-process`.
 - IndexedDB is per origin: `http://localhost:5173` and `http://127.0.0.1:5173` hold different boards.
 
 ## Verification
@@ -92,7 +92,7 @@ Explain changes through the experience of using the canvas. Use plain, direct la
 - Documentation-only changes: confirm every path and command you mention exists. App checks are not required.
 - While building, run the affected unit tests and the relevant browser workflows. After a fix, rerun the failing case and nearby interactions. Use real Chromium for geometry, focus, input order and persistence across reload. Add `npm run test:smoke` for a quick cross-feature check when useful.
 - At integration, run lint, typecheck and units on the combined code. Run the full gate at major checkpoints and before completion. Bring it forward for changes to storage, migrations, note sync, history or cross-board writes. Reuse a passing result for the same tested code, configuration and environment. Report what was reused.
-- Full gate: `npm run lint && npm run typecheck && npm test && npm run build`, then `npm run test:e2e`. Both test commands include the applicable board-order variants.
+- Full gate: `npm run lint && npm run typecheck && npm test && npm run build`, then `npm run test:e2e`. You can also run the two complete test suites together with `npm run test:all`. Both paths include the applicable board-order variants.
 - Keep permanent tests for distinct risks such as lost work, timing, browser behavior or a demonstrated regression. Use temporary checks for exploration and visual sweeps. After independent review, retire them when the retained checks cover the meaningful risks.
 - Focused runs: `npx vitest run <test file>` and `npx playwright test <spec file> -g "<title>"`. Check for flakiness with `npx playwright test --repeat-each=2`. Run `npm run test:e2e:install` once to download Chromium, or set `PW_CHANNEL=msedge` or `PW_CHANNEL=chrome` to use an installed browser.
 - A new test must be able to fail: confirm it fails without the change it covers.

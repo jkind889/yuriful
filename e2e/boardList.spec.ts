@@ -3,7 +3,7 @@
  * real-browser tests of the board list page (/boards) and plain-dev-server behaviour
  * (rules B8 to B15, point 3, and point 7).
  *
- * Vault tests run against a real `npm run vault` process on a temporary folder and free port, with
+ * Vault tests run against a separate vault server on a temporary folder and free port, with
  * `ownBoardsOnly` applied so every test holds in all three recording shapes. The final test uses
  * Playwright's plain development server (`baseURL`) to verify behaviour without a folder.
  */
@@ -37,8 +37,6 @@ import {
   withBoardsVault,
   writeSeedBoard,
 } from './boardPages.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
 

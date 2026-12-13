@@ -3,7 +3,7 @@
  * real-browser tests of the board menu button and menu in the canvas page's header
  * (rules B6, B8 to B10, B16 to B18; "Settled before the tests of 3d were written", points 1 to 7).
  *
- * Every vault test runs against a real `npm run vault` process on its own temporary folder and free
+ * Every vault test runs against a separate vault server on its own temporary folder and free
  * port, registered in `OTHER_BOARDS_SPECS` so it runs on all three kinds of folder with
  * `ownBoardsOnly` filtering the recording's two other boards (just as `e2e/boardList.spec.ts` does).
  * The final test uses Playwright's plain development server (`baseURL`) to verify there is no menu
@@ -45,8 +45,6 @@ import {
   readBoardOnDisk,
   routeOwnBoardsWhileStopped,
 } from './boardMenuPages.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 // Seeded timestamps stay safely in the past so any board saved during a test is strictly newer.
@@ -605,7 +603,7 @@ test.describe('loading the list at each opening and handling Yuriful stopped (B1
     )
   })
 
-  test('B17, point 4: with Yuriful stopped, the menu shows only "Can’t reach Yuriful." and recovers when Yuriful returns', async ({ browser }) => {
+  test('B17, point 4: with Yuriful stopped, the menu shows only "Can’t reach Yuriful." and recovers when Yuriful returns', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,

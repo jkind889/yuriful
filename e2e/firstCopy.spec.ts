@@ -66,8 +66,6 @@ import {
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
-test.describe.configure({ mode: 'default' })
-
 // Exact strings from `src/persistence/hydrate.ts` (today's browser-storage read-only reasons).
 const UNREADABLE_MSG = 'The saved board could not be read. It is shown read-only so it cannot be overwritten.'
 const NEWER_BUILD_MSG = 'This board was saved by a newer yuriful. It is read-only here so that nothing in it is lost.'
@@ -883,7 +881,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     }
   })
 
-  test('rule 33a (point 8): after a copy, stopping Yuriful and starting the plain dev server on the same port opens the browser copy read-only without changing or pruning browser storage', async ({ browser }) => {
+  test('rule 33a (point 8): after a copy, stopping Yuriful and starting the plain dev server on the same port opens the browser copy read-only without changing or pruning browser storage', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(120_000)
     const vault = await startVaultProcess({ folderName: 'Studio Vault' })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })

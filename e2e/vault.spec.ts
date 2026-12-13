@@ -3,7 +3,7 @@
  * (docs/agent-canvas-slice-2-plan.md, rules 11, 12, 12a, 17, 18, 25 to 27, 29, 34 to 36,
  * "Words on screen", and "The tab and the command (2c)", points 6 to 8).
  *
- * Every vault test starts its own `npm run vault` process on its own temporary folder and free
+ * Every vault test starts its own vault server on its own temporary folder and free
  * port, and opens its own isolated browser context. Port 5173 and the shared e2e dev server
  * port (5199) are never used for vault tests; only the final test (point 7) uses the plain
  * dev server to verify the old browser-storage path stays intact.
@@ -31,8 +31,6 @@ import {
   openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 const OTHER_TAB_CONFLICT_MESSAGE =
@@ -216,7 +214,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     })
   })
 
-  test('rule 27: reload preserves the board and view, while a new browser context opens the same board at the default view', { tag: '@smoke' }, async ({ browser }) => {
+  test('rule 27: reload preserves the board and view, while a new browser context opens the same board at the default view', { tag: ['@smoke', '@vault-process'] }, async ({ browser }) => {
     test.setTimeout(60_000)
     const vault = await startVaultProcess({ folderName: 'View Default Vault' })
     let ctx1: BrowserContext | null = null
@@ -401,7 +399,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     })
   })
 
-  test('rule 29 and Words on screen: stopping Yuriful shows unreachable status, stays editable, and saves both edits automatically when Yuriful is back', async ({ browser }) => {
+  test('rule 29 and Words on screen: stopping Yuriful shows unreachable status, stays editable, and saves both edits automatically when Yuriful is back', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultBrowser(browser, { folderName: 'Offline Vault' }, async ({ vault, page, errors }) => {
       await openVaultPage(page, vault)
@@ -452,7 +450,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     })
   })
 
-  test('rule 29: Retry saves at once when Yuriful is back, and leaving while unreachable raises beforeunload', async ({ browser }) => {
+  test('rule 29: Retry saves at once when Yuriful is back, and leaving while unreachable raises beforeunload', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withVaultBrowser(browser, { folderName: 'Retry Vault' }, async ({ vault, page, errors }) => {
       await openVaultPage(page, vault)

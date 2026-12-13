@@ -1,6 +1,6 @@
 /**
  * Real-browser tests for N4: one card of a note on a board (docs/agent-canvas-slice-8-plan.md,
- * rule N4.1 to N4.7). Every test runs its own `npm run vault` process on a temporary folder and a
+ * rule N4.1 to N4.7). Every test runs its own vault server on a temporary folder and a
  * free port (`e2e/vaultProcess.ts`) and drives the app through the page, the folder's API and the
  * `yuriful` CLI command (`server/readingCommand.ts`).
  */

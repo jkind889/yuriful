@@ -4,7 +4,7 @@
  * reload following by id, in-place address updates on retitle, full-page load on switch, and tab
  * titles (rules B1 to B7, B20, and points 2 to 6).
  *
- * Every test runs against a real `npm run vault` process on its own temporary folder and free port,
+ * Every test runs against a separate vault server on its own temporary folder and free port,
  * and filters the recording's two other boards via `ownBoardsOnly` so every test holds in all three
  * recording shapes.
  */
@@ -37,8 +37,6 @@ import {
   withBoardsVault,
   writeSeedBoard,
 } from './boardPages.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const T_OLDER = new Date(2026, 11, 5, 10, 0, 0, 0).getTime()
 const T_NEWER = new Date(2026, 11, 6, 14, 0, 0, 0).getTime()

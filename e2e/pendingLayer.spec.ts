@@ -2,7 +2,7 @@
  * Real-browser tests for Step 7c of Slice 7 (proposals in the tab: A20 to A27, A36 to A38,
  * T3, T29 to T38).
  *
- * Every vault test starts its own `npm run vault` process on a temporary folder and free port
+ * Every vault test starts its own vault server on a temporary folder and free port
  * (`e2e/vaultProcess.ts`), sends real proposals to `POST /api/boards/<file>/proposals` with the
  * folder's key as an agent would, and reaches `Editor`'s Step 7c methods through a spec-only probe
  * injected on `/src/main.tsx` (matching `e2e/card-height.spec.ts`, `e2e/writing.spec.ts`, etc.; no
@@ -13,7 +13,8 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { findRunningVault } from '../server/local.ts'
-import { previewDir } from '../server/previews.ts'
+import { PREVIEW_DELAY_MS } from '../src/editor/previewCapture.ts'
+import { previewDir, readPreview } from '../server/previews.ts'
 import { writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import { PLACE_GAP, parseProposal } from '../src/model/proposals/index.ts'
@@ -493,7 +494,8 @@ test('T37, A3, A36: board file on disk, its history and its preview do not chang
     const loose = await cardBox(page, 'tx-loose')
     await drag(page, { x: loose.x + 20, y: loose.y + 10 }, { x: loose.x + 30, y: loose.y + 10 })
     await waitVaultSaved(page, vault.folderName)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    // The two captures start on a separate timer after the board is saved.
+    await expect.poll(() => ['f-notes', 'f-sleeves'].every(id => readPreview(vault.folder, BOARD_ID, id) !== null)).toBe(true)
 
     const boardBefore = readVaultBoard(vault.folder)!.text
     const historyBefore = snapshotVaultHistory(vault.folder)
@@ -509,8 +511,8 @@ test('T37, A3, A36: board file on disk, its history and its preview do not chang
     await expect(mark(page, proposal.id, 1)).toBeVisible()
     await expect(mark(page, proposal.id, 2)).toBeVisible()
 
-    // Wait well past autosave debounce and preview capture.
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    // A stray save could schedule a capture after its own debounce.
+    await page.waitForTimeout(AUTOSAVE_QUIET_MS + PREVIEW_DELAY_MS)
     expect(readVaultBoard(vault.folder)!.text).toBe(boardBefore)
     expect(snapshotVaultHistory(vault.folder)).toBe(historyBefore)
     expect(snapshotPreviews(vault.folder)).toBe(previewsBefore)

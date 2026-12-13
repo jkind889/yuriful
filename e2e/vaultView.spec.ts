@@ -65,7 +65,7 @@ test('rules 18 and 26: a pan and a zoom change no byte in the vault, and a reloa
   }
 })
 
-test('rule 29: when Yuriful comes back the edit saves in the same page, which never reloads itself or warns about leaving', async ({ browser }) => {
+test('rule 29: when Yuriful comes back the edit saves in the same page, which never reloads itself or warns about leaving', { tag: '@vault-process' }, async ({ browser }) => {
   test.setTimeout(90_000)
   const vault = await startVaultProcess({ folderName: 'Comeback Vault' })
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })

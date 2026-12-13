@@ -12,8 +12,6 @@ import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, sceneToPage, storedD
 import { openBoardAddress, ownBoardsOnly, readVaultBoard, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
-test.describe.configure({ mode: 'default' })
-
 const titleField = (page: Page) => page.getByLabel('Board title')
 const frameName = (page: Page) => page.getByLabel('Name', { exact: true })
 const fontSize = (page: Page) => page.getByLabel('Font size')
