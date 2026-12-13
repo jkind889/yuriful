@@ -3,11 +3,12 @@ import { DOMSerializer, Fragment, Slice as SliceClass } from 'prosemirror-model'
 import type { Node as PMNode, Slice } from 'prosemirror-model'
 import { EditorState, NodeSelection, Selection, TextSelection } from 'prosemirror-state'
 import type { Transaction } from 'prosemirror-state'
+import { EditorView } from 'prosemirror-view'
 import type { MarkState } from '../model/richText.ts'
 import { canonicalTextContent, MAX_BLOCK_DEPTH, MAX_LIST_START, MAX_TEXT_LENGTH, parseBlocks } from '../model/textDoc.ts'
 import type { BlockNode, InlineRun } from '../model/types.ts'
 import type { TextContent } from '../model/textDoc.ts'
-import type { EditSession } from './textSession.ts'
+import { EditSession } from './textSession.ts'
 import { docFromBlocks, docFromText, exceedsBounds, isItemType, isListType, nodes, plainTextOfDoc, posAtTextOffset, textSchema, textblocksOf } from './textSchema.ts'
 import type { TextSource } from './textSchema.ts'
 import { markdownToBlocks } from '../model/markdownPaste.ts'
@@ -39,6 +40,13 @@ const numbered = (start: number, ...items: BlockNode[][]): BlockNode => ({ type:
 const quote = (...blocks: BlockNode[]): BlockNode => ({ type: 'blockquote', blocks })
 const LIST_KINDS = ['bulletList', 'orderedList', 'taskList'] as const
 
+type ParsedText = NonNullable<ReturnType<typeof docFromText>>
+
+// Selections below replace the initial caret. Share the immutable document, never edit history.
+function openParsed(read: ParsedText): EditSession {
+  return new EditSession(read.doc, read.box, {}, { caret: 0, content: read.content })
+}
+
 /**
  * One line as the rule sees it: the blocks around it, outermost first (with a checklist item's
  * tick), what it is, its text, its marks and fonts, and the number it is painted with (the first
@@ -52,8 +60,13 @@ interface LineFacts {
   painted: number | null
 }
 
+// A seeded document is immutable and is judged for several commands and selections.
+const lineCache = new WeakMap<PMNode, LineFacts[]>()
+
 function lineFacts(doc: PMNode): LineFacts[] {
-  return textblocksOf(doc).map(({ node, pos }) => {
+  const cached = lineCache.get(doc)
+  if (cached) return cached
+  const facts = textblocksOf(doc).map(({ node, pos }) => {
     const $p = doc.resolve(pos + 1)
     const around: string[] = []
     for (let d = 1; d < $p.depth; d++) {
@@ -66,6 +79,8 @@ function lineFacts(doc: PMNode): LineFacts[] {
     const painted = d >= 2 && $p.node(d).type === nodes.listItem && $p.index(d) === 0 && $p.node(d - 1).type === nodes.orderedList ? ($p.node(d - 1).attrs.start as number) + $p.index(d - 1) : null
     return { around, kind: node.type === nodes.heading ? `h${node.attrs.level}` : node.type.name, text: node.textContent, runs: JSON.stringify(node.content.toJSON()), painted }
   })
+  lineCache.set(doc, facts)
+  return facts
 }
 
 /** The lists of a document none of whose lines (by index) is in `selected`. */
@@ -312,7 +327,7 @@ function judge(x: Press): string | null {
 }
 
 /** Presses `kind` in the edit `s` with the selection it has, judges it, and checks that one undo gives back the stored record exactly and redo the result. */
-function checkRule(s: EditSession, kind: BlockKind, noLine = false): string | null {
+function checkRule(s: EditSession, kind: BlockKind, { noLine = false, restore = true } = {}): string | null {
   const beforeDoc = s.state.doc
   const before = s.content()
   const sel = s.state.selection
@@ -328,13 +343,12 @@ function checkRule(s: EditSession, kind: BlockKind, noLine = false): string | nu
   if (JSON.stringify(s.content()) !== JSON.stringify(before)) return `one undo did not give back the stored record: ${JSON.stringify(before)} -> ${JSON.stringify(s.content())}`
   s.redo()
   if (JSON.stringify(s.content()) !== JSON.stringify(after)) return 'redo did not give back the result'
-  s.undo()
+  if (restore) s.undo()
   return null
 }
 
 /** Presses `kind` on a selected box (the whole-box command, every line), and judges it. */
-function checkBoxRule(source: TextSource, kind: BlockKind): string | null {
-  const read = docFromText(source)!
+function checkBoxRule(source: TextSource, kind: BlockKind, read = docFromText(source)!): string | null {
   const result = boxCommandContent(source, { command: toggleBlockKind(kind, { wholeBox: true }) })
   const after = result ?? read.content
   const afterDoc = docFromText(after)!.doc
@@ -493,7 +507,7 @@ describe('S2: the lines a button acts on', () => {
       const s = open({ text: '', blocks: [p('a'), { type: 'divider' }, p('b')] })
       selectDivider(s, dividers(s.state.doc)[0]!)
       expect(s.blockFormat().blocks[kind]).toBe('off')
-      expect(checkRule(s, kind, true), kind).toBeNull()
+      expect(checkRule(s, kind, { noLine: true }), kind).toBeNull()
       expect(s.toggleBlock(kind)).toBe(false)
       expect(s.state.selection).toBeInstanceOf(NodeSelection)
     }
@@ -588,7 +602,7 @@ describe('S4: an over-limit composition never reaches a record, however the edit
 
   it('the board goes read-only with an over-limit candidate open, and the edit ends: the composition is refused, the record loads', () => {
     let editable = true
-    const s = open({ text: '', blocks: [{ type: 'codeBlock', text: `A${base}` }] }, { hooks: { canEdit: () => editable } })
+    const s = open({ text: '', blocks: [{ type: 'codeBlock', text: `A${base}` }] }, { caret: 0, hooks: { canEdit: () => editable } })
     s.select(0, 1)
     s.compositionStart()
     insert(s, 'BC', true)
@@ -825,11 +839,11 @@ function compactText(r: Rand): TextSource | null {
 }
 
 /** A selection on a text of `length` characters: a caret, a range within a line or across lines, or everything. */
-function selection(r: Rand, s: EditSession): [number, number] {
-  const text = s.content().text
+function selection(r: Rand, { doc, content }: ParsedText): [number, number] {
+  const text = content.text
   const len = text.length
   // Sometimes a caret in a line in no list just before or after a list (a neighbouring list it must not join).
-  const facts = lineFacts(s.state.doc)
+  const facts = lineFacts(doc)
   const inList = (f: LineFacts | undefined) => f !== undefined && f.around.some((a) => (LIST_KINDS as readonly string[]).includes(a))
   const nextToList = facts.map((f, i) => (!inList(f) && (inList(facts[i - 1]) || inList(facts[i + 1])) ? i : -1)).filter((i) => i >= 0)
   if (nextToList.length > 0 && r.int(4) === 0) {
@@ -838,7 +852,6 @@ function selection(r: Rand, s: EditSession): [number, number] {
     return [at, at]
   }
   // Sometimes from the start of a line to the start of a later line that comes just after a divider.
-  const doc = s.state.doc
   const tbs = textblocksOf(doc)
   const afterDivider = tbs.map((t, i) => (i > 0 && doc.resolve(t.pos).nodeBefore?.type === nodes.divider ? i : -1)).filter((i) => i > 0)
   if (afterDivider.length > 0 && r.int(4) === 0) {
@@ -894,19 +907,20 @@ describe('the block-button rule, seeded and randomised', () => {
           const raw = parseBlocks(doc)
           source = raw && { text: '', blocks: raw }
         }
-        if (!source || !docFromText(source)) continue
+        const read = source && docFromText(source)
+        if (!source || !read) continue
         const note = (where: string, kind: BlockKind, broken: string | null) => {
           pressed++
           if (broken) failures.push(`seed ${SEED}, document ${d}, ${where}, ${kind}: ${broken}\n  source: ${JSON.stringify(source)}`)
         }
         for (let k = 0; k < 3; k++) {
-          const sel = selection(r, open(source))
+          const sel = selection(r, read)
           for (const kind of BLOCK_KINDS) {
-            const s = open(source)
+            const s = openParsed(read)
             s.select(sel[0], sel[1])
             let broken: string | null
             try {
-              broken = checkRule(s, kind)
+              broken = checkRule(s, kind, { restore: false })
             } catch (e) {
               broken = `threw ${String(e)}`
             }
@@ -917,22 +931,21 @@ describe('the block-button rule, seeded and randomised', () => {
           }
         }
         // A divider alone selected.
-        const probe = open(source)
-        const divs = dividers(probe.state.doc)
+        const divs = dividers(read.doc)
         if (divs.length > 0) {
           const at = r.pick(divs)
           for (const kind of BLOCK_KINDS) {
-            const s = open(source)
+            const s = openParsed(read)
             selectDivider(s, at)
             counts.divider++
-            note(`the divider at ${at}`, kind, checkRule(s, kind, true))
+            note(`the divider at ${at}`, kind, checkRule(s, kind, { noLine: true }))
           }
         }
         // The selected box, through the whole-box command.
         for (const kind of BLOCK_KINDS) {
           let broken: string | null
           try {
-            broken = checkBoxRule(source, kind)
+            broken = checkBoxRule(source, kind, read)
           } catch (e) {
             broken = `threw ${String(e)}`
           }
@@ -1125,9 +1138,10 @@ function charMarks(doc: PMNode): Array<{ marks: string; code: boolean; heading: 
     if (i > 0) out.push(null)
     node.forEach((child) => {
       const marks = child.marks.map((m) => (m.type.name === 'font' ? `font:${m.attrs.font as string}` : m.type.name === 'link' ? `link:${m.attrs.frame as string}` : m.type.name)).sort().join(',')
+      const style = { marks, code: node.type.spec.code === true, heading: node.type === nodes.heading }
       for (let k = 0; k < (child.text ?? '').length; k++) {
         if (node.type.spec.code && child.text![k] === '\n') out.push(null)
-        else out.push({ marks, code: node.type.spec.code === true, heading: node.type === nodes.heading })
+        else out.push(style)
       }
     })
   })
@@ -1287,15 +1301,16 @@ describe('T1: typing, pasting, Enter, Backspace, Delete and a composition over a
       let dividerInputs = 0
       for (let d = 0; d < 250 && failures.length < 5; d++) {
         const source = richSource(r)
-        if (!source || !docFromText(source)) continue
-        const text = plainTextOfDoc(open(source).state.doc)
+        const read = source && docFromText(source)
+        if (!read) continue
+        const text = plainTextOfDoc(read.doc)
         if (text.length === 0) continue
         // A divider selected on its own, every input.
-        const divs = dividers(open(source).state.doc)
+        const divs = dividers(read.doc)
         if (divs.length > 0) {
           const at = r.pick(divs)
           for (const input of INPUTS) {
-            const s = open(source)
+            const s = openParsed(read)
             selectDivider(s, at)
             let broken: string | null
             try {
@@ -1321,7 +1336,7 @@ describe('T1: typing, pasting, Enter, Backspace, Delete and a composition over a
           if (a === b) continue
           const [anchor, head] = r.int(2) === 0 ? [Math.min(a, b), Math.max(a, b)] : [Math.max(a, b), Math.min(a, b)]
           for (const input of INPUTS) {
-            const s = open(source)
+            const s = openParsed(read)
             s.select(anchor, head)
             let broken: string | null
             try {
@@ -1365,8 +1380,9 @@ describe('paste, seeded and randomised', () => {
       document.body.appendChild(el)
       for (let d = 0; d < 150 && failures.length < 5; d++) {
         const source = r.int(6) === 0 ? compactText(r) : richSource(r)
-        if (!source || !docFromText(source)) continue
-        const text0 = plainTextOfDoc(open(source).state.doc)
+        const read = source && docFromText(source)
+        if (!read) continue
+        const text0 = plainTextOfDoc(read.doc)
         for (let k = 0; k < 3; k++) {
           // The paste.
           const kind = r.pick(['markdown', 'prose', 'html', 'web', 'copy'] as const)
@@ -1402,7 +1418,7 @@ describe('paste, seeded and randomised', () => {
             from.finish()
           }
           // Where.
-          const s = open(source)
+          const s = openParsed(read)
           let a = r.int(text0.length + 1)
           let b = r.int(2) === 0 ? a : r.int(text0.length + 1)
           if (r.int(2) === 0) [a, b] = [b, a]
@@ -1543,13 +1559,14 @@ describe('U1: in a text without blocks the settle step changes nothing at all', 
       const headings = r.int(2) === 0 ? lines.map(() => r.pick([0, 0, 1, 2, 3])) : undefined
       const source = canonicalTextContent({ text, spans, headings } as unknown as Record<string, unknown>) as TextSource | null
       if (!source || text.length < 2) continue
+      const read = docFromText(source)!
       for (let k = 0; k < 4; k++) {
         let a = r.int(text.length + 1)
         let b = r.int(text.length + 1)
         if (a === b) b = a === 0 ? 1 : a - 1
         if (r.int(2) === 0) [a, b] = [b, a]
         const input = r.pick(['type', 'paste', 'html empty', 'html br', 'html lines', 'html bold', 'view paste empty', 'view paste open', 'view paste lines', 'Enter', 'Backspace', 'Delete', 'composition'] as const)
-        const s = open(source)
+        const s = openParsed(read)
         s.select(a, b)
         const dispatch = s.dispatch.bind(s)
         s.dispatch = (tr: Transaction) => {
@@ -2026,11 +2043,11 @@ describe('R1: a composition refused at the character bound takes back exactly wh
   })
 
   it('over a selection: one that fits is kept; one that does not gives the selection back', () => {
-    const s = open({ text: '', blocks: [{ type: 'codeBlock', text: `A${base}` }] })
+    const s = open({ text: '', blocks: [{ type: 'codeBlock', text: `A${base}` }] }, { caret: 0 })
     s.select(0, 1)
     compose(s, 'B')
     expect(content(s).text).toBe(`B${base}`)
-    const t = open({ text: '', blocks: [{ type: 'codeBlock', text: `A${base}` }] })
+    const t = open({ text: '', blocks: [{ type: 'codeBlock', text: `A${base}` }] }, { caret: 0 })
     t.select(0, 1)
     compose(t, 'BC')
     expect(content(t).text).toBe(`A${base}`)
@@ -2192,8 +2209,9 @@ describe('a cut pasted back where it was, seeded and randomised', () => {
         // (Ordinary texts: now and then an album review, cut between its numbered sides or nested tracks.)
         const album = GEN === 'ordinary' && r.int(2) === 0
         const source = album ? albumSource(r) : r.int(6) === 0 ? compactText(r) : richSource(r)
-        if (!source || !docFromText(source)) continue
-        const doc0 = open(source).state.doc
+        const read = source && docFromText(source)
+        if (!read) continue
+        const doc0 = read.doc
         if (nearListLimit(doc0)) continue // (a cut there can be refused: not this test's)
         const size = doc0.content.size
         let a = Selection.near(doc0.resolve(r.int(size + 1))).from
@@ -2214,8 +2232,9 @@ describe('a cut pasted back where it was, seeded and randomised', () => {
         }
         if (a === b) continue
         if (a > b) [a, b] = [b, a]
+        let wanted: PMNode | null = null
         for (const how of ['cut', 'copy over'] as const) {
-          const s = open(source)
+          const s = openParsed(read)
           s.mount(el)
           let broken: string | null = null
           try {
@@ -2232,17 +2251,15 @@ describe('a cut pasted back where it was, seeded and randomised', () => {
             // a cut from a code block into another line leaves the code's emptied line and a line of its own for the
             // rest, by the settled rule for a replacement, so neither text nor blocks can come back exactly there.)
             const textBack = !/\r(?!\n)/.test(text0) && !(doc0.resolve(from).parent.type.spec.code && !doc0.resolve(from).sameParent(doc0.resolve(to)))
-            // (What the cut leaves, for where the rest of the end item goes: a cut on a copy of the text.)
-            const m = open(source)
-            m.dispatch(m.state.tr.setSelection(TextSelection.create(m.state.doc, from, to)))
-            m.dispatch(m.state.tr.deleteSelection().setMeta('uiEvent', 'cut'))
-            const wanted = textBack ? comesBack(doc0, from, to, m.state.doc, m.state.selection.from) : null
-            m.finish()
             // (An old text's stored "\r\n" breaks go once it is edited, as before: there the documents are compared.)
             const same = (c: TextContent, doc: PMNode, want: TextContent, wantDoc: PMNode) => (JSON.stringify(want).includes('\\r') ? doc.eq(wantDoc) : JSON.stringify(c) === JSON.stringify(want))
             const clip = s.view!.serializeForClipboard(s.state.selection.content())
             const data = { html: clip.dom.innerHTML, text: clip.text }
-            if (how === 'cut') s.dispatch(s.state.tr.deleteSelection().scrollIntoView().setMeta('uiEvent', 'cut'))
+            if (how === 'cut') {
+              s.dispatch(s.state.tr.deleteSelection().scrollIntoView().setMeta('uiEvent', 'cut'))
+              // Both cases start with the same selection. Use the cut to locate the remaining end item.
+              if (textBack) wanted = comesBack(doc0, from, to, s.state.doc, s.state.selection.from)
+            }
             const cutDone = how === 'cut' ? s.content() : null
             const cutDoc = s.state.doc
             const selectedTo = s.selection().to
@@ -2398,51 +2415,39 @@ describe("Yuriful's own copy pasted anywhere, seeded and randomised: what rules 
       let cases = 0
       let multi = 0
       let accepted = 0
-      const el = document.createElement('div')
-      document.body.appendChild(el)
       for (let d = 0; d < 2000 && failures.length < 5; d++) {
         // (Ordinary texts: now and then an album review, numbered sides and a two-level track list.)
         const album = GEN === 'ordinary' && r.int(3) === 0
         const source = album ? albumSource(r) : r.int(6) === 0 ? compactText(r) : richSource(r)
         const dest = album ? albumSource(r) : r.int(8) === 0 ? ({ text: '' } as TextSource) : r.int(6) === 0 ? compactText(r) : richSource(r)
-        if (!source || !dest || !docFromText(source) || !docFromText(dest)) continue
-        const from = open(source)
-        from.mount(el)
-        const srcText = plainTextOfDoc(from.state.doc)
-        if (srcText.includes('\r') || srcText.length < 2) {
-          from.finish()
-          continue
-        }
+        const read = source && docFromText(source)
+        const target = dest && docFromText(dest)
+        if (!read || !target) continue
+        const srcDoc = read.doc
+        const srcText = plainTextOfDoc(srcDoc)
+        if (srcText.includes('\r') || srcText.length < 2) continue
         let a = r.int(srcText.length + 1)
         let b = r.int(srcText.length + 1)
         // (In an album: whole numbered items, and some of the next, copied.)
         // (Numbered lines, checklist lines or nested tracks, by turns.)
         const pool = (l: Line, kind: number) => (kind === 0 ? l.chain.some((c) => c.kind === 'orderedList') : kind === 1 ? l.chain.some((c) => c.kind === 'taskList') : l.chain.length >= 4)
         const kind = r.int(3)
-        const numbered = album ? linesOf(from.state.doc).filter((l) => pool(l, kind)) : []
+        const numbered = album ? linesOf(srcDoc).filter((l) => pool(l, kind)) : []
         if (numbered.length > 0) {
           const l1 = r.pick(numbered)
           const l2 = r.pick(numbered.filter((l) => l.from >= l1.from))
           a = l1.from
           b = r.int(2) === 0 ? l2.from + l2.text.length : l2.from + r.int(l2.text.length + 1)
         }
-        if (a === b) {
-          from.finish()
-          continue
-        }
+        if (a === b) continue
         if (a > b) [a, b] = [b, a]
-        from.select(a, b)
-        const srcDoc = from.state.doc
-        const srcBase = docFromText(source)!.box.font ?? 'sans'
-        const clip = from.view!.serializeForClipboard(from.state.selection.content())
-        from.finish()
+        const srcBase = read.box.font ?? 'sans'
         // A copy starting at a numbered item painted past what storage keeps carries plain lines (P5): not this test's.
         const $a = srcDoc.resolve(posAtTextOffset(srcDoc, a))
         let unstorable = false
         for (let dd = 1; dd < $a.depth; dd++) if ($a.node(dd).type === nodes.orderedList && ($a.node(dd).attrs.start as number) + $a.index(dd) > MAX_LIST_START) unstorable = true
         if (unstorable) continue
-        const s = open(dest)
-        const destDoc = s.state.doc
+        const destDoc = target.doc
         // (Numbered lists at the edge of what storage keeps fall back to plain lines, Y7: not this test's.)
         if (nearListLimit(srcDoc) || nearListLimit(destDoc)) continue
         const destText = plainTextOfDoc(destDoc)
@@ -2451,9 +2456,10 @@ describe("Yuriful's own copy pasted anywhere, seeded and randomised: what rules 
         const destNumbered = album && r.int(2) === 0 ? linesOf(destDoc).filter((l) => l.chain.some((c) => c.kind === 'orderedList')) : []
         const pickNumbered = destNumbered.length > 0 ? r.pick(destNumbered) : null
         const caretAt = pickNumbered ? pickNumbered.from + r.int(pickNumbered.text.length + 1) : r.int(destText.length + 1)
+        const s = openParsed(target)
         s.select(caretAt, caretAt)
         const before = s.content()
-        const destBase = docFromText(dest)!.box.font ?? 'sans'
+        const destBase = target.box.font ?? 'sans'
         const dLines = linesOf(destDoc)
         const ci = dLines.findIndex((l) => caretAt >= l.from && caretAt <= l.from + l.text.length)
         if (ci < 0) continue // (a text that is only a divider has no line to put a caret in)
@@ -2465,6 +2471,17 @@ describe("Yuriful's own copy pasted anywhere, seeded and randomised: what rules 
         const covered = sLines.filter((l) => l.from <= b && l.from + l.text.length >= a)
         const pieces = covered.map((l) => ({ line: l, text: l.text.slice(Math.max(0, a - l.from), Math.min(l.text.length, b - l.from)) }))
         if (pieces.length === 0) continue
+        // Only the clipboard payload is used here. Create a detached view with all
+        // the source session's plugins, without rendering a static card on finish.
+        const from = openParsed(read)
+        from.select(a, b)
+        const view = new EditorView(null, { state: from.state })
+        let clip
+        try {
+          clip = view.serializeForClipboard(from.state.selection.content())
+        } finally {
+          view.destroy()
+        }
         let broken: string | null = null
         try {
           s.paste({ html: clip.dom.innerHTML, text: clip.text })
@@ -2631,7 +2648,6 @@ describe("Yuriful's own copy pasted anywhere, seeded and randomised: what rules 
         }
         if (broken) failures.push(`seed ${SEED}, document ${d}, [${a}, ${b}] to ${caretAt}: ${broken}\n  source: ${JSON.stringify(source)}\n  destination: ${JSON.stringify(dest)}`)
       }
-      el.remove()
       if (failures.length > 0) console.log(failures.join('\n'))
       console.log(`the rule at the caret: ${cases} pastes (seed ${SEED}), ${multi} across lines${GEN === 'anything' ? `, ${accepted} accepted as the listed exception (a copy from a list nested three deep: N1)` : ''}`)
       expect(failures, failures[0]).toEqual([])
