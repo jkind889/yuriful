@@ -6,7 +6,7 @@ import { OTHER_BOARDS_ENV, OTHER_BOARDS_FILES, otherBoardsPlaces } from './src/p
 // Reuse the worker across isolated DOMs. Keep the block round-trip checks
 // in a process of their own: they compare prototypes across structuredClone.
 // The long seeded text sweep also benefits from a dedicated process.
-const domTests = ['src/editor/**/*.test.ts', 'src/ui/**/*.test.ts']
+const domTests = ['src/editor/**/*.test.ts', 'src/ui/**/*.test.ts', 'src/input/**/*.test.ts', 'src/persistence/liveClient*.test.ts']
 const dedicated = ['src/editor/Editor.blocks.test.ts', 'src/editor/textBlocksRule.test.ts']
 const modelTests = ['src/model/**/*.test.ts']
 // Tests from before paper make bare text boxes, as when they were written (see the file).
@@ -34,6 +34,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'one board',
+          environment: 'node',
           include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'server/**/*.test.ts'],
           exclude: [...modelTests, ...domTests],
           setupFiles,
@@ -49,7 +50,9 @@ export default defineConfig({
       },
       {
         extends: true,
-        test: { name: 'model', include: modelTests, environment: 'node', setupFiles },
+        // Pure model tests can share imports within a worker. Keep real Node
+        // prototypes for structuredClone and fresh environments for storage.
+        test: { name: 'model', include: modelTests, environment: 'node', isolate: false, setupFiles },
       },
       // Step 3-0 of the Slice 3 plan: the tests that start Yuriful on a folder, again, on a folder that
       // also holds two other boards (src/persistence/testing/otherBoardsShape.ts holds the switch).

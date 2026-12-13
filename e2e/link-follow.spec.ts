@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { editedText, openApp, openBlank, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { quickBoardSaves, editedText, openApp, openBlank, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
 import type { View } from './helpers.ts'
 
 /**
@@ -8,6 +8,7 @@ import type { View } from './helpers.ts'
  * P5), with real keys, the real clipboard and the browser's own hit test. Keep these in one worker. Each has its own board and can run even if another fails.
  */
 test.describe.configure({ mode: 'default' })
+test.beforeEach(quickBoardSaves)
 
 const REVIEW = 'LOONA [X X] 리뷰\nSee the track-by-track notes.\nButterfly (나비) soars.'
 const LINE_TAIL = 'Linked last line'

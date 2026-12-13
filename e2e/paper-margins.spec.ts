@@ -13,8 +13,10 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { editedText, openApp, openBlank, seedRaw, storedDoc } from './helpers.ts'
+import { quickBoardSaves, editedText, openApp, openBlank, seedRaw, storedDoc } from './helpers.ts'
 import type { View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 test.use({ storageState: { cookies: [], origins: [] } })
 

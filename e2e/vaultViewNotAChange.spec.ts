@@ -293,6 +293,8 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
         await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
         await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
         await expect(page.locator('.zoom-readout')).toHaveText('156%')
+        // The readout can lead the scene by one paint. Measure both ends of the pan at the same zoom.
+        await expect.poll(async () => (await drawnView(page)).zoom).toBe(1.5625)
         const boxZoomed = await itemBoxRelativeToCanvas(page, seed.anchorId)
         await spacePan(page, { x: 640, y: 400 }, { x: 820, y: 510 })
         const boxAfterPan1 = await itemBoxRelativeToCanvas(page, seed.anchorId)

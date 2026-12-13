@@ -3,7 +3,7 @@ import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, waitSaved, SELECT_ALL, AUTOSAVE_QUIET_MS, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -536,6 +536,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
   })
 
   test('items stay exactly under their proxies while a text, a cropped image, a multi-selection and a frame are moved, scaled and turned, at zoom and pan', async ({ page }) => {
+    await quickBoardSaves({ page }, test.info())
     const errors = errorsOf(page)
     const T = text('T', 260, 170, 'A text that wraps over lines', { frameId: 'F', width: 180, headings: [0, 0] })
     const C = image('C', 430, 180, { frameId: 'F', crop: { x: 30, y: 20, width: 100, height: 70 }, angle: 15 })
@@ -556,7 +557,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
       await page.mouse.move(to.x, to.y, { steps: 4 })
       await expectTracked(page, ids, `${label}, held`)
       await page.mouse.up()
-      await expect(status(page)).toContainText('Saved on this device')
+      await waitSaved(page)
       await expectTracked(page, ids, `${label}, settled`)
       const after = recordOf((await page.evaluate(() => window.__dom.scene())) as Scene)
       for (const field of what) expect(after[field], `${label} changes ${id}.${field}`).not.toEqual(recordOf(before)[field])
@@ -687,6 +688,7 @@ type Step =
 async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Step[]) {
   const context = await browser.newContext()
   const page = await context.newPage()
+  await quickBoardSaves({ page }, test.info())
   const errors = errorsOf(page)
   await openBoard(page, doc, ASSETS)
   // The references were recorded with the five-button toolbar (no Wire frames button). The sixth
@@ -726,8 +728,7 @@ async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Ste
     await frames(page, 2)
     scenes.push({ step: JSON.stringify(step), scene: (await page.evaluate(() => window.__dom.scene())) as Scene })
   }
-  await expect(status(page)).toContainText('Saved on this device')
-  await page.waitForTimeout(700)
+  await waitSaved(page)
   const saved = await stored(page)
   expect(errors).toEqual([])
   await context.close()
@@ -1109,6 +1110,7 @@ async function releaseAt(page: Page, at: Corner, ctrl = false) {
 async function runFeatureScript(browser: Browser, doc: StoredBoard, steps: readonly FeatureStep[], assets: SeedAsset[] = ASSETS) {
   const context = await browser.newContext()
   const page = await context.newPage()
+  await quickBoardSaves({ page }, test.info())
   const errors = errorsOf(page)
   await openBoard(page, doc, assets)
   const records: FeatureRecord[] = []
@@ -1181,8 +1183,7 @@ async function runFeatureScript(browser: Browser, doc: StoredBoard, steps: reado
     expect(undefinedIn(live, 'feedback').filter((p) => p !== 'feedback.snap.frameId'), `after ${JSON.stringify(step)}`).toStrictEqual([])
     records.push({ step: JSON.stringify(step), ...read, ...(live && { feedback: live }) })
   }
-  await page.waitForTimeout(800)
-  await expect(status(page)).toContainText('Saved on this device')
+  await waitSaved(page)
   const saved = await stored(page)
   expect(errors).toEqual([])
   await context.close()

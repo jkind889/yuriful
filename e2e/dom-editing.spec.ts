@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Browser, CDPSession, Page } from '@playwright/test'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { SELECT_ALL, asPressed, waitSaved, fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, asPressed, waitSaved, fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -380,6 +380,7 @@ async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Ste
   if (clipboard) await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const page = await context.newPage()
   const errors = errorsOf(page)
+  await quickBoardSaves({ page }, test.info())
   await openBoard(page, doc, assets)
   const frameRects = new Map((doc.frames ?? []).map((f) => [f.id, f]))
   const cdp = await context.newCDPSession(page)

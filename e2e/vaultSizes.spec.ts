@@ -20,7 +20,7 @@ import { writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { ImageRecord, TextRecord } from '../src/model/types.ts'
 import { imageFileName } from '../src/model/vaultNames.ts'
-import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, dropImage, pngBuffer, sceneToPage } from './helpers.ts'
+import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, dropImage, pngBuffer, quickBoardSaves, sceneToPage } from './helpers.ts'
 import {
   headerSaveStatus,
   ownBoardsOnly,
@@ -53,6 +53,7 @@ async function withVaultBrowser(
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
+    await quickBoardSaves({ page }, test.info())
     await run({ vault, context, page, errors })
   } finally {
     try {
@@ -405,7 +406,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
     })
   })
 
-  test('Z4: opening a board whose cards lack sizes and panning/zooming leaves the board file byte-unchanged; moving one card fills sizes for every card', async ({ browser }) => {
+  test('Z4: opening a board whose cards lack sizes and panning/zooming leaves the board file byte-unchanged; moving one card fills sizes for every card', { tag: '@save-timing' }, async ({ browser }) => {
     test.setTimeout(60_000)
 
     const assetId = 'img-z4-asset'
@@ -538,7 +539,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
     })
   })
 
-  test('Z7: a save right after load, before cards could be measured, still succeeds and writes a valid board file', async ({ browser }) => {
+  test('Z7: a save right after load, before cards could be measured, still succeeds and writes a valid board file', { tag: '@save-timing' }, async ({ browser }) => {
     test.setTimeout(60_000)
 
     const assetId = 'img-z7-offscreen'

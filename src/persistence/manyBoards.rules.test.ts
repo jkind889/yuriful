@@ -445,6 +445,7 @@ describe('3. GET /api/boards/<file> (load, B1, B5, B37, rules 24 and 25)', () =>
     )
   })
 
+  // Hold through several retries. The store contract checks the full two-second window.
   it(
     'B37 / rule 24: loading a newer, unreadable, or held board answers with its state and leaves every file untouched',
     async () => {
@@ -456,7 +457,7 @@ describe('3. GET /api/boards/<file> (load, B1, B5, B37, rules 24 and 25)', () =>
           seedUnreadableBoardFile(folder, 'Corrupt.board.jsonl')
           seedBoardFile(folder, 'Held.board.jsonl', makeSampleBoard('Held', 'Locked'), { id: 'id-held', savedBy: 'naky' })
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 150 },
         async (harness) => {
           const beforeBoards = snapshotBoardsDir(harness.folder)
 
@@ -856,7 +857,7 @@ describe('4. POST /api/boards/<file>/save (rules B37, B38, and Slice 2 rules 14 
           seedNewerBoardFile(folder, 'Future.board.jsonl', { id: 'id-f', title: 'Future', format: 3 })
           seedUnreadableBoardFile(folder, 'Broken.board.jsonl')
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 150 },
         async (harness) => {
           const before = snapshotBoardsDir(harness.folder)
 
@@ -1365,7 +1366,7 @@ describe('7. Images (rules B37, B39, and Slice 2 rules 12, 13, 15)', () => {
           seedUnreadableBoardFile(folder, 'Broken.board.jsonl')
           seedBoardFile(folder, 'Held.board.jsonl', makeSampleBoard('Held', 'Locked'), { id: 'id-h', savedBy: 'naky' })
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 150 },
         async (harness) => {
           const img = makeAsset('6666777788889999aaaabbbbccccdddd', 'refused.png', 'image/png', 9, 64)
 

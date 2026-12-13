@@ -34,6 +34,7 @@ Run the case for the change first. Use `npm run test:smoke` for a short Chromium
 
 - Playwright selects smoke cases by `@smoke`. Tag a case `@board-order` to run it again with unrelated boards sorting before and after the target. Use this for opening a specific board, writing to it or acting on a selection that could affect the wrong file. Layout and focus checks run once.
 - In browser specs that opt into `quickBoardSaves`, the test bundle passes a 60 ms delay to the real autosaver. Use `@save-timing` for cases where a save must stay pending until another action. To check a whole spec with the normal delay, set `YURIFUL_REAL_SAVE_DELAY=1`. The Vite dev server and the app build always use the normal delay.
+- Model tests share imports within each Vitest worker, so restore any global state you change. Server and storage tests use isolated Node environments. Tests of the live client use a DOM for FileReader.
 - Most editor and UI unit tests run in separate DOMs on shared Vitest workers. The `blocks` project keeps prototype-sensitive round trips and the long text sweep in their own processes.
 - In Vitest, `base-only` marks helpers and cases that never receive sibling boards. These run once and show as skipped in both extra projects. Keep the default for anything that can read or write another board. When a test changes, check that its tags still apply.
 

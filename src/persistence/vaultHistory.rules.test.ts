@@ -1,5 +1,6 @@
 // @vitest-environment node
 /// <reference types="node" />
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -23,7 +24,7 @@ import { plainTextOf } from '../model/textDoc.ts'
 import type { BlockNode } from '../model/types.ts'
 import { otherBoardsPlace } from './testing/otherBoards.ts'
 import { ABSENT, tokensMatch } from './boardStore.ts'
-import type { BoardStore, RevisionToken } from './boardStore.ts'
+import type { BoardStore, LoadedBoard, RevisionToken } from './boardStore.ts'
 import type { HistoryLine, VaultHarness } from './testing/vaultHarness.ts'
 import {
   assetForId,
@@ -97,7 +98,7 @@ async function assertHistoryInvariant(
   harness: VaultHarness,
   hasBoardFile: boolean,
   ctx: string,
-  opts?: { allowCrlfRevDrift?: boolean },
+  opts?: { allowCrlfRevDrift?: boolean; observed?: Pick<LoadedBoard, 'doc' | 'token'> | null },
 ): Promise<HistoryLine[]> {
   const boardPath = firstBoardFilePath(harness.folder)
   if (!hasBoardFile) {
@@ -112,10 +113,10 @@ async function assertHistoryInvariant(
   const parsed = readBoardFile(raw)
   expect(parsed.ok, `${ctx}: readBoardFile succeeds`).toBe(true)
 
-  const loaded = await harness.store().load()
-  expect(loaded, `${ctx}: store.load returns board`).not.toBeNull()
-  expect(loaded!.token.kind, `${ctx}: token is rev`).toBe('rev')
-  const fileRev = loaded!.token.kind === 'rev' ? loaded!.token.rev : ''
+  const observed = opts?.observed === undefined ? await harness.store(path.basename(boardPath!)).load() : opts.observed
+  expect(observed, `${ctx}: expected an open board`).not.toBeNull()
+  const fileRev = createHash('sha256').update(raw).digest('hex')
+  expect(observed!.token, `${ctx}: revision matches the bytes on disk`).toEqual({ kind: 'rev', rev: fileRev })
 
   const lines = await harness.history()
   expect(lines.length, `${ctx}: history has at least one line`).toBeGreaterThan(0)
@@ -126,7 +127,7 @@ async function assertHistoryInvariant(
 
   if (parsed.ok) {
     expect(boardStateEqual(replayed, parsed.board), `${ctx}: history replay equals board file`).toBe(true)
-    expect(boardStateEqual(loaded!.doc, parsed.board), `${ctx}: store.load equals board file`).toBe(true)
+    expect(boardStateEqual(observed!.doc, parsed.board), `${ctx}: board matches the file`).toBe(true)
   }
   return lines
 }
@@ -190,6 +191,7 @@ describe('rules 20 to 22: history invariant across seeded sequences', () => {
             const ctx = `seed=${seed} step=${step} (${kind})`
             now += 100
 
+            let loaded: LoadedBoard | null | undefined
             switch (kind) {
               case 'saveEntry': {
                 const next = nextDistinctBoard(step)
@@ -239,7 +241,7 @@ describe('rules 20 to 22: history invariant across seeded sequences', () => {
                 const written = writeBoardFile(next, { id: meta.id, savedBy: harness.device })
                 expect(written, `${ctx}: writeBoardFile non-null`).not.toBeNull()
                 fs.writeFileSync(boardPath, written!, 'utf8')
-                const loaded = await store.load()
+                loaded = await store.load()
                 expect(loaded, `${ctx}: load after outside edit`).not.toBeNull()
                 token = loaded!.token
                 current = next
@@ -252,7 +254,7 @@ describe('rules 20 to 22: history invariant across seeded sequences', () => {
                 const raw = fs.readFileSync(boardPath, 'utf8')
                 const crlf = raw.replace(/\r?\n/g, '\r\n')
                 fs.writeFileSync(boardPath, crlf, 'utf8')
-                const loaded = await store.load()
+                loaded = await store.load()
                 expect(loaded, `${ctx}: load after CRLF rewrite`).not.toBeNull()
                 expect(boardStateEqual(loaded!.doc, current), `${ctx}: board unchanged after CRLF`).toBe(true)
                 expect((await harness.history()).length, `${ctx}: CRLF rewrite adds no history line`).toBe(beforeCount)
@@ -282,7 +284,7 @@ describe('rules 20 to 22: history invariant across seeded sequences', () => {
                 await expectSaveDidNotResolve(store.save(toBoardDoc(next), token, assetForId, makeEntry(current, next, token, harness.device, now)))
                 await harness.start()
                 store = harness.store()
-                const loaded = await store.load()
+                loaded = await store.load()
                 expect(loaded, `${ctx}: load after stopMove`).not.toBeNull()
                 token = loaded!.token
                 current = next
@@ -296,7 +298,7 @@ describe('rules 20 to 22: history invariant across seeded sequences', () => {
                 await expectSaveDidNotResolve(store.save(toBoardDoc(next), token, assetForId, makeEntry(current, next, token, harness.device, now)))
                 await harness.start()
                 store = harness.store()
-                const loaded = await store.load()
+                loaded = await store.load()
                 expect(loaded, `${ctx}: load after stopHistory`).not.toBeNull()
                 token = loaded!.token
                 current = next
@@ -334,7 +336,12 @@ describe('rules 20 to 22: history invariant across seeded sequences', () => {
               }
             }
 
-            await assertHistoryInvariant(harness, hasBoardFile, ctx, { allowCrlfRevDrift: fileHasCrlfRewrite })
+            // For intermediate saves compare the requested board and returned token directly
+            // to disk. Reopen after interruptions and at the end of each sequence. If the
+            // step already loaded the board, verify that result without downloading it twice.
+            const justSaved = kind.startsWith('save') && step < STEPS_PER_SEED - 1
+            const observed = justSaved ? { doc: toBoardDoc(current), token } : loaded
+            await assertHistoryInvariant(harness, hasBoardFile, ctx, { allowCrlfRevDrift: fileHasCrlfRewrite, observed })
           }
         })
       }

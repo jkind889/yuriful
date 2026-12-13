@@ -3,8 +3,10 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 const PIC: SeedAsset = { id: 'a1', name: 'pic.png', width: 200, height: 120 }
@@ -114,7 +116,7 @@ test.describe('dragging layer rows', () => {
     expect(o.errors).toEqual([])
   })
 
-  test('invalid drops, Escape, blur and a lost release leave order, selection and storage alone', async ({ page }) => {
+  test('invalid drops, Escape, blur and a lost release leave order, selection and storage alone', { tag: '@save-timing' }, async ({ page }) => {
     const o = await openSeeded(page, [frameRec('frame', 180, 110, 500, 370)], [image('a', 300, 220), image('b', 250, 150)])
     const start = () => rowPoint(page, 'a')
     const target = () => rowPoint(page, 'b', 'before')
@@ -173,7 +175,7 @@ test.describe('dragging layer rows', () => {
     expect(o.errors).toEqual([])
   })
 
-  test('a save conflict during a drag cancels the preview and leaves the newer board intact', async ({ page, context }) => {
+  test('a save conflict during a drag cancels the preview and leaves the newer board intact', { tag: '@save-timing' }, async ({ page, context }) => {
     const o = await openSeeded(page, [], [image('a', 300, 220), image('b', 250, 150)])
     const writer = await context.newPage()
     await openApp(writer)

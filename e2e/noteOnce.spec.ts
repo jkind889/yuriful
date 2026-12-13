@@ -22,7 +22,7 @@ import { foldCase } from '../src/model/vaultNames.ts'
 import type { LiveContext, LiveContextAnswer, ProposalDraftAnswer, ProposalDraftRequest } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import { newVaultContext } from './boardPages.ts'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL, redoButton, undoButton } from './helpers.ts'
+import { pollForSave, APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL, redoButton, undoButton } from './helpers.ts'
 import { headerSaveStatus, openBoardAddress, snapshotVaultHistory, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
@@ -175,7 +175,7 @@ function assertNoDuplicateNoteFiles(folder: string, fileName = BOARD_FILE): void
 }
 
 async function waitSavedBoard(folder: string, ready: (objects: TextRecord[]) => boolean, fileName = BOARD_FILE): Promise<void> {
-  await expect.poll(() => ready(readBoardOnDisk(folder, fileName).objects), { timeout: 15_000 }).toBe(true)
+  await pollForSave(() => ready(readBoardOnDisk(folder, fileName).objects), 15_000).toBe(true)
 }
 
 function snapshotNotesDir(notesDir: string): Array<[string, string]> {
@@ -493,7 +493,7 @@ test('N4.4: Duplicate, paste and Turn into note each make a file of their own an
       // Duplicate makes "Pressing notes 2.md".
       await select(page, 'card-note')
       await page.getByRole('button', { name: 'Duplicate', exact: true }).click()
-      await expect.poll(() => note('Pressing notes 2.md')).toBe('Matte sleeve\n')
+      await pollForSave(() => note('Pressing notes 2.md')).toBe('Matte sleeve\n')
       await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Pressing notes 2.md'))
       assertNoDuplicateNoteFiles(vault.folder)
 
@@ -501,7 +501,7 @@ test('N4.4: Duplicate, paste and Turn into note each make a file of their own an
       await select(page, 'card-note')
       await page.keyboard.press('ControlOrMeta+c')
       await page.keyboard.press('ControlOrMeta+v')
-      await expect.poll(() => note('Pressing notes 3.md')).toBe('Matte sleeve\n')
+      await pollForSave(() => note('Pressing notes 3.md')).toBe('Matte sleeve\n')
       await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Pressing notes 3.md'))
       expect(note('Pressing notes.md')).toBe('Matte sleeve\n')
       assertNoDuplicateNoteFiles(vault.folder)
@@ -512,7 +512,7 @@ test('N4.4: Duplicate, paste and Turn into note each make a file of their own an
       const nameInput = page.getByRole('textbox', { name: 'Note name', exact: true })
       await expect(nameInput).toHaveValue('Liner draft')
       await nameInput.press('Enter')
-      await expect.poll(() => note('Liner draft.md')).toBe('Liner draft\n\nSecond line')
+      await pollForSave(() => note('Liner draft.md')).toBe('Liner draft\n\nSecond line')
       await waitSavedBoard(vault.folder, (objs) => objs.find((o) => o.id === 'card-plain')?.noteFile === 'Liner draft.md')
 
       const noteFiles = readBoardOnDisk(vault.folder)
@@ -715,8 +715,8 @@ test('N4.6: a hand-written board with three cards of one note keeps the first an
     },
     async ({ page, vault, note }) => {
       // Wait for the two duplicate cards to get files of their own and for the saved board to record all three distinct files.
-      await expect.poll(() => note('Pressing notes 2.md'), { timeout: 15_000 }).not.toBeNull()
-      await expect.poll(() => note('Pressing notes 3.md'), { timeout: 15_000 }).not.toBeNull()
+      await pollForSave(() => note('Pressing notes 2.md'), 15_000).not.toBeNull()
+      await pollForSave(() => note('Pressing notes 3.md'), 15_000).not.toBeNull()
       await waitSavedBoard(vault.folder, (objs) => {
         const files = objs.map((o) => o.noteFile).filter((f): f is string => f !== undefined)
         return files.length === 3 && new Set(files).size === 3
@@ -762,7 +762,7 @@ test('N4.6: a hand-written board with three cards of one note keeps the first an
       await page.keyboard.press('Escape')
       await expect(editorEl(page)).toHaveCount(0)
 
-      await expect.poll(() => note(file2)?.trim(), { timeout: 15_000 }).toBe('Only in second copy')
+      await pollForSave(() => note(file2)?.trim(), 15_000).toBe('Only in second copy')
       await page.waitForTimeout(AUTOSAVE_QUIET_MS)
       expect(note('Pressing notes.md')).toBe('Pressing details\n')
       expect(note(file3)).toBe(file3Before)
@@ -858,7 +858,7 @@ test('N4.7: the same note on two boards of one folder stays linked to its file a
         await page1.keyboard.type('Updated from board one')
         await page1.keyboard.press('Escape')
         await expect(editorEl(page1)).toHaveCount(0)
-        await expect.poll(() => note('Shared.md'), { timeout: 15_000 }).toBe('Updated from board one\n')
+        await pollForSave(() => note('Shared.md'), 15_000).toBe('Updated from board one\n')
 
         // Reload Board Two: it shows the updated words from Shared.md, with no split copy created.
         await page2.reload()
@@ -903,21 +903,21 @@ test('N4.1: Undo and Redo through Add note…, delete, Undo, Redo never leaves t
 
       // 2. Delete the placed card (0 cards, file binned).
       await page.keyboard.press('Delete')
-      await expect.poll(() => note('Tracklist.md'), { timeout: 15_000 }).toBeNull()
+      await pollForSave(() => note('Tracklist.md'), 15_000).toBeNull()
       await waitSavedBoard(vault.folder, (objs) => !objs.some((o) => o.noteFile === 'Tracklist.md'))
       expect(countOfTracklist()).toBe(0)
       assertNoDuplicateNoteFiles(vault.folder)
 
       // 3. Undo delete: card and file return (1 card).
       await toolbarUndo(page).click()
-      await expect.poll(() => note('Tracklist.md'), { timeout: 15_000 }).toBe('Side A\n\nOne\n')
+      await pollForSave(() => note('Tracklist.md'), 15_000).toBe('Side A\n\nOne\n')
       await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Tracklist.md'))
       expect(countOfTracklist()).toBe(1)
       assertNoDuplicateNoteFiles(vault.folder)
 
       // 4. Redo delete: card goes again (0 cards).
       await redoButton(page).click()
-      await expect.poll(() => note('Tracklist.md'), { timeout: 15_000 }).toBeNull()
+      await pollForSave(() => note('Tracklist.md'), 15_000).toBeNull()
       await waitSavedBoard(vault.folder, (objs) => !objs.some((o) => o.noteFile === 'Tracklist.md'))
       expect(countOfTracklist()).toBe(0)
       assertNoDuplicateNoteFiles(vault.folder)
@@ -1065,7 +1065,7 @@ test('N5: a note card cannot be typed into until its file is first read, so the 
       await page.keyboard.type(' typed after the read')
       await page.keyboard.press('Escape')
       await expect(cardEl(page, 'card-pressing')).toContainText('Gloss sleeve typed after the read')
-      await expect.poll(() => note('Pressing notes.md'), { timeout: 15_000 }).toBe('Gloss sleeve typed after the read\n')
+      await pollForSave(() => note('Pressing notes.md'), 15_000).toBe('Gloss sleeve typed after the read\n')
       await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.id === 'card-pressing' && o.text.includes('typed after the read')))
     },
   )

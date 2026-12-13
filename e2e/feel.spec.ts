@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { CENTRE, FRAME, FRONT, IMAGE, NO_FEEDBACK, VIEW, albumLayer, canvasBox, fileDrag, liftShadow, openAlbumFeel, openFeel, readFeedback, readView, sampleViewTwice } from './feel-helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'
-import { AUTOSAVE_QUIET_MS, drag, editedText, imageFile, openApp, openBlank, redoButton, seedMilestone1, snapshotIdb, pollStored, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, AUTOSAVE_QUIET_MS, drag, editedText, imageFile, openApp, openBlank, redoButton, seedMilestone1, snapshotIdb, pollStored, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 
 test('Canvas options works by keyboard and persists independently of the board', async ({ page }) => {
   await openBlank(page)
@@ -174,6 +174,7 @@ async function expectViewStopped(page: Page) {
 }
 
 test('after edge panning a frame lands under the pointer and its owned member moves exactly once', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const viewport = { zoom: 1.25, panX: 35, panY: 17 }
   const loose = { ...IMAGE, id: 'loose', left: 425, frameId: undefined }
   const at = await openFeel(page, { frames: [FRAME], objects: [IMAGE, loose], viewport })
@@ -209,6 +210,7 @@ test('after edge panning a frame lands under the pointer and its owned member mo
 })
 
 test('Esc during edge pan restores the scene while keeping the live view', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const at = await openFeel(page)
   const start = at(CENTRE.x, CENTRE.y)
   await dragToEdge(page, start)
@@ -285,6 +287,7 @@ test('a stale save during edge pan makes the board read-only and cancels the dra
 })
 
 test('an edge drag survives other mouse buttons and zoom, and a saved view keeps the pre-drag scene', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const at = await openFeel(page)
   const { edge, box } = await dragToEdge(page, at(CENTRE.x, CENTRE.y))
   await expect.poll(async () => (await readView(page)).panX).toBeLessThan(-60)
@@ -515,6 +518,7 @@ function expectAlbumGrab(
 for (const feedback of [true, false]) {
   const setting = feedback ? 'on' : 'off'
   test(`a wheel pan after visiting the edge keeps the held grab point with feedback ${setting}`, async ({ page }) => {
+    await quickBoardSaves({ page }, test.info())
     const { at } = await openAlbumFeel(page, undefined, { feedback })
     const { box } = await dragToEdge(page, at(280, 205))
     if (feedback) await expect.poll(async () => (await readView(page)).panX).toBeLessThan(-60)
@@ -533,6 +537,7 @@ for (const feedback of [true, false]) {
   })
 
   test(`a zoom key during a drag that stays in the middle keeps the held grab point with feedback ${setting}`, async ({ page }) => {
+    await quickBoardSaves({ page }, test.info())
     const { at } = await openAlbumFeel(page, undefined, { feedback })
     const box = await canvasBox(page)
     const middle = at(505, 325)
@@ -547,6 +552,7 @@ for (const feedback of [true, false]) {
 }
 
 test('wheel zoom, a Zoom button and Fit replay a held move before the next pointer event', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const { at } = await openAlbumFeel(page, undefined, { feedback: false })
   const box = await canvasBox(page)
   const middle = at(505, 325)

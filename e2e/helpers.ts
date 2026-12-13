@@ -87,20 +87,30 @@ function quadrantPixel(x: number, y: number, width: number, height: number): rea
 
 /** A valid RGB PNG with a diagonal gradient, so different sizes/seeds differ byte-for-byte; or `quadrantsPng`'s pattern. */
 export function pngBuffer(width: number, height: number, seed = 0, pattern: 'gradient' | 'quadrants' = 'gradient'): Buffer {
-  const raw = Buffer.alloc((width * 3 + 1) * height)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = y * (width * 3 + 1) + 1 + x * 3
-      if (pattern === 'quadrants') {
+  const stride = width * 3 + 1
+  const raw = Buffer.alloc(stride * height)
+  if (pattern === 'gradient') {
+    // PNG Sub stores each channel relative to its left neighbour. Only the
+    // first pixel's blue channel varies between rows of this gradient.
+    const row = Buffer.alloc(stride)
+    row[0] = 1
+    row[2] = (120 + seed * 40) % 256
+    for (let x = 1; x < width; x++) {
+      row[1 + 3 * x] = Math.floor((x / width) * 255) - Math.floor(((x - 1) / width) * 255)
+    }
+    for (let y = 0; y < height; y++) {
+      row[3] = Math.floor((y / height) * 255)
+      row.copy(raw, y * stride)
+    }
+  } else {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * stride + 1 + x * 3
         const [r, g, b] = quadrantPixel(x, y, width, height)
         raw[i] = r!
         raw[i + 1] = g!
         raw[i + 2] = b!
-        continue
       }
-      raw[i] = Math.floor((x / width) * 255)
-      raw[i + 1] = (120 + seed * 40) % 256
-      raw[i + 2] = Math.floor((y / height) * 255)
     }
   }
   const ihdr = Buffer.alloc(13)
@@ -461,7 +471,12 @@ export async function storedDoc(page: Page): Promise<StoredBoard> {
 
 /** Read IndexedDB after either the short interaction delay or the usual 500 ms. */
 export function pollStored<T>(page: Page, select: (doc: StoredBoard) => T) {
-  return expect.poll(async () => select(await storedDoc(page)), { intervals: [80, 220, 230, 100, 200], timeout: 5000 })
+  return pollForSave(async () => select(await storedDoc(page)))
+}
+
+/** Check just after the short and normal save delays, then allow for a slow write. */
+export function pollForSave<T>(read: () => T | Promise<T>, timeout = 5000) {
+  return expect.poll(read, { intervals: [80, 220, 230, 100, 200], timeout })
 }
 
 /** Return the exact snapshot that passed. */

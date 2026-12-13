@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { SELECT_ALL, editedText, openApp, openBlank, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, editedText, openApp, openBlank, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 /**
  * The Font size field (rules F1 to F12): typing is a draft; Enter, Tab and the field losing the

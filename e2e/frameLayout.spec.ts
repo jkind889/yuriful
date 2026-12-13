@@ -234,7 +234,9 @@ async function openBoard(
   const view = opts.view ?? UNIT
   const version = opts.version ?? (objects.some((o) => (o as { height?: unknown; blocks?: unknown; surface?: unknown }).height !== undefined) ? 3 : 2)
   await openBlank(page)
-  await seedRaw(page, version, { version, title: 'Frame layout', frames, objects, viewport: view }, opts.assets ?? DEFAULT_ASSETS)
+  const usedIds = new Set(objects.map(o => (o as { assetId?: string }).assetId))
+  const assets = opts.assets ?? DEFAULT_ASSETS.filter(a => usedIds.has(a.id))
+  await seedRaw(page, version, { version, title: 'Frame layout', frames, objects, viewport: view }, assets)
   await installProbe(page)
   await openApp(page)
   return { errors, at: await sceneToPage(page, view) }
@@ -1074,7 +1076,6 @@ test.describe('Y25, M10, Y13: leaving a layout frame and the reach', () => {
 
     // Small sideways drag while still inside the reach -> stays in frame!
     await dragCard(page, o, 'b', { x: f.left + f.width / 2 + 10, y: bBefore.top + imageHeight(bBefore) / 2 })
-    await page.waitForTimeout(150)
     expect(objOf(await probeDoc(page), 'b').frameId).toBe('f1')
 
     // Drag far right outside the reach -> leaves frame!
@@ -1105,14 +1106,12 @@ test.describe('Y26, L1: nudges make no undo step; reordering judged against pre-
 
     // 1. Nudge 'tall' 6 px down inside its own place -> stays, NO undo step!
     await dragCard(page, o, 'tall', { x: f.left + f.width / 2, y: tDoc.top + imageHeight(tDoc) / 2 + 6 })
-    await page.waitForTimeout(150)
     expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['tall', 'short'])
     expect((await probeState(page)).undoDepth).toBe(0)
 
     // 2. Drag 'tall' so pointer lands in the UPPER half of 'short' (above sMid, even though well past where 'short' would jump without 'tall'):
     //    under L1 it MUST stay [tall, short] with NO undo step!
     await dragCard(page, o, 'tall', { x: f.left + f.width / 2, y: sDoc.top + imageHeight(sDoc) * 0.25 })
-    await page.waitForTimeout(150)
     expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['tall', 'short'])
     expect((await probeState(page)).undoDepth).toBe(0)
 
@@ -1128,7 +1127,6 @@ test.describe('Y26, L1: nudges make no undo step; reordering judged against pre-
 
     // Drag 'tall' pointer into LOWER half of 'short' (below sTopMid): stays [short, tall], still undoDepth 1.
     await dragCard(page, o, 'tall', { x: f.left + f.width / 2, y: sTopMid + 18 })
-    await page.waitForTimeout(150)
     expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['short', 'tall'])
     expect((await probeState(page)).undoDepth).toBe(1)
 
@@ -1158,13 +1156,11 @@ test.describe('L2, L4, Y26: wide (span: 2) card in Masonry', () => {
 
     // 1. Hold right half (x = 300, over col 1), nudge 6 px right -> stays in col 0, NO undo step!
     await dragScene(page, o, { x: 300, y: wMidY }, { x: 306, y: wMidY })
-    await page.waitForTimeout(150)
     expect(objOf(await probeDoc(page), 'wide').column).toBe(0)
     expect((await probeState(page)).undoDepth).toBe(0)
 
     // 2. Hold left half (x = 120, over col 0), nudge 6 px left -> stays in col 0, NO undo step!
     await dragScene(page, o, { x: 120, y: wMidY }, { x: 114, y: wMidY })
-    await page.waitForTimeout(150)
     expect(objOf(await probeDoc(page), 'wide').column).toBe(0)
     expect((await probeState(page)).undoDepth).toBe(0)
 
@@ -1326,7 +1322,6 @@ test.describe('Y29, Y30, F1, decisions 4 & 5: handles, rotation, multi-selection
 
     // Locked member cannot be dragged.
     await dragCard(page, o, 'locked', { x: 600, y: 300 })
-    await page.waitForTimeout(150)
     expect(objOf(await probeDoc(page), 'locked').frameId).toBe('f1')
     expect((await probeState(page)).undoDepth).toBe(0)
 
@@ -1387,7 +1382,6 @@ test.describe('Y32: Esc cancels drag in, out, within and frame resize with no un
     await dragCard(page, o, 'loose', { x: f.left + f.width / 2, y: f.top + 60 }, { hold: true })
     await page.keyboard.press('Escape')
     await page.mouse.up()
-    await page.waitForTimeout(150)
     expect(withoutSizes(await probeDoc(page))).toEqual(baseline)
     expect((await probeState(page)).undoDepth).toBe(0)
 
@@ -1395,7 +1389,6 @@ test.describe('Y32: Esc cancels drag in, out, within and frame resize with no un
     await dragCard(page, o, 'a', { x: 640, y: 200 }, { hold: true })
     await page.keyboard.press('Escape')
     await page.mouse.up()
-    await page.waitForTimeout(150)
     expect(withoutSizes(await probeDoc(page))).toEqual(baseline)
     expect((await probeState(page)).undoDepth).toBe(0)
 
@@ -1403,7 +1396,6 @@ test.describe('Y32: Esc cancels drag in, out, within and frame resize with no un
     await dragCard(page, o, 'a', { x: f.left + f.width / 2, y: bDoc.top + imageHeight(bDoc) * 0.8 }, { hold: true })
     await page.keyboard.press('Escape')
     await page.mouse.up()
-    await page.waitForTimeout(150)
     expect(withoutSizes(await probeDoc(page))).toEqual(baseline)
     expect((await probeState(page)).undoDepth).toBe(0)
 
@@ -1413,7 +1405,6 @@ test.describe('Y32: Esc cancels drag in, out, within and frame resize with no un
     await drag(page, mr, { x: mr.x + 120, y: mr.y }, { hold: true })
     await page.keyboard.press('Escape')
     await page.mouse.up()
-    await page.waitForTimeout(150)
     expect(withoutSizes(await probeDoc(page))).toEqual(baseline)
     expect((await probeState(page)).undoDepth).toBe(0)
     expect(o.errors).toEqual([])

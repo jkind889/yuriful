@@ -11,7 +11,7 @@ import path from 'node:path'
 import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { FrameRecord, ObjectRecord, TextRecord } from '../src/model/types.ts'
-import { APP_READY_MS, undoButton } from './helpers.ts'
+import { pollForSave, APP_READY_MS, undoButton } from './helpers.ts'
 import { newVaultContext } from './boardPages.ts'
 import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
@@ -129,7 +129,7 @@ async function savedObjects(folder: string): Promise<TextRecord[]> {
 }
 
 async function waitSavedBoard(folder: string, ready: (objects: TextRecord[]) => boolean) {
-  await expect.poll(async () => ready(await savedObjects(folder)), { timeout: 15_000 }).toBe(true)
+  await pollForSave(async () => ready(await savedObjects(folder)), 15_000).toBe(true)
 }
 
 /** The texts of `boards/Wall.board.jsonl` as the folder holds it. */
@@ -156,14 +156,14 @@ test('N16, T1, T4, T8: Turn into note names the file from the first line, drops 
 
     await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
     await page.getByRole('textbox', { name: 'Note name', exact: true }).press('Enter')
-    await expect.poll(() => note('Pressing plan.md')).toBe('Pressing plan\n\nAsk about Sleeve')
+    await pollForSave(() => note('Pressing plan.md')).toBe('Pressing plan\n\nAsk about Sleeve')
     await expect(fileField(page)).toHaveValue('Pressing plan')
     await waitSavedBoard(vault.folder, (objs) => objs.find((o) => o.id === 'card-plain')?.noteFile === 'Pressing plan.md')
     const turned = (await savedObjects(vault.folder)).find((o) => o.id === 'card-plain')!
     expect(JSON.stringify(turned)).not.toContain('frame-sleeve')
 
     await undoButton(page).click()
-    await expect.poll(() => note('Pressing plan.md')).toBeNull()
+    await pollForSave(() => note('Pressing plan.md')).toBeNull()
     await waitSavedBoard(vault.folder, (objs) => {
       const o = objs.find((x) => x.id === 'card-plain')
       return !!o && o.noteFile === undefined && JSON.stringify(o).includes('frame-sleeve')
@@ -171,11 +171,11 @@ test('N16, T1, T4, T8: Turn into note names the file from the first line, drops 
     await expect(cardEl(page, 'card-plain')).toContainText('Ask about Sleeve')
 
     await page.getByRole('button', { name: 'Redo', exact: true }).click()
-    await expect.poll(() => note('Pressing plan.md')).toBe('Pressing plan\n\nAsk about Sleeve')
+    await pollForSave(() => note('Pressing plan.md')).toBe('Pressing plan\n\nAsk about Sleeve')
 
     // A name already taken is refused in the field.
     await undoButton(page).click()
-    await expect.poll(() => note('Pressing plan.md')).toBeNull()
+    await pollForSave(() => note('Pressing plan.md')).toBeNull()
     fs.writeFileSync(path.join(vault.folder, 'notes', 'Pressing plan.md'), 'Someone else’s\n', 'utf8')
     await select(page, 'card-plain')
     await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
@@ -200,7 +200,7 @@ test('rule 66, N18: editing a note on the canvas writes only the changed line; f
     await page.keyboard.type(', edited')
     await page.keyboard.press('Escape')
     await expect(editorEl(page)).toHaveCount(0)
-    await expect.poll(() => note('Pressing notes.md')).toBe(RICH.replace('Last line', 'Last line, edited'))
+    await pollForSave(() => note('Pressing notes.md')).toBe(RICH.replace('Last line', 'Last line, edited'))
   })
 })
 
@@ -219,13 +219,13 @@ test('N17, T5, T10: Add note… places a note from notes/, and Recently deleted 
     // The placed card is selected already (a click on it now would start editing).
     await page.keyboard.press('Delete')
     await expect(page.locator('.toast')).toContainText('Tracklist.md moved to the bin')
-    await expect.poll(() => note('Tracklist.md')).toBeNull()
+    await pollForSave(() => note('Tracklist.md')).toBeNull()
 
     await page.getByRole('button', { name: 'Add note…', exact: true }).click()
     const again = page.getByRole('dialog', { name: 'Add note', exact: true })
     await again.getByRole('button', { name: 'Recently deleted (1)' }).click()
     await again.getByRole('button', { name: 'Restore Tracklist.md' }).click()
-    await expect.poll(() => note('Tracklist.md')).toBe('Side A\n\nOne\n')
+    await pollForSave(() => note('Tracklist.md')).toBe('Side A\n\nOne\n')
   })
 })
 
@@ -239,13 +239,13 @@ test('T6, T7: duplicate and paste make files of their own; the last card bins it
     await expect(cardEl(page, 'card-a')).toContainText('Matte sleeve')
     await select(page, 'card-a')
     await page.getByRole('button', { name: 'Duplicate', exact: true }).click()
-    await expect.poll(() => note('Sleeve 2.md')).toBe('Matte sleeve\n')
+    await pollForSave(() => note('Sleeve 2.md')).toBe('Matte sleeve\n')
     await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Sleeve 2.md'))
 
     await select(page, 'card-a')
     await page.keyboard.press('ControlOrMeta+c')
     await page.keyboard.press('ControlOrMeta+v')
-    await expect.poll(() => note('Sleeve 3.md')).toBe('Matte sleeve\n')
+    await pollForSave(() => note('Sleeve 3.md')).toBe('Matte sleeve\n')
     await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Sleeve 3.md'))
     expect(note('Sleeve.md')).toBe('Matte sleeve\n')
 
@@ -262,9 +262,9 @@ test('T6, T7: duplicate and paste make files of their own; the last card bins it
     await select(page, 'card-last')
     await page.keyboard.press('Delete')
     await expect(page.locator('.toast')).toContainText('Last.md moved to the bin')
-    await expect.poll(() => note('Last.md')).toBeNull()
+    await pollForSave(() => note('Last.md')).toBeNull()
     await page.locator('.toast-action').click()
-    await expect.poll(() => note('Last.md')).toBe('Only here\n')
+    await pollForSave(() => note('Last.md')).toBe('Only here\n')
     await expect(cardEl(page, 'card-last')).toContainText('Only here')
   })
 })
@@ -278,10 +278,10 @@ test('N19, T9: renaming in the panel renames the file and every card of it, on e
     await select(page, 'card-1')
     await fileField(page).fill('New name')
     await fileField(page).press('Enter')
-    await expect.poll(() => note('New name.md')).toBe('Words\n')
+    await pollForSave(() => note('New name.md')).toBe('Words\n')
     expect(note('Old name.md')).toBeNull()
     await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.id === 'card-1' && o.noteFile === 'New name.md'))
-    await expect.poll(() => wallObjects(vault.folder).find((o) => o.id === 'card-2')?.noteFile, { timeout: 15_000 }).toBe('New name.md')
+    await pollForSave(() => wallObjects(vault.folder).find((o) => o.id === 'card-2')?.noteFile, 15_000).toBe('New name.md')
     await expect(page.locator('.save-status')).not.toContainText('changed')
 
     await page.mouse.click(900, 650)
@@ -309,7 +309,7 @@ test('rule 67: a note changed outside while not edited shows the new words, the 
     await expect(diff.locator('.note-diff-removed')).toHaveText('Before words')
     await expect(diff.locator('.note-diff-added')).toHaveText('After words')
     await diff.getByRole('button', { name: 'Restore', exact: true }).click()
-    await expect.poll(() => note('Outside.md')).toBe('Before words\n')
+    await pollForSave(() => note('Outside.md')).toBe('Before words\n')
     await expect(cardEl(page, 'card-out')).toContainText('Before words')
     await expect(page.locator('.note-badge')).toHaveCount(0)
   })
@@ -323,19 +323,19 @@ test('T3: a note changed outside while edited merges a new line in without movin
     await page.keyboard.press('ControlOrMeta+Home')
     await page.keyboard.press('End')
     await page.keyboard.type(' mine')
-    await expect.poll(() => note('Live.md')).toBe('First line mine\n\nSecond line\n')
+    await pollForSave(() => note('Live.md')).toBe('First line mine\n\nSecond line\n')
 
     fs.writeFileSync(path.join(notesDir, 'Live.md'), 'First line mine\n\nSecond line\n\nThird line\n', 'utf8')
     await expect(editorEl(page)).toContainText('Third line')
     await page.keyboard.type(' again')
     await expect(editorEl(page)).toContainText('First line mine again')
-    await expect.poll(() => note('Live.md')).toBe('First line mine again\n\nSecond line\n\nThird line\n')
+    await pollForSave(() => note('Live.md')).toBe('First line mine again\n\nSecond line\n\nThird line\n')
 
     // Undo in the edit takes back the person's typing and keeps the line that came from outside.
     await page.keyboard.press('ControlOrMeta+z')
     await expect(editorEl(page)).not.toContainText('mine again')
     await expect(editorEl(page)).toContainText('Third line')
-    await expect.poll(() => note('Live.md')).toBe('First line mine\n\nSecond line\n\nThird line\n')
+    await pollForSave(() => note('Live.md')).toBe('First line mine\n\nSecond line\n\nThird line\n')
 
     // Both change the second line: their words and the person's are both kept, and the line is marked.
     await page.keyboard.press('ArrowDown')
@@ -343,8 +343,8 @@ test('T3: a note changed outside while edited merges a new line in without movin
     await page.keyboard.type(' typed')
     fs.writeFileSync(path.join(notesDir, 'Live.md'), 'First line mine\n\nSecond line theirs\n\nThird line\n', 'utf8')
     await expect(page.locator('.scene-layer .yp-changed-outside')).not.toHaveCount(0)
-    await expect.poll(() => note('Live.md') ?? '').toContain('Second line theirs')
-    await expect.poll(() => note('Live.md') ?? '').toContain('typed')
+    await pollForSave(() => note('Live.md') ?? '').toContain('Second line theirs')
+    await pollForSave(() => note('Live.md') ?? '').toContain('typed')
     await expect(editorEl(page)).toBeVisible()
   })
 })
@@ -381,13 +381,13 @@ test('T3: a line typed and autosaved, then saved over outside from an older copy
     await edit(page, 'card-draft')
     await page.keyboard.press('ControlOrMeta+End')
     await page.keyboard.type(' my draft')
-    await expect.poll(() => note('Draft.md')).toBe('Original line my draft\n') // autosaved; the edit stays open
+    await pollForSave(() => note('Draft.md')).toBe('Original line my draft\n') // autosaved; the edit stays open
 
     fs.writeFileSync(path.join(notesDir, 'Draft.md'), 'Outside rewrite\n', 'utf8')
     await expect(editorEl(page)).toContainText('Outside rewrite')
     await expect(editorEl(page)).toContainText('Original line my draft')
     await expect(page.locator('.scene-layer .yp-changed-outside')).not.toHaveCount(0)
-    await expect.poll(() => note('Draft.md')).toBe('Original line my draft\nOutside rewrite\n')
+    await pollForSave(() => note('Draft.md')).toBe('Original line my draft\nOutside rewrite\n')
   })
 })
 
@@ -402,7 +402,7 @@ test('T3: an outside save changing the paragraphs above and below the caret keep
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type('X')
-    await expect.poll(() => note('Three.md')).toBe('First line\n\nMiXddle line\n\nLast line\n')
+    await pollForSave(() => note('Three.md')).toBe('First line\n\nMiXddle line\n\nLast line\n')
 
     fs.writeFileSync(path.join(notesDir, 'Three.md'), 'First line, outside\n\nMiXddle line\n\nLast line, outside\n', 'utf8')
     await expect(editorEl(page)).toContainText('First line, outside')
@@ -417,7 +417,7 @@ test('T3: an outside save changing the paragraphs above and below the caret keep
     await expect(editorEl(page)).toContainText('Middle line')
     await expect(editorEl(page)).toContainText('First line, outside')
     await expect(editorEl(page)).toContainText('Last line, outside')
-    await expect.poll(() => note('Three.md')).toBe('First line, outside\n\nMiddle line\n\nLast line, outside\n')
+    await pollForSave(() => note('Three.md')).toBe('First line, outside\n\nMiddle line\n\nLast line, outside\n')
   })
 })
 
@@ -449,7 +449,7 @@ test('N17, rule 69: a note emptied outside keeps its card across a save and a re
     await page.keyboard.press('ControlOrMeta+a')
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Escape')
-    await expect.poll(() => note('Blank.md')).toBe('')
+    await pollForSave(() => note('Blank.md')).toBe('')
     await expect(cardEl(page, 'card-empty')).toHaveCount(1)
 
     await page.getByRole('button', { name: 'Add note…', exact: true }).click()
@@ -468,13 +468,13 @@ test('T3: a clash on a bold line is tinted in the edited card', async ({ browser
     await page.keyboard.press('ControlOrMeta+Home')
     await page.keyboard.press('End')
     await page.keyboard.type(' mine')
-    await expect.poll(() => note('Bold.md') ?? '').toContain('mine')
+    await pollForSave(() => note('Bold.md') ?? '').toContain('mine')
 
     fs.writeFileSync(path.join(notesDir, 'Bold.md'), '**Bright grain**\n\nLast\n', 'utf8')
     await expect(editorEl(page)).toContainText('Bright grain')
     await expect(page.locator('.scene-layer .yp-changed-outside')).toContainText('Bright grain')
-    await expect.poll(() => note('Bold.md') ?? '').toContain('**Bright grain**')
-    await expect.poll(() => note('Bold.md') ?? '').toContain('mine')
+    await pollForSave(() => note('Bold.md') ?? '').toContain('**Bright grain**')
+    await pollForSave(() => note('Bold.md') ?? '').toContain('mine')
   })
 })
 
@@ -489,7 +489,7 @@ test('rule 67, N20: one click on the canvas badge opens the before/after view, a
     await expect(diff).toBeVisible()
     await expect(diff.locator('.note-diff-removed')).toHaveText('Before words')
     await diff.getByRole('button', { name: 'Restore', exact: true }).click()
-    await expect.poll(() => note('Crlf.md')).toBe('Before words\r\nSecond\r\n')
+    await pollForSave(() => note('Crlf.md')).toBe('Before words\r\nSecond\r\n')
   })
 })
 

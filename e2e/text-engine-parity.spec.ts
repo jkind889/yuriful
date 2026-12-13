@@ -153,7 +153,7 @@ test('an IME composition or a keyless insertion over every selection gives the e
         await cdp.send('Input.imeSetComposition', { text: 'ka', selectionStart: 2, selectionEnd: 2 })
         await cdp.send('Input.insertText', { text: 'カ' })
       } else await cdp.send('Input.insertText', { text: 'カ' })
-      await page.waitForTimeout(60)
+      // The commit and the editor's compositionend microtasks finish before the next evaluation.
       const result = await page.evaluate(async ([src, a, b]) => {
         const load = (path: string): Promise<unknown> => import(/* @vite-ignore */ path)
         // The canvas fed the same input: the frozen copy of the Fabric renderer's text code (`fabricTextOracle.ts`).
@@ -438,7 +438,8 @@ test('real IME compositions keep exactly the text and caret the canvas keeps, an
         }
       }
       await Promise.all(sent.splice(0))
-      await page.waitForTimeout(40)
+      // Paste can finish asynchronously. The other input paths settle in the event's microtasks.
+      if (clip !== undefined) await page.waitForTimeout(40)
       const result = await page.evaluate(async ([src, a, b, steps, pending]) => {
         const load = (path: string): Promise<unknown> => import(/* @vite-ignore */ path)
         // The canvas fed the same input: the frozen copy of the Fabric renderer's text code (`fabricTextOracle.ts`).
