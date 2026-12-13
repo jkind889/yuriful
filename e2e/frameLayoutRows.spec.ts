@@ -35,7 +35,6 @@ import {
   SELECT_ALL,
   drag,
   editedText,
-  fetchRetrying,
   openApp,
   openBlank,
   quickBoardSaves,
@@ -93,76 +92,107 @@ declare global {
 }
 
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as RowsTestEditor } from '/src/editor/Editor.ts'
-      import { idOf as rowsTestIdOf } from '/src/editor/objects.ts'
-      const rowsOrigInit = RowsTestEditor.prototype.init
-      RowsTestEditor.prototype.init = function () {
-        const ed = this
-        const find = (id) => ed.canvas.getObjects().find((x) => rowsTestIdOf(x) === id)
-        const toPage = (sx, sy) => {
-          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-          const v = ed.canvas.viewportTransform
-          return { x: r.left + v[0] * sx + v[2] * sy + v[4], y: r.top + v[1] * sx + v[3] * sy + v[5] }
-        }
-        window.__rowsLayoutProbe = {
-          doc: () => ed.getDoc(),
-          state: () => ({
-            viewport: ed.getViewport(),
-            canUndo: ed.history.canUndo,
-            canRedo: ed.history.canRedo,
-            undoDepth: ed.history.index,
-            dirty: ed.autosaver.hasUnsavedChanges,
-            selected: ed.canvas.getActiveObjects().map((o) => rowsTestIdOf(o)).filter(Boolean),
-            editing: ed.getState().editingText,
-            cropping: ed.getState().cropping,
-            readOnly: ed.getState().readOnly,
-          }),
-          controls: () => {
-            const a = ed.canvas.getActiveObject()
-            if (!a) return null
-            a.setCoords()
-            const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const visible = {}
-            const coords = {}
-            for (const k of Object.keys(a.controls ?? {})) {
-              visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
-            }
-            for (const [k, c] of Object.entries(a.oCoords ?? {})) {
-              coords[k] = { x: r.left + c.x, y: r.top + c.y }
-            }
-            return { hasControls: !!a.hasControls, visible, coords }
-          },
-          proxy: (id) => {
-            const o = find(id)
-            return o ? { left: o.left, top: o.top, width: o.width, height: o.height, scaleX: o.scaleX, scaleY: o.scaleY, angle: o.angle } : null
-          },
-          cardRect: (id) => {
-            const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
-            if (!el) return null
-            const r = el.getBoundingClientRect()
-            return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom }
-          },
-          corners: (id) => {
-            const o = find(id)
-            if (!o) return null
-            const m = o.calcTransformMatrix()
-            const w = o.width / 2
-            const h = o.height / 2
-            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
-          },
-          commit: () => ed.commit(),
-        }
-        return rowsOrigInit.call(this)
+  await page.addInitScript(() => {
+    type FabricObj = {
+      left: number
+      top: number
+      width: number
+      height: number
+      scaleX: number
+      scaleY: number
+      angle: number
+      hasControls?: boolean
+      controls?: Record<string, unknown>
+      oCoords?: Record<string, { x: number; y: number }>
+      setCoords: () => void
+      isControlVisible?: (k: string) => boolean
+      calcTransformMatrix: () => number[]
+    }
+    type ProbeEditor = {
+      getDoc: () => RowsStoredBoard
+      getViewport: () => View
+      history: { canUndo: boolean; canRedo: boolean; index: number }
+      autosaver: { hasUnsavedChanges: boolean }
+      canvas: {
+        getActiveObjects: () => FabricObj[]
+        getActiveObject: () => FabricObj | null | undefined
+        getObjects: () => FabricObj[]
+        upperCanvasEl: HTMLCanvasElement
+        viewportTransform: number[]
       }
-      ${source}
-      `,
-    })
+      getState: () => { editingText: boolean; cropping: boolean; readOnly: string | null }
+      commit: () => void
+    }
+    type Tools = { idOf: (o: unknown) => string | undefined }
+    ;(window as unknown as { __yurifulOnEditorInit?: (ed: ProbeEditor, tools: Tools) => void }).__yurifulOnEditorInit = (
+      ed,
+      { idOf },
+    ) => {
+      const find = (id: string) => ed.canvas.getObjects().find((x) => idOf(x) === id)
+      const toPage = (sx: number, sy: number) => {
+        const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+        const v = ed.canvas.viewportTransform
+        return { x: r.left + v[0]! * sx + v[2]! * sy + v[4]!, y: r.top + v[1]! * sx + v[3]! * sy + v[5]! }
+      }
+      window.__rowsLayoutProbe = {
+        doc: () => ed.getDoc(),
+        state: () => ({
+          viewport: ed.getViewport(),
+          canUndo: ed.history.canUndo,
+          canRedo: ed.history.canRedo,
+          undoDepth: ed.history.index,
+          dirty: ed.autosaver.hasUnsavedChanges,
+          selected: ed.canvas
+            .getActiveObjects()
+            .map((o) => idOf(o))
+            .filter((id): id is string => Boolean(id)),
+          editing: ed.getState().editingText,
+          cropping: ed.getState().cropping,
+          readOnly: ed.getState().readOnly,
+        }),
+        controls: () => {
+          const a = ed.canvas.getActiveObject()
+          if (!a) return null
+          a.setCoords()
+          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+          const visible: Record<string, boolean> = {}
+          const coords: Record<string, { x: number; y: number }> = {}
+          for (const k of Object.keys(a.controls ?? {})) {
+            visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
+          }
+          for (const [k, c] of Object.entries(a.oCoords ?? {})) {
+            coords[k] = { x: r.left + c.x, y: r.top + c.y }
+          }
+          return { hasControls: !!a.hasControls, visible, coords }
+        },
+        proxy: (id) => {
+          const o = find(id)
+          return o ? { left: o.left, top: o.top, width: o.width, height: o.height, scaleX: o.scaleX, scaleY: o.scaleY, angle: o.angle } : null
+        },
+        cardRect: (id) => {
+          const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
+          if (!el) return null
+          const r = el.getBoundingClientRect()
+          return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom }
+        },
+        corners: (id) => {
+          const o = find(id)
+          if (!o) return null
+          const m = o.calcTransformMatrix()
+          const w = o.width / 2
+          const h = o.height / 2
+          return (
+            [
+              [-w, -h],
+              [w, -h],
+              [w, h],
+              [-w, h],
+            ] as const
+          ).map(([x, y]) => toPage(m[0]! * x + m[2]! * y + m[4]!, m[1]! * x + m[3]! * y + m[5]!))
+        },
+        commit: () => ed.commit(),
+      }
+    }
   })
 }
 

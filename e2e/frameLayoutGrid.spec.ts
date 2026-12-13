@@ -37,7 +37,6 @@ import {
   waitAutosaveQuiet,
   drag,
   editedText,
-  fetchRetrying,
   openApp,
   openBlank,
   quickBoardSaves,
@@ -100,62 +99,84 @@ declare global {
 }
 
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as LayoutTestEditor } from '/src/editor/Editor.ts'
-      import { idOf as layoutTestIdOf } from '/src/editor/objects.ts'
-      const layoutOrigInit = LayoutTestEditor.prototype.init
-      LayoutTestEditor.prototype.init = function () {
-        const ed = this
-        window.__gridLayoutProbe = {
-          doc: () => ed.getDoc(),
-          state: () => ({
-            viewport: ed.getViewport(),
-            canUndo: ed.history.canUndo,
-            canRedo: ed.history.canRedo,
-            undoDepth: ed.history.index,
-            dirty: ed.autosaver.hasUnsavedChanges,
-            selected: ed.canvas.getActiveObjects().map((o) => layoutTestIdOf(o)).filter(Boolean),
-            editing: ed.getState().editingText,
-            cropping: ed.getState().cropping,
-            readOnly: ed.getState().readOnly,
-          }),
-          controls: () => {
-            const a = ed.canvas.getActiveObject()
-            if (!a) return null
-            a.setCoords()
-            const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const visible = {}
-            const coords = {}
-            for (const k of Object.keys(a.controls ?? {})) {
-              visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
-            }
-            for (const [k, c] of Object.entries(a.oCoords ?? {})) {
-              coords[k] = { x: r.left + c.x, y: r.top + c.y }
-            }
-            return { hasControls: !!a.hasControls, visible, coords }
-          },
-          proxy: (id) => {
-            const o = ed.canvas.getObjects().find((x) => layoutTestIdOf(x) === id)
-            return o ? { left: o.left, top: o.top, width: o.width, height: o.height, scaleX: o.scaleX, scaleY: o.scaleY, angle: o.angle } : null
-          },
-          cardRect: (id) => {
-            const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
-            if (!el) return null
-            const r = el.getBoundingClientRect()
-            return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom }
-          },
-          commit: () => ed.commit(),
-        }
-        return layoutOrigInit.call(this)
+  await page.addInitScript(() => {
+    type FabricObj = {
+      left: number
+      top: number
+      width: number
+      height: number
+      scaleX: number
+      scaleY: number
+      angle: number
+      hasControls?: boolean
+      controls?: Record<string, unknown>
+      oCoords?: Record<string, { x: number; y: number }>
+      setCoords: () => void
+      isControlVisible?: (k: string) => boolean
+    }
+    type ProbeEditor = {
+      getDoc: () => LayoutStoredBoard
+      getViewport: () => View
+      history: { canUndo: boolean; canRedo: boolean; index: number }
+      autosaver: { hasUnsavedChanges: boolean }
+      canvas: {
+        getActiveObjects: () => FabricObj[]
+        getActiveObject: () => FabricObj | null | undefined
+        getObjects: () => FabricObj[]
+        upperCanvasEl: HTMLCanvasElement
       }
-      ${source}
-      `,
-    })
+      getState: () => { editingText: boolean; cropping: boolean; readOnly: string | null }
+      commit: () => void
+    }
+    type Tools = { idOf: (o: unknown) => string | undefined }
+    ;(window as unknown as { __yurifulOnEditorInit?: (ed: ProbeEditor, tools: Tools) => void }).__yurifulOnEditorInit = (
+      ed,
+      { idOf },
+    ) => {
+      window.__gridLayoutProbe = {
+        doc: () => ed.getDoc(),
+        state: () => ({
+          viewport: ed.getViewport(),
+          canUndo: ed.history.canUndo,
+          canRedo: ed.history.canRedo,
+          undoDepth: ed.history.index,
+          dirty: ed.autosaver.hasUnsavedChanges,
+          selected: ed.canvas
+            .getActiveObjects()
+            .map((o) => idOf(o))
+            .filter((id): id is string => Boolean(id)),
+          editing: ed.getState().editingText,
+          cropping: ed.getState().cropping,
+          readOnly: ed.getState().readOnly,
+        }),
+        controls: () => {
+          const a = ed.canvas.getActiveObject()
+          if (!a) return null
+          a.setCoords()
+          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+          const visible: Record<string, boolean> = {}
+          const coords: Record<string, { x: number; y: number }> = {}
+          for (const k of Object.keys(a.controls ?? {})) {
+            visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
+          }
+          for (const [k, c] of Object.entries(a.oCoords ?? {})) {
+            coords[k] = { x: r.left + c.x, y: r.top + c.y }
+          }
+          return { hasControls: !!a.hasControls, visible, coords }
+        },
+        proxy: (id) => {
+          const o = ed.canvas.getObjects().find((x) => idOf(x) === id)
+          return o ? { left: o.left, top: o.top, width: o.width, height: o.height, scaleX: o.scaleX, scaleY: o.scaleY, angle: o.angle } : null
+        },
+        cardRect: (id) => {
+          const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
+          if (!el) return null
+          const r = el.getBoundingClientRect()
+          return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom }
+        },
+        commit: () => ed.commit(),
+      }
+    }
   })
 }
 

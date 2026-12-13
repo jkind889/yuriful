@@ -70,6 +70,18 @@ export interface PlainDevServer {
  */
 export async function openBlankAt(page: Page, origin: string): Promise<void> {
   const url = `${origin.replace(/\/+$/, '')}/__blank`
+  let needsRoute = process.env.YURIFUL_E2E_VAULT_MODE === 'process'
+  if (!needsRoute) {
+    try {
+      needsRoute = test.info().tags.includes('@vault-process')
+    } catch {
+      needsRoute = true
+    }
+  }
+  if (!needsRoute) {
+    await page.goto(url)
+    return
+  }
   const handler = (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
     route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>blank</title>' })
   await page.route('**/__blank', handler)
@@ -198,24 +210,32 @@ export function writeRawCopiedMark(page: Page, value: string): Promise<void> {
   )
 }
 
+const TOAST_CONSOLE_PREFIX = '__yuriful_toast__:'
+
 /**
  * Records every notice rendered in `.toast span` on `page`, surviving reloads and the 5-second
  * auto-dismiss timer. Call once per `Page` before navigating to the app.
  */
 export async function watchToasts(page: Page): Promise<ToastWatcher> {
   const seen: string[] = []
-  await page.exposeFunction('__yurifulRecordToast', (text: string) => {
+  page.on('console', (msg) => {
+    if (msg.type() !== 'debug') return
+    const raw = msg.text()
+    if (!raw.startsWith(TOAST_CONSOLE_PREFIX)) return
+    const text = raw.slice(TOAST_CONSOLE_PREFIX.length)
     if (seen[seen.length - 1] !== text) seen.push(text)
   })
-  await page.addInitScript(() => {
-    const record = (window as unknown as { __yurifulRecordToast?: (text: string) => void }).__yurifulRecordToast
-    if (!record) return
+  await page.addInitScript((prefix: string) => {
+    const w = window as unknown as { __yurifulToasts?: string[] }
+    const recorded: string[] = []
+    w.__yurifulToasts = recorded
     let last = ''
     const scan = () => {
       const text = document.querySelector('.toast span')?.textContent?.trim() ?? ''
       if (text && text !== last) {
         last = text
-        record(text)
+        if (recorded[recorded.length - 1] !== text) recorded.push(text)
+        console.debug(prefix + text)
       } else if (!text) {
         last = ''
       }
@@ -226,7 +246,7 @@ export async function watchToasts(page: Page): Promise<ToastWatcher> {
     }
     if (document.body) start()
     else window.addEventListener('DOMContentLoaded', start, { once: true })
-  })
+  }, TOAST_CONSOLE_PREFIX)
   return {
     list: () => [...seen],
     clear: () => {

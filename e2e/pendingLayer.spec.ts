@@ -5,8 +5,7 @@
  * Every vault test starts its own vault server on a temporary folder and free port
  * (`e2e/vaultProcess.ts`), sends real proposals to `POST /api/boards/<file>/proposals` with the
  * folder's key as an agent would, and reaches `Editor`'s Step 7c methods through a spec-only probe
- * injected on `/src/main.tsx` (matching `e2e/card-height.spec.ts`, `e2e/writing.spec.ts`, etc.; no
- * test hook is added to app code).
+ * installed via `page.addInitScript` on the zero-route init hook (no test hook is added to app code).
  */
 import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
@@ -29,7 +28,6 @@ import {
   AUTOSAVE_QUIET_MS,
   SELECT_ALL,
   drag,
-  fetchRetrying,
   pngBuffer,
   quickBoardSaves,
   redoButton,
@@ -75,40 +73,40 @@ declare global {
 }
 
 /**
- * Injects `window.__pending` by rewriting `/src/main.tsx` inside this spec only. Exposes only
+ * Injects `window.__pending` via the zero-route init hook on each created `Page`. Exposes only
  * public `Editor` methods so the spec can call `acceptProposal`, `rejectProposal`, `pendingProposals`
- * and `setPendingShown` before Step 7d adds panel buttons.
+ * and `setPendingShown`.
  */
-async function installPendingProbe(context: BrowserContext) {
-  await context.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as PendingProbeEditor } from '/src/editor/Editor.ts'
-      const pendingOrigInit = PendingProbeEditor.prototype.init
-      PendingProbeEditor.prototype.init = function (...args) {
-        const ed = this
-        window.__pending = {
-          proposals: () => ed.pendingProposals(),
-          accept: (id, rows) => ed.acceptProposal(id, rows),
-          reject: (id, rows) => ed.rejectProposal(id, rows),
-          shown: () => ed.pendingShown(),
-          setShown: (v) => ed.setPendingShown(v),
-          doc: () => ed.getDoc(),
-          viewport: () => ed.getViewport(),
-          liveView: () => ed.liveView(),
-          state: () => ({
-            canUndo: ed.getState().canUndo,
-            canRedo: ed.getState().canRedo,
-            editingText: ed.getState().editingText,
-          }),
-        }
-        return pendingOrigInit.apply(this, args)
+async function installPendingProbe(page: Page) {
+  await page.addInitScript(() => {
+    type ProbeEditor = {
+      pendingProposals: PendingProbe['proposals']
+      acceptProposal: PendingProbe['accept']
+      rejectProposal: PendingProbe['reject']
+      pendingShown: PendingProbe['shown']
+      setPendingShown: PendingProbe['setShown']
+      getDoc: PendingProbe['doc']
+      getViewport: PendingProbe['viewport']
+      liveView: PendingProbe['liveView']
+      getState: () => { canUndo: boolean; canRedo: boolean; editingText: boolean }
+    }
+    ;(window as unknown as { __yurifulOnEditorInit?: (ed: ProbeEditor) => void }).__yurifulOnEditorInit = (ed) => {
+      window.__pending = {
+        proposals: () => ed.pendingProposals(),
+        accept: (id, rows) => ed.acceptProposal(id, rows),
+        reject: (id, rows) => ed.rejectProposal(id, rows),
+        shown: () => ed.pendingShown(),
+        setShown: (v) => ed.setPendingShown(v),
+        doc: () => ed.getDoc(),
+        viewport: () => ed.getViewport(),
+        liveView: () => ed.liveView(),
+        state: () => ({
+          canUndo: ed.getState().canUndo,
+          canRedo: ed.getState().canRedo,
+          editingText: ed.getState().editingText,
+        }),
       }
-      \n${source}`,
-    })
+    }
   })
 }
 
@@ -266,9 +264,9 @@ async function withProposalVault(
   })
   const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
-  await installPendingProbe(context)
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: vault.url })
   const page = await context.newPage()
+  await installPendingProbe(page)
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
@@ -594,6 +592,7 @@ test('T33, T34, T36, A21, A27, T3: accept (1 undo step, 1 save, stored outcome),
 test('T30, A29: a second tab on the same board sees a row go when the first tab decides it', async ({ browser }) => {
   await withProposalVault(browser, async ({ vault, context, page: tab1 }) => {
     const tab2 = await context.newPage()
+    await installPendingProbe(tab2)
     const tab2Errors: string[] = []
     tab2.on('pageerror', (e) => tab2Errors.push(e.message))
     await quickBoardSaves({ page: tab2 }, test.info())
@@ -819,8 +818,8 @@ test('W2: a proposed wire to an added frame, zoomed in, is drawn as the wire Acc
 
 test('T29: a board opened without a folder (plain dev server) has no pending layer and asks for nothing', async ({ browser }) => {
   const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
-  await installPendingProbe(context)
   const page = await context.newPage()
+  await installPendingProbe(page)
   const proposalRequests: string[] = []
   page.on('request', (req) => {
     // Requests to Yuriful's API only: the dev server also serves the app's own `src/model/proposals/` modules.

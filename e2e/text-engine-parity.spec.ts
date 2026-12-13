@@ -111,8 +111,21 @@ test('an IME composition or a keyless insertion over every selection gives the e
   const cdp = await page.context().newCDPSession(page)
   const cases = await page.evaluate(async () => {
     const load = (path: string): Promise<unknown> => import(/* @vite-ignore */ path)
-    const { splitGraphemes } = (await load('/src/model/richText.ts')) as typeof import('../src/model/richText.ts')
+    type Oracle = { create: (src: object) => unknown; reconcile: (obj: unknown, pending?: unknown) => unknown; content: (obj: unknown) => unknown }
+    const fo = (await load('/src/editor/testing/fabricTextOracle.ts')) as typeof import('../src/editor/testing/fabricTextOracle.ts')
+    const frozen: Oracle = {
+      create: (src) => fo.createFabricText({ left: 0, top: 0, angle: 0, width: 360, fontSize: 24, ...(src as { text: string }) }),
+      reconcile: (obj, pending) => fo.reconcileFabricText(obj as never, pending as never),
+      content: (obj) => fo.fabricTextContent(obj as never),
+    }
+    const { splitGraphemes, canonicalTextFormatting, headingsAfterEdit } = (await load('/src/model/richText.ts')) as typeof import('../src/model/richText.ts')
     const { canonicalTextContent } = (await load('/src/model/textDoc.ts')) as typeof import('../src/model/textDoc.ts')
+    const { createEditSession } = (await load('/src/editor/textSession.ts')) as typeof import('../src/editor/textSession.ts')
+    const { docFromText } = (await load('/src/editor/textSchema.ts')) as typeof import('../src/editor/textSchema.ts')
+    ;(window as unknown as { __t2Mods: { createEditSession: typeof createEditSession; docFromText: typeof docFromText } }).__t2Mods = {
+      createEditSession,
+      docFromText,
+    }
     const style = (i: number, k: number) => ((i + k) % 3 === 0 ? { bold: true, font: 'mono' } : (i + k) % 3 === 1 ? { italic: true, underline: true } : { strike: true })
     const sources = [
       { text: 'ab\ncd', spans: [{ start: 1, end: 2, bold: true }] },
@@ -122,29 +135,71 @@ test('an IME composition or a keyless insertion over every selection gives the e
         return [{ text, headings: t % 2 ? [0, 2] : [1], spans: edges.slice(1).map((e, i) => ({ start: edges[i]!, end: e, ...style(i, t) })) }]
       }),
     ]
-    const out: Array<{ src: unknown; a: number; b: number }> = []
+    const fed = (oracle: Oracle, src: { text: string }, a: number, b: number) => {
+      const g = (o: number) => splitGraphemes(src.text.slice(0, o)).length // Fabric's character index
+      const obj = oracle.create(src) as {
+        isEditing: boolean
+        hiddenTextarea: HTMLTextAreaElement
+        selectionStart: number
+        selectionEnd: number
+        onInput(e: Event): void
+      }
+      obj.isEditing = true
+      obj.hiddenTextarea = document.createElement('textarea')
+      obj.selectionStart = g(a)
+      obj.selectionEnd = g(b)
+      obj.hiddenTextarea.value = src.text.slice(0, a) + 'カ' + src.text.slice(b)
+      obj.hiddenTextarea.setSelectionRange(a + 1, a + 1)
+      obj.onInput(new InputEvent('input', { inputType: 'insertText' }))
+      oracle.reconcile(obj)
+      return canonicalTextContent(oracle.content(obj) as never)
+    }
+    const out: Array<{ src: unknown; a: number; b: number; expected: ReturnType<typeof canonicalTextContent>; r5: unknown }> = []
     for (const raw of sources) {
       const src = canonicalTextContent(raw)!
       const edges = [0]
       for (const g of splitGraphemes(src.text)) edges.push(edges[edges.length - 1]! + g.length)
-      for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) out.push({ src, a: edges[i]!, b: edges[j]! })
+      for (let i = 0; i < edges.length; i++) {
+        for (let j = i + 1; j < edges.length; j++) {
+          const a = edges[i]!
+          const b = edges[j]!
+          // Rule R5, from the source record alone.
+          const text = src.text
+          const newText = text.slice(0, a) + 'カ' + text.slice(b)
+          const delta = newText.length - text.length
+          const first = text[a] === '\n' ? undefined : (src.spans ?? []).find((sp) => sp.start <= a && sp.end > a)
+          const { start: _s, end: _e, ...firstMarks } = first ?? {}
+          void _s
+          void _e
+          const r5Spans: Array<Record<string, unknown>> = []
+          for (const sp of src.spans ?? []) {
+            if (sp.start < a) r5Spans.push({ ...sp, end: Math.min(sp.end, a) })
+            if (sp.end > b) r5Spans.push({ ...sp, start: Math.max(sp.start, b) + delta, end: sp.end + delta })
+          }
+          if (Object.keys(firstMarks).length > 0) r5Spans.push({ start: a, end: a + 1, ...firstMarks })
+          const r5 = { text: newText, ...canonicalTextFormatting(newText, { spans: r5Spans as never, headings: headingsAfterEdit(text, src.headings, newText, a + 1) }) }
+          const expected = fed(frozen, src, a, b)
+          out.push({ src, a, b, expected, r5 })
+        }
+      }
     }
     return out
   })
   let count = 0
   const fails: unknown[] = []
-  for (const { src, a, b } of cases) {
+  for (const { src, a, b, expected, r5 } of cases) {
     for (const how of ['ime', 'insert'] as const) {
-      await page.evaluate(async ([src, a, b]) => {
-        const load = (path: string): Promise<unknown> => import(/* @vite-ignore */ path)
-        const { createEditSession } = (await load('/src/editor/textSession.ts')) as typeof import('../src/editor/textSession.ts')
-        const w = window as unknown as { ss?: { finish(): void } }
+      await page.evaluate(([src, a, b]) => {
+        const w = window as unknown as {
+          __t2Mods: { createEditSession: typeof import('../src/editor/textSession.ts').createEditSession }
+          ss?: { finish(): void }
+        }
         w.ss?.finish()
         document.body.replaceChildren()
         const el = document.createElement('div')
         el.style.whiteSpace = 'pre-wrap'
         document.body.append(el)
-        const s = createEditSession(src as never)!
+        const s = w.__t2Mods.createEditSession(src as never)!
         ;(window as unknown as { ss: unknown }).ss = s
         s.mount(el).focus()
         s.select(a as number, b as number)
@@ -155,62 +210,17 @@ test('an IME composition or a keyless insertion over every selection gives the e
         await cdp.send('Input.insertText', { text: 'カ' })
       } else await cdp.send('Input.insertText', { text: 'カ' })
       // The commit and the editor's compositionend microtasks finish before the next evaluation.
-      const result = await page.evaluate(async ([src, a, b]) => {
-        const load = (path: string): Promise<unknown> => import(/* @vite-ignore */ path)
-        // The canvas fed the same input: the frozen copy of the Fabric renderer's text code (`fabricTextOracle.ts`).
-        type Oracle = { create: (src: object) => unknown; reconcile: (obj: unknown, pending?: unknown) => unknown; content: (obj: unknown) => unknown }
-        const fo = (await load('/src/editor/testing/fabricTextOracle.ts')) as typeof import('../src/editor/testing/fabricTextOracle.ts')
-        const frozen: Oracle = {
-          create: (src) => fo.createFabricText({ left: 0, top: 0, angle: 0, width: 360, fontSize: 24, ...(src as { text: string }) }),
-          reconcile: (obj, pending) => fo.reconcileFabricText(obj as never, pending as never),
-          content: (obj) => fo.fabricTextContent(obj as never),
+      const result = await page.evaluate(() => {
+        const w = window as unknown as {
+          __t2Mods: { docFromText: typeof import('../src/editor/textSchema.ts').docFromText }
+          ss: import('../src/editor/textSession.ts').EditSession
         }
-        const { canonicalTextContent } = (await load('/src/model/textDoc.ts')) as typeof import('../src/model/textDoc.ts')
-        const { docFromText } = (await load('/src/editor/textSchema.ts')) as typeof import('../src/editor/textSchema.ts')
-        const { splitGraphemes, canonicalTextFormatting, headingsAfterEdit } = (await load('/src/model/richText.ts')) as typeof import('../src/model/richText.ts')
-        const s = (window as unknown as { ss: import('../src/editor/textSession.ts').EditSession }).ss
-        const text = (src as { text: string }).text
-        const g = (o: number) => splitGraphemes(text.slice(0, o)).length // Fabric's character index
-        // Rule R5, from the source record alone.
-        const source = src as { text: string; spans?: Array<Record<string, unknown>>; headings?: number[] }
-        const newText = text.slice(0, a as number) + 'カ' + text.slice(b as number)
-        const delta = newText.length - text.length
-        const first = text[a as number] === '\n' ? undefined : (source.spans ?? []).find((sp) => (sp.start as number) <= (a as number) && (sp.end as number) > (a as number))
-        const { start: _s, end: _e, ...firstMarks } = first ?? {}
-        void _s
-        void _e
-        const r5Spans: Array<Record<string, unknown>> = []
-        for (const sp of source.spans ?? []) {
-          if ((sp.start as number) < (a as number)) r5Spans.push({ ...sp, end: Math.min(sp.end as number, a as number) })
-          if ((sp.end as number) > (b as number)) r5Spans.push({ ...sp, start: Math.max(sp.start as number, b as number) + delta, end: (sp.end as number) + delta })
-        }
-        if (Object.keys(firstMarks).length > 0) r5Spans.push({ start: a, end: (a as number) + 1, ...firstMarks })
-        const r5 = { text: newText, ...canonicalTextFormatting(newText, { spans: r5Spans, headings: headingsAfterEdit(text, source.headings, newText, (a as number) + 1) }) }
-        const fed = (oracle: Oracle) => {
-          const obj = oracle.create(src as object) as {
-            isEditing: boolean
-            hiddenTextarea: HTMLTextAreaElement
-            selectionStart: number
-            selectionEnd: number
-            onInput(e: Event): void
-          }
-          obj.isEditing = true
-          obj.hiddenTextarea = document.createElement('textarea')
-          obj.selectionStart = g(a as number)
-          obj.selectionEnd = g(b as number)
-          obj.hiddenTextarea.value = text.slice(0, a as number) + 'カ' + text.slice(b as number)
-          obj.hiddenTextarea.setSelectionRange((a as number) + 1, (a as number) + 1)
-          obj.onInput(new InputEvent('input', { inputType: 'insertText' }))
-          oracle.reconcile(obj)
-          return canonicalTextContent(oracle.content(obj) as never)
-        }
-        const expected = fed(frozen)
-        const got = s.content()
-        return { expected, r5, got, live: docFromText(got)!.doc.eq(s.state.doc) }
-      }, [src, a, b] as const)
+        const got = w.ss.content()
+        return { got, live: w.__t2Mods.docFromText(got)!.doc.eq(w.ss.state.doc) }
+      })
       count++
-      const want = how === 'ime' ? result.r5 : result.expected
-      if (JSON.stringify(want) !== JSON.stringify(result.got) || result.got.text !== result.expected?.text || !result.live) fails.push({ how, src, a, b, ...result })
+      const want = how === 'ime' ? r5 : expected
+      if (JSON.stringify(want) !== JSON.stringify(result.got) || result.got.text !== expected?.text || !result.live) fails.push({ how, src, a, b, expected, r5, ...result })
     }
   }
   console.log(`text engine parity (mounted, IME and keyless insertion): ${count} edits, ${fails.length} differ`)
@@ -323,19 +333,49 @@ test.describe('real IME compositions on a mounted view', () => {
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     }
     await openBlank(page)
+    await page.evaluate(async () => {
+      const load = (path: string): Promise<unknown> => import(/* @vite-ignore */ path)
+      type Oracle = { create: (src: object) => unknown; reconcile: (obj: unknown, pending?: unknown) => unknown; content: (obj: unknown) => unknown }
+      const fo = (await load('/src/editor/testing/fabricTextOracle.ts')) as typeof import('../src/editor/testing/fabricTextOracle.ts')
+      const frozen: Oracle = {
+        create: (src) => fo.createFabricText({ left: 0, top: 0, angle: 0, width: 360, fontSize: 24, ...(src as { text: string }) }),
+        reconcile: (obj, pending) => fo.reconcileFabricText(obj as never, pending as never),
+        content: (obj) => fo.fabricTextContent(obj as never),
+      }
+      const { createEditSession } = (await load('/src/editor/textSession.ts')) as typeof import('../src/editor/textSession.ts')
+      const { canonicalTextContent } = (await load('/src/model/textDoc.ts')) as typeof import('../src/model/textDoc.ts')
+      const { docFromText, contentFromDoc, plainTextOfDoc } = (await load('/src/editor/textSchema.ts')) as typeof import('../src/editor/textSchema.ts')
+      const { splitGraphemes, canonicalTextFormatting, headingsAfterEdit } = (await load('/src/model/richText.ts')) as typeof import('../src/model/richText.ts')
+      ;(window as unknown as { __imeMods: unknown; __imeOracle: unknown }).__imeMods = {
+        createEditSession,
+        frozen,
+        canonicalTextContent,
+        docFromText,
+        contentFromDoc,
+        plainTextOfDoc,
+        splitGraphemes,
+        canonicalTextFormatting,
+        headingsAfterEdit,
+      }
+      ;(window as unknown as { __imeOracle: unknown }).__imeOracle = null
+    })
     const cdp = await page.context().newCDPSession(page)
     const fails: unknown[] = []
     let runs = 0
     let refused = 0
     let ran = 0
     const gaps: number[] = []
-    for (const scenario of scenarios) {
+    for (const [scenarioIdx, scenario] of scenarios.entries()) {
       for (const mode of ['awaited', 'at once'] as const) {
         const clip = scenario.steps.find((st): st is { clip: string } => 'clip' in st)?.clip
         await page.evaluate(async ([src, a, b, pending, clip]) => {
-          const load = (path: string): Promise<unknown> => import(/* @vite-ignore */ path)
-          const { createEditSession } = (await load('/src/editor/textSession.ts')) as typeof import('../src/editor/textSession.ts')
-          const w = window as unknown as { ss?: { finish(): void }; reported?: unknown; commands: unknown[]; times: { end: number; gaps: number[] } }
+          const w = window as unknown as {
+            __imeMods: { createEditSession: typeof import('../src/editor/textSession.ts').createEditSession }
+            ss?: { finish(): void }
+            reported?: unknown
+            commands: unknown[]
+            times: { end: number; gaps: number[] }
+          }
           w.ss?.finish()
           document.body.replaceChildren()
           const el = document.createElement('div')
@@ -346,7 +386,7 @@ test.describe('real IME compositions on a mounted view', () => {
           w.reported = undefined
           w.commands = []
           w.times = { end: 0, gaps: [] }
-          const s = createEditSession(src as never, { onChange: (c) => (w.reported = c) })!
+          const s = w.__imeMods.createEditSession(src as never, { onChange: (c) => (w.reported = c) })!
           ;(window as unknown as { ss: unknown }).ss = s
           s.mount(el).focus()
           // How soon after a commit the next key arrives.
@@ -403,141 +443,167 @@ test.describe('real IME compositions on a mounted view', () => {
         await Promise.all(sent.splice(0))
         // Paste can finish asynchronously. The other input paths settle in the event's microtasks.
         if (clip !== undefined) await page.waitForTimeout(40)
-        const result = await page.evaluate(async ([src, a, b, steps, pending]) => {
-          const load = (path: string): Promise<unknown> => import(/* @vite-ignore */ path)
+        const result = await page.evaluate(async ([scenarioIdx, src, a, b, steps, pending]) => {
+          // Yield a macrotask so post-commit DOM selectionchange / ProseMirror DOMObserver settles before reading state.
+          await new Promise<void>((r) => setTimeout(r, 0))
           // The canvas fed the same input: the frozen copy of the Fabric renderer's text code (`fabricTextOracle.ts`).
           type Oracle = { create: (src: object) => unknown; reconcile: (obj: unknown, pending?: unknown) => unknown; content: (obj: unknown) => unknown }
-          const fo = (await load('/src/editor/testing/fabricTextOracle.ts')) as typeof import('../src/editor/testing/fabricTextOracle.ts')
-          const frozen: Oracle = {
-            create: (src) => fo.createFabricText({ left: 0, top: 0, angle: 0, width: 360, fontSize: 24, ...(src as { text: string }) }),
-            reconcile: (obj, pending) => fo.reconcileFabricText(obj as never, pending as never),
-            content: (obj) => fo.fabricTextContent(obj as never),
+          type OracleCache = {
+            scenarioIdx: number
+            settlingKey: string
+            canvas: NonNullable<ReturnType<typeof import('../src/model/textDoc.ts').canonicalTextContent>>
+            canvasCaret: number
+            records: Array<[string, number]>
+            value: string
+            undos: number
+            r5: unknown
           }
-          const { canonicalTextContent } = (await load('/src/model/textDoc.ts')) as typeof import('../src/model/textDoc.ts')
-          const { docFromText, contentFromDoc, plainTextOfDoc } = (await load('/src/editor/textSchema.ts')) as typeof import('../src/editor/textSchema.ts')
-          const { splitGraphemes, canonicalTextFormatting, headingsAfterEdit } = (await load('/src/model/richText.ts')) as typeof import('../src/model/richText.ts')
-          const w = window as unknown as { ss: import('../src/editor/textSession.ts').EditSession; reported?: unknown; commands: Array<{ cmd: string; settling: boolean; ret: boolean; changed: boolean }>; times: { gaps: number[] } }
+          const w = window as unknown as {
+            __imeMods: {
+              frozen: Oracle
+              canonicalTextContent: typeof import('../src/model/textDoc.ts').canonicalTextContent
+              docFromText: typeof import('../src/editor/textSchema.ts').docFromText
+              contentFromDoc: typeof import('../src/editor/textSchema.ts').contentFromDoc
+              plainTextOfDoc: typeof import('../src/editor/textSchema.ts').plainTextOfDoc
+              splitGraphemes: typeof import('../src/model/richText.ts').splitGraphemes
+              canonicalTextFormatting: typeof import('../src/model/richText.ts').canonicalTextFormatting
+              headingsAfterEdit: typeof import('../src/model/richText.ts').headingsAfterEdit
+            }
+            __imeOracle: OracleCache | null
+            ss: import('../src/editor/textSession.ts').EditSession
+            reported?: unknown
+            commands: Array<{ cmd: string; settling: boolean; ret: boolean; changed: boolean }>
+            times: { gaps: number[] }
+          }
+          const { frozen, canonicalTextContent, docFromText, contentFromDoc, plainTextOfDoc, splitGraphemes, canonicalTextFormatting, headingsAfterEdit } = w.__imeMods
           const s = w.ss
           const source = src as { text: string; spans?: Array<Record<string, unknown>>; headings?: number[] }
           const g = (t: string, o: number) => splitGraphemes(t.slice(0, o)).length
           const off = (t: string, gi: number) => splitGraphemes(t).slice(0, gi).join('').length
-          // ---- the canvas fed the same input
-          const feed = (oracle: Oracle) => {
-          const obj = oracle.create(source) as {
-            isEditing: boolean
-            inCompositionMode: boolean
-            hiddenTextarea: HTMLTextAreaElement
-            selectionStart: number
-            selectionEnd: number
-            onInput(e: Event): void
-          }
-          let value = source.text
-          obj.isEditing = true
-          obj.hiddenTextarea = document.createElement('textarea')
-          obj.selectionStart = g(value, a as number)
-          obj.selectionEnd = g(value, b as number)
-          // The editor's pending choices go to what the canvas inserts (the reconciling's `pending`); Ctrl+B, I or U at a caret adds to them.
-          const p = pending as { italic?: boolean; font?: string } | undefined
-          let pend: Record<string, unknown> | undefined = p ? { ...(p.italic ? { italic: true } : {}), ...(p.font ? { font: p.font } : {}) } : undefined
-          const input = (next: string, caret: number, type: string) => {
-            value = next
-            obj.hiddenTextarea.value = next
-            obj.hiddenTextarea.setSelectionRange(caret, caret)
-            obj.onInput(new InputEvent('input', { inputType: type }))
-            oracle.reconcile(obj, pend)
-          }
-          /** Replaces the selection (or inserts at the caret) as the textarea does. */
-          const replace = (text: string, type: string) => {
-            const from = off(value, obj.selectionStart)
-            const to = off(value, obj.selectionEnd)
-            input(value.slice(0, from) + text + value.slice(to), from + text.length, type)
-          }
-          const records: Array<[string, number]> = [[value, off(value, obj.selectionEnd)]]
-          const commands = [...w.commands]
-          let comp: { before: string; after: string; first: boolean; selected: boolean } | null = null
-          let away = false
-          let undos = 0
-          const list = (steps as Array<Record<string, unknown>>).flatMap((st) => ('commitKey' in st ? [{ commit: (st.commitKey as string[])[0] }, { key: (st.commitKey as string[])[1] }] : [st]))
-          for (const st of list) {
-            if ('focusOffOnStart' in st) away = true
-            else if (away && ('ime' in st || 'commit' in st)) {
-              // The composition went to the element focus moved to.
-            } else if ('ime' in st || 'commit' in st || 'cancel' in st) {
-              if (!comp) {
+          const settlingKey = JSON.stringify(w.commands.map((c) => c.settling))
+          let oracleOut = w.__imeOracle
+          if (!oracleOut || oracleOut.scenarioIdx !== scenarioIdx || oracleOut.settlingKey !== settlingKey) {
+            // ---- the canvas fed the same input
+            const feed = (oracle: Oracle) => {
+              const obj = oracle.create(source) as {
+                isEditing: boolean
+                inCompositionMode: boolean
+                hiddenTextarea: HTMLTextAreaElement
+                selectionStart: number
+                selectionEnd: number
+                onInput(e: Event): void
+              }
+              let value = source.text
+              obj.isEditing = true
+              obj.hiddenTextarea = document.createElement('textarea')
+              obj.selectionStart = g(value, a as number)
+              obj.selectionEnd = g(value, b as number)
+              // The editor's pending choices go to what the canvas inserts (the reconciling's `pending`); Ctrl+B, I or U at a caret adds to them.
+              const p = pending as { italic?: boolean; font?: string } | undefined
+              let pend: Record<string, unknown> | undefined = p ? { ...(p.italic ? { italic: true } : {}), ...(p.font ? { font: p.font } : {}) } : undefined
+              const input = (next: string, caret: number, type: string) => {
+                value = next
+                obj.hiddenTextarea.value = next
+                obj.hiddenTextarea.setSelectionRange(caret, caret)
+                obj.onInput(new InputEvent('input', { inputType: type }))
+                oracle.reconcile(obj, pend)
+              }
+              /** Replaces the selection (or inserts at the caret) as the textarea does. */
+              const replace = (text: string, type: string) => {
                 const from = off(value, obj.selectionStart)
                 const to = off(value, obj.selectionEnd)
-                comp = { before: value.slice(0, from), after: value.slice(to), first: true, selected: from !== to }
-                obj.inCompositionMode = true
+                input(value.slice(0, from) + text + value.slice(to), from + text.length, type)
               }
-              const candidate = 'ime' in st ? (st.ime as string) : 'commit' in st ? (st.commit as string) : ''
-              const next = comp.before + candidate + comp.after
-              if (next !== value || (comp.first && comp.selected)) input(next, comp.before.length + candidate.length, 'insertCompositionText')
-              comp.first = false
-              if (!('ime' in st)) {
-                comp = null
-                obj.inCompositionMode = false
-              }
-            } else if ('key' in st) {
-              const from = off(value, obj.selectionStart)
-              const to = off(value, obj.selectionEnd)
-              const key = st.key as string
-              if (key === 'Enter') replace('\n', 'insertLineBreak')
-              else if (key === 'Space') replace(' ', 'insertText')
-              else if (key === 'Backspace' || key === 'Delete') {
-                if (from !== to) replace('', 'deleteContentBackward')
-                else if (key === 'Backspace') {
-                  const gone = splitGraphemes(value.slice(0, from)).pop() ?? ''
-                  input(value.slice(0, from - gone.length) + value.slice(from), from - gone.length, 'deleteContentBackward')
-                } else {
-                  const gone = splitGraphemes(value.slice(from))[0] ?? ''
-                  input(value.slice(0, from) + value.slice(from + gone.length), from, 'deleteContentForward')
+              const records: Array<[string, number]> = [[value, off(value, obj.selectionEnd)]]
+              const commands = [...w.commands]
+              let comp: { before: string; after: string; first: boolean; selected: boolean } | null = null
+              let away = false
+              let undos = 0
+              const list = (steps as Array<Record<string, unknown>>).flatMap((st) => ('commitKey' in st ? [{ commit: (st.commitKey as string[])[0] }, { key: (st.commitKey as string[])[1] }] : [st]))
+              for (const st of list) {
+                if ('focusOffOnStart' in st) away = true
+                else if (away && ('ime' in st || 'commit' in st)) {
+                  // The composition went to the element focus moved to.
+                } else if ('ime' in st || 'commit' in st || 'cancel' in st) {
+                  if (!comp) {
+                    const from = off(value, obj.selectionStart)
+                    const to = off(value, obj.selectionEnd)
+                    comp = { before: value.slice(0, from), after: value.slice(to), first: true, selected: from !== to }
+                    obj.inCompositionMode = true
+                  }
+                  const candidate = 'ime' in st ? (st.ime as string) : 'commit' in st ? (st.commit as string) : ''
+                  const next = comp.before + candidate + comp.after
+                  if (next !== value || (comp.first && comp.selected)) input(next, comp.before.length + candidate.length, 'insertCompositionText')
+                  comp.first = false
+                  if (!('ime' in st)) {
+                    comp = null
+                    obj.inCompositionMode = false
+                  }
+                } else if ('key' in st) {
+                  const from = off(value, obj.selectionStart)
+                  const to = off(value, obj.selectionEnd)
+                  const key = st.key as string
+                  if (key === 'Enter') replace('\n', 'insertLineBreak')
+                  else if (key === 'Space') replace(' ', 'insertText')
+                  else if (key === 'Backspace' || key === 'Delete') {
+                    if (from !== to) replace('', 'deleteContentBackward')
+                    else if (key === 'Backspace') {
+                      const gone = splitGraphemes(value.slice(0, from)).pop() ?? ''
+                      input(value.slice(0, from - gone.length) + value.slice(from), from - gone.length, 'deleteContentBackward')
+                    } else {
+                      const gone = splitGraphemes(value.slice(from))[0] ?? ''
+                      input(value.slice(0, from) + value.slice(from + gone.length), from, 'deleteContentForward')
+                    }
+                  } else if (key === 'ArrowLeft') obj.selectionStart = obj.selectionEnd = from !== to ? obj.selectionStart : Math.max(0, obj.selectionEnd - 1)
+                  else if (key === 'Shift+ArrowLeft') obj.selectionStart = Math.max(0, obj.selectionStart - 1)
+                  else if (key === 'ArrowDown') obj.selectionStart = obj.selectionEnd = splitGraphemes(value).length
+                  else if (key === 'End') {
+                    const lineEnd = value.indexOf('\n', to)
+                    obj.selectionStart = obj.selectionEnd = g(value, lineEnd < 0 ? value.length : lineEnd)
+                  } else if (key === 'Control+a') {
+                    obj.selectionStart = 0
+                    obj.selectionEnd = splitGraphemes(value).length
+                  } else if (key === 'Control+b' || key === 'Control+i' || key === 'Control+u') pend = { ...pend, [key === 'Control+b' ? 'bold' : key === 'Control+i' ? 'italic' : 'underline']: true }
+                  else if (key === 'Control+z') undos++
+                  else if (key === 'Control+y') undos--
+                  else replace(key, 'insertText')
+                } else if ('clip' in st) replace(st.clip as string, 'insertFromPaste')
+                else if ('cmd' in st) {
+                  const c = commands.shift()
+                  if (c && !c.settling && st.cmd === 'paste') replace('P', 'insertFromPaste')
+                  if (c && !c.settling && st.cmd === 'undo') undos++
                 }
-              } else if (key === 'ArrowLeft') obj.selectionStart = obj.selectionEnd = from !== to ? obj.selectionStart : Math.max(0, obj.selectionEnd - 1)
-              else if (key === 'Shift+ArrowLeft') obj.selectionStart = Math.max(0, obj.selectionStart - 1)
-              else if (key === 'ArrowDown') obj.selectionStart = obj.selectionEnd = splitGraphemes(value).length
-              else if (key === 'End') {
-                const lineEnd = value.indexOf('\n', to)
-                obj.selectionStart = obj.selectionEnd = g(value, lineEnd < 0 ? value.length : lineEnd)
-              } else if (key === 'Control+a') {
-                obj.selectionStart = 0
-                obj.selectionEnd = splitGraphemes(value).length
-              } else if (key === 'Control+b' || key === 'Control+i' || key === 'Control+u') pend = { ...pend, [key === 'Control+b' ? 'bold' : key === 'Control+i' ? 'italic' : 'underline']: true }
-              else if (key === 'Control+z') undos++
-              else if (key === 'Control+y') undos--
-              else replace(key, 'insertText')
-            } else if ('clip' in st) replace(st.clip as string, 'insertFromPaste')
-            else if ('cmd' in st) {
-              const c = commands.shift()
-              if (c && !c.settling && st.cmd === 'paste') replace('P', 'insertFromPaste')
-              if (c && !c.settling && st.cmd === 'undo') undos++
+                const now: [string, number] = [value, off(value, obj.selectionEnd)]
+                if (!records.some(([t, c]) => t === now[0] && c === now[1])) records.push(now)
+              }
+              const canvas = canonicalTextContent(oracle.content(obj) as never)!
+              const canvasCaret = off(value, obj.selectionEnd)
+              return { canvas, canvasCaret, records, value, undos }
             }
-            const now: [string, number] = [value, off(value, obj.selectionEnd)]
-            if (!records.some(([t, c]) => t === now[0] && c === now[1])) records.push(now)
+            const fed = feed(frozen)
+            // ---- rule R5 for a run of compositions over a selection
+            const text = source.text
+            const r5 = (() => {
+              const newText = fed.canvas.text
+              const delta = newText.length - text.length
+              const first = text[a as number] === '\n' ? undefined : (source.spans ?? []).find((sp) => (sp.start as number) <= (a as number) && (sp.end as number) > (a as number))
+              const { start: _s, end: _e, ...firstMarks } = first ?? {}
+              void _s
+              void _e
+              const spans: Array<Record<string, unknown>> = []
+              for (const sp of source.spans ?? []) {
+                if ((sp.start as number) < (a as number)) spans.push({ ...sp, end: Math.min(sp.end as number, a as number) })
+                if ((sp.end as number) > (b as number)) spans.push({ ...sp, start: Math.max(sp.start as number, b as number) + delta, end: (sp.end as number) + delta })
+              }
+              const composedEnd = (b as number) + delta
+              if (Object.keys(firstMarks).length > 0 && composedEnd > (a as number)) spans.push({ start: a, end: composedEnd, ...firstMarks })
+              const headings = headingsAfterEdit(text, source.headings, newText, fed.canvasCaret)
+              return { text: newText, ...canonicalTextFormatting(newText, { spans: spans as never, headings }) }
+            })()
+            oracleOut = { scenarioIdx: scenarioIdx as number, settlingKey, ...fed, r5 }
+            w.__imeOracle = oracleOut
           }
-          const canvas = canonicalTextContent(oracle.content(obj) as never)!
-          const canvasCaret = off(value, obj.selectionEnd)
-          return { canvas, canvasCaret, records, value, undos }
-          }
-          const { canvas, canvasCaret, records, value, undos } = feed(frozen)
-          // ---- rule R5 for a run of compositions over a selection
-          const text = source.text
-          const r5 = (() => {
-            const newText = canvas.text
-            const delta = newText.length - text.length
-            const first = text[a as number] === '\n' ? undefined : (source.spans ?? []).find((sp) => (sp.start as number) <= (a as number) && (sp.end as number) > (a as number))
-            const { start: _s, end: _e, ...firstMarks } = first ?? {}
-            void _s
-            void _e
-            const spans: Array<Record<string, unknown>> = []
-            for (const sp of source.spans ?? []) {
-              if ((sp.start as number) < (a as number)) spans.push({ ...sp, end: Math.min(sp.end as number, a as number) })
-              if ((sp.end as number) > (b as number)) spans.push({ ...sp, start: Math.max(sp.start as number, b as number) + delta, end: (sp.end as number) + delta })
-            }
-            const composedEnd = (b as number) + delta
-            if (Object.keys(firstMarks).length > 0 && composedEnd > (a as number)) spans.push({ start: a, end: composedEnd, ...firstMarks })
-            const headings = headingsAfterEdit(text, source.headings, newText, canvasCaret)
-            return { text: newText, ...canonicalTextFormatting(newText, { spans, headings }) }
-          })()
+          const { canvas, canvasCaret, records, value, undos, r5 } = oracleOut
           const got = s.content()
           const gotCaret = s.selection().head
           const live = docFromText(got)!.doc.eq(s.state.doc)
@@ -575,7 +641,7 @@ test.describe('real IME compositions on a mounted view', () => {
             commands: w.commands,
             gaps: w.times.gaps,
           }
-        }, [scenario.src, scenario.a, scenario.b, scenario.steps, scenario.pending] as const)
+        }, [scenarioIdx, scenario.src, scenario.a, scenario.b, scenario.steps, scenario.pending] as const)
         runs++
         gaps.push(...result.gaps)
         const problems: string[] = []
@@ -660,19 +726,27 @@ test.describe('real IME compositions on a mounted view', () => {
     await runImeScenarios(page, scenarios)
   })
 
-  test('real IME compositions: followed immediately by keys, commands and pastes, and over selection mark boundaries', async ({ page }) => {
-    const scenarios: Scenario[] = [
-      ...after.map(([what, steps]): Scenario => ({ name: `a composition followed at once by ${what}`, src: bold, a: 2, b: 2, steps: [...compose(['か', 'かな'], '仮名'), ...steps], marks: steps.some((st) => 'cmd' in st) ? 'none' : 'canvas' })),
-      ...([['across marks', mixed], ['inside one mark', sameMark]] as const).flatMap(([where, src]) =>
-        overSelection.flatMap(([shape, steps], index): Scenario[] => [
-          { name: `${shape}, over the selection ${where}`, src, a: 0, b: 2, steps, marks: 'r5' },
-          // Keep every following action for each mark boundary, rotating
-          // through the three composition histories instead of tripling it.
-          ...followers.filter((_, i) => i % overSelection.length === index).map(([what, more]): Scenario => ({ name: `${shape}, over the selection ${where}, then ${what} at once`, src, a: 0, b: 2, steps: [...steps, ...more], marks: 'none' })),
-        ]),
-      ),
-    ]
-    await runImeScenarios(page, scenarios)
+  const immediateAndBoundaryScenarios: Scenario[] = [
+    ...after.map(([what, steps]): Scenario => ({ name: `a composition followed at once by ${what}`, src: bold, a: 2, b: 2, steps: [...compose(['か', 'かな'], '仮名'), ...steps], marks: steps.some((st) => 'cmd' in st) ? 'none' : 'canvas' })),
+    ...([['across marks', mixed], ['inside one mark', sameMark]] as const).flatMap(([where, src]) =>
+      overSelection.flatMap(([shape, steps], index): Scenario[] => [
+        { name: `${shape}, over the selection ${where}`, src, a: 0, b: 2, steps, marks: 'r5' },
+        // Keep every following action for each mark boundary, rotating
+        // through the three composition histories instead of tripling it.
+        ...followers.filter((_, i) => i % overSelection.length === index).map(([what, more]): Scenario => ({ name: `${shape}, over the selection ${where}, then ${what} at once`, src, a: 0, b: 2, steps: [...steps, ...more], marks: 'none' })),
+      ]),
+    ),
+  ]
+  const hasClipStep = (sc: Scenario) => sc.steps.some((st) => 'clip' in st)
+  const withClipScenarios = immediateAndBoundaryScenarios.filter(hasClipStep)
+  const withoutClipScenarios = immediateAndBoundaryScenarios.filter((sc) => !hasClipStep(sc))
+
+  test('real IME compositions: followed immediately by keys, commands and pastes (all clipboard cases + part 1)', async ({ page }) => {
+    await runImeScenarios(page, [...withClipScenarios, ...withoutClipScenarios.slice(0, 16)])
+  })
+
+  test('real IME compositions: over selection mark boundaries (part 2)', async ({ page }) => {
+    await runImeScenarios(page, withoutClipScenarios.slice(16))
   })
 })
 
@@ -695,11 +769,18 @@ test.describe('caret and selection keys on a mounted view', () => {
   async function runSelectionKeyCases(page: Page, startIndices: readonly number[]) {
     test.setTimeout(180_000)
     await openBlank(page)
+    await page.evaluate(async () => {
+      const { createEditSession } = (await import(/* @vite-ignore */ '/src/editor/textSession.ts' as string)) as typeof import('../src/editor/textSession.ts')
+      ;(window as unknown as { __selCreateEditSession: typeof createEditSession }).__selCreateEditSession = createEditSession
+    })
     const setup = (kind: string, anchor: number, head: number) =>
       page.evaluate(
-        async ([kind, rec, html, anchor, head]) => {
-          const { createEditSession } = (await import(/* @vite-ignore */ '/src/editor/textSession.ts' as string)) as typeof import('../src/editor/textSession.ts')
-          const w = window as unknown as { ss?: { finish(): void }; probe: () => { dom: [number, number]; state?: [number, number]; text: string } }
+        ([kind, rec, html, anchor, head]) => {
+          const w = window as unknown as {
+            __selCreateEditSession: typeof import('../src/editor/textSession.ts').createEditSession
+            ss?: { finish(): void }
+            probe: () => { dom: [number, number]; state?: [number, number]; text: string }
+          }
           w.ss?.finish()
           w.ss = undefined
           document.body.replaceChildren()
@@ -740,7 +821,7 @@ test.describe('caret and selection keys on a mounted view', () => {
             }
             w.probe = () => ({ dom: dom(), text: text() })
           } else {
-            const s = createEditSession(rec as never)!
+            const s = w.__selCreateEditSession(rec as never)!
             w.ss = s
             s.mount(el).focus()
             if ((anchor as number) >= 0) s.select(anchor as number, head as number)
@@ -750,6 +831,24 @@ test.describe('caret and selection keys on a mounted view', () => {
         [kind, rec, html, anchor, head] as const,
       )
     const probe = () => page.evaluate(() => (window as unknown as { probe: () => { dom: [number, number]; state?: [number, number]; text: string } }).probe())
+    const probeAfterSelectionChange = () =>
+      page.evaluate(
+        () =>
+          new Promise<{ dom: [number, number]; state?: [number, number]; text: string }>((resolve) => {
+            const w = window as unknown as { probe: () => { dom: [number, number]; state?: [number, number]; text: string } }
+            let done = false
+            const finish = () => {
+              if (done) return
+              done = true
+              document.removeEventListener('selectionchange', onChange)
+              clearTimeout(timer)
+              resolve(w.probe())
+            }
+            const onChange = () => setTimeout(finish, 0)
+            document.addEventListener('selectionchange', onChange, { once: true })
+            const timer = setTimeout(finish, 15)
+          }),
+      )
     const fails: string[] = []
     let count = 0
     let expectedCount = 0
@@ -765,14 +864,13 @@ test.describe('caret and selection keys on a mounted view', () => {
         for (const kind of ['native', 'engine']) {
           await setup(kind, anchor, head)
           // ProseMirror puts its own selection back 20 ms after gaining focus if the browser's is unchanged: no one presses a key that soon.
-          await page.waitForTimeout(40)
+          if (kind === 'engine') await page.waitForTimeout(25)
           if (anchor < 0) await page.keyboard.press(SELECT_ALL)
           const steps: Array<{ dom: [number, number]; state?: [number, number]; text: string }> = []
           for (const k of seq) {
             await page.keyboard.press(k)
             // The browser reports a key's move by `selectionchange` a moment later; a person's next key comes later than that.
-            await page.waitForTimeout(30)
-            steps.push(await probe())
+            steps.push(await probeAfterSelectionChange())
           }
           await page.keyboard.press('x')
           steps.push(await probe())
@@ -836,80 +934,98 @@ test('after select-all, Left and Shift+Right select the first character, and typ
  * on the editor's own text (after its last character), by `view.focus()`, and by the window
  * losing and regaining focus; the next input comes at once or 250 ms later.
  */
-test('focus coming back to the editor keeps the caret where it was, or puts it where the click was', async ({ page }) => {
-  test.setTimeout(240_000)
-  await openBlank(page)
-  const cdp = await page.context().newCDPSession(page)
-  const fails: string[] = []
-  let count = 0
-  for (const back of ['Tab', 'a click on the text', 'view.focus()', 'the window regaining focus'] as const) {
-    for (const next of ['q', 'an IME commit'] as const) {
-      for (const delay of [0, 250]) {
-        await page.evaluate(async () => {
-          const { createEditSession } = (await import(/* @vite-ignore */ '/src/editor/textSession.ts' as string)) as typeof import('../src/editor/textSession.ts')
-          const w = window as unknown as { ss?: { finish(): void } }
-          w.ss?.finish()
-          const other = document.createElement('input')
-          other.id = 'other'
-          const el = document.createElement('div')
-          el.style.whiteSpace = 'pre-wrap'
-          el.style.font = '24px sans-serif'
-          document.body.replaceChildren(other, el)
-          const s = createEditSession({ text: 'abcd' } as never)!
-          ;(window as unknown as { ss: unknown }).ss = s
-          s.mount(el).focus()
-          s.select(2)
-        })
-        await page.waitForTimeout(300) // the edit has been open a while
-        await page.keyboard.press('x')
-        await page.waitForTimeout(40)
-        let wantText = 'abx?cd'
-        if (back === 'the window regaining focus') {
-          const away = await page.context().newPage()
-          await away.bringToFront()
+test.describe('focus coming back to the editor', () => {
+  async function runFocusBackCases(page: Page, delay: number) {
+    test.setTimeout(240_000)
+    await openBlank(page)
+    await page.evaluate(async () => {
+      const { createEditSession } = (await import(/* @vite-ignore */ '/src/editor/textSession.ts' as string)) as typeof import('../src/editor/textSession.ts')
+      ;(window as unknown as { __focusCreateEditSession: typeof createEditSession }).__focusCreateEditSession = createEditSession
+    })
+    const cdp = await page.context().newCDPSession(page)
+    const fails: string[] = []
+    let count = 0
+    let away: Page | null = null
+    try {
+      for (const back of ['Tab', 'a click on the text', 'view.focus()', 'the window regaining focus'] as const) {
+        for (const next of ['q', 'an IME commit'] as const) {
+          await page.evaluate(() => {
+            const w = window as unknown as {
+              __focusCreateEditSession: typeof import('../src/editor/textSession.ts').createEditSession
+              ss?: { finish(): void }
+            }
+            w.ss?.finish()
+            const other = document.createElement('input')
+            other.id = 'other'
+            const el = document.createElement('div')
+            el.style.whiteSpace = 'pre-wrap'
+            el.style.font = '24px sans-serif'
+            document.body.replaceChildren(other, el)
+            const s = w.__focusCreateEditSession({ text: 'abcd' } as never)!
+            ;(window as unknown as { ss: unknown }).ss = s
+            s.mount(el).focus()
+            s.select(2)
+          })
+          await page.waitForTimeout(215) // the edit has been open past ProseMirror's 200 ms window
+          await page.keyboard.press('x')
           await page.waitForTimeout(40)
-          await page.bringToFront()
-          await away.close()
-        } else {
-          await page.click('#other')
-          await page.waitForTimeout(40)
-          if (back === 'Tab') await page.keyboard.press('Tab')
-          else if (back === 'view.focus()') await page.evaluate(() => (window as unknown as { ss: import('../src/editor/textSession.ts').EditSession }).ss.view!.focus())
-          else {
-            // After the last character: the caret goes there.
-            const box = await page.evaluate(() => {
-              const p = (window as unknown as { ss: import('../src/editor/textSession.ts').EditSession }).ss.view!.dom.firstElementChild!
-              const range = document.createRange()
-              range.setStart(p.firstChild!, p.firstChild!.textContent!.length - 1)
-              range.setEnd(p.firstChild!, p.firstChild!.textContent!.length)
-              const r = range.getBoundingClientRect()
-              return { x: r.right - 1, y: r.top + r.height / 2 }
-            })
-            await page.mouse.click(box.x, box.y)
-            wantText = 'abxcd?'
+          let wantText = 'abx?cd'
+          if (back === 'the window regaining focus') {
+            away ??= await page.context().newPage()
+            await away.bringToFront()
+            await page.waitForTimeout(40)
+            await page.bringToFront()
+          } else {
+            await page.click('#other')
+            await page.waitForTimeout(40)
+            if (back === 'Tab') await page.keyboard.press('Tab')
+            else if (back === 'view.focus()') await page.evaluate(() => (window as unknown as { ss: import('../src/editor/textSession.ts').EditSession }).ss.view!.focus())
+            else {
+              // After the last character: the caret goes there.
+              const box = await page.evaluate(() => {
+                const p = (window as unknown as { ss: import('../src/editor/textSession.ts').EditSession }).ss.view!.dom.firstElementChild!
+                const range = document.createRange()
+                range.setStart(p.firstChild!, p.firstChild!.textContent!.length - 1)
+                range.setEnd(p.firstChild!, p.firstChild!.textContent!.length)
+                const r = range.getBoundingClientRect()
+                return { x: r.right - 1, y: r.top + r.height / 2 }
+              })
+              await page.mouse.click(box.x, box.y)
+              wantText = 'abxcd?'
+            }
           }
+          if (delay > 0) await page.waitForTimeout(delay)
+          const typed = next === 'q' ? 'q' : '火'
+          if (next === 'q') await page.keyboard.press('q')
+          else {
+            await cdp.send('Input.imeSetComposition', { text: 'ひ', selectionStart: 1, selectionEnd: 1 })
+            await cdp.send('Input.insertText', { text: '火' })
+          }
+          await page.waitForTimeout(25)
+          const got = await page.evaluate(() => {
+            const s = (window as unknown as { ss: import('../src/editor/textSession.ts').EditSession }).ss
+            return { text: s.content().text, head: s.selection().head, focused: s.view!.hasFocus() }
+          })
+          count++
+          const want = wantText.replace('?', typed)
+          const wantHead = want.indexOf(typed) + typed.length
+          if (got.text !== want || got.head !== wantHead) fails.push(`${back}, then ${next} ${delay} ms later: ${JSON.stringify(got.text)}@${got.head}, want ${JSON.stringify(want)}@${wantHead}${got.focused ? '' : ' (editor not focused)'}`)
         }
-        await page.waitForTimeout(delay)
-        const typed = next === 'q' ? 'q' : '火'
-        if (next === 'q') await page.keyboard.press('q')
-        else {
-          await cdp.send('Input.imeSetComposition', { text: 'ひ', selectionStart: 1, selectionEnd: 1 })
-          await cdp.send('Input.insertText', { text: '火' })
-        }
-        await page.waitForTimeout(60)
-        const got = await page.evaluate(() => {
-          const s = (window as unknown as { ss: import('../src/editor/textSession.ts').EditSession }).ss
-          return { text: s.content().text, head: s.selection().head, focused: s.view!.hasFocus() }
-        })
-        count++
-        const want = wantText.replace('?', typed)
-        const wantHead = want.indexOf(typed) + typed.length
-        if (got.text !== want || got.head !== wantHead) fails.push(`${back}, then ${next} ${delay} ms later: ${JSON.stringify(got.text)}@${got.head}, want ${JSON.stringify(want)}@${wantHead}${got.focused ? '' : ' (editor not focused)'}`)
       }
+    } finally {
+      await away?.close()
     }
+    console.log(`focus coming back (${delay} ms): ${count} runs, ${fails.length} wrong`)
+    for (const f of fails) console.log('  ' + f)
+    expect(fails).toEqual([])
+    expect(count).toBe(8)
   }
-  console.log(`focus coming back: ${count} runs, ${fails.length} wrong`)
-  for (const f of fails) console.log('  ' + f)
-  expect(fails).toEqual([])
-  expect(count).toBe(16)
+
+  test('focus coming back to the editor keeps the caret where it was, or puts it where the click was (immediate input)', async ({ page }) => {
+    await runFocusBackCases(page, 0)
+  })
+
+  test('focus coming back to the editor keeps the caret where it was, or puts it where the click was (after 250 ms)', async ({ page }) => {
+    await runFocusBackCases(page, 250)
+  })
 })

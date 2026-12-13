@@ -15,7 +15,7 @@ import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
 
-test.use({ storageState: { cookies: [], origins: [] }, launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+test.use({ storageState: { cookies: [], origins: [] } })
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 /** `PAPER_PAD_X_EM` and `PAPER_PAD_Y_EM` in `src/model/paper.ts`. */
@@ -55,40 +55,61 @@ declare global {
   }
 }
 
-/** A probe on the app's editor (this test route only). */
+interface PaperObjLike {
+  width: number
+  height: number
+  angle: number
+  left: number
+  top: number
+  oCoords: Record<string, { x: number; y: number }>
+}
+
+interface PaperEditorLike {
+  getViewport: () => View
+  history: { canUndo: boolean; canRedo: boolean; index: number }
+  autosaver: { hasUnsavedChanges: boolean }
+  canvas: {
+    getActiveObjects: () => PaperObjLike[]
+    getActiveObject: () => PaperObjLike | null | undefined
+    getObjects: () => PaperObjLike[]
+    upperCanvasEl: HTMLElement
+  }
+  getState: () => { editingText: boolean }
+  selectLayer: (id: string) => void
+  selectAll: () => void
+  startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+}
+
+interface PaperProbeTools {
+  idOf: (o: PaperObjLike) => string
+  toRecord: (o: PaperObjLike | undefined) => Record<string, unknown> & { id: string }
+}
+
+/** A probe on the app's editor (this test hook only). */
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    let response
-    for (let i = 0; ; i++) {
-      try {
-        response = await route.fetch()
-        break
-      } catch (e) {
-        if (i >= 2) throw e
-      }
-    }
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as PaperEditor } from '/src/editor/Editor.ts'
-      import { idOf as paperIdOf, toRecord as paperToRecord } from '/src/editor/objects.ts'
-      const paperInit = PaperEditor.prototype.init
-      PaperEditor.prototype.init = function () {
-        const ed = this
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __yurifulOnEditorInit: (ed: PaperEditorLike, { idOf, toRecord }: PaperProbeTools) => {
         window.__paper = {
-          state: () => ({ viewport: ed.getViewport(), canUndo: ed.history.canUndo, canRedo: ed.history.canRedo, dirty: ed.autosaver.hasUnsavedChanges, selected: ed.canvas.getActiveObjects().map((o) => paperIdOf(o)), editing: ed.getState().editingText }),
+          state: () => ({
+            viewport: ed.getViewport(),
+            canUndo: ed.history.canUndo,
+            canRedo: ed.history.canRedo,
+            dirty: ed.autosaver.hasUnsavedChanges,
+            selected: ed.canvas.getActiveObjects().map((o) => idOf(o)),
+            editing: ed.getState().editingText,
+          }),
           select: (id) => ed.selectLayer(id),
           controls: () => {
             const a = ed.canvas.getActiveObject()
             if (!a) return null
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, { x: number; y: number }> = {}
             for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
           proxy: (id) => {
-            const o = ed.canvas.getObjects().find((x) => paperIdOf(x) === id)
+            const o = ed.canvas.getObjects().find((x) => idOf(x) === id)
             return o ? { width: o.width, height: o.height, angle: o.angle, left: o.left, top: o.top } : null
           },
           preview: async (frameId) => {
@@ -99,12 +120,9 @@ async function installProbe(page: Page) {
           },
           history: () => ed.history.index,
           selectAll: () => ed.selectAll(),
-          record: (id) => paperToRecord(ed.canvas.getObjects().find((x) => paperIdOf(x) === id)),
+          record: (id) => toRecord(ed.canvas.getObjects().find((x) => idOf(x) === id)),
         }
-        return paperInit.call(this)
-      }
-      ${source}
-    `,
+      },
     })
   })
 }

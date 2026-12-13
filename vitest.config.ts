@@ -12,7 +12,7 @@ class LongestFirst extends BaseSequencer {
     // and text sweeps together, leaving Vitest's order intact for the rest.
     const timings = new Map(ordered.map(file => {
       const cached = this.ctx.cache.getTestSpecificationResult(file)
-      const estimate = /\/(vaultHistory(?:\.sweep\d+)?\.rules|vaultCommand\.rules|boardActions\.rules|textBlocksRule\.[^/]+)\.test\.ts$/.test(file.moduleId) ? Number.MAX_SAFE_INTEGER : 0
+      const estimate = /\/(vaultHistory(?:\.sweep\d+)?\.rules|vaultCommand\.rules|boardActions(?:\.more)?\.rules|textBlocksRule\.[^/]+)\.test\.ts$/.test(file.moduleId) ? Number.MAX_SAFE_INTEGER : 0
       return [file, cached?.duration ?? estimate]
     }))
     return ordered.sort((a, b) => timings.get(b)! - timings.get(a)!)

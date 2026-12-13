@@ -386,7 +386,7 @@ test.describe('headings and style while editing', () => {
     await page.keyboard.press('ArrowUp')
     await button(page, 'Body').click()
     await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'one\ntwo\nthree\nfour')
+    const done = await storedWhen(page, (d) => byId(d, 't').text === 'one\ntwo\nthree\nfour' && byId(d, 't').headings?.[1] === 0)
     expect(byId(done, 't')).toEqual({ ...rec, text: 'one\ntwo\nthree\nfour', headings: [3, 0, 1] })
     await undoButton(page).click()
     await storedWhen(page, (d) => byId(d, 't').text === 'one\ntwo\n\nfour')

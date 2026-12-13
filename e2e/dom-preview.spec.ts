@@ -2,7 +2,7 @@ import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import { fabricReference } from './fabricReference.ts'
-import { fetchRetrying, openApp, openBlank, seedRaw } from './helpers.ts'
+import { openApp, openBlank, seedRaw } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject } from './helpers.ts'
 
 /**
@@ -26,7 +26,6 @@ interface PreviewProbe {
   feedback: () => FeedbackSnapshot
   /** A frame's tour preview as a data URL. */
   preview: (frameId: string) => Promise<string>
-  saved: () => Promise<void>
 }
 
 declare global {
@@ -36,59 +35,79 @@ declare global {
 }
 
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as PreviewEditor } from '/src/editor/Editor.ts'
-      import { idOf as previewIdOf } from '/src/editor/objects.ts'
-      const previewInit = PreviewEditor.prototype.init
-      PreviewEditor.prototype.init = function () {
-        const ed = this
-        const find = (id) => ed.canvas.getObjects().find((o) => previewIdOf(o) === id)
-        const toPage = (sx, sy) => {
-          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-          const v = ed.canvas.viewportTransform
-          return { x: r.left + v[0] * sx + v[2] * sy + v[4], y: r.top + v[1] * sx + v[3] * sy + v[5] }
-        }
-        window.__preview = {
-          proxy: (id) => {
-            const o = find(id)
-            if (!o) return null
-            const m = o.calcTransformMatrix()
-            const w = o.width / 2
-            const h = o.height / 2
-            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
-          },
-          controls: () => {
-            const a = ed.canvas.getActiveObject()
-            if (!a) return null
-            const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
-            for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
-            return out
-          },
-          select: (id) => ed.selectLayer(id),
-          centre: (id) => {
-            const c = find(id).getCenterPoint()
-            const vp = ed.getViewport()
-            ed.setViewport({ zoom: vp.zoom, panX: ed.canvas.getWidth() / 2 - c.x * vp.zoom, panY: ed.canvas.getHeight() / 2 - c.y * vp.zoom })
-          },
-          feedback: () => ed.getFeedbackSnapshot(),
-          preview: async (frameId) => {
-            ed.selectLayer(frameId) // a selected frame is toured whether or not it is in view
-            const tour = ed.startFrameTour()
-            if (!tour) throw new Error('no tour')
-            return tour.renderFrame(frameId, new AbortController().signal)
-          },
-        }
-        return previewInit.call(this)
+  await page.addInitScript(() => {
+    type FabricObj = {
+      width: number
+      height: number
+      oCoords: Record<string, { x: number; y: number }>
+      calcTransformMatrix: () => number[]
+      getCenterPoint: () => { x: number; y: number }
+    }
+    type ProbeEditor = {
+      canvas: {
+        getObjects: () => FabricObj[]
+        getActiveObject: () => FabricObj | null | undefined
+        upperCanvasEl: HTMLCanvasElement
+        viewportTransform: number[]
+        getWidth: () => number
+        getHeight: () => number
       }
-      ${source}
-    `,
-    })
+      selectLayer: (id: string) => void
+      getViewport: () => { zoom: number; panX: number; panY: number }
+      setViewport: (vp: { zoom: number; panX: number; panY: number }) => void
+      getFeedbackSnapshot: () => FeedbackSnapshot
+      startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+    }
+    type Tools = { idOf: (o: unknown) => string | undefined }
+    ;(window as unknown as { __yurifulOnEditorInit?: (ed: ProbeEditor, tools: Tools) => void }).__yurifulOnEditorInit = (
+      ed,
+      { idOf },
+    ) => {
+      const find = (id: string) => ed.canvas.getObjects().find((o) => idOf(o) === id)
+      const toPage = (sx: number, sy: number) => {
+        const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+        const v = ed.canvas.viewportTransform
+        return { x: r.left + v[0]! * sx + v[2]! * sy + v[4]!, y: r.top + v[1]! * sx + v[3]! * sy + v[5]! }
+      }
+      window.__preview = {
+        proxy: (id) => {
+          const o = find(id)
+          if (!o) return null
+          const m = o.calcTransformMatrix()
+          const w = o.width / 2
+          const h = o.height / 2
+          return (
+            [
+              [-w, -h],
+              [w, -h],
+              [w, h],
+              [-w, h],
+            ] as const
+          ).map(([x, y]) => toPage(m[0]! * x + m[2]! * y + m[4]!, m[1]! * x + m[3]! * y + m[5]!))
+        },
+        controls: () => {
+          const a = ed.canvas.getActiveObject()
+          if (!a) return null
+          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+          const out: Record<string, Corner> = {}
+          for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
+          return out
+        },
+        select: (id) => ed.selectLayer(id),
+        centre: (id) => {
+          const c = find(id)!.getCenterPoint()
+          const vp = ed.getViewport()
+          ed.setViewport({ zoom: vp.zoom, panX: ed.canvas.getWidth() / 2 - c.x * vp.zoom, panY: ed.canvas.getHeight() / 2 - c.y * vp.zoom })
+        },
+        feedback: () => ed.getFeedbackSnapshot(),
+        preview: async (frameId) => {
+          ed.selectLayer(frameId) // a selected frame is toured whether or not it is in view
+          const tour = ed.startFrameTour()
+          if (!tour) throw new Error('no tour')
+          return tour.renderFrame(frameId, new AbortController().signal)
+        },
+      }
+    }
   })
 }
 

@@ -22,7 +22,6 @@ import { canvasBox, fileDrag } from './feel-helpers.ts'
 import {
   waitAutosaveQuiet,
   drag,
-  fetchRetrying,
   openApp,
   openBlank,
   quickBoardSaves,
@@ -84,7 +83,7 @@ interface DragLayoutProbe {
     coords: Record<string, { x: number; y: number }>
   } | null
   proxy: (id: string) => ProxyGeometry | null
-  box: (id: string) => SceneBox | null
+  box: (id: string) => Promise<SceneBox | null>
   cardRect: (id: string) => SceneBox | null
   wrappedLines: (id: string) => number | null
   feedback: () => FeedbackSnapshot
@@ -98,94 +97,115 @@ declare global {
 }
 
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as DragTestEditor } from '/src/editor/Editor.ts'
-      import { boxOf as dragTestBoxOf } from '/src/editor/frameArrange.ts'
-      import { idOf as dragTestIdOf } from '/src/editor/objects.ts'
-      const dragOrigInit = DragTestEditor.prototype.init
-      DragTestEditor.prototype.init = function () {
-        const ed = this
-        window.__dragLayoutProbe = {
-          doc: () => ed.getDoc(),
-          state: () => ({
-            viewport: ed.getViewport(),
-            canUndo: ed.history.canUndo,
-            canRedo: ed.history.canRedo,
-            undoDepth: ed.history.index,
-            dirty: ed.autosaver.hasUnsavedChanges,
-            selected: ed.canvas.getActiveObjects().map((o) => dragTestIdOf(o)).filter(Boolean),
-            editing: ed.getState().editingText,
-            cropping: ed.getState().cropping,
-            readOnly: ed.getState().readOnly,
-          }),
-          controls: () => {
-            const a = ed.canvas.getActiveObject()
-            if (!a) return null
-            a.setCoords()
-            const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const visible = {}
-            const coords = {}
-            for (const k of Object.keys(a.controls ?? {})) {
-              visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
-            }
-            for (const [k, c] of Object.entries(a.oCoords ?? {})) {
-              coords[k] = { x: r.left + c.x, y: r.top + c.y }
-            }
-            return { hasControls: !!a.hasControls, visible, coords }
-          },
-          proxy: (id) => {
-            const o = ed.canvas.getObjects().find((x) => dragTestIdOf(x) === id)
-            return o ? { left: o.left, top: o.top, width: o.width, height: o.height, scaleX: o.scaleX, scaleY: o.scaleY, angle: o.angle } : null
-          },
-          box: (id) => {
-            const o = ed.canvas.getObjects().find((x) => dragTestIdOf(x) === id)
-            if (!o) return null
-            const b = dragTestBoxOf(o)
-            return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.right - b.left, height: b.bottom - b.top }
-          },
-          cardRect: (id) => {
-            const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
-            if (!el) return null
-            const r = el.getBoundingClientRect()
-            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
-          },
-          wrappedLines: (id) => {
-            const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
-            if (!el) return null
-            const tops = new Set()
-            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-            const range = document.createRange()
-            let node
-            while ((node = walker.nextNode())) {
-              if (!node.textContent || !node.textContent.trim()) continue
-              range.selectNodeContents(node)
-              for (const rect of range.getClientRects()) {
-                if (rect.width > 0 && rect.height > 0) tops.add(Math.round(rect.top / 2) * 2)
-              }
-            }
-            return tops.size
-          },
-          feedback: () => ed.getFeedbackSnapshot(),
-          livePicture: async (frameId) => {
-            const frame = ed.getDoc().frames.find((x) => x.id === frameId)
-            const picture = await ed.renderLivePicture(frameId, false, frame.width)
-            return await new Promise((resolve) => {
-              const reader = new FileReader()
-              reader.onload = () => resolve(reader.result)
-              reader.readAsDataURL(picture.blob)
-            })
-          },
-        }
-        return dragOrigInit.call(this)
+  await page.addInitScript(() => {
+    type FabricObj = ProxyGeometry & {
+      hasControls?: boolean
+      controls?: Record<string, unknown>
+      oCoords?: Record<string, { x: number; y: number }>
+      setCoords: () => void
+      isControlVisible?: (k: string) => boolean
+    }
+    type ProbeEditor = {
+      getDoc: () => LayoutStoredBoard
+      getViewport: () => View
+      history: { canUndo: boolean; canRedo: boolean; index: number }
+      autosaver: { hasUnsavedChanges: boolean }
+      canvas: {
+        getActiveObjects: () => FabricObj[]
+        getActiveObject: () => FabricObj | null | undefined
+        getObjects: () => FabricObj[]
+        upperCanvasEl: HTMLCanvasElement
       }
-      ${source}
-      `,
-    })
+      getState: () => { editingText: boolean; cropping: boolean; readOnly: string | null }
+      getFeedbackSnapshot: () => FeedbackSnapshot
+      renderLivePicture: (frameId: string, withPending: boolean, width: number) => Promise<{ blob: Blob }>
+    }
+    type Tools = { idOf: (o: unknown) => string | undefined }
+    ;(window as unknown as { __yurifulOnEditorInit?: (ed: ProbeEditor, tools: Tools) => void }).__yurifulOnEditorInit = (
+      ed,
+      { idOf },
+    ) => {
+      const frameArrangePath = '/src/editor/frameArrange.ts'
+      const boxOfReady = (
+        import(/* @vite-ignore */ frameArrangePath) as Promise<{
+          boxOf: (o: unknown) => { left: number; top: number; right: number; bottom: number }
+        }>
+      ).then((m) => m.boxOf)
+      window.__dragLayoutProbe = {
+        doc: () => ed.getDoc(),
+        state: () => ({
+          viewport: ed.getViewport(),
+          canUndo: ed.history.canUndo,
+          canRedo: ed.history.canRedo,
+          undoDepth: ed.history.index,
+          dirty: ed.autosaver.hasUnsavedChanges,
+          selected: ed.canvas
+            .getActiveObjects()
+            .map((o) => idOf(o))
+            .filter((id): id is string => Boolean(id)),
+          editing: ed.getState().editingText,
+          cropping: ed.getState().cropping,
+          readOnly: ed.getState().readOnly,
+        }),
+        controls: () => {
+          const a = ed.canvas.getActiveObject()
+          if (!a) return null
+          a.setCoords()
+          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+          const visible: Record<string, boolean> = {}
+          const coords: Record<string, { x: number; y: number }> = {}
+          for (const k of Object.keys(a.controls ?? {})) {
+            visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
+          }
+          for (const [k, c] of Object.entries(a.oCoords ?? {})) {
+            coords[k] = { x: r.left + c.x, y: r.top + c.y }
+          }
+          return { hasControls: !!a.hasControls, visible, coords }
+        },
+        proxy: (id) => {
+          const o = ed.canvas.getObjects().find((x) => idOf(x) === id)
+          return o ? { left: o.left, top: o.top, width: o.width, height: o.height, scaleX: o.scaleX, scaleY: o.scaleY, angle: o.angle } : null
+        },
+        box: async (id) => {
+          const o = ed.canvas.getObjects().find((x) => idOf(x) === id)
+          if (!o) return null
+          const b = (await boxOfReady)(o)
+          return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.right - b.left, height: b.bottom - b.top }
+        },
+        cardRect: (id) => {
+          const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
+          if (!el) return null
+          const r = el.getBoundingClientRect()
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+        },
+        wrappedLines: (id) => {
+          const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
+          if (!el) return null
+          const tops = new Set<number>()
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          const range = document.createRange()
+          let node: Node | null
+          while ((node = walker.nextNode())) {
+            if (!node.textContent || !node.textContent.trim()) continue
+            range.selectNodeContents(node)
+            for (const rect of range.getClientRects()) {
+              if (rect.width > 0 && rect.height > 0) tops.add(Math.round(rect.top / 2) * 2)
+            }
+          }
+          return tops.size
+        },
+        feedback: () => ed.getFeedbackSnapshot(),
+        livePicture: async (frameId) => {
+          const frame = ed.getDoc().frames!.find((x) => x.id === frameId)!
+          const picture = await ed.renderLivePicture(frameId, false, frame.width)
+          return await new Promise<string>((resolve) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result))
+            reader.readAsDataURL(picture.blob)
+          })
+        },
+      }
+    }
   })
 }
 

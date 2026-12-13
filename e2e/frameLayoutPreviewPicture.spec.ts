@@ -7,7 +7,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { fetchRetrying, openApp, openBlank, quickBoardSaves, sceneToPage, seedRaw } from './helpers.ts'
+import { openApp, openBlank, quickBoardSaves, sceneToPage, seedRaw } from './helpers.ts'
 import type { SeedAsset, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -27,52 +27,61 @@ declare global {
 }
 
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as PictureTestEditor } from '/src/editor/Editor.ts'
-      import { boxOf as pictureTestBoxOf } from '/src/editor/frameArrange.ts'
-      import { idOf as pictureTestIdOf } from '/src/editor/objects.ts'
-      const pictureOrigInit = PictureTestEditor.prototype.init
-      PictureTestEditor.prototype.init = function () {
-        const ed = this
-        const find = (id) => ed.canvas.getObjects().find((x) => pictureTestIdOf(x) === id)
-        window.__pictureProbe = {
-          undoDepth: () => ed.history.index,
-          box: (id) => {
-            const o = find(id)
-            return o ? pictureTestBoxOf(o) : null
-          },
-          select: (id) => {
-            ed.canvas.setActiveObject(find(id))
-            ed.canvas.requestRenderAll()
-          },
-          handle: (id, corner) => {
-            const o = find(id)
-            if (!o) return null
-            o.setCoords()
-            const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const c = o.oCoords[corner]
-            return c ? { x: r.left + c.x, y: r.top + c.y } : null
-          },
-          livePicture: async (frameId) => {
-            const frame = ed.getDoc().frames.find((x) => x.id === frameId)
-            const picture = await ed.renderLivePicture(frameId, false, frame.width)
-            return await new Promise((resolve) => {
-              const reader = new FileReader()
-              reader.onload = () => resolve(reader.result)
-              reader.readAsDataURL(picture.blob)
-            })
-          },
-        }
-        return pictureOrigInit.call(this)
+  await page.addInitScript(() => {
+    const w = window as unknown as {
+      __pictureProbe?: PictureProbe
+      __yurifulOnEditorInit?: (
+        ed: {
+          history: { index: number }
+          canvas: {
+            getObjects: () => Array<{
+              setCoords: () => void
+              oCoords: Record<string, { x: number; y: number } | undefined>
+            }>
+            setActiveObject: (o: unknown) => void
+            requestRenderAll: () => void
+            upperCanvasEl: HTMLElement
+          }
+          getDoc: () => { frames: Array<{ id: string; width: number }> }
+          renderLivePicture: (frameId: string, showLabels: boolean, width: number) => Promise<{ blob: Blob }>
+        },
+        tools: {
+          idOf: (x: unknown) => string | undefined
+          boxOf: (x: unknown) => { left: number; top: number; right: number; bottom: number }
+        },
+      ) => void
+    }
+    w.__yurifulOnEditorInit = (ed, { idOf: pictureTestIdOf, boxOf: pictureTestBoxOf }) => {
+      const find = (id: string) => ed.canvas.getObjects().find((x) => pictureTestIdOf(x) === id)
+      w.__pictureProbe = {
+        undoDepth: () => ed.history.index,
+        box: (id) => {
+          const o = find(id)
+          return o ? pictureTestBoxOf(o) : null
+        },
+        select: (id) => {
+          ed.canvas.setActiveObject(find(id))
+          ed.canvas.requestRenderAll()
+        },
+        handle: (id, corner) => {
+          const o = find(id)
+          if (!o) return null
+          o.setCoords()
+          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+          const c = o.oCoords[corner]
+          return c ? { x: r.left + c.x, y: r.top + c.y } : null
+        },
+        livePicture: async (frameId) => {
+          const frame = ed.getDoc().frames.find((x) => x.id === frameId)!
+          const picture = await ed.renderLivePicture(frameId, false, frame.width)
+          return await new Promise<string>((resolve) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(reader.result as string)
+            reader.readAsDataURL(picture.blob)
+          })
+        },
       }
-      ${source}
-      `,
-    })
+    }
   })
 }
 

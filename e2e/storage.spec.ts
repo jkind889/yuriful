@@ -363,6 +363,9 @@ test.describe('storage that refuses or stalls', () => {
 
     const page = await context.newPage()
     const errors = errorsOf(page)
+    await page.addInitScript(() => {
+      ;(window as unknown as { __idbDeadlines?: { deadlineMs?: number } }).__idbDeadlines = { deadlineMs: 400 }
+    })
     await openApp(page)
     const at = await sceneToPage(page, UNIT)
     await page.keyboard.press('f')

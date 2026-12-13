@@ -31,37 +31,27 @@ async function open(page: Page, rec: Record<string, unknown> | Array<Record<stri
   page.on('pageerror', (e) => errors.push(e.message))
   await openBlank(page)
   await seedRaw(page, 3, { version: 3, title: 'Margins', frames: [], objects: Array.isArray(rec) ? rec : [rec], viewport: view })
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    let response
-    for (let i = 0; ; i++) {
-      try {
-        response = await route.fetch()
-        break
-      } catch (e) {
-        if (i >= 2) throw e
+  await page.addInitScript(() => {
+    type FabricObj = { width: number; height: number }
+    type ProbeEditor = {
+      getViewport: () => View
+      setViewport: (v: View, save: boolean) => void
+      canvas: { getObjects: () => FabricObj[] }
+      getState: () => { editingText: boolean }
+    }
+    type Tools = { idOf: (o: unknown) => string | undefined }
+    ;(window as unknown as { __yurifulOnEditorInit?: (ed: ProbeEditor, tools: Tools) => void }).__yurifulOnEditorInit = (
+      ed,
+      { idOf },
+    ) => {
+      window.__margins = {
+        viewport: () => ed.getViewport(),
+        setView: (v) => ed.setViewport(v, false),
+        height: (id) => ed.canvas.getObjects().find((o) => idOf(o) === id)!.height,
+        width: (id) => ed.canvas.getObjects().find((o) => idOf(o) === id)!.width,
+        editing: () => ed.getState().editingText,
       }
     }
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as MarginEditor } from '/src/editor/Editor.ts'
-      import { idOf as marginIdOf } from '/src/editor/objects.ts'
-      const marginInit = MarginEditor.prototype.init
-      MarginEditor.prototype.init = function () {
-        const ed = this
-        window.__margins = {
-          viewport: () => ed.getViewport(),
-          setView: (v) => ed.setViewport(v, false),
-          height: (id) => ed.canvas.getObjects().find((o) => marginIdOf(o) === id).height,
-          width: (id) => ed.canvas.getObjects().find((o) => marginIdOf(o) === id).width,
-          editing: () => ed.getState().editingText,
-        }
-        return marginInit.call(this)
-      }
-      ${source}
-    `,
-    })
   })
   await openApp(page)
   return errors

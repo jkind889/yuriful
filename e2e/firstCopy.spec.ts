@@ -6,7 +6,7 @@
  * Every test uses its own temporary vault folder, free port (never 5173 or `E2E_PORT`), and
  * isolated browser context. Tests in this file run one after another (`mode: 'default'`).
  */
-import { expect, test } from './fixtures.ts'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -93,7 +93,7 @@ async function withVaultContext(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
@@ -537,6 +537,9 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
 
         release = await holdIdb(holder)
 
+        await page.addInitScript(() => {
+          ;(window as unknown as { __idbDeadlines?: { openDeadlineMs?: number } }).__idbDeadlines = { openDeadlineMs: 800 }
+        })
         const toasts = await watchToasts(page)
         await page.goto(vault.url)
         // IndexedDbBoardStore waits `openDeadlineMs` (15s by default) before reporting StorageBusyError.
@@ -784,7 +787,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
   test('two tabs open the empty vault at once (point 7): one copies, both show the editable board, vault holds one board, one history line and each image once, and only one tab shows the notice', async ({ browser }) => {
     test.setTimeout(90_000)
     const vault = await startVaultProcess({ folderName: 'Concurrent Copy Vault' })
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
     await ownBoardsOnly(context)
     const { doc, assets, assetBuffers } = completeBoard('Two Tabs Board')
     const expectedBoard = boardStateOf(doc)
@@ -883,7 +886,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
   test('rule 33a (point 8): after a copy, stopping Yuriful and starting the plain dev server on the same port opens the browser copy read-only without changing or pruning browser storage', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(120_000)
     const vault = await startVaultProcess({ folderName: 'Studio Vault' })
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
     await ownBoardsOnly(context)
     let devServer: PlainDevServer | null = null
     try {
@@ -951,7 +954,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
   // These cases start on a plain board. Only the switch above needs the previous vault port.
   test('rule 33a (point 8): without a copied mark, the plain app stays editable', async ({ browser, baseURL }) => {
     test.setTimeout(90_000)
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
     await ownBoardsOnly(context)
     try {
       const page = await context.newPage()
@@ -985,7 +988,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
   test('rule 33a (point 8): with an unreadable mark (not JSON, or JSON without a folder name), the plain app stays editable', async ({ browser, baseURL }) => {
     test.setTimeout(90_000)
     for (const badMark of ['not json', JSON.stringify({ at: 1_700_000_000_000 })]) {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+      const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
       await ownBoardsOnly(context)
       try {
         const page = await context.newPage()

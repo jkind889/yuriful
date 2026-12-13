@@ -85,7 +85,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, files:
     return
   }
   const [type, body] = asset
-  const cacheControl = page || path === '/src/main.tsx' ? 'no-store' : 'private, max-age=3600, immutable'
+  const cacheControl = page ? 'no-store' : 'private, max-age=3600, immutable'
   res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': cacheControl })
   res.end(body)
 }

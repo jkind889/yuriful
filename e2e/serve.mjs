@@ -32,7 +32,13 @@ const mode = process.env.YURIFUL_E2E_DEV_REACT === '1' ? 'development' : 'produc
 process.env.NODE_ENV = mode
 const result = await build({
   configFile: false,
-  resolve: { alias: { '../persistence/autosave.ts': fileURLToPath(new URL('./interactionAutosave.ts', import.meta.url)) } },
+  resolve: {
+    alias: [
+      { find: /^\.\.\/persistence\/autosave\.ts$/, replacement: fileURLToPath(new URL('./interactionAutosave.ts', import.meta.url)) },
+      { find: /^\.\/boardStore\.ts$/, replacement: fileURLToPath(new URL('./interactionBoardStore.ts', import.meta.url)) },
+      { find: /^\.\/wheelGesture\.ts$/, replacement: fileURLToPath(new URL('./interactionWheelGesture.ts', import.meta.url)) },
+    ],
+  },
   mode,
   define: { 'import.meta.env.DEV': 'true' },
   logLevel: 'error',
@@ -54,10 +60,30 @@ const result = await build({
   },
 })
 
+const MAIN_PROBE_HOOK = `import { Editor as __E2eEditor } from '/src/editor/Editor.ts';
+import { idOf as __e2eIdOf, toRecord as __e2eToRecord } from '/src/editor/objects.ts';
+import { cropOverlay as __e2eCropOverlay } from '/src/editor/cropLayer.ts';
+import { boxOf as __e2eBoxOf } from '/src/editor/frameArrange.ts';
+import { CROP_HANDLES as __e2eCropHandles } from '/src/model/crop.ts';
+import { textOffsetAt as __e2eTextOffsetAt } from '/src/editor/textSchema.ts';
+const __e2eTools = { Editor: __E2eEditor, idOf: __e2eIdOf, toRecord: __e2eToRecord, cropOverlay: __e2eCropOverlay, boxOf: __e2eBoxOf, CROP_HANDLES: __e2eCropHandles, textOffsetAt: __e2eTextOffsetAt };
+if (typeof window.__yurifulBeforeMain === 'function') window.__yurifulBeforeMain(__e2eTools);
+const __e2eOrigInit = __E2eEditor.prototype.init;
+__E2eEditor.prototype.init = function (...__args) {
+  if (typeof window.__yurifulOnEditorInit === 'function') window.__yurifulOnEditorInit(this, __e2eTools, __args);
+  const __res = __e2eOrigInit.apply(this, __args);
+  if (typeof window.__yurifulAfterEditorInit === 'function') window.__yurifulAfterEditorInit(this, __e2eTools, __args);
+  return __res;
+};
+`
+
 const files = new Map()
 for (const asset of result.output) {
-  if (asset.type === 'chunk') files.set('/' + asset.fileName, ['text/javascript', Buffer.from(asset.code)])
-  else if (asset.fileName.endsWith('.css')) files.set('/src/styles.css', ['text/css', Buffer.from(asset.source)])
+  if (asset.type === 'chunk') {
+    const path = '/' + asset.fileName
+    const code = path === '/src/main.tsx' ? MAIN_PROBE_HOOK + asset.code : asset.code
+    files.set(path, ['text/javascript', Buffer.from(code)])
+  } else if (asset.fileName.endsWith('.css')) files.set('/src/styles.css', ['text/css', Buffer.from(asset.source)])
 }
 files.set('/__blank', ['text/html', Buffer.from('<!doctype html><title>blank</title>')])
 files.set('/favicon.svg', ['image/svg+xml', readFileSync('public/favicon.svg')])
@@ -76,9 +102,8 @@ createServer((req, res) => {
     return
   }
   const [type, body] = file ?? ['text/html', html]
-  // Never cache HTML pages or /src/main.tsx: probe-rewritten /src/main.tsx routes must
-  // never poison Chromium's HTTP cache when a BrowserContext is reused across tests.
-  const cacheControl = file && path !== '/src/main.tsx' ? 'private, max-age=3600, immutable' : 'no-store'
+  // Never cache HTML pages; JS/CSS entries (including /src/main.tsx) are immutable per run.
+  const cacheControl = file ? 'private, max-age=3600, immutable' : 'no-store'
   res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': cacheControl })
   res.end(body)
 }).listen(Number(process.argv[2]), '127.0.0.1')

@@ -1,6 +1,5 @@
 import { availableParallelism } from 'node:os'
 import { defineConfig, devices } from '@playwright/test'
-import { otherBoardsPlaces } from './src/persistence/testing/otherBoardsShape.ts'
 
 /**
  * Real-browser regression tests (see e2e/). Each test gets a fresh browser context,
@@ -15,7 +14,7 @@ import { otherBoardsPlaces } from './src/persistence/testing/otherBoardsShape.ts
 const port = Number(process.env.E2E_PORT ?? 5199)
 const baseURL = `http://127.0.0.1:${port}`
 const channel = process.env.PW_CHANNEL || undefined
-const defaultWorkers = Math.max(1, Math.min(16, Math.floor(availableParallelism() * 0.75)))
+const defaultWorkers = Math.max(1, Math.min(18, Math.floor(availableParallelism() * 0.75)))
 const parsedWorkers = Number(process.env.PW_WORKERS)
 const workers = Number.isInteger(parsedWorkers) && parsedWorkers >= 1 ? parsedWorkers : defaultWorkers
 
@@ -45,15 +44,14 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'], channel, viewport: { width: 1280, height: 800 } },
+      use: {
+        ...devices['Desktop Chrome'],
+        channel,
+        viewport: { width: 1280, height: 800 },
+        // Keep the platform's own scrollbars (matching card-height/paper specs) so all specs share one worker pool.
+        launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] },
+      },
     },
-    // Only scenarios where board selection or a write can affect a sibling.
-    ...otherBoardsPlaces(process.env).map((place) => ({
-      name: `chromium, other boards ${place}`,
-      grep: /@board-order\b/,
-      metadata: { otherBoards: place },
-      use: { ...devices['Desktop Chrome'], channel, viewport: { width: 1280, height: 800 } },
-    })),
   ],
   webServer: {
     command: `node e2e/serve.mjs ${port}`,

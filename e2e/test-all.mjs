@@ -26,8 +26,8 @@ async function runTool(binPath, subcommand, npmScript, extraArgs = [], extraEnv 
 const cores = availableParallelism()
 console.time('Unit and browser tests')
 if (cores >= 12 && totalmem() >= 24 * 1024 ** 3) {
-  const vitestWorkers = process.env.VITEST_WORKERS || String(Math.min(8, Math.floor(cores / 4)))
-  const pwWorkers = process.env.PW_WORKERS || String(Math.max(1, Math.min(16, Math.floor(cores * 0.75))))
+  const vitestWorkers = process.env.VITEST_WORKERS || String(Math.min(8, Math.floor(cores / 3)))
+  const pwWorkers = process.env.PW_WORKERS || String(Math.max(1, Math.min(18, Math.floor(cores * 0.75))))
   await Promise.all([
     runTool(VITEST_BIN, 'run', 'test', ['--maxWorkers', vitestWorkers]),
     runTool(PLAYWRIGHT_BIN, 'test', 'test:e2e', [], { PW_WORKERS: pwWorkers }),

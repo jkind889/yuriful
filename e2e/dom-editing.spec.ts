@@ -2,7 +2,7 @@ import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, CDPSession, Page } from '@playwright/test'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { quickBoardSaves, SELECT_ALL, asPressed, waitSaved, fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, asPressed, waitSaved, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -69,24 +69,64 @@ declare global {
   }
 }
 
+interface EditObjLike {
+  width: number
+  height: number
+  scaleY: number
+  calcTransformMatrix: () => number[]
+  setCoords: () => void
+  oCoords: Record<string, Corner>
+}
+
+interface EditSessionLike {
+  [method: string]: unknown
+  selection: () => { anchor: number; head: number }
+  content: () => { text: string }
+  state: { doc: unknown }
+  view: { dom: Node; posAtDOM: (node: Node, offset: number) => number; hasFocus: () => boolean } | null
+}
+
+interface EditEditorLike {
+  [method: string]: unknown
+  snapshot: () => Scene
+  history: { current: Scene; index: number; stack: unknown[] }
+  canvas: {
+    getObjects: () => EditObjLike[]
+    upperCanvasEl: HTMLElement
+    viewportTransform: number[]
+  }
+  getState: () => {
+    editingText: boolean
+    canUndo: boolean
+    canRedo: boolean
+    layers: Array<{ id: string; label: string; selected: boolean }>
+    tool: string
+    selection: { text?: unknown; fontSize?: number | null } | null
+    viewport: View
+  }
+  selectedIds: () => string[]
+  text: {
+    editSession: () => EditSessionLike | null
+    editedTarget: () => EditObjLike | null
+    isText: (o: EditObjLike) => boolean
+    isBlank: (o: EditObjLike) => boolean
+  }
+}
+
+interface EditProbeTools {
+  idOf: (o: EditObjLike | null) => string | undefined
+  textOffsetAt: (doc: unknown, pos: number, bias: number) => number
+}
+
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as ProbeEditor } from '/src/editor/Editor.ts'
-      import { idOf as probeIdOf } from '/src/editor/objects.ts'
-      import { textOffsetAt as probeOffsetAt } from '/src/editor/textSchema.ts'
-      const probeInit = ProbeEditor.prototype.init
-      ProbeEditor.prototype.init = function () {
-        const ed = this
-        const find = (id) => ed.canvas.getObjects().find((o) => probeIdOf(o) === id)
-        const toPage = (sx, sy) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __yurifulOnEditorInit: (ed: EditEditorLike, { idOf, textOffsetAt }: EditProbeTools) => {
+        const find = (id: string) => ed.canvas.getObjects().find((o) => idOf(o) === id)
+        const toPage = (sx: number, sy: number): Corner => {
           const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
           const v = ed.canvas.viewportTransform
-          return { x: r.left + v[0] * sx + v[2] * sy + v[4], y: r.top + v[1] * sx + v[3] * sy + v[5] }
+          return { x: r.left + v[0]! * sx + v[2]! * sy + v[4]!, y: r.top + v[1]! * sx + v[3]! * sy + v[5]! }
         }
         window.__edit = {
           scene: () => ed.snapshot(),
@@ -98,7 +138,7 @@ async function installProbe(page: Page) {
               editing: st.editingText,
               canUndo: st.canUndo,
               canRedo: st.canRedo,
-              layers: st.layers.map((l) => l.id + ':' + l.label + (l.selected ? '*' : '')),
+              layers: st.layers.map((l) => `${l.id}:${l.label}${l.selected ? '*' : ''}`),
               tool: st.tool,
               text: st.selection?.text ?? null,
               fontSize: st.selection?.fontSize ?? null,
@@ -109,14 +149,14 @@ async function installProbe(page: Page) {
             const s = ed.text.editSession()
             if (!s) return null
             const sel = s.selection()
-            let shown = null
+            let shown: { from: number; to: number } | null = null
             const ds = getSelection()
-            if (s.view && ds && ds.anchorNode && s.view.dom.contains(ds.anchorNode) && s.view.dom.contains(ds.focusNode)) {
-              const a = probeOffsetAt(s.state.doc, s.view.posAtDOM(ds.anchorNode, ds.anchorOffset), -1)
-              const b = probeOffsetAt(s.state.doc, s.view.posAtDOM(ds.focusNode, ds.focusOffset), -1)
+            if (s.view && ds && ds.anchorNode && ds.focusNode && s.view.dom.contains(ds.anchorNode) && s.view.dom.contains(ds.focusNode)) {
+              const a = textOffsetAt(s.state.doc, s.view.posAtDOM(ds.anchorNode, ds.anchorOffset), -1)
+              const b = textOffsetAt(s.state.doc, s.view.posAtDOM(ds.focusNode, ds.focusOffset), -1)
               shown = { from: Math.min(a, b), to: Math.max(a, b) }
             }
-            return { id: probeIdOf(ed.text.editedTarget()), text: s.content().text, anchor: sel.anchor, head: sel.head, focused: !!s.view && s.view.hasFocus(), shown }
+            return { id: idOf(ed.text.editedTarget()) ?? '', text: s.content().text, anchor: sel.anchor, head: sel.head, focused: !!s.view && s.view.hasFocus(), shown }
           },
           corners: (id) => {
             const o = find(id)
@@ -124,13 +164,16 @@ async function installProbe(page: Page) {
             const m = o.calcTransformMatrix()
             const w = o.width / 2
             const h = o.height / 2
-            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
+            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0]! * x! + m[2]! * y! + m[4]!, m[1]! * x! + m[3]! * y! + m[5]!))
           },
-          run: (method, ...args) => ed[method](...args),
-          session: (method, ...args) => { const s = ed.text.editSession(); return s ? s[method](...args) : undefined },
+          run: (method, ...args) => (ed[method] as (...a: unknown[]) => unknown)(...args),
+          session: (method, ...args) => {
+            const s = ed.text.editSession()
+            return s ? (s[method] as (...a: unknown[]) => unknown)(...args) : undefined
+          },
           boxes: () => {
-            const out = {}
-            for (const o of ed.canvas.getObjects()) if (ed.text.isText(o) && !ed.text.isBlank(o)) out[probeIdOf(o) ?? ''] = Math.round(o.height * o.scaleY * 100) / 100
+            const out: Record<string, number> = {}
+            for (const o of ed.canvas.getObjects()) if (ed.text.isText(o) && !ed.text.isBlank(o)) out[idOf(o) ?? ''] = Math.round(o.height * o.scaleY * 100) / 100
             return out
           },
           handles: (id) => {
@@ -138,21 +181,18 @@ async function installProbe(page: Page) {
             if (!o) return null
             o.setCoords()
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, Corner> = {}
             for (const [k, c] of Object.entries(o.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
           card: (id) => {
-            const el = document.querySelector('.scene-layer [data-id="' + id + '"]')
-            const body = el && el.firstElementChild
+            const el = document.querySelector(`.scene-layer [data-id="${id}"]`)
+            const body = el && (el.firstElementChild as HTMLElement | null)
             if (!body) return null
             return { height: parseFloat(getComputedStyle(body).height), live: body.classList.contains('ProseMirror'), html: body.innerHTML }
           },
         }
-        return probeInit.call(this)
-      }
-      ${source}
-    `,
+      },
     })
   })
 }

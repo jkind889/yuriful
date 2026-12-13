@@ -16,7 +16,6 @@ import type { Fit, FrameLayout, LayoutFrame, LayoutPiece, Placed } from '../src/
 import {
   APP_READY_MS,
   waitAutosaveQuiet,
-  fetchRetrying,
   openApp,
   openBlank,
   quickBoardSaves,
@@ -75,68 +74,80 @@ declare global {
 }
 
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as HandlesTestEditor } from '/src/editor/Editor.ts'
-      import { idOf as handlesTestIdOf } from '/src/editor/objects.ts'
-      const handlesOrigInit = HandlesTestEditor.prototype.init
-      HandlesTestEditor.prototype.init = function () {
-        const ed = this
-        window.__handlesLayoutProbe = {
-          doc: () => ed.getDoc(),
-          state: () => ({
-            viewport: ed.getViewport(),
-            canUndo: ed.history.canUndo,
-            canRedo: ed.history.canRedo,
-            undoDepth: ed.history.index,
-            dirty: ed.autosaver.hasUnsavedChanges,
-            selected: ed.canvas.getActiveObjects().map((o) => handlesTestIdOf(o)).filter(Boolean),
-          }),
-          controls: () => {
-            const a = ed.canvas.getActiveObject()
-            if (!a) return null
-            a.setCoords()
-            const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const visible = {}
-            const coords = {}
-            for (const k of Object.keys(a.controls ?? {})) {
-              visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
-            }
-            for (const [k, c] of Object.entries(a.oCoords ?? {})) {
-              coords[k] = { x: r.left + c.x, y: r.top + c.y }
-            }
-            return { hasControls: !!a.hasControls, visible, coords }
-          },
-          sceneRect: (id) => {
-            const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
-            const host = document.querySelector('.canvas-host')
-            if (!el || !host) return null
-            const r = el.getBoundingClientRect()
-            const h = host.getBoundingClientRect()
-            const vp = ed.getViewport()
-            const left = (r.left - h.left - vp.panX) / vp.zoom
-            const top = (r.top - h.top - vp.panY) / vp.zoom
-            const width = r.width / vp.zoom
-            const height = r.height / vp.zoom
-            return { left, top, width, height, right: left + width, bottom: top + height }
-          },
-          boardToPage: (x, y) => {
-            const host = document.querySelector('.canvas-host')
-            if (!host) return null
-            const h = host.getBoundingClientRect()
-            const vp = ed.getViewport()
-            return { x: h.left + x * vp.zoom + vp.panX, y: h.top + y * vp.zoom + vp.panY }
-          },
-        }
-        return handlesOrigInit.call(this)
+  await page.addInitScript(() => {
+    type FabricObj = {
+      hasControls?: boolean
+      controls?: Record<string, unknown>
+      oCoords?: Record<string, { x: number; y: number }>
+      setCoords: () => void
+      isControlVisible?: (k: string) => boolean
+    }
+    type ProbeEditor = {
+      getDoc: () => LayoutStoredBoard
+      getViewport: () => View
+      history: { canUndo: boolean; canRedo: boolean; index: number }
+      autosaver: { hasUnsavedChanges: boolean }
+      canvas: {
+        getActiveObjects: () => FabricObj[]
+        getActiveObject: () => FabricObj | null | undefined
+        upperCanvasEl: HTMLCanvasElement
       }
-      ${source}
-      `,
-    })
+    }
+    type Tools = { idOf: (o: unknown) => string | undefined }
+    ;(window as unknown as { __yurifulOnEditorInit?: (ed: ProbeEditor, tools: Tools) => void }).__yurifulOnEditorInit = (
+      ed,
+      { idOf },
+    ) => {
+      window.__handlesLayoutProbe = {
+        doc: () => ed.getDoc(),
+        state: () => ({
+          viewport: ed.getViewport(),
+          canUndo: ed.history.canUndo,
+          canRedo: ed.history.canRedo,
+          undoDepth: ed.history.index,
+          dirty: ed.autosaver.hasUnsavedChanges,
+          selected: ed.canvas
+            .getActiveObjects()
+            .map((o) => idOf(o))
+            .filter((id): id is string => Boolean(id)),
+        }),
+        controls: () => {
+          const a = ed.canvas.getActiveObject()
+          if (!a) return null
+          a.setCoords()
+          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+          const visible: Record<string, boolean> = {}
+          const coords: Record<string, { x: number; y: number }> = {}
+          for (const k of Object.keys(a.controls ?? {})) {
+            visible[k] = typeof a.isControlVisible === 'function' ? a.isControlVisible(k) : true
+          }
+          for (const [k, c] of Object.entries(a.oCoords ?? {})) {
+            coords[k] = { x: r.left + c.x, y: r.top + c.y }
+          }
+          return { hasControls: !!a.hasControls, visible, coords }
+        },
+        sceneRect: (id) => {
+          const el = document.querySelector('.scene-objects [data-id="' + id + '"]')
+          const host = document.querySelector('.canvas-host')
+          if (!el || !host) return null
+          const r = el.getBoundingClientRect()
+          const h = host.getBoundingClientRect()
+          const vp = ed.getViewport()
+          const left = (r.left - h.left - vp.panX) / vp.zoom
+          const top = (r.top - h.top - vp.panY) / vp.zoom
+          const width = r.width / vp.zoom
+          const height = r.height / vp.zoom
+          return { left, top, width, height, right: left + width, bottom: top + height }
+        },
+        boardToPage: (x, y) => {
+          const host = document.querySelector('.canvas-host')
+          if (!host) return null
+          const h = host.getBoundingClientRect()
+          const vp = ed.getViewport()
+          return { x: h.left + x * vp.zoom + vp.panX, y: h.top + y * vp.zoom + vp.panY }
+        },
+      }
+    }
   })
 }
 

@@ -8,24 +8,26 @@
  * expectation is stated here.
  *
  * Wheel events with controlled timing are dispatched in the page as `WheelEvent`s at the pointer,
- * spaced by a busy wait (so the gaps inside a burst are exact); `page.mouse.wheel` is used where a
- * trusted wheel matters.
+ * spaced by a timer; `page.mouse.wheel` is used where a trusted wheel matters.
  */
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { quickBoardSaves, AUTOSAVE_QUIET_MS, waitAutosaveQuiet, dbVersion, decodePng, drag, editedText, fetchRetrying, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, status, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, AUTOSAVE_QUIET_MS, waitAutosaveQuiet, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, status, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
-test.beforeEach(quickBoardSaves)
+const WHEEL_LATCH_TEST_MS = 40
+/** `WHEEL_LATCH_MS` in `src/editor/wheelGesture.ts` (180 ms default, or 40 ms when `__wheelLatchMs` is set). */
+const REAL_NEW_GESTURE_MS = 180 + 50
+const NEW_GESTURE_MS = WHEEL_LATCH_TEST_MS + 25
 
-// The platform's own scrollbars, as a person sees them (Playwright hides them by default): on Windows a
-// scrollbar takes width from what it scrolls, which a fixed-height text must never let it do.
-test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+test.beforeEach(async ({ page }, info) => {
+  await quickBoardSaves({ page }, info)
+  if (!info.tags.includes('@wheel-timing')) {
+    await page.addInitScript((ms) => { Object.assign(window, { __wheelLatchMs: ms }) }, WHEEL_LATCH_TEST_MS)
+  }
+})
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
-/** `WHEEL_LATCH_MS` in `src/editor/wheelGesture.ts`: a gap longer than this starts a new wheel gesture. */
-const LATCH = 180
-const NEW_GESTURE_MS = LATCH + 50
 /**
  * How far (scene px) the caret's character keeps from an edge where the text fades. The editor keeps
  * the caret's line 20 px (the fade's length) from the edge; the character sits a little inside its
@@ -71,26 +73,48 @@ declare global {
   }
 }
 
-/** A probe on the app's editor (this test route only): its state, selecting by id, the selected object's handles, a proxy's size, frame previews. */
+interface CardObjLike {
+  width: number
+  height: number
+  angle: number
+  left: number
+  top: number
+  oCoords: Record<string, { x: number; y: number }>
+}
+
+interface CardEditorLike {
+  getViewport: () => View
+  history: { canUndo: boolean; canRedo: boolean }
+  autosaver: { hasUnsavedChanges: boolean }
+  canvas: {
+    getActiveObjects: () => CardObjLike[]
+    getActiveObject: () => CardObjLike | null | undefined
+    getObjects: () => CardObjLike[]
+    upperCanvasEl: HTMLElement
+  }
+  getState: () => { editingText: boolean; readOnly: string | null }
+  selectLayer: (id: string) => void
+  scene: { layer: { scrollOf: (id: string) => { top: number; max: number } | null } }
+  startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+}
+
+interface CardProbeTools {
+  idOf: (o: CardObjLike) => string
+}
+
+/** A probe on the app's editor (this test hook only): its state, selecting by id, the selected object's handles, a proxy's size, frame previews. */
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as CardsEditor } from '/src/editor/Editor.ts'
-      import { idOf as cardsIdOf } from '/src/editor/objects.ts'
-      const cardsInit = CardsEditor.prototype.init
-      CardsEditor.prototype.init = function () {
-        const ed = this
+  const wheelLatchMs = test.info().tags.includes('@wheel-timing') ? undefined : WHEEL_LATCH_TEST_MS
+  await page.addInitScript((latchMs) => {
+    const hooks: Record<string, unknown> = {
+      __yurifulOnEditorInit: (ed: CardEditorLike, { idOf }: CardProbeTools) => {
         window.__cards = {
           state: () => ({
             viewport: ed.getViewport(),
             canUndo: ed.history.canUndo,
             canRedo: ed.history.canRedo,
             dirty: ed.autosaver.hasUnsavedChanges,
-            selected: ed.canvas.getActiveObjects().map((o) => cardsIdOf(o)),
+            selected: ed.canvas.getActiveObjects().map((o) => idOf(o)),
             editing: ed.getState().editingText,
             readOnly: ed.getState().readOnly,
           }),
@@ -99,12 +123,12 @@ async function installProbe(page: Page) {
             const a = ed.canvas.getActiveObject()
             if (!a) return null
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, { x: number; y: number }> = {}
             for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
           proxy: (id) => {
-            const o = ed.canvas.getObjects().find((x) => cardsIdOf(x) === id)
+            const o = ed.canvas.getObjects().find((x) => idOf(x) === id)
             return o ? { width: o.width, height: o.height, angle: o.angle, left: o.left, top: o.top } : null
           },
           scroll: (id) => ed.scene.layer.scrollOf(id),
@@ -115,12 +139,11 @@ async function installProbe(page: Page) {
             return tour.renderFrame(frameId, new AbortController().signal)
           },
         }
-        return cardsInit.call(this)
-      }
-      ${source}
-    `,
-    })
-  })
+      },
+    }
+    if (latchMs !== undefined) hooks.__wheelLatchMs = latchMs
+    Object.assign(window, hooks)
+  }, wheelLatchMs)
 }
 
 /** Opens a board: version 1 as milestone 1 wrote it for plain texts without frames, version 2 with frames, version 3 with a rich field. */
@@ -182,21 +205,16 @@ interface WheelStep {
   buttons?: number
 }
 
-/** Wheel events dispatched at page points, `gapMs` apart (a busy wait, so the gaps are exact). */
-async function wheel(page: Page, steps: WheelStep[], gapMs = 20) {
+/** Wheel events dispatched at page points, `gapMs` apart. */
+async function wheel(page: Page, steps: WheelStep[], gapMs = 5) {
   await page.evaluate(
-    ({ steps, gapMs }) => {
-      const spin = (ms: number) => {
-        const end = performance.now() + ms
-        while (performance.now() < end) {
-          /* wait */
-        }
-      }
-      steps.forEach((s, i) => {
-        if (i > 0) spin(gapMs)
+    async ({ steps, gapMs }) => {
+      for (let i = 0; i < steps.length; i++) {
+        if (i > 0 && gapMs > 0) await new Promise<void>((r) => setTimeout(r, gapMs))
+        const s = steps[i]!
         const target = document.elementFromPoint(s.x, s.y) ?? document.body
         target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, clientX: s.x, clientY: s.y, deltaX: s.dx ?? 0, deltaY: s.dy, deltaMode: 0, ctrlKey: !!s.ctrl, shiftKey: !!s.shift, buttons: s.buttons ?? 0 }))
-      })
+      }
     },
     { steps, gapMs },
   )
@@ -508,7 +526,7 @@ test('wheel-belongs-to-where-it-started', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
-test('wheel-belongs-to-where-it-started (f): on a read-only board the card scrolls and the board pans, and nothing is written', async ({ page }) => {
+test('wheel-belongs-to-where-it-started (f): on a read-only board the card scrolls and the board pans, and nothing is written', { tag: '@wheel-timing' }, async ({ page }) => {
   // An image whose bytes are missing: the board cannot be fully restored and opens read-only.
   const card = textRec('c', 300, 100, { height: 160 })
   const image = { type: 'image', id: 'gone', assetId: 'missing', left: 900, top: 500, angle: 0, scaleX: 1, scaleY: 1 }
@@ -529,12 +547,12 @@ test('wheel-belongs-to-where-it-started (f): on a read-only board the card scrol
   await wheel(page, Array.from({ length: 6 }, (_, i) => ({ x: empty.x + ((over.x - empty.x) * i) / 5, y: empty.y + ((over.y - empty.y) * i) / 5, dy: -30 })))
   expect(await panY()).toBe(180)
   expect(await top()).toBe(0)
-  await page.waitForTimeout(NEW_GESTURE_MS)
+  await page.waitForTimeout(REAL_NEW_GESTURE_MS)
   // (b)
   await wheel(page, at(await pt(page, 420, 130), 100, 12))
   expect(await top()).toBeCloseTo(max, 0)
   expect(await panY()).toBe(180)
-  await page.waitForTimeout(NEW_GESTURE_MS)
+  await page.waitForTimeout(REAL_NEW_GESTURE_MS)
   // (c)
   await wheel(page, at(await pt(page, 420, 130), 50, 2))
   expect(await panY()).toBe(80)

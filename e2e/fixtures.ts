@@ -1,5 +1,8 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, test as base } from '@playwright/test'
-import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Dialog, Page, TestInfo } from '@playwright/test'
+import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Dialog, Page, TestDetails, TestInfo } from '@playwright/test'
+import { otherBoardsPlaces } from '../src/persistence/testing/otherBoardsShape.ts'
 import { closeWorkerVaultServer, drainExtraVaultOrigins, getWorkerVaultOrigin } from './fastVaultServer.ts'
 
 export { expect }
@@ -609,7 +612,7 @@ interface YurifulWorkerFixtures {
   _warmedContext: WarmedWorkerConfig
 }
 
-export const test = base.extend<YurifulTestOptions, YurifulWorkerFixtures>({
+const extendedTest = base.extend<YurifulTestOptions, YurifulWorkerFixtures>({
   bareNewText: [true, { option: true }],
 
   _warmedContext: [
@@ -737,3 +740,167 @@ export const test = base.extend<YurifulTestOptions, YurifulWorkerFixtures>({
     await provide(page)
   },
 })
+
+const BOARD_ORDER_RE = /@board-order\b/
+const FIXTURES_FILE = path.normalize(fileURLToPath(import.meta.url))
+const IS_WIN = process.platform === 'win32'
+const isFixturesFile = (file: string): boolean => {
+  const norm = path.normalize(file)
+  return IS_WIN ? norm.toLowerCase() === FIXTURES_FILE.toLowerCase() : norm === FIXTURES_FILE
+}
+
+interface TestLocation {
+  file: string
+  line: number
+  column: number
+}
+
+interface PlaywrightTestTypeImpl {
+  _createTest(
+    type: string,
+    location: TestLocation,
+    title: string,
+    fnOrDetails: unknown,
+    fn?: unknown,
+  ): void
+}
+
+function getTestTypeImpl(target: object): PlaywrightTestTypeImpl | null {
+  for (const sym of Object.getOwnPropertySymbols(target)) {
+    if (sym.description !== 'testType') continue
+    const impl = (target as Record<symbol, unknown>)[sym]
+    if (impl && typeof impl === 'object' && typeof (impl as PlaywrightTestTypeImpl)._createTest === 'function') {
+      return impl as PlaywrightTestTypeImpl
+    }
+  }
+  return null
+}
+
+const STACK_LINE_RE = /^\s*at\s+(?:.+?\s+\()?(.*?):(\d+):(\d+)\)?$/
+
+function captureCallerLocation(): TestLocation | null {
+  const stack = new Error().stack
+  if (!stack) return null
+  for (const rawLine of stack.split('\n').slice(1)) {
+    const match = STACK_LINE_RE.exec(rawLine)
+    if (!match) continue
+    const raw = match[1]!
+    if (!raw || raw.startsWith('node:')) continue
+    const file = raw.startsWith('file://') ? fileURLToPath(raw) : raw
+    if (isFixturesFile(file)) continue
+    return { file, line: Number(match[2]), column: Number(match[3]) }
+  }
+  return null
+}
+
+interface ParsedTestDeclaration {
+  title: string
+  details: TestDetails | undefined
+  tags: string[]
+  hasBoardOrder: boolean
+  body: (...args: unknown[]) => unknown
+}
+
+function parseTestDeclaration(args: readonly unknown[]): ParsedTestDeclaration | null {
+  if (args.length !== 2 && args.length !== 3) return null
+  const title = args[0]
+  const body = args[args.length - 1]
+  if (typeof title !== 'string' || typeof body !== 'function') return null
+  let details: TestDetails | undefined
+  if (args.length === 3) {
+    const raw = args[1]
+    if (typeof raw !== 'object' || raw === null) return null
+    details = raw as TestDetails
+  }
+  const tags =
+    details?.tag === undefined
+      ? []
+      : Array.isArray(details.tag)
+        ? details.tag
+        : [details.tag]
+  const hasBoardOrder = BOARD_ORDER_RE.test(title) || tags.some((t) => BOARD_ORDER_RE.test(t))
+  return { title, details, tags, hasBoardOrder, body: body as (...args: unknown[]) => unknown }
+}
+
+const WRAPPED_TEST_METHODS = new Set<string | symbol>(['only', 'skip', 'fixme', 'fail'])
+
+function wrapBoardOrderTest<T extends typeof extendedTest>(inner: T): T {
+  const impl = getTestTypeImpl(inner)
+
+  const register = (
+    type: string,
+    fallbackFn: (...args: unknown[]) => unknown,
+    thisArg: unknown,
+    args: unknown[],
+  ): unknown => {
+    const parsed = parseTestDeclaration(args)
+    if (!parsed) return Reflect.apply(fallbackFn, thisArg, args)
+
+    const location = impl ? captureCallerLocation() : null
+    const addOne = (title: string, details: TestDetails | undefined, body: (...a: unknown[]) => unknown): unknown => {
+      if (impl && location) {
+        if (details !== undefined) impl._createTest(type, location, title, details, body)
+        else impl._createTest(type, location, title, body)
+        return undefined
+      }
+      return Reflect.apply(fallbackFn, thisArg, details !== undefined ? [title, details, body] : [title, body])
+    }
+
+    const res = addOne(parsed.title, parsed.details, parsed.body)
+    if (!parsed.hasBoardOrder) return res
+
+    const existingAnnotations = parsed.details?.annotation
+    const baseAnnotations =
+      existingAnnotations === undefined
+        ? []
+        : Array.isArray(existingAnnotations)
+          ? existingAnnotations
+          : [existingAnnotations]
+    const siblingTags = parsed.tags.filter((t) => t !== '@smoke')
+    for (const place of otherBoardsPlaces(process.env)) {
+      const siblingDetails: TestDetails = {
+        ...parsed.details,
+        annotation: [...baseAnnotations, { type: 'otherBoards', description: place }],
+      }
+      if (siblingTags.length > 0) siblingDetails.tag = siblingTags
+      else delete siblingDetails.tag
+      addOne(`${parsed.title} [other boards ${place}]`, siblingDetails, parsed.body)
+    }
+    return res
+  }
+
+  const wrappedCache = new Map<string | symbol, unknown>()
+
+  return new Proxy(inner, {
+    apply(target, thisArg, argArray) {
+      return register('default', target as unknown as (...args: unknown[]) => unknown, thisArg, argArray)
+    },
+    get(target, prop, receiver) {
+      if (WRAPPED_TEST_METHODS.has(prop)) {
+        if (!wrappedCache.has(prop)) {
+          const orig: unknown = Reflect.get(target, prop, target)
+          if (typeof orig === 'function') {
+            const type = String(prop)
+            wrappedCache.set(
+              prop,
+              new Proxy(orig as (...args: unknown[]) => unknown, {
+                apply(fnTarget, fnThis, argArray) {
+                  return register(type, fnTarget, fnThis === receiver ? target : fnThis, argArray)
+                },
+              }),
+            )
+          } else {
+            wrappedCache.set(prop, orig)
+          }
+        }
+        return wrappedCache.get(prop)
+      }
+      if (prop === 'extend') {
+        return (...args: Parameters<typeof inner.extend>) => wrapBoardOrderTest(inner.extend(...args) as T)
+      }
+      return Reflect.get(target, prop, target)
+    },
+  })
+}
+
+export const test = wrapBoardOrderTest(extendedTest)

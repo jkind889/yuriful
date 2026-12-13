@@ -58,10 +58,13 @@ export interface VaultProcess {
 
 /**
  * Step 3-0 of the Slice 3 plan: the place of the two other boards when this test runs in the second
- * shape (a project of playwright.config.ts carries it as `metadata.otherBoards`), or null.
+ * shape (carried on the test's `otherBoards` annotation or project `metadata.otherBoards`), or null.
  */
 function otherBoardsPlaceOfThisTest(): OtherBoardsPlace | null {
-  const place = (test.info().project.metadata as { otherBoards?: unknown } | undefined)?.otherBoards
+  const info = test.info()
+  const place =
+    info.annotations.find((a) => a.type === 'otherBoards')?.description ??
+    (info.project.metadata as { otherBoards?: unknown } | undefined)?.otherBoards
   return place === 'after' || place === 'before' ? place : null
 }
 

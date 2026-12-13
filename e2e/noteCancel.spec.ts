@@ -5,7 +5,7 @@
  * its own vault server on a temporary folder and a free port (`e2e/vaultProcess.ts`).
  */
 import { expect, test } from './fixtures.ts'
-import type { BrowserContext, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { findRunningVault } from '../server/local.ts'
@@ -15,7 +15,7 @@ import type { Proposal } from '../src/model/proposals/index.ts'
 import type { TextRecord } from '../src/model/types.ts'
 import type { ProposalDraftAnswer, ProposalDraftRequest } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
-import { APP_READY_MS, drag, fetchRetrying, undoButton } from './helpers.ts'
+import { APP_READY_MS, drag, undoButton } from './helpers.ts'
 import { newVaultContext } from './boardPages.ts'
 import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
@@ -134,23 +134,14 @@ for (const interruption of ['Esc on a drag', 'Esc on a scale', 'the window losin
 const NOTE_BOARD_FILE = 'Notes.board.jsonl'
 const TYPED = 'Typed words by hand'
 
-/** Spec-only: reaches `Editor.acceptProposal` through `window.__accept`, injected on `/src/main.tsx` (no app hook). */
-async function installAcceptProbe(context: BrowserContext) {
-  await context.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as AcceptProbeEditor } from '/src/editor/Editor.ts'
-      const acceptProbeInit = AcceptProbeEditor.prototype.init
-      AcceptProbeEditor.prototype.init = function (...args) {
-        const ed = this
-        window.__accept = (id) => ed.acceptProposal(id)
-        return acceptProbeInit.apply(this, args)
-      }
-      \n${source}`,
-    })
+/** Spec-only: reaches `Editor.acceptProposal` through `window.__accept` via the zero-route init hook. */
+async function installAcceptProbe(page: Page) {
+  await page.addInitScript(() => {
+    ;(window as unknown as {
+      __yurifulOnEditorInit?: (ed: { acceptProposal: (id: string) => Promise<unknown> }) => void
+    }).__yurifulOnEditorInit = (ed) => {
+      window.__accept = (id) => ed.acceptProposal(id)
+    }
   })
 }
 
@@ -207,8 +198,8 @@ for (const step of ['Esc on a drag after the save', 'Esc on a drag the save answ
     const noteFile = path.join(notesDir, NOTE)
     fs.writeFileSync(noteFile, 'Short\n', 'utf8')
     const context = await newVaultContext(browser)
-    if (step === 'an accepted proposal that adds an unrelated card') await installAcceptProbe(context)
     const page = await context.newPage()
+    if (step === 'an accepted proposal that adds an unrelated card') await installAcceptProbe(page)
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     const saved = () => (readVaultBoard(vault.folder)?.parsed.board.objects ?? []).filter((o): o is TextRecord => o.type === 'text')

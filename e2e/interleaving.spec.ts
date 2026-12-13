@@ -3,7 +3,7 @@ import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { quickBoardSaves, waitSaved, SELECT_ALL, waitAutosaveQuiet, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, waitSaved, SELECT_ALL, waitAutosaveQuiet, dropImage, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -65,26 +65,56 @@ declare global {
   }
 }
 
-/** Observes the normal app instance (route-only hook, as `feel-helpers.ts` does). */
+interface DomObjLike {
+  width: number
+  height: number
+  calcTransformMatrix: () => number[]
+  oCoords: Record<string, Corner>
+  getBoundingRect: () => { left: number; top: number; width: number; height: number }
+}
+
+interface DomEditorLike {
+  [method: string]: unknown
+  snapshot: () => Scene
+  history: { current: Scene }
+  canvas: {
+    getObjects: () => DomObjLike[]
+    getActiveObject: () => DomObjLike | null | undefined
+    upperCanvasEl: HTMLElement
+    lowerCanvasEl: HTMLCanvasElement
+    viewportTransform: number[]
+  }
+  crop: { full: unknown; size: unknown; rect: unknown } | null
+  getState: () => {
+    layers: ProbeState['layers']
+    cropping: boolean
+    canUndo: boolean
+    canRedo: boolean
+    viewport: ProbeState['viewport']
+    jumpReturns: boolean
+  }
+  selectedIds: () => string[]
+  getFeedbackSnapshot: () => FeedbackSnapshot
+  replaceImageFile: (id: string, file: File) => Promise<void>
+  startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+}
+
+interface DomProbeTools {
+  idOf: (o: DomObjLike) => string
+  cropOverlay: (full: unknown, size: unknown, rect: unknown, vt: number[]) => { box: Corner[]; handles: Array<Corner | undefined> }
+  CROP_HANDLES: ReadonlyArray<{ handle: string }>
+}
+
+/** Observes the normal app instance (init-script hook). */
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as ProbeEditor } from '/src/editor/Editor.ts'
-      import { idOf as probeIdOf } from '/src/editor/objects.ts'
-      import { cropOverlay as probeCropOverlay } from '/src/editor/cropLayer.ts'
-      import { CROP_HANDLES as probeCropHandles } from '/src/model/crop.ts'
-      const probeInit = ProbeEditor.prototype.init
-      ProbeEditor.prototype.init = function () {
-        const ed = this
-        const find = (id) => ed.canvas.getObjects().find((o) => probeIdOf(o) === id)
-        const toPage = (sx, sy) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __yurifulOnEditorInit: (ed: DomEditorLike, { idOf, cropOverlay, CROP_HANDLES }: DomProbeTools) => {
+        const find = (id: string) => ed.canvas.getObjects().find((o) => idOf(o) === id)
+        const toPage = (sx: number, sy: number): Corner => {
           const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
           const v = ed.canvas.viewportTransform
-          return { x: r.left + v[0] * sx + v[2] * sy + v[4], y: r.top + v[1] * sx + v[3] * sy + v[5] }
+          return { x: r.left + v[0]! * sx + v[2]! * sy + v[4]!, y: r.top + v[1]! * sx + v[3]! * sy + v[5]! }
         }
         window.__dom = {
           scene: () => ed.snapshot(),
@@ -95,17 +125,17 @@ async function installProbe(page: Page) {
             const m = o.calcTransformMatrix()
             const w = o.width / 2
             const h = o.height / 2
-            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
+            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0]! * x! + m[2]! * y! + m[4]!, m[1]! * x! + m[3]! * y! + m[5]!))
           },
           dom: (id) => {
-            const el = document.querySelector('.scene-layer [data-id="' + id + '"]')
+            const el = document.querySelector<HTMLElement>(`.scene-layer [data-id="${id}"]`)
             if (!el) return null
-            return [['tl', '0', '0'], ['tr', '100%', '0'], ['br', '100%', '100%'], ['bl', '0', '100%']].map(([k, left, top]) => {
-              let mark = el.querySelector(':scope > [data-probe="' + k + '"]')
+            return ([['tl', '0', '0'], ['tr', '100%', '0'], ['br', '100%', '100%'], ['bl', '0', '100%']] as const).map(([k, left, top]) => {
+              let mark = el.querySelector<HTMLElement>(`:scope > [data-probe="${k}"]`)
               if (!mark) {
                 mark = document.createElement('i')
                 mark.dataset.probe = k
-                mark.style.cssText = 'position:absolute;width:0;height:0;left:' + left + ';top:' + top
+                mark.style.cssText = `position:absolute;width:0;height:0;left:${left};top:${top}`
                 el.append(mark)
               }
               const r = mark.getBoundingClientRect()
@@ -113,14 +143,14 @@ async function installProbe(page: Page) {
             })
           },
           order: () => ({
-            frames: [...document.querySelectorAll('.scene-frames > [data-id]')].map((e) => e.dataset.id),
-            objects: [...document.querySelectorAll('.scene-objects > [data-id]')].map((e) => e.dataset.id),
+            frames: [...document.querySelectorAll<HTMLElement>('.scene-frames > [data-id]')].map((e) => e.dataset.id!),
+            objects: [...document.querySelectorAll<HTMLElement>('.scene-objects > [data-id]')].map((e) => e.dataset.id!),
           }),
           controls: () => {
             const a = ed.canvas.getActiveObject()
             if (!a) return null
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, Corner> = {}
             for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
@@ -128,9 +158,9 @@ async function installProbe(page: Page) {
             const el = ed.canvas.lowerCanvasEl
             const r = el.getBoundingClientRect()
             const ratio = el.width / r.width
-            return el.getContext('2d').getImageData(Math.floor((x - r.left) * ratio), Math.floor((y - r.top) * ratio), 1, 1).data[3]
+            return el.getContext('2d')!.getImageData(Math.floor((x - r.left) * ratio), Math.floor((y - r.top) * ratio), 1, 1).data[3]!
           },
-          run: (method, ...args) => ed[method](...args),
+          run: (method, ...args) => { (ed[method] as (...a: unknown[]) => unknown)(...args) },
           bounds: (id) => {
             const o = find(id)
             if (!o) return null
@@ -140,14 +170,14 @@ async function installProbe(page: Page) {
           cropPoint: (handle) => {
             const s = ed.crop
             if (!s) return null
-            const o = probeCropOverlay(s.full, s.size, s.rect, ed.canvas.viewportTransform)
+            const o = cropOverlay(s.full, s.size, s.rect, ed.canvas.viewportTransform)
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
             if (handle === 'move') {
               const x = o.box.reduce((n, p) => n + p.x, 0) / 4
               const y = o.box.reduce((n, p) => n + p.y, 0) / 4
               return { x: r.left + x, y: r.top + y }
             }
-            const i = probeCropHandles.findIndex((h) => h.handle === handle)
+            const i = CROP_HANDLES.findIndex((h) => h.handle === handle)
             const p = o.handles[i]
             return p ? { x: r.left + p.x, y: r.top + p.y } : null
           },
@@ -164,7 +194,7 @@ async function installProbe(page: Page) {
             }
           },
           feedback: () => ed.getFeedbackSnapshot(),
-          lifted: () => [...document.querySelectorAll('.scene-item.is-lifted')].map((e) => e.dataset.id),
+          lifted: () => [...document.querySelectorAll<HTMLElement>('.scene-item.is-lifted')].map((e) => e.dataset.id!),
           replace: async (id, base64, type = 'image/png', name = 'replacement.png') => {
             const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
             await ed.replaceImageFile(id, new File([bytes], name, { type }))
@@ -175,10 +205,7 @@ async function installProbe(page: Page) {
             return tour.renderFrame(frameId, new AbortController().signal)
           },
         }
-        return probeInit.call(this)
-      }
-      ${source}
-    `,
+      },
     })
   })
 }
@@ -205,16 +232,18 @@ const frames = (page: Page, n = 2) =>
     for (let i = 0; i < n; i++) await new Promise<number>((resolve) => requestAnimationFrame(resolve))
   }, n)
 
-/** The largest distance between a proxy's corners and its DOM item's corners, in page pixels. */
-async function drift(page: Page, id: string): Promise<number> {
-  const { proxy, dom } = await page.evaluate((id) => ({ proxy: window.__dom.proxy(id), dom: window.__dom.dom(id) }), id)
-  if (!proxy || !dom) throw new Error(`no proxy or item for ${id}`)
-  return Math.max(...proxy.map((p, i) => Math.hypot(p.x - dom[i]!.x, p.y - dom[i]!.y)))
-}
-
+/** Asserts every proxy and DOM item in `ids` stay within 0.5 page px of each other, in one evaluate. */
 async function expectTracked(page: Page, ids: readonly string[], when: string) {
   await frames(page, 2)
-  for (const id of ids) expect(await drift(page, id), `${id} ${when}`).toBeLessThanOrEqual(0.5)
+  const entries = await page.evaluate(
+    (ids) => ids.map((id) => ({ id, proxy: window.__dom.proxy(id), dom: window.__dom.dom(id) })),
+    [...ids],
+  )
+  for (const { id, proxy, dom } of entries) {
+    if (!proxy || !dom) throw new Error(`no proxy or item for ${id}`)
+    const d = Math.max(...proxy.map((p, i) => Math.hypot(p.x - dom[i]!.x, p.y - dom[i]!.y)))
+    expect(d, `${id} ${when}`).toBeLessThanOrEqual(0.5)
+  }
 }
 
 const stored = async (page: Page) => (await storedDoc(page)) as StoredBoard
@@ -319,8 +348,19 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     const outlineX = Math.round(local(200, 0).x)
     const columns = await Promise.all([outlineX - 1, outlineX, outlineX + 1].map((x) => pixel(page, x, local(0, 160).y)))
     expect(columns.some((c) => near(c, hex('#c2c8d6'), 20)), `outline over image J ${JSON.stringify(columns)}`).toBe(true)
-    const label: number[][] = []
-    for (let x = 6; x < 60; x += 1) label.push(await pixel(page, local(200, 0).x + x, local(0, 120).y - 9))
+    const label = await page.evaluate(
+      ({ x0, y }) => {
+        const s = (window as unknown as { __shot: ImageData }).__shot
+        const out: number[][] = []
+        const ry = Math.round(y)
+        for (let x = 6; x < 60; x += 1) {
+          const i = (ry * s.width + Math.round(x0 + x)) * 4
+          out.push([s.data[i]!, s.data[i + 1]!, s.data[i + 2]!])
+        }
+        return out
+      },
+      { x0: local(200, 0).x, y: local(0, 120).y - 9 },
+    )
     expect(label.some((c) => c.every((v) => v < 140)), 'the label is drawn over image J').toBe(true)
     // The canvas itself paints no paper and no item: only chrome (nothing is selected here).
     for (const p of [at(680, 520), at(300, 280), at(392, 242), at(500, 320)]) expect(await page.evaluate(({ x, y }) => window.__dom.canvasAlpha(x, y), p)).toBe(0)

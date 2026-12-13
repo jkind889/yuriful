@@ -18,13 +18,10 @@ import {
   decodePng,
   drag,
   editedText,
-  fetchRetrying,
   openApp,
   openBlank,
-  paintedAt,
   sceneToPage,
   pagePixels,
-  screenPixels,
   seedMilestone1,
   seedRaw,
   snapshotIdb,
@@ -36,6 +33,7 @@ import {
   withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, StoredObject } from './helpers.ts'
+import { paintedRegion, screenRegion } from './pixelRegion.ts'
 
 test.beforeEach(quickBoardSaves)
 
@@ -72,25 +70,27 @@ declare global {
   }
 }
 
-/** A probe on the app's editor (this test route only): frame previews, selecting by id, the selected object's handles. */
+interface WritingEditorLike {
+  selectLayer: (id: string) => void
+  canvas: {
+    getActiveObject: () => { oCoords: Record<string, { x: number; y: number }> } | null | undefined
+    upperCanvasEl: HTMLElement
+  }
+  startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+}
+
+/** A probe on the app's editor (this test hook only): frame previews, selecting by id, the selected object's handles. */
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as WritingEditor } from '/src/editor/Editor.ts'
-      const writingInit = WritingEditor.prototype.init
-      WritingEditor.prototype.init = function () {
-        const ed = this
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __yurifulOnEditorInit: (ed: WritingEditorLike) => {
         window.__writing = {
           select: (id) => ed.selectLayer(id),
           controls: () => {
             const a = ed.canvas.getActiveObject()
             if (!a) return null
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, { x: number; y: number }> = {}
             for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
@@ -101,10 +101,7 @@ async function installProbe(page: Page) {
             return tour.renderFrame(frameId, new AbortController().signal)
           },
         }
-        return writingInit.call(this)
-      }
-      ${source}
-    `,
+      },
     })
   })
 }
@@ -510,44 +507,48 @@ test('entering and leaving an edit of a text with every block moves no character
 
 test('what is painted for each block: bullets, numbers, ticked and unticked boxes, the quote rule, the divider, code', async ({ page }) => {
   const { errors } = await open(page, [textRec('t', 60, 40, { fontSize: 24, width: 560, blocks: EVERY_BLOCK })])
-  const ink = (x: number, y: number) => paintedAt(page, x, y)
-  /** Ink within a pixel above or below (a hairline is snapped to whole pixels). */
-  const inkNear = async (x: number, y: number) => (await ink(x, y - 1)) || (await ink(x, y)) || (await ink(x, y + 1))
-  // A bullet: a dot in the gutter, on the first line, and nothing just outside it.
   const li = await rectIn(page, 'ul:not(.yp-tasks) > li')
-  const dot = { x: li.left - 0.8 * li.em, y: li.top + 0.62 * li.em }
-  expect(await ink(dot.x, dot.y)).toBe(true)
-  expect(await ink(li.left - 0.3 * li.em, dot.y)).toBe(false)
-  expect(await ink(li.left - 1.4 * li.em, dot.y)).toBe(false)
-  // A number: its digits in the gutter of a numbered item.
   const ol = await rectIn(page, 'ol > li')
-  let digits = false
-  for (let x = ol.left - 1.3 * ol.em; x < ol.left - 0.3 * ol.em; x += 1) if (await ink(x, ol.top + 0.6 * ol.em)) digits = true
-  expect(digits).toBe(true)
-  // A ticked box has a tick inside; an unticked one is empty inside, with its edge drawn.
   const ticked = await rectIn(page, '.yp-check', 0)
   const empty = await rectIn(page, '.yp-check', 1)
-  let tick = false
-  for (let d = -3; d <= 3; d++) if (await ink(ticked.left + ticked.width / 2 + d, ticked.top + ticked.height / 2)) tick = true
-  expect(tick).toBe(true)
-  expect(await ink(empty.left + empty.width / 2, empty.top + empty.height / 2)).toBe(false)
-  expect(await ink(empty.left + 1, empty.top + empty.height / 2)).toBe(true)
-  // The quote: a rule down its left edge, the full height of its lines.
   const quote = await rectIn(page, 'blockquote')
-  for (const f of [0.1, 0.5, 0.9]) expect(await ink(quote.left + 0.06 * quote.em, quote.top + f * quote.height)).toBe(true)
-  expect(await ink(quote.left + 0.5 * quote.em, quote.top + 0.5 * quote.height)).toBe(false)
-  // The divider: a rule across the middle of its line, and nothing a quarter line above or below.
   const hr = await rectIn(page, 'hr')
-  for (const f of [0.05, 0.5, 0.95]) expect(await inkNear(hr.left + f * hr.width, hr.top + hr.height / 2)).toBe(true)
-  expect(await ink(hr.left + hr.width / 2, hr.top + hr.height / 4)).toBe(false)
-  expect(await ink(hr.left + hr.width / 2, hr.top + (3 * hr.height) / 4)).toBe(false)
-  // Code: a tinted panel (painted in its padding, where no letter is), and inline code's tint just before its first letter.
   const pre = await rectIn(page, 'pre')
-  expect(await ink(pre.left + 0.3 * pre.em, pre.top + 0.25 * pre.em)).toBe(true)
-  expect(await ink(pre.left + pre.width - 3, pre.top + pre.height - 3)).toBe(true)
-  expect(await ink(pre.left - 3, pre.top + pre.height / 2)).toBe(false)
   const code = await rectIn(page, 'p > code')
-  expect(await ink(code.left - 1, code.top + code.height / 2)).toBe(true)
+  const minX = Math.min(li.left - 1.5 * li.em, ol.left - 1.5 * ol.em, ticked.left, empty.left, quote.left, hr.left, pre.left - 4, code.left - 2) - 4
+  const minY = Math.min(li.top, ol.top, ticked.top, empty.top, quote.top, hr.top, pre.top, code.top) - 4
+  const maxX = Math.max(li.left + li.width, ol.left + ol.width, ticked.left + ticked.width, empty.left + empty.width, quote.left + quote.width, hr.left + hr.width, pre.left + pre.width, code.left + code.width) + 4
+  const maxY = Math.max(li.top + li.height, ol.top + ol.height, ticked.top + ticked.height, empty.top + empty.height, quote.top + quote.height, hr.top + hr.height, pre.top + pre.height, code.top + code.height) + 4
+  const ink = await paintedRegion(page, minX, minY, maxX - minX, maxY - minY)
+  /** Ink within a pixel above or below (a hairline is snapped to whole pixels). */
+  const inkNear = (x: number, y: number) => ink(x, y - 1) || ink(x, y) || ink(x, y + 1)
+  // A bullet: a dot in the gutter, on the first line, and nothing just outside it.
+  const dot = { x: li.left - 0.8 * li.em, y: li.top + 0.62 * li.em }
+  expect(ink(dot.x, dot.y)).toBe(true)
+  expect(ink(li.left - 0.3 * li.em, dot.y)).toBe(false)
+  expect(ink(li.left - 1.4 * li.em, dot.y)).toBe(false)
+  // A number: its digits in the gutter of a numbered item.
+  let digits = false
+  for (let x = ol.left - 1.3 * ol.em; x < ol.left - 0.3 * ol.em; x += 1) if (ink(x, ol.top + 0.6 * ol.em)) digits = true
+  expect(digits).toBe(true)
+  // A ticked box has a tick inside; an unticked one is empty inside, with its edge drawn.
+  let tick = false
+  for (let d = -3; d <= 3; d++) if (ink(ticked.left + ticked.width / 2 + d, ticked.top + ticked.height / 2)) tick = true
+  expect(tick).toBe(true)
+  expect(ink(empty.left + empty.width / 2, empty.top + empty.height / 2)).toBe(false)
+  expect(ink(empty.left + 1, empty.top + empty.height / 2)).toBe(true)
+  // The quote: a rule down its left edge, the full height of its lines.
+  for (const f of [0.1, 0.5, 0.9]) expect(ink(quote.left + 0.06 * quote.em, quote.top + f * quote.height)).toBe(true)
+  expect(ink(quote.left + 0.5 * quote.em, quote.top + 0.5 * quote.height)).toBe(false)
+  // The divider: a rule across the middle of its line, and nothing a quarter line above or below.
+  for (const f of [0.05, 0.5, 0.95]) expect(inkNear(hr.left + f * hr.width, hr.top + hr.height / 2)).toBe(true)
+  expect(ink(hr.left + hr.width / 2, hr.top + hr.height / 4)).toBe(false)
+  expect(ink(hr.left + hr.width / 2, hr.top + (3 * hr.height) / 4)).toBe(false)
+  // Code: a tinted panel (painted in its padding, where no letter is), and inline code's tint just before its first letter.
+  expect(ink(pre.left + 0.3 * pre.em, pre.top + 0.25 * pre.em)).toBe(true)
+  expect(ink(pre.left + pre.width - 3, pre.top + pre.height - 3)).toBe(true)
+  expect(ink(pre.left - 3, pre.top + pre.height / 2)).toBe(false)
+  expect(ink(code.left - 1, code.top + code.height / 2)).toBe(true)
   expect(errors).toEqual([])
 })
 
@@ -566,8 +567,15 @@ test('a frame preview shows the blocks where the page shows them', async ({ page
   const paper = (c: number[]) => c[0]! > 250 && c[1]! > 250 && c[2]! > 250
   // Each marker, on the board and in the preview: the preview must show at least most of the ink the board shows there.
   const regions = await markerRegions(page)
+  const wideRegions = regions.filter((x) => x.name === 'number' || x.name === 'second number').map((r) => ({ ...r, left: r.left - r.width, width: 2 * r.width }))
+  const allRegions = [...regions, ...wideRegions]
+  const rMinX = Math.min(...allRegions.map((r) => r.left)) - 2
+  const rMinY = Math.min(...allRegions.map((r) => r.top)) - 2
+  const rMaxX = Math.max(...allRegions.map((r) => r.left + r.width)) + 2
+  const rMaxY = Math.max(...allRegions.map((r) => r.top + r.height)) + 2
+  const boardShot = await screenRegion(page, rMinX, rMinY, rMaxX - rMinX, rMaxY - rMinY)
   for (const r of regions) {
-    const board = inkShare(await screenPixels(page, r.left, r.top, r.width, r.height), r.faint)
+    const board = inkShare(boardShot.subRect(r.left, r.top, r.width, r.height), r.faint)
     const shown = inkShare(previewCrop(png, scale, frame, r), r.faint)
     expect(board, `${r.name} on the board`).toBeGreaterThan(0.02)
     expect(shown, `${r.name} in the preview (board ${board.toFixed(3)})`).toBeGreaterThan(board * 0.5)
@@ -576,11 +584,10 @@ test('a frame preview shows the blocks where the page shows them', async ({ page
   // reaching further left, so that a longer number is never cut), where its ink starts and ends, how
   // much there is and where its middle lies are the board's, closely enough to tell one digit, or one
   // digit fewer, from another.
-  for (const r of regions.filter((x) => x.name === 'number' || x.name === 'second number')) {
-    const wide = { ...r, left: r.left - r.width, width: 2 * r.width }
-    const board = inkShape(inkProfile(await screenPixels(page, wide.left, wide.top, wide.width, wide.height)), 1)
+  for (const wide of wideRegions) {
+    const board = inkShape(inkProfile(boardShot.subRect(wide.left, wide.top, wide.width, wide.height)), 1)
     const shown = inkShape(inkProfile(previewCrop(png, scale, frame, wide)), scale)
-    const say = `${r.name}: board ${JSON.stringify(board)}, preview ${JSON.stringify(shown)}`
+    const say = `${wide.name}: board ${JSON.stringify(board)}, preview ${JSON.stringify(shown)}`
     expect(Math.abs(shown.from - board.from), say).toBeLessThanOrEqual(1.5)
     expect(Math.abs(shown.to - board.to), say).toBeLessThanOrEqual(1.5)
     expect(Math.abs(shown.middle - board.middle), say).toBeLessThanOrEqual(1)
@@ -858,16 +865,23 @@ test('17, R6: a frame preview shows long list numbers reaching left of their box
     [frame],
   )
   // What the board shows first, with nothing selected (a selected frame's handles would be in the way).
-  const seen: Array<{ r: Region; board: { width: number; height: number; data: Uint8Array }; boxLeft: number }> = []
+  const seenRects: Array<{ r: Region; boxLeft: number }> = []
   for (const i of [0, 1]) {
     const li = await rectIn(page, 'ol > li', i)
     const card = await rectIn(page, '.scene-text-body', i)
     const r: Region = { name: `number ${i}`, left: frame.left + 2, top: li.top + 0.15 * li.em, width: li.left - frame.left - 4, height: 1.1 * li.em }
-    seen.push({ r, board: await screenPixels(page, r.left, r.top, r.width, r.height), boxLeft: card.left })
+    seenRects.push({ r, boxLeft: card.left })
   }
   const liOut = await rectIn(page, 'ol > li', 2)
   const rOut: Region = { name: 'outside number inside frame', left: frame.left + frame.width - 60, top: liOut.top + 0.15 * liOut.em, width: 58, height: 1.1 * liOut.em }
-  const boardOut = await screenPixels(page, rOut.left, rOut.top, rOut.width, rOut.height)
+  const numRegions = [...seenRects.map((s) => s.r), rOut]
+  const nMinX = Math.min(...numRegions.map((r) => r.left)) - 2
+  const nMinY = Math.min(...numRegions.map((r) => r.top)) - 2
+  const nMaxX = Math.max(...numRegions.map((r) => r.left + r.width)) + 2
+  const nMaxY = Math.max(...numRegions.map((r) => r.top + r.height)) + 2
+  const numShot = await screenRegion(page, nMinX, nMinY, nMaxX - nMinX, nMaxY - nMinY)
+  const seen = seenRects.map(({ r, boxLeft }) => ({ r, board: numShot.subRect(r.left, r.top, r.width, r.height), boxLeft }))
+  const boardOut = numShot.subRect(rOut.left, rOut.top, rOut.width, rOut.height)
   expect(inkShare(boardOut), 'the board shows part of the outside number inside the frame').toBeGreaterThan(0.02)
 
   const url = await page.evaluate(() => window.__writing.preview('F'))

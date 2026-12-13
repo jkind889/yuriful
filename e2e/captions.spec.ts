@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { quickBoardSaves, albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, pollStored, storedDoc, storedWhen as savedAfter, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, waitAutosaveQuiet, albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, pollStored, storedDoc, storedWhen as savedAfter, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -40,12 +40,16 @@ async function select(page: Page, ...ids: string[]) {
 
 async function undoRedo(page: Page, before: StoredBoard, after: StoredBoard, expectFirstStep = true) {
   await button(page, 'Undo').click()
-  await pollStored(page, doc => withoutSizes(doc.objects)).toEqual(withoutSizes(before.objects))
-  await pollStored(page, doc => withoutSizes(doc.frames)).toEqual(withoutSizes(before.frames))
+  await pollStored(page, (doc) => ({ objects: withoutSizes(doc.objects), frames: withoutSizes(doc.frames) })).toEqual({
+    objects: withoutSizes(before.objects),
+    frames: withoutSizes(before.frames),
+  })
   if (expectFirstStep) await expect(button(page, 'Undo')).toBeDisabled()
   await button(page, 'Redo').click()
-  await pollStored(page, doc => doc.objects).toEqual(after.objects)
-  await pollStored(page, doc => doc.frames).toEqual(after.frames)
+  await pollStored(page, (doc) => ({ objects: doc.objects, frames: doc.frames })).toEqual({
+    objects: after.objects,
+    frames: after.frames,
+  })
 }
 
 function expectUnder(board: StoredBoard, imageId = 'front', captionId = 'caption', original = { width: 150, height: 120 }) {
@@ -120,7 +124,7 @@ test('scales the image alone, then rotates it without tipping the caption', asyn
   await page.keyboard.press('Enter')
   await expect.poll(() => focusedEdit(page)).toBe('Front sleeve')
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(650)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(untouched)
   await expect(button(page, 'Undo')).toBeDisabled()
 })
@@ -480,7 +484,7 @@ test('loading a stored placement displays it in place and leaves the row untouch
   await page.mouse.click(at(826, 354).x, at(826, 354).y)
   await expect(button(page, 'Detach caption')).toBeEnabled()
   await expect(button(page, 'Undo')).toBeDisabled()
-  await page.waitForTimeout(650)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(saved)
 })
 

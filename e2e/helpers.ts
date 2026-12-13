@@ -324,7 +324,7 @@ export interface SeedAsset {
 
 /** An app-origin page that does not run the app, so storage can be prepared before the app loads. */
 export async function openBlank(page: Page) {
-  await page.goto('/__blank')
+  await page.goto('/__blank', { waitUntil: 'commit' })
 }
 
 const assetPayload = (assets: readonly SeedAsset[]) =>
@@ -563,7 +563,7 @@ export async function sceneToPage(page: Page, view: View) {
 export async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, opts: { hold?: boolean; steps?: number } = {}) {
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
-  await page.mouse.move(to.x, to.y, { steps: opts.steps ?? 8 })
+  await page.mouse.move(to.x, to.y, { steps: opts.steps ?? 4 })
   if (!opts.hold) await page.mouse.up()
 }
 
@@ -774,6 +774,36 @@ export async function paintedAt(page: Page, x: number, y: number): Promise<boole
   const [a, b] = [(await at(BOARD_BACKDROP)).data, (await at(OTHER_BACKDROP)).data]
   const same = (d: Uint8Array, c: readonly number[]) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2]
   return !(same(a, BOARD_BACKDROP) && same(b, OTHER_BACKDROP))
+}
+
+/**
+ * Samples whether anything is painted across a canvas-host-relative rectangle using two
+ * `pagePixels` captures (`BOARD_BACKDROP` and `OTHER_BACKDROP`), returning a synchronous
+ * `(x, y) => boolean` sampler matching `paintedAt(page, x, y)` bit-for-bit.
+ */
+export async function paintedRegion(
+  page: Page,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): Promise<(x: number, y: number) => boolean> {
+  const box = await page.locator('.canvas-host').boundingBox()
+  if (!box) throw new Error('canvas host not found')
+  const left0 = Math.round(left)
+  const top0 = Math.round(top)
+  const a = await pagePixels(page, box.x + left0, box.y + top0, width, height, { backdrop: BOARD_BACKDROP })
+  const b = await pagePixels(page, box.x + left0, box.y + top0, width, height, { backdrop: OTHER_BACKDROP })
+  const sameAt = (d: Uint8Array, i: number, c: readonly number[]) => d[i] === c[0] && d[i + 1] === c[1] && d[i + 2] === c[2]
+  return (x: number, y: number) => {
+    const px = Math.round(x) - left0
+    const py = Math.round(y) - top0
+    if (px < 0 || px >= a.width || py < 0 || py >= a.height) {
+      throw new RangeError(`paintedRegion: point (${x}, ${y}) is outside [${left0}, ${left0 + a.width}) × [${top0}, ${top0 + a.height})`)
+    }
+    const i = (py * a.width + px) * 4
+    return !(sameAt(a.data, i, BOARD_BACKDROP) && sameAt(b.data, i, OTHER_BACKDROP))
+  }
 }
 
 // ---- the lettering the page paints ---------------------------------------------------------------

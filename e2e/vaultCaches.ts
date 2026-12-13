@@ -36,15 +36,51 @@ export interface VaultCache {
   release(): void
 }
 
+/**
+ * Seeds a fresh worker cache folder from `.vite/vault` (or `.vite/dev`) when pre-optimized
+ * dependencies already exist, so `@vault-process` workers don't each re-optimize from scratch.
+ * Falls back quietly to a fresh cache if anything is missing or busy.
+ */
+function seedVaultCache(dest: string): void {
+  try {
+    if (fs.existsSync(dest)) return
+    for (const candidate of ['vault', 'dev']) {
+      const src = path.join(VITE_ROOT, candidate)
+      let st: fs.Stats
+      try {
+        st = fs.lstatSync(src)
+      } catch {
+        continue
+      }
+      if (st.isSymbolicLink() || !st.isDirectory()) continue
+      if (!fs.existsSync(path.join(src, 'deps', '_metadata.json'))) continue
+      fs.cpSync(src, dest, {
+        recursive: true,
+        errorOnExist: false,
+        filter: (p) => !path.basename(p).startsWith('deps_temp'),
+      })
+      return
+    }
+  } catch {
+    try {
+      fs.rmSync(dest, { recursive: true, force: true })
+    } catch {
+      /* fall back to a fresh cache */
+    }
+  }
+}
+
 /** A cache folder for one server of the worker with this parallel index: the worker's own, unless one of its servers holds it. */
 export function claimWorkerCache(parallelIndex: number, env: NodeJS.ProcessEnv = process.env): VaultCache {
   let slot = 0
   while (held.has(slot)) slot++
   held.add(slot)
   const name = `e2e-vault-${runPort()}-${parallelIndex}${slot === 0 ? '' : `-${slot}`}`
+  const dir = path.join(VITE_ROOT, name)
+  seedVaultCache(dir)
   let released = false
   return {
-    env: { ...env, [VITE_CACHE_DIR_ENV]: path.join(VITE_ROOT, name) },
+    env: { ...env, [VITE_CACHE_DIR_ENV]: dir },
     release() {
       if (released) return
       released = true
