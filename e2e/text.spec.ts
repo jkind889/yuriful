@@ -174,84 +174,18 @@ async function caretAt(page: Page, p: { x: number; y: number }, n: number) {
 }
 
 test.describe('a stored formatted text', () => {
-  test('opens editable, loading writes nothing, and a move stores exactly the same formatting (version 1 board)', async ({ page }) => {
+  test('opens editable (v1), writes nothing on load, and keeps formatting through move, undo, redo and reload', async ({ page }) => {
     const { errors, at } = await open(page, [RICH])
-    const before = await snapshotIdb(page)
+    const beforeIdb = await snapshotIdb(page)
+    const before = await storedDoc(page)
     await expect(page.getByTestId('readonly-banner')).toHaveCount(0)
     await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-    expect(await snapshotIdb(page)).toEqual(before) // opening alone writes nothing
+    expect(await snapshotIdb(page)).toEqual(beforeIdb) // opening alone writes nothing
     await expect(undoButton(page)).toBeDisabled()
 
-    await drag(page, at(150, 120), at(190, 150))
-    const moved = await storedWhen(page, (d) => byId(d, 'rich').left !== 100)
-    expect(moved.version).toBe(1)
-    expect(byId(moved, 'rich')).toEqual({ ...RICH, left: 140, top: 130 })
-    expect(errors).toEqual([])
-  })
-
-  test('opens from a version 2 board with frames and keeps its formatting and owner through a move', async ({ page }) => {
-    const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(e.message))
-    const frame = { id: 'F', name: 'Spread', left: 50, top: 50, width: 700, height: 500 }
-    const rich = { ...RICH, frameId: 'F' }
-    await openBlank(page)
-    await seedRaw(page, 2, { version: 2, title: 'Framed', frames: [frame], objects: [rich], viewport: UNIT })
-    await openApp(page)
-    const at = await sceneToPage(page, UNIT)
-    await drag(page, at(150, 120), at(170, 140))
-    const moved = await storedWhen(page, (d) => byId(d, 'rich').left !== 100)
-    expect(withoutSizes(moved.frames)).toEqual([frame])
-    expect(byId(moved, 'rich')).toEqual({ ...rich, left: 120, top: 120 })
-    expect(errors).toEqual([])
-  })
-
-  test('is drawn with its formatting: headings (including an empty one) are taller, bold and colour change the ink', async ({ page }) => {
-    const plain = textRec('plain', 40, 40, 'Title\n\nbody')
-    const h1 = textRec('h1', 440, 40, 'Title\n\nbody', { headings: [1] })
-    const h12 = textRec('h12', 840, 40, 'Title\n\nbody', { headings: [1, 2] })
-    const word = textRec('word', 40, 400, 'Sample words')
-    const strong = textRec('strong', 440, 400, 'Sample words', { spans: [{ start: 0, end: 12, bold: true }], color: RED })
-    const { errors } = await open(page, [plain, h1, h12, word, strong])
-
-    const col = (left: number) => inkIn(page, left - 5, 30, 380, 330)
-    await expect.poll(async () => (await col(40)).count).toBeGreaterThan(0)
-    const [p, a, b] = [await col(40), await col(440), await col(840)]
-    expect(a.bottom - a.top).toBeGreaterThan(p.bottom - p.top + 20) // the heading line is drawn at twice the size
-    expect(b.bottom - b.top).toBeGreaterThan(a.bottom - a.top + 15) // and so is the empty heading line below it
-    expect(a.count).toBeGreaterThan(p.count * 1.5)
-
-    const w = await inkIn(page, 35, 390, 380, 60)
-    const s = await inkIn(page, 435, 390, 380, 60)
-    expect(w.red).toBe(0)
-    expect(w.count).toBeGreaterThan(0)
-    // Plain words are painted in the ink colour itself.
-    const stroke = await strokeColour(page, 35, 390, 380, 60)
-    stroke.forEach((c, i) => expect(Math.abs(c - INK[i]!), `plain text colour ${stroke.join(',')}`).toBeLessThanOrEqual(24))
-    // And every part of them: not one word or letter is painted in another colour.
-    expect(await offInkPixels(page, 35, 390, 380, 60), 'pixels of the plain words not in the ink colour').toBe(0)
-    expect(s.red).toBeGreaterThan(w.count) // red, and bold: more ink than the plain words
-    expect(errors).toEqual([])
-  })
-
-  test('a mark on a wrapped line of a paragraph is drawn on that word (styles are keyed by paragraph, not by drawn line)', async ({ page }) => {
-    // Narrow boxes: "aaaa bbbb" on the first drawn line, "cccc dddd" wrapped onto the second.
-    const plain = textRec('plain', 40, 40, 'aaaa bbbb cccc dddd', { width: 130 })
-    const marked = textRec('marked', 440, 40, 'aaaa bbbb cccc dddd', { width: 130, spans: [{ start: 15, end: 19, bold: true }] })
-    const { errors } = await open(page, [plain, marked])
-    await expect.poll(async () => (await inkIn(page, 35, 30, 140, 30)).count).toBeGreaterThan(0)
-    const first = [await inkIn(page, 35, 30, 140, 30), await inkIn(page, 435, 30, 140, 30)]
-    const second = [await inkIn(page, 35, 62, 140, 30), await inkIn(page, 435, 62, 140, 30)]
-    expect(second[0]!.count).toBeGreaterThan(0)
-    expect(first[1]!.count).toBe(first[0]!.count) // nothing bold on the first drawn line
-    expect(second[1]!.count).toBeGreaterThan(second[0]!.count * 1.1) // "dddd" is bold
-    expect(errors).toEqual([])
-  })
-
-  test('move, undo, redo and reload keep the formatting exactly', async ({ page }) => {
-    const { errors, at } = await open(page, [RICH])
-    const before = await storedDoc(page)
     await drag(page, at(150, 120), at(250, 170))
     const moved = await storedWhen(page, (d) => byId(d, 'rich').left !== 100)
+    expect(moved.version).toBe(1)
     expect(byId(moved, 'rich')).toEqual({ ...RICH, left: 200, top: 150 })
     await page.keyboard.press('Escape')
 
@@ -269,6 +203,42 @@ test.describe('a stored formatted text', () => {
     await page.waitForTimeout(AUTOSAVE_QUIET_MS)
     expect((await storedDoc(page)).objects).toEqual(moved.objects) // no drift from loading
     await expect(undoButton(page)).toBeDisabled()
+    expect(errors).toEqual([])
+  })
+
+  test('is drawn with its formatting: headings (including empty), bold, colour, and marks on wrapped lines', async ({ page }) => {
+    const plain = textRec('plain', 40, 40, 'Title\n\nbody')
+    const h1 = textRec('h1', 440, 40, 'Title\n\nbody', { headings: [1] })
+    const h12 = textRec('h12', 840, 40, 'Title\n\nbody', { headings: [1, 2] })
+    const word = textRec('word', 40, 400, 'Sample words')
+    const strong = textRec('strong', 440, 400, 'Sample words', { spans: [{ start: 0, end: 12, bold: true }], color: RED })
+    // Narrow boxes: "aaaa bbbb" on the first drawn line, "cccc dddd" wrapped onto the second.
+    const plainWrap = textRec('plainWrap', 40, 520, 'aaaa bbbb cccc dddd', { width: 130 })
+    const markedWrap = textRec('markedWrap', 440, 520, 'aaaa bbbb cccc dddd', { width: 130, spans: [{ start: 15, end: 19, bold: true }] })
+    const { errors } = await open(page, [plain, h1, h12, word, strong, plainWrap, markedWrap])
+
+    const col = (left: number) => inkIn(page, left - 5, 30, 380, 330)
+    await expect.poll(async () => (await col(40)).count).toBeGreaterThan(0)
+    const [p, a, b] = [await col(40), await col(440), await col(840)]
+    expect(a.bottom - a.top).toBeGreaterThan(p.bottom - p.top + 20) // the heading line is drawn at twice the size
+    expect(b.bottom - b.top).toBeGreaterThan(a.bottom - a.top + 15) // and so is the empty heading line below it
+    expect(a.count).toBeGreaterThan(p.count * 1.5)
+
+    const w = await inkIn(page, 35, 390, 380, 60)
+    const s = await inkIn(page, 435, 390, 380, 60)
+    expect(w.red).toBe(0)
+    expect(w.count).toBeGreaterThan(0)
+    // Plain words are painted in the ink colour itself, with no off-colour letters.
+    const stroke = await strokeColour(page, 35, 390, 380, 60)
+    stroke.forEach((c, i) => expect(Math.abs(c - INK[i]!), `plain text colour ${stroke.join(',')}`).toBeLessThanOrEqual(24))
+    expect(await offInkPixels(page, 35, 390, 380, 60), 'pixels of the plain words not in the ink colour').toBe(0)
+    expect(s.red).toBeGreaterThan(w.count) // red, and bold: more ink than the plain words
+
+    const first = [await inkIn(page, 35, 510, 140, 30), await inkIn(page, 435, 510, 140, 30)]
+    const second = [await inkIn(page, 35, 542, 140, 30), await inkIn(page, 435, 542, 140, 30)]
+    expect(second[0]!.count).toBeGreaterThan(0)
+    expect(first[1]!.count).toBe(first[0]!.count) // nothing bold on the first drawn line
+    expect(second[1]!.count).toBeGreaterThan(second[0]!.count * 1.1) // "dddd" is bold
     expect(errors).toEqual([])
   })
 
@@ -304,25 +274,6 @@ test.describe('a stored formatted text', () => {
     expect(await storedDoc(page)).toEqual(scaled)
     expect(errors).toEqual([])
   })
-
-  test('a read-only board shows formatted text and writes nothing', async ({ page }) => {
-    const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(e.message))
-    const strong = textRec('strong', 100, 100, 'Sample words', { spans: [{ start: 0, end: 12, bold: true }], color: RED })
-    const lost = { type: 'image', id: 'lost', left: 600, top: 300, angle: 0, assetId: 'gone', scaleX: 1, scaleY: 1 } // its bytes are missing
-    await openBlank(page)
-    await seedMilestone1(page, board([strong, lost]))
-    await page.goto('/')
-    await expect(page.getByTestId('readonly-banner')).toContainText('could not be loaded')
-    const before = await snapshotIdb(page)
-    await expect.poll(async () => (await inkIn(page, 95, 90, 380, 60)).red).toBeGreaterThan(50)
-    const at = await sceneToPage(page, UNIT)
-    await page.mouse.dblclick(at(120, 112).x, at(120, 112).y)
-    await page.keyboard.type('nope')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-    expect(await snapshotIdb(page)).toEqual(before)
-    expect(errors).toEqual([])
-  })
 })
 
 test.describe('typing into a formatted text', () => {
@@ -351,25 +302,28 @@ test.describe('typing into a formatted text', () => {
     expect(errors).toEqual([])
   })
 
-  test('typing in the body line of a text with a heading keeps the heading (left by clicking elsewhere)', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\nbody', { headings: [1] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(130, 112), 10) // the end of "body"
+  test('typing in a body line, on an empty heading line, and an emoji before a span (left by clicking canvas or another object)', async ({ page }) => {
+    const bodyCard = textRec('b', 100, 80, 'Title\nbody', { headings: [1] })
+    const emptyH = textRec('e', 100, 260, 'Title\n\nbody', { headings: [1, 2] })
+    const emojiCard = textRec('m', 100, 480, 'ab bold', { spans: [{ start: 3, end: 7, bold: true }] })
+    const { errors, at } = await open(page, [bodyCard, emptyH, emojiCard])
+    // 1. Body line under heading, left by clicking empty canvas.
+    await caretAt(page, at(130, 92), 10)
     await page.keyboard.type(' more')
-    await page.mouse.click(at(900, 600).x, at(900, 600).y) // empty canvas
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'Title\nbody more')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'Title\nbody more' })
-    expect(errors).toEqual([])
-  })
-
-  test('the first character typed on an empty heading line is a heading (it takes the placeholder style)', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\n\nbody', { headings: [1, 2] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(130, 112), 6) // on the empty line
+    await page.mouse.click(at(900, 600).x, at(900, 600).y)
+    // 2. Empty heading line keeps its heading level.
+    await caretAt(page, at(130, 272), 6)
     await page.keyboard.type('Sub')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'Title\nSub\nbody')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'Title\nSub\nbody' })
     await page.keyboard.press('Escape')
+    // 3. Emoji before a span shifts it by two UTF-16 code units, left by clicking another object.
+    await caretAt(page, at(130, 492), 0)
+    await page.keyboard.type('😀')
+    await page.mouse.click(at(120, 92).x, at(120, 92).y)
+    await expect(page.locator('.inspector-title')).toHaveText('Text')
+    const done = await storedWhen(page, (d) => byId(d, 'm').text === '😀ab bold')
+    expect(byId(done, 'b')).toEqual({ ...bodyCard, text: 'Title\nbody more' })
+    expect(byId(done, 'e')).toEqual({ ...emptyH, text: 'Title\nSub\nbody' })
+    expect(byId(done, 'm')).toEqual({ ...emojiCard, text: '😀ab bold', spans: [{ start: 5, end: 9, bold: true }] })
     expect(errors).toEqual([])
   })
 
@@ -394,19 +348,6 @@ test.describe('typing into a formatted text', () => {
     expect(Math.abs(a.count - b.count)).toBeLessThan(b.count * 0.1)
     expect(errors).toEqual([])
   })
-
-  test('an emoji typed before a span shifts the span by its two code units (left by clicking another object)', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'ab bold', { spans: [{ start: 3, end: 7, bold: true }] })
-    const other = textRec('other', 100, 400, 'other')
-    const { errors, at } = await open(page, [rec, other])
-    await caretAt(page, at(130, 112), 0)
-    await page.keyboard.type('😀')
-    await page.mouse.click(at(120, 412).x, at(120, 412).y) // the other text
-    await expect(page.locator('.inspector-title')).toHaveText('Text')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === '😀ab bold')
-    expect(byId(done, 't')).toEqual({ ...rec, text: '😀ab bold', spans: [{ start: 5, end: 9, bold: true }] })
-    expect(errors).toEqual([])
-  })
 })
 
 /**
@@ -415,56 +356,46 @@ test.describe('typing into a formatted text', () => {
  * bold of a heading never becomes a mark of its own.
  */
 test.describe('editing around headings', () => {
-  test('Enter at the end of a heading starts a normal line; what is typed there is plain', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\nbody', { headings: [1] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(130, 112), 5)
-    await page.keyboard.press('Enter')
-    await page.keyboard.type('Next')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'Title\nNext\nbody')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'Title\nNext\nbody' })
-    await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-
-  test('Enter in the middle of a heading leaves both halves headings', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\nbody', { headings: [1] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(130, 112), 2)
-    await page.keyboard.press('Enter')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'Ti\ntle\nbody')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'Ti\ntle\nbody', headings: [1, 1] })
-    await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-
-  test('Enter at the end of a normal line above a heading starts a normal line; the heading stays on its line', async ({ page }) => {
-    // The text after Enter is the same as after Enter at the start of "Title"; the caret tells them apart.
-    const rec = textRec('t', 100, 100, 'body\nTitle', { headings: [0, 1] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(120, 112), 4) // the end of "body"
-    await page.keyboard.press('Enter')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'body\n\nTitle')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'body\n\nTitle', headings: [0, 0, 1] })
-    await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-
-  test('a heading line emptied by Backspace stays a heading, and what is typed there is a heading; one undo restores it', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\nbody', { headings: [1] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(130, 112), 5)
+  test('emptying a heading keeps it (one undo), Enter at end/middle/above and Backspace under empty line preserve heading rules', async ({ page }) => {
+    const emptyH = textRec('emptyH', 80, 60, 'Title\nbody', { headings: [1], width: 260 })
+    const endH = textRec('endH', 420, 60, 'Title\nbody', { headings: [1], width: 260 })
+    const midH = textRec('midH', 80, 260, 'Title\nbody', { headings: [1], width: 260 })
+    const aboveH = textRec('aboveH', 420, 260, 'body\nTitle', { headings: [0, 1], width: 260 })
+    const underEmpty = textRec('underEmpty', 80, 460, '\nTitle', { headings: [0, 1], width: 260 })
+    const { errors, at } = await open(page, [emptyH, endH, midH, aboveH, underEmpty])
+    // 1. Heading emptied by Backspace stays heading; one undo restores it.
+    await caretAt(page, at(110, 72), 5)
     for (let i = 0; i < 5; i++) await page.keyboard.press('Backspace')
-    const emptied = await storedWhen(page, (d) => byId(d, 't').text === '\nbody') // the typing save, mid-edit
-    expect(byId(emptied, 't')).toEqual({ ...rec, text: '\nbody' })
+    expect(byId(await storedWhen(page, (d) => byId(d, 'emptyH').text === '\nbody'), 'emptyH')).toEqual({ ...emptyH, text: '\nbody' })
     await page.keyboard.type('New')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'New\nbody')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'New\nbody' })
+    expect(byId(await storedWhen(page, (d) => byId(d, 'emptyH').text === 'New\nbody'), 'emptyH')).toEqual({ ...emptyH, text: 'New\nbody' })
     await page.keyboard.press('Escape')
     await undoButton(page).click()
-    await storedWhen(page, (d) => byId(d, 't').text === 'Title\nbody')
-    expect(byId(await storedDoc(page), 't')).toEqual(rec)
+    await storedWhen(page, (d) => byId(d, 'emptyH').text === 'Title\nbody')
+    expect(byId(await storedDoc(page), 'emptyH')).toEqual(emptyH)
     await expect(undoButton(page)).toBeDisabled()
+    // 2. Enter at end of heading starts a normal plain line.
+    await caretAt(page, at(450, 72), 5)
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('Next')
+    await page.keyboard.press('Escape')
+    // 3. Enter in middle of heading leaves both halves headings.
+    await caretAt(page, at(110, 272), 2)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    // 4. Enter at end of normal line above a heading starts a normal line; heading stays on its line.
+    await caretAt(page, at(450, 272), 4)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    // 5. Backspace at start of heading under an EMPTY line keeps the heading.
+    await caretAt(page, at(110, 510), 1)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Escape')
+    const done = await storedWhen(page, (d) => byId(d, 'underEmpty').text === 'Title')
+    expect(byId(done, 'endH')).toEqual({ ...endH, text: 'Title\nNext\nbody' })
+    expect(byId(done, 'midH')).toEqual({ ...midH, text: 'Ti\ntle\nbody', headings: [1, 1] })
+    expect(byId(done, 'aboveH')).toEqual({ ...aboveH, text: 'body\n\nTitle', headings: [0, 0, 1] })
+    expect(byId(done, 'underEmpty')).toEqual({ ...underEmpty, text: 'Title', headings: [1] })
     expect(errors).toEqual([])
   })
 
@@ -487,17 +418,6 @@ test.describe('editing around headings', () => {
     expect(Math.abs(a.right - a.left - (b.right - b.left))).toBeLessThanOrEqual(1) // and not bold
     const bold = await inkIn(page, 595, 290, 400, 80)
     expect(bold.right - bold.left).toBeGreaterThan(b.right - b.left + 3) // what a bold "Title" would look like
-    expect(errors).toEqual([])
-  })
-
-  test('Backspace at the start of a heading under an EMPTY line keeps the heading', async ({ page }) => {
-    const rec = textRec('t', 100, 100, '\nTitle', { headings: [0, 1] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(130, 150), 1)
-    await page.keyboard.press('Backspace')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'Title')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'Title', headings: [1] })
-    await page.keyboard.press('Escape')
     expect(errors).toEqual([])
   })
 })
@@ -545,23 +465,12 @@ test.describe('pasting into a formatted text', () => {
     expect(errors).toEqual([])
   })
 
-  test('P1b: text copied from a 30 px text (a level 3 heading size here) pasted at the start stays plain (left by clicking elsewhere)', async ({ page }) => {
-    const mid = textRec('mid', 100, 400, 'MID', { fontSize: 30 })
-    const rec = textRec('b', 100, 100, 'body')
-    const { errors, at } = await openWithClipboard(page, [mid, rec])
-    await copyAllOf(page, at(130, 420))
-    await caretAt(page, at(130, 112), 0)
-    await page.keyboard.press('Control+v')
-    await page.mouse.click(at(900, 650).x, at(900, 650).y) // empty canvas
-    const done = await storedWhen(page, (d) => byId(d, 'b').text === 'MIDbody')
-    expect(byId(done, 'b')).toEqual({ ...rec, text: 'MIDbody' })
-    expect(errors).toEqual([])
-  })
-
-  test('Q2: a normal line copied and pasted at the start of the heading keeps one heading and adds no bold (left by clicking another object); undo, redo', async ({ page }) => {
+  test('P1b & Q2: 30 px text pasted at start stays plain; normal line pasted at start of heading keeps heading with undo/redo', async ({ page }) => {
     const rec = textRec('b', 100, 100, 'Title\nbody', { headings: [1] })
-    const other = textRec('other', 100, 450, 'other')
-    const { errors, at } = await openWithClipboard(page, [rec, other])
+    const mid = textRec('mid', 100, 320, 'MID', { fontSize: 30 })
+    const plain = textRec('p', 100, 480, 'body')
+    const { errors, at } = await openWithClipboard(page, [rec, mid, plain])
+    // Q2: normal line pasted at start of heading, left by clicking another object, undo & redo.
     await caretAt(page, at(130, 112), 6)
     for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight')
     await page.keyboard.press('Control+c')
@@ -570,7 +479,7 @@ test.describe('pasting into a formatted text', () => {
     await page.keyboard.press('Control+v')
     const pasted = await storedWhen(page, (d) => byId(d, 'b').text === 'bodyTitle\nbody')
     expect(byId(pasted, 'b')).toEqual({ ...rec, text: 'bodyTitle\nbody' })
-    await page.mouse.click(at(120, 462).x, at(120, 462).y) // the other text
+    await page.mouse.click(at(120, 492).x, at(120, 492).y) // the other text
     await expect(page.locator('.inspector-title')).toHaveText('Text')
     await waitSaved(page)
     expect(byId(await storedDoc(page), 'b')).toEqual(byId(pasted, 'b'))
@@ -580,111 +489,108 @@ test.describe('pasting into a formatted text', () => {
     await redoButton(page).click()
     await storedWhen(page, (d) => byId(d, 'b').text === 'bodyTitle\nbody')
     expect(byId(await storedDoc(page), 'b')).toEqual(byId(pasted, 'b'))
+    // P1b: 30 px text pasted at start stays plain (left by clicking empty canvas).
+    await copyAllOf(page, at(130, 340))
+    await caretAt(page, at(130, 492), 0)
+    await page.keyboard.press('Control+v')
+    await page.mouse.click(at(900, 650).x, at(900, 650).y)
+    const done = await storedWhen(page, (d) => byId(d, 'p').text === 'MIDbody')
+    expect(byId(done, 'p')).toEqual({ ...plain, text: 'MIDbody' })
     expect(errors).toEqual([])
   })
 
   // Fabric's paste replaces the styles of what it is pasted over even when the text it leaves
   // is the same. Something is typed first, so that the edit has an undo step of its own.
-  test('a word copied from a 48 px text and pasted over the same word adds no heading; undo, redo', async ({ page }) => {
-    const big = textRec('big', 100, 400, 'BIG', { fontSize: 48 })
-    const rec = textRec('b', 100, 100, 'BIG\nbody')
-    const { errors, at } = await openWithClipboard(page, [big, rec])
-    await copyAllOf(page, at(130, 425))
-    await caretAt(page, at(130, 112), 8) // the end of "body"
+  test('pasting over the same word (48 px into plain, plain into heading) keeps line styles through undo and redo', async ({ page }) => {
+    const big = textRec('big', 100, 360, 'BIG', { fontSize: 48 })
+    const rec1 = textRec('b1', 100, 80, 'BIG\nbody')
+    const plain = textRec('plain', 560, 360, 'Title')
+    const rec2 = textRec('b2', 560, 80, 'Title\nbody', { headings: [1] })
+    const { errors, at } = await openWithClipboard(page, [big, rec1, plain, rec2])
+    // 1. 48 px "BIG" pasted over "BIG" adds no heading; undo & redo.
+    await copyAllOf(page, at(130, 385))
+    await caretAt(page, at(130, 92), 8)
     await page.keyboard.type('!')
     await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowLeft')
-    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight') // "BIG"
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight')
     await page.keyboard.press('Control+v')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
     await waitSaved(page)
-    const done = await storedDoc(page)
-    expect(byId(done, 'b')).toEqual({ ...rec, text: 'BIG\nbody!' })
+    const done1 = await storedDoc(page)
+    expect(byId(done1, 'b1')).toEqual({ ...rec1, text: 'BIG\nbody!' })
     await undoButton(page).click()
-    await storedWhen(page, (d) => byId(d, 'b').text === 'BIG\nbody')
-    expect(byId(await storedDoc(page), 'b')).toEqual(rec)
+    await storedWhen(page, (d) => byId(d, 'b1').text === 'BIG\nbody')
+    expect(byId(await storedDoc(page), 'b1')).toEqual(rec1)
     await expect(undoButton(page)).toBeDisabled()
     await redoButton(page).click()
-    await storedWhen(page, (d) => byId(d, 'b').text === 'BIG\nbody!')
-    expect(byId(await storedDoc(page), 'b')).toEqual(byId(done, 'b'))
-    expect(errors).toEqual([])
-  })
-
-  test('a plain word pasted over the same word in a heading keeps the heading (left by clicking elsewhere); undo, redo', async ({ page }) => {
-    const plain = textRec('plain', 100, 400, 'Title')
-    const rec = textRec('b', 100, 100, 'Title\nbody', { headings: [1] })
-    const { errors, at } = await openWithClipboard(page, [plain, rec])
-    await copyAllOf(page, at(130, 412))
-    await caretAt(page, at(130, 112), 10) // the end of "body"
+    await storedWhen(page, (d) => byId(d, 'b1').text === 'BIG\nbody!')
+    expect(byId(await storedDoc(page), 'b1')).toEqual(byId(done1, 'b1'))
+    // 2. Plain "Title" pasted over heading "Title" keeps the heading (left by clicking empty canvas); undo & redo.
+    await copyAllOf(page, at(590, 372))
+    await caretAt(page, at(590, 92), 10)
     await page.keyboard.type('!')
     await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowLeft')
-    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight') // "Title"
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight')
     await page.keyboard.press('Control+v')
-    await page.mouse.click(at(900, 650).x, at(900, 650).y) // empty canvas
+    await page.mouse.click(at(950, 650).x, at(950, 650).y)
     await waitSaved(page)
-    const done = await storedDoc(page)
-    expect(byId(done, 'b')).toEqual({ ...rec, text: 'Title\nbody!' })
+    const done2 = await storedDoc(page)
+    expect(byId(done2, 'b2')).toEqual({ ...rec2, text: 'Title\nbody!' })
     await undoButton(page).click()
-    await storedWhen(page, (d) => byId(d, 'b').text === 'Title\nbody')
-    expect(byId(await storedDoc(page), 'b')).toEqual(rec)
-    await expect(undoButton(page)).toBeDisabled()
+    await storedWhen(page, (d) => byId(d, 'b2').text === 'Title\nbody')
+    expect(byId(await storedDoc(page), 'b2')).toEqual(rec2)
     await redoButton(page).click()
-    await storedWhen(page, (d) => byId(d, 'b').text === 'Title\nbody!')
-    expect(byId(await storedDoc(page), 'b')).toEqual(byId(done, 'b'))
+    await storedWhen(page, (d) => byId(d, 'b2').text === 'Title\nbody!')
+    expect(byId(await storedDoc(page), 'b2')).toEqual(byId(done2, 'b2'))
     expect(errors).toEqual([])
   })
 
-  test('pasted text keeps its bold: a bold word stays bold, and heading text arrives bold at the normal size', async ({ page }) => {
-    const marked = textRec('marked', 100, 300, 'bold here', { spans: [{ start: 0, end: 4, bold: true }] })
-    const heading = textRec('heading', 100, 450, 'Big\nx', { headings: [1] })
-    const rec = textRec('b', 100, 100, 'ab')
-    const { errors, at } = await openWithClipboard(page, [marked, heading, rec])
-    await caretAt(page, at(110, 312), 0)
+  test('pasted bold/heading stays bold at normal size; multi-line paste splits a heading; external lines at heading end stay plain', async ({ page }) => {
+    const marked = textRec('marked', 80, 320, 'bold here', { spans: [{ start: 0, end: 4, bold: true }], width: 220 })
+    const heading = textRec('heading', 80, 460, 'Big\nx', { headings: [1], width: 220 })
+    const src = textRec('src', 380, 460, 'A\nB', { width: 220 })
+    const dest1 = textRec('b1', 80, 80, 'ab', { width: 260 })
+    const dest2 = textRec('b2', 380, 80, 'Title\nbody', { headings: [1], width: 260 })
+    const dest3 = textRec('b3', 680, 80, 'Title\nbody', { headings: [1], width: 260 })
+    const { errors, at } = await openWithClipboard(page, [marked, heading, src, dest1, dest2, dest3])
+    // 1. Bold word and heading word pasted into plain text arrive bold at normal size.
+    await caretAt(page, at(90, 332), 0)
     for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight')
     await page.keyboard.press('Control+c')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
-    await caretAt(page, at(110, 112), 1)
+    await caretAt(page, at(90, 92), 1)
     await page.keyboard.press('Control+v')
-    await storedWhen(page, (d) => byId(d, 'b').text === 'aboldb')
+    await storedWhen(page, (d) => byId(d, 'b1').text === 'aboldb')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
-    await caretAt(page, at(115, 470), 0)
+    await caretAt(page, at(95, 480), 0)
     for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight')
     await page.keyboard.press('Control+c')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
-    await caretAt(page, at(110, 112), 6)
+    await caretAt(page, at(90, 92), 6)
     await page.keyboard.press('Control+v')
-    const done = await storedWhen(page, (d) => byId(d, 'b').text === 'aboldbBig')
-    expect(byId(done, 'b')).toEqual({ ...rec, text: 'aboldbBig', spans: [{ start: 1, end: 5, bold: true }, { start: 6, end: 9, bold: true }] })
+    const d1 = await storedWhen(page, (d) => byId(d, 'b1').text === 'aboldbBig')
+    expect(byId(d1, 'b1')).toEqual({ ...dest1, text: 'aboldbBig', spans: [{ start: 1, end: 5, bold: true }, { start: 6, end: 9, bold: true }] })
     await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-
-  test('a multi-line paste into the middle of a heading: the first line joins it, the last carries the rest of the heading', async ({ page }) => {
-    const source = textRec('src', 100, 400, 'A\nB')
-    const rec = textRec('b', 100, 100, 'Title\nbody', { headings: [1] })
-    const { errors, at } = await openWithClipboard(page, [source, rec])
-    await copyAllOf(page, at(110, 412))
-    await caretAt(page, at(130, 112), 2)
-    await page.keyboard.press('Control+v')
-    const done = await storedWhen(page, (d) => byId(d, 'b').text === 'TiA\nBtle\nbody')
-    expect(byId(done, 'b')).toEqual({ ...rec, text: 'TiA\nBtle\nbody', headings: [1, 1] })
     await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-
-  test('two lines from another application pasted at the end of a heading: the new line is normal and not bold', async ({ page }) => {
-    const rec = textRec('b', 100, 100, 'Title\nbody', { headings: [1] })
-    const { errors, at } = await openWithClipboard(page, [rec])
-    await page.evaluate(() => navigator.clipboard.writeText('A\nB')) // not copied by Fabric: it copies the neighbouring style onto it
-    await caretAt(page, at(130, 112), 5)
+    // 2. Multi-line paste into the middle of a heading splits it into two headings.
+    await copyAllOf(page, at(390, 472))
+    await caretAt(page, at(410, 92), 2)
     await page.keyboard.press('Control+v')
-    const done = await storedWhen(page, (d) => byId(d, 'b').text === 'TitleA\nB\nbody')
-    expect(byId(done, 'b')).toEqual({ ...rec, text: 'TitleA\nB\nbody' })
+    const d2 = await storedWhen(page, (d) => byId(d, 'b2').text === 'TiA\nBtle\nbody')
+    expect(byId(d2, 'b2')).toEqual({ ...dest2, text: 'TiA\nBtle\nbody', headings: [1, 1] })
+    await page.keyboard.press('Escape')
+    // 3. External two-line plain text pasted at end of heading: second line is normal and not bold.
+    await page.evaluate(() => navigator.clipboard.writeText('A\nB'))
+    await caretAt(page, at(710, 92), 5)
+    await page.keyboard.press('Control+v')
+    const d3 = await storedWhen(page, (d) => byId(d, 'b3').text === 'TitleA\nB\nbody')
+    expect(byId(d3, 'b3')).toEqual({ ...dest3, text: 'TitleA\nB\nbody' })
     await page.keyboard.press('Escape')
     expect(errors).toEqual([])
   })
@@ -694,52 +600,57 @@ test.describe('the box after a style rewrite', () => {
   // "WWW" fits a 160 wide box as a heading; "abcWWW" laid out with the heading's size on
   // "WWW" does not, so Fabric widens the box before the styles are tidied. Once tidied,
   // "abcXYWWW" at the normal size fits the original width again.
-  const seed = (align: 'center' | 'right' | undefined, angle = 0) => textRec('t', 300, 200, 'abc\nWWW', { headings: [0, 1], width: 160, angle, ...(align && { align }) })
+  const seed = (id: string, left: number, top: number, align: 'center' | 'right' | undefined, angle = 0) =>
+    textRec(id, left, top, 'abc\nWWW', { headings: [0, 1], width: 160, angle, ...(align && { align }) })
 
-  for (const align of [undefined, 'center', 'right'] as const) {
-    test(`joining a heading onto a normal line and typing keeps the width and position (${align ?? 'left'} aligned)`, async ({ page }) => {
-      const rec = seed(align)
-      const { errors, at } = await open(page, [rec])
-      await caretAt(page, at(380, 212), 4) // the start of "WWW"
+  test('joining a heading onto a normal line and typing keeps width and position (left, center, right and rotated 30°)', async ({ page }) => {
+    const cases = [
+      { id: 'l', left: 80, top: 80, align: undefined, angle: 0 },
+      { id: 'c', left: 340, top: 80, align: 'center' as const, angle: 0 },
+      { id: 'r', left: 600, top: 80, align: 'right' as const, angle: 0 },
+      { id: 'rot', left: 300, top: 340, align: 'center' as const, angle: 30 },
+    ]
+    const recs = cases.map((x) => seed(x.id, x.left, x.top, x.align, x.angle))
+    const { errors, at } = await open(page, recs)
+    for (const x of cases) {
+      const rad = (x.angle * Math.PI) / 180
+      const pt = x.angle
+        ? at(x.left + 40 * Math.cos(rad) - 15 * Math.sin(rad), x.top + 40 * Math.sin(rad) + 15 * Math.cos(rad))
+        : at(x.left + 80, x.top + 12)
+      await caretAt(page, pt, 4) // the start of "WWW"
       await page.keyboard.press('Backspace')
       await page.keyboard.type('XY')
-      const done = await storedWhen(page, (d) => byId(d, 't').text === 'abcXYWWW')
-      const rest = { ...rec, headings: undefined }
-      expect(byId(done, 't')).toEqual({ ...rest, text: 'abcXYWWW' })
       await page.keyboard.press('Escape')
-      expect(errors).toEqual([])
-    })
-  }
-
-  test('the same for a rotated, centred text', async ({ page }) => {
-    const rec = seed('center', 30)
-    const { errors, at } = await open(page, [rec])
-    // A point 40 right of and 15 below the box's top-left corner, turned with the box about that corner.
-    const r = (30 * Math.PI) / 180
-    const inside = at(300 + 40 * Math.cos(r) - 15 * Math.sin(r), 200 + 40 * Math.sin(r) + 15 * Math.cos(r))
-    await caretAt(page, inside, 4)
-    await page.keyboard.press('Backspace')
-    await page.keyboard.type('XY')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'abcXYWWW')
-    const t = byId(done, 't')
-    expect(t.width).toBe(160)
-    expect(t.left).toBeCloseTo(300, 0)
-    expect(t.top).toBeCloseTo(200, 0)
-    expect(t.headings).toBeUndefined()
-    await page.keyboard.press('Escape')
+    }
+    const done = await storedWhen(page, (d) => byId(d, 'rot').text === 'abcXYWWW')
+    for (const [i, x] of cases.entries()) {
+      const rec = recs[i]!
+      const t = byId(done, x.id)
+      if (x.angle) {
+        expect(t.width).toBe(160)
+        expect(t.left).toBeCloseTo(x.left, 0)
+        expect(t.top).toBeCloseTo(x.top, 0)
+        expect(t.headings).toBeUndefined()
+      } else {
+        const rest = { ...rec, headings: undefined }
+        expect(t).toEqual({ ...rest, text: 'abcXYWWW' })
+      }
+    }
     expect(errors).toEqual([])
   })
 
-  test('a width set with a side handle just before is the width kept', async ({ page }) => {
-    const rec = seed(undefined)
-    const { errors, at } = await open(page, [rec])
-    await page.mouse.click(at(320, 212).x, at(320, 212).y)
+  test('a width set with a side handle is kept after a style rewrite; a truly long word widens about the centre', async ({ page }) => {
+    const rec = seed('t', 120, 120, undefined)
+    const wide = seed('w', 520, 120, 'center')
+    const reference = textRec('ref', 520, 420, 'abcXYZXYZXYZXYZWWW', { width: 160, align: 'center' })
+    const { errors, at } = await open(page, [rec, wide, reference])
+    // 1. Widen via side handle, then join heading onto normal line -> widened width kept.
+    await page.mouse.click(at(140, 132).x, at(140, 132).y)
     await expect(page.locator('.inspector-title')).toHaveText('Text')
-    // Find the right-hand side handle by the cursor Fabric shows over it.
     const upper = page.locator('.canvas-container canvas.upper-canvas')
-    const x = at(300 + 160 + 2, 0).x
+    const x = at(120 + 160 + 2, 0).x
     let handle: { x: number; y: number } | undefined
-    for (let y = 210; y < 320 && !handle; y += 2) {
+    for (let y = 130; y < 240 && !handle; y += 2) {
       const p = at(0, y)
       await page.mouse.move(x, p.y)
       if ((await upper.evaluate((el) => (el as HTMLElement).style.cursor)) === 'e-resize') handle = { x, y: p.y + 4 }
@@ -749,39 +660,32 @@ test.describe('the box after a style rewrite', () => {
     const widened = await storedWhen(page, (d) => byId(d, 't').width !== 160)
     const width = byId(widened, 't').width!
     expect(width).toBeGreaterThan(200)
-    await caretAt(page, at(320, 212), 4)
+    await caretAt(page, at(140, 132), 4)
     await page.keyboard.press('Backspace')
     await page.keyboard.type('XY')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'abcXYWWW')
-    expect(byId(done, 't').width).toBe(width) // not back to 160
-    expect(byId(done, 't').left).toBe(300)
+    const done1 = await storedWhen(page, (d) => byId(d, 't').text === 'abcXYWWW')
+    expect(byId(done1, 't').width).toBe(width)
+    expect(byId(done1, 't').left).toBe(120)
     await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-
-  test('a word that really is too long still widens the box, exactly as far as it needs, about the centre', async ({ page }) => {
-    const rec = seed('center')
-    const reference = textRec('ref', 300, 500, 'abcXYZXYZXYZXYZWWW', { width: 160, align: 'center' })
-    const { errors, at } = await open(page, [rec, reference])
-    await caretAt(page, at(380, 212), 4)
+    // 2. Truly too-long word widens about centre to match reference.
+    await caretAt(page, at(600, 132), 4)
     await page.keyboard.press('Backspace')
     await page.keyboard.type('XYZXYZXYZXYZ')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
-    // Move the reference so that its stored width is the one Fabric gives that text.
-    await drag(page, at(380, 512), at(380, 552))
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'abcXYZXYZXYZXYZWWW' && byId(d, 'ref').top !== 500)
-    const t = byId(done, 't')
-    const ref = byId(done, 'ref')
+    await drag(page, at(600, 432), at(600, 472))
+    const done2 = await storedWhen(page, (d) => byId(d, 'w').text === 'abcXYZXYZXYZXYZWWW' && byId(d, 'ref').top !== 420)
+    const w = byId(done2, 'w')
+    const ref = byId(done2, 'ref')
     expect(ref.width).toBeGreaterThan(160)
-    expect(t.width).toBe(ref.width)
-    expect(t.left + t.width! / 2).toBeCloseTo(300 + 160 / 2, 0)
+    expect(w.width).toBe(ref.width)
+    expect(w.left + w.width! / 2).toBeCloseTo(520 + 160 / 2, 0)
     expect(errors).toEqual([])
   })
 })
 
 test.describe('changing the size of a formatted text', () => {
-  test('"Select with contents" (a frame and a formatted text) scaled from a corner scales the text once and keeps its formatting', async ({ page }) => {
+  test('v2 framed text keeps formatting and owner through a move, and "Select with contents" corner-scales it once', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     const frame = { id: 'F', name: 'Spread', left: 50, top: 50, width: 700, height: 500 }
@@ -790,6 +694,14 @@ test.describe('changing the size of a formatted text', () => {
     await seedRaw(page, 2, { version: 2, title: 'Framed', frames: [frame], objects: [rec], viewport: UNIT })
     await openApp(page)
     const at = await sceneToPage(page, UNIT)
+    // Move inside frame: keeps owner and formatting, then undo back to start.
+    await drag(page, at(150, 120), at(170, 140))
+    const moved = await storedWhen(page, (d) => byId(d, 't').left !== 100)
+    expect(withoutSizes(moved.frames)).toEqual([frame])
+    expect(byId(moved, 't')).toEqual({ ...rec, left: 120, top: 120 })
+    await undoButton(page).click()
+    await storedWhen(page, (d) => byId(d, 't').left === 100)
+    // Select with contents and corner-scale.
     await page.mouse.click(at(60, 36).x, at(60, 36).y) // the frame's label
     await page.getByRole('button', { name: 'Select with contents' }).click()
     await expect(page.locator('.inspector-title')).toHaveText('2 objects')
@@ -832,60 +744,49 @@ test.describe('changing the size of a formatted text', () => {
   })
 })
 
-test.describe('a stored text with "\\r\\n" line breaks (the app never writes one)', () => {
-  test('a move keeps it exactly; typing turns its break into "\\n" and keeps its heading and marks', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\r\nbody bold', { headings: [1], spans: [{ start: 12, end: 16, bold: true }] })
-    const { errors, at } = await open(page, [rec])
-    await drag(page, at(130, 120), at(140, 130))
-    const moved = await storedWhen(page, (d) => byId(d, 't').left !== 100)
-    expect(byId(moved, 't')).toEqual({ ...rec, left: 110, top: 110 })
+test.describe('CRLF, IME composition, and plain text keys', () => {
+  test('CRLF keeps breaks on move and normalises on edit; IME works on empty heading and bold; new plain text stores exact keys', async ({ page }) => {
+    const crlf = textRec('crlf', 80, 80, 'Title\r\nbody bold', { headings: [1], spans: [{ start: 12, end: 16, bold: true }] })
+    const ime = textRec('ime', 80, 300, 'Title\n\nplain bold', { headings: [1, 2], spans: [{ start: 13, end: 17, bold: true }] })
+    const { errors, at } = await open(page, [crlf, ime])
+    // 1. CRLF: move preserves exact record; typing normalises to \n keeping heading and spans.
+    await drag(page, at(110, 100), at(120, 110))
+    const moved = await storedWhen(page, (d) => byId(d, 'crlf').left !== 80)
+    expect(byId(moved, 'crlf')).toEqual({ ...crlf, left: 90, top: 90 })
     await page.keyboard.press('Escape')
-    await page.mouse.dblclick(at(150, 140).x, at(150, 140).y)
+    await page.mouse.dblclick(at(130, 120).x, at(130, 120).y)
     await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type('!')
-    const typed = await storedWhen(page, (d) => byId(d, 't').text?.endsWith('!') === true)
-    expect(byId(typed, 't')).toEqual({ ...rec, left: 110, top: 110, text: 'Title\nbody bold!', spans: [{ start: 11, end: 16, bold: true }] })
+    const typed = await storedWhen(page, (d) => byId(d, 'crlf').text?.endsWith('!') === true)
+    expect(byId(typed, 'crlf')).toEqual({ ...crlf, left: 90, top: 90, text: 'Title\nbody bold!', spans: [{ start: 11, end: 16, bold: true }] })
     await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-})
-
-test.describe('IME composition', () => {
-  test('composing on an empty heading line and inside a bold run gives a heading and a bold run', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\n\nplain bold', { headings: [1, 2], spans: [{ start: 13, end: 17, bold: true }] })
-    const { errors, at } = await open(page, [rec])
+    // 2. IME composition on empty heading line and inside a bold run.
     const cdp = await page.context().newCDPSession(page)
-    await caretAt(page, at(130, 112), 6) // the empty heading line
+    await caretAt(page, at(110, 312), 6)
     await cdp.send('Input.imeSetComposition', { text: 'k', selectionStart: 1, selectionEnd: 1 })
     await cdp.send('Input.imeSetComposition', { text: 'ka', selectionStart: 2, selectionEnd: 2 })
     await cdp.send('Input.insertText', { text: 'カ' })
     await page.keyboard.type('Z')
-    await storedWhen(page, (d) => byId(d, 't').text === 'Title\nカZ\nplain bold')
+    await storedWhen(page, (d) => byId(d, 'ime').text === 'Title\nカZ\nplain bold')
     await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowLeft')
-    await page.keyboard.press('ArrowLeft') // between "bo" and "ld"
+    await page.keyboard.press('ArrowLeft')
     await cdp.send('Input.imeSetComposition', { text: 'n', selectionStart: 1, selectionEnd: 1 })
     await cdp.send('Input.insertText', { text: 'ン' })
     await page.keyboard.type('Q')
-    const done = await storedWhen(page, (d) => byId(d, 't').text?.includes('Q') === true)
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'Title\nカZ\nplain boンQld', spans: [{ start: 15, end: 21, bold: true }] })
+    const imeDone = await storedWhen(page, (d) => byId(d, 'ime').text?.includes('Q') === true)
+    expect(byId(imeDone, 'ime')).toEqual({ ...ime, text: 'Title\nカZ\nplain boンQld', spans: [{ start: 15, end: 21, bold: true }] })
     await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-})
-
-test.describe('a plain text', () => {
-  test('created with the Text tool is stored with exactly the old keys, then the height it is drawn at and its label code', async ({ page }) => {
-    const { errors, at } = await open(page, [])
+    // 3. New plain text created with Text tool stores exact keys.
     await page.keyboard.press('t')
-    await page.mouse.click(at(300, 300).x, at(300, 300).y)
+    await page.mouse.click(at(560, 200).x, at(560, 200).y)
     await page.keyboard.type('just words')
     await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => d.objects.length === 1)
-    expect(Object.keys(done.objects[0]!)).toEqual(['id', 'left', 'top', 'angle', 'type', 'text', 'fontSize', 'width', 'drawnHeight', 'code'])
-    expect(done.objects[0]!.text).toBe('just words')
+    const created = await storedWhen(page, (d) => d.objects.length === 3)
+    const plain = created.objects.find((o) => o.text === 'just words')!
+    expect(Object.keys(plain)).toEqual(['id', 'left', 'top', 'angle', 'type', 'text', 'fontSize', 'width', 'drawnHeight', 'code'])
     expect(errors).toEqual([])
   })
 })

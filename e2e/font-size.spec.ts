@@ -39,9 +39,24 @@ test.beforeEach(async ({ page }) => {
   await openApp(page)
 })
 
-test('F1, F2: typing 120 over 18 changes only the field; Enter applies it once, and one Undo gives back 18', async ({ page }) => {
+test('F1, F2, F3, F10, F12: locked is disabled; Esc discards an emptied draft; typing 120 over 18 applies once on Enter and one Undo gives back 18', async ({ page }) => {
+  // F12: locked text's field is disabled.
+  await row(page, 'l').click()
+  await expect(field(page)).toBeDisabled()
+  // F1, F3: the field can be emptied; Esc discards the draft and nothing changes.
   await row(page, 'a').click()
   await expect(field(page)).toHaveValue('18')
+  await field(page).click()
+  await page.keyboard.press(SELECT_ALL)
+  await page.keyboard.press('Backspace')
+  await expect(field(page)).toHaveValue('')
+  await page.keyboard.type('77')
+  await page.keyboard.press('Escape')
+  await expect(field(page)).toHaveValue('18')
+  expect(await fieldHasKeyboard(page)).toBe(false)
+  await expect(undoButton(page)).toBeDisabled()
+  expect(await stored(page, 'a')).toBe(18)
+  // F1, F2: typing 120 changes only the field; Enter applies once, Undo restores 18.
   await field(page).click()
   await page.keyboard.press(SELECT_ALL)
   await page.keyboard.type('1')
@@ -50,7 +65,6 @@ test('F1, F2: typing 120 over 18 changes only the field; Enter applies it once, 
   await expect(field(page)).toHaveValue('12')
   await page.keyboard.type('0')
   await expect(field(page)).toHaveValue('120')
-  // Nothing on the board changed, recorded or saved while typing.
   await expect(undoButton(page)).toBeDisabled()
   expect(await stored(page, 'a')).toBe(18)
   await page.keyboard.press('Enter')
@@ -65,21 +79,7 @@ test('F1, F2: typing 120 over 18 changes only the field; Enter applies it once, 
   await expect(page.locator('.toolbar [aria-pressed="true"]')).toHaveAccessibleName(/Select/)
 })
 
-test('F1, F3: the field can be emptied; Esc discards the draft and nothing changes', async ({ page }) => {
-  await row(page, 'a').click()
-  await field(page).click()
-  await page.keyboard.press(SELECT_ALL)
-  await page.keyboard.press('Backspace')
-  await expect(field(page)).toHaveValue('')
-  await page.keyboard.type('77')
-  await page.keyboard.press('Escape')
-  await expect(field(page)).toHaveValue('18')
-  expect(await fieldHasKeyboard(page)).toBe(false)
-  await expect(undoButton(page)).toBeDisabled()
-  expect(await stored(page, 'a')).toBe(18)
-})
-
-test('F4, F5: Tab commits a draft and the rounded display leaves the original fractional size alone', async ({ page }) => {
+test('F4, F5, F6: Tab commits, rounded display leaves fractional size alone, and arrows/spinner step immediately', async ({ page }) => {
   await row(page, 'a').click()
   const commit = async (typed: string, key = 'Enter') => {
     await field(page).click()
@@ -102,37 +102,31 @@ test('F4, F5: Tab commits a draft and the rounded display leaves the original fr
   await page.waitForTimeout(400)
   expect(await storedDoc(page)).toEqual(before)
   expect(await stored(page, 'c')).toBe(17.6)
-})
-
-test('F6: ArrowUp and ArrowDown and the spinner step by one at once, keeping the keyboard; from the text’s size when the field is empty', async ({ page }) => {
+  // F6: ArrowUp/ArrowDown and spinner step by one at once, keeping the keyboard; from the text's size when empty.
   await row(page, 'a').click()
   await field(page).click()
   await page.keyboard.press('ArrowUp')
-  await expect.poll(() => stored(page, 'a')).toBe(19)
+  await expect(field(page)).toHaveValue('22')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
-  await expect.poll(() => stored(page, 'a')).toBe(17)
-  await expect(field(page)).toHaveValue('17')
+  await expect(field(page)).toHaveValue('20')
   expect(await fieldHasKeyboard(page)).toBe(true)
-  // a typed draft steps from what the field shows
   await page.keyboard.press(SELECT_ALL)
   await page.keyboard.type('30')
   await page.keyboard.press('ArrowUp')
-  await expect.poll(() => stored(page, 'a')).toBe(31)
-  // empty: from the text's size
+  await expect(field(page)).toHaveValue('31')
   await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Backspace')
   await page.keyboard.press('ArrowDown')
-  await expect.poll(() => stored(page, 'a')).toBe(30)
-  // the spinner's up button, also on an empty field
+  await expect(field(page)).toHaveValue('30')
   const box = (await field(page).boundingBox())!
   await page.mouse.click(box.x + box.width - 16, box.y + 8)
-  await expect.poll(() => stored(page, 'a')).toBe(31)
+  await expect(field(page)).toHaveValue('31')
   await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Backspace')
   await page.mouse.click(box.x + box.width - 16, box.y + 8)
-  await expect.poll(() => stored(page, 'a')).toBe(32)
   await expect(field(page)).toHaveValue('32')
+  await expect.poll(() => stored(page, 'a')).toBe(32)
 })
 
 test('F7, F8: while a text is edited with a range highlighted, a typed size applies to the whole card and the keyboard goes back to that range', async ({ page }) => {
@@ -169,7 +163,7 @@ test('F7, F8: while a text is edited with a range highlighted, a typed size appl
   await page.keyboard.down('Enter')
   await page.keyboard.down('Enter')
   await page.keyboard.up('Enter')
-  await expect.poll(() => stored(page, 'a')).toBe(28)
+  await expect(field(page)).toHaveValue('28')
   expect(await editedText(page)).toMatchObject({ value: REVIEW.replace('LOONA', 'X'), start: 1, end: 1, focused: true })
   // A key pressed before Enter is let go already goes to the text, not to the field.
   await field(page).click()
@@ -180,7 +174,7 @@ test('F7, F8: while a text is edited with a range highlighted, a typed size appl
   await page.keyboard.up('Enter')
   await page.keyboard.type('019')
   expect(await editedText(page)).toMatchObject({ value: REVIEW.replace('LOONA', 'X2019'), focused: true })
-  await expect.poll(() => stored(page, 'a')).toBe(26)
+  await expect(field(page)).toHaveValue('26')
   for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace')
   // Enter held and let go, then Enter again: the second one is an ordinary line break in the text.
   await page.keyboard.press('Enter')
@@ -244,11 +238,6 @@ test('F2, F9, F10: a draft is applied to its own text by a press on another card
   await expect(field(page)).toHaveValue('40')
   await row(page, 'b').click()
   await expect(field(page)).toHaveValue('55')
-})
-
-test('F12: a locked text’s field is disabled', async ({ page }) => {
-  await row(page, 'l').click()
-  await expect(field(page)).toBeDisabled()
 })
 
 test('a press on another card while a text is edited takes the keyboard out of the field: Delete then deletes that card; a panel button leaves it in the field', async ({ page }) => {

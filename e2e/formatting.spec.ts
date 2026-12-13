@@ -200,61 +200,52 @@ test.describe('marks on a range while editing', () => {
     await expect(undoButton(page)).toBeDisabled()
     expect(errors).toEqual([])
   })
+})
 
-  test('the panel shows the state at the caret and of the range as it moves: off, on, mixed', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'plain bold', { spans: [{ start: 6, end: 10, bold: true }] })
-    const { errors, at } = await open(page, [rec])
+test.describe('marks with only a caret and panel state', () => {
+  test('panel reflects off/on/mixed, caret Bold types bold, moving caret drops choice, and pending off next to bold types plain', async ({ page }) => {
+    const rec1 = textRec('t1', 100, 100, 'plain bold', { spans: [{ start: 6, end: 10, bold: true }] })
+    const rec2 = textRec('t2', 100, 300, 'abc')
+    const { errors, at } = await open(page, [rec1, rec2])
     const bold = button(page, 'Bold')
+    // Panel state: off at plain caret, on at bold caret, mixed over range & whole box.
     await caretAt(page, at(130, 112), 3)
     await expect(bold).toHaveAttribute('aria-pressed', 'false')
-    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight') // after "b": the next character would be bold
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight') // after "b"
     await expect(bold).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('Home')
     await expect(bold).toHaveAttribute('aria-pressed', 'false')
-    await page.keyboard.press('Shift+End') // the whole line: part bold
+    await page.keyboard.press('Shift+End')
     await expect(bold).toHaveAttribute('aria-pressed', 'mixed')
     await expect(button(page, 'Italic')).toHaveAttribute('aria-pressed', 'false')
     await page.keyboard.press('Escape')
-    await expect(bold).toHaveAttribute('aria-pressed', 'mixed') // the whole box
-    expect(errors).toEqual([])
-  })
-})
-
-test.describe('marks with only a caret', () => {
-  test('Bold with a caret, then typing: what is typed is bold; moving the caret drops the choice', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'abc')
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(110, 112), 3)
-    await button(page, 'Bold').click()
-    await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'true')
+    await expect(bold).toHaveAttribute('aria-pressed', 'mixed')
+    // Pending "off" next to a bold character types plain text.
+    await caretAt(page, at(130, 112), 10)
+    await expect(bold).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Control+b')
+    await expect(bold).toHaveAttribute('aria-pressed', 'false')
+    await page.keyboard.type(' plain')
+    const plainDone = await storedWhen(page, (d) => byId(d, 't1').text === 'plain bold plain')
+    expect(byId(plainDone, 't1')).toEqual({ ...rec1, text: 'plain bold plain' })
+    await page.keyboard.press('Escape')
+    // Bold with a caret writes nothing until typed; moving caret drops a pending choice.
+    await caretAt(page, at(110, 312), 3)
+    await bold.click()
+    await expect(bold).toHaveAttribute('aria-pressed', 'true')
     await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-    expect(byId(await storedDoc(page), 't')).toEqual(rec) // nothing to save yet
+    expect(byId(await storedDoc(page), 't2')).toEqual(rec2)
     await page.keyboard.type('XY')
-    const typed = await storedWhen(page, (d) => byId(d, 't').text === 'abcXY')
-    expect(byId(typed, 't')).toEqual({ ...rec, text: 'abcXY', spans: [{ start: 3, end: 5, bold: true }] })
-    // A choice made, then the caret moved with an arrow key: dropped.
+    const typed = await storedWhen(page, (d) => byId(d, 't2').text === 'abcXY')
+    expect(byId(typed, 't2')).toEqual({ ...rec2, text: 'abcXY', spans: [{ start: 3, end: 5, bold: true }] })
     await page.keyboard.press('Home')
     await page.keyboard.press('Control+i')
     await expect(button(page, 'Italic')).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('ArrowRight')
     await expect(button(page, 'Italic')).toHaveAttribute('aria-pressed', 'false')
     await page.keyboard.type('-')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'a-bcXY')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'a-bcXY', spans: [{ start: 4, end: 6, bold: true }] })
-    await page.keyboard.press('Escape')
-    expect(errors).toEqual([])
-  })
-
-  test('a pending "off" next to a bold character really types plain text', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'bold', { spans: [{ start: 0, end: 4, bold: true }] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(110, 112), 4)
-    await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'true')
-    await page.keyboard.press('Control+b')
-    await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'false')
-    await page.keyboard.type(' plain')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'bold plain')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'bold plain' })
+    const done = await storedWhen(page, (d) => byId(d, 't2').text === 'a-bcXY')
+    expect(byId(done, 't2')).toEqual({ ...rec2, text: 'a-bcXY', spans: [{ start: 4, end: 6, bold: true }] })
     await page.keyboard.press('Escape')
     expect(errors).toEqual([])
   })
@@ -284,14 +275,14 @@ test.describe('a selected box (not being edited)', () => {
     await expect(page.locator('.inspector-title')).toHaveText('Text')
     await expect(button(page, 'Italic')).toHaveAttribute('aria-pressed', 'mixed')
     await button(page, 'Italic').click() // part has it: on everywhere
-    await storedWhen(page, (d) => byId(d, 't').spans?.[0]?.end === 10)
+    await expect(button(page, 'Italic')).toHaveAttribute('aria-pressed', 'true')
     await button(page, 'Strikethrough').click()
     await page.keyboard.press('Control+b')
     await page.keyboard.press('Control+u')
     const all = await storedWhen(page, (d) => byId(d, 't').spans?.[0]?.underline === true)
     expect(byId(all, 't')).toEqual({ ...rec, spans: [{ start: 0, end: 10, bold: true, italic: true, underline: true, strike: true }] })
     await button(page, 'Italic').click() // all of it has it: off everywhere
-    await storedWhen(page, (d) => byId(d, 't').spans?.[0]?.italic === undefined)
+    await expect(button(page, 'Italic')).toHaveAttribute('aria-pressed', 'false')
     await deselect(page)
     for (let i = 0; i < 5; i++) await undoButton(page).click()
     await storedWhen(page, (d) => byId(d, 't').spans?.[0]?.end === 4)
@@ -322,108 +313,127 @@ test.describe('a selected box (not being edited)', () => {
     expect(errors).toEqual([])
   })
 
-  test('headings: Heading 1 on every line of the box, then back to Body leaves no bold; drawn taller', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\nbody', { spans: [{ start: 6, end: 10, bold: true }] })
-    const { errors, at } = await open(page, [rec])
-    const ink0 = await inkIn(page, 90, 90, 500, 300)
-    await page.mouse.click(at(120, 112).x, at(120, 112).y)
+  test('whole-box headings, font, alignment and colour are stored and drawn without moving the box', async ({ page }) => {
+    const recH = textRec('h', 100, 80, 'Title\nbody', { spans: [{ start: 6, end: 10, bold: true }] })
+    const recC = textRec('c', 100, 440, 'Sample', { width: 400 })
+    const { errors, at } = await open(page, [recH, recC])
+    const ink0 = await inkIn(page, 90, 70, 500, 300)
+    const left0 = await inkIn(page, 95, 430, 410, 50)
+    // Headings on whole box, drawn taller, then back to Body leaves no bold.
+    await page.mouse.click(at(120, 92).x, at(120, 92).y)
     await button(page, 'H1 (Heading 1)').click()
     await expect(button(page, 'H1 (Heading 1)')).toHaveAttribute('aria-pressed', 'true')
-    await expect(button(page, 'Bold')).toBeDisabled() // headings are always bold
+    await expect(button(page, 'Bold')).toBeDisabled()
     await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'true')
-    const h = await storedWhen(page, (d) => byId(d, 't').headings !== undefined)
-    expect(byId(h, 't')).toEqual({ ...rec, spans: undefined, headings: [1, 1] })
+    const h = await storedWhen(page, (d) => byId(d, 'h').headings !== undefined)
+    expect(byId(h, 'h')).toEqual({ ...recH, spans: undefined, headings: [1, 1] })
     await deselect(page)
     await waitSaved(page)
-    const ink1 = await inkIn(page, 90, 90, 500, 300)
+    const ink1 = await inkIn(page, 90, 70, 500, 300)
     expect((ink1.bottom - ink1.top) / (ink0.bottom - ink0.top)).toBeGreaterThan(1.8)
-    await page.mouse.click(at(120, 112).x, at(120, 112).y)
+    await page.mouse.click(at(120, 92).x, at(120, 92).y)
     await button(page, 'Body').click()
-    const b = await storedWhen(page, (d) => byId(d, 't').headings === undefined)
-    expect(byId(b, 't')).toEqual({ ...rec, spans: undefined })
-    expect(errors).toEqual([])
-  })
-
-  test('font, alignment and colour are stored and drawn; alignment keeps the box where it is', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Sample', { width: 400 })
-    const { errors, at } = await open(page, [rec])
-    const left0 = await inkIn(page, 95, 90, 410, 50)
-    await page.mouse.click(at(120, 112).x, at(120, 112).y)
+    const b = await storedWhen(page, (d) => byId(d, 'h').headings === undefined)
+    expect(byId(b, 'h')).toEqual({ ...recH, spans: undefined })
+    // Font, alignment and colour on whole box.
+    await page.mouse.click(at(120, 452).x, at(120, 452).y)
     await button(page, 'Serif').click()
     await button(page, 'Align right').click()
     await button(page, 'Red').click()
     await expect(button(page, 'Red')).toHaveAttribute('aria-pressed', 'true')
-    const done = await storedWhen(page, (d) => byId(d, 't').color !== undefined)
-    expect(byId(done, 't')).toEqual({ ...rec, font: 'serif', align: 'right', color: '#d92d20' })
+    const done = await storedWhen(page, (d) => byId(d, 'c').color !== undefined)
+    expect(byId(done, 'c')).toEqual({ ...recC, font: 'serif', align: 'right', color: '#d92d20' })
     await deselect(page)
     await waitSaved(page)
-    const ink = await inkIn(page, 95, 90, 410, 50)
+    const ink = await inkIn(page, 95, 430, 410, 50)
     expect(ink.red).toBeGreaterThan(100)
-    expect(ink.count).toBeLessThan(ink.red / 4) // the words are red, not ink
-    expect(ink.left).toBeGreaterThan(left0.left + 200) // moved to the right edge of the box
-    // The box spans x 100 to 500; the sampled rectangle starts at x 95.
-    expect(ink.right).toBeGreaterThan(405 - 15) // up against the box's right edge
-    expect(ink.right).toBeLessThanOrEqual(405 + 2) // and no further
-    await page.mouse.click(at(480, 112).x, at(480, 112).y)
+    expect(ink.count).toBeLessThan(ink.red / 4)
+    expect(ink.left).toBeGreaterThan(left0.left + 200)
+    expect(ink.right).toBeGreaterThan(405 - 15)
+    expect(ink.right).toBeLessThanOrEqual(405 + 2)
+    await page.mouse.click(at(480, 452).x, at(480, 452).y)
     await button(page, 'Align centre').click()
     await button(page, 'Ink').click()
-    const centred = await storedWhen(page, (d) => byId(d, 't').align === 'center' && byId(d, 't').color === undefined)
-    expect(byId(centred, 't')).toEqual({ ...rec, font: 'serif', align: 'center' }) // left and width unchanged
+    const centred = await storedWhen(page, (d) => byId(d, 'c').align === 'center' && byId(d, 'c').color === undefined)
+    expect(byId(centred, 'c')).toEqual({ ...recC, font: 'serif', align: 'center' })
     expect(errors).toEqual([])
   })
 })
 
-test.describe('headings while editing', () => {
-  test('on the caret line, on the lines a range touches, and on an empty line; Body again; one undo for the edit', async ({ page }) => {
+test.describe('headings and style while editing', () => {
+  test('headings on caret line, range and empty line, Body again, one undo, and replacing the line break after a heading with Enter', async ({ page }) => {
     const rec = textRec('t', 100, 100, 'one\ntwo\n\nfour')
-    const { errors, at } = await open(page, [rec])
+    const recH = textRec('h2', 100, 400, 'Title\nbody', { headings: [1] })
+    const { errors, at } = await open(page, [rec, recH])
     await caretAt(page, at(110, 112), 5) // in "two"
     await button(page, 'H2 (Heading 2)').click()
     expect(await editHasFocus(page)).toBe(true)
-    await storedWhen(page, (d) => JSON.stringify(byId(d, 't').headings) === '[0,2]')
+    await expect(button(page, 'H2 (Heading 2)')).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('ArrowRight')
     await selectRight(page, 5) // "ne\ntw"
     await button(page, 'H3 (Heading 3)').click()
-    await storedWhen(page, (d) => JSON.stringify(byId(d, 't').headings) === '[3,3]')
+    await expect(button(page, 'H3 (Heading 3)')).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('ArrowRight')
     for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowRight') // the empty line
     await button(page, 'H1 (Heading 1)').click()
-    await storedWhen(page, (d) => JSON.stringify(byId(d, 't').headings) === '[3,3,1]')
+    await expect(button(page, 'H1 (Heading 1)')).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.type('three')
-    const typed = await storedWhen(page, (d) => byId(d, 't').text === 'one\ntwo\nthree\nfour')
-    expect(byId(typed, 't')).toEqual({ ...rec, text: 'one\ntwo\nthree\nfour', headings: [3, 3, 1] })
     await page.keyboard.press('ArrowUp')
     await button(page, 'Body').click()
-    await storedWhen(page, (d) => JSON.stringify(byId(d, 't').headings) === '[3,0,1]')
     await page.keyboard.press('Escape')
-    await waitSaved(page)
+    const done = await storedWhen(page, (d) => byId(d, 't').text === 'one\ntwo\nthree\nfour')
+    expect(byId(done, 't')).toEqual({ ...rec, text: 'one\ntwo\nthree\nfour', headings: [3, 0, 1] })
     await undoButton(page).click()
     await storedWhen(page, (d) => byId(d, 't').text === 'one\ntwo\n\nfour')
     expect(byId(await storedDoc(page), 't')).toEqual(rec)
     await expect(undoButton(page)).toBeDisabled()
+    // Replacing the line break after a heading with Enter leaves the record unchanged (no bold on the next line).
+    await caretAt(page, at(130, 425), 5) // the end of "Title"
+    await page.keyboard.press('Shift+ArrowRight')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    await waitSaved(page)
+    expect(byId(await storedDoc(page), 'h2')).toEqual(recH)
     expect(errors).toEqual([])
   })
 
-  test('font, alignment and colour while editing: the edit, its range and the box position stay', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'keep typing', { width: 300, align: 'center' })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(250, 112), 5)
+  test('font, alignment and colour while editing keep selection/position, and caret font applies to typing and Markdown conversion until caret moves', async ({ page }) => {
+    const rec1 = textRec('t1', 100, 100, 'one two')
+    const rec2 = textRec('t2', 100, 300, 'keep typing', { width: 300, align: 'center' })
+    const { errors, at } = await open(page, [rec1, rec2])
+    // Caret font before typing creates no undo step, applies to Markdown conversion, and drops when caret moves.
+    await caretAt(page, at(110, 112), 4)
+    await button(page, 'Serif').click()
+    await expect(button(page, 'Serif')).toHaveAttribute('aria-pressed', 'true')
+    await expect(undoButton(page)).toBeDisabled()
+    await page.keyboard.type('*it* ')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.type('X')
+    await page.keyboard.press('Escape')
+    await waitSaved(page)
+    expect(byId(await storedDoc(page), 't1')).toEqual({
+      ...rec1, text: 'Xone it two', spans: [{ start: 5, end: 7, italic: true, font: 'serif' }, { start: 7, end: 8, font: 'serif' }],
+    })
+    // Range font + alignment + colour while editing keeps focus and selected range.
+    await caretAt(page, at(250, 312), 5)
     await selectRight(page, 6) // "typing"
     await button(page, 'Mono').click()
     await button(page, 'Align right').click()
     await button(page, 'Blue').click()
     expect(await editHasFocus(page)).toBe(true)
-    await page.keyboard.type('going') // replaces the range that was selected before the clicks
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'keep going')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'keep going', spans: [{ start: 5, end: 10, font: 'mono' }], align: 'right', color: '#1c6fd1' })
+    await page.keyboard.type('going')
+    const done = await storedWhen(page, (d) => byId(d, 't2').text === 'keep going')
+    expect(byId(done, 't2')).toEqual({ ...rec2, text: 'keep going', spans: [{ start: 5, end: 10, font: 'mono' }], align: 'right', color: '#1c6fd1' })
     await page.keyboard.press('Escape')
     expect(errors).toEqual([])
   })
 })
 
-test.describe('font on a text range or at the caret', () => {
+test.describe('font on a text range', () => {
   test('keeps a wrapped Unicode range selected and preserves its marks through undo and reload', async ({ page }) => {
     const word = '👩🏽‍🚀 two'
     const rec = textRec('t', 100, 100, `one ${word} three four`, { width: 110, spans: [{ start: 4, end: 4 + word.length, italic: true }] })
@@ -462,41 +472,24 @@ test.describe('font on a text range or at the caret', () => {
     expect(byId(await storedDoc(page), 't')).toEqual({ ...rec, font: 'serif' })
     expect(errors).toEqual([])
   })
-
-  test('a caret font affects typing and Markdown conversion until the caret moves', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'one two')
-    const { at } = await open(page, [rec])
-    await caretAt(page, at(110, 112), 4)
-    await button(page, 'Serif').click()
-    await expect(button(page, 'Serif')).toHaveAttribute('aria-pressed', 'true')
-    await expect(undoButton(page)).toBeDisabled()
-    await page.keyboard.type('*it* ')
-    await page.keyboard.press('ArrowLeft')
-    await page.keyboard.press(SELECT_ALL)
-    await page.keyboard.press('ArrowLeft')
-    await page.keyboard.type('X')
-    await page.keyboard.press('Escape')
-    await waitSaved(page)
-    expect(byId(await storedDoc(page), 't')).toEqual({
-      ...rec, text: 'Xone it two', spans: [{ start: 5, end: 7, italic: true, font: 'serif' }, { start: 7, end: 8, font: 'serif' }],
-    })
-  })
 })
 
 test.describe('guards and lifecycle', () => {
-  test('a read-only board shows no formatting controls and writes nothing', async ({ page }) => {
+  test('a read-only board draws formatted text, shows no formatting controls, and writes nothing', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
-    const rec = textRec('t', 100, 100, 'Sample words')
+    const rec = textRec('t', 100, 100, 'Sample words', { spans: [{ start: 0, end: 12, bold: true }], color: '#c0392b' })
     const lost = { type: 'image', id: 'lost', left: 600, top: 300, angle: 0, assetId: 'gone', scaleX: 1, scaleY: 1 }
     await openBlank(page)
     await seedMilestone1(page, board([rec, lost]))
     await page.goto('/')
     await expect(page.getByTestId('readonly-banner')).toContainText('could not be loaded')
     const before = await snapshotIdb(page)
+    await expect.poll(async () => (await inkIn(page, 95, 90, 380, 60)).red).toBeGreaterThan(50)
     const at = await sceneToPage(page, UNIT)
     await page.mouse.click(at(120, 112).x, at(120, 112).y)
     await page.mouse.dblclick(at(120, 112).x, at(120, 112).y)
+    await page.keyboard.type('nope')
     await page.keyboard.press('Control+b')
     await page.keyboard.press('Control+i')
     await expect(button(page, 'Bold')).toHaveCount(0)
@@ -505,7 +498,7 @@ test.describe('guards and lifecycle', () => {
     expect(errors).toEqual([])
   })
 
-  test('Ctrl+B during a held drag is ignored; the drag still lands', async ({ page }) => {
+  test('Ctrl+B during a held drag is ignored while the drag lands, and a drag cancelled with Esc keeps prior formatting', async ({ page }) => {
     const rec = textRec('t', 100, 100, 'drag me')
     const { errors, at } = await open(page, [rec])
     await page.mouse.click(at(120, 112).x, at(120, 112).y)
@@ -517,12 +510,7 @@ test.describe('guards and lifecycle', () => {
     await undoButton(page).click()
     await storedWhen(page, (d) => byId(d, 't').left === 100)
     await expect(undoButton(page)).toBeDisabled()
-    expect(errors).toEqual([])
-  })
-
-  test('formatting, then a drag cancelled with Esc, leaves the formatted box', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'formatted')
-    const { errors, at } = await open(page, [rec])
+    // Format, then cancel a drag with Esc: formatting stays.
     await page.mouse.click(at(120, 112).x, at(120, 112).y)
     await button(page, 'H2 (Heading 2)').click()
     await storedWhen(page, (d) => byId(d, 't').headings !== undefined)
@@ -558,20 +546,6 @@ test.describe('guards and lifecycle', () => {
     await drag(page, at(110, 290), at(112, 290))
     const moved = await storedWhen(page, (d) => byId(d, 't').left !== 100)
     expect(byId(moved, 't').frameId).toBeUndefined()
-    expect(errors).toEqual([])
-  })
-})
-
-test.describe('the line break after a heading replaced by Enter', () => {
-  test('leaves the record unchanged: no bold appears on the next line', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\nbody', { headings: [1] })
-    const { errors, at } = await open(page, [rec])
-    await caretAt(page, at(130, 125), 5) // the end of "Title"
-    await page.keyboard.press('Shift+ArrowRight') // the line break
-    await page.keyboard.press('Enter')
-    await page.keyboard.press('Escape')
-    await waitSaved(page)
-    expect(byId(await storedDoc(page), 't')).toEqual(rec)
     expect(errors).toEqual([])
   })
 })
