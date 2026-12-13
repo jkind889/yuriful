@@ -127,6 +127,12 @@ export class OwnerDraft {
     return this.state.text !== this.saved
   }
 
+  get needsLeaveWarning() {
+    // A pending write can replace the old text even if the user just
+    // restored it. The displayed status then reads "waiting" for the undo.
+    return this.saving || this.dirty || this.state.status === 'saving'
+  }
+
   private set(next: Partial<DraftState>) {
     this.state = { ...this.state, ...next }
     for (const l of this.listeners) l()
@@ -204,7 +210,7 @@ export function ownerDraft(key: string, make: () => OwnerDraft): OwnerDraft {
 export function guardDescriptionDrafts() {
   const beforeLeave = (event: BeforeUnloadEvent) => {
     for (const draft of drafts.values()) {
-      if (!draft.dirty && draft.get().status !== 'saving') continue
+      if (!draft.needsLeaveWarning) continue
       void draft.flush()
       event.preventDefault()
       event.returnValue = ''

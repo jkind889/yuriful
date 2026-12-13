@@ -526,7 +526,7 @@ Yuriful checks that it can open each new picture before saving an agent's work d
 
 ### Find pictures by description or resemblance
 
-On a saved folder board, select a picture and choose **Image details**. You can see its source and main colours and write what caught your eye. Your words save automatically and stay separate from the agent's description. If you leave the page with unsaved words, the browser can warn you. If you reuse the same picture on another board, both boards share the details. Board Undo leaves them alone.
+On a saved folder board, select a picture and choose **Image details**. You can see its source and main colours and write what caught your eye. Your words save automatically and stay separate from the agent's description. If you leave the page while a save is pending, the browser can warn you, even if you just put the original words back. If you reuse the same picture on another board, both boards share the details. Board Undo leaves them alone.
 
 In **All boards**, search for words like `amber window` to find pictures by either description. Choose **Find similar** in Image details to see up to twelve other pictures from this folder. Choose a match to jump to it. The first search can take a while. **Stop** cancels it and keeps the work already done.
 

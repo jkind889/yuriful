@@ -67,6 +67,31 @@ test('a picture keeps both descriptions outside board history and opens a visual
     await waitForBoardReady(page,board)
     await page.getByRole('button',{name:'Image details',exact:true}).click()
     await expect(draft).toHaveValue('Silkscreen underlay')
+    // The first write has landed but its response hasn't. Reverting to the
+    // original words still needs a second write, even after closing the panel.
+    const route = '**/api/images/details?*'
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    await page.route(route, async r => {
+      const response = await r.fetch()
+      await held
+      await r.fulfill({response})
+    }, {times:1})
+    await draft.fill('Temporary words')
+    await draft.blur()
+    const readPicture = () => tool('read_item',{board,item:photo.id})
+    const warns = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true})))
+    try {
+      await expect.poll(readPicture).toContain('Temporary words')
+      await draft.fill('Silkscreen underlay')
+      await draft.press('Escape')
+      await expect(draft).toHaveCount(0)
+      expect(await warns()).toBe(true)
+    } finally { release() }
+    await expect.poll(readPicture).toContain('Silkscreen underlay')
+    await expect.poll(warns).toBe(false)
+    await page.getByRole('button',{name:'Image details',exact:true}).click()
+    await expect(draft).toHaveValue('Silkscreen underlay')
     // A reload with the caret still in the field must send the last keystroke.
     await draft.fill('Silkscreen underlay, second edition')
     page.once('dialog', dialog => void dialog.accept())
