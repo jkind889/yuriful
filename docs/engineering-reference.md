@@ -32,11 +32,19 @@ Read the project map before working in unfamiliar code, the lifecycle checklist 
 
 Run the case for the change first. Use `npm run test:smoke` for a short Chromium pass over saving, real pointer gestures, proposals and renaming during navigation. The smoke command uses the base project. For example, to check a menu fix against every applicable folder setup, run `npx playwright test e2e/boardMenu.spec.ts`. See [verification](../AGENTS.md#verification) for the full gate.
 
+Use `npx vitest run <file>` or `npx playwright test <spec> -g "<title>"` for focused runs. Add `--repeat-each=2` to Playwright to investigate flakes. Install Chromium with `npm run test:e2e:install` or set `PW_CHANNEL` to `msedge` or `chrome` for an installed browser. Add direct module imports from browser probes to the entries in `e2e/serve.mjs` so they share the app bundle.
+
 - Playwright selects smoke cases by `@smoke`. Tag a case `@board-order` to run it again with unrelated boards sorting before and after the target. Use this for opening a specific board, writing to it or acting on a selection that could affect the wrong file. Layout and focus checks run once.
 - In browser specs that opt into `quickBoardSaves`, the test bundle passes a 60 ms delay to the real autosaver. Use `@save-timing` for cases where a save must stay pending until another action. To check a whole spec with the normal delay, set `YURIFUL_REAL_SAVE_DELAY=1`. The Vite dev server and the app build always use the normal delay.
-- Model tests share imports within each Vitest worker, so restore any global state you change. Server and storage tests use isolated Node environments. Tests of the live client use a DOM for FileReader.
-- Most editor and UI unit tests run in separate DOMs on shared Vitest workers. The `blocks` project keeps prototype-sensitive round trips and the long text sweep in their own processes.
+- The Vitest `model`, `one board` and both `other boards` projects share Node imports within each worker. Clean up shared state, including in server and storage tests. The text button and replacement sweeps run in `model`.
+- Most editor and UI tests and the live client tests use separate DOMs on shared workers. The `blocks` project isolates `src/editor/Editor.blocks.test.ts` for prototype-sensitive round trips.
 - In Vitest, `base-only` marks helpers and cases that never receive sibling boards. These run once and show as skipped in both extra projects. Keep the default for anything that can read or write another board. When a test changes, check that its tags still apply.
+
+## Review checkouts
+
+For a read-only review, inspect the actual commit and its diff. To run checks, use a separate checkout at that commit or extract `git archive --format=tar --output=<archive> <commit>` with `tar -xf <archive> -C <scratch>` into an empty scratch directory. Link `node_modules` with a symlink or junction only if dependencies match. Build info and Vite caches stay inside the checkout.
+
+Use temporary boards and a unique free `E2E_PORT`. Coordinate full browser runs and clipboard tests so they never compete on one machine.
 
 ## Check lifecycle behaviour while implementing
 
