@@ -407,8 +407,14 @@ for (const [exit, blank] of [
       return
     }
     expectSameLettering(live!, await captionLettering())
-    const withCaption = await savedAfter(page, (doc) => doc.objects.length === before.objects.length + 1)
-    const added = withCaption.objects.find((o) => !before.objects.some((old) => old.id === o.id))!
+    // Typing may already have saved the new card before the Detach click.
+    const newCard = (doc: StoredBoard) => doc.objects.find(o => !before.objects.some(old => old.id === o.id))
+    const withCaption = await savedAfter(page, doc => {
+      const card = newCard(doc)
+      return doc.objects.length === before.objects.length + 1 && card?.text === 'Back sleeve\nPrinted in 1991'
+        && card.captionOf === (exit === 'panel Detach caption' ? undefined : 'back')
+    })
+    const added = newCard(withCaption)!
     expect(added.text).toBe('Back sleeve\nPrinted in 1991')
     expect(withCaption.objects.indexOf(added)).toBe(withCaption.objects.findIndex((o) => o.id === 'back') + 1)
     if (exit === 'panel Detach caption') {

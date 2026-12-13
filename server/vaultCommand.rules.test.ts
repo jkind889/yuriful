@@ -708,7 +708,9 @@ function rawHttpGet(
 ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port, path: target, method: 'GET', headers },
+      // Each check should own its connection. A busy run can otherwise
+      // pick up a socket just as the previous response's keep-alive ends.
+      { host: '127.0.0.1', port, path: target, method: 'GET', headers, agent: false },
       (res) => {
         const chunks: Buffer[] = []
         res.on('data', (c: Buffer) => chunks.push(c))
