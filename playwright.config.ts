@@ -22,6 +22,8 @@ const channel = process.env.PW_CHANNEL || undefined
  */
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const secondShapeLeavesOut: RegExp[] = [
+  // Browser-only checks, failed starts and geometry sweeps have no board-order variant.
+  /@base-only\b/,
   ...SINGLE_BOARD_SPEC_TESTS.map((t) => t.title),
   ...OTHER_BOARDS_SPEC_TESTS.map(({ spec, titles }) => {
     const kept = titles.map((t) => t.source.replace(/^\^/, '')).join('|')

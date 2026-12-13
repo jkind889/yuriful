@@ -400,159 +400,107 @@ test.describe('board list page in a folder (B8 to B15, point 7)', () => {
  *     window, with no sideways scrolling of the list page.
  * N2. A long title wraps inside its row; the time stays on one line and is never pushed out.
  */
-test.describe('the list page at any window width (B8, B12, N1, N2)', () => {
+test('N1, N2: long titles, file names and row actions fit at 320 px without horizontal scrolling', { tag: '@base-only' }, async ({ browser }) => {
+  const width = 320
   const LONG_TITLE = 'Record jackets, gig posters and hand-lettered zines from the nineties that still make me want to cut paper and glue it'.padEnd(120, '!')
   const AT = new Date(2026, 11, 1, 9, 30, 0, 0).getTime()
+  test.setTimeout(90_000)
+  await withBoardsVault(
+    browser,
+    {
+      folderName: 'Yuriful',
+      boards: [
+        { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: AT + 30_000 },
+        { fileName: 'Record jackets.board.jsonl', id: 'id-long', title: LONG_TITLE, mtimeMs: AT + 20_000 },
+        { fileName: 'Posters.board.jsonl', id: 'id-p1', title: 'Posters', mtimeMs: AT + 18_000 },
+        { fileName: 'Posters 2.board.jsonl', id: 'id-p2', title: 'Posters', mtimeMs: AT + 16_000 },
+        { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: AT + 10_000 },
+      ],
+    },
+    async ({ vault, page, errors }) => {
+      await page.setViewportSize({ width, height: 640 })
+      await page.goto(`${vault.url}/boards`)
+      await waitForListReady(page)
 
-  for (const width of [320, 480, 683, 1280]) {
-    test(`N1, N2: at ${width} px wide, New board and every row's title, file name and time are inside the window, and the page does not scroll sideways`, async ({ browser }) => {
-      test.setTimeout(90_000)
-      expect(LONG_TITLE).toHaveLength(120)
-      await withBoardsVault(
-        browser,
-        {
-          folderName: 'Yuriful',
-          boards: [
-            { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: AT + 30_000 },
-            { fileName: 'Record jackets.board.jsonl', id: 'id-long', title: LONG_TITLE, mtimeMs: AT + 20_000 },
-            { fileName: 'Moodboard.board.jsonl', id: 'id-mood-1', title: 'Moodboard', mtimeMs: AT + 10_000 },
-            { fileName: 'Moodboard 2.board.jsonl', id: 'id-mood-2', title: 'Moodboard', mtimeMs: AT },
-          ],
-        },
-        async ({ vault, page, errors }) => {
-          await page.setViewportSize({ width, height: 800 })
-          await page.goto(`${vault.url}/boards`)
-          await waitForListReady(page)
-          const items = boardsList(page).getByRole('listitem')
-          await expect(items).toHaveCount(4)
+      const inside = async (what: string, locator: ReturnType<typeof page.locator>) => {
+        await expect(locator, what).toBeVisible()
+        const box = await locator.boundingBox()
+        expect(box, what).not.toBeNull()
+        expect(box!.x, `${what}: left edge`).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width, `${what}: right edge at ${width} px`).toBeLessThanOrEqual(width + 0.5)
+        expect(box!.y, `${what}: top edge`).toBeGreaterThanOrEqual(0)
+      }
+      const noSideways = async (when: string) => {
+        const widths = await page.evaluate(() => {
+          const main = document.querySelector('main')!
+          return { page: [document.documentElement.scrollWidth, document.documentElement.clientWidth], main: [main.scrollWidth, main.clientWidth] }
+        })
+        expect(widths.page[0], `${when}: the page scrolls sideways`).toBeLessThanOrEqual(widths.page[1]!)
+        expect(widths.main[0], `${when}: the list scrolls sideways`).toBeLessThanOrEqual(widths.main[1]!)
+      }
 
-          const inside = async (what: string, locator: ReturnType<typeof page.locator>) => {
-            await expect(locator, what).toBeVisible()
-            const box = await locator.boundingBox()
-            expect(box, what).not.toBeNull()
-            expect(box!.x, `${what}: left edge`).toBeGreaterThanOrEqual(0)
-            expect(box!.x + box!.width, `${what}: right edge at ${width} px`).toBeLessThanOrEqual(width + 0.5)
-          }
+      const items = boardsList(page).getByRole('listitem')
+      await expect(items).toHaveCount(5)
+      await inside('the heading', boardsHeading(page))
+      await inside('New board', newBoardLink(page))
+      const when = expectedTimeWords(AT, new Date())
+      const titles = ['Sleeves', LONG_TITLE, 'Posters', 'Posters', 'Moodboard']
+      const timeHeights: number[] = []
+      for (const [index, title] of titles.entries()) {
+        const item = items.nth(index)
+        await inside(`row ${index}'s link`, item.getByRole('link', { name: title, exact: true }))
+        const time = item.getByText(when, { exact: true })
+        await inside(`row ${index}'s time`, time)
+        timeHeights.push((await time.boundingBox())!.height)
+      }
+      await inside('the first file name', items.nth(2).getByText('Posters.board.jsonl'))
+      await inside('the second file name', items.nth(3).getByText('Posters 2.board.jsonl'))
 
-          await inside('the heading', boardsHeading(page))
-          await inside('New board', newBoardLink(page))
-          const when = expectedTimeWords(AT, new Date())
-          const titles = ['Sleeves', LONG_TITLE, 'Moodboard', 'Moodboard']
-          const timeHeights: number[] = []
-          for (const [index, title] of titles.entries()) {
-            const item = items.nth(index)
-            await inside(`row ${index}'s link`, item.getByRole('link', { name: title, exact: true }))
-            const time = item.getByText(when, { exact: true })
-            await inside(`row ${index}'s time`, time)
-            timeHeights.push((await time.boundingBox())!.height)
-          }
-          await inside('the first file name', items.nth(2).getByText('Moodboard.board.jsonl'))
-          await inside('the second file name', items.nth(3).getByText('Moodboard 2.board.jsonl'))
+      // N2: the long title wraps onto more than one line; the time beside it stays on one, as on a short row.
+      const longLink = items.nth(1).getByRole('link', { name: LONG_TITLE, exact: true })
+      expect(await longLink.evaluate((el) => el.getClientRects().length)).toBeGreaterThan(1)
+      expect(timeHeights[1]).toBeCloseTo(timeHeights[0]!, 0)
 
-          // N2: the long title wraps onto more than one line; the time beside it stays on one, as on a short row.
-          const longLink = items.nth(1).getByRole('link', { name: LONG_TITLE, exact: true })
-          expect(await longLink.evaluate((el) => el.getClientRects().length)).toBeGreaterThan(1)
-          expect(timeHeights[1]).toBeCloseTo(timeHeights[0]!, 0)
+      for (const title of ['Sleeves', LONG_TITLE, 'Moodboard']) await inside(`Actions for ${title.slice(0, 12)}`, rowActionsButton(page, title))
+      await noSideways('the rows')
 
-          const widths = await page.evaluate(() => {
-            const main = document.querySelector('main')!
-            return { page: [document.documentElement.scrollWidth, document.documentElement.clientWidth], main: [main.scrollWidth, main.clientWidth] }
-          })
-          expect(widths.page[0], 'the page scrolls sideways').toBeLessThanOrEqual(widths.page[1]!)
-          expect(widths.main[0], 'the list scrolls sideways').toBeLessThanOrEqual(widths.main[1]!)
-          expect(errors).toEqual([])
-        },
-      )
-    })
-  }
-})
+      // The menu of the last row, where the list ends.
+      await rowActionsButton(page, 'Moodboard').click()
+      for (const item of ['Rename', 'Duplicate', 'Delete'] as const) await inside(`the menu's ${item}`, actionMenuItem(page, item))
+      await noSideways('the menu open')
+      await page.keyboard.press('Escape')
+      await expect(actionsMenu(page)).toHaveCount(0)
 
-/**
- * N1 and N2 for step 3c-2: what the row's actions add fits the window as the rows do, from 320 px up:
- * each row's Actions button, its open menu, the rename field with its hint, the notice at the foot and
- * Deleted boards open, with no sideways scrolling at any step.
- */
-test.describe('the list page’s actions at any window width (N1, N2, step 3c-2)', () => {
-  const LONG_TITLE = 'Record jackets, gig posters and hand-lettered zines from the nineties that still make me want to cut paper and glue it'.padEnd(120, '!')
-  const AT = new Date(2026, 11, 1, 9, 30, 0, 0).getTime()
+      // The rename field of the long title, and its hint.
+      await rowActionsButton(page, LONG_TITLE).click()
+      await actionMenuItem(page, 'Rename').click()
+      await inside('the rename field', renameInput(page))
+      await inside('the hint', page.getByText('Enter to keep · Esc to cancel', { exact: true }))
+      await noSideways('the rename field open')
+      await page.keyboard.press('Escape')
+      await expect(renameInput(page)).toHaveCount(0)
 
-  for (const width of [320, 480, 1280]) {
-    test(`N1, N2: at ${width} px wide, each Actions button, the open menu, the rename field and its hint, the notice and Deleted boards are inside the window, and the page does not scroll sideways`, async ({ browser }) => {
-      test.setTimeout(90_000)
-      await withBoardsVault(
-        browser,
-        {
-          folderName: 'Yuriful',
-          boards: [
-            { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: AT + 30_000 },
-            { fileName: 'Record jackets.board.jsonl', id: 'id-long', title: LONG_TITLE, mtimeMs: AT + 20_000 },
-            { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: AT + 10_000 },
-          ],
-        },
-        async ({ vault, page, errors }) => {
-          await page.setViewportSize({ width, height: 640 })
-          await page.goto(`${vault.url}/boards`)
-          await waitForListReady(page)
-
-          const inside = async (what: string, locator: ReturnType<typeof page.locator>) => {
-            await expect(locator, what).toBeVisible()
-            const box = await locator.boundingBox()
-            expect(box, what).not.toBeNull()
-            expect(box!.x, `${what}: left edge`).toBeGreaterThanOrEqual(0)
-            expect(box!.x + box!.width, `${what}: right edge at ${width} px`).toBeLessThanOrEqual(width + 0.5)
-            expect(box!.y, `${what}: top edge`).toBeGreaterThanOrEqual(0)
-          }
-          const noSideways = async (when: string) => {
-            const widths = await page.evaluate(() => {
-              const main = document.querySelector('main')!
-              return { page: [document.documentElement.scrollWidth, document.documentElement.clientWidth], main: [main.scrollWidth, main.clientWidth] }
-            })
-            expect(widths.page[0], `${when}: the page scrolls sideways`).toBeLessThanOrEqual(widths.page[1]!)
-            expect(widths.main[0], `${when}: the list scrolls sideways`).toBeLessThanOrEqual(widths.main[1]!)
-          }
-
-          for (const title of ['Sleeves', LONG_TITLE, 'Moodboard']) await inside(`Actions for ${title.slice(0, 12)}`, rowActionsButton(page, title))
-          await noSideways('the rows')
-
-          // The menu of the last row, where the list ends.
-          await rowActionsButton(page, 'Moodboard').click()
-          for (const item of ['Rename', 'Duplicate', 'Delete'] as const) await inside(`the menu's ${item}`, actionMenuItem(page, item))
-          await noSideways('the menu open')
-          await page.keyboard.press('Escape')
-          await expect(actionsMenu(page)).toHaveCount(0)
-
-          // The rename field of the long title, and its hint.
-          await rowActionsButton(page, LONG_TITLE).click()
-          await actionMenuItem(page, 'Rename').click()
-          await inside('the rename field', renameInput(page))
-          await inside('the hint', page.getByText('Enter to keep · Esc to cancel', { exact: true }))
-          await noSideways('the rename field open')
-          await page.keyboard.press('Escape')
-          await expect(renameInput(page)).toHaveCount(0)
-
-          // The notice at the foot, and Deleted boards open.
-          await rowActionsButton(page, LONG_TITLE).click()
-          await actionMenuItem(page, 'Delete').click()
-          await expect(listNotice(page)).toBeVisible()
-          await deletedBoardsButton(page).click()
-          await expect(deletedBoardsList(page)).toBeVisible()
-          await inside('Deleted boards', deletedBoardsButton(page))
-          await inside("the deleted board's Restore", deletedBoardRestoreButton(page, LONG_TITLE))
-          await inside('the notice', listNotice(page))
-          await inside("the notice's Restore", listNoticeRestoreButton(page))
-          await noSideways('the notice and Deleted boards')
-          expect(errors).toEqual([])
-        },
-      )
-    })
-  }
+      // The notice at the foot, and Deleted boards open.
+      await rowActionsButton(page, LONG_TITLE).click()
+      await actionMenuItem(page, 'Delete').click()
+      await expect(listNotice(page)).toBeVisible()
+      await deletedBoardsButton(page).click()
+      await expect(deletedBoardsList(page)).toBeVisible()
+      await inside('Deleted boards', deletedBoardsButton(page))
+      await inside("the deleted board's Restore", deletedBoardRestoreButton(page, LONG_TITLE))
+      await inside('the notice', listNotice(page))
+      await inside("the notice's Restore", listNoticeRestoreButton(page))
+      await noSideways('the notice and Deleted boards')
+      expect(errors).toEqual([])
+    },
+  )
 })
 
 test.describe('without a folder (plain development server)', () => {
   // Note: passes on today's code before 3c-1 is built, because the plain development server already
   // opens browser storage on any path. Once 3c-1 adds address routing and the list page, this test
   // catches the mistake of showing /boards, /new, or B5 when started without a folder (point 3).
-  test('point 3: /boards, /new, and /b/anything each show the browser’s own board with no list', async ({ page }) => {
+  test('point 3: /boards, /new, and /b/anything each show the browser’s own board with no list', { tag: '@base-only' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
 

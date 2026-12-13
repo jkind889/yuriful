@@ -1387,7 +1387,7 @@ describe('11. Putting right records nothing and reading command writes nothing (
     )
   })
 
-  it('point 8, R28: answer(boards, outline, read, find) on a folder with missing, stale, and left-over reading files and no AGENTS.md changes nothing in the folder', async () => {
+  it('point 8, R28: answer(boards, outline, read, find) on a folder with missing, stale, and left-over reading files and no AGENTS.md changes nothing in the folder', { tags: ['base-only'] }, async () => {
     // Passes before 4c exists; catches an implementation where readingFolder.ts creates or mends reading files or AGENTS.md.
     const folder = createTempVaultDir('yuriful-4c-cmd-readonly-')
     try {

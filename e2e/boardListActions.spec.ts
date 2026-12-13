@@ -2028,7 +2028,7 @@ test.describe('each action carries the row’s id (K1, K3, K6)', () => {
     )
   })
 
-  test('K6: a rename kept by following another row’s link carries the row’s id and still arrives', async ({ browser }) => {
+  test('K6: a rename kept by following another row’s link carries the row’s id and still arrives', { tag: '@smoke' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -2342,7 +2342,7 @@ test.describe('two tabs and B32 board list link (B23, B32, B36, points 10 and 11
 // =================================================================================================
 
 test.describe('without a folder (point 12)', () => {
-  test('point 12: plain development server has no list, no Actions buttons, and no Deleted boards', async ({ page }) => {
+  test('point 12: plain development server has no list, no Actions buttons, and no Deleted boards', { tag: '@base-only' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
 

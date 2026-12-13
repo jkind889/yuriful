@@ -231,7 +231,7 @@ describe('VaultBoardStore: rule 15, 16, 17 (atomic writes and held board file)',
   })
 })
 
-describe('fakeHoldByRefusingRename: the stand-in for a held file that the tests above use on every system', () => {
+describe('fakeHoldByRefusingRename: the stand-in for a held file that the tests above use on every system', { tags: ['base-only'] }, () => {
   const inTempDir = (run: (dir: string) => Promise<void>) => async () => {
     const dir = createTempVaultDir('yuriful-fake-hold-')
     try {

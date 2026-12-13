@@ -640,7 +640,7 @@ describe('T11, N11: read_board and read_item give a note’s words read now; the
   const pressingBoard = (dir: string) =>
     boardWith(dir, 'Pressing plan.board.jsonl', 'Pressing plan', [noteCard('n1', 'Stalequill old words', 'Pressing notes.md'), makeText('t1', 'A plain card')])
 
-  it('read_board and read_item inline the note’s Markdown as it is on disk now, through the tools and the command alike', async () => {
+  it('read_board and read_item inline the note’s Markdown as it is on disk now, through the tools and the command alike', { tags: ['base-only'] }, async () => {
     const dir = makeVault()
     pressingBoard(dir)
     writeNoteFile(dir, 'Pressing notes.md', '# Test pressing due 14 March\r\n\r\nFreshwren on side B\r\n')
@@ -658,7 +658,7 @@ describe('T11, N11: read_board and read_item give a note’s words read now; the
     expect((await callTool(dir, 'read_item', { board: 'Pressing plan', item: 'n1' })).text).toContain('Note: notes/Pressing notes.md\n\nRetitled\n^n1')
   })
 
-  it('a missing, escaping or oversized note is read from the card’s last known words', async () => {
+  it('a missing, escaping or oversized note is read from the card’s last known words', { tags: ['base-only'] }, async () => {
     const dir = makeVault()
     pressingBoard(dir)
     boardWith(dir, 'Linked.board.jsonl', 'Linked', [noteCard('l1', 'Card words kept', 'linked/secret.md'), noteCard('l2', 'Big card words', 'Big.md', 400)])
@@ -685,7 +685,7 @@ describe('T11, N11: read_board and read_item give a note’s words read now; the
     expect(reading).not.toContain('Freshwren')
   })
 
-  it('find searches note cards by their note’s words now, and lists notes on no board after the boards', async () => {
+  it('find searches note cards by their note’s words now, and lists notes on no board after the boards', { tags: ['base-only'] }, async () => {
     const dir = makeVault()
     pressingBoard(dir)
     writeNoteFile(dir, 'Pressing notes.md', 'Freshwren on side B\n')

@@ -404,7 +404,7 @@ test.describe('moving and resizing frames', () => {
     expect(o.errors).toEqual([])
   })
 
-  test('a frame selected together with one member: the member moves once, an unselected member is carried once', async ({ page }) => {
+  test('a frame selected together with one member: the member moves once, an unselected member is carried once', { tag: '@smoke' }, async ({ page }) => {
     const o = await openFramed(page, [A], [image('picked', 350, 250, { frameId: 'A' }), image('carried', 460, 360, { frameId: 'A', scaleX: 0.5, scaleY: 0.5 })])
     const label = labelOf(o, A)
     await page.mouse.click(label.x, label.y)

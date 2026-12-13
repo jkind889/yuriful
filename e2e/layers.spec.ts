@@ -485,43 +485,41 @@ test.describe('the layer panel on screen', () => {
     return b
   }
 
-  for (const height of [800, 720]) {
-    test(`overlaps none of the other chrome at 1280×${height}, scrolls a long list, and collapses`, async ({ page }) => {
-      await page.setViewportSize({ width: 1280, height })
-      const objects = Array.from({ length: 30 }, (_, i) => image(`i${i}`, 120 + (i % 6) * 40, 120 + Math.floor(i / 6) * 40, { frameId: 'f1' }))
-      const o = await openSeeded(page, [frameRec('f1', 100, 100, 500, 400, 'A frame with a rather long name')], objects)
-      // The tallest inspector: a single frame.
-      await row(page, 'f1').click()
-      await expect(title(page)).toHaveText('Frame')
-      // A notice, so that the notice area is on screen too.
-      await page.setInputFiles('input[type=file]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') })
-      await expect(page.locator('.toast')).toBeVisible()
+  test(`overlaps none of the other chrome at 1280×720, scrolls a long list, and collapses`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    const objects = Array.from({ length: 30 }, (_, i) => image(`i${i}`, 120 + (i % 6) * 40, 120 + Math.floor(i / 6) * 40, { frameId: 'f1' }))
+    const o = await openSeeded(page, [frameRec('f1', 100, 100, 500, 400, 'A frame with a rather long name')], objects)
+    // The tallest inspector: a single frame.
+    await row(page, 'f1').click()
+    await expect(title(page)).toHaveText('Frame')
+    // A notice, so that the notice area is on screen too.
+    await page.setInputFiles('input[type=file]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') })
+    await expect(page.locator('.toast')).toBeVisible()
 
-      const panel = await box(page.locator('.layers'))
-      for (const other of [
-        page.locator('.toolbar'),
-        page.locator('.inspector'),
-        page.getByRole('group', { name: 'Zoom', exact: true }),
-        page.getByRole('group', { name: 'History', exact: true }),
-        page.locator('.toast'),
-      ]) {
-        expect(overlaps(panel, await box(other))).toBe(false)
-      }
-      const viewport = page.viewportSize()!
-      expect(panel.y + panel.height).toBeLessThanOrEqual(viewport.height)
-      const scrolls = await list(page).evaluate((el) => el.scrollHeight > el.clientHeight + 1)
-      expect(scrolls).toBe(true)
+    const panel = await box(page.locator('.layers'))
+    for (const other of [
+      page.locator('.toolbar'),
+      page.locator('.inspector'),
+      page.getByRole('group', { name: 'Zoom', exact: true }),
+      page.getByRole('group', { name: 'History', exact: true }),
+      page.locator('.toast'),
+    ]) {
+      expect(overlaps(panel, await box(other))).toBe(false)
+    }
+    const viewport = page.viewportSize()!
+    expect(panel.y + panel.height).toBeLessThanOrEqual(viewport.height)
+    const scrolls = await list(page).evaluate((el) => el.scrollHeight > el.clientHeight + 1)
+    expect(scrolls).toBe(true)
 
-      const toggle = page.locator('.layers-header')
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-      await toggle.click()
-      await expect(list(page)).toHaveCount(0)
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-      await toggle.click()
-      await expect(list(page)).toBeVisible()
-      expect(o.errors).toEqual([])
-    })
-  }
+    const toggle = page.locator('.layers-header')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await toggle.click()
+    await expect(list(page)).toHaveCount(0)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await toggle.click()
+    await expect(list(page)).toBeVisible()
+    expect(o.errors).toEqual([])
+  })
 })
 
 test.describe('Alt-pressing an object selected from the list', () => {

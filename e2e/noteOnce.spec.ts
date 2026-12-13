@@ -981,7 +981,7 @@ async function holdNoteRead(page: Page, file: string): Promise<{ seen: Promise<v
 
 // Holds N5.1, N5.2 and N5.4: while a note's first read is out, its card shows the words the board stored and cannot be
 // opened for typing; when the read answers, the card shows the file's words, opening has written nothing, and typing works.
-test('N5: a note card cannot be typed into until its file is first read, so the read replaces nothing typed', async ({ browser }) => {
+test('N5: a note card cannot be typed into until its file is first read, so the read replaces nothing typed', { tag: '@smoke' }, async ({ browser }) => {
   const pressing = card('card-pressing', { text: 'Matte sleeve', noteFile: 'Pressing notes.md' }, { left: 200, top: 160 })
   await withNoteOnceBoard(
     browser,

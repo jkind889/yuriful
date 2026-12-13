@@ -46,7 +46,7 @@ const memoryViews = (): ViewStore & { storage: Storage } => {
   return Object.assign(createViewStore(() => storage), { storage })
 }
 
-describe('viewStore (rules 26 and 27)', () => {
+describe('viewStore (rules 26 and 27)', { tags: ['base-only'] }, () => {
   it('keeps one view per board id and gives back exactly what was set', () => {
     const views = memoryViews()
     views.set('board-a', { zoom: 1.5625, panX: -120, panY: 33.5 })
@@ -148,7 +148,7 @@ function saverWith(store: Partial<BoardStore> & Pick<BoardStore, 'save'>) {
   return { saver, statuses, conflicts, live, fireNext }
 }
 
-describe('Autosaver: Yuriful not running (rule 29)', () => {
+describe('Autosaver: Yuriful not running (rule 29)', { tags: ['base-only'] }, () => {
   it('shows "Can’t reach Yuriful", tries again by itself after 2 s, then at growing intervals up to 30 s, and stops once a save goes through', async () => {
     let reachable = false
     let attempts = 0
@@ -216,7 +216,7 @@ describe('Autosaver: Yuriful not running (rule 29)', () => {
   })
 })
 
-describe('Autosaver: conflicts name who changed the board (rules 34 and 35)', () => {
+describe('Autosaver: conflicts name who changed the board (rules 34 and 35)', { tags: ['base-only'] }, () => {
   it('another tab, or something outside Yuriful', async () => {
     for (const [error, message] of [
       [new BoardConflictError(), CONFLICT_MESSAGE],
@@ -236,7 +236,7 @@ describe('Autosaver: conflicts name who changed the board (rules 34 and 35)', ()
   })
 })
 
-describe('Autosaver.hide (rule 36)', () => {
+describe('Autosaver.hide (rule 36)', { tags: ['base-only'] }, () => {
   it('sends the closing save at once, from the handler, while a save is still on its way, then saves as before', async () => {
     let release: () => void = () => {}
     const sent: Array<{ title: string; expected: RevisionToken }> = []
@@ -358,7 +358,7 @@ describe('HttpBoardStore.sendClosing (rule 36)', () => {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-describe('chooseStore (points 6 to 8)', () => {
+describe('chooseStore (points 6 to 8)', { tags: ['base-only'] }, () => {
   const stores = { browserStore: () => ({ name: 'browser' }) as unknown as BoardStore, vaultStore: () => ({ name: 'vault' }) as unknown as BoardStore }
 
   it('a vault’s answer: the vault, named by its folder', async () => {
@@ -467,7 +467,7 @@ describe('a save the folder cannot store says the folder’s own reason (R1)', (
   })
 })
 
-describe('the words name where the board is kept', () => {
+describe('the words name where the board is kept', { tags: ['base-only'] }, () => {
   it('the header, with the browser’s storage exactly as before and with a vault', () => {
     expect(describeSave({ kind: 'saved', at: 1 })).toMatchObject({ label: 'Saved on this device' })
     expect(describeSave({ kind: 'saved', at: 1 }, 'Studio')).toMatchObject({ label: 'Saved to Studio' })

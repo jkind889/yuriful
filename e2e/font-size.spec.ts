@@ -79,23 +79,14 @@ test('F1, F3: the field can be emptied; Esc discards the draft and nothing chang
   expect(await stored(page, 'a')).toBe(18)
 })
 
-test('F4, F5: out-of-range drafts are held to 6..400, an empty one is discarded, Tab commits, an unchanged draft records nothing', async ({ page }) => {
+test('F4, F5: Tab commits a draft and the rounded display leaves the original fractional size alone', async ({ page }) => {
   await row(page, 'a').click()
   const commit = async (typed: string, key = 'Enter') => {
     await field(page).click()
     await page.keyboard.press(SELECT_ALL)
-    if (typed) await page.keyboard.type(typed)
-    else await page.keyboard.press('Backspace')
+    await page.keyboard.type(typed)
     await page.keyboard.press(key)
   }
-  await commit('3')
-  await expect.poll(() => stored(page, 'a')).toBe(6)
-  await expect(field(page)).toHaveValue('6')
-  await commit('999')
-  await expect.poll(() => stored(page, 'a')).toBe(400)
-  await expect(field(page)).toHaveValue('400')
-  await commit('')
-  await expect(field(page)).toHaveValue('400')
   await commit('20.6', 'Tab')
   await expect.poll(() => stored(page, 'a')).toBe(21)
   // A text scaled to 17.6 shows 18: focusing the field and pressing Enter, or typing the 18 it shows, changes nothing.

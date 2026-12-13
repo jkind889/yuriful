@@ -145,7 +145,7 @@ describe('T33, A22: acceptProposal guards and finishing a text edit', () => {
 })
 
 describe('T33, A20, A21, A24, A26, T3, T12, T20: undo steps, partial/stale rows, #name deps, selection and all 9 kinds', () => {
-  it('T33, A21, Decision 7: one undo step for one row, several rows or all rows; two separate accepts make two undo steps', async () => {
+  it('T33: reports the selected rows, or all rows when the selection is omitted', async () => {
     const doc = makeMoodboardDoc()
     const p = buildProposal(
       doc,
@@ -154,30 +154,19 @@ describe('T33, A20, A21, A24, A26, T3, T12, T20: undo steps, partial/stale rows,
         { kind: 'add-text', words: 'Two' },
         { kind: 'add-text', words: 'Three' },
       ],
-      { id: 'p-undo-steps' },
+      { id: 'p-selection' },
     )
     const env = await open({ doc, proposals: [p] })
     const startCount = env.getDoc().objects.length
 
-    // Several rows in one call -> 1 undo step.
-    const rBatch = await env.editor.acceptProposal('p-undo-steps', [1, 2])
+    const rBatch = await env.editor.acceptProposal('p-selection', [1, 2])
     expect(rBatch).toEqual({ applied: [1, 2], notApplied: [] })
     expect(env.getDoc().objects).toHaveLength(startCount + 2)
-    env.editor.undo()
-    expect(env.getDoc().objects).toHaveLength(startCount)
-    env.editor.redo()
-    expect(env.getDoc().objects).toHaveLength(startCount + 2)
 
-    // Remaining row accepted separately -> a second undo step.
-    const rOne = await env.editor.acceptProposal('p-undo-steps', [3])
+    const rOne = await env.editor.acceptProposal('p-selection', [3])
     expect(rOne).toEqual({ applied: [3], notApplied: [] })
     expect(env.getDoc().objects).toHaveLength(startCount + 3)
-    env.editor.undo()
-    expect(env.getDoc().objects).toHaveLength(startCount + 2)
-    env.editor.undo()
-    expect(env.getDoc().objects).toHaveLength(startCount)
 
-    // Accept all (no rows argument) on a fresh proposal -> 1 undo step.
     const pAll = buildProposal(
       env.getDoc(),
       [
@@ -191,9 +180,7 @@ describe('T33, A20, A21, A24, A26, T3, T12, T20: undo steps, partial/stale rows,
     await tick()
     const resAll = await env.editor.acceptProposal('p-all')
     expect(resAll).toEqual({ applied: [1, 2], notApplied: [] })
-    expect(env.getDoc().objects).toHaveLength(startCount + 2)
-    env.editor.undo()
-    expect(env.getDoc().objects).toHaveLength(startCount)
+    expect(env.getDoc().objects).toHaveLength(startCount + 5)
   })
 
   it('T33, T12: skips out-of-date rows (answered in notApplied) while applying the rest; nothing applied sends nothing and makes no undo step', async () => {

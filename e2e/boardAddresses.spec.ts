@@ -998,7 +998,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
     })
   })
 
-  test('S4: the plain development server keeps the browser’s own board at / and /new, with the name not selected', async ({ page }) => {
+  test('S4: the plain development server keeps the browser’s own board at / and /new, with the name not selected', { tag: '@base-only' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     for (const pathname of ['/', '/new']) {

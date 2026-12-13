@@ -356,7 +356,7 @@ async function liveAt(page: Page, x: number, y: number) {
 // =================================================================================================
 
 test.describe('D2, D5: making room in Column, Grid and Masonry; no other card moves at release', () => {
-  test('D2, D5: Column — dragging a picture and a note later and earlier opens the exact place while held and no other card moves at release', async ({ page }) => {
+  test('D2, D5: Column — dragging a picture and a note later and earlier opens the exact place while held and no other card moves at release', { tag: '@smoke' }, async ({ page }) => {
     // 1. Pictures in a Column frame: move earlier -> later and later -> earlier.
     const fPics = frameRec('f1', 100, 60, 300, 620, { layout: 'column' })
     const o1 = await openBoard(

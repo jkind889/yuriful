@@ -73,6 +73,8 @@ fs.rmSync = function rmSyncCheckingFirst(target: fs.PathLike, options?: fs.RmOpt
 }
 
 beforeEach((ctx) => {
+  // Pure helpers, browser stores and failed starts never get the two other boards.
+  if (ctx.task.tags?.includes('base-only')) ctx.skip()
   const file = ctx.task.file.name.replace(/\\/g, '/')
   if (SINGLE_BOARD_TESTS.some((t) => file === t.file && t.test.test(ctx.task.name))) ctx.skip()
   if (WITHOUT_PHOTO_TESTS.some((t) => file === t.file && t.test.test(ctx.task.name))) withoutPhotoInThisTest()

@@ -1393,7 +1393,7 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
 })
 
 test.describe('without a folder (plain development server)', () => {
-  test('point 10 (without a folder): /boards?q=... and /b/anything#card-1 open the browser’s own board with no search UI', async ({ page }) => {
+  test('point 10 (without a folder): /boards?q=... and /b/anything#card-1 open the browser’s own board with no search UI', { tag: '@base-only' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
 

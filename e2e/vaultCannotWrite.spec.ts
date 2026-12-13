@@ -628,7 +628,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
     })
   })
 
-  test('rule W7: starting Yuriful on an existing folder it cannot write to prints one sentence with no stack trace, leaves it empty, and listens on nothing', async () => {
+  test('rule W7: starting Yuriful on an existing folder it cannot write to prints one sentence with no stack trace, leaves it empty, and listens on nothing', { tag: '@base-only' }, async () => {
     test.setTimeout(60_000)
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-e2e-w7-existing-'))
     const folder = path.join(parent, 'Locked Refs')
@@ -651,7 +651,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
     }
   })
 
-  test('rule W7: starting Yuriful on a non-existent folder inside an unwritable parent prints one sentence with no stack trace and listens on nothing', async () => {
+  test('rule W7: starting Yuriful on a non-existent folder inside an unwritable parent prints one sentence with no stack trace and listens on nothing', { tag: '@base-only' }, async () => {
     test.setTimeout(60_000)
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-e2e-w7-parent-'))
     const lockedParent = path.join(parent, 'Locked')

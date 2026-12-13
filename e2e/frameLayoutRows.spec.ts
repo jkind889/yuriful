@@ -1461,7 +1461,7 @@ test.describe('R8, Y47: typing in a Rows frame', () => {
     expect(o.errors).toEqual([])
   })
 
-  for (const side of ['top', 'bottom'] as const) test(`R8: editing a ${side} caption in Rows keeps its top still until the edit ends`, async ({ page }) => {
+  for (const side of ['top', 'bottom'] as const) test(`R8: editing a ${side} caption in Rows keeps its top still until the edit ends`, { tag: '@smoke' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 1000 })
     const f = frameRec('f1', 60, 60, 600, 680, { layout: 'rows' })
     const o = await openBoard(page, [f], [

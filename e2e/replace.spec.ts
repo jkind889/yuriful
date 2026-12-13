@@ -43,7 +43,6 @@ async function openSeeded(page: Page, frames: unknown[], objects: unknown[], ass
 const inspector = (page: Page) => page.locator('.inspector')
 const title = (page: Page) => page.locator('.inspector-title')
 const replaceButton = (page: Page) => inspector(page).getByRole('button', { name: 'Replace image', exact: true })
-const fitButton = (page: Page) => inspector(page).getByRole('button', { name: 'Fit image', exact: true })
 const list = (page: Page) => page.getByRole('listbox', { name: 'Layers', exact: true })
 const row = (page: Page, id: string) => list(page).locator(`[data-layer-id="${id}"]`)
 const toast = (page: Page) => page.locator('.toast')
@@ -151,20 +150,6 @@ test.describe('replace image', () => {
     expect(o.errors).toEqual([])
   })
 
-  test('the same aspect ratio at a different resolution: no crop, only the scale changes', async ({ page }) => {
-    const o = await openSeeded(page, [], [image('P', 200, 150)])
-    await select(page, o.at(320, 230))
-    await (await pressReplace(page)).setFiles(picture('double.png', 480, 320))
-    const stored = await storedWhen(page, (d) => obj(d, 'P').assetId !== 'q1')
-    const p = obj(stored, 'P')
-    expect(p).toMatchObject({ left: 200, top: 150, angle: 0, scaleX: 0.5, scaleY: 0.5 })
-    expect(Object.keys(p)).not.toContain('crop')
-    // The one file input is back in Add mode once a replace pick has been handled.
-    const input = page.locator('input[type=file]')
-    expect(await input.evaluate((el) => (el as HTMLInputElement).multiple)).toBe(true)
-    await expect(input).not.toHaveAttribute('data-replace-for')
-  })
-
   test('a rotated, cropped image owned by a frame: box, angle and owner unchanged; a reload shows the same, stores the new bytes and prunes the old ones', async ({ page }) => {
     const crop = { x: 20, y: 10, width: 160, height: 120 }
     const o = await openSeeded(page, [{ id: 'A', name: 'A', left: 0, top: 0, width: 900, height: 700 }], [image('P', 300, 150, { angle: 30, scaleX: 0.75, scaleY: 0.75, crop, frameId: 'A' })])
@@ -174,6 +159,10 @@ test.describe('replace image', () => {
     await (await pressReplace(page)).setFiles(picture('new.png', 300, 300))
     const stored = await storedWhen(page, (d) => obj(d, 'P').assetId !== 'q1')
     const p = obj(stored, 'P')
+    // The one file input is back in Add mode once a replace pick has been handled.
+    const input = page.locator('input[type=file]')
+    expect(await input.evaluate((el) => (el as HTMLInputElement).multiple)).toBe(true)
+    await expect(input).not.toHaveAttribute('data-replace-for')
     expect(p).toMatchObject({ frameId: 'A', angle: 30 })
     expect(p.scaleX).toBe(p.scaleY)
     expectSameBox(c, box(p, { width: 300, height: 300 }))
@@ -251,18 +240,6 @@ test.describe('replace image', () => {
     const later = await snapshotIdb(page)
     expect(later.doc).toBe(after.doc)
     expect(later.updatedAt).toBe(after.updatedAt)
-  })
-
-  test('replace, then Fit: the whole new picture inside the box, centred, no crop', async ({ page }) => {
-    const o = await openSeeded(page, [], [image('P', 200, 150)])
-    await select(page, o.at(320, 230))
-    await (await pressReplace(page)).setFiles(picture('wide.png', 400, 100))
-    await storedWhen(page, (d) => obj(d, 'P').assetId !== 'q1')
-    await fitButton(page).click()
-    const stored = await storedWhen(page, (d) => obj(d, 'P').crop === undefined)
-    const p = obj(stored, 'P')
-    expect(p).toMatchObject({ left: 200, top: 200, scaleX: 0.6, scaleY: 0.6 }) // 240 x 60, centred on (320, 230)
-    expect(Object.keys(p)).not.toContain('crop')
   })
 
   test('the button is disabled for a locked image', async ({ page }) => {

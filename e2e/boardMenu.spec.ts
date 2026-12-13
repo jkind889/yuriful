@@ -63,45 +63,6 @@ const textsOnDisk = (folder: string, fileName: string): string[] => {
 // =================================================================================================
 
 test.describe('header button presence, read-only states, and disabled states (B16, B18, points 1 & 2)', () => {
-  test('B16, point 1, point 2: saved board has a "Boards" button with menu semantics while the name field still renames the board and updates current', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withBoardsVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [
-          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_BASE + 20_000 },
-          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE + 10_000 },
-        ],
-      },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/b/Moodboard`)
-        await waitForBoardReady(page, 'Moodboard')
-
-        const button = boardsButton(page)
-        await expect(button).toBeVisible()
-        await expect(button).toBeEnabled()
-        await expect(button).toHaveAttribute('aria-haspopup', 'menu')
-        await expect(button).toHaveAttribute('aria-expanded', 'false')
-        await expect(boardsMenu(page)).toHaveCount(0)
-
-        // B16: the name field stays what it is today — the field you rename the board in.
-        await retitleBoardInPage(page, 'Album: rev 2?')
-        await waitVaultSaved(page, vault.folderName)
-        await expect(page).toHaveURL(`${vault.url}/b/Album%20rev%202`)
-        await expect(titleInput(page)).toHaveValue('Album: rev 2?')
-
-        // Opening the menu after an in-place rename marks the renamed board as current.
-        await openBoardsMenuByClick(page)
-        const renamed = boardsMenuItem(page, 'Album: rev 2?')
-        await expect(renamed).toHaveAttribute('href', '/b/Album%20rev%202')
-        await expect(renamed).toHaveAttribute('aria-current', 'page')
-        await expect(boardsMenuItem(page, 'Moodboard')).toHaveCount(0)
-        expect(errors).toEqual([])
-      },
-    )
-  })
-
   test('B16, B18, point 1, point 2: button is present on /new in an empty folder and in a populated folder, and marks the board current after its first save', async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(browser, { folderName: 'Yuriful' }, async ({ vault, page, errors }) => {
@@ -322,106 +283,6 @@ test.describe('header button presence, read-only states, and disabled states (B1
 // =================================================================================================
 
 test.describe('menu contents, ordering, shared titles, and row states (B16, B8 to B10, point 3)', () => {
-  test('B16, B8, point 3: with one board, shows that board marked current, then New board and All boards', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withBoardsVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [{ fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: T_BASE }],
-      },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/b/Sleeves`)
-        await waitForBoardReady(page, 'Sleeves')
-
-        await openBoardsMenuByClick(page)
-        const items = boardsMenuItems(page)
-        await expect(items).toHaveCount(3)
-
-        await expect(items.nth(0)).toHaveAccessibleName('Sleeves')
-        await expect(items.nth(0)).toHaveAttribute('href', '/b/Sleeves')
-        await expect(items.nth(0)).toHaveAttribute('aria-current', 'page')
-        await expect(items.nth(0)).not.toContainText('.board.jsonl')
-
-        await expect(items.nth(1)).toHaveAccessibleName('New board')
-        await expect(items.nth(1)).toHaveAttribute('href', '/new')
-        await expect(items.nth(1)).not.toHaveAttribute('aria-current', /.+/)
-
-        await expect(items.nth(2)).toHaveAccessibleName('All boards')
-        await expect(items.nth(2)).toHaveAttribute('href', '/boards')
-        await expect(items.nth(2)).not.toHaveAttribute('aria-current', /.+/)
-        expect(errors).toEqual([])
-      },
-    )
-  })
-
-  test('B16, B8, point 3: with nine boards, shows the eight newest with same-moment ties broken by file name, marks current when among the eight, and omits it when ninth', async ({ browser }) => {
-    test.setTimeout(90_000)
-    const tiedMs = T_BASE + 50_000
-    await withBoardsVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [
-          { fileName: 'Oldest.board.jsonl', id: 'id-9', title: 'Oldest', mtimeMs: T_BASE + 10_000 },
-          { fileName: 'Board 8.board.jsonl', id: 'id-8', title: 'Board 8', mtimeMs: T_BASE + 20_000 },
-          { fileName: 'Board 7.board.jsonl', id: 'id-7', title: 'Board 7', mtimeMs: T_BASE + 30_000 },
-          { fileName: 'Board 6.board.jsonl', id: 'id-6', title: 'Board 6', mtimeMs: T_BASE + 40_000 },
-          // Seed Zebra before Alpha at the exact same timestamp so Alpha preceding Zebra proves tie-breaking.
-          { fileName: 'Zebra.board.jsonl', id: 'id-z', title: 'Zebra', mtimeMs: tiedMs },
-          { fileName: 'Alpha.board.jsonl', id: 'id-a', title: 'Alpha', mtimeMs: tiedMs },
-          { fileName: 'Board 3.board.jsonl', id: 'id-3', title: 'Board 3', mtimeMs: T_BASE + 60_000 },
-          { fileName: 'Board 2.board.jsonl', id: 'id-2', title: 'Board 2', mtimeMs: T_BASE + 70_000 },
-          { fileName: 'Board 1.board.jsonl', id: 'id-1', title: 'Board 1', mtimeMs: T_BASE + 80_000 },
-        ],
-      },
-      async ({ vault, page, errors }) => {
-        const expected = [
-          { name: 'Board 1', href: '/b/Board%201' },
-          { name: 'Board 2', href: '/b/Board%202' },
-          { name: 'Board 3', href: '/b/Board%203' },
-          { name: 'Alpha', href: '/b/Alpha' },
-          { name: 'Zebra', href: '/b/Zebra' },
-          { name: 'Board 6', href: '/b/Board%206' },
-          { name: 'Board 7', href: '/b/Board%207' },
-          { name: 'Board 8', href: '/b/Board%208' },
-          { name: 'New board', href: '/new' },
-          { name: 'All boards', href: '/boards' },
-        ] as const
-
-        // Open a board in the middle of the eight (Board 3).
-        await page.goto(`${vault.url}/b/Board%203`)
-        await waitForBoardReady(page, 'Board 3')
-
-        const menu = await openBoardsMenuByClick(page)
-        const items = boardsMenuItems(page)
-        await expect(items).toHaveCount(expected.length)
-        for (const [index, row] of expected.entries()) {
-          await expect(items.nth(index), `item ${index} name`).toHaveAccessibleName(row.name)
-          await expect(items.nth(index), `item ${index} href`).toHaveAttribute('href', row.href)
-        }
-        await expect(items.nth(2)).toHaveAttribute('aria-current', 'page')
-        await expect(menu.locator('[aria-current="page"]')).toHaveCount(1)
-        await expect(boardsMenuItem(page, 'Oldest')).toHaveCount(0)
-
-        // Open the ninth (oldest) board: it is not added as a ninth board row, and nothing carries aria-current.
-        await page.goto(`${vault.url}/b/Oldest`)
-        await waitForBoardReady(page, 'Oldest')
-
-        const ninthMenu = await openBoardsMenuByClick(page)
-        const ninthItems = boardsMenuItems(page)
-        await expect(ninthItems).toHaveCount(expected.length)
-        for (const [index, row] of expected.entries()) {
-          await expect(ninthItems.nth(index), `ninth-open item ${index} name`).toHaveAccessibleName(row.name)
-          await expect(ninthItems.nth(index), `ninth-open item ${index} href`).toHaveAttribute('href', row.href)
-        }
-        await expect(ninthMenu.locator('[aria-current="page"]')).toHaveCount(0)
-        await expect(boardsMenuItem(page, 'Oldest')).toHaveCount(0)
-        expect(errors).toEqual([])
-      },
-    )
-  })
-
   test('B16, B9, point 3: shows file names for shared titles inside the eight and when the matching title is outside the eight, and for no other board', async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
@@ -448,6 +309,13 @@ test.describe('menu contents, ordering, shared titles, and row states (B16, B8 t
         await openBoardsMenuByClick(page)
         const items = boardsMenuItems(page)
         await expect(items).toHaveCount(10)
+        await expect(items.nth(8)).toHaveAccessibleName('New board')
+        await expect(items.nth(8)).toHaveAttribute('href', '/new')
+        await expect(items.nth(8)).not.toHaveAttribute('aria-current', /.+/)
+
+        await expect(items.nth(9)).toHaveAccessibleName('All boards')
+        await expect(items.nth(9)).toHaveAttribute('href', '/boards')
+        await expect(items.nth(9)).not.toHaveAttribute('aria-current', /.+/)
 
         await expect(items.nth(0)).toHaveAccessibleName('Moodboard')
         await expect(items.nth(0)).toHaveAttribute('href', '/b/Moodboard')
@@ -1382,7 +1250,7 @@ test.describe('the pointer moves the focus in the Boards menu (N1 to N4)', () =>
 })
 
 test.describe('the open board’s row while the menu is open (F1 to F3)', () => {
-  test('F1, F2: renamed and the menu opened at once, the marked row has the name field’s name, follows the address when the save lands, and opens the board', async ({ browser }) => {
+  test('F1, F2: renamed and the menu opened at once, the marked row has the name field’s name, follows the address when the save lands, and opens the board', { tag: '@smoke' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -1398,8 +1266,15 @@ test.describe('the open board’s row while the menu is open (F1 to F3)', () => 
         await waitForBoardReady(page, 'Sleeves')
         const save = await holdSaves(page)
 
+        const button = boardsButton(page)
+        await expect(button).toBeVisible()
+        await expect(button).toBeEnabled()
+        await expect(button).toHaveAttribute('aria-haspopup', 'menu')
+        await expect(button).toHaveAttribute('aria-expanded', 'false')
+        await expect(boardsMenu(page)).toHaveCount(0)
+
         // Typing the new name and pressing the button leaves the field, which keeps the name.
-        await titleInput(page).fill('Sleeve edits')
+        await titleInput(page).fill('Album: rev 2?')
         const menu = await openBoardsMenuByClick(page)
         const marked = menu.locator('[aria-current="page"]')
 
@@ -1408,7 +1283,7 @@ test.describe('the open board’s row while the menu is open (F1 to F3)', () => 
         await expect(headerSaveStatus(page)).toContainText('Saving…')
         await expect(page).toHaveURL(`${vault.url}/b/Sleeves`)
         await expect(marked).toHaveCount(1)
-        await expect(marked).toHaveAccessibleName('Sleeve edits')
+        await expect(marked).toHaveAccessibleName('Album: rev 2?')
         await expect(marked).toHaveAttribute('href', '/b/Sleeves')
         await expect(boardsMenuItem(page, 'Sleeves')).toHaveCount(0)
         // F2: the other row is as the answer gave it.
@@ -1420,22 +1295,23 @@ test.describe('the open board’s row while the menu is open (F1 to F3)', () => 
         // The save lands and the address follows the file; the menu is still open on the same rows.
         save.release()
         await waitVaultSaved(page, vault.folderName)
-        await expect(page).toHaveURL(`${vault.url}/b/Sleeve%20edits`)
+        await expect(page).toHaveURL(`${vault.url}/b/Album%20rev%202`)
+        await expect(titleInput(page)).toHaveValue('Album: rev 2?')
         await expect(menu).toBeVisible()
         await expect(boardsMenuItems(page)).toHaveCount(4)
         await expect(marked).toHaveCount(1)
-        await expect(marked).toHaveAccessibleName('Sleeve edits')
+        await expect(marked).toHaveAccessibleName('Album: rev 2?')
         await expect(marked).toContainText('✓')
         const ownPath = new URL(page.url()).pathname
-        expect(ownPath).toBe('/b/Sleeve%20edits')
+        expect(ownPath).toBe('/b/Album%20rev%202')
         await expect(marked).toHaveAttribute('href', ownPath)
         await expect(other).toHaveAttribute('href', '/b/Moodboard')
         await expect(other).not.toHaveAttribute('aria-current', 'page')
 
         // Following it opens the board, not the list saying there is no such board.
         await Promise.all([page.waitForEvent('load'), marked.click()])
-        await expect(page).toHaveURL(`${vault.url}/b/Sleeve%20edits`)
-        await waitForBoardReady(page, 'Sleeve edits')
+        await expect(page).toHaveURL(`${vault.url}/b/Album%20rev%202`)
+        await waitForBoardReady(page, 'Album: rev 2?')
         await expect(page.locator('.scene-layer')).toContainText('Sleeve note')
         await expect(page.getByText('There is no board named', { exact: false })).toHaveCount(0)
         expect(errors).toEqual([])
@@ -1559,7 +1435,7 @@ test.describe('list page has no menu and opening leaves board state untouched (p
 })
 
 test.describe('without a folder (plain development server)', () => {
-  test('B18, point 2: plain development server has no Boards button and no menu', async ({ page }) => {
+  test('B18, point 2: plain development server has no Boards button and no menu', { tag: '@base-only' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
 

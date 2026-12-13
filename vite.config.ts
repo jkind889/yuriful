@@ -3,6 +3,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { OTHER_BOARDS_ENV, OTHER_BOARDS_FILES, otherBoardsPlaces } from './src/persistence/testing/otherBoardsShape.ts'
 
+const modelTests = ['src/model/**/*.test.ts']
 // Tests from before paper make bare text boxes, as when they were written (see the file).
 const setupFiles = ['src/editor/testing/bareNewText.ts']
 
@@ -20,10 +21,20 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    tags: [{ name: 'base-only', description: 'No sibling boards are seeded for this case' }],
     projects: [
       {
         extends: true,
-        test: { name: 'one board', include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'server/**/*.test.ts'], setupFiles },
+        test: {
+          name: 'one board',
+          include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'server/**/*.test.ts'],
+          exclude: modelTests,
+          setupFiles,
+        },
+      },
+      {
+        extends: true,
+        test: { name: 'model', include: modelTests, environment: 'node', setupFiles },
       },
       // Step 3-0 of the Slice 3 plan: the tests that start Yuriful on a folder, again, on a folder that
       // also holds two other boards (src/persistence/testing/otherBoardsShape.ts holds the switch).

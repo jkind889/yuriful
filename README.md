@@ -29,6 +29,7 @@ There are two ways to start Yuriful:
 | `npm run typecheck` | `tsc -b --noEmit`                     |
 | `npm run lint`      | ESLint                                |
 | `npm test`          | Vitest (unit tests)                   |
+| `npm run test:smoke` | Focused Chromium checks for renaming, saving, frame dragging, captions and proposals |
 | `npm run test:e2e`  | Playwright real-browser regression tests |
 | `npm run test:e2e:install` | One-time: download Playwright's Chromium |
 

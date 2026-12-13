@@ -614,7 +614,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
 })
 
 test.describe('rule V7: plain dev server (browser storage)', () => {
-  test('rule V7: on the plain dev server, panning and zooming still show "Unsaved changes", raise beforeunload before saving, then show "Saved on this device"', async ({ page }) => {
+  test('rule V7: on the plain dev server, panning and zooming still show "Unsaved changes", raise beforeunload before saving, then show "Saved on this device"', { tag: '@base-only' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
 

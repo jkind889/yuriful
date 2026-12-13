@@ -100,14 +100,14 @@ describe('opening a folder (rules 2, 6, 6a, 22b)', () => {
     expect(yoru.token).not.toBe(first.token)
   })
 
-  it('refuses this computer’s files written by a newer Yuriful', async () => {
+  it('refuses this computer’s files written by a newer Yuriful', { tags: ['base-only'] }, async () => {
     const dir = folder()
     fs.mkdirSync(local(dir), { recursive: true })
     fs.writeFileSync(local(dir, 'state.json'), JSON.stringify({ format: 2, device: 'naky' }))
     await expect(Vault.open(dir, { device: 'naky' })).rejects.toMatchObject({ code: 'newer-local' })
   })
 
-  it('names the device in lower case without .local, as a name every file system takes (rule 22)', () => {
+  it('names the device in lower case without .local, as a name every file system takes (rule 22)', { tags: ['base-only'] }, () => {
     expect(deviceName('Yoru.local')).toBe('yoru')
     expect(deviceName('NAKY')).toBe('naky')
     expect(deviceName('Mars’s PC: 2')).toBe('mars-s-pc-2')

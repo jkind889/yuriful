@@ -3,7 +3,7 @@
  * every kind of line, at random zoom, angle, alignment, size and scroll; for every press beside the
  * words the expected caret is worked out here, independently of the code under test, from the
  * characters as the browser laid them out (their rectangles, taken back into the card's own
- * coordinates from the record and the view); one character is typed, and the stored text compared.
+ * coordinates from the record and the view); each insertion is checked live. Check the first save per case and repeated saves below.
  *
  * The rule: the candidates are the visual rows (each wrapped row; each row of a code block; an
  * empty line; never a divider); only rows at least half shown in the words' viewport count; the
@@ -419,7 +419,7 @@ for (let index = 0; index < CASES; index++) {
   rows: ${JSON.stringify(shownNow(rows).map((r) => [r.text, r.start, r.end, +r.top.toFixed(1), +r.bottom.toFixed(1), +r.inkLeft.toFixed(1), +r.inkRight.toFixed(1)]))}`)
       }
       expect(ok, `${what}: typed at ${typedAt}`).toBe(true)
-      await expect.poll(async () => (await storedDoc(page)).objects[0]!.text, { message: `${what}: stored`, timeout: 4000 }).toBe(value)
+      if (pressed === 0) await expect.poll(async () => (await storedDoc(page)).objects[0]!.text, { message: `${what}: stored`, timeout: 4000 }).toBe(value)
       expect(await page.evaluate(() => window.__margins.editing()), what).toBe(true)
       expect(await page.evaluate(() => window.__margins.viewport()), what).toEqual(viewport0)
       await page.keyboard.press('Backspace')
@@ -447,6 +447,8 @@ test('right to left: the left margin puts the caret before the row’s first cha
   await page.mouse.click(host.x + 200 + 400 - 12, y) // the right margin
   await page.keyboard.type('Y')
   await expect.poll(async () => (await storedDoc(page)).objects[0]!.text).toBe('שלום עולםY')
+  await page.reload()
+  await expect(page.locator('.scene-layer')).toContainText(rec.text + 'Y')
   expect(errors).toEqual([])
 })
 

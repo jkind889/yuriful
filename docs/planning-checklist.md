@@ -19,7 +19,7 @@ It comes from a slice-by-slice retrospective with the owner on the writing miles
 ## In every brief
 
 10. **Reuse before writing.** Find the code that decides a rule today. Call it if it is a plain function; move it out unchanged if it is tangled in code being removed; write new logic only for behaviour that does not exist. When the browser decides something (where a line breaks, where a row ends), ask it with a measurement of the thing itself. Have the implementer report which rules were reused, moved and new. *Prevents:* a second copy of a rule that then disagrees with the first.
-11. **Tests of the rules come first.** The paired comparison or the randomised test of the numbered rules is built before the feature. The implementer sweeps it over 200 seeds before any reviewer starts. *Prevents:* the reviewer being the first to see what a test would have shown.
+11. **Test the behavior at risk.** Choose a failing example before implementing the change. Use a small deterministic sample while iterating and keep full seeded sweeps at integration for rules they cover. Retain checks that protect distinct failures.
 12. **One mechanism per family of inputs.** Ask for one piece of code under all the inputs that share a rule, instead of a fix in each handler. *Prevents:* a fix in one handler breaking the next.
 13. **Nothing remembered that the event in hand can decide.** If a rule needs remembered state, list everything that clears it; better, restate the rule so it reads the current event. *Prevents:* state that goes stale in ways a reviewer finds one at a time.
 14. **Keep a build under about 1,500 lines.** Split the slice if it would be larger. *Prevents:* reviews too large to finish in one round.
@@ -27,7 +27,7 @@ It comes from a slice-by-slice retrospective with the owner on the writing miles
 
 ## Running the work
 
-16. **One checkout per editing agent.** The coordinator merges and runs the full gate on the merged commit.
+16. **One checkout per editing agent.** The coordinator integrates the work and verifies it under AGENTS.md.
 17. **Do not stack on an unsettled slice.** A slice does not start on top of one whose review findings are still open. A slice in an unrelated area (no shared files, no shared behaviour) may run alongside it.
 18. **Machine-wide tests run alone.** The clipboard is shared by the whole machine: a test that pastes cannot run beside anything else that pastes.
 19. **Second identical failure: switch or ask.** When a provider or tool fails the same way twice, switch to another route or ask the owner. Do not retry a third time.
@@ -35,8 +35,8 @@ It comes from a slice-by-slice retrospective with the owner on the writing miles
 
 ## Reviewing and stopping
 
-21. **Writer first, attacker second.** Brief the first reviewer to do the real job (write an album review on the board). Brief the adversarial reviewer after that.
+21. **One reviewer by default.** Ask them to use the feature as a person would. Add a second reviewer for a specific independent risk, such as interrupting a save. Assign each scenario once.
 22. **The coordinator sets each finding's priority, and rare means low.** A reviewer's label does not decide anything. High: lost work in ordinary use, a crash, an unsavable board, or met in most sessions. Medium: met now and then in normal use, and visibly wrong. Low: an unusual sequence, a window of milliseconds, a hand edit of stored files, an unusual size or device. Fix what is above low; dismiss low with a one-line reason. Reviewing stops when nothing is above low. An area flagged in two reviews in a row goes to the owner, to simplify or cut. The `review-triage` skill has the whole procedure. *Prevents:* a product that grows a rule for every rare case a reviewer can construct.
-23. **Price a fix by the round it triggers.** A three-line fix still costs a review round of thirty to sixty minutes.
+23. **Price the follow-up.** Group related fixes and verify them together. A second review should check those fixes and nearby regressions.
 24. **One round on a commit that changes only tests or documentation,** unless the reviewer shows an app fault the tests would miss. **No round on a change to wording only:** a sentence the app shows or writes, with the test that holds it, and no change to what the app does. The coordinator checks it against the code and reports it.
 25. **Read every failing seed** before calling it test noise.

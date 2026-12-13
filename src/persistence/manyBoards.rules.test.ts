@@ -12,7 +12,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { readBoardFile } from '../model/boardFile.ts'
 import { applyOps, invertOps } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
@@ -2332,15 +2332,12 @@ async function runRequestForA(harness: VaultHarness, request: RequestToA, revA: 
 
 const ALL_B_STATES: readonly BoardBState[] = ['readable', 'newer', 'unreadable', 'busy', 'gone']
 const ALL_A_REQUESTS: readonly RequestToA[] = ['load', 'saveWhole', 'saveOps', 'putImage', 'getImage', 'saveNew', 'listRow']
-const ISOLATION_TABLE: Array<[RequestToA, BoardBState]> = ALL_A_REQUESTS.flatMap((req) =>
-  ALL_B_STATES.map((state): [RequestToA, BoardBState] => [req, state]),
-)
 
 describe('11. What a board keeps to itself: (request to A) × (state of B) matches baseline without B (rule B37)', () => {
-  it.each(ISOLATION_TABLE)(
-    'B37 table: [%s] on Alpha gives the same answer with 00-Other in state [%s] as when 00-Other is absent',
-    async (request, bState) => {
-      let baselineAnswer: unknown
+  describe.each(ALL_A_REQUESTS)('B37 table: [%s]', (request) => {
+    // Share only the reference response. Each state still gets a fresh folder and server.
+    let baselineAnswer: unknown
+    beforeAll(async () => {
       await withPreparedVault(
         `yuriful-3a-tbl-base-${request}-`,
         (folder) => {
@@ -2352,7 +2349,9 @@ describe('11. What a board keeps to itself: (request to A) × (state of B) match
           baselineAnswer = await runRequestForA(harness, request, revA)
         },
       )
+    }, 15_000)
 
+    it.each(ALL_B_STATES)('Alpha gives the same answer with 00-Other [%s] as when absent', async (bState) => {
       await withPreparedVault(
         `yuriful-3a-tbl-${request}-${bState}-`,
         (folder) => {
@@ -2380,9 +2379,8 @@ describe('11. What a board keeps to itself: (request to A) × (state of B) match
           }
         },
       )
-    },
-    15_000,
-  )
+    }, 15_000)
+  })
 })
 
 // =================================================================================================

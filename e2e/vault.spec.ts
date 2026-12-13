@@ -216,7 +216,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
     })
   })
 
-  test('rule 27: reload preserves the board and view, while a new browser context opens the same board at the default view', async ({ browser }) => {
+  test('rule 27: reload preserves the board and view, while a new browser context opens the same board at the default view', { tag: '@smoke' }, async ({ browser }) => {
     test.setTimeout(60_000)
     const vault = await startVaultProcess({ folderName: 'View Default Vault' })
     let ctx1: BrowserContext | null = null
@@ -852,7 +852,7 @@ test.describe('vault in a real browser (Slice 2c)', () => {
 })
 
 test.describe('started the old way (point 7)', () => {
-  test('point 7: the plain dev server still saves to browser storage with "Saved on this device"', async ({ page }) => {
+  test('point 7: the plain dev server still saves to browser storage with "Saved on this device"', { tag: '@base-only' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
 

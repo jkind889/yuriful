@@ -13,6 +13,7 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:smoke": "playwright test --project=chromium --grep @smoke --workers=6",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium"
   },

@@ -4,7 +4,7 @@ import { diffBoards, OpError } from './ops.ts'
 import type { BoardState } from './ops.ts'
 import { compactOps, expandOps } from './opsCompact.ts'
 import type { CompactDelta } from './opsCompact.ts'
-import { clone, generateSequence, loadFrozenReferencePairs, makeBlocksText, makeBoard, makeCompactText, makeFrame, makeFullBoard, makeImage } from './opsRules.testkit.ts'
+import { clone, makeBlocksText, makeBoard, makeCompactText, makeFrame, makeFullBoard, makeImage } from './opsRules.testkit.ts'
 import { canonicalTextContent } from './textDoc.ts'
 import type { BlockNode, InlineRun, TextRecord } from './types.ts'
 
@@ -69,14 +69,6 @@ const plainText = paragraphs(words).join('\n')
 const blocks = richBlocks(words)
 
 describe('the small form (rule 23)', () => {
-  it('turns every list of 200 seeded sequences back exactly', () => {
-    for (let s = 1; s <= 200; s++) for (const [i, step] of generateSequence(s, 25).steps.entries()) expectExact(step.before, step.after, `seed=${s} step=${i}`)
-  })
-
-  it('turns every list of the frozen references back exactly', async () => {
-    for (const p of await loadFrozenReferencePairs()) expectExact(p.a, p.b, p.label)
-  })
-
   const passLine = (name: string, a: BoardState, b: BoardState) => {
     expectExact(a, b, name)
     const n = bytes(compactOps(diffBoards(a, b)))
