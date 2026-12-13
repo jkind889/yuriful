@@ -295,7 +295,7 @@ test('N19, T9: renaming in the panel renames the file and every card of it, on e
   })
 })
 
-test('rule 67: a note changed outside while not edited shows the new words, the Changed outside pill and the change, and Restore writes the old words back', async ({ browser }) => {
+test('rule 67: a note changed outside while not edited shows the new words, the Changed outside pill and the change, and Restore writes the old words back', { tag: '@vault-process' }, async ({ browser }) => {
   const c = card('card-out', { text: 'cached', noteFile: 'Outside.md' }, { left: 120, top: 120 })
   await withNotesBoard(browser, { objects: [c], notes: { 'Outside.md': 'Before words\n' } }, async ({ page, notesDir, note }) => {
     await expect(cardEl(page, 'card-out')).toContainText('Before words')

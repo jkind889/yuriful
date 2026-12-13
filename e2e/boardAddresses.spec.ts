@@ -42,7 +42,7 @@ const T_OLDER = new Date(2026, 11, 5, 10, 0, 0, 0).getTime()
 const T_NEWER = new Date(2026, 11, 6, 14, 0, 0, 0).getTime()
 
 test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
-  test('B1, point 8: /b/<name>, /boards, /new, and / each load the app, including encoded spaces and dots', async ({ browser }) => {
+  test('B1, point 8: /b/<name>, /boards, /new, and / each load the app, including encoded spaces and dots', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -510,7 +510,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     )
   })
 
-  test('point 3: unknown addresses (/x, /b/a/b, /b/%E0%A4%A) replace the address with /boards and show the list without a B5 sentence', async ({ browser }) => {
+  test('point 3: unknown addresses (/x, /b/a/b, /b/%E0%A4%A) replace the address with /boards and show the list without a B5 sentence', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,

@@ -5,9 +5,9 @@ import type { View } from './helpers.ts'
 
 /**
  * Following a link by Ctrl/Cmd+click (rules K1 to K6) and links through copy and paste of words (P1 to
- * P5), with real keys, the real clipboard and the browser's own hit test. Serial: the clipboard is shared.
+ * P5), with real keys, the real clipboard and the browser's own hit test. Keep these in one worker. Each has its own board and can run even if another fails.
  */
-test.describe.configure({ mode: 'serial' })
+test.describe.configure({ mode: 'default' })
 
 const REVIEW = 'LOONA [X X] 리뷰\nSee the track-by-track notes.\nButterfly (나비) soars.'
 const LINE_TAIL = 'Linked last line'
@@ -288,9 +288,14 @@ test.describe('links through copy and paste of words', () => {
     }, id)
     await page.mouse.dblclick(p.x, p.y)
     await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+    // Let the double-click's word selection settle before moving the caret.
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
     await page.keyboard.press('Control+Home')
     for (let i = 0; i < start; i++) await page.keyboard.press('ArrowRight')
     for (let i = start; i < end; i++) await page.keyboard.press('Shift+ArrowRight')
+    // Check the range the browser actually shows before the clipboard shortcut.
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    await expect.poll(() => editedText(page)).toMatchObject({ focused: true, start, end })
   }
 
   test('linked words copied into another card stay linked; a cut from the middle of a link pasted back makes it whole', async ({ page }) => {

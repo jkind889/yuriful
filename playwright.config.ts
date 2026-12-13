@@ -35,7 +35,7 @@ const secondShapeLeavesOut: RegExp[] = [
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
-  workers: Math.max(1, Math.min(18, Math.floor(availableParallelism() * 0.75))),
+  workers: Math.max(1, Math.min(16, Math.floor(availableParallelism() * 0.75))),
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',

@@ -455,7 +455,7 @@ test('Grid: pending ghosts match accepted arrangement for a wrapped long-word te
 // 3. Masonry: plain `in` deals to shortest col, `#name` partial accept, move-out closes source, Undo & reload
 // =================================================================================================
 
-test('Masonry: plain in deals to shortest column, #name partial accept pulls dependency, move-out closes source column and drops column, with Undo and reload', { tag: '@smoke' }, async ({
+test('Masonry: plain in deals to shortest column, #name partial accept pulls dependency, move-out closes source column and drops column, with Undo and reload', { tag: ['@smoke', '@vault-process'] }, async ({
   browser,
 }) => {
   test.setTimeout(90_000)

@@ -189,7 +189,7 @@ test('V1, L9: the header names connected agents, pulses when one reads, and clea
   })
 })
 
-test('L11, spec rule 31: live_context gives exactly the selection and what is in view', async ({ browser }) => {
+test('L11, spec rule 31: live_context gives exactly the selection and what is in view', { tag: '@vault-process' }, async ({ browser }) => {
   await withLiveVault(browser, async ({ vault, page }) => {
     const note = await boxOf(page, 't-note')
     const loose = await boxOf(page, 't-loose')
@@ -231,7 +231,7 @@ test('L11, spec rule 31: live_context gives exactly the selection and what is in
   })
 })
 
-test('L11, spec rules 32 and 33: read_picture draws a frame, the selection and the view live with labels, then the saved picture once the tab has closed', async ({ browser }) => {
+test('L11, spec rules 32 and 33: read_picture draws a frame, the selection and the view live with labels, then the saved picture once the tab has closed', { tag: '@vault-process' }, async ({ browser }) => {
   await withLiveVault(browser, async ({ vault, page, close }) => {
     await contextWhen(vault, () => true)
     const webpOf = (data: string) => pictureInfo(Buffer.from(data, 'base64'))

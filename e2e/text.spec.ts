@@ -163,9 +163,14 @@ async function inkIn(page: Page, left: number, top: number, width: number, heigh
 /** Enters editing of the text under `p` and puts the caret after `n` characters (graphemes). */
 async function caretAt(page: Page, p: { x: number; y: number }, n: number) {
   await page.mouse.dblclick(p.x, p.y)
-  await page.keyboard.press(SELECT_ALL)
-  await page.keyboard.press('ArrowLeft')
+  await expect.poll(() => editedText(page)).toMatchObject({ focused: true })
+  // Go straight to the start. Select-all followed by Left races the
+  // double-click's selection change when the browser is busy.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
+  await expect.poll(() => editedText(page)).toMatchObject({ start: 0, end: 0 })
   for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight')
+  await expect.poll(() => editedText(page)).toMatchObject({ focused: true, start: n, end: n })
 }
 
 test.describe('a stored formatted text', () => {

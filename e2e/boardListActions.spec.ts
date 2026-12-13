@@ -936,7 +936,10 @@ test.describe('delete, Deleted boards, and restore (B27 to B30, points 6, 7, 8)'
         // Closing Deleted boards stays closed across a list reload.
         await deletedBoardsButton(page).click()
         await expect(deletedBoardsButton(page)).toHaveAttribute('aria-expanded', 'false')
+        // A new row proves the reload completed before we check the toggle and close the tab.
+        writeSeedBoard(vault.folder, { fileName: 'Prints.board.jsonl', id: 'id-prints', title: 'Prints' })
         await dispatchTabReturn(page)
+        await expect(page.getByRole('link', { name: 'Prints', exact: true })).toBeVisible()
         await expect(deletedBoardsButton(page)).toHaveAttribute('aria-expanded', 'false')
         expect(errors).toEqual([])
       },
