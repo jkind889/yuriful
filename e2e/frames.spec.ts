@@ -1,7 +1,7 @@
 /**
  * Real-browser tests (real Fabric, real IndexedDB) for frames.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
   quickBoardSaves,

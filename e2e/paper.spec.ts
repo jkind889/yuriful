@@ -8,7 +8,7 @@
  * `playwright.config.ts`); this file starts from an empty one, so a new box gets paper, as it does for
  * a person.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { quickBoardSaves, AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'

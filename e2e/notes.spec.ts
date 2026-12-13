@@ -4,7 +4,7 @@
  * port (`e2e/vaultProcess.ts`) and drives the files in `notes/` from the file system, as Obsidian or
  * another editor would. Synthetic album-sleeve notes only.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,8 +15,6 @@ import { pollForSave, APP_READY_MS, undoButton } from './helpers.ts'
 import { newVaultContext } from './boardPages.ts'
 import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const RICH = [
   '---',

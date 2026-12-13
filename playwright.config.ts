@@ -9,16 +9,20 @@ import { otherBoardsPlaces } from './src/persistence/testing/otherBoardsShape.ts
  * Browser selection (portable by default):
  *   - default: Playwright's bundled Chromium  ->  `npm run test:e2e:install` once
  *   - PW_CHANNEL=msedge | chrome               ->  use a browser already installed on this machine
+ *   - PW_WORKERS=N                             ->  override worker count (default capped at 12)
  *   - E2E_PORT=NNNN                            ->  test server port (default 5199)
  */
 const port = Number(process.env.E2E_PORT ?? 5199)
 const baseURL = `http://127.0.0.1:${port}`
 const channel = process.env.PW_CHANNEL || undefined
+const defaultWorkers = Math.max(1, Math.min(16, Math.floor(availableParallelism() * 0.75)))
+const parsedWorkers = Number(process.env.PW_WORKERS)
+const workers = Number.isInteger(parsedWorkers) && parsedWorkers >= 1 ? parsedWorkers : defaultWorkers
 
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
-  workers: Math.max(1, Math.min(16, Math.floor(availableParallelism() * 0.75))),
+  workers,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',

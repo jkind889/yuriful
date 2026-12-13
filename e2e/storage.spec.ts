@@ -3,7 +3,7 @@
  * opening a board saved by milestone 1, the one-way upgrade on the first framed save,
  * two tabs on one board, and bytes that another tab pruned.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
   SELECT_ALL, APP_READY_MS,

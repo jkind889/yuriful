@@ -1,5 +1,5 @@
 /** Rename, duplicate, delete and restore from the list. Check the visible result and the files on disk. */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'

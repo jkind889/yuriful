@@ -8,7 +8,7 @@
  * (`e2e/vaultProcess.ts`), drives a real Chromium tab on it, calls the agent tools in this process
  * as an agent's client would, and cleans up in `finally`.
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,8 +21,6 @@ import { CONTENT_NOTICE, callTool } from '../server/readingTools.ts'
 import { APP_READY_MS, drag, sceneToPage } from './helpers.ts'
 import { openBoardAddress, readVaultBoard, snapshotVaultHistory, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 const FILE = 'Live board.board.jsonl'
@@ -41,7 +39,7 @@ async function withLiveVault(browser: Browser, run: (env: { vault: VaultProcess;
   const seed = writeBoardFile(BOARD, { id: 'b-live', savedBy: 'test' })
   if (seed === null) throw new Error('the seed board would not load')
   const vault = await startVaultProcess({ seedBoardFile: { fileName: FILE, text: seed } })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))

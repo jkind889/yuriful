@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { quickBoardSaves, albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, pollStored, storedDoc, storedWhen as savedAfter, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'

@@ -6,7 +6,7 @@
  * visibly if the image moves by even one pixel. Samples are what the page shows (composited
  * screenshots): the scene, the crop overlay and the selection chrome.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'

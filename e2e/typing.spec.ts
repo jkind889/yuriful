@@ -5,7 +5,7 @@
  * text shown in the edit and its caret are still right afterwards (typing, Backspace, the arrow
  * keys, selection and paste behave normally), what stays literal, history and saving.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
 import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'

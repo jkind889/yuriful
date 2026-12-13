@@ -5,6 +5,7 @@
  * untouched. Never uses port 5173, `E2E_PORT`, or any folder outside the temporary ones created
  * per test.
  */
+import { test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -24,6 +25,7 @@ import { imageFileName } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
 import { pngBuffer } from './helpers.ts'
 import type { SeedAsset } from './helpers.ts'
+import { startPlainAppServer as startFastPlainAppServer } from './fastVaultServer.ts'
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const READY_TIMEOUT_MS = 45_000
@@ -370,6 +372,14 @@ function stopChildTree(child: ChildProcessWithoutNullStreams): void {
     killPidQuietly(-pid, 'SIGTERM')
     killPidQuietly(pid, 'SIGTERM')
   }
+}
+
+/**
+ * Starts the in-process plain app server (immutable test bundle without `/api/vault`) on `port`.
+ * Use `startPlainDevServer` only in `@vault-process` tests that verify the real Vite dev server.
+ */
+export async function startPlainAppServer(port: number, baseURL = test.info().project.use.baseURL!): Promise<PlainDevServer> {
+  return startFastPlainAppServer(port, baseURL)
 }
 
 /**

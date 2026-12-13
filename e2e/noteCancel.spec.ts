@@ -4,7 +4,7 @@
  * later saved change never writes the old words over the file. Found by a review on 2026-12-11. Runs
  * its own vault server on a temporary folder and a free port (`e2e/vaultProcess.ts`).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { BrowserContext, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'

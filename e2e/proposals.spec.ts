@@ -8,7 +8,7 @@
  * methods directly). Viewport and selection reads use the server's real `GET /api/live/context`
  * route.
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -37,8 +37,6 @@ import {
   waitVaultSaved,
 } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const BOARD_FILE = 'Studio sleeves.board.jsonl'
 const BOARD_ID = 'board-proposals-7d'
@@ -337,7 +335,7 @@ async function withProposalVault(
     if (second === null) throw new Error('writeBoardFile failed for second board')
     fs.writeFileSync(path.join(vault.folder, 'boards', SECOND_BOARD_FILE), second, 'utf8')
   }
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
@@ -1779,29 +1777,6 @@ test.describe('Keys in the proposals panel', () => {
       expect((await readLiveContext(vault)).selectedIds).toEqual(['tx-notes'])
     })
   })
-
-  test('words selected in a Proposed block are what a copy takes, with a card selected on the canvas', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withProposalVault(browser, async ({ vault, context, page }) => {
-      await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-      const p = await fileProposal(vault, page, {
-        reason: 'Copy proposed words',
-        changes: [{ kind: 'add-text', words: 'Copy these proposed words', place: { in: 'F4' } }],
-      })
-      const notes = await cardBox(page, 'tx-notes')
-      await page.mouse.click(notes.x + 20, notes.y + 12)
-      await expect.poll(async () => (await readLiveContext(vault)).selectedIds).toEqual(['tx-notes'])
-      await openPanel(page, 1)
-      await page.evaluate(() => navigator.clipboard.writeText('nothing copied yet'))
-
-      const words = proposalRow(page, p.id, 1).getByText('Copy these proposed words', { exact: true })
-      await words.click({ clickCount: 3 })
-      expect(await page.evaluate(() => window.getSelection()?.toString().trim())).toBe('Copy these proposed words')
-      await page.keyboard.press('Control+c')
-      await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim())).toBe('Copy these proposed words')
-      expect((await readLiveContext(vault)).selectedIds).toEqual(['tx-notes'])
-    })
-  })
 })
 
 // =================================================================================================
@@ -1958,7 +1933,32 @@ test.describe('A39, T58: buttons off during a held drag', () => {
 // T66: Copy and Cut are the panel's only while words in it are selected; Paste is never the panel's
 // =================================================================================================
 
-test.describe('T66: copy after using the panel', () => {
+test.describe('clipboard', () => {
+  test.describe.configure({ mode: 'serial' })
+
+  test('words selected in a Proposed block are what a copy takes, with a card selected on the canvas', async ({ browser }) => {
+    test.setTimeout(90_000)
+    await withProposalVault(browser, async ({ vault, context, page }) => {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+      const p = await fileProposal(vault, page, {
+        reason: 'Copy proposed words',
+        changes: [{ kind: 'add-text', words: 'Copy these proposed words', place: { in: 'F4' } }],
+      })
+      const notes = await cardBox(page, 'tx-notes')
+      await page.mouse.click(notes.x + 20, notes.y + 12)
+      await expect.poll(async () => (await readLiveContext(vault)).selectedIds).toEqual(['tx-notes'])
+      await openPanel(page, 1)
+      await page.evaluate(() => navigator.clipboard.writeText('nothing copied yet'))
+
+      const words = proposalRow(page, p.id, 1).getByText('Copy these proposed words', { exact: true })
+      await words.click({ clickCount: 3 })
+      expect(await page.evaluate(() => window.getSelection()?.toString().trim())).toBe('Copy these proposed words')
+      await page.keyboard.press('Control+c')
+      await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).trim())).toBe('Copy these proposed words')
+      expect((await readLiveContext(vault)).selectedIds).toEqual(['tx-notes'])
+    })
+  })
+
   test('T66: after pressing a row and ticking it, a card selected on the canvas is what Copy takes and Paste adds a copy of it; words selected in the panel are still what Copy takes', async ({
     browser,
   }) => {

@@ -3,7 +3,7 @@
  * (docs/agent-canvas-slice-8-plan.md, rules H1 to H7, Y15, Y29, Y32, Y39, M4, M5, G1, G2, L5).
  * Written before the implementation; mirrors e2e/frameLayout.spec.ts and e2e/frameLayoutGrid.spec.ts.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
   LAYOUT_GAP,
@@ -19,6 +19,7 @@ import {
   fetchRetrying,
   openApp,
   openBlank,
+  quickBoardSaves,
   redoButton,
   sceneToPage,
   seedRaw,
@@ -27,6 +28,8 @@ import {
   waitSaved,
 } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 // ---- Local types & probe (copied from e2e/frameLayoutGrid.spec.ts, no edits there) ----------
 
@@ -558,7 +561,7 @@ test.describe('H2, H3: live snapping at 1.5 columns while pulling', () => {
 // =================================================================================================
 
 test.describe('H6: release, undo/redo, no-op pull, mid-pull isolation and Esc', () => {
-  test('H6: letting go at two columns stores span: 2 in one undo step, matches held preview, keeps getDoc and storage unchanged while held, undoes/redoes cleanly, and reloads with no write', async ({ page }) => {
+  test('H6: letting go at two columns stores span: 2 in one undo step, matches held preview, keeps getDoc and storage unchanged while held, undoes/redoes cleanly, and reloads with no write', { tag: '@save-timing' }, async ({ page }) => {
     const f = frameRec('f1', 60, 60, 506, 540, { layout: 'masonry', columns: 3 })
     const colW = columnWidth(f.width, 3) // 150
     const twoColW = 2 * colW + LAYOUT_GAP // 312

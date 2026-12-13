@@ -4,7 +4,7 @@
  * is stored, what is drawn, that an edit goes on (caret, range, focus) after a control is
  * used, history and saving, and the guards.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
 import {
   quickBoardSaves,

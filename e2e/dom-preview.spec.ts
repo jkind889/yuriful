@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import { fabricReference } from './fabricReference.ts'
@@ -105,7 +105,7 @@ const frames = (page: Page, n = 2) =>
 
 /** Seeds a board and opens the app on it, in a context of its own. */
 async function open(browser: Browser, doc: StoredBoard, assets: SeedAsset[]) {
-  const context = await browser.newContext()
+  const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   const page = await context.newPage()
   const errors = errorsOf(page)
   await openBlank(page)

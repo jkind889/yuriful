@@ -8,7 +8,7 @@
  * - Columns stepper (Masonry only): role="group" name="Columns" ->
  *     buttons "Fewer columns" (-) and "More columns" (+), readout role="status" name="Columns"
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
   LAYOUT_GAP,
@@ -29,6 +29,7 @@ import {
   openBlank,
   pngBuffer,
   pollStored,
+  quickBoardSaves,
   redoButton,
   releaseHydration,
   sceneToPage,
@@ -43,6 +44,8 @@ import {
   withoutSizes,
 } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 // ---- local types extending StoredBoard for Step 8b fields (no non-test file edits) ----------
 
@@ -2056,7 +2059,7 @@ test.describe('Y47: a text started inside a layout frame joins it when its first
   const slotFor = (layout: 'column' | 'masonry') => (layout === 'column' ? 320 - 2 * LAYOUT_PAD : columnWidth(452, 3))
 
   for (const layout of ['column', 'masonry'] as const) {
-    test(`${layout}: between two cards and below the last, it floats as on the open canvas while typed into and joins on leaving, as one undo step`, async ({ page }) => {
+    test(`${layout}: between two cards and below the last, it floats as on the open canvas while typed into and joins on leaving, as one undo step`, { tag: '@save-timing' }, async ({ page }) => {
       const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
       // The open canvas: the same press far from every frame, left empty.
       await startTextAt(page, o, 700, 400)
@@ -2338,7 +2341,7 @@ test.describe('Y47.8, Y47.9: the press that ends a new text, and what is done wh
       expect(o.errors).toEqual([])
     })
 
-    test(`${layout}: Y47.9, a font size changed while a new text is typed saves mid-edit and joins the one undo step`, async ({ page }) => {
+    test(`${layout}: Y47.9, a font size changed while a new text is typed saves mid-edit and joins the one undo step`, { tag: '@save-timing' }, async ({ page }) => {
       const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
       const before = await probeDoc(page)
       const c1 = (await probeCardRect(page, 'c1'))!

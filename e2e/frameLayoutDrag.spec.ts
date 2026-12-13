@@ -7,7 +7,7 @@
  * confirms the DOM scene layer renders at the same places (`cardRect`), never relying on new
  * app seams.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import {
@@ -25,6 +25,7 @@ import {
   fetchRetrying,
   openApp,
   openBlank,
+  quickBoardSaves,
   redoButton,
   sceneToPage,
   seedRaw,
@@ -33,6 +34,8 @@ import {
   withoutSizes,
 } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 // ---- Local types & probe (copied from e2e/frameLayout.spec.ts, no edits there) --------------
 
@@ -875,7 +878,7 @@ test.describe('D4: dragged cards keep their own size, angle and wrapping until r
 // =================================================================================================
 
 test.describe('D6: only a preview (records, storage, undo, Esc, drop back and agent pictures)', () => {
-  test('D6: while held with preview showing, getDoc, IndexedDB and undo depth are unchanged; Esc restores; drop back makes no step; release elsewhere is one Undo/Redo step', async ({ page }) => {
+  test('D6: while held with preview showing, getDoc, IndexedDB and undo depth are unchanged; Esc restores; drop back makes no step; release elsewhere is one Undo/Redo step', { tag: '@save-timing' }, async ({ page }) => {
     const f = frameRec('f1', 100, 60, 300, 560, { layout: 'column' })
     const o = await openBoard(
       page,

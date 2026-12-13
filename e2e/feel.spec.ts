@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { CENTRE, FRAME, FRONT, IMAGE, NO_FEEDBACK, VIEW, albumLayer, canvasBox, fileDrag, liftShadow, openAlbumFeel, openFeel, readFeedback, readView, sampleViewTwice } from './feel-helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'

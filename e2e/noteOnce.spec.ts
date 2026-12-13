@@ -4,7 +4,7 @@
  * free port (`e2e/vaultProcess.ts`) and drives the app through the page, the folder's API and the
  * `yuriful` CLI command (`server/readingCommand.ts`).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -25,9 +25,6 @@ import { newVaultContext } from './boardPages.ts'
 import { pollForSave, APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL, redoButton, undoButton } from './helpers.ts'
 import { headerSaveStatus, openBoardAddress, snapshotVaultHistory, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
-
-// Vault specs start their own server per test; run sequentially so servers never race on one Vite cache.
-test.describe.configure({ mode: 'default' })
 
 const BOARD_FILE = 'Notes.board.jsonl'
 const BOARD_ID = 'board-note-once-n4'

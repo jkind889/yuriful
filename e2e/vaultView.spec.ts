@@ -8,12 +8,10 @@
  * - Yuriful coming back (rule 29): the edit made while it was stopped saves in the same page, which
  *   neither reloads itself nor raises the leave warning (hot reload is off in a vault).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import fs from 'node:fs'
 import { APP_READY_MS, AUTOSAVE_QUIET_MS, drag, sceneToPage } from './helpers.ts'
 import { openBoardAddress, ownBoardsOnly, readVaultBoard, snapshotVaultHistory, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 test('rules 18 and 26: a pan and a zoom change no byte in the vault, and a reload opens the same view', async ({ browser }) => {
   test.setTimeout(60_000)

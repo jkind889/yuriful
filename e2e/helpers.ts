@@ -32,6 +32,17 @@ export async function quickBoardSaves({ page }: { page: Page }, info: TestInfo) 
 export const AUTOSAVE_QUIET_MS = 1000
 
 /**
+ * Wait long enough for an autosave that should not happen to prove it stayed quiet.
+ * Uses 250 ms when `__quickBoardSave` is active on `page` (and not `@save-timing` /
+ * `YURIFUL_REAL_SAVE_DELAY=1`), otherwise `AUTOSAVE_QUIET_MS` (1000 ms).
+ */
+export async function waitAutosaveQuiet(page: Page, info: TestInfo): Promise<void> {
+  const realDelay = info.tags.includes('@save-timing') || process.env.YURIFUL_REAL_SAVE_DELAY === '1'
+  const quick = !realDelay && (await page.evaluate(() => '__quickBoardSave' in window).catch(() => false))
+  await page.waitForTimeout(quick ? 250 : AUTOSAVE_QUIET_MS)
+}
+
+/**
  * How long a test waits for the app to appear after a page is opened or reloaded. Several browser
  * suites running at once on one machine can make the dev server slow to answer; the default five
  * seconds then fails a test that has nothing wrong with it.

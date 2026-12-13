@@ -6,7 +6,7 @@
  * so a sample says which picture is showing. Samples are what the page shows (composited
  * screenshots of the board).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { FileChooser, Page } from '@playwright/test'
 import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'

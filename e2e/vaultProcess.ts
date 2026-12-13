@@ -171,8 +171,9 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
     const { port } = server
     const url = 'http://127.0.0.1:' + port
     async function stop() {
-      await server?.close()
+      const current = server
       server = undefined
+      await current?.stop()
     }
     return {
       folder, folderName, port, url,
@@ -185,7 +186,9 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
       },
       async cleanup() {
         try {
-          await stop()
+          const current = server
+          server = undefined
+          await current?.close()
           expect(others.check(), 'the two other boards in the folder were touched').toEqual([])
         } finally {
           remove()

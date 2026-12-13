@@ -4,7 +4,7 @@
  * the text wraps, the click that still gives the default box, cancelling, other buttons,
  * directions, the minimum width, frames, history and zoom.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
 import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'

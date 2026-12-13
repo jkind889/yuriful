@@ -1,7 +1,7 @@
 /**
  * Real-browser tests (real Fabric, real IndexedDB) for locking.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { quickBoardSaves, SELECT_ALL, AUTOSAVE_QUIET_MS, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'

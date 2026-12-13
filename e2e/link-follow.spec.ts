@@ -1,13 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { quickBoardSaves, editedText, openApp, openBlank, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
 import type { View } from './helpers.ts'
 
 /**
  * Following a link by Ctrl/Cmd+click (rules K1 to K6) and links through copy and paste of words (P1 to
- * P5), with real keys, the real clipboard and the browser's own hit test. Keep these in one worker. Each has its own board and can run even if another fails.
+ * P5), with real keys, the real clipboard and the browser's own hit test.
  */
-test.describe.configure({ mode: 'default' })
 test.beforeEach(quickBoardSaves)
 
 const REVIEW = 'LOONA [X X] 리뷰\nSee the track-by-track notes.\nButterfly (나비) soars.'
@@ -277,6 +276,8 @@ test('not followed under an image, through a locked card, with the Hand tool or 
 })
 
 test.describe('links through copy and paste of words', () => {
+  test.describe.configure({ mode: 'serial' })
+
   test.beforeEach(async ({ context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   })

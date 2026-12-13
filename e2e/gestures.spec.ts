@@ -4,7 +4,7 @@
  * imports that finish mid-gesture, and the single scale factor of a multi-selection.
  * Frames have their own spec; everything here must also hold for milestone 1 content.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
   quickBoardSaves,

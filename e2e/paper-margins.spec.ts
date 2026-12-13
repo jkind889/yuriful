@@ -11,7 +11,7 @@
  * left of its characters puts the caret before its first character, right of them after its last
  * (before the wrap, for a row that wraps), in reading order. Set PAPER_SEED to replay a run.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { quickBoardSaves, editedText, openApp, openBlank, seedRaw, storedDoc } from './helpers.ts'
 import type { View } from './helpers.ts'

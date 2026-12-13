@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, CDPSession, Page } from '@playwright/test'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
@@ -376,7 +376,7 @@ async function runStep(page: Page, step: Step, frameRects: Map<string, StoredFra
 }
 
 async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Step[], assets: SeedAsset[] = ASSETS, clipboard = false) {
-  const context = await browser.newContext()
+  const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   if (clipboard) await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const page = await context.newPage()
   const errors = errorsOf(page)
@@ -1069,26 +1069,21 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     expect(errors).toEqual([])
   })
 
-  test('entering and leaving an edit moves nothing for words wider than their box with a mark on any part of them: bold, italic, underline, strike and both, on drawn and click-created boxes', async ({ page }) => {
+  const WIDE_MARKS: Array<Record<string, true>> = [{ bold: true }, { italic: true }, { underline: true }, { strike: true }, { underline: true, strike: true }]
+
+  async function checkMarkedWideWord(page: Page, wordText: string, parts: ReadonlyArray<readonly [number, number]>, indexOffset = 0) {
     test.setTimeout(180_000)
     const errors = errorsOf(page)
-    // `. ` then a word of emoji and accented letters, and a long Latin word: each wider than a 62-unit box.
-    const words = [
-      { text: '. 🎧é🔥🎧é🔥🎧é🔥🎧é🔥', parts: [[2, 4], [4, 5], [5, 7], [7, 9], [12, 14], [15, 17]] },
-      { text: 'Ab supercalifragilistic end', parts: [[3, 4], [4, 8], [7, 9], [12, 20], [19, 23]] },
-    ]
-    const marks: Array<Record<string, true>> = [{ bold: true }, { italic: true }, { underline: true }, { strike: true }, { underline: true, strike: true }]
     const cards: StoredObject[] = []
-    for (const w of words) {
-      // Exercise every boundary and mark on each box type without multiplying
-      // all boundaries by all marks and both font sizes.
-      for (const [i, [start, end]] of w.parts.entries()) {
-        for (const m of [marks[i % marks.length]!, marks[(i + 1) % marks.length]!]) {
-          for (const drawn of [true, false]) {
-            if (!drawn && Object.keys(m).length > 1) continue
-            const fontSize = drawn === (i % 2 === 0) ? 18 : 24
-            cards.push(text(`c${cards.length}`, 0, 0, w.text, { width: 62, fontSize, ...(drawn && { minHeight: 0 }), spans: [{ start, end, ...m }] }))
-          }
+    // Exercise every boundary and mark on each box type without multiplying
+    // all boundaries by all marks and both font sizes.
+    for (const [offset, [start, end]] of parts.entries()) {
+      const i = indexOffset + offset
+      for (const m of [WIDE_MARKS[i % WIDE_MARKS.length]!, WIDE_MARKS[(i + 1) % WIDE_MARKS.length]!]) {
+        for (const drawn of [true, false]) {
+          if (!drawn && Object.keys(m).length > 1) continue
+          const fontSize = drawn === (i % 2 === 0) ? 18 : 24
+          cards.push(text(`c${cards.length}`, 0, 0, wordText, { width: 62, fontSize, ...(drawn && { minHeight: 0 }), spans: [{ start, end, ...m }] }))
         }
       }
     }
@@ -1148,6 +1143,19 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     }
     expect(checked).toBe(cards.length)
     expect(errors).toEqual([])
+  }
+
+  test('entering and leaving an edit moves nothing for an emoji and accented word wider than its box (early mark boundaries), on drawn and click-created boxes', async ({ page }) => {
+    // `. ` then a word of emoji and accented letters: wider than a 62-unit box.
+    await checkMarkedWideWord(page, '. 🎧é🔥🎧é🔥🎧é🔥🎧é🔥', [[2, 4], [4, 5], [5, 7]], 0)
+  })
+
+  test('entering and leaving an edit moves nothing for an emoji and accented word wider than its box (later mark boundaries), on drawn and click-created boxes', async ({ page }) => {
+    await checkMarkedWideWord(page, '. 🎧é🔥🎧é🔥🎧é🔥🎧é🔥', [[7, 9], [12, 14], [15, 17]], 3)
+  })
+
+  test('entering and leaving an edit moves nothing for a long Latin word wider than its box with a mark on any part, on drawn and click-created boxes', async ({ page }) => {
+    await checkMarkedWideWord(page, 'Ab supercalifragilistic end', [[3, 4], [4, 8], [7, 9], [12, 20], [19, 23]], 0)
   })
 
   test('pasted-html-is-inert: no request leaves the page; a heading arrives a heading (Slice 3b) and bold text bold', async ({ page }) => {
@@ -1182,7 +1190,7 @@ test.describe('the caret where a person clicks, in the real card (Slice 2c-ii)',
 
   /** For every point, the caret a click there puts in the already selected text (an edit started by a click). */
   async function caretsAt(browser: Browser, doc: StoredBoard, id: string, points: Array<[number, number]>) {
-    const context = await browser.newContext()
+    const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
     const page = await context.newPage()
     const errors = errorsOf(page)
     await openBoard(page, doc, [])

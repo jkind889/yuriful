@@ -17,6 +17,7 @@ import type { BoardState } from '../src/model/ops.ts'
 import { imageFileName } from '../src/model/vaultNames.ts'
 import type { ActionAnswer, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { APP_READY_MS, sceneToPage, undoButton } from './helpers.ts'
+import { acquireWarmedContext, withWarmedContext } from './fixtures.ts'
 import { ownBoardsOnly, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
@@ -128,10 +129,20 @@ export async function startBoardsVault(opts: BoardsVaultOptions = {}): Promise<V
 
 /** Creates an isolated browser context configured with `ownBoardsOnly` for the recording's three shapes. */
 export async function newVaultContext(browser: Browser, initScript?: () => void): Promise<BrowserContext> {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
-  if (initScript) await context.addInitScript(initScript)
-  await ownBoardsOnly(context)
-  return context
+  if (initScript) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    await context.addInitScript(initScript)
+    await ownBoardsOnly(context)
+    return context
+  }
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
+  try {
+    await ownBoardsOnly(context)
+    return context
+  } catch (err) {
+    await context.close().catch(() => {})
+    throw err
+  }
 }
 
 /** Runs `run` with a fresh vault server, an isolated context (`ownBoardsOnly`), one page, and pageerror capture. */
@@ -141,18 +152,16 @@ export async function withBoardsVault(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startBoardsVault(opts)
-  const context = await newVaultContext(browser)
-  const page = await context.newPage()
-  const errors: string[] = []
-  page.on('pageerror', (e) => errors.push(e.message))
   try {
-    await run({ vault, context, page, errors })
+    await withWarmedContext(browser, async (context) => {
+      await ownBoardsOnly(context)
+      const page = await context.newPage()
+      const errors: string[] = []
+      page.on('pageerror', (e) => errors.push(e.message))
+      await run({ vault, context, page, errors })
+    })
   } finally {
-    try {
-      await context.close()
-    } finally {
-      await vault.cleanup()
-    }
+    await vault.cleanup()
   }
 }
 

@@ -8,7 +8,7 @@
  * port (5199) are never used for vault tests; only the final test (point 7) uses the plain
  * dev server to verify the old browser-storage path stays intact.
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Dialog, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -80,7 +80,7 @@ async function withVaultBrowser(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []

@@ -1,5 +1,5 @@
 /** Board search, opening a board at a card and restoring the view. */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
 import { viewKey } from '../src/persistence/viewStore.ts'
 import {

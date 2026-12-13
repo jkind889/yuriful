@@ -13,7 +13,7 @@
  * Box-reading helper: `itemBoxRelativeToCanvas` (the same `.scene-layer [data-id="${id}"]`
  * helper used in `e2e/vault.spec.ts` and `e2e/vaultViewNotAChange.spec.ts`).
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import fs from 'node:fs'
 import { writeBoardFile } from '../src/model/boardFile.ts'
@@ -47,7 +47,7 @@ async function withVaultBrowser(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []

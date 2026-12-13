@@ -46,21 +46,31 @@ export const WITHOUT_PHOTO_TESTS: ReadonlyArray<{ file: string; test: RegExp }> 
 
 // ----- seeding: as the vault opens, before its first request ---------------------------------------
 
-// After the vault has opened the folder: a folder it refuses (one of other files, say) is left as it was.
-const open = Vault.open.bind(Vault)
-Vault.open = async function openWatched(folder, opts) {
-  watchFolder(folder)
-  const vault = await open(folder, opts)
-  seedFromTheStart(folder, place)
-  return vault
-}
+// Guard one-time module patches so re-running this setup file per test file under `isolate: false`
+// never double-wraps `Vault.open` or `fs.rmSync`, while still registering per-file hooks below.
+const OTHER_BOARDS_PATCHED = Symbol.for('yuriful.otherBoards.patched')
+const workerGlobals = globalThis as Record<PropertyKey, unknown>
 
-// ----- checking: before a folder is removed, and at the end of each test ----------------------------
+if (!workerGlobals[OTHER_BOARDS_PATCHED]) {
+  workerGlobals[OTHER_BOARDS_PATCHED] = true
 
-const rmSync = fs.rmSync
-fs.rmSync = function rmSyncCheckingFirst(target: fs.PathLike, options?: fs.RmOptions): void {
-  checkBeforeRemoving(typeof target === 'string' ? target : target.toString())
-  return rmSync(target, options)
+  // After the vault has opened the folder: a folder it refuses (one of other files, say) is left as it was.
+  const open = Vault.open.bind(Vault)
+  Vault.open = async function openWatched(folder, opts) {
+    watchFolder(folder)
+    const vault = await open(folder, opts)
+    const activePlace = otherBoardsPlace()
+    if (activePlace !== null) seedFromTheStart(folder, activePlace)
+    return vault
+  }
+
+  // ----- checking: before a folder is removed, and at the end of each test ----------------------------
+
+  const rmSync = fs.rmSync
+  fs.rmSync = function rmSyncCheckingFirst(target: fs.PathLike, options?: fs.RmOptions): void {
+    checkBeforeRemoving(typeof target === 'string' ? target : target.toString())
+    return rmSync(target, options)
+  }
 }
 
 beforeEach((ctx) => {

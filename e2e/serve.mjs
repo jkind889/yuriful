@@ -26,12 +26,15 @@ const entries = [
   'src/persistence/testing/legacyStoreV1.ts',
 ]
 
-// Use development React and the existing development-only bare-text preference.
-process.env.NODE_ENV = 'development'
+// Use production React by default (no StrictMode double-mounts or dev bundle bloat),
+// while keeping import.meta.env.DEV true so the bare-new-text test preference still works.
+const mode = process.env.YURIFUL_E2E_DEV_REACT === '1' ? 'development' : 'production'
+process.env.NODE_ENV = mode
 const result = await build({
   configFile: false,
   resolve: { alias: { '../persistence/autosave.ts': fileURLToPath(new URL('./interactionAutosave.ts', import.meta.url)) } },
-  mode: 'development',
+  mode,
+  define: { 'import.meta.env.DEV': 'true' },
   logLevel: 'error',
   build: {
     write: false,
@@ -73,6 +76,9 @@ createServer((req, res) => {
     return
   }
   const [type, body] = file ?? ['text/html', html]
-  res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': file ? 'private, max-age=3600, immutable' : 'no-store' })
+  // Never cache HTML pages or /src/main.tsx: probe-rewritten /src/main.tsx routes must
+  // never poison Chromium's HTTP cache when a BrowserContext is reused across tests.
+  const cacheControl = file && path !== '/src/main.tsx' ? 'private, max-age=3600, immutable' : 'no-store'
+  res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': cacheControl })
   res.end(body)
 }).listen(Number(process.argv[2]), '127.0.0.1')

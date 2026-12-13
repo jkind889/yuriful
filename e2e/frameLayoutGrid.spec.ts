@@ -9,7 +9,7 @@
  * - Columns stepper (Grid and Masonry): role="group" name="Columns" ->
  *     buttons "Fewer columns" (-) and "More columns" (+), readout role="status" name="Columns"
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
 import { findRunningVault } from '../server/local.ts'
 import { writeBoardFile } from '../src/model/boardFile.ts'
@@ -39,6 +39,7 @@ import {
   fetchRetrying,
   openApp,
   openBlank,
+  quickBoardSaves,
   redoButton,
   sceneToPage,
   seedRaw,
@@ -56,6 +57,8 @@ import {
   waitVaultSaved,
 } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
+
+test.beforeEach(quickBoardSaves)
 
 // ---- Local types & probe (copied from e2e/frameLayout.spec.ts, no edits there) --------------
 

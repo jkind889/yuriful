@@ -1,7 +1,9 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { openApp, openBlank, quickBoardSaves, redoButton, seedRaw, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 /** Duplicate empty (rules D1 to D7): a frame of the same size beside its source, owning nothing. Synthetic content only. */
 

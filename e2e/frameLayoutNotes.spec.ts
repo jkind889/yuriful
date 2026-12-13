@@ -3,7 +3,7 @@
  * (docs/agent-canvas-slice-8-plan.md, rules Y20, Y21 and Y48; review fix 5 of Step 8b). Runs its own
  * vault server on a temporary folder and a free port (`e2e/vaultProcess.ts`).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Browser, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'

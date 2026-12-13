@@ -5,7 +5,7 @@
  *
  * There are no formatting controls yet, so formatted text is seeded into storage.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
   quickBoardSaves,

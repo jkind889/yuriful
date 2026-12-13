@@ -4,7 +4,7 @@
  * opened in a second tab of the same browser; an edit in the first tab writes nothing in the second
  * folder and waits, as for a Yuriful that is not running, until Yuriful runs on its own folder again.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'

@@ -1,5 +1,5 @@
 /** Board menu, keyboard navigation and saving while the menu is open. */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Dialog, Locator, Page, Route } from '@playwright/test'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import type { TextRecord } from '../src/model/types.ts'

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { quickBoardSaves, drag, openApp, openBlank, seedRaw, status, storedDoc, waitSaved } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'

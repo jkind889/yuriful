@@ -1,5 +1,5 @@
 /** Board addresses, landing, last board, missing and unknown addresses, and following a rename by ID. */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'

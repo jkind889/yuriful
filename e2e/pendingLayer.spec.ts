@@ -8,7 +8,7 @@
  * injected on `/src/main.tsx` (matching `e2e/card-height.spec.ts`, `e2e/writing.spec.ts`, etc.; no
  * test hook is added to app code).
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -45,8 +45,6 @@ import {
   waitVaultSaved,
 } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const BOARD_FILE = 'Studio sleeves.board.jsonl'
 const BOARD_ID = 'board-pending-7c'
@@ -264,7 +262,7 @@ async function withProposalVault(
     seedBoardFile: { fileName: BOARD_FILE, text: seed },
     seedAssets: { [COVER_ASSET_FILE]: pngBuffer(200, 140, 2) },
   })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   await installPendingProbe(context)
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: vault.url })
@@ -341,6 +339,8 @@ test('T30, T31, T38, A36: marks appear without a reload at resolved board geomet
     // Zoom in: marks follow the new viewport transform in step with the cards.
     await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
     await expect.poll(async () => (await page.evaluate(() => window.__pending.viewport())).zoom).toBeGreaterThan(vp1.zoom)
+    // Wait for Fabric's after:render frame so both .scene-layer and .pending-layer have painted the zoomed viewport.
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
     const vp2 = await page.evaluate(() => window.__pending.viewport())
     const notesBox2 = await cardBox(page, 'tx-notes')
     const looseBox2 = await cardBox(page, 'tx-loose')
@@ -814,7 +814,7 @@ test('W2: a proposed wire to an added frame, zoomed in, is drawn as the wire Acc
 })
 
 test('T29: a board opened without a folder (plain dev server) has no pending layer and asks for nothing', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await installPendingProbe(context)
   const page = await context.newPage()
   const proposalRequests: string[] = []

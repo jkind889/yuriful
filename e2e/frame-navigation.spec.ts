@@ -1,6 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import { albumLayer, FRAME, FRONT, openFeel, readView } from './feel-helpers.ts'
-import { AUTOSAVE_QUIET_MS, drag, snapshotIdb, storedDoc, undoButton } from './helpers.ts'
+import { AUTOSAVE_QUIET_MS, drag, quickBoardSaves, snapshotIdb, storedDoc, undoButton } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 test('search and map jumps keep the first view, including a repeat jump', async ({ page }) => {
   const start = { zoom: 0.78, panX: 10.5, panY: -7.25 }

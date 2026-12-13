@@ -5,7 +5,7 @@
  * gesture is held is compared with the one taken after letting go, which draws the frame the same way (D5,
  * H3). Rules D2, D4, D5 for a turned note, whose place is measured without re-wrapping it.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { fetchRetrying, openApp, openBlank, sceneToPage, seedRaw } from './helpers.ts'
 import type { SeedAsset, View } from './helpers.ts'

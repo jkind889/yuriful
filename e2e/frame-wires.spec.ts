@@ -1,6 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { dbVersion, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { dbVersion, openApp, openBlank, quickBoardSaves, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 /**
  * Visual frame wires: real-browser regression tests using isolated browser contexts and

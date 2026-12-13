@@ -75,6 +75,12 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
     'The live link (Slice 6, L8 to L11): it is about sockets, the running mark and pictures handed over by a stand-in tab; it reads or writes no board of the folder but the one it writes itself to name a picture.',
   'server/guideFile.rules.test.ts':
     'The guide file (Slice 4, R38, R39): it starts missing, empty or unrelated folders to check AGENTS.md at the top of the folder, and runs the vault command as a child process loaded through Vite for --init, which the in-process seeding cannot reach. Its one test of saving and renaming without AGENTS.md is not recorded here.',
+  'src/persistence/vaultHistory.sweep2.rules.test.ts':
+    'Single-board shard of the 200-seed history sweep (seeds 51..100). `vaultHistory.rules.test.ts` runs seeds 1..20 and all explicit interruption/rule cases in both sibling board orders.',
+  'src/persistence/vaultHistory.sweep3.rules.test.ts':
+    'Single-board shard of the 200-seed history sweep (seeds 101..150). `vaultHistory.rules.test.ts` runs seeds 1..20 and all explicit interruption/rule cases in both sibling board orders.',
+  'src/persistence/vaultHistory.sweep4.rules.test.ts':
+    'Single-board shard of the 200-seed history sweep (seeds 151..200). `vaultHistory.rules.test.ts` runs seeds 1..20 and all explicit interruption/rule cases in both sibling board orders.',
 }
 
 /**

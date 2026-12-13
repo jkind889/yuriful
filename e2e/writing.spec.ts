@@ -6,7 +6,7 @@
  * a frame preview paint; transforms, captions and a board going read-only mid-edit. There is no
  * earlier canvas to compare these with: every expectation is stated here.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
   quickBoardSaves,

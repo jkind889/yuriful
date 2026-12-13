@@ -6,7 +6,7 @@
  * Every test uses its own temporary vault folder, free port (never 5173 or `E2E_PORT`), and
  * isolated browser context. Tests in this file run one after another (`mode: 'default'`).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'

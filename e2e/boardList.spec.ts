@@ -1,5 +1,5 @@
 /** Opening boards by keyboard, unreadable files, refresh and recovery on the board list. */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
 import { APP_READY_MS } from './helpers.ts'

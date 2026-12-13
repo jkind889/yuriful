@@ -5,7 +5,7 @@
  * fallback, and the sanitizer's smaller cases. Each case is the reviewer's input, with the outcome the
  * rule asks for.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { NodeSelection, TextSelection } from 'prosemirror-state'
 import type { Node as PMNode } from 'prosemirror-model'
 import { MAX_TEXT_LENGTH, canonicalTextContent, parseBlocks } from '../model/textDoc.ts'
@@ -13,8 +13,10 @@ import type { TextContent } from '../model/textDoc.ts'
 import type { BlockNode, InlineRun } from '../model/types.ts'
 import type { EditSession } from './textSession.ts'
 import { htmlToBlocks } from './pasteHtml.ts'
-import { textblocksOf } from './textSchema.ts'
+import { docFromText, textblocksOf } from './textSchema.ts'
 import { insert, open, press, type } from './testing/textHarness.ts'
+import { createClipboardHarness, openParsed } from './testing/textBlocksRule.testkit.ts'
+import type { ParsedText } from './testing/textBlocksRule.testkit.ts'
 
 // The matrices here run thousands of cases and take several seconds; on a busy machine they must not
 // fail for being slow.
@@ -38,27 +40,20 @@ function stored(s: EditSession): TextContent {
 }
 const rec = (blocks: BlockNode[]): TextContent => canonicalTextContent({ text: '', blocks } as unknown as Record<string, unknown>) as TextContent
 
-/** What Yuriful puts on the clipboard for the document positions [from, to) of a text holding `blocks`. */
-function copyRange(blocks: BlockNode[], from: number, to: number): { html: string; text: string } {
-  const s = open({ text: '', blocks })
-  const el = document.body.appendChild(document.createElement('div'))
-  s.mount(el)
+const clipHarness = createClipboardHarness()
+afterAll(() => clipHarness.destroy())
+
+/** What Yuriful puts on the clipboard for the document positions [from, to) of a parsed text. */
+function copyRange(read: ParsedText, from: number, to: number): { html: string; text: string } {
+  const s = openParsed(read)
   s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc, from, to)))
-  const clip = s.view!.serializeForClipboard(s.state.selection.content())
-  s.finish()
-  el.remove()
-  return { html: clip.dom.innerHTML, text: clip.text }
+  return clipHarness.copy(s.state)
 }
 /** The same for the UTF-16 range [a, b) of its plain text. */
 function copyText(blocks: BlockNode[], a: number, b: number): { html: string; text: string } {
   const s = open({ text: '', blocks })
-  const el = document.body.appendChild(document.createElement('div'))
-  s.mount(el)
   s.select(a, b)
-  const clip = s.view!.serializeForClipboard(s.state.selection.content())
-  s.finish()
-  el.remove()
-  return { html: clip.dom.innerHTML, text: clip.text }
+  return clipHarness.copy(s.state)
 }
 
 describe('Y1: every paste is its own undo step, closed off from what came before and after it', () => {
@@ -167,14 +162,15 @@ describe('Y2: where a paste lands, the two halves of the split line', () => {
     const failures: string[] = []
     let cases = 0
     for (const [lineName, blocks] of lines) {
+      const read = docFromText({ text: '', blocks })!
+      const was = describeLines(read.doc)
+      const caretLine = was.find((l) => l.text === 'AB')!
+      const at = textblocksOf(read.doc).find(({ node }) => node.textContent === 'AB')!.pos + 2
       for (const [firstName, first] of Object.entries(kinds)) {
         for (const [lastName, last] of Object.entries(kinds)) {
           // (Two plain paragraphs carry nothing but text: a plain paste, which keeps its earlier behaviour.)
           if (firstName === 'paragraph' && lastName === 'paragraph') continue
-          const s = open({ text: '', blocks })
-          const was = describeLines(s.state.doc)
-          const caretLine = was.find((l) => l.text === 'AB')!
-          const at = textblocksOf(s.state.doc).find(({ node }) => node.textContent === 'AB')!.pos + 2
+          const s = openParsed(read)
           s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc, at)))
           s.paste({ html: first + last, text: 'x' })
           cases++
@@ -299,13 +295,15 @@ describe('Y3: Yuriful\'s own copy comes back as it was', () => {
       if (last.type === 'bulletList' || last.type === 'orderedList' || last.type === 'taskList') return endsWithDivider(last.items[last.items.length - 1]!.blocks)
       return false
     }
-    const doc = open({ text: '', blocks: every }).state.doc
+    const read = docFromText({ text: '', blocks: every })!
+    const doc = read.doc
     const lines = textblocksOf(doc)
+    const emptyRead = docFromText({ text: '' })!
     const failures: string[] = []
     for (let i = 0; i < lines.length; i++) {
       for (let j = i; j < lines.length; j++) {
-        const clip = copyRange(every, lines[i]!.pos + 1, lines[j]!.pos + 1 + lines[j]!.node.content.size)
-        const s = open({ text: '' })
+        const clip = copyRange(read, lines[i]!.pos + 1, lines[j]!.pos + 1 + lines[j]!.node.content.size)
+        const s = openParsed(emptyRead)
         s.paste(clip)
         // One line is a copy from within a line: its words (a heading's arrive bold), or its code.
         const line = lines[i]!.node
@@ -430,13 +428,8 @@ describe('Z1: a copy made in Yuriful keeps the font each character was shown in'
   /** What a copy of all of a text in a box of font `font` puts on the clipboard. */
   const copyAll = (font: 'sans' | 'serif', blocks: BlockNode[]) => {
     const s = open({ text: '', font, blocks })
-    const el = document.body.appendChild(document.createElement('div'))
-    s.mount(el)
     s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc, 1, s.state.doc.content.size - 1)))
-    const clip = s.view!.serializeForClipboard(s.state.selection.content())
-    s.finish()
-    el.remove()
-    return { html: clip.dom.innerHTML, text: clip.text }
+    return clipHarness.copy(s.state)
   }
   const twoLines = (first: InlineRun[], second: InlineRun[]): BlockNode[] => [{ type: 'paragraph', content: first }, { type: 'paragraph', content: second }]
 
@@ -460,14 +453,10 @@ describe('Z1: a copy made in Yuriful keeps the font each character was shown in'
     same.paste(copyAll('serif', blocks))
     expect(stored(same)).toStrictEqual({ font: 'serif', text: 'plain hand\nmore', spans: [{ start: 6, end: 10, font: 'hand' }] })
     const from = open({ text: '', font: 'serif', blocks })
-    const el = document.body.appendChild(document.createElement('div'))
-    from.mount(el)
     from.select(2, 9)
-    const clip = from.view!.serializeForClipboard(from.state.selection.content())
-    from.finish()
-    el.remove()
+    const clip = clipHarness.copy(from.state)
     const into = open({ text: 'ab', font: 'sans' }, { caret: 1 })
-    into.paste({ html: clip.dom.innerHTML, text: clip.text })
+    into.paste(clip)
     expect(stored(into)).toStrictEqual({ text: 'aain hanb', spans: [{ start: 1, end: 5, font: 'serif' }, { start: 5, end: 8, font: 'hand' }] })
   })
 })
@@ -475,14 +464,10 @@ describe('Z1: a copy made in Yuriful keeps the font each character was shown in'
 describe('Z1: the place does not restyle it', () => {
   it('plain words copied from a Sans box, pasted inside a Mono range of a Sans box, stay in Sans: their font as shown, not the font of the place', () => {
     const from = open({ text: '', blocks: [p('xy and'), p('zw')] })
-    const el = document.body.appendChild(document.createElement('div'))
-    from.mount(el)
     from.select(0, 2)
-    const clip = from.view!.serializeForClipboard(from.state.selection.content())
-    from.finish()
-    el.remove()
+    const clip = clipHarness.copy(from.state)
     const into = open({ text: 'ab', spans: [{ start: 0, end: 2, font: 'mono' }] }, { caret: 1 })
-    into.paste({ html: clip.dom.innerHTML, text: clip.text })
+    into.paste(clip)
     expect(stored(into)).toStrictEqual({ text: 'axyb', spans: [{ start: 0, end: 1, font: 'mono' }, { start: 3, end: 4, font: 'mono' }] })
   })
 })
@@ -651,17 +636,20 @@ describe('P3: what comes after the caret becomes a new unticked item, wherever i
     const failures: string[] = []
     let cases = 0
     for (const [src, doc] of Object.entries(docs)) {
+      const read = docFromText({ text: '', blocks: doc })!
+      const line = textblocksOf(read.doc).find((x) => x.node.textContent === 'AB')!
+      const was = read.content
+      const wasJson = JSON.stringify(was)
+      const before = where(read.doc)
       for (const off of [0, 1, 2]) {
         for (const [a, fa] of Object.entries(html)) {
           for (const [b, fb] of Object.entries(html)) {
-            const s = open({ text: '', blocks: doc })
-            const line = textblocksOf(s.state.doc).find((x) => x.node.textContent === 'AB')!
+            const s = openParsed(read)
             s.dispatch(s.state.tr.setSelection(TextSelection.create(s.state.doc, line.pos + 1 + off)))
-            const was = s.content()
-            const before = where(s.state.doc)
             const words = [...(a === 'hr' ? [] : ['x']), ...(b === 'hr' ? [] : ['y'])].join('\n')
             s.paste({ text: words, html: fa('x') + fb('y') })
             const snapshot = s.content()
+            const snapshotJson = JSON.stringify(snapshot)
             const after = where(s.state.doc)
             const key = `${src}:${off}:${a}:${b}`
             cases++
@@ -679,11 +667,11 @@ describe('P3: what comes after the caret becomes a new unticked item, wherever i
             if (tail && off < 2 && note && (tail.at !== note.at || tail.at !== nested?.at)) failures.push(`rest of the item left behind ${key}`)
             if (off === 1 && tail && head && !(a === 'p' && b === 'p') && (tail.at === head.at || tail.checked === true)) failures.push(`the half after the caret not a new unticked item ${key}`)
             if (src.startsWith('checked') && src.endsWith('true') && off === 0 && tail && item('Q')?.at !== tail.at && tail.checked === true) failures.push(`ticked twice ${key}`)
-            if (JSON.stringify(was) !== JSON.stringify(snapshot)) {
+            if (wasJson !== snapshotJson) {
               s.undo()
-              if (JSON.stringify(s.content()) !== JSON.stringify(was)) failures.push(`undo ${key}`)
+              if (JSON.stringify(s.content()) !== wasJson) failures.push(`undo ${key}`)
               s.redo()
-              if (JSON.stringify(s.content()) !== JSON.stringify(snapshot)) failures.push(`redo ${key}`)
+              if (JSON.stringify(s.content()) !== snapshotJson) failures.push(`redo ${key}`)
             }
           }
         }

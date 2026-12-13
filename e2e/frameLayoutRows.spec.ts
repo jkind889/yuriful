@@ -11,7 +11,7 @@
  *   in that exact order (aria-pressed)
  * - Columns stepper (Masonry and Grid only; hidden for Rows): role="group" name="Columns"
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -37,6 +37,7 @@ import {
   fetchRetrying,
   openApp,
   openBlank,
+  quickBoardSaves,
   redoButton,
   sceneToPage,
   seedRaw,
@@ -47,6 +48,8 @@ import {
 } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
+
+test.beforeEach(quickBoardSaves)
 
 // ---- Local types & probe (copied from e2e/frameLayoutGrid.spec.ts, no edits there) ----------
 

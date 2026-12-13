@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import type { SnapSide } from '../src/model/captionSnap.ts'
 import { albumLayer, openAlbumFeel, readFeedback } from './feel-helpers.ts'

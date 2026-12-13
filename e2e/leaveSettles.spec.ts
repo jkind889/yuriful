@@ -4,7 +4,7 @@
  * with Enter nor left brings the leave warning like any other unsaved change, reaches the vault's
  * board file when the tab is closed, and, when the person stays, is in the field and the board once.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'

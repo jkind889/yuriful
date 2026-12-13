@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { Scene } from '../src/model/types.ts'
@@ -686,7 +686,7 @@ type Step =
   | { run: string; args?: unknown[] }
 
 async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Step[]) {
-  const context = await browser.newContext()
+  const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   const page = await context.newPage()
   await quickBoardSaves({ page }, test.info())
   const errors = errorsOf(page)
@@ -1108,7 +1108,7 @@ async function releaseAt(page: Page, at: Corner, ctrl = false) {
 }
 
 async function runFeatureScript(browser: Browser, doc: StoredBoard, steps: readonly FeatureStep[], assets: SeedAsset[] = ASSETS) {
-  const context = await browser.newContext()
+  const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   const page = await context.newPage()
   await quickBoardSaves({ page }, test.info())
   const errors = errorsOf(page)
@@ -1671,7 +1671,7 @@ const TAINTING_SVG =
 test.describe('a frame preview draws only what overlaps the frame (Slice 2c-iii follow-up)', () => {
   /** Opens the board, replaces `target` with the tainting picture, and renders frame F's tour preview. */
   async function previewAfterReplacing(browser: Browser, target: string) {
-    const context = await browser.newContext()
+    const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
     const page = await context.newPage()
     const errors = errorsOf(page)
     const objects: StoredObject[] = [
@@ -1754,7 +1754,7 @@ test.describe('a frame preview draws only what overlaps the frame (Slice 2c-iii 
 test.describe('the lifted look casts the canvas\'s shadow (Slice 2c-iii follow-up)', () => {
   /** Drags image I by (dx, dy) and holds; returns the screen around it and its corners, in clip pixels. */
   async function liftedShot(browser: Browser, doc: StoredBoard, dx: number, dy: number, clipIn?: { x: number; y: number; width: number; height: number }) {
-    const context = await browser.newContext()
+    const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
     const page = await context.newPage()
     const errors = errorsOf(page)
     await openBoard(page, doc, ASSETS)

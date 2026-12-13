@@ -7,7 +7,7 @@
  * starts real vault servers on temporary scratch folders via `e2e/vaultProcess.ts`,
  * drives Accept and Undo strictly through the page UI, and uses no clipboard APIs.
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import { findRunningVault } from '../server/local.ts'
 import { writeBoardFile } from '../src/model/boardFile.ts'
@@ -32,8 +32,6 @@ import {
   waitVaultSaved,
 } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const BOARD_FILE = 'Layout proposals.board.jsonl'
 const BOARD_ID = 'board-proposal-layout-7e'
@@ -165,7 +163,7 @@ async function withLayoutVault(
     seedBoardFile: { fileName: BOARD_FILE, text: seed },
     seedAssets,
   })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []

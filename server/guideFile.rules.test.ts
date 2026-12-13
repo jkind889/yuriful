@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { VITE_CACHE_DIR_ENV } from './command.ts'
 import { getFreePort, launchVault, runVaultCommandToExit } from './vaultCommand.testkit.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { deleteBoard, duplicateBoard, renameBoard, restoreBoard } from '../src/persistence/boardActions.testkit.ts'
@@ -375,46 +376,65 @@ describe('R39, point 9: opening a folder of a person’s own notes with and with
   })
 
   it('R39, point 9 (vault command): without --init refuses a folder of personal notes and writes nothing (no AGENTS.md); with --init writes AGENTS.md when absent and keeps an existing one unchanged', async () => {
-    // 1. Folder of personal notes with no AGENTS.md.
-    const dirA = makeTempDir('yuriful-4c-cmd-r39-a-')
-    const notesA = path.join(dirA, 'notes.md')
-    fs.writeFileSync(notesA, 'keep me untouched\n', 'utf8')
-    setPastMtime(notesA)
-    const notesABefore = snapshotFolderWithMtimes(notesA)
-    const beforeA = snapshotFolderWithMtimes(dirA)
     const portA = await getFreePort()
+    let portB = await getFreePort()
+    while (portB === portA) portB = await getFreePort()
 
-    const refused = await runVaultCommandToExit([dirA, '--port', String(portA)])
-    expect(refused.code).not.toBe(0)
-    expect(refused.stderr).toContain('--init')
-    expect(snapshotFolderWithMtimes(dirA)).toBe(beforeA)
-    expect(fs.existsSync(path.join(dirA, 'AGENTS.md'))).toBe(false)
+    const childEnv = () => ({
+      ...process.env,
+      [VITE_CACHE_DIR_ENV]: makeTempDir('yuriful-4c-vite-cache-'),
+    })
 
-    const procA = await launchVault(dirA, portA, ['--init'])
-    activeCleanups.push(procA.kill)
-    expect(procA.readyLine).toContain(`http://127.0.0.1:${portA}`)
-    expectGuideExact(dirA, 'vault command --init without existing AGENTS.md')
-    expect(snapshotFolderWithMtimes(notesA)).toBe(notesABefore)
-    await procA.stop()
+    await Promise.all([
+      // 1. Folder of personal notes with no AGENTS.md.
+      (async () => {
+        const dirA = makeTempDir('yuriful-4c-cmd-r39-a-')
+        const notesA = path.join(dirA, 'notes.md')
+        fs.writeFileSync(notesA, 'keep me untouched\n', 'utf8')
+        setPastMtime(notesA)
+        const notesABefore = snapshotFolderWithMtimes(notesA)
+        const beforeA = snapshotFolderWithMtimes(dirA)
 
-    // 2. Folder of personal notes with an existing AGENTS.md.
-    const dirB = makeTempDir('yuriful-4c-cmd-r39-b-')
-    const notesB = path.join(dirB, 'journal.md')
-    const guideB = path.join(dirB, 'AGENTS.md')
-    fs.writeFileSync(notesB, 'personal journal\n', 'utf8')
-    fs.writeFileSync(guideB, '# Owner guide\n\nKeep verbatim.\n', 'utf8')
-    setPastMtime(notesB)
-    setPastMtime(guideB)
-    const notesBBefore = snapshotFolderWithMtimes(notesB)
-    const guideBBefore = snapshotFolderWithMtimes(guideB)
-    const portB = await getFreePort()
+        const refused = await runVaultCommandToExit([dirA, '--port', String(portA)], { env: childEnv() })
+        expect(refused.code).not.toBe(0)
+        expect(refused.stderr).toContain('--init')
+        expect(snapshotFolderWithMtimes(dirA)).toBe(beforeA)
+        expect(fs.existsSync(path.join(dirA, 'AGENTS.md'))).toBe(false)
 
-    const procB = await launchVault(dirB, portB, ['--init'])
-    activeCleanups.push(procB.kill)
-    expect(procB.readyLine).toContain(`http://127.0.0.1:${portB}`)
-    expect(snapshotFolderWithMtimes(guideB)).toBe(guideBBefore)
-    expect(snapshotFolderWithMtimes(notesB)).toBe(notesBBefore)
-    expect(findEntriesNamed(dirB, 'agents.md')).toEqual(['AGENTS.md'])
-    await procB.stop()
+        const procA = await launchVault(dirA, portA, ['--init'], { env: childEnv() })
+        activeCleanups.push(procA.kill)
+        try {
+          expect(procA.readyLine).toContain(`http://127.0.0.1:${portA}`)
+          expectGuideExact(dirA, 'vault command --init without existing AGENTS.md')
+          expect(snapshotFolderWithMtimes(notesA)).toBe(notesABefore)
+        } finally {
+          await procA.stop()
+        }
+      })(),
+
+      // 2. Folder of personal notes with an existing AGENTS.md.
+      (async () => {
+        const dirB = makeTempDir('yuriful-4c-cmd-r39-b-')
+        const notesB = path.join(dirB, 'journal.md')
+        const guideB = path.join(dirB, 'AGENTS.md')
+        fs.writeFileSync(notesB, 'personal journal\n', 'utf8')
+        fs.writeFileSync(guideB, '# Owner guide\n\nKeep verbatim.\n', 'utf8')
+        setPastMtime(notesB)
+        setPastMtime(guideB)
+        const notesBBefore = snapshotFolderWithMtimes(notesB)
+        const guideBBefore = snapshotFolderWithMtimes(guideB)
+
+        const procB = await launchVault(dirB, portB, ['--init'], { env: childEnv() })
+        activeCleanups.push(procB.kill)
+        try {
+          expect(procB.readyLine).toContain(`http://127.0.0.1:${portB}`)
+          expect(snapshotFolderWithMtimes(guideB)).toBe(guideBBefore)
+          expect(snapshotFolderWithMtimes(notesB)).toBe(notesBBefore)
+          expect(findEntriesNamed(dirB, 'agents.md')).toEqual(['AGENTS.md'])
+        } finally {
+          await procB.stop()
+        }
+      })(),
+    ])
   }, 120_000)
 })
