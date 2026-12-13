@@ -43,6 +43,7 @@
  */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardFileMeta, ReadBoardFile } from '../src/model/boardFile.ts'
@@ -1589,7 +1590,8 @@ export class Vault {
       for (const [id, file] of found) {
         if (!file || existing.has(id)) continue
         try {
-          const { loadImage } = await import('@napi-rs/canvas')
+          // The vault command's Vite runner closes after startup. Load the native decoder through Node.
+          const { loadImage } = createRequire(import.meta.url)('@napi-rs/canvas') as typeof import('@napi-rs/canvas')
           const image = await loadImage(await fs.promises.readFile(path.join(this.assets, file)))
           if (image.width && image.height) continue
         } catch {

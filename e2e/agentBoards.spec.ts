@@ -7,7 +7,7 @@ import { expect, test } from './fixtures.ts'
 import { pngBuffer } from './helpers.ts'
 import { waitVaultSaved } from './vaultProcess.ts'
 
-test('an answer arrives unread, fits the actual words on open and keeps its origin after an edit', { tag: '@board-order' }, async ({ browser }) => {
+test('an answer arrives unread, fits the actual words on open and keeps its origin after an edit', { tag: ['@board-order', '@vault-process'] }, async ({ browser }) => {
   await withBoardsVault(browser, {}, async ({ vault, page, errors }) => {
     const image = path.join(vault.folder, 'sun.png')
     fs.writeFileSync(image, pngBuffer(120, 80))
