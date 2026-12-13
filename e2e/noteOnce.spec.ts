@@ -22,7 +22,7 @@ import { foldCase } from '../src/model/vaultNames.ts'
 import type { LiveContext, LiveContextAnswer, ProposalDraftAnswer, ProposalDraftRequest } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import { newVaultContext } from './boardPages.ts'
-import { pollForSave, APP_READY_MS, SELECT_ALL, quickBoardSaves, redoButton, undoButton, waitAutosaveQuiet } from './helpers.ts'
+import { pollForSave, APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL, quickBoardSaves, redoButton, undoButton, waitAutosaveQuiet } from './helpers.ts'
 import { headerSaveStatus, openBoardAddress, snapshotVaultHistory, startVaultProcess } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
@@ -336,7 +336,7 @@ test('N4.2: Add note… shows "On this board", selects an in-view card without m
       await expect(undoButton(page)).toBeDisabled()
       await expect(headerSaveStatus(page)).not.toContainText(/Unsaved|Saving/i)
 
-      await waitAutosaveQuiet(page, test.info())
+      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
       expect((await readLiveContext(vault)).viewport).toEqual(vpBefore)
       expect(writes.boardSaves).toEqual([])
       expect(writes.noteWrites).toEqual([])
@@ -395,7 +395,7 @@ test('N4.2: Add note… on a note whose card is far out of view selects it and b
       await expect(undoButton(page)).toBeDisabled()
       await expect(headerSaveStatus(page)).not.toContainText(/Unsaved|Saving/i)
 
-      await waitAutosaveQuiet(page, test.info())
+      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
       expect(writes.boardSaves).toEqual([])
       expect(writes.noteWrites).toEqual([])
       expect(readBoardOnDisk(vault.folder).text).toBe(boardBefore)
@@ -761,7 +761,7 @@ test('N4.6: a hand-written board with three cards of one note keeps the first an
       await expect(editorEl(page)).toHaveCount(0)
 
       await pollForSave(() => note(file2)?.trim(), 15_000).toBe('Only in second copy')
-      await waitAutosaveQuiet(page, test.info())
+      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
       expect(note('Pressing notes.md')).toBe('Pressing details\n')
       expect(note(file3)).toBe(file3Before)
       await expect(cardEl(page, 'c1')).toHaveText('Pressing details')
@@ -803,7 +803,7 @@ test('N4.6: opening a board with one card per note writes nothing at all (no boa
     await expect(cardEl(page, 'c1')).toHaveText('Pressing details')
     await expect(cardEl(page, 'c2')).toHaveText('Side A')
 
-    await waitAutosaveQuiet(page, test.info())
+    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
     expect(writes.boardSaves).toEqual([])
     expect(writes.noteWrites).toEqual([])
     expect(readBoardOnDisk(vault.folder).text).toBe(boardBefore)
@@ -1036,7 +1036,7 @@ test('N5: a note card cannot be typed into until its file is first read, so the 
         read.release()
 
         await expect(cardEl(page, 'card-pressing')).toContainText(couldType ? 'typed before the read' : 'Gloss sleeve')
-        await waitAutosaveQuiet(page, test.info())
+        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
         // Nothing typed is lost: words that could be typed are on the card and in the file.
         if (couldType) {
           await expect(cardEl(page, 'card-pressing')).toContainText('typed before the read')

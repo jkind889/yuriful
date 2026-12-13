@@ -41,6 +41,7 @@ interface WarmedState {
   pageUseCount: number
   contextUseCount: number
   needsReset: boolean
+  needsContextRecycle: boolean
   inUse: boolean
   ownerTestId: string | null
   activeSession: PageSession | null
@@ -50,12 +51,14 @@ interface WarmedState {
 interface WarmedLease {
   context: BrowserContext
   acquirePrimaryPage(bareNewTextOrigin: string | null): Promise<Page>
+  markContextDirty(): void
   release(recycle?: boolean): Promise<void>
 }
 
 interface WarmedWorkerConfig {
   options: BrowserContextOptions
   baseURL: string | undefined
+  projectLocale: BrowserContextOptions['locale']
   projectColorScheme: BrowserContextOptions['colorScheme']
 }
 
@@ -123,25 +126,38 @@ function newPageSession(): PageSession {
   }
 }
 
-async function attachWarmPage(context: BrowserContext): Promise<{
+const trackedOriginPages = new WeakSet<Page>()
+
+function recordOrigin(url: string, visitedOrigins: Set<string>): void {
+  try {
+    const u = new URL(url)
+    if (u.protocol === 'http:' || u.protocol === 'https:') visitedOrigins.add(u.origin)
+  } catch {
+    /* about:blank or non-URL */
+  }
+}
+
+function trackPageOrigins(page: Page, visitedOrigins: Set<string>): void {
+  recordOrigin(page.url(), visitedOrigins)
+  if (trackedOriginPages.has(page)) return
+  trackedOriginPages.add(page)
+  page.on('framenavigated', (frame) => {
+    recordOrigin(frame.url(), visitedOrigins)
+  })
+}
+
+async function attachWarmPage(
+  context: BrowserContext,
+  visitedOrigins: Set<string>,
+): Promise<{
   page: Page
   cdp: CDPSession
-  visitedOrigins: Set<string>
 }> {
   const page = await context.newPage()
+  trackPageOrigins(page, visitedOrigins)
   const cdp = await context.newCDPSession(page)
   await cdp.send('DOMStorage.enable').catch(() => {})
-  const visitedOrigins = new Set<string>()
-  page.on('framenavigated', (frame) => {
-    if (frame !== page.mainFrame()) return
-    try {
-      const u = new URL(frame.url())
-      if (u.protocol === 'http:' || u.protocol === 'https:') visitedOrigins.add(u.origin)
-    } catch {
-      /* about:blank or non-URL */
-    }
-  })
-  return { page, cdp, visitedOrigins }
+  return { page, cdp }
 }
 
 async function destroyWarmedState(state: WarmedState | null = warmedState): Promise<void> {
@@ -159,14 +175,14 @@ async function destroyWarmedState(state: WarmedState | null = warmedState): Prom
 
 async function createWarmedState(browser: Browser, options: BrowserContextOptions): Promise<WarmedState> {
   const context = await browser.newContext({ ...options, viewport: WARMED_VIEWPORT })
+  const visitedOrigins = new Set<string>()
+  context.on('page', (p) => trackPageOrigins(p, visitedOrigins))
   let page: Page
   let cdp: CDPSession
-  let visitedOrigins: Set<string>
   try {
-    const attached = await attachWarmPage(context)
+    const attached = await attachWarmPage(context, visitedOrigins)
     page = attached.page
     cdp = attached.cdp
-    visitedOrigins = attached.visitedOrigins
   } catch (err) {
     await context.close().catch(() => {})
     throw err
@@ -182,6 +198,7 @@ async function createWarmedState(browser: Browser, options: BrowserContextOption
     pageUseCount: 0,
     contextUseCount: 0,
     needsReset: false,
+    needsContextRecycle: false,
     inUse: false,
     ownerTestId: null,
     activeSession: null,
@@ -202,10 +219,9 @@ async function replaceWarmPage(state: WarmedState): Promise<boolean> {
     if (!state.page.isClosed()) {
       await state.page.close({ runBeforeUnload: false }).catch(() => {})
     }
-    const attached = await attachWarmPage(state.context)
+    const attached = await attachWarmPage(state.context, state.visitedOrigins)
     state.page = attached.page
     state.cdp = attached.cdp
-    state.visitedOrigins = attached.visitedOrigins
     state.navCount = 0
     state.pageUseCount = 0
     state.page.on('framenavigated', (frame) => {
@@ -223,8 +239,9 @@ async function resetWarmedContext(state: WarmedState, baseURL?: string): Promise
   state.primaryPageHandedOut = false
 
   try {
-    // Close any extra pages opened during the test (multi-tab tests).
+    // Record current origins of all open pages before closing secondary tabs (multi-tab / popup tests).
     for (const p of state.context.pages()) {
+      recordOrigin(p.url(), state.visitedOrigins)
       if (p !== state.page && !p.isClosed()) {
         await p.close({ runBeforeUnload: false })
       }
@@ -278,6 +295,7 @@ async function resetWarmedContext(state: WarmedState, baseURL?: string): Promise
 
       // Navigate the hot renderer tab to about:blank (keeping the OS renderer process & V8/HTTP caches alive
       // while tearing down DOM, Fabric canvas, WebSockets, IDB handles, and timers).
+      let replaced = false
       if (state.page.url() !== 'about:blank') {
         const acceptDialog = (d: Dialog) => {
           void d.accept().catch(() => {})
@@ -288,16 +306,24 @@ async function resetWarmedContext(state: WarmedState, baseURL?: string): Promise
         } catch {
           const ok = await replaceWarmPage(state)
           if (!ok) return false
+          replaced = true
         } finally {
           state.page.off('dialog', acceptDialog)
         }
       }
 
-      if (session?.viewportDirty) {
-        await state.page.setViewportSize(WARMED_VIEWPORT)
-      }
-      if (session?.mediaDirty) {
-        await state.page.emulateMedia({ colorScheme: null, reducedMotion: null, forcedColors: null, contrast: null })
+      if (!replaced) {
+        await state.page.evaluate(() => {
+          window.name = ''
+        }).catch(() => {})
+        await state.cdp.send('Page.resetNavigationHistory').catch(() => {})
+
+        if (session?.viewportDirty) {
+          await state.page.setViewportSize(WARMED_VIEWPORT)
+        }
+        if (session?.mediaDirty) {
+          await state.page.emulateMedia({ colorScheme: null, reducedMotion: null, forcedColors: null, contrast: null })
+        }
       }
     }
 
@@ -383,6 +409,7 @@ function createProxiedPage(page: Page, session: PageSession): Page {
         return async (...args: Parameters<Page['addInitScript']>) => {
           const disp = (await obj.addInitScript(...args)) as unknown as DisposableLike | undefined
           if (disp && typeof disp.dispose === 'function') session.disposables.push(disp)
+          else session.needsPageRecycle = true
           return disp
         }
       }
@@ -460,6 +487,19 @@ function createLeasedContextProxy(
           return page
         }
       }
+      if (
+        prop === 'addInitScript' ||
+        prop === 'exposeFunction' ||
+        prop === 'exposeBinding' ||
+        prop === 'setExtraHTTPHeaders' ||
+        prop === 'setOffline' ||
+        prop === 'setGeolocation'
+      ) {
+        return (...args: unknown[]) => {
+          lease.markContextDirty()
+          return (obj[prop] as (...a: unknown[]) => unknown)(...args)
+        }
+      }
       const value = Reflect.get(obj, prop, obj)
       if (typeof value === 'function') return value.bind(obj)
       return value === obj ? receiver : value
@@ -484,6 +524,7 @@ async function acquireWarmedLease(
     } else if (
       warmedState.browser !== browser ||
       warmedState.baseURL !== options.baseURL ||
+      warmedState.needsContextRecycle ||
       warmedState.contextUseCount >= MAX_TESTS_PER_CONTEXT ||
       !browser.isConnected()
     ) {
@@ -524,13 +565,16 @@ async function acquireWarmedLease(
       }
       return createProxiedPage(state.page, session)
     },
+    markContextDirty() {
+      state.needsContextRecycle = true
+    },
     async release(recycle = false) {
       if (released) return
       released = true
       if (warmedState !== state) return
       state.inUse = false
       state.ownerTestId = null
-      if (recycle || state.contextUseCount >= MAX_TESTS_PER_CONTEXT) {
+      if (recycle || state.needsContextRecycle || state.contextUseCount >= MAX_TESTS_PER_CONTEXT) {
         await destroyWarmedState(state)
         return
       }
@@ -628,10 +672,13 @@ const extendedTest = base.extend<YurifulTestOptions, YurifulWorkerFixtures>({
         ...(projectUse.hasTouch !== undefined ? { hasTouch: projectUse.hasTouch } : {}),
         ...(projectUse.ignoreHTTPSErrors !== undefined ? { ignoreHTTPSErrors: projectUse.ignoreHTTPSErrors } : {}),
         ...(projectUse.bypassCSP !== undefined ? { bypassCSP: projectUse.bypassCSP } : {}),
+        locale: projectUse.locale ?? 'en-US',
+        colorScheme: projectUse.colorScheme === undefined ? 'light' : projectUse.colorScheme,
       }
       const config: WarmedWorkerConfig = {
         options,
         baseURL: projectUse.baseURL,
+        projectLocale: projectUse.locale,
         projectColorScheme: projectUse.colorScheme,
       }
       workerConfig = config
@@ -682,8 +729,8 @@ const extendedTest = base.extend<YurifulTestOptions, YurifulWorkerFixtures>({
       !hasCustomHeaders &&
       !offline &&
       timezoneId === undefined &&
-      locale === undefined &&
-      (colorScheme === undefined || colorScheme === _warmedContext.projectColorScheme) &&
+      (locale === undefined || locale === (_warmedContext.projectLocale ?? 'en-US')) &&
+      (colorScheme === undefined || colorScheme === (_warmedContext.projectColorScheme ?? 'light')) &&
       geolocation === undefined &&
       !hasCustomViewport &&
       httpCredentials === undefined &&

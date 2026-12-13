@@ -6,6 +6,8 @@ import type { AutosaverOptions } from '../src/persistence/autosave.ts'
 
 export class Autosaver extends BoardAutosaver {
   constructor(options: AutosaverOptions) {
-    super('__quickBoardSave' in window ? { debounceMs: 60, ...options } : options)
+    const quick = '__quickBoardSave' in window
+    if (quick) (window as unknown as { __quickBoardSaveActive?: boolean }).__quickBoardSaveActive = true
+    super(quick ? { debounceMs: 60, ...options } : options)
   }
 }

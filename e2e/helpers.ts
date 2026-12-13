@@ -22,9 +22,14 @@ export async function fetchRetrying(route: Route, tries = 4): Promise<APIRespons
   }
 }
 
-/** Opt in only for interaction specs. Keep timing-sensitive cases on the usual delay. */
+/** Opt in only for interaction specs. Keep timing-sensitive and real-vault-process cases on the usual delay. */
 export async function quickBoardSaves({ page }: { page: Page }, info: TestInfo) {
-  if (info.tags.includes('@save-timing') || process.env.YURIFUL_REAL_SAVE_DELAY === '1') return
+  if (
+    info.tags.includes('@save-timing') ||
+    info.tags.includes('@vault-process') ||
+    process.env.YURIFUL_REAL_SAVE_DELAY === '1' ||
+    process.env.YURIFUL_E2E_VAULT_MODE === 'process'
+  ) return
   await page.addInitScript(() => { Object.assign(window, { __quickBoardSave: true }) })
 }
 
@@ -33,12 +38,21 @@ export const AUTOSAVE_QUIET_MS = 1000
 
 /**
  * Wait long enough for an autosave that should not happen to prove it stayed quiet.
- * Uses 180 ms when `__quickBoardSave` is active on `page` (and not `@save-timing` /
- * `YURIFUL_REAL_SAVE_DELAY=1`), otherwise `AUTOSAVE_QUIET_MS` (1000 ms).
+ * Uses 180 ms only when the E2E-aliased quick board save is actually active on `page`
+ * (and not `@save-timing`, `@vault-process`, `YURIFUL_REAL_SAVE_DELAY=1`, or
+ * `YURIFUL_E2E_VAULT_MODE=process`), otherwise `AUTOSAVE_QUIET_MS` (1000 ms).
  */
 export async function waitAutosaveQuiet(page: Page, info: TestInfo): Promise<void> {
-  const realDelay = info.tags.includes('@save-timing') || process.env.YURIFUL_REAL_SAVE_DELAY === '1'
-  const quick = !realDelay && (await page.evaluate(() => '__quickBoardSave' in window).catch(() => false))
+  const realDelay =
+    info.tags.includes('@save-timing') ||
+    info.tags.includes('@vault-process') ||
+    process.env.YURIFUL_REAL_SAVE_DELAY === '1' ||
+    process.env.YURIFUL_E2E_VAULT_MODE === 'process'
+  const quick =
+    !realDelay &&
+    (await page
+      .evaluate(() => '__quickBoardSave' in window && ('__quickBoardSaveActive' in window || '__yurifulE2eBundle' in window))
+      .catch(() => false))
   await page.waitForTimeout(quick ? 180 : AUTOSAVE_QUIET_MS)
 }
 

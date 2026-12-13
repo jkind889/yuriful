@@ -60,7 +60,8 @@ const result = await build({
   },
 })
 
-const MAIN_PROBE_HOOK = `import { Editor as __E2eEditor } from '/src/editor/Editor.ts';
+const MAIN_PROBE_HOOK = `window.__yurifulE2eBundle = true;
+import { Editor as __E2eEditor } from '/src/editor/Editor.ts';
 import { idOf as __e2eIdOf, toRecord as __e2eToRecord } from '/src/editor/objects.ts';
 import { cropOverlay as __e2eCropOverlay } from '/src/editor/cropLayer.ts';
 import { boxOf as __e2eBoxOf } from '/src/editor/frameArrange.ts';
