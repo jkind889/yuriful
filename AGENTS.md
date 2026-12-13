@@ -31,19 +31,23 @@ The coordinator owns scope, integration, verification and the result. Keep small
 | Sol | Use the feature as a person would and check real browser interactions |
 | Astra | Architecture, integration, difficult debugging and targeted adversarial checks |
 
-These are preferences. Give each agent a bounded task, files, acceptance criteria and checks. Cross-check the brief against the approved plan and leave implementation choices open. Each editor uses a separate checkout. Subagents report back without delegating or changing Git state. Parallel slices need independent files and behaviour. Resolve blocking findings before starting dependent work.
+These are preferences. Give each agent a bounded task, files, acceptance criteria and checks. Cross-check the brief against the approved plan and leave implementation choices open. Each editor uses a separate checkout. Subagents report back without delegating or changing Git state. An independent slice can start while review runs if its files and behaviour are separate. Wait for review to clear before starting a dependent slice.
 
 ## Verification
 
 - For documentation alone, check the changed instructions, links, paths and commands. Skip app checks.
-- While building, run affected tests and nearby regressions. Use real Chromium for geometry, focus, input order and persistence across reload. Add `npm run test:smoke` when a quick cross-feature pass helps.
+- Test each implementation step with focused checks and nearby regressions. Fix failures as they arise. Use real Chromium for geometry, focus, input order and persistence across reload. Add `npm run test:smoke` when a quick cross-feature pass helps.
 - At integration run `npm run lint`, `npm run typecheck` and `npm test` on the combined code. At major checkpoints and before completion, include `npm run build` and `npm run test:e2e`. Bring the full gate forward for storage, migrations, note sync, history and cross-board writes. `npm run test:all` covers both complete test suites. Reuse passing results for unchanged code, configuration and environment.
 - Keep tests for distinct risks, including lost work, timing, browser behaviour and demonstrated regressions. Show new tests can fail for the intended reason. Investigate failing seeds. Retire temporary development checks after review when retained coverage suffices. Leave visual sweeps and ordinary usability checks to reviewers where appropriate.
 - Aim for two minutes for `npm run test:all` on Mars's current machine. Investigate sustained overruns. Timing alone never blocks delivery or justifies weakening coverage.
 
 ## Independent review
 
-Have one independent subagent review each committed slice against the plan and neighbouring code. Give them the commit, the user workflow and the risks. Ask for concrete failures and relevant browser evidence. Assign a second reviewer only for a distinct risk, such as interruption during a save. Assign each scenario once. Reviewers leave the repository untouched. Run any review checks in a separate copy of the exact commit using the [checkout instructions](docs/engineering-reference.md#review-checkouts). Resume or replace an interrupted review. Disclose unavailable or incomplete review. Never claim self-review as independent.
+Review the completed slice by default. Commits are recovery points and steps are implementation milestones. Neither triggers a routine review. Complete [verification](#verification) first, including the full gate for integrated code. Give one independent subagent the base and final commits, the plan, the user workflow and the risks. Ask them to check the entire slice against the plan and neighbouring code.
+
+Request an earlier, focused review only when waiting could make a mistake expensive to undo. Examples include a migration, a shared foundation for later slices, an architectural change that's hard to reverse or uncertainty that could invalidate the approach. Name the risk and resolve it before building on it. Keep the end-of-slice review and reuse valid evidence.
+
+Ask for concrete failures and relevant browser evidence. Assign a second reviewer only for a distinct risk, such as interruption during a save. Assign each scenario once. Reviewers leave the repository untouched. Run any review checks in a separate copy of the exact commit using the [checkout instructions](docs/engineering-reference.md#review-checkouts). Resume or replace an interrupted review. Disclose unavailable or incomplete review. Never claim self-review as independent.
 
 Group meaningful fixes and focus the second round on those fixes and nearby regressions. Beyond two rounds, reassess the approach and justify any further review by a specific unresolved risk. Simplify within scope. Escalate only decisions requiring Mars. Use `review-triage` for severity and review exceptions, including wording-only changes.
 

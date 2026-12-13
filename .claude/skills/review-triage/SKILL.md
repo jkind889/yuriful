@@ -25,7 +25,7 @@ Always block on lost work, corruption, crashes or an unsavable board or note. Ap
 
 ## Keep review bounded
 
-1. Review the committed change as someone using the feature. For changes that can damage saved work, include a targeted adversarial check such as interrupting a write and reopening. Divide distinct risks between reviewers when needed. Reuse valid results.
+1. Review the completed slice across its full commit range. Walk through the feature as a person would use it. Keep any earlier review focused on the specific risk that justified it. For changes that can damage saved work, include a targeted check such as interrupting a write and reopening. Divide distinct risks between reviewers when needed. Reuse valid results.
 2. Fix related issues together. Check the failing examples and nearby behaviour. Have an independent reviewer verify meaningful fixes against the fix commit. Do not reopen the whole feature.
 3. If a blocker persists, reconsider the mechanism and simplify within the approved behaviour. State the unresolved risk and what new evidence another round would provide. Escalate a consequential product choice with options and a recommendation. Continue unrelated work meanwhile.
 

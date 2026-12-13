@@ -42,7 +42,9 @@ Use `npx vitest run <file>` or `npx playwright test <spec> -g "<title>"` for foc
 
 ## Review checkouts
 
-For a read-only review, inspect the actual commit and its diff. To run checks, use a separate checkout at that commit or extract `git archive --format=tar --output=<archive> <commit>` with `tar -xf <archive> -C <scratch>` into an empty scratch directory. Link `node_modules` with a symlink or junction only if dependencies match. Build info and Vite caches stay inside the checkout.
+For a slice review, inspect `git diff <base> <final>` from the commit before the slice to the integrated result. If unrelated work landed in between, identify the slice's commits in the brief. For a focused recheck, compare the reviewed version with the fix.
+
+Run checks in a separate checkout at the revision under review or extract `git archive --format=tar --output=<archive> <commit>` with `tar -xf <archive> -C <scratch>` into an empty scratch directory. Link `node_modules` with a symlink or junction only if dependencies match. Build info and Vite caches stay inside the checkout.
 
 Use temporary boards and a unique free `E2E_PORT`. Coordinate full browser runs and clipboard tests so they never compete on one machine.
 
