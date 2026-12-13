@@ -73,7 +73,7 @@ function historyLines(folder: string): number {
 }
 
 test.describe('with the browser’s own storage', () => {
-  test('a typed title brings the leave warning', { tag: '@base-only' }, async ({ page }) => {
+  test('a typed title brings the leave warning', async ({ page }) => {
     await openFresh(page)
     await addText(page, 'Note')
     await waitSaved(page)
@@ -81,7 +81,7 @@ test.describe('with the browser’s own storage', () => {
     expect(await closeWithWarning(page)).toEqual(['beforeunload'])
   })
 
-  test('a typed frame name brings the leave warning', { tag: '@base-only' }, async ({ page }) => {
+  test('a typed frame name brings the leave warning', async ({ page }) => {
     await openFresh(page)
     await drawFrame(page)
     await waitSaved(page)
@@ -89,7 +89,7 @@ test.describe('with the browser’s own storage', () => {
     expect(await closeWithWarning(page)).toEqual(['beforeunload'])
   })
 
-  test('a typed font size brings the leave warning', { tag: '@base-only' }, async ({ page }) => {
+  test('a typed font size brings the leave warning', async ({ page }) => {
     await openFresh(page)
     await addText(page, 'Sized')
     await waitSaved(page)
@@ -98,7 +98,7 @@ test.describe('with the browser’s own storage', () => {
     expect(await closeWithWarning(page)).toEqual(['beforeunload'])
   })
 
-  test('staying after the warning: the title is in the field and the board, once, and Undo is as before', { tag: '@base-only' }, async ({ page }) => {
+  test('staying after the warning: the title is in the field and the board, once, and Undo is as before', async ({ page }) => {
     await openFresh(page)
     await addText(page, 'Note')
     await waitSaved(page)
@@ -145,7 +145,7 @@ test.describe('with a vault', () => {
     await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.title, { timeout: 2_000 }).toBe('Typed, never confirmed')
   })
 
-  test('a typed title reaches the board file within two seconds of a plain close', async ({ page }) => {
+  test('a typed title reaches the board file within two seconds of a plain close', { tag: '@board-order' }, async ({ page }) => {
     await openVault(page)
     await addText(page, 'Note')
     await waitVaultSaved(page, vault.folderName)

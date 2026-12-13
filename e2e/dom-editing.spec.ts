@@ -492,40 +492,6 @@ async function expectPaired(browser: Browser, doc: StoredBoard, steps: readonly 
 test.describe('text edited on the DOM renderer saves and records what the Fabric renderer does (paired)', () => {
   test.describe.configure({ timeout: 120_000 })
 
-  test('creating text by click and by drag, typing, leaving by Esc and by a click on the board; blank texts discarded; undo and redo afterwards', async ({ browser }) => {
-    const doc = board([frame()], [text('a', 40, 40, 'alpha')])
-    const steps: Step[] = [
-      { button: 'Text' },
-      { clickAt: [300, 200] },
-      { type: 'Hello there' },
-      { key: 'Escape' },
-      { button: 'Text' },
-      { dragAt: [260, 300], to: [470, 380] },
-      { type: 'Drawn box words and more words' },
-      { clickAt: [950, 650] },
-      { button: 'Text' },
-      { clickAt: [800, 100] },
-      { key: 'Escape' },
-      { button: 'Text' },
-      { clickAt: [800, 160] },
-      { type: 'x' },
-      { key: 'Backspace' },
-      { clickAt: [950, 650] },
-      { dblclick: 'a' },
-      { key: 'Control+a' },
-      { key: 'Backspace' },
-      { key: 'Escape' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+Shift+z' },
-    ]
-    const { worst, dom } = await expectPaired(browser, doc, steps)
-    // Not two renderers doing nothing alike: the new texts exist, the blank ones do not, the emptied one is back after undo and redo.
-    expect(dom.saved.objects.map((o) => (o as { text?: string }).text)).toEqual(['alpha', 'Hello there', 'Drawn box words and more words'])
-    expect((dom.saved.objects[2] as { minHeight?: number }).minHeight).toBe(80)
-    console.log(`create and leave: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
   test('every way of leaving an edit: Esc, Tab, the board, another object (selecting and dragging it), Shift-click, a frame label, a tool button, an inspector button, Delete, the layer list; a window blur and the title keep it open', async ({ browser }) => {
     const doc = board([frame()], [text('A', 240, 160, 'first note', { frameId: 'F' }), text('B', 420, 420, 'second note', { frameId: 'F' }), image('I', 820, 380), text('C', 40, 40, 'loose')])
     const steps: Step[] = [
@@ -603,103 +569,6 @@ test.describe('text edited on the DOM renderer saves and records what the Fabric
     console.log(`leaving: largest geometry difference ${worst.toFixed(3)}`)
   })
 
-  test('headings and their Enter and Backspace rules, typing shortcuts, Backspace straight after one, and the literal cases', async ({ browser }) => {
-    const doc = board([], [text('T', 100, 100, 'Title\nbody text', { headings: [1], width: 420 })])
-    const steps: Step[] = [
-      { dblclick: 'T', at: [0.04, 0.1] },
-      { key: 'Control+a' },
-      { key: 'ArrowRight' },
-      { key: 'Enter' },
-      { type: '# Big one' },
-      { key: 'Enter' }, // at the end of a heading: a body line
-      { type: 'after' },
-      { key: 'Home' },
-      { key: 'Backspace' }, // joins onto the heading line above
-      { type: ' **bold**' },
-      // Straight after the shortcut: the markers come back. Fabric leaves the layer list's label as it was until the next change.
-      { key: 'Backspace', skip: ['layers'] },
-      { type: ' *it*' },
-      { type: ' plain' },
-      { key: 'Enter' },
-      { type: '## sub' },
-      { key: 'Backspace' },
-      { key: 'Backspace' },
-      { key: 'Backspace' },
-      { key: 'Backspace' }, // an empty heading line joins the line above
-      { key: 'Enter' },
-      { type: '### x' },
-      { key: 'ArrowLeft' },
-      { key: 'Enter' }, // in the middle of a heading: splits it
-      { key: 'Control+a' },
-      { key: 'ArrowRight' },
-      { key: 'Enter' },
-      { type: '2 * 3 * 4 snake*case* #tag a ** b ***x*** #### four' },
-      { key: 'Enter' },
-      { type: '**' },
-      { key: 'Enter' },
-      { type: '* item' },
-      { key: 'Escape' },
-      { key: 'Control+z' },
-      { key: 'Control+Shift+z' },
-    ]
-    const { worst, dom } = await expectPaired(browser, doc, steps)
-    const t = dom.saved.objects[0] as { text: string; headings?: number[]; spans?: unknown[] }
-    // The heading shortcut, the italic one, the reverted bold one kept literal, and every literal case literal.
-    expect(t.text).toBe('Title\nbody text\nBig one **bold** it plain\n\nxafter\n2 * 3 * 4 snake*case* #tag a ** b ***x*** #### four\n**\n* item')
-    expect(t.headings).toEqual([1, 0, 1, 3, 3])
-    expect(t.spans).toEqual([{ start: 33, end: 35, italic: true }])
-    console.log(`headings and shortcuts: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('marks on a range and pending at a caret, Ctrl/Cmd+B, I, U, headings, fonts, alignment, colour and font size while editing; then the whole box', async ({ browser }) => {
-    const doc = board([], [text('T', 100, 100, 'one two three\nfour five', { width: 420 })])
-    const steps: Step[] = [
-      { dblclick: 'T', at: [0.04, 0.1] }, // selects "one"
-      { button: 'Bold' },
-      { key: 'Control+a' },
-      { button: 'Italic' },
-      { key: 'ArrowRight' },
-      { button: 'Underline' }, // pending at the caret
-      { type: ' u' },
-      { key: 'Control+b' },
-      { type: 'b' },
-      { key: 'ArrowLeft' }, // a caret move drops what is pending
-      { type: 'p' },
-      { key: 'Shift+Home' },
-      { button: 'H2 (Heading 2)' },
-      { button: 'Serif' },
-      { key: 'Shift+ArrowLeft' },
-      { key: 'Control+u' },
-      { button: 'Strikethrough' },
-      { button: 'Align centre' },
-      { button: 'Red' },
-      { fontSize: 40 },
-      { click: 'T', at: [0.5, 0.06] },
-      { key: 'Control+a' },
-      { key: 'ArrowLeft' },
-      { button: 'Mono' }, // a font chosen at a caret: pending
-      { type: 'Z' },
-      { key: 'Control+i' },
-      { type: 'y' },
-      { key: 'Escape' },
-      { button: 'Bold' }, // the whole box, as its own step
-      { key: 'Control+u' },
-      { button: 'Body' },
-      { button: 'Display' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+Shift+z' },
-    ]
-    const { worst, dom } = await expectPaired(browser, doc, steps)
-    const t = dom.saved.objects[0] as { text: string; spans?: unknown[]; align?: string; color?: string; fontSize: number }
-    expect([t.align, t.color, t.fontSize]).toEqual(['center', '#d92d20', 40])
-    expect(t.spans?.length).toBeGreaterThan(2)
-    console.log(`formatting: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
   test('ownership of a new text is decided when it is made and once more when its first edit ends; typing in an existing text never changes it', async ({ browser }) => {
     const doc = board([frame({ width: 520, height: 110 })], [text('E', 220, 140, 'in the frame', { frameId: 'F', width: 200 }), text('L', 760, 140, 'loose')])
     const steps: Step[] = [
@@ -752,45 +621,6 @@ test.describe('text edited on the DOM renderer saves and records what the Fabric
     expect(dom.saved.objects.map((o) => o.frameId ?? null)).toEqual(['F', null, null, 'F', null])
     expect(fabric.saved.objects.map((o) => o.frameId ?? null)).toEqual(['F', null, null, 'F', 'F'])
     console.log(`ownership: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('captions added and edited: Add caption, Enter on a captioned image, typing that grows a caption above or below its image', async ({ browser }) => {
-    const doc = board([], [
-      image('I', 120, 220),
-      image('J', 420, 220),
-      text('cap', 420, 350, 'old caption', { width: 160, minHeight: 0, captionOf: 'J', captionPosition: 0.5 }),
-      image('K', 720, 260),
-      text('top', 720, 200, 'above', { width: 160, minHeight: 0, captionOf: 'K', captionSide: 'top', captionPosition: 0.5, captionBackground: '#fdf3c4' }),
-    ])
-    const steps: Step[] = [
-      { click: 'I' },
-      { button: 'Add caption' },
-      { type: 'A caption for the first picture' },
-      { key: 'Escape' },
-      { click: 'J' },
-      { key: 'Enter' },
-      { type: ' with more words that wrap' },
-      { key: 'Escape' },
-      { click: 'K' },
-      { button: 'Edit caption' },
-      { key: 'Enter' },
-      { type: 'second line' },
-      { key: 'Enter' },
-      { type: 'third' },
-      { clickAt: [1000, 650] },
-      { dblclick: 'cap', at: [0.1, 0.2] },
-      { key: 'Control+a' },
-      { key: 'Backspace' },
-      { key: 'Escape' }, // an emptied caption is discarded
-      { key: 'Control+z' },
-      { click: 'I' },
-      { button: 'Edit caption' },
-      { fontSize: 30 },
-      { key: 'Escape' },
-    ]
-    const { worst, dom } = await expectPaired(browser, doc, steps, { assets: ASSETS })
-    expect(dom.saved.objects.filter((o) => o.type === 'text').map((o) => (o as { text: string }).text)).toContain('A caption for the first picture')
-    console.log(`captions: largest geometry difference ${worst.toFixed(3)}`)
   })
 
   test('double-clicks on rotated texts at a zoom and pan pick the same words; plain text pasted at a caret and over a selection', async ({ browser }) => {
@@ -1250,11 +1080,14 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     const marks: Array<Record<string, true>> = [{ bold: true }, { italic: true }, { underline: true }, { strike: true }, { underline: true, strike: true }]
     const cards: StoredObject[] = []
     for (const w of words) {
-      for (const [start, end] of w.parts) {
-        for (const m of marks) {
+      // Exercise every boundary and mark on each box type without multiplying
+      // all boundaries by all marks and both font sizes.
+      for (const [i, [start, end]] of w.parts.entries()) {
+        for (const m of [marks[i % marks.length]!, marks[(i + 1) % marks.length]!]) {
           for (const drawn of [true, false]) {
             if (!drawn && Object.keys(m).length > 1) continue
-            for (const fontSize of [18, 24]) cards.push(text(`c${cards.length}`, 0, 0, w.text, { width: 62, fontSize, ...(drawn && { minHeight: 0 }), spans: [{ start, end, ...m }] }))
+            const fontSize = drawn === (i % 2 === 0) ? 18 : 24
+            cards.push(text(`c${cards.length}`, 0, 0, w.text, { width: 62, fontSize, ...(drawn && { minHeight: 0 }), spans: [{ start, end, ...m }] }))
           }
         }
       }

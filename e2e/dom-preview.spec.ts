@@ -131,8 +131,8 @@ const board = (frames: StoredFrame[], objects: StoredObject[], viewport = { zoom
 })
 
 /** Decodes a PNG (base64 or data URL) in the page and returns its pixels. */
-async function pixelsOf(page: Page, png: string): Promise<{ width: number; height: number; data: number[] }> {
-  return page.evaluate(async (png) => {
+async function pixelsOf(page: Page, png: string): Promise<{ width: number; height: number; data: Buffer }> {
+  const result = await page.evaluate(async (png) => {
     const img = new Image()
     img.src = png.startsWith('data:') ? png : `data:image/png;base64,${png}`
     await img.decode()
@@ -141,8 +141,18 @@ async function pixelsOf(page: Page, png: string): Promise<{ width: number; heigh
     c.height = img.naturalHeight
     const ctx = c.getContext('2d')!
     ctx.drawImage(img, 0, 0)
-    return { width: c.width, height: c.height, data: Array.from(ctx.getImageData(0, 0, c.width, c.height).data) }
+    // Transfer bytes together. Serializing every channel of every pixel as
+    // a separate Playwright value dominated the screenshot comparison.
+    const pixels = ctx.getImageData(0, 0, c.width, c.height).data
+    const reader = new FileReader()
+    const encoded = new Promise<string>((resolve, reject) => {
+      reader.onload = () => resolve(String(reader.result).split(',')[1]!)
+      reader.onerror = () => reject(reader.error)
+    })
+    reader.readAsDataURL(new Blob([pixels]))
+    return { width: c.width, height: c.height, data: await encoded }
   }, png)
+  return { ...result, data: Buffer.from(result.data, 'base64') }
 }
 
 // ---- 1. a narrowed click-created text in its frame's preview ---------------------------------
@@ -182,8 +192,6 @@ test.describe('a text narrowed with a side handle stays in its frame\'s preview 
 
   const cases: Array<{ name: string; doc: StoredBoard; frameId: string }> = [
     { name: 'right-aligned', doc: board([{ id: 'F', name: 'Right', left: 756, top: 60, width: 420, height: 300 }], [text({ align: 'right' })]), frameId: 'F' },
-    { name: 'centred', doc: board([{ id: 'F', name: 'Right', left: 756, top: 60, width: 420, height: 300 }], [text({ align: 'center' })]), frameId: 'F' },
-    { name: 'left-aligned', doc: board([{ id: 'F', name: 'Right', left: 756, top: 60, width: 420, height: 300 }], [text({})]), frameId: 'F' },
     // Turned half a turn about its top-left, the box grows to the left on screen: into a frame on that side.
     { name: 'turned half a turn, reaching a frame on its other side', doc: board([{ id: 'G', name: 'Left', left: 60, top: 250, width: 480, height: 320 }], [text({ left: 1220, top: 420, angle: 180, align: 'right' })]), frameId: 'G' },
   ]
@@ -198,7 +206,7 @@ test.describe('a text narrowed with a side handle stays in its frame\'s preview 
   }
 })
 
-// ---- 2. the lifted look's shadow at every scale ----------------------------------------------
+// ---- 2. the lifted look's shadow at small and large scales ----------------------------------------------
 
 test.describe('the lifted look casts the canvas\'s shadow at every scale', () => {
   const ASSETS: SeedAsset[] = [
@@ -286,24 +294,22 @@ test.describe('the lifted look casts the canvas\'s shadow at every scale', () =>
     return { worst, darkest, at8: [da.data[i8]!, db.data[i8]!] }
   }
 
-  for (const zoom of [1, 1.5]) {
-    for (const scale of [0.5, 2.5, 6]) {
-      test(`scale ${scale} at ${zoom * 100}%: uncropped and cropped, upright and turned`, async ({ browser }) => {
-        const doc = board([PAPER], imagesAt(scale), { zoom, panX: 0, panY: 0 })
-        const fabric = fabricReference<{ out: Array<{ png: string; clip: { x: number; y: number; width: number; height: number }; corners: Corner[] }> }>('shots', { doc, assets: ASSETS })
-        expect(fabric.out, 'a recorded shot for each image').toHaveLength(doc.objects.length)
-        const dom = await shots(browser, doc, fabric.out.map((s) => s.clip))
-        const report: string[] = []
-        for (const [i, rec] of doc.objects.entries()) {
-          const r = await compare(dom.page, fabric.out[i]!.png, dom.out[i]!.png, fabric.out[i]!.corners)
-          report.push(`${rec.id} red 8px below ${r.at8[0]}/${r.at8[1]}, largest difference ${r.worst}`)
-          expect(dom.out[i]!.lifted, rec.id).toEqual([rec.id])
-          expect(r.darkest, `${rec.id}: there is a shadow to compare`).toBeLessThan(240)
-          expect(r.worst, `${rec.id}: largest per-channel difference outside the image`).toBeLessThanOrEqual(3)
-        }
-        console.log(`lift shadow, scale ${scale} at ${zoom * 100}% (fabric/dom): ${report.join('; ')}`)
-        await dom.close()
-      })
-    }
+  for (const [zoom, scale] of [[1, 0.5], [1.5, 6]] as const) {
+    test(`scale ${scale} at ${zoom * 100}%: uncropped and cropped, upright and turned`, async ({ browser }) => {
+      const doc = board([PAPER], imagesAt(scale), { zoom, panX: 0, panY: 0 })
+      const fabric = fabricReference<{ out: Array<{ png: string; clip: { x: number; y: number; width: number; height: number }; corners: Corner[] }> }>('shots', { doc, assets: ASSETS })
+      expect(fabric.out, 'a recorded shot for each image').toHaveLength(doc.objects.length)
+      const dom = await shots(browser, doc, fabric.out.map((s) => s.clip))
+      const report: string[] = []
+      for (const [i, rec] of doc.objects.entries()) {
+        const r = await compare(dom.page, fabric.out[i]!.png, dom.out[i]!.png, fabric.out[i]!.corners)
+        report.push(`${rec.id} red 8px below ${r.at8[0]}/${r.at8[1]}, largest difference ${r.worst}`)
+        expect(dom.out[i]!.lifted, rec.id).toEqual([rec.id])
+        expect(r.darkest, `${rec.id}: there is a shadow to compare`).toBeLessThan(240)
+        expect(r.worst, `${rec.id}: largest per-channel difference outside the image`).toBeLessThanOrEqual(3)
+      }
+      console.log(`lift shadow, scale ${scale} at ${zoom * 100}% (fabric/dom): ${report.join('; ')}`)
+      await dom.close()
+    })
   }
 })

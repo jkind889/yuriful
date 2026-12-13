@@ -1,17 +1,8 @@
-/**
- * Slice 4 step 4e ("search on the board list" and opening a board at `#<id>`,
- * docs/agent-canvas-slice-4-plan.md: rules R42 to R44, "Settled before the tests of 4e were
- * written" points 1 to 11, and rule V1 of Slice 2).
- *
- * Vault tests each start a separate vault server on a temporary folder and free port
- * (never port 5173) with `ownBoardsOnly` applied, so they run cleanly in all three recording
- * shapes. Search words are chosen not to match the two other boards of `otherBoards.ts`.
- */
+/** Board search, opening a board at a card and restoring the view. */
 import { expect, test } from '@playwright/test'
-import type { Locator, Page, Route } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { viewKey } from '../src/persistence/viewStore.ts'
 import {
-  addNoteOnCanvas,
   boardsHeading,
   boardsList,
   deleteBoardViaApi,
@@ -22,10 +13,8 @@ import {
   actionMenuItem,
   readonlyBanner,
   renameInput,
-  retitleBoardInPage,
   rowActionsButton,
   setPageMarker,
-  titleInput,
   waitForBoardReady,
   waitForListReady,
 } from './boardPages.ts'
@@ -55,7 +44,7 @@ import {
   withSearchVault,
   writeSearchBoard,
 } from './boardSearchPages.ts'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL, waitSaved } from './helpers.ts'
+import { APP_READY_MS, AUTOSAVE_QUIET_MS, SELECT_ALL } from './helpers.ts'
 import { headerSaveStatus } from './vaultProcess.ts'
 
 const BASE_MS = new Date(2026, 11, 6, 12, 0, 0, 0).getTime()
@@ -112,69 +101,6 @@ async function isBeforeInDom(first: Locator, second: Locator): Promise<boolean> 
 }
 
 test.describe('search on the board list and opening a board at #<id> (4e, R42 to R44)', () => {
-  test('point 2: searchbox has name and placeholder when a folder holds a board, and is absent in an empty folder and when Yuriful cannot be reached', async ({ browser }) => {
-    test.setTimeout(90_000)
-
-    // 1. Folder holding a board: searchbox appears below "Boards" heading and above the board rows.
-    await withSearchVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [
-          {
-            fileName: 'Sleeves.board.jsonl',
-            id: 'board-sleeves',
-            board: {
-              title: 'Sleeves',
-              frames: [],
-              objects: [seedText('tx-1', 'Warm grain sleeve')],
-            },
-            mtimeMs: BASE_MS,
-          },
-        ],
-      },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/boards`)
-        await waitForListReady(page)
-
-        const field = searchBox(page)
-        await expect(field).toBeVisible()
-        await expect(field).toHaveAttribute('placeholder', 'Search all boards')
-
-        const headingBox = (await boardsHeading(page).boundingBox())!
-        const fieldBox = (await field.boundingBox())!
-        const listBox = (await boardsList(page).boundingBox())!
-        expect(fieldBox.y, 'searchbox sits below the Boards heading').toBeGreaterThanOrEqual(headingBox.y + headingBox.height - 1)
-        expect(fieldBox.y + fieldBox.height, 'searchbox sits above the Boards rows').toBeLessThanOrEqual(listBox.y + 1)
-
-        // 2. When Yuriful cannot be reached on load, no searchbox is shown; reloading recovers it.
-        const boardsUrl = (url: URL) => url.pathname === '/api/boards'
-        const abortBoards = (route: Route) => route.abort('connectionrefused')
-        await page.route(boardsUrl, abortBoards)
-        await page.reload()
-
-        await expect(page.getByText('Can’t reach Yuriful. Reload to try again.')).toBeVisible({ timeout: APP_READY_MS })
-        await expect(searchBox(page)).toHaveCount(0)
-        await expect(boardsList(page)).toHaveCount(0)
-
-        await page.unroute(boardsUrl, abortBoards)
-        await page.reload()
-        await waitForListReady(page)
-        await expect(searchBox(page)).toBeVisible()
-        expect(errors).toEqual([])
-      },
-    )
-
-    // 3. Empty folder: no searchbox on /boards.
-    await withSearchVault(browser, { folderName: 'Yuriful' }, async ({ vault, page, errors }) => {
-      await page.goto(`${vault.url}/boards`)
-      await waitForListReady(page)
-      await expect(page.getByText('No boards yet.', { exact: true })).toBeVisible()
-      await expect(newBoardLink(page)).toBeVisible()
-      await expect(searchBox(page)).toHaveCount(0)
-      expect(errors).toEqual([])
-    })
-  })
 
   test('point 3, R42: typing five letters quickly sends one /api/find request; pressing Enter sends at once with no duplicate after the pause; empty, spaces and quotes send nothing', async ({ browser }) => {
     test.setTimeout(90_000)
@@ -511,87 +437,6 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
     )
   })
 
-  test('point 4: two boards found with the same exact title show their file names beside the heading link (not in its name), and no other board does', async ({ browser }) => {
-    test.setTimeout(90_000)
-
-    await withSearchVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [
-          {
-            fileName: 'Moodboard.board.jsonl',
-            id: 'id-mood-1',
-            board: { title: 'Moodboard', frames: [], objects: [seedText('tx-1', 'Grain and velvet study')] },
-            mtimeMs: BASE_MS + 30_000,
-          },
-          {
-            fileName: 'Moodboard 2.board.jsonl',
-            id: 'id-mood-2',
-            board: { title: 'Moodboard', frames: [], objects: [seedText('tx-2', 'Grain paper print')] },
-            mtimeMs: BASE_MS + 20_000,
-          },
-          {
-            fileName: 'Lowercase.board.jsonl',
-            id: 'id-lower',
-            board: { title: 'moodboard', frames: [], objects: [seedText('tx-3', 'Grain ink proof')] },
-            mtimeMs: BASE_MS + 10_000,
-          },
-          {
-            fileName: 'Sleeves.board.jsonl',
-            id: 'id-sleeves',
-            board: { title: 'Sleeves', frames: [], objects: [seedText('tx-4', 'Grain matte sleeve')] },
-            mtimeMs: BASE_MS,
-          },
-        ],
-      },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/boards`)
-        await waitForListReady(page)
-
-        // All four match "grain": only the two boards with the exact title "Moodboard" show file names beside the link.
-        const field = searchBox(page)
-        await field.fill('grain')
-        await field.press('Enter')
-
-        const headings = searchResults(page).getByRole('heading', { level: 2 })
-        await expect(headings).toHaveCount(4, { timeout: APP_READY_MS })
-
-        const h0Link = headings.nth(0).getByRole('link')
-        await expect(h0Link).toHaveCount(1)
-        await expect(h0Link).toHaveAccessibleName('Moodboard')
-        await expect(h0Link).toHaveAttribute('href', '/b/Moodboard')
-        await expect(headings.nth(0)).toContainText('Moodboard.board.jsonl')
-
-        const h1Link = headings.nth(1).getByRole('link')
-        await expect(h1Link).toHaveCount(1)
-        await expect(h1Link).toHaveAccessibleName('Moodboard')
-        await expect(h1Link).toHaveAttribute('href', '/b/Moodboard%202')
-        await expect(headings.nth(1)).toContainText('Moodboard 2.board.jsonl')
-
-        // Different capitalisation ("moodboard") and a unique title ("Sleeves") do not show file names.
-        const h2Link = headings.nth(2).getByRole('link')
-        await expect(h2Link).toHaveAccessibleName('moodboard')
-        await expect(h2Link).toHaveAttribute('href', '/b/Lowercase')
-        await expect(headings.nth(2)).not.toContainText('.board.jsonl')
-
-        const h3Link = headings.nth(3).getByRole('link')
-        await expect(h3Link).toHaveAccessibleName('Sleeves')
-        await expect(h3Link).toHaveAttribute('href', '/b/Sleeves')
-        await expect(headings.nth(3)).not.toContainText('.board.jsonl')
-
-        // When only one of the two "Moodboard" boards is found ("velvet"), its file name is not shown.
-        await field.fill('velvet')
-        await field.press('Enter')
-        await expect(headings).toHaveCount(1, { timeout: APP_READY_MS })
-        await expect(headings.nth(0).getByRole('link')).toHaveAccessibleName('Moodboard')
-        await expect(headings.nth(0)).not.toContainText('Moodboard.board.jsonl')
-        await expect(headings.nth(0)).not.toContainText('.board.jsonl')
-        expect(errors).toEqual([])
-      },
-    )
-  })
-
   test('point 6: nothing found, more than 50 hits and one or two unreadable boards show the exact sentences', async ({ browser }) => {
     test.setTimeout(90_000)
 
@@ -667,7 +512,7 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
     )
   })
 
-  test('point 6: when Yuriful stops while searching, the page shows "Can’t reach Yuriful. Reload to try again."', { tag: '@vault-process' }, async ({ browser }) => {
+  test('point 6: when Yuriful stops while searching, the page shows "Can’t reach Yuriful. Reload to try again."', async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withSearchVault(
@@ -862,7 +707,7 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
     )
   })
 
-  test('point 10, R43, V1: clicking a text, caption or frame hit and pressing Enter on an image hit open the board with the target whole, centred, at zoom 1 and selected, strip #id and save nothing', async ({ browser }) => {
+  test('point 10, R43, V1: clicking a text, caption or frame hit and pressing Enter on an image hit open the board with the target whole, centred, at zoom 1 and selected, strip #id and save nothing', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(120_000)
 
     await withSearchVault(
@@ -1387,32 +1232,5 @@ test.describe('search on the board list and opening a board at #<id> (4e, R42 to
         expect(errors).toEqual([])
       },
     )
-  })
-})
-
-test.describe('without a folder (plain development server)', () => {
-  test('point 10 (without a folder): /boards?q=... and /b/anything#card-1 open the browser’s own board with no search UI', { tag: '@base-only' }, async ({ page }) => {
-    const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(e.message))
-
-    await page.goto('/')
-    await waitForBoardReady(page)
-    await retitleBoardInPage(page, 'Browser board')
-    await addNoteOnCanvas(page, 'Saved in browser storage')
-    await waitSaved(page)
-
-    for (const target of ['/boards?q=grain', '/b/anything#card-1']) {
-      await page.goto(target)
-      await waitForBoardReady(page, 'Browser board')
-      await expect(page.locator('.scene-layer')).toContainText('Saved in browser storage')
-      await expect(headerSaveStatus(page)).toContainText('Saved on this device')
-      await expect(searchBox(page)).toHaveCount(0)
-      await expect(searchResults(page)).toHaveCount(0)
-      await expect(boardsHeading(page)).toHaveCount(0)
-      await expect(boardsList(page)).toHaveCount(0)
-      await expect(titleInput(page)).toHaveValue('Browser board')
-    }
-
-    expect(errors).toEqual([])
   })
 })

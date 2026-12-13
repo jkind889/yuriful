@@ -365,7 +365,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
     })
   })
 
-  test('Z5: with three texts saved, moving one changes only that text’s line in the board file', async ({ browser }) => {
+  test('Z5: with three texts saved, moving one changes only that text’s line in the board file', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Sizes One Line Vault' }, async ({ vault, page, errors }) => {
       await openVaultPage(page, vault)

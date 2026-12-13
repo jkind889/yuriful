@@ -276,7 +276,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
     )
   })
 
-  test('rule V2: pan and zoom, reload at once and close-then-reopen at once open at the same view, with no save request and the folder unchanged byte for byte', async ({ browser }) => {
+  test('rule V2: pan and zoom, reload at once and close-then-reopen at once open at the same view, with no save request and the folder unchanged byte for byte', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(60_000)
     const seed = makeSeedBoard()
     await withVaultBrowser(
@@ -448,7 +448,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
     )
   })
 
-  test('rule V4: while Yuriful is unreachable, panning and zooming keep "Can’t reach Yuriful" and preserve both the offline edit and view once Yuriful is back', { tag: '@vault-process' }, async ({ browser }) => {
+  test('rule V4: while Yuriful is unreachable, panning and zooming keep "Can’t reach Yuriful" and preserve both the offline edit and view once Yuriful is back', async ({ browser }) => {
     test.setTimeout(90_000)
     const seed = makeSeedBoard()
     await withVaultBrowser(
@@ -612,7 +612,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
 })
 
 test.describe('rule V7: plain dev server (browser storage)', () => {
-  test('rule V7: on the plain dev server, panning and zooming still show "Unsaved changes", raise beforeunload before saving, then show "Saved on this device"', { tag: '@base-only' }, async ({ page }) => {
+  test('rule V7: on the plain dev server, panning and zooming still show "Unsaved changes", raise beforeunload before saving, then show "Saved on this device"', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
 

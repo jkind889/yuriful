@@ -39,7 +39,12 @@ const result = await build({
     rolldownOptions: {
       input: Object.fromEntries(entries.map(file => [file, file])),
       preserveEntrySignatures: 'strict',
-      output: { entryFileNames: '[name]', chunkFileNames: 'chunks/[name]-[hash].js' },
+      output: {
+        entryFileNames: '[name]',
+        chunkFileNames: 'chunks/[name]-[hash].js',
+        // Fetch the editor and the modules shared with probes in one request.
+        codeSplitting: { groups: [{ name: 'shared', minShareCount: 2 }] },
+      },
     },
   },
 })
@@ -49,6 +54,7 @@ for (const asset of result.output) {
   if (asset.type === 'chunk') files.set('/' + asset.fileName, ['text/javascript', Buffer.from(asset.code)])
   else if (asset.fileName.endsWith('.css')) files.set('/src/styles.css', ['text/css', Buffer.from(asset.source)])
 }
+files.set('/__blank', ['text/html', Buffer.from('<!doctype html><title>blank</title>')])
 files.set('/favicon.svg', ['image/svg+xml', readFileSync('public/favicon.svg')])
 const html = readFileSync('index.html', 'utf8').replace('</head>', '<link rel="stylesheet" href="/src/styles.css"></head>')
 // Send each worker the same frontend once, independent of its vault requests.

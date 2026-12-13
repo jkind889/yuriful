@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, pollStored, storedDoc, undoButton, waitSaved } from './helpers.ts'
 
 /**
  * Links from words in a text to a frame of the board (rules L1 to L17), with real keys and the real
@@ -148,16 +148,16 @@ test('a contents card links three lines to three frames; each is followed from t
   const start = (await storedDoc(page)).viewport
   await button(page, '→ Fearless').click()
   await expect.poll(async () => (await editedText(page)) === null).toBe(true)
-  await expect.poll(async () => (await storedDoc(page)).viewport).not.toEqual(start)
+  await pollStored(page, doc => doc.viewport).not.toEqual(start)
   await button(page, 'Return to start').click()
-  await expect.poll(async () => (await storedDoc(page)).viewport).toEqual(start)
+  await pollStored(page, doc => doc.viewport).toEqual(start)
   // The card only selected: every frame it links to, in reading order.
   await row(page, 'c').click()
   await expect(page.locator('.link-follow')).toHaveText(['→ LOONA [X X]', '→ UNFORGIVEN', '→ Fearless'])
   await button(page, '→ UNFORGIVEN').click()
-  await expect.poll(async () => (await storedDoc(page)).viewport).not.toEqual(start)
+  await pollStored(page, doc => doc.viewport).not.toEqual(start)
   await button(page, 'Return to start').click()
-  await expect.poll(async () => (await storedDoc(page)).viewport).toEqual(start)
+  await pollStored(page, doc => doc.viewport).toEqual(start)
 })
 
 test('renaming the target shows on the button; deleting it makes the words plain, and one Undo brings back frame and link', async ({ page }) => {
@@ -177,7 +177,7 @@ test('renaming the target shows on the button; deleting it makes the words plain
   await row(page, 'U').click()
   await page.keyboard.press('Delete')
   await expect.poll(async () => (await rec(page, 'c'))?.spans).toBeUndefined()
-  await expect.poll(async () => (await storedDoc(page)).frames?.map((f) => f.id)).toEqual(['L', 'Fe'])
+  await pollStored(page, doc => doc.frames?.map((f) => f.id)).toEqual(['L', 'Fe'])
   await undoButton(page).click()
   await expect.poll(async () => (await rec(page, 'c'))?.spans).toEqual([{ start: 0, end: CONTENTS.length, link: 'U' }])
   expect((await storedDoc(page)).frames?.map((f) => f.id)).toEqual(['L', 'U', 'Fe'])
@@ -205,7 +205,7 @@ test('a whole card linked and unlinked; a locked linked card is followed from th
   await waitSaved(page)
   const start = (await storedDoc(page)).viewport
   await button(page, '→ LOONA [X X]').click()
-  await expect.poll(async () => (await storedDoc(page)).viewport).not.toEqual(start)
+  await pollStored(page, doc => doc.viewport).not.toEqual(start)
   await button(page, 'Return to start').click()
   await page.keyboard.press('Control+Shift+L')
   await expect(page.locator('.inspector-title')).toHaveText('Text')
@@ -257,7 +257,7 @@ test('the frame tour shows a frame with linked words; Duplicate and board copy a
 
   await row(page, 'c').click()
   await page.keyboard.press('Control+d')
-  await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(4)
+  await pollStored(page, doc => doc.objects.length).toBe(4)
   expect((await storedDoc(page)).objects[3]).toMatchObject({ text: CONTENTS, spans: [{ start: 0, end: CONTENTS.length, link: 'Fe' }] })
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await row(page, 'c').click()
@@ -265,7 +265,7 @@ test('the frame tour shows a frame with linked words; Duplicate and board copy a
   const empty = await at(page, 700, 650)
   await page.mouse.move(empty.x, empty.y)
   await page.keyboard.press('Control+v')
-  await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(5)
+  await pollStored(page, doc => doc.objects.length).toBe(5)
   expect((await storedDoc(page)).objects[4]).toMatchObject({ text: CONTENTS, spans: [{ start: 0, end: CONTENTS.length, link: 'Fe' }] })
 })
 

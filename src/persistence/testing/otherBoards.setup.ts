@@ -18,15 +18,10 @@ if (place === null) throw new Error('otherBoards.setup.ts runs only in the secon
  * Tests that start a vault in a file of the second shape but stay in the first, each with why. Matched
  * against the file (from the repository root, with forward slashes) and the test's own name.
  */
-const TAKES_FOLDERS =
-  'It removes boards/ and assets/ from the folder to see them refused when made again (rules W1, W2), which cannot be done while boards/ holds the two other boards: the test is about a folder with no board.'
 const FIRST_COPY = 'The first copy or "Copy it here too" (rules 30 to 33a, O1 to O10), which is about a folder with no board; a folder holding two other boards is not empty.'
 
 export const SINGLE_BOARD_TESTS: ReadonlyArray<{ file: string; test: RegExp; why: string }> = [
   { file: 'src/persistence/boardActions.rules.test.ts', test: /^B40: after deleting the only board into the bin/, why: FIRST_COPY },
-  { file: 'src/persistence/vaultCannotWrite.rules.test.ts', test: /^W1, W2 \(\w+ -> \w+\): creating missing boards\/ or assets\/ refused reports place/, why: TAKES_FOLDERS },
-  { file: 'src/persistence/vaultCannotWrite.rules.test.ts', test: /^W1, W2, W4: HttpBoardStore reports the vault folder name alone/, why: TAKES_FOLDERS },
-  { file: 'src/persistence/vaultCannotWrite.rules.test.ts', test: /^W6: (firstCopy|offerCopy) failing on /, why: FIRST_COPY },
 ]
 
 /**
@@ -35,7 +30,6 @@ export const SINGLE_BOARD_TESTS: ReadonlyArray<{ file: string; test: RegExp; why
  */
 export const WITHOUT_PHOTO_TESTS: ReadonlyArray<{ file: string; test: RegExp }> = [
   { file: 'server/boardGone.test.ts', test: /^an image sent against a board that is gone/ },
-  { file: 'server/handler.test.ts', test:/^PUT \/api\/assets\/<id>\?board= and GET/ },
   { file: 'server/vault.test.ts', test: /^row 1: an image written and nothing else/ },
   { file: 'server/vault.test.ts', test: /^rule 15 and rule 12 \(rule 5\): an image whose file is already there is not written again/ },
   { file: 'server/vault.test.ts', test: /^rule 12 \(rule 6\): an image that cannot have a file of its own is refused/ },
@@ -48,9 +42,6 @@ export const WITHOUT_PHOTO_TESTS: ReadonlyArray<{ file: string; test: RegExp }> 
   { file: 'src/persistence/httpBoardStore.test.ts', test: /^three images sharing eight characters/ },
   { file: 'src/persistence/httpBoardStore.test.ts', test: /^the first of the pair taken off the board before the second is added/ },
   { file: 'src/persistence/httpBoardStore.test.ts', test: /^the same picture added twice under two ids/ },
-  { file: 'src/persistence/vaultCannotWrite.rules.test.ts', test: /^W1, W2, W4 \(\w+ -> \w+\): HttpBoardStore rejects with StorageBusyError/ },
-  { file: 'src/persistence/vaultCannotWrite.rules.test.ts', test: /^W1, W2 \(\w+ -> \w+\): image file in assets\/ refused on PUT/ },
-  { file: 'src/persistence/vaultStore.contract.test.ts', test: /^rule 12 \((rule 5|rules 1, 2|rules 2, 22g, 24)[),]/ },
 ]
 
 // ----- seeding: as the vault opens, before its first request ---------------------------------------

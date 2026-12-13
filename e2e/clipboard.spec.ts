@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, pollStored, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
 
 /**
@@ -105,7 +105,7 @@ test('copy a frame with its contents: the copy is named, owns copies of its card
   await page.keyboard.press('Control+c')
   await pointAt(page, 760, 450)
   await page.keyboard.press('Control+v')
-  await expect.poll(async () => (await storedDoc(page)).frames?.length).toBe(3)
+  await pollStored(page, doc => doc.frames?.length).toBe(3)
   const doc = await storedDoc(page)
   const frame = doc.frames![2]!
   expect(frame).toMatchObject({ name: 'LOONA [X X] copy', width: 460, height: 520 })
@@ -661,10 +661,10 @@ test('delayed clipboard image paste never steals focus from a newer text edit, n
   await expect(nameField).toHaveValue('New Spread')
   await expect(row(page, 'U')).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.press('Enter')
-  await expect.poll(async () => (await storedDoc(page)).frames?.find((f) => f.id === 'U')?.name).toBe('New Spread')
+  await pollStored(page, doc => doc.frames?.find((f) => f.id === 'U')?.name).toBe('New Spread')
   // Undo #1 reverts frame rename, Undo #2 removes the pasted image.
   await undoButton(page).click()
-  await expect.poll(async () => (await storedDoc(page)).frames?.find((f) => f.id === 'U')?.name).toBe('UNFORGIVEN')
+  await pollStored(page, doc => doc.frames?.find((f) => f.id === 'U')?.name).toBe('UNFORGIVEN')
   expect(await objects(page)).toHaveLength(4)
   await undoButton(page).click()
   await expect.poll(async () => (await objects(page)).length).toBe(3)
@@ -690,11 +690,11 @@ test('cut a frame and paste it: it keeps its name, its contents move with it, a 
   await page.keyboard.press('Control+Shift+L')
   await row(page, 'L').click()
   await page.keyboard.press('Control+x')
-  await expect.poll(async () => (await storedDoc(page)).frames?.map((f) => f.id)).toEqual(['U'])
+  await pollStored(page, doc => doc.frames?.map((f) => f.id)).toEqual(['U'])
   expect((await objects(page)).map((o) => [o.id, o.frameId])).toEqual([['cover', undefined], ['u', 'U']])
   await pointAt(page, 760, 450)
   await page.keyboard.press('Control+v')
-  await expect.poll(async () => (await storedDoc(page)).frames?.length).toBe(2)
+  await pollStored(page, doc => doc.frames?.length).toBe(2)
   const doc = await storedDoc(page)
   const frame = doc.frames![1]!
   expect(frame).toMatchObject({ name: 'LOONA [X X]', width: 460, height: 520 })
@@ -702,7 +702,7 @@ test('cut a frame and paste it: it keeps its name, its contents move with it, a 
   expect((doc.objects as Rec[]).filter((o) => o.type === 'image')).toHaveLength(1) // the locked cover, not doubled
   // Pasted again while that name is on the board, it is a copy.
   await page.keyboard.press('Control+v')
-  await expect.poll(async () => (await storedDoc(page)).frames?.map((f) => f.name)).toEqual(['UNFORGIVEN', 'LOONA [X X]', 'LOONA [X X] copy'])
+  await pollStored(page, doc => doc.frames?.map((f) => f.name)).toEqual(['UNFORGIVEN', 'LOONA [X X]', 'LOONA [X X] copy'])
 })
 
 test('in a zoomed and panned view a turned card lands under the pointer, and in the middle of the view from a panel; a cut picture pasted after a reload is left out with a message', async ({ page }) => {

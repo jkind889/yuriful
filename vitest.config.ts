@@ -3,12 +3,12 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node'
 import { defineConfig, mergeConfig } from 'vitest/config'
 import viteConfig from './vite.config.ts'
 
-// Vitest normally groups by project. That leaves the last 200-seed vault sweep
+// Vitest normally groups by project. That leaves the vault history sweep
 // running alone, even though each board order has its own process and temp folders.
 class LongestFirst extends BaseSequencer {
   async sort(files: TestSpecification[]) {
     const ordered = await super.sort(files)
-    // On a fresh checkout there are no timings yet. Start the three longest
+    // On a fresh checkout there are no timings yet. Start the three history
     // sweeps together even then, leaving Vitest's order intact for the rest.
     const timings = new Map(ordered.map(file => {
       const cached = this.ctx.cache.getTestSpecificationResult(file)

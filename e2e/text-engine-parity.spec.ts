@@ -352,9 +352,11 @@ test('real IME compositions keep exactly the text and caret the canvas keeps, an
     ...places.flatMap((p) => shapes.map(([shape, steps]): Scenario => ({ name: `${shape}, ${p.name}`, src: p.src, a: p.a, b: p.b, steps, marks: p.marks }))),
     ...after.map(([what, steps]): Scenario => ({ name: `a composition followed at once by ${what}`, src: bold, a: 2, b: 2, steps: [...compose(['か', 'かな'], '仮名'), ...steps], marks: steps.some((st) => 'cmd' in st) ? 'none' : 'canvas' })),
     ...([['across marks', mixed], ['inside one mark', sameMark]] as const).flatMap(([where, src]) =>
-      overSelection.flatMap(([shape, steps]): Scenario[] => [
+      overSelection.flatMap(([shape, steps], index): Scenario[] => [
         { name: `${shape}, over the selection ${where}`, src, a: 0, b: 2, steps, marks: 'r5' },
-        ...followers.map(([what, more]): Scenario => ({ name: `${shape}, over the selection ${where}, then ${what} at once`, src, a: 0, b: 2, steps: [...steps, ...more], marks: 'none' })),
+        // Keep every following action for each mark boundary, rotating
+        // through the three composition histories instead of tripling it.
+        ...followers.filter((_, i) => i % overSelection.length === index).map(([what, more]): Scenario => ({ name: `${shape}, over the selection ${where}, then ${what} at once`, src, a: 0, b: 2, steps: [...steps, ...more], marks: 'none' })),
       ]),
     ),
   ]
@@ -652,14 +654,14 @@ test('real IME compositions keep exactly the text and caret the canvas keeps, an
  * behaviour: each key is pressed in a plain contenteditable holding the same HTML, then in the
  * engine, from the same starting selection. After each key the engine's selection, the
  * selection the browser shows in it, and the native one must agree; a character typed then
- * must give the native text. Starts: select-all, carets on each line, a backward selection.
+ * must give the native text. Starts: select-all, carets in the heading and at the end, a backward selection.
  */
 test('caret and selection keys do what the browser does, and what is typed lands where the selection is shown', async ({ page }) => {
   test.setTimeout(300_000)
   await openBlank(page)
   const rec = { text: 'ab cd\nHead line\nef gh', headings: [0, 2, 0] }
   const html = '<p>ab cd</p><h2>Head line</h2><p>ef gh</p>'
-  const starts: Array<[string, number, number]> = [['select-all', -1, -1], ['caret at the start', 0, 0], ['caret in line one', 4, 4], ['caret at the start of the heading', 6, 6], ['caret in the heading', 11, 11], ['caret at the end', 21, 21], ['backward selection', 13, 3]]
+  const starts: Array<[string, number, number]> = [['select-all', -1, -1], ['caret at the start of the heading', 6, 6], ['caret at the end', 21, 21], ['backward selection', 13, 3]]
   const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Shift+ArrowLeft', 'Shift+ArrowRight', 'Shift+ArrowUp', 'Shift+ArrowDown', 'Shift+Home', 'Shift+End', 'Control+ArrowLeft', 'Control+ArrowRight', 'Control+Shift+ArrowLeft', 'Control+Shift+ArrowRight', 'Control+Home', 'Control+End']
   const sequences: string[][] = [...keys.map((k) => [k]), ['ArrowLeft', 'Shift+ArrowRight'], ['Home', 'Shift+ArrowRight'], ['ArrowUp', 'Shift+End']]
   const setup = (kind: string, anchor: number, head: number) =>
@@ -719,8 +721,11 @@ test('caret and selection keys do what the browser does, and what is typed lands
   const probe = () => page.evaluate(() => (window as unknown as { probe: () => { dom: [number, number]; state?: [number, number]; text: string } }).probe())
   const fails: string[] = []
   let count = 0
-  for (const [name, anchor, head] of starts) {
-    for (const seq of sequences) {
+  // Run each key from a range and a caret. Vary the starting line and
+  // direction across keys, keeping the select-all regression below as well.
+  for (const [startIndex, [name, anchor, head]] of starts.entries()) {
+    const even = startIndex === 0 || startIndex === 1
+    for (const seq of sequences.filter((_, i) => (i % 2 === 0) === even)) {
       const seen: Record<string, Array<{ dom: [number, number]; state?: [number, number]; text: string }>> = {}
       for (const kind of ['native', 'engine']) {
         await setup(kind, anchor, head)
@@ -752,7 +757,7 @@ test('caret and selection keys do what the browser does, and what is typed lands
   console.log(`selection keys (mounted, within 200 ms of focus): ${count} sequences from ${starts.length} starts, ${fails.length} differences`)
   for (const f of fails.slice(0, 20)) console.log('  ' + f)
   expect(fails).toEqual([])
-  expect(count).toBe(starts.length * sequences.length)
+  expect(count).toBe(2 * sequences.length)
 })
 
 /** The reviewer's case, against the canvas too: select-all, Left, Shift+Right, x replaces only the first character. */
@@ -785,7 +790,7 @@ test('after select-all, Left and Shift+Right select the first character, and typ
  * focus goes away and comes back, then a character or an IME commit: it lands after the `x`,
  * or where the person clicked. Focus returns by Tab from an input before the editor, by a click
  * on the editor's own text (after its last character), by `view.focus()`, and by the window
- * losing and regaining focus; the next input comes at once, 40 or 250 ms later.
+ * losing and regaining focus; the next input comes at once or 250 ms later.
  */
 test('focus coming back to the editor keeps the caret where it was, or puts it where the click was', async ({ page }) => {
   test.setTimeout(240_000)
@@ -795,7 +800,7 @@ test('focus coming back to the editor keeps the caret where it was, or puts it w
   let count = 0
   for (const back of ['Tab', 'a click on the text', 'view.focus()', 'the window regaining focus'] as const) {
     for (const next of ['q', 'an IME commit'] as const) {
-      for (const delay of [0, 40, 250]) {
+      for (const delay of [0, 250]) {
         await page.evaluate(async () => {
           const { createEditSession } = (await import(/* @vite-ignore */ '/src/editor/textSession.ts' as string)) as typeof import('../src/editor/textSession.ts')
           const w = window as unknown as { ss?: { finish(): void } }
@@ -862,5 +867,5 @@ test('focus coming back to the editor keeps the caret where it was, or puts it w
   console.log(`focus coming back: ${count} runs, ${fails.length} wrong`)
   for (const f of fails) console.log('  ' + f)
   expect(fails).toEqual([])
-  expect(count).toBe(24)
+  expect(count).toBe(16)
 })

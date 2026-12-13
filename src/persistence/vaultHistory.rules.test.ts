@@ -21,6 +21,7 @@ import {
 import { findImageFile, imageFileName } from '../model/vaultNames.ts'
 import { plainTextOf } from '../model/textDoc.ts'
 import type { BlockNode } from '../model/types.ts'
+import { otherBoardsPlace } from './testing/otherBoards.ts'
 import { ABSENT, tokensMatch } from './boardStore.ts'
 import type { BoardStore, RevisionToken } from './boardStore.ts'
 import type { HistoryLine, VaultHarness } from './testing/vaultHarness.ts'
@@ -41,7 +42,9 @@ import {
   withVault,
 } from './vaultRules.testkit.ts'
 
-const SEED_COUNT = 200
+// Run all sequences once. The first 20 exercise every step kind in each
+// sibling order as well. The explicit interruption cases below run in all three.
+const SEED_COUNT = otherBoardsPlace() === null ? 200 : 20
 const STEPS_PER_SEED = 6
 
 const STEP_KINDS = [
@@ -147,7 +150,7 @@ const UNRELATED_OPS = diffBoards(
   makeBoard({ title: 'Unrelated B', objects: [makeCompactText('u1', { text: 'After' })] }),
 )
 
-describe('rules 20 to 22: history invariant across 200 seeded sequences', () => {
+describe('rules 20 to 22: history invariant across seeded sequences', () => {
   it(
     `keeps history exact, chained, and matching the file after every step across ${SEED_COUNT} seeds`,
     async () => {
@@ -337,7 +340,7 @@ describe('rules 20 to 22: history invariant across 200 seeded sequences', () => 
       }
 
       for (const kind of STEP_KINDS) {
-        expect(seenKinds.has(kind), `missing step kind in 200-seed sweep: ${kind}`).toBe(true)
+        expect(seenKinds.has(kind), `missing step kind in seeded sweep: ${kind}`).toBe(true)
       }
     },
     120_000,

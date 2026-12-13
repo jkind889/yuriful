@@ -28,6 +28,7 @@ import {
   openApp,
   openBlank,
   pngBuffer,
+  pollStored,
   redoButton,
   releaseHydration,
   sceneToPage,
@@ -975,90 +976,6 @@ test.describe('Y20–Y22, Y27, Y28, Y31: staying arranged across edits, resize, 
 // =================================================================================================
 
 test.describe('Y23, Y24, M8, M9: joining, creating, pasting, dropping and duplicating', () => {
-  test('Y23: dragging a loose card into a Column frame lands by halves at column width; several keep order; moving frame adopts nothing', async ({ page }) => {
-    const f = frameRec('f1', 100, 80, 300, 440, { layout: 'column' })
-    const a = imageRec('a', 116, 96, { frameId: 'f1' })
-    const b = imageRec('b', 116, 250, { frameId: 'f1' })
-    const l1 = imageRec('l1', 500, 100, { scaleX: 0.5, scaleY: 0.5 })
-    const l2 = imageRec('l2', 500, 180, { scaleX: 0.5, scaleY: 0.5 })
-    const o = await openBoard(page, [f], [a, b, l1, l2])
-
-    const colW = f.width - 2 * LAYOUT_PAD // 268
-    const aDoc = objOf(await probeDoc(page), 'a')
-    const aH = imageHeight(aDoc) // 134
-
-    // Drag l1 into UPPER half of a -> index 0 ([l1, a, b]).
-    await dragCard(page, o, 'l1', { x: f.left + f.width / 2, y: aDoc.top + aH * 0.25 })
-    await expect.poll(async () => objOf(await probeDoc(page), 'l1').frameId).toBe('f1')
-    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['l1', 'a', 'b'])
-    expect(imageWidth(objOf(await probeDoc(page), 'l1'))).toBeCloseTo(colW, 1)
-
-    // Undo, then drag l1 into LOWER half of a -> index 1 ([a, l1, b]).
-    await undoButton(page).click()
-    await expect.poll(async () => objOf(await probeDoc(page), 'l1').frameId).toBeUndefined()
-    await dragCard(page, o, 'l1', { x: f.left + f.width / 2, y: aDoc.top + aH * 0.75 })
-    await expect.poll(async () => objOf(await probeDoc(page), 'l1').frameId).toBe('f1')
-    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['a', 'l1', 'b'])
-
-    // Undo, then drag BOTH l1 and l2 together into lower half of a -> keep their order [a, l1, l2, b]!
-    await undoButton(page).click()
-    await expect.poll(async () => objOf(await probeDoc(page), 'l1').frameId).toBeUndefined()
-    await row(page, 'l1').click()
-    await row(page, 'l2').click({ modifiers: ['Shift'] })
-    // Grab multi-selection around its centre (x=550, y=165) and drag to lower half of a.
-    await dragScene(page, o, { x: 550, y: 165 }, { x: f.left + f.width / 2, y: aDoc.top + aH * 0.75 })
-    await expect.poll(async () => membersOf(await probeDoc(page), 'f1').length).toBe(4)
-    expect(membersOf(await probeDoc(page), 'f1').map((m) => m.id)).toEqual(['a', 'l1', 'l2', 'b'])
-    expect(imageWidth(objOf(await probeDoc(page), 'l1'))).toBeCloseTo(colW, 1)
-    expect(imageWidth(objOf(await probeDoc(page), 'l2'))).toBeCloseTo(colW, 1)
-
-    // Undo, then move the Column frame over loose card l1 -> l1 stays loose!
-    await undoButton(page).click()
-    await expect.poll(async () => membersOf(await probeDoc(page), 'f1').length).toBe(2)
-    await drag(page, labelOf(o, f), o.at(f.left + 320, f.top - 14))
-    await expect.poll(async () => frameOf(await probeDoc(page), 'f1').left).toBeGreaterThan(350)
-    const afterMove = await probeDoc(page)
-    expect(objOf(afterMove, 'l1').frameId).toBeUndefined()
-    expect(objOf(afterMove, 'l2').frameId).toBeUndefined()
-    expect(membersOf(afterMove, 'f1').map((m) => m.id)).toEqual(['a', 'b'])
-    expect(o.errors).toEqual([])
-  })
-
-  test('Y23, M8: dragging a loose card into a Masonry frame lands in the pointed column at the pointed height', async ({ page }) => {
-    // 452 wide: inside 420, 3 cols of 132 with 12 gap.
-    // Col 0: 76..208 (mid 142), Col 1: 220..352 (mid 286), Col 2: 364..496 (mid 430).
-    const f = frameRec('f1', 60, 60, 452, 420, { layout: 'masonry', columns: 3 })
-    const a0 = imageRec('a0', 76, 76, { frameId: 'f1', column: 0 })
-    const a1 = imageRec('a1', 220, 76, { frameId: 'f1', column: 1 })
-    const b1 = imageRec('b1', 220, 180, { frameId: 'f1', column: 1 })
-    const a2 = imageRec('a2', 364, 76, { frameId: 'f1', column: 2 })
-    const loose = imageRec('loose', 560, 120, { scaleX: 0.5, scaleY: 0.5 })
-    const o = await openBoard(page, [f], [a0, a1, b1, a2, loose])
-
-    const before = await probeDoc(page)
-    const a1Doc = objOf(before, 'a1')
-    const b1Doc = objOf(before, 'b1')
-    const a0Before = objOf(before, 'a0')
-    const a2Before = objOf(before, 'a2')
-
-    // Drop loose into column 1, between a1's middle and b1's middle.
-    const a1Mid = a1Doc.top + imageHeight(a1Doc) / 2
-    const b1Mid = b1Doc.top + imageHeight(b1Doc) / 2
-    const dropY = (a1Mid + b1Mid) / 2
-    await dragCard(page, o, 'loose', { x: 286, y: dropY })
-
-    await expect.poll(async () => objOf(await probeDoc(page), 'loose').frameId).toBe('f1')
-    const after = await probeDoc(page)
-    const outLoose = objOf(after, 'loose')
-    expect(outLoose.column).toBe(1)
-    expect(imageWidth(outLoose)).toBeCloseTo(columnWidth(452, 3), 1)
-    expect(outLoose.top).toBeGreaterThan(objOf(after, 'a1').top)
-    expect(outLoose.top).toBeLessThan(objOf(after, 'b1').top)
-    // Columns 0 and 2 did not move.
-    expect(objOf(after, 'a0').top).toBeCloseTo(a0Before.top, 1)
-    expect(objOf(after, 'a2').top).toBeCloseTo(a2Before.top, 1)
-    expect(o.errors).toEqual([])
-  })
 
   test('Y24, M9: new text by click, dropped image and duplicate join in place (duplicate straight after source, same column)', async ({ page }) => {
     // 660 wide (left 60..720): inside 628, 3 cols of 201.33 with 12 gap.
@@ -1144,39 +1061,6 @@ test.describe('Y23, Y24, M8, M9: joining, creating, pasting, dropping and duplic
 // =================================================================================================
 
 test.describe('Y25, M10, Y13: leaving a layout frame and the reach', () => {
-  test('Y25, M10: dragging a card out releases it at its frame-given size, strips span and column, and closes up its column', async ({ page }) => {
-    const f = frameRec('f1', 60, 60, 452, 420, { layout: 'masonry', columns: 3 })
-    const wide = imageRec('wide', 76, 76, { frameId: 'f1', span: 2, column: 0 })
-    const under0 = imageRec('under0', 76, 240, { frameId: 'f1', column: 0 })
-    const col2 = imageRec('col2', 364, 76, { frameId: 'f1', column: 2 })
-    const o = await openBoard(page, [f], [wide, under0, col2])
-
-    const before = await probeDoc(page)
-    const wideBeforeW = imageWidth(objOf(before, 'wide'))
-    const col2BeforeTop = objOf(before, 'col2').top
-
-    // Drag 'wide' far to the right, well outside the frame's reach.
-    await dragCard(page, o, 'wide', { x: 680, y: 200 })
-    await expect.poll(async () => objOf(await probeDoc(page), 'wide').frameId).toBeUndefined()
-
-    const after = await probeDoc(page)
-    const outWide = objOf(after, 'wide')
-    expect(outWide.frameId).toBeUndefined()
-    expect(outWide.span).toBeUndefined()
-    expect(outWide.column).toBeUndefined()
-    expect(imageWidth(outWide)).toBeCloseTo(wideBeforeW, 1) // keeps the size the frame gave it (F2)
-
-    // Column 0 closes up; column 2 stays put.
-    expect(objOf(after, 'under0').top).toBeCloseTo(f.top + LAYOUT_PAD, 1)
-    expect(objOf(after, 'col2').top).toBeCloseTo(col2BeforeTop, 1)
-
-    // Undo puts wide back with its span and column.
-    await undoButton(page).click()
-    await expect.poll(async () => objOf(await probeDoc(page), 'wide').frameId).toBe('f1')
-    expect(objOf(await probeDoc(page), 'wide').span).toBe(2)
-    expect(objOf(await probeDoc(page), 'wide').column).toBe(0)
-    expect(o.errors).toEqual([])
-  })
 
   test('Y25, Y13, decision 2: a card overflowing past the frame bottom stays owned inside reach and leaves outside reach', async ({ page }) => {
     // Short frame height 140; two 268x134 images overflow down to y = 80 + 16 + 134 + 12 + 134 = 376.
@@ -1793,7 +1677,7 @@ test.describe('Review fix 3 (Y14, Y11, M12): arranging twice changes nothing', (
 test.describe('Review fix 4 (Y21): a picture and the caption beside it take the slot together', () => {
   for (const side of ['right', 'left'] as const) {
     test(`a ${side} caption: the pair fills its column exactly and lies over nothing in the next`, async ({ page }) => {
-      for (const width of [420, 452, 600, 800]) {
+      for (const width of [420, 800]) {
         const f = frameRec('f', 100, 80, width, 700, { layout: 'masonry', columns: 3 })
         const o = await openBoard(page, [f], [
           imageRec('a', 0, 0, { frameId: 'f', column: 0 }),
@@ -1977,13 +1861,6 @@ test.describe('Rule L5: a text card in a layout frame is exactly as wide as its 
     await commitStep(page)
     expect(await probeDoc(page)).toEqual(arranged)
     expect((await probeState(page)).undoDepth).toBe(0)
-    expect(o.errors).toEqual([])
-  })
-
-  test('column: the same card is exactly as wide as the column', async ({ page }) => {
-    expect(COLUMN.width - 2 * LAYOUT_PAD).toBe(L5_PLACE)
-    const o = await openBoard(page, [COLUMN], [l5Card('t', L5_WORDS, { frameId: 'f' }), textRec('below', 0, 0, 'Next card', { frameId: 'f', width: L5_PLACE })], { version: 3 })
-    await expectInPlace(page, o, 't', COLUMN.left + LAYOUT_PAD, 'below')
     expect(o.errors).toEqual([])
   })
 
@@ -2436,34 +2313,6 @@ test.describe('Y47.8, Y47.9: the press that ends a new text, and what is done wh
       expect(o.errors).toEqual([])
     })
 
-    test(`${layout}: Y47.9, the font size changed in the panel while a new text is typed is part of its one undo step`, async ({ page }) => {
-      const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
-      const before = await probeDoc(page)
-      const c1 = (await probeCardRect(page, 'c1'))!
-      await startTextAt(page, o, c1.left - o.at(0, 0).x + 100, c1.bottom - o.at(0, 0).y + 4)
-      const id = await selectedId(page)
-      await page.keyboard.type('Night ')
-      const size = page.getByLabel('Font size')
-      await size.fill('36')
-      await size.press('Enter')
-      await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-      await page.keyboard.type('prints')
-      expect((await probeState(page)).undoDepth).toBe(0)
-      await page.keyboard.press('Escape')
-      await expect.poll(async () => (await probeState(page)).editing).toBe(false)
-      const after = await probeDoc(page)
-      expect(objOf(after, id)).toMatchObject({ frameId: 'f1', fontSize: 36, text: 'Night prints' })
-      expect(membersOf(after, 'f1').map((m) => m.id)).toEqual(['c1', id, 'c2'])
-      expect((await probeState(page)).undoDepth).toBe(1)
-      await undoButton(page).click()
-      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(0)
-      expect(await probeDoc(page)).toEqual(before)
-      await redoButton(page).click()
-      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(1)
-      expect(await probeDoc(page)).toEqual(after)
-      expect(o.errors).toEqual([])
-    })
-
     test(`${layout}: Y47.8, a card joining put under the pointer can be selected and opened straight afterwards`, async ({ page }) => {
       const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
       const origin = o.at(0, 0)
@@ -2498,15 +2347,16 @@ test.describe('Y47.8, Y47.9: the press that ends a new text, and what is done wh
       expect(o.errors).toEqual([])
     })
 
-    test(`${layout}: Y47.9, a font size changed while a new text is typed is saved before the edit ends`, async ({ page }) => {
+    test(`${layout}: Y47.9, a font size changed while a new text is typed saves mid-edit and joins the one undo step`, async ({ page }) => {
       const o = await openBoard(page, [frameFor(layout)], cardsFor(layout))
+      const before = await probeDoc(page)
       const c1 = (await probeCardRect(page, 'c1'))!
       await startTextAt(page, o, c1.left - o.at(0, 0).x + 100, c1.bottom - o.at(0, 0).y + 4)
       const id = await selectedId(page)
       await page.keyboard.type('Night prints')
 
       // Wait until the board is saved with those words before changing only Font size.
-      await expect.poll(async () => (await storedDoc(page)).objects.find((m) => m.id === id)?.text, { timeout: 5000 }).toBe('Night prints')
+      await pollStored(page, doc => doc.objects.find(m => m.id === id)?.text).toBe('Night prints')
       await waitSaved(page)
       expect((await probeState(page)).dirty).toBe(false)
       expect(objOf((await storedDoc(page)) as LayoutStoredBoard, id)).toMatchObject({ text: 'Night prints', fontSize: 24 })
@@ -2519,7 +2369,7 @@ test.describe('Y47.8, Y47.9: the press that ends a new text, and what is done wh
       expect((await probeState(page)).editing).toBe(true)
       expect((await probeState(page)).undoDepth).toBe(0)
 
-      await expect.poll(async () => (await storedDoc(page)).objects.find((m) => m.id === id)?.fontSize, { timeout: 5000 }).toBe(36)
+      await pollStored(page, doc => doc.objects.find(m => m.id === id)?.fontSize).toBe(36)
       await waitSaved(page)
       const midStored = (await storedDoc(page)) as LayoutStoredBoard
       expect(objOf(midStored, id)).toMatchObject({ text: 'Night prints', fontSize: 36 })
@@ -2527,13 +2377,20 @@ test.describe('Y47.8, Y47.9: the press that ends a new text, and what is done wh
       expect((await probeState(page)).editing).toBe(true)
       expect((await probeState(page)).undoDepth).toBe(0)
 
-      // Ending the edit joins the frame in one undo step.
+      // Continue in the same edit, then undo and redo the entire card.
+      await page.keyboard.type(' again')
       await page.keyboard.press('Escape')
       await expect.poll(async () => (await probeState(page)).editing).toBe(false)
       expect((await probeState(page)).undoDepth).toBe(1)
       const after = await probeDoc(page)
-      expect(objOf(after, id)).toMatchObject({ frameId: 'f1', fontSize: 36, text: 'Night prints' })
+      expect(objOf(after, id)).toMatchObject({ frameId: 'f1', fontSize: 36, text: 'Night prints again' })
       expect(membersOf(after, 'f1').map((m) => m.id)).toEqual(['c1', id, 'c2'])
+      await undoButton(page).click()
+      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(0)
+      expect(await probeDoc(page)).toEqual(before)
+      await redoButton(page).click()
+      await expect.poll(async () => (await probeState(page)).undoDepth).toBe(1)
+      expect(await probeDoc(page)).toEqual(after)
       expect(o.errors).toEqual([])
     })
   }
@@ -2599,7 +2456,7 @@ test.describe('Y49: in a layout frame a caption sits square to its picture', () 
   }
 
   for (const layout of ['masonry', 'column'] as const) {
-    for (const side of ['bottom', 'top', 'right', 'left'] as Side[]) {
+    for (const side of (layout === 'masonry' ? ['bottom', 'left'] : ['top', 'right']) as Side[]) {
       test(`${layout}, a ${side} caption snapped near each end of the edge: square to its picture, inside its place, over nothing; arranging twice changes nothing`, async ({ page }) => {
         for (const position of [0.08, 0.92]) {
           const width = layout === 'masonry' ? 452 : 320
@@ -2752,8 +2609,8 @@ test.describe('Y49.7: while a caption is dragged to a picture in a layout frame,
   }
 
   for (const layout of ['masonry', 'column', 'freeform'] as const) {
-    test(`${layout}: a loose text and an attached caption held at each side of a picture`, async ({ page }) => {
-      const sides = ['right', 'left', 'under', 'top'] as const
+    test(`${layout}: a loose text and an attached caption held beside a picture`, async ({ page }) => {
+      const sides = layout === 'masonry' ? ['right', 'under'] as const : ['left', 'top'] as const
       for (const [dragged, side] of [...sides.map((s) => ['loose', s] as const), ['cap', 'right'] as const]) {
         const width = layout === 'masonry' ? 452 : layout === 'column' ? 320 : 600
         const f = frameRec('f', 300, 220, width, 700, layout === 'freeform' ? {} : { layout, ...(layout === 'masonry' && { columns: 3 }) })

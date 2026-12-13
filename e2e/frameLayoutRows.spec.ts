@@ -432,6 +432,8 @@ function expectScale(s: number | undefined, label: string): number {
 
 /** Asserts every placed rectangle from `arrange` matches the corresponding card's screen box. */
 async function expectBoxesMatchPlaced(page: Page, o: Opened, placed: readonly Placed[], label: string, tol = 1.5) {
+  // The model updates before the scene draws its new boxes.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   for (const p of placed) {
     const b = await sceneBoxOf(page, o, p.id)
     expect(Math.abs(b.left - p.left), `${label} ${p.id} left`).toBeLessThanOrEqual(tol)

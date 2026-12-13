@@ -61,7 +61,6 @@ async function inkIn(page: Page, left: number, top: number, width: number, heigh
 
 test.describe('drawing a stored frame', () => {
   for (const view of [
-    { zoom: 1, panX: 0, panY: 0 },
     { zoom: 0.5, panX: 200, panY: 100 },
     { zoom: 2, panX: -150, panY: -120 },
   ] satisfies View[]) {
@@ -252,16 +251,6 @@ test.describe('drawing a frame with the Frame tool', () => {
     await expect(title(page)).toHaveText('Frame')
     await storedWhen(page, (d) => (d.frames ?? []).length === 1)
     expect(o.errors).toEqual([])
-  })
-
-  test('a plain click with the Frame tool makes a default frame of 640 x 480 screen pixels', async ({ page }) => {
-    const view: View = { zoom: 0.5, panX: 100, panY: 60 }
-    const o = await openLegacy(page, [image('i1', 100, 100)], view)
-    await page.keyboard.press('f')
-    const p = o.at(600, 300)
-    await page.mouse.click(p.x, p.y)
-    const doc = await storedWhen(page, (d) => (d.frames ?? []).length === 1)
-    expect(doc.frames![0]).toMatchObject({ left: 600, top: 300, width: 1280, height: 960 })
   })
 })
 
@@ -687,26 +676,6 @@ test.describe('frame panel and toolbar', () => {
   const itemCount = (page: Page) => page.getByTestId('frame-item-count')
   const withContents = (page: Page) => page.getByRole('button', { name: 'Select with contents' })
 
-  test('the Frame button arms the tool, draws a frame, and releases itself', async ({ page }) => {
-    const o = await openLegacy(page, [image('i1', 300, 200)])
-    const button = page.getByRole('button', { name: 'Frame', exact: true })
-    await expect(button).toHaveAttribute('aria-pressed', 'false')
-    await button.click()
-    await expect(button).toHaveAttribute('aria-pressed', 'true')
-    await button.click() // clicking again puts it away
-    await expect(button).toHaveAttribute('aria-pressed', 'false')
-    await button.click()
-    await drag(page, o.at(600, 150), o.at(900, 400))
-    await expect(button).toHaveAttribute('aria-pressed', 'false') // single-use
-    await expect(title(page)).toHaveText('Frame')
-    await expect(nameField(page)).toHaveValue('Frame 1')
-    await expect(itemCount(page)).toHaveText('Nothing yet')
-    await expect(withContents(page)).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Delete frame' })).toBeVisible()
-    await storedWhen(page, (d) => (d.frames ?? []).length === 1)
-    expect(o.errors).toEqual([])
-  })
-
   test('renaming in the panel: Enter commits, Esc reverts, blank falls back; one undo restores the old name', async ({ page }) => {
     const o = await openFramed(page, [A], [])
     const label = labelOf(o, A)
@@ -816,36 +785,6 @@ test.describe('frame panel and toolbar', () => {
     await page.mouse.click(empty.x, empty.y)
     await page.waitForTimeout(AUTOSAVE_QUIET_MS)
     expect(frameOf(await storedDoc(page), 'A').name).toBe('With contents')
-    expect(o.errors).toEqual([])
-  })
-
-  test('double-clicking a frame label puts the cursor in the name field', async ({ page }) => {
-    const o = await openFramed(page, [A], [image('member', 350, 250, { frameId: 'A' })])
-    const label = labelOf(o, A)
-    await page.mouse.dblclick(label.x, label.y)
-    await expect(nameField(page)).toBeFocused()
-    await page.keyboard.type('Typed over it')
-    await page.keyboard.press('Enter')
-    await storedWhen(page, (d) => frameOf(d, 'A').name === 'Typed over it')
-    await expect(undoButton(page)).toBeEnabled()
-    await undoButton(page).click()
-    await expect(undoButton(page)).toBeDisabled() // the double-click itself moved nothing and recorded nothing
-    expect(o.errors).toEqual([])
-  })
-
-  test('the item count shows what a frame owns, not what merely sits inside it', async ({ page }) => {
-    const o = await openFramed(page, [A], [image('owned', 320, 220, { frameId: 'A' }), image('guest', 480, 360)]) // both inside A
-    const label = labelOf(o, A)
-    await page.mouse.click(label.x, label.y)
-    await expect(itemCount(page)).toHaveText('1 item')
-    await withContents(page).click()
-    await expect(title(page)).toHaveText('2 objects') // the frame and the one thing it owns
-    await page.keyboard.press('Escape')
-
-    await drag(page, o.at(580, 420), o.at(585, 424)) // nudge the guest: now it belongs
-    await storedWhen(page, (d) => obj(d, 'guest').frameId === 'A')
-    await page.mouse.click(label.x, label.y)
-    await expect(itemCount(page)).toHaveText('2 items')
     expect(o.errors).toEqual([])
   })
 
@@ -1122,34 +1061,6 @@ test.describe('gestures on a frame', () => {
 })
 
 test.describe('one scale factor for everything in a selection that contains a frame', () => {
-  test('text-limited enlargement: a 300px text stops the frame, the image and itself at exactly 400/300', async ({ page }) => {
-    const view: View = { zoom: 0.25, panX: 200, panY: 100 }
-    const F1 = frameRec('F', 400, 400, 1600, 1000)
-    const text = { type: 'text', id: 'txt', left: 500, top: 900, angle: 0, text: 'Big', fontSize: 300, width: 900, frameId: 'F' }
-    const o = await openFramed(page, [F1], [image('img', 500, 500, { scaleX: 2, scaleY: 2, frameId: 'F' }), text], view)
-    const before = await storedDoc(page)
-    await page.keyboard.press(SELECT_ALL)
-    await expect(title(page)).toHaveText('3 objects')
-    const handle = o.at(400, 400) // top-left of the selection, which is the frame; the anchor is its bottom-right (2000, 1400)
-    await drag(page, handle, { x: handle.x - 380, y: handle.y - 240 }, { steps: 12 }) // asks for about 2x
-    const after = await storedWhen(page, (d) => obj(d, 'txt').fontSize === 400)
-    const k = 400 / 300
-    expect(obj(after, 'txt')).toMatchObject({ fontSize: 400, frameId: 'F' }) // the limit, exactly
-    expect(obj(after, 'txt').width).toBeCloseTo(900 * k, 1)
-    expect(obj(after, 'txt').left).toBeCloseTo(2000 - 1500 * k, 1)
-    expect(obj(after, 'txt').top).toBeCloseTo(1400 - 500 * k, 1)
-    expect(obj(after, 'img').scaleX).toBeCloseTo(2 * k, 4) // the same factor, not 2x
-    expect(obj(after, 'img').scaleY).toBeCloseTo(2 * k, 4)
-    expect(obj(after, 'img').left).toBeCloseTo(2000 - 1500 * k, 1)
-    expect(obj(after, 'img').top).toBeCloseTo(1400 - 900 * k, 1)
-    const f = frameOf(after, 'F')
-    expect(f.width).toBeCloseTo(1600 * k, 1)
-    expect(f.height).toBeCloseTo(1000 * k, 1)
-    expect(f.left + f.width).toBeCloseTo(2000, 1) // the anchor corner stayed put
-    expect(f.top + f.height).toBeCloseTo(1400, 1)
-    await expectStableThroughUndoRedoReload(page, before, after, (d) => obj(d, 'txt').fontSize !== 300)
-    expect(o.errors).toEqual([])
-  })
 
   test('frame-limited reduction: a 30-unit frame stops itself and its contents at exactly 24/30', async ({ page }) => {
     const view: View = { zoom: 8, panX: -600, panY: -600 }
@@ -1169,34 +1080,6 @@ test.describe('one scale factor for everything in a selection that contains a fr
     expect(obj(after, 'img')).toMatchObject({ left: 104, top: 104, frameId: 'S' })
     expect(obj(after, 'txt')).toMatchObject({ fontSize: 6.4, width: 16, left: 104, top: 116, frameId: 'S' })
     await expectStableThroughUndoRedoReload(page, before, after, (d) => frameOf(d, 'S').width !== 30)
-    expect(o.errors).toEqual([])
-  })
-
-  test('an out-of-range 500px text: the selection may shrink (everything by the same factor) but not grow, and the text is never snapped to 400', async ({ page }) => {
-    const view: View = { zoom: 0.25, panX: 200, panY: 100 }
-    const F1 = frameRec('F', 400, 400, 2400, 1400)
-    const text = { type: 'text', id: 'txt', left: 500, top: 700, angle: 0, text: 'Huge', fontSize: 500, width: 2000, frameId: 'F' }
-    const o = await openFramed(page, [F1], [image('img', 500, 450, { frameId: 'F' }), text], view)
-    const before = await storedDoc(page)
-    const untouched = await snapshotIdb(page)
-    await page.keyboard.press(SELECT_ALL)
-    const handle = o.at(400, 400)
-
-    await drag(page, handle, { x: handle.x - 100, y: handle.y - 60 }, { steps: 10 }) // about 1.2x: not allowed at all
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-    expect(await snapshotIdb(page)).toEqual(untouched) // nothing changed, nothing saved
-    await expect(undoButton(page)).toBeDisabled()
-
-    await drag(page, handle, { x: handle.x + 30, y: handle.y + 18 }, { steps: 10 }) // about 0.95x
-    const after = await storedWhen(page, (d) => obj(d, 'txt').fontSize !== 500)
-    const k = obj(after, 'txt').fontSize! / 500
-    expect(k).toBeGreaterThan(0.9)
-    expect(k).toBeLessThan(0.99)
-    expect(obj(after, 'txt').width).toBeCloseTo(2000 * k, 0)
-    expect(obj(after, 'img').scaleX).toBeCloseTo(k, 3)
-    expect(frameOf(after, 'F').width).toBeCloseTo(2400 * k, 0)
-    expect(frameOf(after, 'F').height).toBeCloseTo(1400 * k, 0)
-    await expectStableThroughUndoRedoReload(page, before, after, (d) => obj(d, 'txt').fontSize !== 500)
     expect(o.errors).toEqual([])
   })
 

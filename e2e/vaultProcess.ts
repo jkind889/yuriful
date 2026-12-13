@@ -13,7 +13,6 @@ import { readBoardFile } from '../src/model/boardFile.ts'
 import type { ReadBoardFile } from '../src/model/boardFile.ts'
 import { isOtherBoardFile, otherBoardsProblems, ownBoardFiles, seedFromTheStart, watchFolder } from '../src/persistence/testing/otherBoards.ts'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
-import { WITHOUT_PHOTO_SPEC_TESTS } from '../src/persistence/testing/otherBoardsShape.ts'
 import type { OtherBoardsPlace } from '../src/persistence/testing/otherBoardsShape.ts'
 import { waitForSaveLabel } from './helpers.ts'
 import { startFastVaultServer } from './fastVaultServer.ts'
@@ -258,11 +257,9 @@ function otherBoardsPlaceOfThisTest(): OtherBoardsPlace | null {
 function otherBoardsFor(folder: string): { seed(): void; check(): string[] } {
   const place = otherBoardsPlaceOfThisTest()
   if (place === null) return { seed() {}, check: () => [] }
-  // A test that lists every file in assets/ gets board A without its photo (WITHOUT_PHOTO_WHY).
-  const photo = !WITHOUT_PHOTO_SPEC_TESTS.some((t) => t.test(test.info().title))
   watchFolder(folder)
   return {
-    seed: () => void seedFromTheStart(folder, place, photo),
+    seed: () => void seedFromTheStart(folder, place),
     check: () => otherBoardsProblems(folder),
   }
 }
@@ -342,7 +339,7 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
   }
 
   const others = otherBoardsFor(folder)
-  // Keep actual process behaviour for startup, shutdown, restart and command options.
+  // Keep actual process behaviour for tests of the command itself. UI recovery tests only need a real network outage.
   if (!opts.init && opts.device === undefined && !test.info().tags.includes('@vault-process') && process.env.YURIFUL_E2E_VAULT_MODE !== 'process') {
     let server: Awaited<ReturnType<typeof startFastVaultServer>> | undefined
     const remove = () => fs.rmSync(parentDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
@@ -355,16 +352,24 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
       remove()
       throw error
     }
-    const { port, close } = server
+    const { port } = server
     const url = 'http://127.0.0.1:' + port
-    const requireProcess = async (): Promise<void> => { throw new Error('Tag this test @vault-process to exercise the command lifecycle') }
+    async function stop() {
+      await server?.close()
+      server = undefined
+    }
     return {
       folder, folderName, port, url,
       get readyLine(): string { throw new Error('Tag this test @vault-process to read the command output') },
-      stop: requireProcess, kill: requireProcess, restart: requireProcess,
+      stop,
+      async kill() { throw new Error('Tag this test @vault-process to exercise a hard kill') },
+      async restart() {
+        if (server) throw new Error('Stop the vault before restarting it')
+        server = await startFastVaultServer(folder, test.info().project.use.baseURL!, port)
+      },
       async cleanup() {
         try {
-          await close()
+          await stop()
           expect(others.check(), 'the two other boards in the folder were touched').toEqual([])
         } finally {
           remove()

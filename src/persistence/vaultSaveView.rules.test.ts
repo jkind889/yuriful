@@ -379,7 +379,7 @@ describe('HttpBoardStore.saveView (Slice 2e, rules V2, V4, V5, V7 and rule 18)',
     })
   })
 
-  it('rule V7: HttpBoardStore provides saveView, and IndexedDbBoardStore (browser storage) does not', { tags: ['base-only'] }, () => {
+  it('rule V7: HttpBoardStore provides saveView, and IndexedDbBoardStore (browser storage) does not', () => {
     const httpStore = new HttpBoardStore({ views: memoryViews(), board: ownBoardChoice })
     const browserStore: BoardStore = new IndexedDbBoardStore(undefined)
     expect(typeof httpStore.saveView).toBe('function')

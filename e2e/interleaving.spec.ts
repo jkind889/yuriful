@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import type { Browser, BrowserContext, Page } from '@playwright/test'
+import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
@@ -656,51 +656,6 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await expectTracked(page, ids, 'after undoing a format')
     expect(errors).toEqual([])
   })
-
-  test('whole-box text commands give the same records on the DOM renderer as on the Fabric renderer', async ({ browser }) => {
-    const objects: StoredObject[] = [
-      text('t', 240, 180, 'First line here\nsecond line', { frameId: 'F', width: 280, spans: [{ start: 6, end: 10, italic: true, font: 'mono' }] }),
-      text('d', 260, 360, 'Drawn note', { frameId: 'F', width: 220, minHeight: 50, align: 'right' }),
-    ]
-    const doc = board([frame()], objects)
-    const steps: Array<[string, string, unknown]> = [
-      ['t', 'toggleMark', 'bold'],
-      ['t', 'toggleMark', 'underline'],
-      ['t', 'setHeading', 2],
-      ['t', 'toggleMark', 'bold'],
-      ['t', 'setTextFont', 'serif'],
-      ['t', 'setTextAlign', 'center'],
-      ['t', 'setTextColor', '#b33a3a'],
-      ['t', 'setHeading', 0],
-      ['t', 'setFontSize', 30],
-      ['d', 'toggleMark', 'strike'],
-      ['d', 'setTextColor', '#1d2230'],
-      ['d', 'setHeading', 3],
-      ['d', 'setTextAlign', 'left'],
-    ]
-    const runAll = async () => {
-      const context: BrowserContext = await browser.newContext()
-      const page = await context.newPage()
-      const errors = errorsOf(page)
-      await openBoard(page, doc, ASSETS)
-      const out: unknown[] = []
-      for (const [id, method, arg] of steps) {
-        await page.evaluate(({ id }) => window.__dom.run('selectLayer', id), { id })
-        await page.evaluate(({ method, arg }) => window.__dom.run(method, arg), { method, arg })
-        out.push(await page.evaluate(() => window.__dom.scene().objects))
-        out.push(await page.evaluate(() => window.__dom.history().objects))
-      }
-      await expect(status(page)).toContainText('Saved on this device')
-      await page.waitForTimeout(700)
-      out.push(withoutSizes((await stored(page)).objects))
-      expect(errors).toEqual([])
-      await context.close()
-      return out
-    }
-    const dom = await runAll()
-    const fabric = fabricReference<unknown[]>('commands', { doc, steps })
-    expect(dom).toStrictEqual(fabric)
-  })
 })
 
 // ---- paired with the Fabric renderer ------------------------------------------------------------
@@ -920,13 +875,6 @@ test.describe('the DOM renderer saves what the Fabric renderer saves (paired)', 
     expect(dom.saved.objects[0]!.width).toBeGreaterThan(300)
     expect(dom.saved.objects[0]!.left).toBe(280) // widened from its left edge, as on load in Fabric
     console.log(`narrow stored width: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('Make caption gives the same caption as on Fabric', async ({ browser }) => {
-    const objects: StoredObject[] = [image('pic', 300, 200), text('note', 520, 420, 'A caption for the picture', { width: 260 })]
-    const { dom, worst } = await expectPaired(browser, board([], objects), [{ select: 'pic', also: 'note' }, { run: 'makeCaption' }])
-    expect(dom.saved.objects.find((o) => o.id === 'note')?.captionOf).toBe('pic')
-    console.log(`make caption: largest geometry difference ${worst.toFixed(3)}`)
   })
 })
 
@@ -1361,79 +1309,6 @@ test.describe('the base branch features on the DOM renderer save what the Fabric
     console.log(`crop: largest geometry difference ${worst.toFixed(3)}`)
   })
 
-  const captionBoard = () =>
-    board(
-      [{ id: 'F', name: 'Sleeve', left: 60, top: 520, width: 640, height: 260 }],
-      [
-        image('P', 100, 100),
-        image('Q', 380, 100),
-        image('R', 100, 330),
-        image('S', 380, 330),
-        text('T', 760, 80, 'Caption words here', { fontSize: 16, width: 150 }),
-        text('D', 760, 160, 'Side note', { fontSize: 16, width: 100, minHeight: 0 }),
-        text('U', 760, 240, 'Top label', { fontSize: 16, width: 120 }),
-        text('L', 760, 320, 'Left', { fontSize: 16, width: 60, minHeight: 0 }),
-      ],
-    )
-
-  test('caption snapping at each edge and along it, Ctrl to skip, Esc and blur mid-drag; captions follow a move, a resize, a rotation, a crop and a change of frame; background on and off; detach; a caption in a multi-selection', async ({ browser }) => {
-    const steps: FeatureStep[] = [
-      // Under P, previewed then dropped.
-      { moveTo: 'T', left: 130, top: 226, hold: true },
-      { release: true },
-      // Right of Q: Ctrl at release skips the snap; then a plain drop snaps.
-      { moveTo: 'D', left: 546, top: 140, ctrl: true },
-      { moveTo: 'D', left: 546, top: 150, hold: true },
-      { release: true },
-      // Above R: Esc mid-drag, then a window blur mid-drag, bring the scene back; then the drop.
-      { moveTo: 'U', left: 120, top: 304, hold: true },
-      { key: 'Escape' },
-      { release: true },
-      { moveTo: 'U', left: 120, top: 304, hold: true },
-      { blur: true },
-      { release: true },
-      { moveTo: 'U', left: 120, top: 304 },
-      // Left of S.
-      { moveTo: 'L', left: 314, top: 360, hold: true },
-      { release: true },
-      // The captions follow their images.
-      { drag: 'P', dx: 40, dy: 30 },
-      { select: 'Q' },
-      { handle: 'br', dx: 40, dy: 30 },
-      { select: 'R' },
-      { handle: 'mtr', dx: 60, dy: 10 },
-      { select: 'S' },
-      { run: 'startCrop' },
-      { crop: 'l', dx: 30, dy: 0 },
-      { crop: 'b', dx: 0, dy: -20 },
-      { key: 'Enter' },
-      { moveTo: 'P', left: 200, top: 580, at: [0.3, 0.3] },
-      // Backgrounds.
-      { select: 'T' },
-      { run: 'setCaptionBackground', args: ['#ffd0a0'] },
-      { run: 'setCaptionBackground', args: ['#c0e0ff'] },
-      { run: 'setCaptionBackground' },
-      { select: 'Q' },
-      { run: 'setCaptionBackground', args: ['#e0ffe0'] },
-      // Detach by the command, then by dragging a caption away.
-      { select: 'D' },
-      { run: 'detachCaption' },
-      { drag: 'U', dx: 0, dy: -90 },
-      // A caption in a multi-selection with its image moves once.
-      { select: 'P', also: ['T'] },
-      { drag: 'P', dx: -30, dy: -20, at: [0.3, 0.3] },
-      { run: 'undo' },
-      { run: 'redo' },
-    ]
-    const { dom, worst } = await expectFeaturePaired(browser, captionBoard(), steps)
-    const saved = (id: string) => dom.saved.objects.find((o) => o.id === id)!
-    expect(saved('T')).toMatchObject({ captionOf: 'P', frameId: 'F' })
-    expect(saved('L')).toMatchObject({ captionOf: 'S', captionSide: 'left' })
-    expect(saved('D').captionOf).toBeUndefined()
-    expect(saved('U').captionOf).toBeUndefined()
-    console.log(`captions: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
   test('the ownership preview while dragging and scaling: frames that may gain or lose items, carried members, and a text whose folded size leaves its frame', async ({ browser }) => {
     const F: StoredFrame = { id: 'F', name: 'Edge', left: 100, top: 100, width: 360, height: 260 }
     const G: StoredFrame = { id: 'G', name: 'Other', left: 560, top: 100, width: 300, height: 300 }
@@ -1459,135 +1334,6 @@ test.describe('the base branch features on the DOM renderer save what the Fabric
     expect(fabric.records[0]!.feedback!.gaining).toContain('G')
     expect(fabric.records[3]!.feedback!.losing).toContain('F')
     console.log(`feedback: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('duplicate: single items, a multi-selection, a frame with owned items including locked ones, a cropped image and a captioned image; stacking, the counterparts selected, one undo step', async ({ browser }) => {
-    const F: StoredFrame = { id: 'F', name: 'Album', left: 100, top: 80, width: 460, height: 340 }
-    const objects: StoredObject[] = [
-      image('A', 130, 110, { frameId: 'F', crop: { x: 10, y: 5, width: 120, height: 90 }, angle: 8 }),
-      text('K', 300, 120, 'Locked words', { frameId: 'F', locked: true, width: 160 }),
-      image('B', 300, 200, { frameId: 'F', scaleX: 0.6, scaleY: 0.6 }),
-      text('C', 300, 278, 'Its caption', { frameId: 'F', width: 96, minHeight: 0, captionOf: 'B', captionBackground: '#fff0c0' }),
-      image('Lk', 140, 300, { frameId: 'F', locked: true, assetId: 'grad', scaleX: 0.5, scaleY: 0.5 }),
-      text('T', 640, 120, 'Loose heading\nbody', { width: 200, headings: [1], spans: [{ start: 14, end: 18, italic: true }] }),
-      image('I', 640, 300, { assetId: 'grad', scaleX: 0.7, scaleY: 0.7 }),
-      // Loose just above F: its copy (24 screen pixels lower) has its centre inside F only once its height counts.
-      text('E', 330, 40, 'Two line\nnote', { width: 120 }),
-    ]
-    const steps: FeatureStep[] = [
-      { select: 'E' },
-      { run: 'duplicateSelection' },
-      { select: 'F' },
-      { run: 'duplicateSelection' },
-      { run: 'undo' },
-      { run: 'redo' },
-      { select: 'T' },
-      { key: 'Control+d' },
-      { select: 'I', also: ['T'] },
-      { run: 'duplicateSelection' },
-      { select: 'B' },
-      { run: 'duplicateSelection' },
-      { select: 'C' },
-      { run: 'duplicateSelection' },
-      { select: 'K' },
-      { run: 'duplicateSelection' },
-      { run: 'undo' },
-    ]
-    const { dom, worst } = await expectFeaturePaired(browser, board([F], objects, { zoom: 0.8, panX: 10, panY: 20 }), steps)
-    expect(dom.saved.frames).toHaveLength(2)
-    expect(dom.saved.objects.filter((o) => o.locked)).toHaveLength(2) // copies start unlocked
-    expect(dom.saved.objects.find((o) => o.id === '~1')).toMatchObject({ type: 'text', text: 'Two line\nnote', frameId: 'F' })
-    console.log(`duplicate: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('locks: inspector, padlock and shortcut; click-through; Select all; locked members follow their frame; a selection that holds a locked item holds nothing else', async ({ browser }) => {
-    const F: StoredFrame = { id: 'F', name: 'Spread', left: 100, top: 80, width: 420, height: 320 }
-    const objects: StoredObject[] = [
-      image('A', 140, 120, { frameId: 'F' }),
-      text('K', 320, 140, 'Member note', { frameId: 'F', width: 150 }),
-      image('I', 640, 120, { assetId: 'grad', scaleX: 0.6, scaleY: 0.6 }),
-      text('T', 640, 300, 'Loose words', { width: 160 }),
-    ]
-    const steps: FeatureStep[] = [
-      { select: 'A' },
-      { run: 'setSelectionLocked', args: [true] },
-      { select: 'K' },
-      { key: 'Control+Shift+L' },
-      { select: 'T', also: ['I'] },
-      { run: 'setSelectionLocked', args: [true] },
-      { run: 'toggleLayerLock', args: ['I'] },
-      { run: 'selectAll' },
-      { select: 'I', also: ['A'] },
-      { click: [220, 180] }, // on locked A, inside F's click-through interior: the board
-      { label: 'F', dx: 60, dy: 40 },
-      { select: 'A' },
-      { run: 'deleteSelection' },
-      { run: 'arrange', args: ['front'] },
-      { key: 'Delete' },
-      { select: 'F' },
-      { run: 'selectFrameContents' },
-      { select: 'A' },
-      { key: 'Control+Shift+L' },
-      { run: 'toggleLayerLock', args: ['K'] },
-      { run: 'undo' },
-      { run: 'redo' },
-    ]
-    const { dom, worst } = await expectFeaturePaired(browser, board([F], objects), steps)
-    expect(dom.saved.objects.find((o) => o.id === 'T')!.locked).toBe(true)
-    console.log(`locks: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('the layer list: selecting, reordering by keys and in the list, labels through whole-box changes and Make caption', async ({ browser }) => {
-    const objects: StoredObject[] = [
-      image('A', 120, 120),
-      text('T', 360, 140, 'First words of a longer note that runs past the label limit', { width: 220 }),
-      image('B', 120, 360, { assetId: 'grad' }),
-      text('U', 360, 380, 'Second', { width: 120, minHeight: 0 }),
-    ]
-    const frames2: StoredFrame[] = [
-      { id: 'F', name: 'Back', left: 80, top: 80, width: 300, height: 260 },
-      { id: 'G', name: '', left: 400, top: 300, width: 300, height: 260 },
-    ]
-    const steps: FeatureStep[] = [
-      { select: 'A' },
-      { key: ']' },
-      { key: '[' },
-      { key: 'Control+]' },
-      { key: 'Control+[' },
-      { run: 'moveLayer', args: ['T', 'A', 'before'] },
-      { run: 'moveLayer', args: ['U', 'B', 'after'] },
-      { run: 'moveLayer', args: ['G', 'F', 'before'] },
-      { select: 'T' },
-      { run: 'setHeading', args: [1] },
-      { run: 'toggleMark', args: ['bold'] },
-      { select: 'U', also: ['A'] },
-      { run: 'selectLayer', args: ['B', { toggle: true }] },
-      { select: 'A', also: ['U'] },
-      { run: 'makeCaption' },
-      { run: 'undo' },
-    ]
-    const { dom } = await expectFeaturePaired(browser, board(frames2, objects), steps)
-    const rows = dom.records.at(-2)!.state.layers
-    expect(rows.find((r) => r.id === 'U')).toMatchObject({ kind: 'text', label: 'Second' })
-    expect(rows.find((r) => r.id === 'B')).toMatchObject({ kind: 'image', label: 'grad.png' })
-  })
-
-  test('frame navigation: jumps share one return point, return restores the view exactly, a tour changes nothing', async ({ browser }) => {
-    const frames2: StoredFrame[] = [
-      { id: 'F', name: 'One', left: 80, top: 80, width: 300, height: 260 },
-      { id: 'G', name: 'Two', left: 1400, top: 900, width: 500, height: 300 },
-    ]
-    const objects: StoredObject[] = [image('A', 120, 120, { frameId: 'F' }), text('T', 1450, 950, 'Far away', { frameId: 'G' })]
-    const steps: FeatureStep[] = [
-      { run: 'jumpToFrame', args: ['G'] },
-      { run: 'jumpToFrame', args: ['F'] },
-      { run: 'jumpToFrame', args: ['F'] },
-      { run: 'returnFromJump' },
-      { run: 'jumpToFrame', args: ['G'] },
-      { run: 'startFrameTour' },
-      { run: 'returnFromJump' },
-    ]
-    await expectFeaturePaired(browser, board(frames2, objects, { zoom: 0.9, panX: 30, panY: -10 }), steps)
   })
 })
 

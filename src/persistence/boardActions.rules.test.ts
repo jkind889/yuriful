@@ -492,6 +492,7 @@ describe('1. Save renaming the file to follow the title (rules B19, B20, B21, B2
     'B20 / rules 17, W1, W2: refused saves changing a board’s title (held, unwritable, newer, unreadable, missing) do not rename the file and leave everything unchanged',
     async () => {
       let seedGood!: ReturnType<typeof seedBoardFile>
+      // These holds never release. The store contract tests cover the real retry window.
       await withNamedPreparedVault(
         'Studio save',
         (folder) => {
@@ -499,7 +500,7 @@ describe('1. Save renaming the file to follow the title (rules B19, B20, B21, B2
           seedNewerBoardFile(folder, 'Future.board.jsonl', { id: 'id-fut', title: 'Future', format: 9 })
           seedUnreadableBoardFile(folder, 'Broken.board.jsonl')
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 200 },
         async (harness) => {
           // Opened once first, so the line its first opening records (Slice 3 plan, "Settled while 3a was built", point 3) is in the snapshot.
           expect((await loadBoard(harness, 'Good.board.jsonl')).status).toBe(200)
@@ -837,7 +838,7 @@ describe('2. POST /api/boards/<file>/rename (rules B19 to B26, 17, W1, W2)', () 
           seedNewerBoardFile(folder, 'Future.board.jsonl', { id: 'id-fut', title: 'Future', format: 9 })
           seedUnreadableBoardFile(folder, 'Broken.board.jsonl')
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 200 },
         async (harness) => {
           expect((await deleteBoard(harness, 'ToBin.board.jsonl')).status).toBe(200)
           // Opened once first, so the line its first opening records (Slice 3 plan, "Settled while 3a was built", point 3) is in the snapshot.
@@ -1124,7 +1125,7 @@ describe('3. POST /api/boards/<file>/delete (rules B10, B27, B28, B29, B33, B34)
           seedAssetFile(folder, IMG_A)
           seedBoardFile(folder, 'Sleeves.board.jsonl', makeSampleBoard('Sleeves', 'Protected', { assetIds: [IMG_A.id] }), { id: 'id-sl', savedBy: 'naky' }, T_OLDER)
         },
-        { device: 'naky', now: () => T_BASE },
+        { device: 'naky', busyWaitMs: 200, now: () => T_BASE },
         async (harness) => {
           // Establish history so we verify history is untouched on failure.
           expect(await assertBoardHistoryMatchesFile(harness, 'Sleeves.board.jsonl', 'before refused deletes')).toHaveLength(1)
@@ -1407,7 +1408,7 @@ describe('4. POST /api/bin/<bin>/restore (rules B30, B33, 17, W1, W2)', () => {
           seedBoardFile(folder, 'Sleeves.board.jsonl', makeSampleBoard('Sleeves', 'To bin'), { id: 'id-sl', savedBy: 'naky' }, T_OLDER)
           fs.writeFileSync(path.join(folder, 'Secret.board.jsonl'), serializeBoardOrThrow(makeSampleBoard('Secret', 'TOP_SECRET'), { id: 'id-sec', savedBy: 'naky' }), 'utf8')
         },
-        { device: 'naky', now: clock.now },
+        { device: 'naky', busyWaitMs: 200, now: clock.now },
         async (harness) => {
           const binName = ((await deleteBoard(harness, 'Sleeves.board.jsonl')).json as { ok: true; file: string }).file
           const before = snapshotTree(harness.folder)
@@ -2002,7 +2003,7 @@ describe('7. POST /api/boards/<file>/duplicate (rules B35, B36, 17, W1, W2)', ()
           seedNewerBoardFile(folder, 'Future.board.jsonl', { id: 'id-fut', title: 'Future', format: 9 })
           seedUnreadableBoardFile(folder, 'Broken.board.jsonl')
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 200 },
         async (harness) => {
           expect((await deleteBoard(harness, 'ToBin.board.jsonl')).status).toBe(200)
           // Opened once first, so the line its first opening records (Slice 3 plan, "Settled while 3a was built", point 3) is in the snapshot.

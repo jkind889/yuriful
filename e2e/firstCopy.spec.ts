@@ -604,7 +604,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     )
   })
 
-  test('vault already has a board, browser holds a complete different board (rule 33, point 1): shows vault board, copies nothing, leaves browser storage untouched, shows no notice or mark', async ({ browser }) => {
+  test('vault already has a board, browser holds a complete different board (rule 33, point 1): shows vault board, copies nothing, leaves browser storage untouched, shows no notice or mark', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(60_000)
     const fixture = seedVaultFixture('Vault Original')
     await withVaultContext(

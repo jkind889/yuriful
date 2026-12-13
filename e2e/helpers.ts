@@ -290,7 +290,6 @@ export interface SeedAsset {
 
 /** An app-origin page that does not run the app, so storage can be prepared before the app loads. */
 export async function openBlank(page: Page) {
-  await page.route('**/__blank', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>blank</title>' }))
   await page.goto('/__blank')
 }
 
@@ -454,13 +453,18 @@ export async function storedDoc(page: Page): Promise<StoredBoard> {
   }))
 }
 
-/** Poll around the 500 ms debounce and return the exact snapshot that passed. */
+/** Read IndexedDB around the real 500 ms save, including a second try for slow writes. */
+export function pollStored<T>(page: Page, select: (doc: StoredBoard) => T) {
+  return expect.poll(async () => select(await storedDoc(page)), { intervals: [100, 200, 230, 100, 200], timeout: 5000 })
+}
+
+/** Return the exact snapshot that passed. */
 export async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
   let doc!: StoredBoard
-  await expect.poll(async () => {
-    doc = await storedDoc(page)
+  await pollStored(page, stored => {
+    doc = stored
     return check(doc)
-  }, { intervals: [100, 200, 230, 100, 200], timeout: 5000 }).toBe(true)
+  }).toBe(true)
   return doc
 }
 

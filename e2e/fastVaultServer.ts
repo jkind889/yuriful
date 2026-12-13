@@ -21,7 +21,7 @@ async function appFiles(baseURL: string): Promise<Assets> {
   return snapshot
 }
 
-export async function startFastVaultServer(folder: string, baseURL: string) {
+export async function startFastVaultServer(folder: string, baseURL: string, listenPort = 0) {
   const files = await appFiles(baseURL)
   const vault = await Vault.open(folder, { device: deviceName(), init: false })
   const key = vaultKey(vault.folder, vault.token)
@@ -59,7 +59,7 @@ export async function startFastVaultServer(folder: string, baseURL: string) {
 
   try {
     linkNotes(vault, live)
-    server.listen(0, '127.0.0.1')
+    server.listen(listenPort, '127.0.0.1')
     await once(server, 'listening')
     const { port } = server.address() as AddressInfo
     vault.announce(port)

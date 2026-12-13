@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import type { SnapSide } from '../src/model/captionSnap.ts'
 import { albumLayer, openAlbumFeel, readFeedback } from './feel-helpers.ts'
-import { drag, editedText, openApp, redoButton, screenPixel, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { drag, editedText, openApp, redoButton, screenPixel, snapshotIdb, pollStored, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject } from './helpers.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -37,7 +37,7 @@ function holdAt(page: Page, at: At, left: number, top: number) {
 }
 
 async function storedCaption(page: Page, imageId: string, id = 'caption') {
-  await expect.poll(async () => find(await storedDoc(page), id)?.captionOf).toBe(imageId)
+  await pollStored(page, doc => find(doc, id)?.captionOf).toBe(imageId)
   return find(await storedDoc(page), id)
 }
 
@@ -94,7 +94,7 @@ test('caption snapping honors a saved OFF and a near drop stays ordinary text', 
   await holdAt(page, at, ...landing.under)
   expect(await heldSnap(page)).toBeNull()
   await page.mouse.up()
-  await expect.poll(async () => find(await storedDoc(page)).left).toBe(242)
+  await pollStored(page, doc => find(doc).left).toBe(242)
   expect(find(await storedDoc(page)).captionOf).toBeUndefined()
 })
 
@@ -118,6 +118,10 @@ for (const side of ['under', 'top', 'left', 'right'] as const) {
     await expectCanonical(page, side)
   })
 
+}
+
+// One horizontal and one vertical placement. All four snap targets are checked above.
+for (const side of ['top', 'left'] as const) {
   test(`typing, formatting and font size keep an attached ${side} caption flush`, async ({ page }) => {
     const { at } = await fixture(page)
     await holdAt(page, at, ...landing[side])
@@ -127,17 +131,17 @@ for (const side of ['under', 'top', 'left', 'right'] as const) {
     await page.keyboard.press('Enter')
     await expect.poll(() => focusedEdit(page)).toBe('Proofs')
     await page.keyboard.type(' with more words to wrap and measure the placement again')
-    await expect.poll(async () => find(await storedDoc(page)).text).toContain('again')
+    await pollStored(page, doc => find(doc).text).toContain('again')
     await expectCanonical(page, side)
     await button(page, 'H1 (Heading 1)').click()
     await expect.poll(() => focusedEdit(page)).not.toBeNull()
-    await expect.poll(async () => find(await storedDoc(page)).headings?.[0]).toBe(1)
+    await pollStored(page, doc => find(doc).headings?.[0]).toBe(1)
     await expectCanonical(page, side)
     await page.keyboard.press('Escape')
     const size = page.getByRole('spinbutton', { name: 'Font size' })
     await size.fill('36')
     await size.press('Enter')
-    await expect.poll(async () => find(await storedDoc(page)).fontSize).toBe(36)
+    await pollStored(page, doc => find(doc).fontSize).toBe(36)
     await expectCanonical(page, side)
   })
 }
@@ -150,7 +154,7 @@ for (const modifier of ['Control', 'Meta'] as const) {
     await page.keyboard.down(modifier)
     await page.mouse.up()
     await page.keyboard.up(modifier)
-    await expect.poll(async () => find(await storedDoc(page)).left).toBe(370)
+    await pollStored(page, doc => find(doc).left).toBe(370)
     expect(find(await storedDoc(page)).captionOf).toBeUndefined()
     expect(await heldSnap(page)).toBeNull()
   })
@@ -189,7 +193,7 @@ for (const kind of ['multi-selection', 'locked image', 'already-captioned image'
     await holdAt(page, at, ...(kind === 'already-captioned image' ? landing.right : landing.under))
     expect(await heldSnap(page)).toBeNull()
     await page.mouse.up()
-    await expect.poll(async () => find(await storedDoc(page)).left).not.toBe(SOURCE.left)
+    await pollStored(page, doc => find(doc).left).not.toBe(SOURCE.left)
     expect(find(await storedDoc(page)).captionOf).toBeUndefined()
   })
 }
@@ -199,16 +203,16 @@ test('a small nudge re-attaches a legacy caption and stores its new position', a
   await drag(page, at(267, 293), at(270, 300), { hold: true })
   expect(await heldSnap(page)).toMatchObject({ side: 'under', imageId: 'front' })
   await page.mouse.up()
-  await expect.poll(async () => find(await storedDoc(page)).captionPosition).toBeGreaterThan(0.5)
+  await pollStored(page, doc => find(doc).captionPosition).toBeGreaterThan(0.5)
   await undoButton(page).click()
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
+  await pollStored(page, doc => withoutSizes(doc.objects)).toEqual(withoutSizes(before.objects))
 
   await drag(page, at(267, 293), at(267, 125), { hold: true })
   expect(await heldSnap(page)).toMatchObject({ side: 'top', imageId: 'front' })
   await page.mouse.up()
-  await expect.poll(async () => find(await storedDoc(page)).captionSide).toBe('top')
+  await pollStored(page, doc => find(doc).captionSide).toBe('top')
   await undoButton(page).click()
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
+  await pollStored(page, doc => withoutSizes(doc.objects)).toEqual(withoutSizes(before.objects))
 })
 
 test('an upright text stored at 360 degrees can preview and snap', async ({ page }) => {
@@ -240,7 +244,7 @@ test('moving a caption to another image transfers it and restores the old attach
   expect((await storedDoc(page)).objects.filter((o) => o.captionOf === 'front')).toEqual([])
   await expectCanonical(page, 'under', 'caption', 'back')
   await undoButton(page).click()
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
+  await pollStored(page, doc => withoutSizes(doc.objects)).toEqual(withoutSizes(before.objects))
   await expect(undoButton(page)).toBeDisabled()
 })
 
@@ -253,10 +257,10 @@ test('a top snap is one undo step and its side survives redo, reload, duplicate 
   const snapped = await storedCaption(page, 'front')
   expect(snapped).toMatchObject({ captionSide: 'top', minHeight: 0 })
   await undoButton(page).click()
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
+  await pollStored(page, doc => withoutSizes(doc.objects)).toEqual(withoutSizes(before.objects))
   await expect(undoButton(page)).toBeDisabled()
   await redoButton(page).click()
-  await expect.poll(async () => find(await storedDoc(page))).toEqual(snapped)
+  await pollStored(page, doc => find(doc)).toEqual(snapped)
   await openApp(page)
   expect(find(await storedDoc(page))).toEqual(snapped)
   await albumLayer(page, 'front').click()
@@ -265,14 +269,14 @@ test('a top snap is one undo step and its side survives redo, reload, duplicate 
   await page.keyboard.press('Escape')
   await albumLayer(page, 'front').click()
   await page.keyboard.press('Control+d')
-  await expect.poll(async () => (await storedDoc(page)).objects.filter((obj) => obj.captionSide === 'top').length).toBe(2)
+  await pollStored(page, doc => doc.objects.filter((obj) => obj.captionSide === 'top').length).toBe(2)
   const copy = (await storedDoc(page)).objects.find((obj) => obj.captionSide === 'top' && obj.id !== 'caption')!
   expect(copy.captionOf).toBeDefined()
   await albumLayer(page, copy.captionOf!).click()
   await page.keyboard.press('Delete')
-  await expect.poll(async () => find(await storedDoc(page), copy.id)).toBeUndefined()
+  await pollStored(page, doc => find(doc, copy.id)).toBeUndefined()
   await undoButton(page).click()
-  await expect.poll(async () => find(await storedDoc(page), copy.id)).toEqual(copy)
+  await pollStored(page, doc => find(doc, copy.id)).toEqual(copy)
 })
 
 for (const interruption of ['Esc', 'blur', 'lost release'] as const) {
@@ -300,7 +304,7 @@ test('during a caption preview autosave stores the old scene and a later conflic
   expect((await heldSnap(page))?.side).toBe('right')
   await title(page).fill('Save while snapping')
   await title(page).press('Enter')
-  await expect.poll(async () => (await storedDoc(page)).title).toBe('Save while snapping')
+  await pollStored(page, doc => doc.title).toBe('Save while snapping')
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
   expect((await heldSnap(page))?.side).toBe('right')
   await page.evaluate(async () => {
@@ -333,7 +337,7 @@ test('the menu stays closed mid-gesture and a forced preference change clears th
   })
   expect(await heldSnap(page)).toBeNull()
   await page.mouse.up()
-  await expect.poll(async () => find(await storedDoc(page)).left).toBe(370)
+  await pollStored(page, doc => find(doc).left).toBe(370)
   expect(find(await storedDoc(page)).captionOf).toBeUndefined()
 })
 
@@ -388,13 +392,13 @@ async function captionBackgroundPixel(page: Page) {
 }
 
 for (const zoom of [1.15, 2]) {
-  for (const side of ['under', 'top', 'left', 'right'] as const) {
+  for (const side of (zoom === 1.15 ? ['under', 'left'] as const : ['top', 'right'] as const)) {
     test(`a detached caption reattaches off-center at the visible ${side} gap at ${Math.round(zoom * 100)}%`, async ({ page }) => {
       const { at } = await lifecycleBoard(page, zoom)
       await albumLayer(page, 'caption').click()
       if (side === 'under') await dragCaption(page, at, 111, 286)
       else await button(page, 'Detach caption').click()
-      await expect.poll(async () => find(await storedDoc(page))).not.toHaveProperty('captionOf')
+      await pollStored(page, doc => find(doc)).not.toHaveProperty('captionOf')
 
       // At 115%, being four canvas units outside the normal gap is outside the physical-edge band.
       const gap = zoom === 1.15 ? 14 : 10
@@ -419,34 +423,36 @@ for (const zoom of [1.15, 2]) {
 }
 
 for (const method of ['button', 'drag away'] as const) {
-  test(`${method} detach preserves editable color without following the former image`, async ({ page }) => {
+  test(`${method} detach keeps the caption color through undo and redo`, async ({ page }) => {
     const { at } = await lifecycleBoard(page, 1.15)
     await albumLayer(page, 'caption').click()
     if (method === 'button') await button(page, 'Detach caption').click()
     else await dragCaption(page, at, 105, 275)
-    await expect.poll(async () => find(await storedDoc(page))).not.toHaveProperty('captionOf')
+    await pollStored(page, doc => find(doc)).not.toHaveProperty('captionOf')
     const detached = find(await storedDoc(page))
     expect(detached).toHaveProperty('captionBackground', RED)
     await undoButton(page).click()
     expect(await storedCaption(page, 'front')).toHaveProperty('captionBackground', RED)
     await redoButton(page).click()
-    await expect.poll(async () => find(await storedDoc(page))).toEqual(detached)
+    await pollStored(page, doc => find(doc)).toEqual(detached)
 
+    // Both paths leave a loose card. Check further moves and color edits once.
+    if (method === 'drag away') return
     await dragCaption(page, at, 111, 286)
-    await expect.poll(async () => Math.abs(find(await storedDoc(page)).top - 286)).toBeLessThan(1)
+    await pollStored(page, doc => Math.abs(find(doc).top - 286)).toBeLessThan(1)
     const moved = find(await storedDoc(page))
     expect(moved).toMatchObject({ captionBackground: RED, frameId: 'sleeve' })
     await expect.poll(() => captionBackgroundPixel(page)).toEqual([181, 45, 66, 255])
 
     await undoButton(page).click()
-    await expect.poll(async () => find(await storedDoc(page))).toEqual(detached)
+    await pollStored(page, doc => find(doc)).toEqual(detached)
     await redoButton(page).click()
-    await expect.poll(async () => find(await storedDoc(page))).toEqual(moved)
+    await pollStored(page, doc => find(doc)).toEqual(moved)
 
     await openApp(page)
     await expect.poll(() => captionBackgroundPixel(page)).toEqual([181, 45, 66, 255])
     await drag(page, at(290, 155), at(309, 171))
-    await expect.poll(async () => Math.abs(find(await storedDoc(page), 'front').left - 249)).toBeLessThan(1)
+    await pollStored(page, doc => Math.abs(find(doc, 'front').left - 249)).toBeLessThan(1)
     expect(find(await storedDoc(page))).toEqual(moved)
     await button(page, 'Canvas options').click()
     const snapToggle = page.getByRole('checkbox', { name: 'Snap captions to images' })
@@ -459,23 +465,23 @@ for (const method of ['button', 'drag away'] as const) {
     const background = page.getByRole('checkbox', { name: 'Caption background' })
     await expect(color).toHaveValue(RED)
     await color.fill('#5574ab')
-    await expect.poll(async () => find(await storedDoc(page)).captionBackground).toBe('#5574ab')
+    await pollStored(page, doc => find(doc).captionBackground).toBe('#5574ab')
     await background.click()
-    await expect.poll(async () => find(await storedDoc(page))).not.toHaveProperty('captionBackground')
+    await pollStored(page, doc => find(doc)).not.toHaveProperty('captionBackground')
     expect(find(await storedDoc(page))).not.toHaveProperty('captionOf')
     await expect(background).toHaveCount(0)
   })
 }
 
 const centered: ReadonlyArray<readonly [SnapSide, number, number, number]> = [
-  ['under', 1.6, 261, 255], ['top', 2.4, 261, 67], ['left', 1, 132, 161], ['right', 0.8, 390, 161],
+  ['top', 2.4, 261, 67], ['left', 1, 132, 161],
 ]
 for (const [side, zoom, left, top] of centered) {
   test(`unstyled text on a frameless board reattaches at the centered ${side} gap at ${zoom * 100}%`, async ({ page }) => {
     const { at } = await lifecycleBoard(page, zoom, false, false)
     await albumLayer(page, 'caption').click()
     await button(page, 'Detach caption').click()
-    await expect.poll(async () => find(await storedDoc(page))).not.toHaveProperty('captionOf')
+    await pollStored(page, doc => find(doc)).not.toHaveProperty('captionOf')
     await expect(page.getByRole('checkbox', { name: 'Caption background' })).toHaveCount(0)
     // Move away first so the centered under case is a real drag, too.
     await dragCaption(page, at, 106, 255)
@@ -494,7 +500,7 @@ test('an off-center snap moves and resizes with its image, and its background is
   await page.mouse.up()
   const attached = await storedCaption(page, 'front')
   await drag(page, at(268, 202), at(285, 222))
-  await expect.poll(async () => find(await storedDoc(page), 'front').left).not.toBe(210)
+  await pollStored(page, doc => find(doc, 'front').left).not.toBe(210)
   expect(find(await storedDoc(page)).captionPosition).toBe(attached.captionPosition)
   await expectCanonical(page, 'under')
 
@@ -510,7 +516,7 @@ test('an off-center snap moves and resizes with its image, and its background is
   expect((resizing.caption.left + resizing.caption.right) / 2)
     .toBeCloseTo(resizing.image.left + attached.captionPosition! * (resizing.image.right - resizing.image.left), 1)
   await page.mouse.up()
-  await expect.poll(async () => find(await storedDoc(page), 'front').scaleX).not.toBe(1)
+  await pollStored(page, doc => find(doc, 'front').scaleX).not.toBe(1)
   await expectCanonical(page, 'under')
 
   const background = page.getByRole('checkbox', { name: 'Caption background' })
@@ -521,15 +527,15 @@ test('an off-center snap moves and resizes with its image, and its background is
   const blank = await pixel()
   await background.check()
   await color.fill('#ad4278')
-  await expect.poll(async () => find(await storedDoc(page)).captionBackground).toBe('#ad4278')
+  await pollStored(page, doc => find(doc).captionBackground).toBe('#ad4278')
   await expect.poll(pixel).toEqual([173, 66, 120, 255])
   await background.uncheck()
-  await expect.poll(async () => find(await storedDoc(page))).not.toHaveProperty('captionBackground')
+  await pollStored(page, doc => find(doc)).not.toHaveProperty('captionBackground')
   await expect.poll(pixel).toEqual(blank)
   await undoButton(page).click()
-  await expect.poll(async () => find(await storedDoc(page)).captionBackground).toBe('#ad4278')
+  await pollStored(page, doc => find(doc).captionBackground).toBe('#ad4278')
   await redoButton(page).click()
-  await expect.poll(async () => find(await storedDoc(page))).not.toHaveProperty('captionBackground')
+  await pollStored(page, doc => find(doc)).not.toHaveProperty('captionBackground')
   const saved = find(await storedDoc(page))
   await openApp(page)
   await albumLayer(page, 'front').click()

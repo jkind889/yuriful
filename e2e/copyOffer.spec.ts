@@ -404,7 +404,7 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
     })
   })
 
-  test('table row 6 (rule O6): Press the button while Yuriful is stopped — empty board stays, shows copy-failed notice, and the strip stays', { tag: '@vault-process' }, async ({ browser }) => {
+  test('table row 6 (rule O6): Press the button while Yuriful is stopped — empty board stays, shows copy-failed notice, and the strip stays', async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultContext(browser, { folderName: 'Album-review' }, async ({ vault, page, errors }) => {
       const { idbBefore, versionBefore, rowBefore } = await seedMoodboardWithMark(page, vault.url)

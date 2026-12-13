@@ -97,7 +97,7 @@ export async function withPreparedVault(
 export async function withNamedPreparedVault(
   folderName: string,
   setup: ((folder: string) => void | Promise<void>) | undefined,
-  opts: { device?: string } | undefined,
+  opts: { device?: string; busyWaitMs?: number } | undefined,
   run: (harness: VaultHarness) => Promise<void>,
 ): Promise<void> {
   const parent = createTempVaultDir('yuriful-mb-')

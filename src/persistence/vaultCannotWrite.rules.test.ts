@@ -312,7 +312,7 @@ function refuseRenameWithCode(filePath: string, code: string): () => void {
 
 // ---- 1. fakeRefusingWrites stand-in ---------------------------------------------------------
 
-describe('fakeRefusingWrites: the stand-in for a folder that refuses writes', { tags: ['base-only'] }, () => {
+describe('fakeRefusingWrites: the stand-in for a folder that refuses writes', () => {
   const inTempDir = (run: (root: string) => Promise<void>) => async () => {
     const root = createTempVaultDir('yuriful-fake-nowrite-')
     try {
@@ -461,7 +461,7 @@ describe('fakeRefusingWrites: the stand-in for a folder that refuses writes', { 
 
 // ---- 2. cannotWriteMessage ------------------------------------------------------------------
 
-describe('cannotWriteMessage (Words on screen, Fixed for the tests)', { tags: ['base-only'] }, () => {
+describe('cannotWriteMessage (Words on screen, Fixed for the tests)', () => {
   it('returns the exact sentence for permission, full, and other with a folder name holding spaces and subfolder places', () => {
     expect(
       cannotWriteMessage({ reason: 'permission', place: 'Morning references/boards', code: 'EROFS' }, 'Morning references'),
@@ -1179,7 +1179,7 @@ describe('rule W6: copyFailureReason, firstCopy, and offerCopy on refused writes
     })
   }
 
-  it('W6: copyFailureReason returns the exact table clauses for permission, full, and other, while keeping existing reasons unchanged', { tags: ['base-only'] }, () => {
+  it('W6: copyFailureReason returns the exact table clauses for permission, full, and other, while keeping existing reasons unchanged', () => {
     expect(
       copyFailureReason(
         new StorageBusyError(
@@ -1328,7 +1328,7 @@ describe('rule W6: copyFailureReason, firstCopy, and offerCopy on refused writes
 
 // ---- 8. W7: Starting the vault command on a folder it cannot write to -----------------------
 
-describe('rule W7: the vault command refuses an unwritable folder or a full disk with one sentence and starts nothing', { tags: ['base-only'] }, () => {
+describe('rule W7: the vault command refuses an unwritable folder or a full disk with one sentence and starts nothing', () => {
   class ExitIntercepted extends Error {
     constructor(readonly code: number) {
       super(`process.exit(${code})`)

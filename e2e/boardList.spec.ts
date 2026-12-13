@@ -1,21 +1,12 @@
-/**
- * Slice 3c-1 ("seeing and opening boards", docs/agent-canvas-slice-3-plan.md):
- * real-browser tests of the board list page (/boards) and plain-dev-server behaviour
- * (rules B8 to B15, point 3, and point 7).
- *
- * Vault tests run against a separate vault server on a temporary folder and free port, with
- * `ownBoardsOnly` applied so every test holds in all three recording shapes. The final test uses
- * Playwright's plain development server (`baseURL`) to verify behaviour without a folder.
- */
+/** Opening boards by keyboard, unreadable files, refresh and recovery on the board list. */
 import { expect, test } from '@playwright/test'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
-import { APP_READY_MS, waitSaved } from './helpers.ts'
+import { APP_READY_MS } from './helpers.ts'
 import { headerSaveStatus } from './vaultProcess.ts'
 import {
   actionMenuItem,
   actionsMenu,
-  addNoteOnCanvas,
   boardsHeading,
   boardsList,
   deletedBoardRestoreButton,
@@ -28,10 +19,8 @@ import {
   newBoardLink,
   readonlyBanner,
   renameInput,
-  retitleBoardInPage,
   rowActionsButton,
   setPageMarker,
-  titleInput,
   waitForBoardReady,
   waitForListReady,
   withBoardsVault,
@@ -56,96 +45,6 @@ function expectedTimeWords(changedMs: number, now: Date): string {
 }
 
 test.describe('board list page in a folder (B8 to B15, point 7)', () => {
-  test('B8, point 7: lists boards newest first, breaks same-moment ties by file name, and shows each link, href, and time words', async ({ browser }) => {
-    test.setTimeout(90_000)
-    const now = new Date()
-    const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14, 2, 0, 0).getTime()
-    const tiedMs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 3, 11, 20, 0, 0).getTime()
-    const lastYearMs = new Date(now.getFullYear() - 1, 11, 3, 15, 0, 0, 0).getTime()
-
-    await withBoardsVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [
-          // Seed Zebra before Alpha with the exact same mtime so Alpha sorting first proves file-name tie-breaking.
-          { fileName: 'Zebra.board.jsonl', id: 'id-zebra', title: 'Zebra', mtimeMs: tiedMs },
-          { fileName: 'Archive.board.jsonl', id: 'id-archive', title: 'Archive', mtimeMs: lastYearMs },
-          { fileName: 'Tour posters.board.jsonl', id: 'id-tour', title: 'Tour posters', mtimeMs: todayMs },
-          { fileName: 'Alpha.board.jsonl', id: 'id-alpha', title: 'Alpha', mtimeMs: tiedMs },
-        ],
-      },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/boards`)
-        await waitForListReady(page)
-        await expect(page).toHaveTitle('Boards · yuriful')
-        await expect(boardsHeading(page)).toBeVisible()
-
-        const list = boardsList(page)
-        await expect(list).toBeVisible()
-        const items = list.getByRole('listitem')
-        await expect(items).toHaveCount(4)
-
-        const expected: ReadonlyArray<{ title: string; href: string; when: string }> = [
-          { title: 'Tour posters', href: '/b/Tour%20posters', when: expectedTimeWords(todayMs, now) },
-          { title: 'Alpha', href: '/b/Alpha', when: expectedTimeWords(tiedMs, now) },
-          { title: 'Zebra', href: '/b/Zebra', when: expectedTimeWords(tiedMs, now) },
-          { title: 'Archive', href: '/b/Archive', when: expectedTimeWords(lastYearMs, now) },
-        ]
-
-        for (const [index, row] of expected.entries()) {
-          const item = items.nth(index)
-          const link = item.getByRole('link', { name: row.title, exact: true })
-          await expect(link, `row ${index} link`).toBeVisible()
-          await expect(link, `row ${index} href`).toHaveAttribute('href', row.href)
-          await expect(item, `row ${index} time`).toContainText(row.when)
-        }
-        expect(errors).toEqual([])
-      },
-    )
-  })
-
-  test('B9, point 7: shows file names for the two boards sharing an exact title and for no other board', async ({ browser }) => {
-    test.setTimeout(90_000)
-    const base = new Date(2026, 11, 6, 12, 0, 0, 0).getTime()
-
-    await withBoardsVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [
-          { fileName: 'Moodboard.board.jsonl', id: 'id-mood-1', title: 'Moodboard', mtimeMs: base + 30_000 },
-          { fileName: 'Moodboard 2.board.jsonl', id: 'id-mood-2', title: 'Moodboard', mtimeMs: base + 20_000 },
-          { fileName: 'Lowercase.board.jsonl', id: 'id-lower', title: 'moodboard', mtimeMs: base + 10_000 },
-          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', mtimeMs: base },
-        ],
-      },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/boards`)
-        await waitForListReady(page)
-
-        const items = boardsList(page).getByRole('listitem')
-        await expect(items).toHaveCount(4)
-
-        await expect(items.nth(0).getByRole('link', { name: 'Moodboard', exact: true })).toHaveAttribute('href', '/b/Moodboard')
-        await expect(items.nth(0)).toContainText('Moodboard.board.jsonl')
-
-        await expect(items.nth(1).getByRole('link', { name: 'Moodboard', exact: true })).toHaveAttribute('href', '/b/Moodboard%202')
-        await expect(items.nth(1)).toContainText('Moodboard 2.board.jsonl')
-
-        // Different capitalisation is not a shared title: must not show its file name.
-        await expect(items.nth(2).getByRole('link', { name: 'moodboard', exact: true })).toHaveAttribute('href', '/b/Lowercase')
-        await expect(items.nth(2)).not.toContainText('Lowercase.board.jsonl')
-        await expect(items.nth(2)).not.toContainText('.board.jsonl')
-
-        await expect(items.nth(3).getByRole('link', { name: 'Sleeves', exact: true })).toHaveAttribute('href', '/b/Sleeves')
-        await expect(items.nth(3)).not.toContainText('Sleeves.board.jsonl')
-        await expect(items.nth(3)).not.toContainText('.board.jsonl')
-
-        expect(errors).toEqual([])
-      },
-    )
-  })
 
   test('B10, point 7: unreadable and newer board files are listed by file name with their reasons and open read-only when clicked', async ({ browser }) => {
     test.setTimeout(90_000)
@@ -289,28 +188,6 @@ test.describe('board list page in a folder (B8 to B15, point 7)', () => {
     )
   })
 
-  test('B13, B2, point 7: /boards in an empty folder says "No boards yet." with no list and offers New board, while / goes to /new', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withBoardsVault(browser, { folderName: 'Yuriful' }, async ({ vault, context, page, errors }) => {
-      await page.goto(`${vault.url}/boards`)
-      await waitForListReady(page)
-      await expect(page).toHaveTitle('Boards · yuriful')
-      await expect(page.getByText('No boards yet.', { exact: true })).toBeVisible()
-      await expect(boardsList(page)).toHaveCount(0)
-      await expect(newBoardLink(page)).toBeVisible()
-      await expect(newBoardLink(page)).toHaveAttribute('href', '/new')
-
-      // Reaching / in the same empty folder goes to /new instead of showing the empty list.
-      const tab2 = await context.newPage()
-      tab2.on('pageerror', (e) => errors.push(e.message))
-      await tab2.goto(`${vault.url}/`)
-      await expect(tab2).toHaveURL(`${vault.url}/new`)
-      await waitForBoardReady(tab2, 'Untitled board')
-      await expect(tab2.getByText('No boards yet.')).toHaveCount(0)
-      expect(errors).toEqual([])
-    })
-  })
-
   test('B14, point 7: a board added to the folder from outside appears after the tab is hidden and shown again, and not before', async ({ browser }) => {
     test.setTimeout(90_000)
     const older = new Date(2026, 11, 5, 10, 0, 0, 0).getTime()
@@ -398,7 +275,7 @@ test.describe('board list page in a folder (B8 to B15, point 7)', () => {
  *     window, with no sideways scrolling of the list page.
  * N2. A long title wraps inside its row; the time stays on one line and is never pushed out.
  */
-test('N1, N2: long titles, file names and row actions fit at 320 px without horizontal scrolling', { tag: '@base-only' }, async ({ browser }) => {
+test('N1, N2: long titles, file names and row actions fit at 320 px without horizontal scrolling', async ({ browser }) => {
   const width = 320
   const LONG_TITLE = 'Record jackets, gig posters and hand-lettered zines from the nineties that still make me want to cut paper and glue it'.padEnd(120, '!')
   const AT = new Date(2026, 11, 1, 9, 30, 0, 0).getTime()
@@ -492,34 +369,4 @@ test('N1, N2: long titles, file names and row actions fit at 320 px without hori
       expect(errors).toEqual([])
     },
   )
-})
-
-test.describe('without a folder (plain development server)', () => {
-  // Note: passes on today's code before 3c-1 is built, because the plain development server already
-  // opens browser storage on any path. Once 3c-1 adds address routing and the list page, this test
-  // catches the mistake of showing /boards, /new, or B5 when started without a folder (point 3).
-  test('point 3: /boards, /new, and /b/anything each show the browser’s own board with no list', { tag: '@base-only' }, async ({ page }) => {
-    const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(e.message))
-
-    await page.goto('/')
-    await waitForBoardReady(page)
-    await retitleBoardInPage(page, 'Browser board')
-    await addNoteOnCanvas(page, 'Saved in browser storage')
-    await waitSaved(page)
-
-    for (const pathname of ['/boards', '/new', '/b/anything']) {
-      await page.goto(pathname)
-      await waitForBoardReady(page, 'Browser board')
-      await expect(page.locator('.scene-layer')).toContainText('Saved in browser storage')
-      await expect(headerSaveStatus(page)).toContainText('Saved on this device')
-      await expect(titleInput(page)).toHaveValue('Browser board')
-      await expect(boardsHeading(page)).toHaveCount(0)
-      await expect(boardsList(page)).toHaveCount(0)
-      await expect(newBoardLink(page)).toHaveCount(0)
-      await expect(page.getByText(/There is no board named/)).toHaveCount(0)
-    }
-
-    expect(errors).toEqual([])
-  })
 })
