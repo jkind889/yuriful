@@ -109,13 +109,13 @@ Open **Jump to…** or press `J` to search by frame name. Use the arrow keys and
 
 Open **Frame tour** for a detached view of the selected frames, or the frames on screen if you have no frame selected. Use **Previous frame**, **Next frame**, or the left and right arrows. Press Esc to return to the canvas. The tour leaves the board view and selection as they were.
 
-### Visual frame wires
+### Wires between frames or cards
 
-Frames can be connected visually with thin curved wires between their edges, including one-to-many fan-out from one frame edge to several frames. Visual wires are independent of inline text-to-frame links and never move connected frames together: dragging or resizing either frame stretches its wires in place.
+Press `W` and drag from one card to another, or between two frames. For example, draw a wire from a cover photo to your production notes. On a folder board the photo now appears under **Linked from** when you select the note. The wire leaves the note’s words alone. Move either end and the wire stretches to follow it. Inside a frame, start on the photo to wire it. Start on the frame’s edge, label or empty space to wire the frame.
 
-- **Create a wire:** select an unlocked frame and drag from any of the four edge connector dots outside its outline to another frame (the source frame stays selected so you can fan out several wires in a row; any dot covered by a text card, image, or another frame's label or outline hides itself so it never blocks clicking or dragging that item), or choose **Wire frames** (`W`) and drag from any frame to another. Press `Esc` while dragging to cancel.
+- Choose **Wire frames or cards** (`W`) or drag from a connector dot on a selected, unlocked card or frame. The source stays selected so you can draw several wires in a row. Dots hide where they would block another item. Press `Esc` while dragging to cancel.
 - **Inspect or edit a wire:** click a wire on empty canvas to select it (content, frame labels, outlines and marquee drags always take priority so wires never block editing). In the Inspector, turn **Arrowhead** on or off, **Flip direction**, or click **Delete wire** (or press `Delete` / `Backspace`). Selecting a wired frame also lists its attached wires in the Inspector with one-click selection and removal.
-- **Deleting or duplicating frames:** deleting or cutting a frame removes its attached wires in the same undo step; Undo restores both together. Duplicating or pasting several wired frames together copies the wires between them; duplicating a single frame or using **Duplicate empty** leaves the copy unwired.
+- Deleting or cutting a card or frame removes its wires in the same undo step. Undo restores them together. Duplicate or paste both ends to copy the wire too.
 
 ### Transforming several things at once
 
@@ -357,11 +357,19 @@ What happens if you touch files in the folder:
 - **Editing, replacing or deleting the board file while a tab is open:** Yuriful notices on the tab's next save or reload, not immediately. The tab refuses to overwrite the file, stops saving and shows `"This board was changed outside Yuriful, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved."` Reloading opens a valid file, or opens an unreadable or newer-format file read-only without changing it.
 - **Board file held open by another program** (for example on Windows): Yuriful waits up to two seconds, then fails without writing (`"<file> is open in another program. Close it there, then Retry."`) or opens read-only (`"<file> is open in another program. Close it there, then Reload."`).
 
+### Links across the folder
+
+Type `[[Pressing notes]]` on a card, finish editing, then hold Ctrl (Cmd on Mac) and click the words. With the Select tool, you’ll go to that note on this board first. If it’s on several other boards you can choose one. Use `[[Releases/Pressing notes]]` for a note in a subfolder, or `[[Sleeves#Blue]]` to visit the Blue frame on the Sleeves board.
+
+- An existing file without a card offers **Add note here**. A dimmed link means there’s no file yet. Follow it to make an empty note beside the card.
+- Select a note to see **Linked from** in the inspector. Follow an entry to go back to a card or note that refers to it, including a card connected by an incoming wire.
+- Rename a note or frame in Yuriful and the links follow it across cards and Markdown files. A label after `|` stays as written. For instance, renaming Pressing notes to Production changes `[[Pressing notes|check this]]` to `[[Production|check this]]`. Examples in code stay as written.
+
 ### Notes
 
 A note is a text on the board whose words live in a Markdown file under `notes/`, so you can edit it on the canvas, in Obsidian or another editor, or with an agent. Notes exist only when Yuriful is started on a folder.
 
-- **Turn into note** in the panel, with one text selected, opens a name field filled in from the first line (`.md` is added for you; a name already taken gets ` 2`). Enter makes `notes/<name>.md` and the text becomes a note; Escape leaves it as it was. Links to frames become plain words in the note. Undo takes the file away and gives the text back exactly as it was, links included; Redo makes the note again.
+- **Turn into note** in the panel, with one text selected, opens a name field filled in from the first line (`.md` is added for you; a name already taken gets ` 2`). Enter makes `notes/<name>.md` and the text becomes a note; Escape leaves it as it was. Links made with **Link to frame…** become plain words in the note. Written `[[links]]` stay in the file. Undo takes the file away and gives the text back exactly as it was, links included; Redo makes the note again.
 - **One card per note on a board.** A board shows a note on one card at most. The same note can be on several boards, one card on each, and every one of them follows the file.
 - **Add note…** in the toolbar lists the notes in `notes/` with their first lines. Type to filter, click one to place it in the middle of the view. An empty file is placed too, as an empty card ready for words. A note the board already shows says `On this board`: clicking it selects its card, and brings it into view if it is not wholly in view, without adding anything. Under the list, **Recently deleted** shows notes that went to the bin, each with **Restore**.
 - **Typing in a note saves to its file** half a second after you stop, and when you leave the text or the tab. Only the lines you changed are rewritten: front matter, tables, `####` headings, comments, footnotes and anything else Yuriful does not show as formatting stay byte for byte. A change made to the file outside Yuriful reaches the card at once, even while you are typing in it. Clearing a note’s words leaves its card on the board and the file empty.
@@ -628,6 +636,9 @@ When started with `npm run dev` (without a folder), everything is stored in this
 
 ### Known limits
 
+- Use the current build to edit boards with wires between cards. Older builds can drop those wires when saving.
+- Use distinct names for frames you link to. A link names a board and a frame, so it can’t distinguish two frames with the same name on one board. Names that contain brackets, `|` or (in a note or board name) `#` don’t round-trip as link targets. Renaming a file outside Yuriful doesn’t rewrite its links.
+
 - A capture stays filed while a board contains the original card. Removing its last placement brings the original capture back to the inbox. A second tab sees the change after the board saves. The inbox is local to the folder.
 
 - **Visual matches** use the middle of the original picture, even if you cropped it on the board. They can miss a detail near an edge or pick up a similar pattern in a different subject. Older pictures get their companion when you open Image details or an agent describes them. If you edit a companion in another app, reopen Image details to see the change. **Try again** after a conflict replaces the other edit with your draft.
@@ -804,7 +815,7 @@ Shortcuts never fire while you are typing in a field or editing text (copy, cut 
 
 | Key                         | Action                         |
 | --------------------------- | ------------------------------ |
-| `V` / `H` / `T` / `F` / `W` / `I` | Select / Hand / Text / Frame / Wire frames / Add image |
+| `V` / `H` / `T` / `F` / `W` / `I` | Select / Hand / Text / Frame / Wire frames or cards / Add image |
 | `Space` (hold)              | Temporary hand                 |
 | `Ctrl/Cmd+Z`                | Undo (in a text you are editing, one step of that text) |
 | `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`| Redo (likewise)                |

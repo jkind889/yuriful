@@ -1,6 +1,7 @@
 import { isHardBreakInline } from '../types.ts'
 import type { BlockNode, FontId, InlineNode, InlineRun } from '../types.ts'
 import { canonicalNoteBlock, canonicalNoteBlocks, fontIdToNoteAttr, isValidWebUrl, isVaultRelativeImageSrc, readNoteMarkdown, sameNoteRunFormat } from './noteMarkdown.ts'
+import { wikiLinks } from '../wikiLinks.ts'
 import { lcsStringMatches } from './noteMerge.ts'
 import { isHardBreak } from './types.ts'
 import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline, NoteListItem, NoteRun, NoteTaskItem } from './types.ts'
@@ -164,7 +165,31 @@ function writeCodeSpan(text: string): string {
   return pad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
 }
 
-function escapeInlineText(text: string, nextStartsWithPunct: boolean): string {
+/**
+ * Words written so that they read back the same. A wiki link (`src/model/wikiLinks.ts`) is written
+ * as `[[...]]`, unescaped, so that Obsidian and the link rules find it in the file: only when
+ * nothing inside it would need escaping, it is not in the words of a web link (`inUrl`), and what
+ * follows cannot join it into a Markdown link or reference: `(`, a `[` that does not start another
+ * `[[`, or a web link opening right after the run (`nextIsUrl`). Otherwise it is escaped like any
+ * other words.
+ */
+function escapeInlineText(text: string, nextStartsWithPunct: boolean, inUrl = false, nextIsUrl = false): string {
+  if (inUrl || !text.includes('[[')) return escapeWords(text, nextStartsWithPunct)
+  let out = ''
+  let at = 0
+  for (const link of wikiLinks(text)) {
+    const inner = text.slice(link.start + 2, link.end - 2)
+    const atEnd = link.end === text.length
+    const after = text[link.end]
+    const joins = atEnd ? nextIsUrl : after === '(' || (after === '[' && text[link.end + 1] !== '[')
+    if (joins || escapeWords(inner, false) !== inner) continue
+    out += escapeWords(text.slice(at, link.start), true) + text.slice(link.start, link.end)
+    at = link.end
+  }
+  return out + escapeWords(text.slice(at), nextStartsWithPunct)
+}
+
+function escapeWords(text: string, nextStartsWithPunct: boolean): string {
   let out = ''
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!
@@ -229,7 +254,7 @@ function serializeRuns(runs: readonly NoteRun[], allowed: ReadonlySet<LayerName>
       out += wrapLayer(bestLayer, layerKey(cur, bestLayer)!, serializeRuns(runs.slice(i, bestEnd), nextAllowed, true))
       i = bestEnd
     } else {
-      out += cur.code ? writeCodeSpan(cur.text) : escapeInlineText(cur.text, i < runs.length - 1 || hasFollowing)
+      out += cur.code ? writeCodeSpan(cur.text) : escapeInlineText(cur.text, i < runs.length - 1 || hasFollowing, !allowed.has('url'), runs[i + 1]?.url !== undefined && allowed.has('url'))
       i++
     }
   }

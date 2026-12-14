@@ -95,7 +95,7 @@ test('Wire tool (W), click wire to select, arrowhead toggle, flip direction, del
   const origin = await canvasOrigin(page)
   // Activate Wire tool via keyboard shortcut W
   await page.keyboard.press('w')
-  await expect(page.getByRole('button', { name: 'Wire frames', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Wire frames or cards', exact: true })).toHaveAttribute('aria-pressed', 'true')
 
   // Drag from hub bottom area to c2 top area
   await dragMouse(page, { x: origin.x + 480, y: origin.y + 165 }, { x: origin.x + 480, y: origin.y + 290 })

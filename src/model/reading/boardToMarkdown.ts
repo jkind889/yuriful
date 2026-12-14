@@ -4,6 +4,7 @@ import { isBlankTextDoc, plainTextOf } from '../textDoc.ts'
 import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
 import { DEFAULT_TITLE } from '../types.ts'
 import { anchorId, imageNameOfFile } from '../vaultNames.ts'
+import { cardNameOf } from '../wires.ts'
 import { blocksOfText, blocksToMarkdown, escapeWords } from './blocksToMarkdown.ts'
 
 /**
@@ -55,7 +56,7 @@ const CARD_HEADING_SHIFT = 2
 /** An item's anchor: `^<id>`, after its label code when it has one (`[K4] ^<id>`, rule L4 of the Slice 6 plan). */
 const anchorLine = (rec: { id: string; code?: string }) => `${rec.code ? `[${rec.code}] ` : ''}^${anchorId(rec.id)}`
 
-/** A frame's anchor as a reference to it (a wire's target): `^<id>`, never its code. */
+/** A frame's or card's anchor as a reference to it (a wire's target): `^<id>`, never its code. */
 const anchorRef = (id: string) => `^${anchorId(id)}`
 
 /** The ids `order` gives back, checked to be exactly the ids it was given, each once. */
@@ -142,6 +143,13 @@ function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | 
 /** A board's title as the reading form names it: "Untitled board" stands in for one with no words. */
 export const titleOf = (title: string): string => (title.trim() === '' ? DEFAULT_TITLE : title)
 
+/** A card's name at the end of a wire (X3): a picture by its description or its file's name. */
+function cardNameForReading(card: ObjectRecord, imageFiles: ReadonlyMap<string, string | null>): string {
+  if (card.type !== 'image' || card.agentDescription) return cardNameOf(card)
+  const file = imageFiles.get(card.assetId) ?? null
+  return cardNameOf(card, file === null ? undefined : imageNameOfFile(file))
+}
+
 /** A frame's name as the reading form names it: "Frame" stands in for one with no words. */
 export const frameNameOf = (frame: FrameRecord): string => (frame.name.trim() === '' ? DEFAULT_FRAME_NAME : frame.name)
 
@@ -154,6 +162,8 @@ export const frameNameOf = (frame: FrameRecord): string => (frame.name.trim() ==
 export type ReadingItem =
   | { kind: 'frame'; frame: FrameRecord }
   | { kind: 'wires'; frame: FrameRecord; targets: FrameRecord[] }
+  /** The wires that leave a card for other cards (X3), written straight after the card; `frame` is the card's. */
+  | { kind: 'card-wires'; card: ObjectRecord; frame: FrameRecord | null; targets: ObjectRecord[] }
   | { kind: 'text'; text: TextRecord; frame: FrameRecord | null }
   | { kind: 'image'; image: ImageRecord; frame: FrameRecord | null }
   | { kind: 'caption'; caption: TextRecord; image: ImageRecord; frame: FrameRecord | null }
@@ -178,8 +188,8 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
   const byId = new Map<string, ObjectRecord>()
   const blocksOf = new Map<string | null, string[]>()
   for (const o of doc.objects) {
-    if (captions.has(o.id)) continue
     byId.set(o.id, o)
+    if (captions.has(o.id)) continue
     const owner = o.frameId !== undefined && frameIds.has(o.frameId) ? o.frameId : null
     const list = blocksOf.get(owner)
     if (list) list.push(o.id)
@@ -187,6 +197,19 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
   }
 
   const items: ReadingItem[] = []
+  // X3: a wire between two cards is written under the card it leaves, naming the card it goes to.
+  const outgoing = new Map<string, string[]>()
+  for (const w of doc.wires ?? []) {
+    const targets = outgoing.get(w.fromFrameId)
+    if (targets) targets.push(w.toFrameId)
+    else outgoing.set(w.fromFrameId, [w.toFrameId])
+  }
+  const ends = <T,>(source: string, records: Map<string, T>) =>
+    (outgoing.get(source) ?? []).flatMap(id => records.has(id) ? [records.get(id)!] : [])
+  const cardWires = (card: ObjectRecord, frame: FrameRecord | null) => {
+    const targets = ends(card.id, byId)
+    if (targets.length > 0) items.push({ kind: 'card-wires', card, frame, targets })
+  }
   const writeBlocks = (frame: FrameRecord | null) => {
     const blocks = blocksOf.get(frame?.id ?? null) ?? []
     // Decision 6 of the Slice 8 plan: a Column, Rows or Grid frame is read in its own order (stacking
@@ -196,11 +219,16 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
       const o = byId.get(id)!
       if (o.type === 'text') {
         items.push({ kind: 'text', text: o, frame })
+        cardWires(o, frame)
         continue
       }
       items.push({ kind: 'image', image: o, frame })
+      cardWires(o, frame)
       const caption = captionOf.get(o.id)
-      if (caption) items.push({ kind: 'caption', caption, image: o, frame })
+      if (caption) {
+        items.push({ kind: 'caption', caption, image: o, frame })
+        cardWires(caption, frame)
+      }
     }
   }
 
@@ -208,10 +236,7 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
   for (const id of inOrder(doc.frames.map((f) => f.id), order)) {
     const frame = frameById.get(id)!
     items.push({ kind: 'frame', frame })
-    const targets = (doc.wires ?? []).flatMap((w) => {
-      const target = w.fromFrameId === frame.id ? frameById.get(w.toFrameId) : undefined
-      return target ? [target] : []
-    })
+    const targets = ends(frame.id, frameById)
     if (targets.length > 0) items.push({ kind: 'wires', frame, targets })
     writeBlocks(frame)
   }
@@ -230,6 +255,8 @@ export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, str
       return [`## ${escapeWords(frameNameOf(item.frame))}`, anchorLine(item.frame)]
     case 'wires':
       return item.targets.map((target) => `Wire to “${escapeWords(frameNameOf(target))}” (${anchorRef(target.id)})`)
+    case 'card-wires':
+      return item.targets.map((target) => `Wire to “${escapeWords(cardNameForReading(target, imageFiles))}” (${anchorRef(target.id)})`)
     case 'text':
       return item.text.noteFile !== undefined ? noteItem(item.text, noteContents, missingNotes) : textItem(item.text)
     case 'image':

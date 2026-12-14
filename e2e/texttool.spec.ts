@@ -196,7 +196,8 @@ test.describe('dragging out a text box', () => {
     await page.keyboard.press('Escape')
     await page.mouse.click(at(150, 144).x, at(150, 144).y)
     await expect(page.locator('.inspector-title')).toHaveText('Text') // shrinks back to the drawn floor
-    await page.mouse.click(at(150, 166).x, at(150, 166).y)
+    // Still just below the box, clear of the selected card's bottom wire connector.
+    await page.mouse.click(at(124, 166).x, at(124, 166).y)
     await expect(page.locator('.inspector-title')).toHaveCount(0)
 
     await page.mouse.dblclick(at(110, 452).x, at(110, 452).y)

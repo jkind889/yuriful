@@ -11,6 +11,7 @@ import { isBlankTextDoc } from '../textDoc.ts'
 import { DOC_VERSION } from '../types.ts'
 import type { BoardDoc, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
 import type { Point, Rect, Size } from '../viewport.ts'
+import { wiresWithout } from '../wires.ts'
 import { TURNED_FIT_TRIES, cornerFor, fitPicture, fitSideCaption, fitsTurned, isTurned, scaledText, turnedHeight, turnedWidth } from '../layoutFit.ts'
 import type { Sizer } from './placement.ts'
 import { copyJson, newCaption, withWords } from './shared.ts'
@@ -641,16 +642,24 @@ export class Scene {
   remove(id: string): string | null {
     const rec = this.object(id)
     if (!rec) return 'It is already gone.'
+    const gone = new Set<string>()
     this.objects = this.objects.flatMap((x) => {
-      if (x.id === id) return []
-      if (rec.type !== 'image' || x.type !== 'text' || x.captionOf !== id) return [x]
-      if (!x.locked) return []
+      const caption = rec.type === 'image' && x.type === 'text' && x.captionOf === id
+      if (x.id === id || (caption && !x.locked)) {
+        gone.add(x.id)
+        return []
+      }
+      if (!caption) return [x]
       const kept: TextRecord = { ...x }
       delete kept.captionOf
       delete kept.captionSide
       delete kept.captionPosition
       return [kept]
     })
+    // A wire between two cards (X3) goes with either card, as `Editor.removeSelection` does.
+    const wired = this.wires.length
+    const kept = wiresWithout(this.wires, gone)
+    if (kept.length !== wired) this.wires.splice(0, wired, ...kept)
     this.touch(rec.frameId) // the rest close up (M10, Y28)
     return null
   }

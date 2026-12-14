@@ -36,7 +36,7 @@ import { dropMovesNothing, orderAfterDrop } from '../model/frameLayoutDrop.ts'
 import { readingOrderOf } from '../model/reading/order.ts'
 import { DEFAULT_COLUMNS, FrameArranger, MAX_COLUMNS, MIN_COLUMNS, arrangedLayout, arrangedLayoutOf, layoutFrameOf, showsAllColumns, takesSpan } from './frameArrange.ts'
 import type { ArrangedLayout, LayoutPreview, Standing } from './frameArrange.ts'
-import { FRAME_EDGES, draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, portPosition, pruneWires, sameWireEndpoints, wireCurve } from '../model/wires.ts'
+import { FRAME_EDGES, cardNameOf, draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, portPosition, pruneWires, sameWireEndpoints, wireCurve, wiresWithout } from '../model/wires.ts'
 import { collectFrameDestinations } from '../model/frameDestinations.ts'
 import type { FrameDestination } from '../model/frameDestinations.ts'
 import { frameTourPath } from '../model/frameTour.ts'
@@ -102,7 +102,6 @@ import type { WheelOwner } from './wheelGesture.ts'
 import { FeedbackLayer } from './feedbackLayer.ts'
 import { FrameCanvas } from './FrameCanvas.ts'
 import { frameOverlay, hitsFrameOverlay } from './frameLayer.ts'
-import type { FrameOverlay } from './frameLayer.ts'
 import { drawFrameWires, drawWireControls } from './wireLayer.ts'
 import type { DrawnDraftWire, DrawnPortFrame, DrawnWire } from './wireLayer.ts'
 import type { AssetSource } from './assets.ts'
@@ -161,6 +160,9 @@ import type { NoteCard } from './noteSync.ts'
 import { NoteBadgeOverlay } from './noteBadges.ts'
 import { extraNoteCards, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
 import { foldCase } from '../model/vaultNames.ts'
+import { followWikiCard, followWikiLinks, frameRenames, noteRename, wikiBoard, type WikiBoard } from '../model/wikiIndex.ts'
+import type { WikiRename, WikiTarget } from '../model/wikiLinks.ts'
+import { wikiTargetAt } from './wikiHit.ts'
 import type { BoardState } from '../model/ops.ts'
 import type { LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
 import { NOTHING_DECIDED, NO_PROPOSALS, PendingProposals } from './pendingProposals.ts'
@@ -405,7 +407,7 @@ interface Gesture {
    * coordinates.
    */
   draft?: { start: Point; end: Point; tool?: 'text' }
-  /** A visual frame wire being dragged from a frame edge to another frame. */
+  /** A visual wire being dragged from a frame's edge to another frame, or from a card's edge to another card (X3). */
   wire?: {
     fromFrameId: string
     fromEdge: FrameEdge
@@ -559,6 +561,23 @@ function clipboardImageFiles(data: DataTransfer): File[] {
 
 /** A Frame- or Text-tool press that moves less than this many screen pixels is a click (default-sized frame or text). */
 const DRAFT_CLICK_SLOP = 4
+/** One end a wire can have, in viewport pixels: a frame (with its label) or a card (X3). */
+interface WireEnd {
+  kind: 'frame' | 'card'
+  outline: Box
+  label?: Box
+}
+
+/** Where a wire's end lands: the frame or card `frameId`, at `edge`; `port` when on a connector dot. */
+interface WireTarget {
+  frameId: string
+  edge: FrameEdge
+  kind: WireEnd['kind']
+  port: boolean
+  /** A frame hit only by the inside of its outline. */
+  interior?: true
+}
+
 /** Minimum screen-pixel drag distance required before a wire gesture snaps or commits (prevents bare clicks on overlapping frames from creating wires). */
 const WIRE_DRAG_SLOP = 6
 /** A Ctrl/Cmd+press on a link in the edited text that moves more than this many screen pixels, at any time before its release, follows nothing. */
@@ -710,6 +729,8 @@ export class Editor {
   private selectedWireId: string | null = null
   private hoveredWireId: string | null = null
   private hoveredPort: { frameId: string; edge: FrameEdge } | null = null
+  /** With the Wire tool, the card the pointer is on, which shows its connector ports (X3). */
+  private hoveredCardId: string | null = null
   /** A primary press on empty canvas over a wire: selects it on release if it did not become a drag/marquee. */
   private wireClickCandidate: { wireId: string; x: number; y: number } | null = null
   /** Slice 7: the board's proposals and the layer that draws them, on a board kept in a folder; null on the browser's own storage (T29). */
@@ -1073,6 +1094,7 @@ export class Editor {
     this.selectedWireId = null
     this.hoveredWireId = null
     this.hoveredPort = null
+    this.hoveredCardId = null
     this.wireClickCandidate = null
     this.canvas.discardActiveObject()
     this.applyToolState()
@@ -1137,7 +1159,7 @@ export class Editor {
       if (rec) objects.push(rec)
     }
     const frameIds = new Set(frames.map((f) => f.id))
-    const wires = pruneWires(this.wires, frameIds).map((w) => ({ ...w }))
+    const wires = pruneWires(this.wires, frameIds, new Set(objects.map((o) => o.id))).map((w) => ({ ...w }))
     return wires.length > 0 ? { frames, objects, wires } : { frames, objects }
   }
 
@@ -1852,7 +1874,8 @@ export class Editor {
       }
       if (built.length) this.canvas.add(...built)
       const frameIds = new Set(scene.frames.map((f) => f.id))
-      this.wires = pruneWires(scene.wires ?? [], frameIds).map((w) => ({ ...w }))
+      const cardIds = new Set(built.flatMap((o) => (isFrame(o) ? [] : [idOf(o) ?? ''])))
+      this.wires = pruneWires(scene.wires ?? [], frameIds, cardIds).map((w) => ({ ...w }))
       if (this.selectedWireId && (!this.wires.some((w) => w.id === this.selectedWireId) || selected.size > 0)) {
         this.selectedWireId = null
       }
@@ -1961,9 +1984,8 @@ export class Editor {
         this.selectedWireId = null
         return null
       }
-      const names = this.frameNamesById()
-      const fromFrameName = names.get(wire.fromFrameId)
-      const toFrameName = names.get(wire.toFrameId)
+      const fromFrameName = this.wireEndName(wire.fromFrameId)
+      const toFrameName = this.wireEndName(wire.toFrameId)
       if (fromFrameName === undefined || toFrameName === undefined) {
         this.selectedWireId = null
         return null
@@ -2063,6 +2085,19 @@ export class Editor {
       frameLayout: frame ? this.frameLayoutInfo(frame) : null,
       note: this.noteSelection(single, locked),
     }
+  }
+
+  /** The name a wire's end goes by in the selection panel: a frame's name, or a card's (X3). */
+  private wireEndName(id: string): string | undefined {
+    const o = this.canvas.getObjects().find((x) => idOf(x) === id)
+    if (!o) return undefined
+    if (isFrame(o)) return frameNameOf(o) ?? ''
+    const rec = toRecord(o)
+    if (!rec) return undefined
+    if (rec.type !== 'image') return cardNameOf(rec)
+    const caption = this.captionFor(o)
+    const words = caption ? toRecord(caption) : undefined
+    return cardNameOf(rec, words?.type === 'text' && !isBlankTextDoc(words) ? cardNameOf(words) : undefined)
   }
 
   private frameNamesById(): Map<string, string> {
@@ -4285,7 +4320,12 @@ export class Editor {
     if (!active || active instanceof ActiveSelection || !isFrame(active) || isLocked(active)) return null
     const name = normalizeFrameName(raw)
     if (name === frameNameOf(active)) return name
+    const before = this.notes ? this.frameRecords() : []
     setFrameName(active, name)
+    if (this.notes) {
+      const changes = frameRenames(this.state.title, before, this.frameRecords())
+      if (changes.length) this.changeLinkWords(changes, 'local')
+    }
     this.canvas.requestRenderAll()
     this.commit(`frame-name:${idOf(active) ?? ''}`)
     return name
@@ -4382,10 +4422,10 @@ export class Editor {
         // A frame that goes takes every link to it: the words become plain, in the same step (rule L10).
         if (!doomed.has(o) && this.text.isText(o)) this.text.dropLinks(o, (frame) => !deletedFrames.has(frame))
       }
-      // Visual wires attached to deleted frames go in the same undo step.
-      this.wires = this.wires.filter((w) => !deletedFrames.has(w.fromFrameId) && !deletedFrames.has(w.toFrameId))
-      if (this.selectedWireId && !this.wires.some((w) => w.id === this.selectedWireId)) this.selectedWireId = null
     }
+    // Visual wires attached to deleted frames or cards (X3) go in the same undo step.
+    this.wires = wiresWithout(this.wires, new Set([...deletedFrames, ...[...doomed].map((o) => idOf(o) ?? '')]))
+    if (this.selectedWireId && !this.wires.some((w) => w.id === this.selectedWireId)) this.selectedWireId = null
     this.canvas.discardActiveObject()
     this.canvas.remove(...doomed)
     this.canvas.requestRenderAll()
@@ -4405,6 +4445,7 @@ export class Editor {
     this.selectedWireId = null
     this.hoveredWireId = null
     this.hoveredPort = null
+    this.hoveredCardId = null
     this.wireClickCandidate = null
     this.canvas.discardActiveObject()
     this.selectByIds(objs)
@@ -4420,32 +4461,66 @@ export class Editor {
     this.text.setFontSize(size)
   }
 
-  // ---- visual frame wires ---------------------------------------------------------------------
+  // ---- visual wires between frames, and between cards (X3) ------------------------------------
 
   private viewportPointOf(e: MouseEvent): Point {
     const rect = this.host.getBoundingClientRect()
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
   }
 
-  private frameOverlaysById(): Map<string, FrameOverlay> {
-    const map = new Map<string, FrameOverlay>()
+  /** A picture or text (note cards included) a wire can join (X3): on the canvas, shown, with an id. */
+  private isWireCard(o: FabricObject): boolean {
+    return !isFrame(o) && o.visible && (isImage(o) || this.text.isText(o)) && idOf(o) !== undefined
+  }
+
+  /** A card's box in viewport pixels, from its scene-space corners, as a frame's outline is found. */
+  private cardOutline(o: FabricObject): Box {
+    const [zoom = 1, , , , panX = 0, panY = 0] = this.canvas.viewportTransform
+    let left = Infinity
+    let top = Infinity
+    let right = -Infinity
+    let bottom = -Infinity
+    for (const p of o.getCoords()) {
+      left = Math.min(left, p.x)
+      top = Math.min(top, p.y)
+      right = Math.max(right, p.x)
+      bottom = Math.max(bottom, p.y)
+    }
+    return { left: left * zoom + panX, top: top * zoom + panY, width: (right - left) * zoom, height: (bottom - top) * zoom }
+  }
+
+  /** Every end a wire can have, by id: each shown frame (outline and label) and each card (its box). */
+  private wireEndsById(): Map<string, WireEnd> {
+    const map = new Map<string, WireEnd>()
     const vpt = this.canvas.viewportTransform
     for (const o of this.canvas.getObjects()) {
-      if (!isFrame(o) || !o.visible) continue
       const id = idOf(o)
-      if (id) map.set(id, frameOverlay(o, vpt))
+      if (!id) continue
+      if (isFrame(o)) {
+        if (!o.visible) continue
+        const overlay = frameOverlay(o, vpt)
+        map.set(id, { kind: 'frame', outline: overlay.outline, label: overlay.label })
+      } else if (this.isWireCard(o)) map.set(id, { kind: 'card', outline: this.cardOutline(o) })
     }
     return map
   }
 
+  /** What `id` is as a wire's end, as the canvas holds it now: a frame, a card or nothing a wire can join. */
+  private wireEndKind(id: string): WireEnd['kind'] | null {
+    const o = this.canvas.getObjects().find((x) => idOf(x) === id)
+    if (!o) return null
+    if (isFrame(o)) return 'frame'
+    return (isImage(o) || this.text.isText(o)) && !this.text.isBlank(o) ? 'card' : null
+  }
+
   private renderWires(ctx: CanvasRenderingContext2D) {
     if (this.wires.length === 0) return
-    const overlays = this.frameOverlaysById()
+    const ends = this.wireEndsById()
     const drawn: DrawnWire[] = []
     for (const w of this.wires) {
-      const from = overlays.get(w.fromFrameId)
-      const to = overlays.get(w.toFrameId)
-      if (!from || !to) continue
+      const from = ends.get(w.fromFrameId)
+      const to = ends.get(w.toFrameId)
+      if (!from || !to || from.kind !== to.kind) continue
       drawn.push({
         id: w.id,
         curve: wireCurve(from.outline, w.fromEdge, to.outline, w.toEdge),
@@ -4459,15 +4534,15 @@ export class Editor {
 
   private renderWireOverlay(ctx: CanvasRenderingContext2D) {
     if (!this.editable || this.crop || this.state.handActive) return
-    const overlays = this.frameOverlaysById()
     const portFrames: DrawnPortFrame[] = []
     const g = this.gesture
     if (g?.wire) {
       if (!g.wire.dragged) return
-      const from = overlays.get(g.wire.fromFrameId)
+      const ends = this.wireEndsById()
+      const from = ends.get(g.wire.fromFrameId)
       if (!from) return
-      const targetOverlay = g.wire.target ? overlays.get(g.wire.target.frameId) : undefined
-      const target = targetOverlay && g.wire.target ? { box: targetOverlay.outline, edge: g.wire.target.edge } : null
+      const targetEnd = g.wire.target ? ends.get(g.wire.target.frameId) : undefined
+      const target = targetEnd && g.wire.target ? { box: targetEnd.outline, edge: g.wire.target.edge } : null
       const draft: DrawnDraftWire = {
         curve: draftWireCurve(from.outline, g.wire.fromEdge, g.wire.pointer, target),
         snapped: target !== null,
@@ -4479,34 +4554,49 @@ export class Editor {
     }
     if (this.busy) return
     if (this.state.tool === 'wire') {
-      for (const [frameId, overlay] of overlays) {
+      for (const [frameId, end] of this.wireEndsById()) {
+        // Every frame shows its ports; a card shows them while the pointer is on it (X3).
+        if (end.kind === 'card' && frameId !== this.hoveredCardId) continue
         portFrames.push({
           frameId,
-          outline: overlay.outline,
-          label: overlay.label,
+          outline: end.outline,
+          ...(end.label && { label: end.label }),
           hoveredEdge: this.hoveredPort?.frameId === frameId ? this.hoveredPort.edge : null,
         })
       }
     } else if (this.state.tool === 'select') {
-      const active = this.canvas.getActiveObject()
-      if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active)) {
-        const frameId = idOf(active)
-        const overlay = frameId ? overlays.get(frameId) : undefined
-        if (frameId && overlay) {
-          const edges = this.visibleSelectPorts(overlay, this.canvas.getObjects())
-          if (edges.length > 0) {
-            portFrames.push({
-              frameId,
-              outline: overlay.outline,
-              label: overlay.label,
-              edges,
-              hoveredEdge: this.hoveredPort?.frameId === frameId && edges.includes(this.hoveredPort.edge) ? this.hoveredPort.edge : null,
-            })
-          }
+      const source = this.selectedWireSource()
+      if (source) {
+        const edges = this.visibleSelectPorts(source.outline, source.label, this.canvas.getObjects())
+        if (edges.length > 0) {
+          portFrames.push({
+            frameId: source.id,
+            outline: source.outline,
+            ...(source.label && { label: source.label }),
+            edges,
+            hoveredEdge: this.hoveredPort?.frameId === source.id && edges.includes(this.hoveredPort.edge) ? this.hoveredPort.edge : null,
+          })
         }
       }
     }
     drawWireControls(ctx, portFrames, null)
+  }
+
+  /**
+   * The one selected thing that shows connector ports with the Select tool: an unlocked frame, or an
+   * unlocked card that is not being typed into (X3). Null for anything else.
+   */
+  private selectedWireSource(): ({ id: string; obj: FabricObject } & WireEnd) | null {
+    const active = this.canvas.getActiveObject()
+    if (!active || active instanceof ActiveSelection || isLocked(active)) return null
+    const id = idOf(active)
+    if (!id) return null
+    if (isFrame(active)) {
+      const overlay = frameOverlay(active, this.canvas.viewportTransform)
+      return { id, obj: active, kind: 'frame', outline: overlay.outline, label: overlay.label }
+    }
+    if (!this.isWireCard(active) || this.text.isEditing(active) || this.text.isBlank(active)) return null
+    return { id, obj: active, kind: 'card', outline: this.cardOutline(active) }
   }
 
   /**
@@ -4523,32 +4613,34 @@ export class Editor {
     return false
   }
 
-  /** Edges of a selected frame whose connector dots are clear of its label and of any unlocked target beneath them. */
-  private visibleSelectPorts(overlay: FrameOverlay, objs: readonly FabricObject[]): FrameEdge[] {
+  /** Edges of a selected frame or card whose connector dots are clear of its label and of any unlocked target beneath them. */
+  private visibleSelectPorts(outline: Box, label: Box | undefined, objs: readonly FabricObject[]): FrameEdge[] {
     const view = this.getViewport()
-    const l = overlay.label
     return FRAME_EDGES.filter((edge) => {
-      const p = portPosition(overlay.outline, edge)
-      if (p.x >= l.left - 4 && p.x <= l.left + l.width + 4 && p.y >= l.top - 4 && p.y <= l.top + l.height + 4) return false
+      const p = portPosition(outline, edge)
+      if (label && p.x >= label.left - 4 && p.x <= label.left + label.width + 4 && p.y >= label.top - 4 && p.y <= label.top + label.height + 4) return false
       return !this.portBlockedAt(screenToScene(view, p), objs)
     })
   }
 
   private hitWireAt(vp: Point): string | null {
     if (this.wires.length === 0) return null
-    const overlays = this.frameOverlaysById()
+    const ends = this.wireEndsById()
     const curves: Array<{ id: string; curve: ReturnType<typeof wireCurve> }> = []
     for (const w of this.wires) {
-      const from = overlays.get(w.fromFrameId)
-      const to = overlays.get(w.toFrameId)
-      if (!from || !to) continue
+      const from = ends.get(w.fromFrameId)
+      const to = ends.get(w.toFrameId)
+      if (!from || !to || from.kind !== to.kind) continue
       curves.push({ id: w.id, curve: wireCurve(from.outline, w.fromEdge, to.outline, w.toEdge) })
     }
     return hitWire(curves, vp)
   }
 
-  /** Front-most frame under `vp` (port, outline, label or interior), excluding `excludeFrameId`. */
-  private wireTargetAt(vp: Point, excludeFrameId?: string): { frameId: string; edge: FrameEdge } | null {
+  /**
+   * Front-most frame under `vp` (port, outline, label or interior), excluding `excludeFrameId`, with
+   * how it was hit: `interior` when only by the inside of its outline.
+   */
+  private frameWireTargetAt(vp: Point, excludeFrameId?: string): WireTarget | null {
     const vpt = this.canvas.viewportTransform
     const objects = this.canvas.getObjects()
     for (let i = objects.length - 1; i >= 0; i--) {
@@ -4558,12 +4650,46 @@ export class Editor {
       if (!frameId || frameId === excludeFrameId) continue
       const overlay = frameOverlay(obj, vpt)
       const portEdge = hitFramePort(overlay.outline, vp, overlay.label)
-      if (portEdge) return { frameId, edge: portEdge }
-      if (containsPoint(overlay.outline, vp) || hitsFrameOverlay(overlay, vp)) {
-        return { frameId, edge: nearestEdge(overlay.outline, vp) }
-      }
+      if (portEdge) return { frameId, edge: portEdge, kind: 'frame', port: true }
+      if (hitsFrameOverlay(overlay, vp)) return { frameId, edge: nearestEdge(overlay.outline, vp), kind: 'frame', port: false }
+      if (containsPoint(overlay.outline, vp)) return { frameId, edge: nearestEdge(overlay.outline, vp), kind: 'frame', port: false, interior: true }
     }
     return null
+  }
+
+  /**
+   * The card a wire's end is under `vp` (X3), excluding `excludeId`: a port of `portsOf` (the card that
+   * shows its ports), else the front-most card whose box holds the point, at the edge nearest it.
+   */
+  private cardWireTargetAt(vp: Point, excludeId?: string, portsOf?: string | null): WireTarget | null {
+    const objects = this.canvas.getObjects()
+    if (portsOf && portsOf !== excludeId) {
+      const card = objects.find((o) => idOf(o) === portsOf)
+      if (card && this.isWireCard(card)) {
+        const edge = hitFramePort(this.cardOutline(card), vp)
+        if (edge) return { frameId: portsOf, edge, kind: 'card', port: true }
+      }
+    }
+    const point = screenToScene(this.getViewport(), vp)
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const obj = objects[i]!
+      if (!this.isWireCard(obj) || idOf(obj) === excludeId) continue
+      // Empty corners of a turned card's bounding box still belong to whatever is behind it.
+      if (!boxHolds(obj.calcTransformMatrix(), obj.width, obj.height, point)) continue
+      return { frameId: idOf(obj)!, edge: nearestEdge(this.cardOutline(obj), vp), kind: 'card', port: false }
+    }
+    return null
+  }
+
+  /**
+   * What a press or the pointer is on with the Wire tool: a frame's port, label or outline, else a card
+   * (its port while it shows them, or its box), else the inside of a frame. A card inside a frame is
+   * wired as the card; the frame is still wired by its ports, label and outline.
+   */
+  private wireToolTargetAt(vp: Point): WireTarget | null {
+    const frame = this.frameWireTargetAt(vp)
+    if (frame && !frame.interior) return frame
+    return this.cardWireTargetAt(vp, undefined, this.hoveredCardId) ?? frame
   }
 
   /** Front-most visible non-frame object whose box holds `p`, locked or not. */
@@ -4577,16 +4703,16 @@ export class Editor {
   }
 
   /**
-   * Handles a primary press that starts a wire drag (Wire tool on any frame, or Select tool on
-   * a selected unlocked frame's edge connector port) or selects a wire in Wire tool mode.
+   * Handles a primary press that starts a wire drag (Wire tool on any frame or card, or Select tool on
+   * the edge connector port of a selected unlocked frame or card) or selects a wire in Wire tool mode.
    * Returns true when the press was claimed and must not reach Fabric.
    */
   private wirePress(e: MouseEvent): boolean {
     const vp = this.viewportPointOf(e)
     if (this.state.tool === 'wire') {
-      const hit = this.wireTargetAt(vp)
+      const hit = this.wireToolTargetAt(vp)
       if (hit) {
-        this.beginWireDrag(hit.frameId, hit.edge, vp)
+        this.beginWireDrag(hit.frameId, hit.kind, hit.edge, vp)
         return true
       }
       const wireId = this.hitWireAt(vp)
@@ -4602,16 +4728,14 @@ export class Editor {
       return true
     }
     if (this.state.tool === 'select') {
-      const active = this.canvas.getActiveObject()
-      if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) && !this.handleUnder(active, e)) {
-        const frameId = idOf(active)
+      const source = this.selectedWireSource()
+      if (source && !this.handleUnder(source.obj, e)) {
         const objs = this.canvas.getObjects()
         const scenePt = screenToScene(this.getViewport(), vp)
-        if (frameId && !this.portBlockedAt(scenePt, objs)) {
-          const overlay = frameOverlay(active, this.canvas.viewportTransform)
-          const edge = hitFramePort(overlay.outline, vp, overlay.label)
-          if (edge && this.visibleSelectPorts(overlay, objs).includes(edge)) {
-            this.beginWireDrag(frameId, edge, vp)
+        if (!this.portBlockedAt(scenePt, objs)) {
+          const edge = hitFramePort(source.outline, vp, source.label)
+          if (edge && this.visibleSelectPorts(source.outline, source.label, objs).includes(edge)) {
+            this.beginWireDrag(source.id, source.kind, edge, vp)
             return true
           }
         }
@@ -4620,10 +4744,16 @@ export class Editor {
     return false
   }
 
-  private beginWireDrag(fromFrameId: string, fromEdge: FrameEdge, startVp: Point) {
+  /** The end a wire being drawn from a `kind` end snaps to under `vp`: frames join frames, cards cards (X3). */
+  private dragTargetAt(vp: Point, fromId: string, kind: WireEnd['kind']): WireTarget | null {
+    return kind === 'frame' ? this.frameWireTargetAt(vp, fromId) : this.cardWireTargetAt(vp, fromId)
+  }
+
+  private beginWireDrag(fromFrameId: string, fromKind: WireEnd['kind'], fromEdge: FrameEdge, startVp: Point) {
     this.clearFeedback()
     this.wireClickCandidate = null
     this.hoveredPort = null
+    this.hoveredCardId = null
     this.hoveredWireId = null
     const move = (ev: MouseEvent) => {
       if (this.gesture !== g || !g.wire) return
@@ -4637,7 +4767,7 @@ export class Editor {
       if (!g.wire.dragged && Math.hypot(vp.x - startVp.x, vp.y - startVp.y) >= WIRE_DRAG_SLOP) {
         g.wire.dragged = true
       }
-      g.wire.target = g.wire.dragged ? this.wireTargetAt(vp, fromFrameId) : null
+      g.wire.target = g.wire.dragged ? this.dragTargetAt(vp, fromFrameId, fromKind) : null
       this.canvas.requestRenderAll()
     }
     const up = (ev: MouseEvent) => {
@@ -4648,7 +4778,7 @@ export class Editor {
       if (!g.wire.dragged && Math.hypot(vp.x - startVp.x, vp.y - startVp.y) >= WIRE_DRAG_SLOP) {
         g.wire.dragged = true
       }
-      g.wire.target = g.wire.dragged ? this.wireTargetAt(vp, fromFrameId) : null
+      g.wire.target = g.wire.dragged ? this.dragTargetAt(vp, fromFrameId, fromKind) : null
       if (g.wire.dragged && g.wire.target) {
         g.kind = 'settling'
         const id = g.id
@@ -4677,8 +4807,8 @@ export class Editor {
 
   private settleWire(wire: NonNullable<Gesture['wire']>) {
     if (!wire.target || wire.target.frameId === wire.fromFrameId) return
-    const frameIds = new Set(this.frameRecords().map((f) => f.id))
-    if (!frameIds.has(wire.fromFrameId) || !frameIds.has(wire.target.frameId)) return
+    const kind = this.wireEndKind(wire.fromFrameId)
+    if (kind === null || this.wireEndKind(wire.target.frameId) !== kind) return
     const next: FrameWireRecord = {
       id: newId(),
       fromFrameId: wire.fromFrameId,
@@ -4692,9 +4822,10 @@ export class Editor {
 
   private updateWireHover(e: MouseEvent) {
     if (!this.editable || this.busy || this.crop || this.state.handActive) {
-      if (this.hoveredPort || this.hoveredWireId) {
+      if (this.hoveredPort || this.hoveredWireId || this.hoveredCardId) {
         this.hoveredPort = null
         this.hoveredWireId = null
+        this.hoveredCardId = null
         this.canvas.requestRenderAll()
       }
       return
@@ -4702,27 +4833,19 @@ export class Editor {
     const vp = this.viewportPointOf(e)
     let nextPort: { frameId: string; edge: FrameEdge } | null = null
     let nextWire: string | null = null
+    let nextCard: string | null = null
     if (this.state.tool === 'wire') {
-      const overlays = this.frameOverlaysById()
-      for (const [frameId, overlay] of overlays) {
-        const edge = hitFramePort(overlay.outline, vp, overlay.label)
-        if (edge) {
-          nextPort = { frameId, edge }
-          break
-        }
-      }
-      if (!nextPort && !this.wireTargetAt(vp)) nextWire = this.hitWireAt(vp)
+      const hit = this.wireToolTargetAt(vp)
+      if (hit?.port) nextPort = { frameId: hit.frameId, edge: hit.edge }
+      if (hit?.kind === 'card') nextCard = hit.frameId
+      if (!hit) nextWire = this.hitWireAt(vp)
     } else if (this.state.tool === 'select') {
       const objs = this.canvas.getObjects()
       const scenePt = screenToScene(this.getViewport(), vp)
-      const active = this.canvas.getActiveObject()
-      if (active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) && !this.handleUnder(active, e) && !this.portBlockedAt(scenePt, objs)) {
-        const frameId = idOf(active)
-        if (frameId) {
-          const overlay = frameOverlay(active, this.canvas.viewportTransform)
-          const edge = hitFramePort(overlay.outline, vp, overlay.label)
-          if (edge && this.visibleSelectPorts(overlay, objs).includes(edge)) nextPort = { frameId, edge }
-        }
+      const source = this.selectedWireSource()
+      if (source && !this.handleUnder(source.obj, e) && !this.portBlockedAt(scenePt, objs)) {
+        const edge = hitFramePort(source.outline, vp, source.label)
+        if (edge && this.visibleSelectPorts(source.outline, source.label, objs).includes(edge)) nextPort = { frameId: source.id, edge }
       }
       if (!nextPort) {
         if (!this.canvas.frameOverlayAt(objs, new FabricPoint(scenePt.x, scenePt.y), true) && !this.frontContentAt(scenePt)) {
@@ -4732,9 +4855,11 @@ export class Editor {
     }
     const portChanged = this.hoveredPort?.frameId !== nextPort?.frameId || this.hoveredPort?.edge !== nextPort?.edge
     const wireChanged = this.hoveredWireId !== nextWire
-    if (portChanged || wireChanged) {
+    const cardChanged = this.hoveredCardId !== nextCard
+    if (portChanged || wireChanged || cardChanged) {
       this.hoveredPort = nextPort
       this.hoveredWireId = nextWire
+      this.hoveredCardId = nextCard
       if (this.state.tool === 'select') {
         this.canvas.defaultCursor = nextPort ? 'crosshair' : nextWire ? 'pointer' : 'default'
       }
@@ -4742,12 +4867,15 @@ export class Editor {
     }
   }
 
-  /** Creates a visual wire between two frames as one undo step. Returns the wire id, or null if invalid/duplicate. */
+  /**
+   * Creates a visual wire as one undo step: between two frames, or between two cards (X3). Returns the
+   * wire id, or null if invalid (a frame and a card, a missing end, itself) or a duplicate.
+   */
   addWire(fromFrameId: string, fromEdge: FrameEdge, toFrameId: string, toEdge: FrameEdge, opts: { arrow?: boolean } = {}): string | null {
     if (!this.editable || this.busy || fromFrameId === toFrameId) return null
     this.finishEditing()
-    const frameIds = new Set(this.frameRecords().map((f) => f.id))
-    if (!frameIds.has(fromFrameId) || !frameIds.has(toFrameId)) return null
+    const kind = this.wireEndKind(fromFrameId)
+    if (kind === null || this.wireEndKind(toFrameId) !== kind) return null
     const wire: FrameWireRecord = {
       id: newId(),
       fromFrameId,
@@ -4832,6 +4960,15 @@ export class Editor {
   // ---- links to frames ------------------------------------------------------------------------
 
   private linkPicker: (() => void) | null = null
+  private wikiFollower: ((sourceId: string, target: WikiTarget) => void) | null = null
+
+  setWikiFollower(follow: ((sourceId: string, target: WikiTarget) => void) | null) {
+    this.wikiFollower = follow
+  }
+
+  wikiBoard(id: string, file: string): WikiBoard | null {
+    return this.live ? wikiBoard(id, file, this.state.title, this.history.current) : null
+  }
 
   /** The UI registers how to open the link picker (Ctrl/Cmd+K, or Link to frame…). */
   setLinkPicker(open: (() => void) | null) {
@@ -4854,6 +4991,11 @@ export class Editor {
   private followsLinkClick(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): boolean {
     const clicked = this.linkClicked(opt)
     if (!clicked) return false
+    if ('wiki' in clicked) {
+      this.pressFollowedLink = true
+      queueMicrotask(() => this.wikiFollower?.(clicked.source, clicked.wiki))
+      return true
+    }
     if ('url' in clicked) {
       window.open(clicked.url, '_blank', 'noopener,noreferrer')
       this.pressFollowedLink = true
@@ -4866,7 +5008,7 @@ export class Editor {
     return true
   }
 
-  private linkClicked(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): { frame: string } | { url: string } | null {
+  private linkClicked(opt: { e: Event; target?: FabricObject; transform?: Transform | null; isClick?: boolean }): { frame: string } | { url: string } | { wiki: WikiTarget; source: string } | null {
     const { e, transform } = opt
     if (!(e instanceof MouseEvent) || e.button !== 0 || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !opt.isClick) return null
     if (!this.editable || this.state.tool !== 'select' || this.state.handActive || this.crop) return null
@@ -4879,7 +5021,12 @@ export class Editor {
     const frame = this.text.linkAt(target, e.clientX, e.clientY)
     if (frame) return { frame }
     const url = this.text.webLinkAt(target, e.clientX, e.clientY)
-    return url && isWebUrl(url) ? { url } : null
+    if (url && isWebUrl(url)) return { url }
+    const source = idOf(target)
+    if (!this.wikiFollower || !source) return null
+    const card = this.scene.layer.elementOf(source)
+    const wiki = card && wikiTargetAt(card, e.clientX, e.clientY)
+    return wiki ? { wiki, source } : null
   }
 
   /** Ctrl/Cmd+K: the picker opens when Link to frame… is enabled; otherwise the key does nothing. */
@@ -5130,7 +5277,8 @@ export class Editor {
     const chosen = (rec: Scene['objects'][number]) => taken(rec) && (selected.has(rec.id) || (rec.frameId !== undefined && frameIds.has(rec.frameId)))
     const images = new Set(board.objects.filter((rec) => rec.type === 'image' && chosen(rec)).map((rec) => rec.id))
     const objects = board.objects.filter((rec) => chosen(rec) || (taken(rec) && rec.type === 'text' && rec.captionOf !== undefined && images.has(rec.captionOf)))
-    const wires = (board.wires ?? []).filter((w) => frameIds.has(w.fromFrameId) && frameIds.has(w.toFrameId))
+    // A wire comes along when both its ends do: two copied frames, or two copied cards (X3).
+    const wires = pruneWires(board.wires ?? [], frameIds, new Set(objects.map((rec) => rec.id)))
     return { scene: { frames, objects, ...(wires.length > 0 && { wires }) }, selected }
   }
 
@@ -5233,8 +5381,9 @@ export class Editor {
       for (const [frameId, arrived] of arrivals) this.placeArrivals(frameId, this.canvas.getObjects().filter((o) => arrived.includes(o)), standing.get(frameId)!, pointed)
       if (scene.wires?.length) {
         for (const w of scene.wires) {
-          const fromFrameId = copiedOwners.get(w.fromFrameId)
-          const toFrameId = copiedOwners.get(w.toFrameId)
+          // Frames' copies by `copiedOwners`, cards' (X3) by `copies`: a wire joins two of one kind.
+          const fromFrameId = copiedOwners.get(w.fromFrameId) ?? copies.get(w.fromFrameId)
+          const toFrameId = copiedOwners.get(w.toFrameId) ?? copies.get(w.toFrameId)
           if (!fromFrameId || !toFrameId || fromFrameId === toFrameId) continue
           const copied: FrameWireRecord = {
             id: newId(),
@@ -6332,6 +6481,10 @@ export class Editor {
 
   /** The live link heard of a note (N14, T9). */
   noteEvent(message: LiveNoteMessage) {
+    if (message.type === 'links-renamed') {
+      void this.followRename(message.changes, message.updatedBoards, this.store.isBoard?.(message.source) ?? false)
+      return
+    }
     const heard = this.notes?.heard(message)
     if (heard?.renamed) void this.followNoteRename(heard.renamed.from, heard.renamed.to, heard.renamed.updatedBoards)
   }
@@ -6344,15 +6497,45 @@ export class Editor {
   private async followNoteRename(from: string, to: string, updatedBoards: readonly string[]) {
     if (!this.notes || this.disposed) return
     this.notes.renamed(from, to)
-    if (!this.repointCards(from, to)) return
-    this.syncState()
-    const file = this.store.boardFile?.() ?? null
-    const token = (await this.store.followNoteRename?.(from, to, updatedBoards).catch(() => null)) ?? null
+    const repointed = this.repointCards(from, to)
+    await this.followRename([noteRename(from, to)], updatedBoards, false, { from, to, repointed })
+  }
+
+  /** X2. A frame rename is one undo step for its own board, including plain cards on it.
+   * Note files and references on other boards follow the saved name outside that board's undo. */
+  private changeLinkWords(changes: readonly WikiRename[], scope: 'local' | 'source' | 'foreign'): boolean {
+    const takes = (rec: TextRecord) => rec.text.includes('[[') && (scope === 'foreign' || !!rec.noteFile === (scope === 'source'))
+    let changed = false
+    for (const obj of this.canvas.getObjects()) {
+      if (!this.text.isText(obj)) continue
+      const rec = toRecord(obj)
+      if (rec?.type !== 'text' || !takes(rec)) continue
+      const next = followWikiCard(rec, changes)
+      if (next === rec) continue
+      const blocks = blocksOfText(next)
+      if (this.text.isEditing(obj)) this.text.mergeIntoEdit(obj, blocks)
+      else this.text.showContent(obj, contentOfBlocks(blocks, next))
+      changed = true
+    }
+    if (scope !== 'local') this.mapHistoryTexts(takes, rec => followWikiCard(rec, changes))
+    return changed
+  }
+
+  private async followRename(changes: readonly WikiRename[], updatedBoards: readonly string[], source: boolean, note?: { from: string; to: string; repointed: boolean }) {
     if (this.disposed) return
-    const key = foldCase(from)
-    const follow = (board: BoardState): BoardState => ({ ...board, objects: board.objects.map((o) => (o.type === 'text' && o.noteFile !== undefined && foldCase(o.noteFile) === key ? { ...o, noteFile: to } : o)) })
-    if (token && this.autosaver.adopt(token, follow)) return
-    if (file === null || !updatedBoards.includes(file)) this.autosaver.markDirty()
+    this.notes?.linksRenamed(changes)
+    const words = this.changeLinkWords(changes, source ? 'source' : 'foreign')
+    if (words && !this.busy && !this.crop && this.rearrangeLaidOut()) this.autosaver.markDirty()
+    if (words || note?.repointed) this.syncState()
+    const file = this.store.boardFile?.()
+    if (!file || !updatedBoards.includes(file)) {
+      if (words || note?.repointed) this.autosaver.markDirty()
+      return
+    }
+    // Adopt the revision even if an unsaved edit had just removed the last reference.
+    await this.autosaver.follow(() => note
+      ? this.store.followNoteRename?.(note.from, note.to, updatedBoards)
+      : this.store.followLinkRename?.(changes, updatedBoards), board => followWikiLinks(board, changes))
   }
 
   /** N16, T1: the name Turn into note offers: the text's first line made safe, with " 2" when `notes/` has it. */
@@ -6418,7 +6601,7 @@ export class Editor {
    * one undo step. Gives a sentence when it could not be read. N4.2: a note the board already shows is not
    * placed again: its card is selected and brought into view instead, adding nothing and saving nothing.
    */
-  async placeNote(path: string): Promise<string | null> {
+  async placeNote(path: string, beside?: string): Promise<string | null> {
     const notes = this.notes
     if (!notes || !this.editable) return null
     if (await this.showNoteCard(path)) return null
@@ -6438,9 +6621,29 @@ export class Editor {
     const base: TextRecord = { id: newId(), type: 'text', text: '', fontSize, width: roundPositive(fontSize * 16 + 2 * pad.x), angle: 0, left: 0, top: 0, noteFile: answer.path, ...(surface && { surface }) }
     // An empty file is placed too: its card is where the note's words will go.
     const rec = withBlocks(base, noteDocToBlocks(readNoteMarkdown(answer.content)))
-    notes.adopt(answer.path, answer.content, answer.revision)
-    this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at: this.viewCenterScene() })
+    notes.adopt(answer.path, answer.content, answer.revision, { owned: beside !== undefined })
+    const source = beside ? this.objectById(beside) : undefined
+    const box = source && this.boxOfItem(source)
+    const at = box ? { x: box.right + 24 + rec.width / 2, y: box.top + this.scene.measureRecord(rec).height / 2 } : this.viewCenterScene()
+    const added = this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at })
+    if (!added) return 'Could not put the note on the board. It is available in Add note.'
+    const placed = beside ? this.noteCardOf(answer.path) : null
+    if (placed) this.revealBox(this.boxOfItem(placed))
     return null
+  }
+
+  /** X4. Follow a missing note once. Never overwrite a file that arrived while the link was open. */
+  async createLinkedNote(name: string, sourceId: string): Promise<string | null> {
+    if (!this.notes || !this.editable || this.busy || !this.objectById(sourceId)) return 'Finish editing the board before adding a note.'
+    const refused = noteNameRefusal(noteBaseName(name))
+    if (refused) return refused
+    try {
+      const answer = await this.store.notes!.create(name, '', false)
+      if (!answer.ok) return noteRefusalSentence(answer, name)
+      return await this.placeNote(answer.path, sourceId)
+    } catch {
+      return 'Could not reach Yuriful.'
+    }
   }
 
   /**
@@ -6484,7 +6687,7 @@ export class Editor {
     const to = `${from.slice(0, from.lastIndexOf('/') + 1)}${stem}.md`
     if (to === from) return null
     this.finishEditing()
-    await notes.flush(from)
+    await notes.flush()
     await this.autosaver.flush()
     let answer
     try {

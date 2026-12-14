@@ -35,6 +35,7 @@
  * `<file>` is a board file's whole name (`Moodboard.board.jsonl`), encoded as a path segment. A name
  * that is not a plain board file name is refused with 400 before anything is read.
  */
+import type { WikiRename } from '../model/wikiLinks.ts'
 import type { EntryAuthor } from './boardStore.ts'
 import type { Op } from '../model/ops.ts'
 import type { CompactOp } from '../model/opsCompact.ts'
@@ -320,6 +321,7 @@ export type LiveNoteMessage =
   | { type: 'note-changed'; path: string; revision: string; content: string; mtimeMs: number }
   | { type: 'note-deleted'; path: string }
   | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
+  | { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }
 
 export type LiveServerMessage =
   | { type: 'agents'; agents: Array<{ id: string; name: string }> }

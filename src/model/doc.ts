@@ -5,7 +5,7 @@ import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableText
 import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
 import type { FrameLayout, RowSize } from './frameLayout.ts'
 import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ImagePin, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
-import { isFrameEdge, pruneWires, sameWireEndpoints } from './wires.ts'
+import { isFrameEdge, pruneWires, sameWireEndpoints, wireJoins } from './wires.ts'
 
 export const MIN_ZOOM = 0.05
 export const MAX_ZOOM = 8
@@ -268,14 +268,16 @@ function readDoc(raw: unknown, reading: Reading, keepAllLinks = false, keepScale
   if (!keepScales) dropStrayScales(frames, objects)
 
   const wires: FrameWireRecord[] = []
+  const cardIds = new Set(objects.map((o) => o.id))
   if (raw.version === 4 || (hasFrames && raw.wires !== undefined)) {
     if (!Array.isArray(raw.wires)) return null
     for (const w of raw.wires) {
       const wire = parseWire(w)
       if (!wire || seen.has(wire.id)) return null
       seen.add(wire.id)
-      // A dangling endpoint, self-wire or exact duplicate is dropped leniently, like a dangling owner or text link.
-      if (wire.fromFrameId === wire.toFrameId || !frameIds.has(wire.fromFrameId) || !frameIds.has(wire.toFrameId)) continue
+      // A dangling endpoint, self-wire, a frame joined to a card (X3) or an exact duplicate is dropped
+      // leniently, like a dangling owner or text link.
+      if (wireJoins(wire, frameIds, cardIds) === null) continue
       if (wires.some((existing) => sameWireEndpoints(existing, wire))) continue
       wires.push(wire)
     }
@@ -381,7 +383,8 @@ export function serializeDoc(doc: BoardDoc): StoredDoc {
   const framed = doc.frames.length > 0
   if (!framed) for (const o of objects) delete o.frameId // no frame exists, so there is nothing to own it
   const frameIds = new Set(doc.frames.map((f) => f.id))
-  const wires = framed && doc.wires ? pruneWires(doc.wires, frameIds).map(storableWire) : []
+  // Wires between cards (X3) need no frame: such a board is written as version 4 with `frames: []`.
+  const wires = doc.wires ? pruneWires(doc.wires, frameIds, new Set(objects.map((o) => o.id))).map(storableWire) : []
   const meta = { title: doc.title }
   const tail = { viewport: { ...doc.viewport }, ...(appearance && { appearance }) }
   if (wires.length > 0) return { version: 4, ...meta, frames: doc.frames.map((f) => storable(f)), objects, wires, ...tail }

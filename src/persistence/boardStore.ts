@@ -2,6 +2,7 @@ import { isLoadableDoc, parseDoc, referencedAssetIds, serializeDoc } from '../mo
 import { newId } from '../model/id.ts'
 import type { Op } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset, StoredDoc, Viewport } from '../model/types.ts'
+import type { WikiRename } from '../model/wikiLinks.ts'
 import type { NoteApi } from './noteApi.ts'
 import type { ProposalsApi } from './proposalsClient.ts'
 
@@ -207,6 +208,8 @@ export interface BoardStore {
    * revision as its own and gives it (the next save is then no conflict); otherwise null, and nothing changes.
    */
   followNoteRename?(from: string, to: string, updatedBoards: readonly string[]): Promise<RevisionToken | null>
+  followLinkRename?(changes: readonly WikiRename[], updatedBoards: readonly string[]): Promise<RevisionToken | null>
+  isBoard?(id: string): boolean
 }
 
 const DB_NAME = 'yuriful'

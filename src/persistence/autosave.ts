@@ -71,6 +71,7 @@ export class Autosaver {
   private token: RevisionToken = ABSENT
   private timer: unknown = null
   private inFlight: Promise<void> | null = null
+  private following: Promise<void> | null = null
   /** Something changed after the in-flight save snapshot was taken. */
   private changedWhileSaving = false
   private disabled = false
@@ -129,6 +130,24 @@ export class Autosaver {
     if (board) this.base = { board, revision: token }
     else this.base = token.kind === 'absent' ? { board: { title: DEFAULT_TITLE, frames: [], objects: [] }, revision: token } : null
     this.setStatus(token.kind === 'absent' ? { kind: 'new' } : { kind: 'saved', at: this.now() })
+  }
+
+  /** X2. Keep the next edit behind the revision check for a rename on another board.
+   * The user can keep editing in the meantime. Reads queue behind any earlier save or rename. */
+  async follow(read: () => Promise<RevisionToken | null> | undefined, change: (board: BoardState) => BoardState) {
+    const before = this.following ?? this.inFlight
+    const taking = async () => {
+      if (before) await before
+      if (this.disposed || this.disabled || !this.armed) return
+      const token = await read()?.catch(() => null)
+      if (token) this.adopt(token, change)
+    }
+    const current = this.following = taking()
+    try {
+      await current
+    } finally {
+      if (this.following === current) this.following = null
+    }
   }
 
   /**
@@ -219,6 +238,7 @@ export class Autosaver {
 
   private save(automatic = false): Promise<void> {
     if (!this.armed || this.disabled) return Promise.resolve()
+    if (this.following) return this.following.then(() => this.save(automatic))
     if (this.inFlight) return this.inFlight
     this.inFlight = this.run(automatic).finally(() => {
       this.inFlight = null

@@ -51,6 +51,8 @@ import { DEFAULT_FONT } from '../model/richText.ts'
 import type { BlockNode, FontId, TextRecord } from '../model/types.ts'
 import { blocksToNoteDoc, mergeNoteLines, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, writeNoteMarkdown } from '../model/notes/index.ts'
 import type { NoteDocument } from '../model/notes/index.ts'
+import { rewriteWikiMarkdown, type WikiRename } from '../model/wikiLinks.ts'
+import { textRevision } from '../persistence/sha256.ts'
 import { lcsStringMatches } from '../model/notes/noteMerge.ts'
 import type { NoteApi } from '../persistence/noteApi.ts'
 import type { LiveNoteMessage, NoteRefusal } from '../persistence/vaultApi.ts'
@@ -702,6 +704,21 @@ export class NoteSync {
     // Rule 69: the board stores the new words as the card's last known ones (no history step).
     if (this.host.editable()) this.host.persist()
     this.host.changed()
+  }
+
+  /** X2. The vault has changed only the named targets. Rebase saved Markdown and
+   * the open edit's base the same way. A different disk edit still fails the revision check. */
+  linksRenamed(changes: readonly WikiRename[]) {
+    for (const s of this.notes.values()) {
+      if (s.content === null || s.missing) continue
+      const content = rewriteWikiMarkdown(s.content, changes)
+      if (content !== s.content) {
+        s.content = content
+        s.doc = readNoteMarkdown(content)
+        s.revision = textRevision(content)
+      }
+      if (s.editBase !== null) s.editBase = rewriteWikiMarkdown(s.editBase, changes)
+    }
   }
 
   /** T9: the note `from` is now `to`; what the tab knows of it follows. True when the board had a card of it. */

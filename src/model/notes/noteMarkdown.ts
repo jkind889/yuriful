@@ -67,7 +67,8 @@ const isNoteListStart = (v: unknown): v is number => typeof v === 'number' && Nu
 const OPEN_FONT = /^<span data-font="([^"]+)">$/
 const PURE_COMMENT = /^<!--(?:(?!-->)[\s\S])*-->$/
 
-function parseMdast(source: string): Root {
+/** The note reader's Markdown parse, shared with `src/model/wikiLinks.ts` so both see the same code and HTML. */
+export function parseMdast(source: string): Root {
   return fromMarkdown(source, {
     extensions: [gfmStrikethrough({ singleTilde: false }), gfmTaskListItem(), gfmTable(), gfmFootnote(), frontmatter(['yaml', 'toml'])],
     mdastExtensions: [gfmStrikethroughFromMarkdown(), gfmTaskListItemFromMarkdown(), gfmTableFromMarkdown(), gfmFootnoteFromMarkdown(), frontmatterFromMarkdown(['yaml', 'toml'])],

@@ -55,6 +55,8 @@ import { compactOps, expandOps } from '../src/model/opsCompact.ts'
 import type { CompactOp } from '../src/model/opsCompact.ts'
 import { DEFAULT_TITLE } from '../src/model/types.ts'
 import type { BoardDoc } from '../src/model/types.ts'
+import { followWikiLinks, frameRenames, noteRename } from '../src/model/wikiIndex.ts'
+import type { WikiRename } from '../src/model/wikiLinks.ts'
 import { ensureCompanion } from './imageCompanion.ts'
 import { imageInfo } from './imageInfo.ts'
 import { boardFileName, findImageFile, findImageFiles, foldCase, idPartOf, imageFileName, isNamedAfter, reducedId } from '../src/model/vaultNames.ts'
@@ -226,6 +228,9 @@ type Held = { kind: 'busy' }
 type OtherBoard = { kind: 'other' }
 /** A refusal of a save's kinds that an image, an action or a save can meet alike (not `other-board`, which only a list action meets). */
 type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
+type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRename[] }
+type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
+type DirectAgent = { author: Extract<EntryAuthor, { kind: 'agent' }>; isOpen?: () => boolean }
 
 /** This computer's history of one board. `end` is the board it ends on, worked out when first needed. */
 interface History {
@@ -1505,8 +1510,13 @@ export class Vault {
    * `new` (B4) creates a board file named from the title, with `base: null`; when a file already holds
    * the id of the board sent (B4a, a first save whose answer was lost), it is a save to that file.
    */
-  async save(board: string, req: SaveRequest): Promise<SaveAnswer> {
-    if (board !== NEW_BOARD) return this.forBoard(board, req.id, (slot, cur) => this.saveNow(slot, req, cur))
+  async save(board: string, req: SaveRequest, onLinks?: LinkUpdate): Promise<SaveAnswer> {
+    if (board !== NEW_BOARD) {
+      const answer = await this.forBoard(board, req.id, (slot, cur) => this.saveNow(slot, req, cur, 'check-links'))
+      if (!('changes' in answer)) return answer
+      // Release the single board's queue before joining all of them. The revision is checked again there.
+      return this.serialAllBoards(() => this.saveFrameRename(answer, req, onLinks))
+    }
     if (req.base !== null) return { ok: false, error: 'bad-request', detail: 'A new board is saved expecting no board (base: null).' }
     const first = await this.serialNew(async (): Promise<{ done: SaveAnswer } | { held: string } | { arrived: string }> => {
       const id = typeof req.text === 'string' ? idInText(req.text) : null
@@ -1545,7 +1555,9 @@ export class Vault {
   }
 
   /** A save, to the board of `slot`, or to a new board file when `slot` is null. `known`: the board file as just read in this turn of the slot's line. */
-  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void, agent?: { author: Extract<EntryAuthor, { kind: 'agent' }>; isOpen?: () => boolean }): Promise<SaveAnswer> {
+  private saveNow(slot: Slot, req: SaveRequest, known: Current | undefined, check: 'check-links'): Promise<SaveAnswer | FrameSave>
+  private saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void, agent?: DirectAgent): Promise<SaveAnswer>
+  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: 'check-links' | ((file: string) => void), agent?: DirectAgent): Promise<SaveAnswer | FrameSave> {
     const bad = (detail: string): SaveAnswer => ({ ok: false, error: 'bad-request', detail })
     const mine = Array.isArray(req.mine) ? req.mine.filter(isRev) : []
     if ((req.base !== null && typeof req.base !== 'string') || !isRev(req.rev)) return bad('A save names the revision it expects as a SHA-256 hash.')
@@ -1613,6 +1625,11 @@ export class Vault {
         return bad(`Yuriful could not open ${file}. Check the picture and try again.`)
       }
     }
+    if (onArrived === 'check-links' && slot && cur.kind === 'file' && cur.read.ok) {
+      const before = cur.read.board
+      const changes = frameRenames(before.title, before.frames, board.frames)
+      if (changes.length) return { slot, revision: cur.rev, source: meta.id, changes }
+    }
     await this.step('image')
 
     // Rules 16 and 17: a temporary file beside the board, flushed, then moved over it in one step.
@@ -1662,7 +1679,7 @@ export class Vault {
       const arrived = this.fileHolding(meta.id)
       if (arrived !== null) {
         removeQuietly(temp)
-        if (onArrived) {
+        if (typeof onArrived === 'function') {
           onArrived(arrived)
           return { ok: false, error: 'conflict', outside: true }
         }
@@ -1847,7 +1864,7 @@ export class Vault {
     let updatedBoards: string[] = []
     const renamed = await this.serialAllBoards(() =>
       this.notes.renameNote(from, to, async (fromPath, toPath): Promise<BoardsUpdateResult> => {
-        const followed = await this.repointNoteCards(fromPath, toPath)
+        const followed = await this.rewriteBoards([noteRename(fromPath, toPath)])
         if (!followed.ok) return followed.refusal
         updatedBoards = followed.updated
         return { ok: true }
@@ -1858,67 +1875,88 @@ export class Vault {
     return { ...renamed, revision: read.ok ? read.revision : null, updatedBoards }
   }
 
-  /**
-   * T9, inside `serialAllBoards`: every card whose `noteFile` is `from` (compared as `noteKey` does)
-   * made to name `to`, saved as this computer's save of each board that has one. All the boards are
-   * read before any is written; a write that fails puts the ones already written back.
-   */
-  private async repointNoteCards(from: string, to: string): Promise<{ ok: true; updated: string[] } | { ok: false; refusal: Exclude<BoardsUpdateResult, void | { ok: true }> }> {
-    const key = noteKey(from)
-    const names = (o: BoardState['objects'][number]) => o.type === 'text' && o.noteFile !== undefined && noteKey(o.noteFile) === key
-    const plan: Array<{ slot: Slot; cur: Current & { kind: 'file' }; text: string; ids: Set<string> }> = []
+  /** X2. A frame rename, including Undo or Redo, and its references are a single folder operation. */
+  private async saveFrameRename(plan: FrameSave, req: SaveRequest, notify?: LinkUpdate): Promise<SaveAnswer> {
+    const { slot, revision, source, changes } = plan
+    const current = await this.refresh(slot)
+    if (current.kind === 'busy') return { ok: false, error: 'busy', file: slot.file }
+    if (current.kind !== 'file' || current.rev !== revision) {
+      if (current.kind === 'file' && current.rev === req.rev) return { ok: true, file: slot.file, rev: current.rev }
+      return Vault.GONE
+    }
+    // The initiating tab already changed the frame and the ordinary links on its board.
+    let saved: SaveAnswer | undefined
+    let updatedBoards: string[] = []
+    const result = await this.notes.withFrameLinks(changes, async () => {
+      const boards = await this.rewriteBoards(changes, { slot, save: async () => {
+        saved = await this.saveNow(slot, req, current)
+        return saved
+      } })
+      if (!boards.ok) return boards.refusal
+      updatedBoards = boards.updated
+      return { ok: true }
+    })
+    if (saved) {
+      if (saved.ok) notify?.({ type: 'links-renamed', changes, updatedBoards, source })
+      return saved
+    }
+    if (result && !result.ok && result.error === 'cannot-write') {
+      return { ok: false, error: 'cannot-write', reason: result.reason ?? 'other', place: result.place ?? this.name, code: result.code ?? 'LINK_UPDATE_FAILED' }
+    }
+    return { ok: false, error: 'busy', file: slot.file }
+  }
+
+  /** T9, X2. Work out every affected board before writing. Only the final step saves the
+   * initiating frame. On refusal restore exact originals, never an inverse text replacement
+   * (a link with the new name might already have existed). */
+  private async rewriteBoards(changes: readonly WikiRename[], last?: { slot: Slot; save: () => Promise<SaveAnswer> }): Promise<{ ok: true; updated: string[] } | { ok: false; refusal: Exclude<BoardsUpdateResult, void | { ok: true }> }> {
+    type Step = { slot: Slot; cur: Current & { kind: 'file' }; text: string; rev: string }
+    const plan: Step[] = []
     const held = (file: string) => ({ ok: false as const, refusal: { ok: false as const, error: 'busy' as const, message: `${file} is held by another program.` } })
+    const failed = (file: string) => ({ ok: false as const, refusal: { ok: false as const, error: 'cannot-write' as const, reason: 'other' as const, place: `${this.name}/boards/${file}`, code: 'BOARD_UPDATE_FAILED', message: `${file} cannot be written with the new name.` } })
     for (const file of this.boardFiles()) {
-      // Read without keeping anything first: a board with no card of this note gains no history by it.
+      if (file === last?.slot.file) continue
+      // Look without adding a board with no references to this computer's history.
       const bytes = await readWaiting(path.join(this.boards, file), this.waitMs)
       if (bytes === 'busy') return held(file)
       const looked = bytes === null ? null : readBoardFile(bytes.toString('utf8'))
-      if (!looked?.ok || !looked.board.objects.some(names)) continue // gone, unreadable, newer, or no card of this note
+      if (!looked?.ok || followWikiLinks(looked.board, changes) === looked.board) continue
       const slot = this.slot(file)
       const cur = await this.refresh(slot)
       if (cur.kind === 'busy') return held(file)
-      if (cur.kind === 'none' || !cur.read.ok) continue
+      if (cur.kind !== 'file' || !cur.read.ok) continue
       const { board, meta } = cur.read
-      const ids = new Set(board.objects.filter(names).map((o) => o.id))
-      if (ids.size === 0) continue
-      const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: to } : o)) }, { ...meta, savedBy: this.device })
-      if (text === null) return { ok: false, refusal: { ok: false, error: 'cannot-write', reason: 'other', place: `${this.name}/boards/${file}`, code: 'BOARD_UPDATE_FAILED', message: `${file} cannot be written with the new name.` } }
-      plan.push({ slot, cur, text, ids })
+      const next = followWikiLinks(board, changes)
+      if (next === board) continue
+      const text = writeBoardFile(next, { ...meta, savedBy: this.device })
+      if (text === null) return failed(file)
+      plan.push({ slot, cur, text, rev: sha256(text) })
     }
-    const done: Array<{ slot: Slot; ids: Set<string> }> = []
-    for (const step of plan) {
-      const file = step.slot.file
-      let answer: SaveAnswer
-      try {
-        answer = await this.saveNow(step.slot, { base: step.cur.rev, rev: sha256(step.text), text: step.text }, step.cur)
-      } catch (e) {
-        // Cut short part way: this board may already hold the new name, so it is put back with the others.
-        await this.putNoteCardsBack([...done, { slot: step.slot, ids: step.ids }], from)
-        throw e
+    const done: Step[] = []
+    let complete = false
+    try {
+      for (const step of plan) {
+        done.push(step)
+        const answer = await this.saveNow(step.slot, { base: step.cur.rev, rev: step.rev, text: step.text }, step.cur)
+        if (!answer.ok) {
+          const file = step.slot.file
+          if (answer.error === 'cannot-write') return { ok: false, refusal: { ...answer, message: `${file} cannot be written.` } }
+          return answer.error === 'busy' || answer.error === 'conflict' ? held(file) : failed(file)
+        }
       }
-      if (answer.ok) {
-        done.push({ slot: step.slot, ids: step.ids })
-        continue
-      }
-      await this.putNoteCardsBack(done, from)
-      if (answer.error === 'cannot-write') return { ok: false, refusal: { ...answer, message: `${file} cannot be written.` } }
-      if (answer.error === 'busy' || answer.error === 'conflict') return { ok: false, refusal: { ok: false, error: 'busy', message: `${file} is held or changed while the note was renamed.` } }
-      return { ok: false, refusal: { ok: false, error: 'cannot-write', reason: 'other', place: `${this.name}/boards/${file}`, code: 'BOARD_UPDATE_FAILED', message: `${file} cannot be saved now.` } }
-    }
-    return { ok: true, updated: done.map((d) => d.slot.file) }
-  }
-
-  /** T9, when a rename is refused part way: the cards `repointNoteCards` changed name `from` again, board by board. Best effort. */
-  private async putNoteCardsBack(done: ReadonlyArray<{ slot: Slot; ids: Set<string> }>, from: string): Promise<void> {
-    for (const { slot, ids } of [...done].reverse()) {
-      try {
-        const cur = await this.refresh(slot)
-        if (cur.kind !== 'file' || !cur.read.ok) continue
-        const { board, meta } = cur.read
-        const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: from } : o)) }, { ...meta, savedBy: this.device })
-        if (text !== null) await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text }, cur)
-      } catch (e) {
-        console.error(`Yuriful could not put back the note cards of ${slot.file}:`, e)
+      if (last && !(await last.save()).ok) return failed(last.slot.file)
+      complete = true
+      return { ok: true, updated: plan.map(step => step.slot.file) }
+    } finally {
+      if (!complete) for (const { slot, cur, rev } of done.reverse()) {
+        try {
+          const now = await this.refresh(slot)
+          if (now.kind !== 'file' || now.rev !== rev || !cur.read.ok) continue
+          const text = writeBoardFile(cur.read.board, cur.read.meta)
+          if (text !== null) await this.saveNow(slot, { base: rev, rev: sha256(text), text }, now)
+        } catch (e) {
+          console.error(`Yuriful could not restore links on ${slot.file}:`, e)
+        }
       }
     }
   }

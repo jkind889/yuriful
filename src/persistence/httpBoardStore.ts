@@ -28,7 +28,9 @@ import type { BoardState } from '../model/ops.ts'
 import { compactOps } from '../model/opsCompact.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
 import type { BoardDoc, StoredAsset, Viewport } from '../model/types.ts'
-import { foldCase, imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
+import { followWikiLinks, noteRename } from '../model/wikiIndex.ts'
+import type { WikiRename } from '../model/wikiLinks.ts'
+import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
   BoardConflictError,
   BoardDeletedError,
@@ -216,7 +218,15 @@ export class HttpBoardStore implements BoardStore {
   }
 
   /** T9: see `BoardStore.followNoteRename`. Asks the server for the board file and changes nothing unless it is exactly the expected board. */
-  async followNoteRename(from: string, to: string, updatedBoards: readonly string[]): Promise<RevisionToken | null> {
+  followNoteRename(from: string, to: string, updatedBoards: readonly string[]): Promise<RevisionToken | null> {
+    return this.followLinkRename([noteRename(from, to)], updatedBoards)
+  }
+
+  isBoard(id: string) {
+    return this.boardId === id
+  }
+
+  async followLinkRename(changes: readonly WikiRename[], updatedBoards: readonly string[]): Promise<RevisionToken | null> {
     const file = this.file
     if (file === null || !updatedBoards.includes(file) || !this.last || !this.lastBoard || this.boardId === null || this.pending || this.lost.size > 0) return null
     const before = this.last
@@ -227,8 +237,7 @@ export class HttpBoardStore implements BoardStore {
       return null
     }
     if (answer.state !== 'ok' || this.file !== file || this.last !== before || this.pending || !this.lastBoard) return null
-    const key = foldCase(from)
-    const expected: BoardState = { ...this.lastBoard, objects: this.lastBoard.objects.map((o) => (o.type === 'text' && o.noteFile !== undefined && foldCase(o.noteFile) === key ? { ...o, noteFile: to } : o)) }
+    const expected = followWikiLinks(this.lastBoard, changes)
     const text = writeBoardFile(expected, { origin: this.origin, id: this.boardId, savedBy: answer.device })
     if (text === null || textRevision(text) !== answer.rev) return null
     this.last = { rev: answer.rev, canonical: answer.rev }

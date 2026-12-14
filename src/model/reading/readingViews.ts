@@ -116,11 +116,18 @@ function codeOf(item: ReadingItem): string | undefined {
   }
 }
 
-/** The items that make up the part of `item` (R23): a frame with everything under it, an image with its caption. */
+/**
+ * The items that make up the part of `item` (R23): a frame with everything under it, an image with its
+ * caption. A card brings the wires that leave it for other cards (X3).
+ */
 function partItems(items: readonly ReadingItem[], item: ReadingItem): ReadingItem[] {
   if (item.kind === 'frame') return items.filter((i) => i.frame === item.frame)
-  if (item.kind === 'image') return items.filter((i) => i === item || (i.kind === 'caption' && i.image === item.image))
-  return [item]
+  if (item.kind === 'image') {
+    const caption = items.find((i): i is Extract<ReadingItem, { kind: 'caption' }> => i.kind === 'caption' && i.image === item.image)
+    return items.filter((i) => i === item || i === caption || (i.kind === 'card-wires' && (i.card === item.image || i.card === caption?.caption)))
+  }
+  const card = item.kind === 'text' ? item.text : item.kind === 'caption' ? item.caption : null
+  return card ? items.filter((i) => i === item || (i.kind === 'card-wires' && i.card === card)) : [item]
 }
 
 /**
