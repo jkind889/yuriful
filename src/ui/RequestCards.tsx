@@ -13,6 +13,9 @@ export interface RequestBoard {
   vault?: string
   revision: number
   openProposal(): void
+  versions: { ids: string[]; selection: string[] } | null
+  openVersions(ids: string[]): void
+  closeVersions(): void
 }
 
 type View = ReturnType<Editor['annotationView']>
@@ -71,12 +74,13 @@ export function useRequests(board: RequestBoard | null) {
 
 const when = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-export function Conversation({ card, view, save, disabled, openProposal, pending }: {
+export function Conversation({ card, view, save, disabled, openProposal, openVersions, pending }: {
   card: RequestCard
   view: View
   save: (action: CardAction) => Promise<boolean>
   disabled: boolean
   openProposal(): void
+  openVersions(ids: string[]): void
   pending: boolean
 }) {
   const { id, version, target, question, answer } = card
@@ -163,6 +167,9 @@ export function Conversation({ card, view, save, disabled, openProposal, pending
         {answer && <div className="request-response">
           <small>{answer.agent} · <time dateTime={new Date(answer.at).toISOString()}>{when(answer.at)}</time></small>
           <p>{answer.words}</p>
+          {answer.arrangements && (pending
+            ? <button className="text-btn" onClick={() => openVersions(answer.arrangements!)}>Compare arrangements</button>
+            : <small>Three arrangements proposed</small>)}
           {answer.proposal && (pending ? <button className="text-btn" onClick={() => {
             openProposal()
             requestAnimationFrame(() => {

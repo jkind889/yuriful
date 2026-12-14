@@ -41,6 +41,7 @@ export const OTHER_BOARDS_FILES: readonly string[] = [
   'server/vault.test.ts',
   'server/vaultLoadTogether.test.ts',
   'server/wikiRename.test.ts',
+  'server/boardVersions.test.ts',
 ]
 
 /** Whole files that start a vault and stay in the first shape only, each with why. */

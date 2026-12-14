@@ -621,6 +621,18 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 - Accept and Reject are off on a read-only board, while you crop a picture and while you hold a drag. The panel never takes the focus or changes what is selected when a proposal arrives; when you decide a change with the keyboard, the focus moves to the same button of the next change.
 - **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row or button that has the focus and nothing else, Space ticks a tick box, and Escape only closes the panel. A held key presses once, and the second click of a double-click presses nothing. Words you select in the panel are what Copy takes; otherwise Copy, Cut and Paste act on the board, even after you used the panel.
 
+### Compare versions
+
+On a saved folder board, open **Versions** or choose **View version** on a proposal. The preview shows the whole board with the proposed changes in place. Turn on **Compare** to put the current board or another proposal on the left. Choose a thumbnail to change the right side. Both sides use the same scale. Zoom in and drag either picture to inspect the same detail on both.
+
+**Accept version** applies the changes shown on the right in one Undo step. If some changes are unavailable, the button says how many you can accept. The rest stay in Proposals with their reasons. If the board or proposal changes while you look, **Refresh** before accepting. Closing the view leaves every option open.
+
+For alternatives, select a few cards or a frame and choose **Versions → Ask for 3 arrangements**. You can also ask about the whole board. Try “Give me a quiet grid, a dense collage and a magazine spread.” An agent can pick up the request and reply with three separate proposals. Open **Compare arrangements** under the reply. Accepting one leaves the others for you to decide.
+
+An agent answering that request makes three proposals on the same board with `propose_changes` or `propose`. Pass the three open proposal IDs in order to `answer_request` or in the file for `answer`, for example `{"words":"Three ways to use the cover.","arrangements":["id1","id2","id3"]}`.
+
+Open **History** and drag the slider to see earlier saves on this computer. Use the arrows for one save at a time or **Latest** to jump to the end. You can compare an earlier save with the current board or a proposal.
+
 ## Storage, tabs and older builds
 
 When started with `npm run dev` (without a folder), everything is stored in this browser's IndexedDB, for this origin (`http://localhost:5173` and `http://127.0.0.1:5173` are different origins and have separate boards). Once that board has been copied into a folder, starting with `npm run dev` opens the browser's copy read-only (see [The first copy](#the-first-copy)).
@@ -636,6 +648,7 @@ When started with `npm run dev` (without a folder), everything is stored in this
 
 ### Known limits
 
+- History lets you look back at saved board changes on this computer. It cannot restore a save, rewind a separate note file or recover an image file. A striped box marks a missing picture. Previews leave out the canvas pattern, requests and editing controls.
 - Use the current build to edit boards with wires between cards. Older builds can drop those wires when saving.
 - Use distinct names for frames you link to. A link names a board and a frame, so it can’t distinguish two frames with the same name on one board. Names that contain brackets, `|` or (in a note or board name) `#` don’t round-trip as link targets. Renaming a file outside Yuriful doesn’t rewrite its links.
 

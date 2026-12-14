@@ -224,7 +224,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       read_picture: { board: 'string', labels: 'boolean', width: 'integer' },
       list_proposals: { board: 'string', state: 'string' },
       list_requests: { board: 'string' },
-      answer_request: { proposal: 'string' },
+      answer_request: { proposal: 'string', arrangements: 'array' },
       list_replies: { board: 'string' },
       claim_images: { limit: 'integer' },
       capture: { text: 'string', url: 'string', image: 'string' },
@@ -290,6 +290,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       }
       if (tool.name === 'read_picture') expect(props.width).toMatchObject({ minimum: 256, maximum: 2048 })
       if (tool.name === 'claim_images') expect(props.limit).toMatchObject({ minimum: 1, maximum: 10 })
+      if (tool.name === 'answer_request') expect(props.arrangements).toMatchObject({ items: { type: 'string' } })
       if (tool.name === 'ask_question') {
         expect(props.items).toMatchObject({ items: { type: 'string' } })
         expect(props.choices).toMatchObject({ items: { type: 'string' } })

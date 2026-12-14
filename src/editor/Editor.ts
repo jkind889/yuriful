@@ -166,9 +166,17 @@ import { wikiTargetAt } from './wikiHit.ts'
 import type { BoardState } from '../model/ops.ts'
 import type { LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
 import { NOTHING_DECIDED, NO_PROPOSALS, PendingProposals } from './pendingProposals.ts'
-import type { Decided, PendingProposal } from './pendingProposals.ts'
+import type { AcceptPlan, Decided, PendingProposal } from './pendingProposals.ts'
 import { framesAfter, PendingLayer, rowBox } from './pendingLayer.ts'
 export type { Decided, PendingProposal, PendingRow } from './pendingProposals.ts'
+
+/** A preview keeps the same temporary ids through the final comparison with Accept. */
+export interface ProposalVersion {
+  id: string
+  base: BoardState
+  ids: readonly string[]
+  plan: AcceptPlan
+}
 
 export type Tool = 'select' | 'hand' | 'text' | 'frame' | 'wire'
 export type { LayerItem } from './layerList.ts'
@@ -6133,6 +6141,35 @@ export class Editor {
     return this.pending?.proposals() ?? NO_PROPOSALS
   }
 
+  /** One baseline for both sides of a comparison. Never commit a preview to draw it. */
+  versionBoard(): BoardState {
+    return this.proposalBoard().board
+  }
+
+  versionAssets() {
+    return {
+      getImage: (id: string) => this.assets.get(id),
+      bytes: (id: string) => {
+        const stored = this.assets.bytes(id)
+        return stored && new Blob([stored.bytes], { type: stored.type })
+      },
+    }
+  }
+
+  async previewProposal(id: string, base: BoardState): Promise<ProposalVersion | null> {
+    const pending = this.pending
+    if (!pending) return null
+    await pending.settled(id)
+    if (this.disposed || !this.pendingProposals().some(p => p.proposal.id === id)) return null
+    const ids: string[] = []
+    const plan = pending.planAccept(id, undefined, base, () => {
+      const key = newId()
+      ids.push(key)
+      return key
+    })
+    return { id, base, ids, plan }
+  }
+
   /** T30: what the live link's `onProposals` is handed; asks again when `boardFile` is this board's. */
   proposalsChanged(boardFile: string) {
     this.pending?.changedFor(boardFile)
@@ -6149,14 +6186,20 @@ export class Editor {
    * note card are saved as an edit of them by hand is (A23), the selection stays as it was less what a delete
    * removed, and the outcomes are told to Yuriful. Resolves once the board is changed, not when Yuriful answers.
    */
-  async acceptProposal(id: string, rows?: readonly number[]): Promise<Decided> {
+  async acceptProposal(id: string, rows?: readonly number[], shown?: ProposalVersion): Promise<Decided> {
     const pending = this.pending
     if (!pending || !this.canDecide()) return NOTHING_DECIDED
     await pending.settled(id) // T39, T42: the pictures and notes it needs
     if (this.disposed || !this.canDecide()) return NOTHING_DECIDED
     this.finishEditing()
     if (!this.canDecide()) return NOTHING_DECIDED
-    const plan = pending.planAccept(id, rows, this.proposalBoard().board, newId)
+    const base = this.versionBoard()
+    // Remote notes, renames and decisions can arrive while Versions is open.
+    // Re-resolve after all awaits and refuse a different board or set of changes.
+    if (shown && (shown.id !== id || shown.base !== base)) return NOTHING_DECIDED
+    let next = 0
+    const plan = pending.planAccept(id, rows, base, shown ? () => shown.ids[next++] ?? newId() : newId)
+    if (shown && JSON.stringify(plan) !== JSON.stringify(shown.plan)) return NOTHING_DECIDED
     const result = plan.result
     if (!result) return { applied: [], notApplied: plan.notApplied }
     const { frames, objects, wires } = result.board

@@ -21,19 +21,22 @@ export interface RequestCard extends Point {
   target: RequestTarget
   words: string
   claimed?: string
-  answer?: { agent: string; at: number; words: string; proposal?: string }
+  /** The owner asked for three arrangements to compare. */
+  arrangements?: true
+  /** `arrangements` names three of the agent's proposals, each a version to compare. */
+  answer?: { agent: string; at: number; words: string; proposal?: string; arrangements?: string[] }
   question?: { agent: string; choices: string[]; reply?: string }
 }
 
 export type CardAction =
-  | { action: 'create'; target: RequestTarget; words: string; x: number; y: number }
+  | { action: 'create'; target: RequestTarget; words: string; x: number; y: number; arrangements?: true }
   | { action: 'move'; id: string; version: number; x: number; y: number }
   | { action: 'delete'; id: string; version: number }
   | { action: 'choose'; id: string; version: number; choice: string }
 
 export type AgentAction =
   | { action: 'claim'; id: string }
-  | { action: 'answer'; id: string; words: string; proposal?: string }
+  | { action: 'answer'; id: string; words: string; proposal?: string; arrangements?: string[] }
   | { action: 'ask'; items: string[]; words: string; choices: string[] }
 
 export function boundsOfTargets(boxes: Rect[]): Rect | null {

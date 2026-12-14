@@ -7,13 +7,14 @@ import { boxOf } from '../src/model/sizes.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { flushDir, listNames, placeNew, tempPath, writeFlushed } from './files.ts'
 import { previewStem } from './previews.ts'
-import { readProposals } from './proposals.ts'
+import { isPending, readProposals } from './proposals.ts'
 
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9_-]{1,128}$/.test(id)
 const text = (s: unknown, max = 2000): s is string => typeof s === 'string' && !!s.trim() && s.length <= max
 const point = (p: {x:number; y:number}) => Number.isFinite(p.x) && Number.isFinite(p.y)
 const choicesOk = (v: string[]) => Array.isArray(v) && v.length >= 2 && v.length <= 10 && v.every(c => text(c, 200)) && new Set(v.map(c => c.trim())).size === v.length
 const idsOk = (v: string[]) => Array.isArray(v) && v.length && v.every(id => text(id, 512)) && new Set(v).size === v.length
+const threeIds = (v: unknown): v is string[] => Array.isArray(v) && v.length === 3 && v.every(id => text(id, 512)) && new Set(v).size === 3
 
 function validTarget(t: RequestTarget) {
   if (!t || !idsOk(t.ids)) return false
@@ -28,12 +29,13 @@ function readCard(dir: string, file: string): RequestCard {
   const card: RequestCard = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))
   if (!card || !validId(card.id) || file !== card.id + '.json' || !Number.isSafeInteger(card.version) ||
       !Number.isFinite(card.at) || !point(card) || !text(card.words) || !validTarget(card.target) ||
-      (card.claimed !== undefined && !text(card.claimed)) ||
+      (card.claimed !== undefined && !text(card.claimed)) || (card.arrangements !== undefined && card.arrangements !== true) ||
       (card.question !== undefined && (!card.question || !text(card.question.agent) || !choicesOk(card.question.choices) ||
         (card.question.reply !== undefined && !card.question.choices.includes(card.question.reply)))) ||
       (card.answer !== undefined && (!card.answer || !text(card.answer.words, 16000) || !text(card.answer.agent) ||
         !Number.isFinite(card.answer.at) || !Number.isFinite(new Date(card.answer.at).getTime()) ||
-        (card.answer.proposal !== undefined && !text(card.answer.proposal))))) throw Error('Invalid request file')
+        (card.answer.proposal !== undefined && !text(card.answer.proposal)) ||
+        (card.answer.arrangements !== undefined && (!threeIds(card.answer.arrangements) || card.answer.proposal !== undefined))))) throw Error('Invalid request file')
   return card
 }
 
@@ -82,8 +84,10 @@ export function requests(folder: string, board: {id:string; doc:BoardDoc}, agent
       card.question = { agent: agent!, choices: action.choices.map(c => c.trim()) }
     } else {
       if (!point(action)) throw new CardRefusal('Choose a place for the request.')
+      if (action.arrangements !== undefined && action.arrangements !== true) throw new CardRefusal('Ask for three arrangements or none.')
       card.x = action.x
       card.y = action.y
+      if (action.arrangements) card.arrangements = true
     }
     // Leave earlier conversations at this target accessible when a second one arrives.
     const nearby = list(dir).filter(c => Math.abs(c.x - card.x) < 240).sort((a, b) => a.y - b.y)
@@ -112,11 +116,20 @@ export function requests(folder: string, board: {id:string; doc:BoardDoc}, agent
         if (card.claimed && card.claimed !== agent) throw new CardRefusal(card.claimed + ' has claimed this request.')
         if (action.action === 'answer') {
           if (!text(action.words, 16000)) throw new CardRefusal('Give an answer of up to 16,000 characters.')
-          const proposal = action.proposal
-          if (proposal !== undefined && !readProposals(folder, board.id).some(p => p.id === proposal && p.author.name === agent)) {
+          const { proposal, arrangements } = action
+          if (card.arrangements && arrangements === undefined) throw new CardRefusal('This request needs three arrangements. Link all three proposals together.')
+          const own = proposal !== undefined || arrangements !== undefined ? readProposals(folder, board.id).filter(p => p.author.name === agent) : []
+          if (proposal !== undefined && !own.some(p => p.id === proposal)) {
             throw new CardRefusal('Link one of your own proposals on this board.')
           }
-          card.answer = { agent: agent!, words: action.words.trim(), at: Date.now(), ...(proposal && { proposal }) }
+          if (arrangements !== undefined) {
+            if (proposal !== undefined) throw new CardRefusal('Choose either a single proposal or three arrangements.')
+            if (!card.arrangements) throw new CardRefusal('This request asks for one answer. Link a single proposal instead.')
+            if (!threeIds(arrangements) || !arrangements.every(id => own.some(p => p.id === id && isPending(p)))) {
+              throw new CardRefusal('Link three different open proposals of your own on this board.')
+            }
+          }
+          card.answer = { agent: agent!, words: action.words.trim(), at: Date.now(), ...(proposal && { proposal }), ...(arrangements && { arrangements }) }
         }
         card.claimed = agent!
         break

@@ -107,8 +107,8 @@ export const USAGE = [
   '                                  with which agent has claimed each; needs Yuriful running, as all five below',
   '  claim <board> <id>              claim a request, so the owner and other agents see you have it',
   '  answer <board> <id>             answer a request; the words show under it, and the board stays unchanged',
-  '      --file <answer.json>        a JSON file holding { "words", "proposal"? }: proposal is the id of a',
-  '                                  proposal made with propose for this request, which the request links to',
+  '      --file <answer.json>        a JSON object with "words" and an optional "proposal" id',
+  '                                  for three arrangements, give "words" and "arrangements" with three ids',
   '  ask <board>                     pin a question for the owner beside frames or cards; the board stays unchanged',
   '      --file <question.json>      a JSON file holding { "items", "words", "choices" }: items lists ids or',
   '                                  label codes, and choices the answers the owner can choose from',
@@ -418,12 +418,15 @@ function objectIn(file: string, holds: string, shape: string): Record<string, un
 }
 
 /** The words of the answer, and the proposal it links to, in the file `answer` names, as the answer_request tool takes them. */
-function answerIn(file: string): { words: string; proposal?: string } {
-  const shape = 'Write it as a JSON object: { "words": …, "proposal": … }, the proposal left out unless one is linked.'
+function answerIn(file: string): { words: string; proposal?: string; arrangements?: string[] } {
+  const shape = 'Give a JSON object with "words". To link changes, add "proposal" with one id or "arrangements" with three ids.'
   const given = objectIn(file, 'the words of an answer', shape)
   if (typeof given.words !== 'string') throw new Refusal(`${file} needs "words" as a string. ${shape}`)
   if (given.proposal !== undefined && typeof given.proposal !== 'string') throw new Refusal(`${file} needs "proposal" as a string, or none. ${shape}`)
-  return { words: given.words, ...(given.proposal !== undefined && { proposal: given.proposal as string }) }
+  const list = given.arrangements
+  if (list !== undefined && (!Array.isArray(list) || !list.every(id => typeof id === 'string'))) throw new Refusal(`${file} needs "arrangements" as a list of proposal ids, or none. ${shape}`)
+  if (list !== undefined && given.proposal !== undefined) throw new Refusal(`Choose either "proposal" or "arrangements" in ${file}. ${shape}`)
+  return { words: given.words, ...(given.proposal !== undefined && { proposal: given.proposal as string }), ...(list !== undefined && { arrangements: list as string[] }) }
 }
 
 /** The items, words and choices in the file `ask` names, as the ask_question tool takes them. */

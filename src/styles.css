@@ -82,6 +82,39 @@ button:disabled {
   position: relative;
   z-index: 2;
 }
+/* Folder tools need room for the board name, agent and save status together. */
+.header:has(.inbox-toggle) {
+  grid-template-columns: minmax(max-content, 1fr) minmax(90px, 320px) minmax(max-content, 1fr);
+}
+.header:has(.inbox-toggle) :is(.text-btn, .save-status) {
+  white-space: nowrap;
+}
+.header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
+  max-width: min(12vw, 152px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1120px) {
+  .header:has(.inbox-toggle) {
+    grid-template-columns: max-content minmax(90px, 1fr) max-content;
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .header:has(.inbox-toggle) .text-btn { padding-inline: 6px; }
+  .header:has(.inbox-toggle) .save-area { gap: 6px; }
+  .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child { max-width: 96px; }
+}
+@media (max-width: 1024px) {
+  .app:has(.inbox-toggle) { --header-h: 80px; }
+  .header:has(.inbox-toggle) {
+    grid-template-columns: max-content 1fr;
+    row-gap: 0;
+    padding-block: 4px;
+  }
+  .header:has(.inbox-toggle) .save-area { grid-column: 1 / -1; justify-self: stretch; }
+  .header:has(.inbox-toggle) .save-status { margin-left: auto; }
+  .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child { max-width: 144px; }
+}
 .wordmark {
   font-size: 15px;
   font-weight: 650;

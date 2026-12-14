@@ -37,6 +37,11 @@ export default function App() {
   // T53, T54, T64: whether the proposals panel is open, for this page only.
   const [requestBoard, setRequestBoard] = useState<{ id: string; file: string } | null>(null)
   const [requestRevision, setRequestRevision] = useState(0)
+  const [versions, setVersions] = useState<{ ids: string[]; selection: string[] } | null>(null)
+  const openVersions = (ids: string[] = []) => {
+    if (!editor || !requestBoard) return
+    setVersions({ ids, selection: editor.annotationSelection() })
+  }
   const [inboxOpen, setInboxOpen] = useState(false)
   const [proposalsOpen, setProposalsOpen] = useState(false)
   const [focusButton, setFocusButton] = useState(0)
@@ -178,7 +183,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header editor={editor} inbox={{ open: inboxOpen, toggle: () => setInboxOpen(open => !open) }} nameNew={nameNew} folder={folder} agents={agents} waiting={waiting} proposals={folder !== null ? proposals : null} proposalsButton={proposalsButton} />
+      <Header editor={editor} versions={requestBoard ? openVersions : undefined} inbox={{ open: inboxOpen, toggle: () => setInboxOpen(open => !open) }} nameNew={nameNew} folder={folder} agents={agents} waiting={waiting} proposals={folder !== null ? proposals : null} proposalsButton={proposalsButton} />
       <main
         className={`workspace${state?.handActive ? ' is-hand' : ''}`}
         data-board-pattern={style.pattern}
@@ -195,7 +200,7 @@ export default function App() {
           canPlace={state.ready && state.readOnly === null && !state.cropping && !state.gesturing}
           place={place} preview={at => editor?.previewFileDrop(at)}
         />}
-        {editor && <Overlays editor={editor} requests={folder && requestBoard ? { ...requestBoard, ...folder, revision: requestRevision, openProposal: () => setProposalsOpen(true) } : null} proposals={folder !== null && proposalsOpen ? panel : null} />}
+        {editor && <Overlays editor={editor} requests={folder && requestBoard ? { ...requestBoard, ...folder, revision: requestRevision, openProposal: () => setProposalsOpen(true), versions, openVersions, closeVersions: () => setVersions(null) } : null} proposals={folder !== null && proposalsOpen ? panel : null} />}
       </main>
     </div>
   )

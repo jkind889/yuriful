@@ -25,6 +25,7 @@ import { agentName } from './liveHub.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
+import { boardVersions, BoardVersionsError } from './boardVersions.ts'
 import { inboxAction, inboxImage } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
 import { readAgentBoard } from './agentBoards.ts'
@@ -384,6 +385,19 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
     if (pictureInfo(body)?.type !== type) return send(res, 415, { ok: false, error: 'bad-request', detail: `This is not an ${type} picture.` })
     sendPreviewAnswer(res, await vault.putPreview(name, id, frameId, body, revision))
+  } else if (parts.length === 3 && parts[0] === 'boards' && parts[2] === 'versions') {
+    if (!only('GET')) return
+    const file = boardName(parts[1]!, false)
+    if (!file) return
+    const id = url.searchParams.get('id')
+    if (!id) return send(res, 400, { ok: false, detail: 'Open the board again to see its history.' })
+    try {
+      const versions = await boardVersions(vault, file, id)
+      send(res, 200, { ok: true, ...versions })
+    } catch (e) {
+      if (e instanceof BoardVersionsError) return send(res, e.reason === 'gone' ? 404 : 409, { ok: false, detail: e.message })
+      send(res, 500, { ok: false, detail: 'Could not read the saved changes.' })
+    }
   } else if (parts.length === 3 && parts[0] === 'boards' && parts[2] === 'requests') {
     const file = boardName(parts[1]!, false)
     if (!file) return void req.resume()
