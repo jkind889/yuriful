@@ -40,7 +40,7 @@ export interface WikiRename {
 interface Found {
   link: WikiLink
   /** A note: [name]. A frame: [board, name]. */
-  parts: Array<{ start: number; end: number }>
+  parts: Array<{ start: number; end: number; suffix?: string }>
 }
 
 const TOKEN = /\[\[([^[\]\r\n]+)\]\]/g
@@ -96,34 +96,99 @@ export function wikiLinks(text: string): WikiLink[] {
 
 // ---- Markdown ------------------------------------------------------------------------------------
 
-/** The ranges of a Markdown source that hold no links: code (fenced, indented, inline) and raw HTML, comments included. */
-function quietRanges(source: string): Array<[number, number]> {
-  const out: Array<[number, number]> = []
+type Delimiter = { start: number; end: number; partner: number }
+
+/** A matched pair such as the two ** around a word is invisible to the card.
+ * Keep the file offsets so a rename can touch only the name, even across marks. */
+function markdownRanges(source: string) {
+  const quiet: Array<[number, number]> = []
+  const marks: Delimiter[] = []
+  const tags: Array<{ name: string; start: number; end: number }> = []
+  const pair = (start: number, after: number, before: number, end: number) => {
+    marks.push({ start, end: after, partner: before }, { start: before, end, partner: start })
+  }
   type Mdast = { type: string; position?: { start: { offset?: number }; end: { offset?: number } }; children?: Mdast[] }
   const walk = (node: Mdast) => {
-    if (node.type === 'code' || node.type === 'inlineCode' || node.type === 'html') {
-      const s = node.position?.start.offset
-      const e = node.position?.end.offset
-      if (s !== undefined && e !== undefined) out.push([s, e])
-      return
+    const s = node.position?.start.offset
+    const e = node.position?.end.offset
+    if (s !== undefined && e !== undefined) {
+      if (node.type === 'code' || node.type === 'inlineCode') {
+        quiet.push([s, e])
+        return
+      }
+      if (node.type === 'html') {
+        const tag = source.slice(s, e)
+        const open = tags.at(-1)
+        if (tag === '<u>' || /^<span data-font="[^"]+">$/.test(tag)) {
+          tags.push({ name: tag === '<u>' ? 'u' : 'span', start: s, end: e })
+        } else if (open && tag === '</' + open.name + '>') {
+          tags.pop()
+          pair(open.start, open.end, s, e)
+        } else quiet.push([s, e])
+        return
+      }
+      if (node.type === 'emphasis' || node.type === 'strong' || node.type === 'delete') {
+        const after = node.children?.[0]?.position?.start.offset
+        const before = node.children?.at(-1)?.position?.end.offset
+        if (after !== undefined && before !== undefined) pair(s, after, before, e)
+      }
     }
     for (const child of node.children ?? []) walk(child)
   }
   walk(parseMdast(source) as Mdast)
-  return out
+  return { quiet, marks: marks.sort((a, b) => a.start - b.start) }
+}
+
+function formattedTarget(source: string, link: WikiLink, marks: Delimiter[]): Found | null {
+  let visible = ''
+  const positions: number[] = []
+  let at = link.start
+  const copyUntil = (end: number) => {
+    while (at < end) {
+      positions.push(at)
+      visible += source[at++]
+    }
+  }
+  for (const mark of marks) {
+    copyUntil(mark.start)
+    at = mark.end
+  }
+  copyUntil(link.end)
+  const f = scan(visible, true)[0]
+  if (!f) return null
+  const parts = f.parts.map(p => {
+    const start = positions[p.start]!
+    const end = positions[p.end]!
+    // Like spliceRuns, the replacement takes the first letter's formatting.
+    // Keep only delimiters paired with text outside the replaced letters.
+    const suffix = marks.filter(m => start <= m.start && m.start < end && (m.partner < start || m.partner >= end))
+      .map(m => source.slice(m.start, m.end)).join('')
+    return { start, end, suffix }
+  })
+  return { link: { ...link, target: f.link.target }, parts }
 }
 
 function markdownFound(markdown: string): Found[] {
-  const bom = markdown.startsWith('﻿') ? 1 : 0
+  const bom = markdown.startsWith('\uFEFF') ? 1 : 0
   const source = bom ? markdown.slice(1) : markdown
   if (!source.includes('[[')) return []
-  const quiet = quietRanges(source)
-  const found = scan(source, true).filter((f) => !quiet.some(([s, e]) => f.link.start < e && s < f.link.end))
-  if (!bom) return found
-  return found.map((f) => ({
-    link: { ...f.link, start: f.link.start + 1, end: f.link.end + 1 },
-    parts: f.parts.map((p) => ({ start: p.start + 1, end: p.end + 1 })),
-  }))
+  const { quiet, marks } = markdownRanges(source)
+  const found: Found[] = []
+  let at = 0
+  for (const token of scan(source, true)) {
+    const { start, end } = token.link
+    if (quiet.some(([s, e]) => start < e && s < end)) continue
+    while (at < marks.length && marks[at]!.start < start) at++
+    const first = at
+    while (at < marks.length && marks[at]!.start < end) at++
+    const f = first === at ? token : formattedTarget(source, token.link, marks.slice(first, at))
+    if (!f) continue
+    found.push(bom ? {
+      link: { ...f.link, start: start + 1, end: end + 1 },
+      parts: f.parts.map(p => ({ ...p, start: p.start + 1, end: p.end + 1 })),
+    } : f)
+  }
+  return found
 }
 
 /**
@@ -176,7 +241,7 @@ function editsFor(found: readonly Found[], changes: readonly WikiRename[]): Edit
     const from = change.from.kind === 'note' ? [change.from.name] : [change.from.board, change.from.name]
     const to = change.to.kind === 'note' ? [change.to.name] : [change.to.board, change.to.name]
     f.parts.forEach((p, i) => {
-      if (from[i]!.trim() !== to[i]!) edits.push({ start: p.start, end: p.end, text: to[i]! })
+      if (from[i]!.trim() !== to[i]!) edits.push({ start: p.start, end: p.end, text: to[i]! + (p.suffix ?? '') })
     })
   }
   return edits

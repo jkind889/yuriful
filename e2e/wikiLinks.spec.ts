@@ -30,11 +30,11 @@ const card = (page: Page, id: string) => page.locator('.scene-layer [data-id="' 
 const layer = (page: Page, id: string) => page.locator('[data-layer-id="' + id + '"]')
 const field = (page: Page, name: string) => page.getByRole('textbox', { name, exact: true })
 
-async function follow(page: Page, id: string) {
-  const pos = await card(page,id).evaluate(el => {
+async function follow(page: Page, id: string, prefix = '[[') {
+  const pos = await card(page,id).evaluate((el, search) => {
     const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     for (let t = text.nextNode(); t; t = text.nextNode()) {
-      const start = t.textContent?.indexOf('[[') ?? -1
+      const start = t.textContent?.indexOf(search) ?? -1
       if (start < 0) continue
       const range = document.createRange()
       range.setStart(t, start + 2)
@@ -43,7 +43,7 @@ async function follow(page: Page, id: string) {
       return [r.x + r.width / 2, r.y + r.height / 2] as const
     }
     throw Error('No written link')
-  })
+  }, prefix)
   await page.keyboard.down('Control')
   try { await page.mouse.click(...pos) } finally { await page.keyboard.up('Control') }
 }
@@ -51,7 +51,7 @@ async function follow(page: Page, id: string) {
 test('X2 renames follow two open boards, including Undo and the next save on the linked board', async ({browser}, info) => {
   await withBoardsVault(browser, {quickSaves: info}, async ({page, context, vault, errors}) => {
     const dir = vault.folder
-    const raw = '\uFEFF**Paper**  \r\n\r\n[[Pocket]] / [[Studio#Ink]]\r\n'
+    const raw = '\uFEFF**Paper**  \r\n\r\n[[**Pocket**]] / [[Studio#Ink]]\r\n'
     note(dir, 'Pocket', 'Gatefold')
     note(dir, 'Plan', raw)
     const source = put(dir, 'Studio', {
@@ -172,6 +172,66 @@ test('X1, X3, X5 a note links back to the wired card and an unplaced note, then 
     await follow(page, 'proof')
     await waitForBoardReady(page, 'Wall')
     await expect(field(page, 'Name')).toHaveValue('Ink')
+    expect(errors).toEqual([])
+  })
+})
+
+test('X1 a rotated link on the next line never creates the note named on the line above', async ({ browser }, info) => {
+  await withBoardsVault(browser, { quickSaves: info }, async ({ page, vault }) => {
+    note(vault.folder, 'Proof', 'Text')
+    put(vault.folder, 'Plan', { frames: [], objects: [
+      makeText('plan', '[[Pressing notes]]\n[[Proof]]', { left: 180, top: 200, width: 340, angle: 20, fontSize: 20 }),
+      makeText('proof', 'Text', { noteFile: 'Proof.md', left: 540, top: 200 }),
+    ] })
+    await page.goto(vault.url + '/b/Plan')
+    await waitForBoardReady(page, 'Plan')
+    await follow(page, 'plan', '[[Proof')
+    await expect(field(page, 'File')).toHaveValue('Proof')
+    expect(fs.existsSync(notePath(vault.folder, 'Pressing notes'))).toBe(false)
+  })
+})
+
+test('X2 a save already in flight when the other board renames a frame keeps the new words', async ({ browser }, info) => {
+  await withBoardsVault(browser, { quickSaves: info }, async ({ page, context, vault, errors }) => {
+    const read = put(vault.folder, 'Plan', { frames: [], objects: [
+      makeText('plan', 'See [[Studio#Ink]]', { left: 180, top: 200, width: 480 }),
+    ] })
+    put(vault.folder, 'Studio', { frames: [makeFrame('ink', { name: 'Ink', left: 80, top: 120 })], objects: [] })
+    const studio = await context.newPage()
+    await quickBoardSaves({ page: studio }, info)
+    await studio.goto(vault.url + '/b/Studio')
+    await waitForBoardReady(studio, 'Studio')
+    await page.goto(vault.url + '/b/Plan')
+    await waitForBoardReady(page, 'Plan')
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const save = '**/api/boards/Plan.board.jsonl/save'
+    await page.route(save, async route => {
+      await held
+      await route.continue()
+    }, { times: 1 })
+    const sending = page.waitForRequest(save)
+    try {
+      const box = (await card(page, 'plan').boundingBox())!
+      await page.mouse.dblclick(box.x + 20, box.y + 10)
+      await expect(page.locator('.scene-layer [contenteditable="true"].ProseMirror')).toBeVisible()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.insertText(' for the back cover')
+      await page.keyboard.press('Escape')
+      await sending
+      await layer(studio, 'ink').click()
+      await field(studio, 'Name').fill('Foil')
+      await field(studio, 'Name').press('Enter')
+      await expect(card(page, 'plan')).toContainText('Foil')
+    } finally { release() }
+    const words = 'See [[Studio#Foil]] for the back cover'
+    await expect.poll(() => {
+      const item = read().objects[0]
+      return item?.type === 'text' ? item.text : null
+    }).toBe(words)
+    await page.reload()
+    await waitForBoardReady(page, 'Plan')
+    await expect(card(page, 'plan')).toHaveText(words)
     expect(errors).toEqual([])
   })
 })

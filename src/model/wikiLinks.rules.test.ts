@@ -310,6 +310,26 @@ describe('W7: the note writer and round trips', () => {
     }
   })
 
+  it('a name formatted independently of the brackets follows a rename in the file and after reopen', () => {
+    for (const [source, expected] of [
+      ['See [[**Proof**]]', 'See [[**Approval**]]'],
+      ['[[*Pr*oof.md|the cover]]', '[[*Approval*.md|the cover]]'],
+      ['[[Pr**oof**]]', '[[Approval]]'],
+      ['[[P~~roo~~f]]', '[[Approval]]'],
+      ['[[<u>Proof</u>]]', '[[<u>Approval</u>]]'],
+      ['[[Studio#**Ink**|*front*]]', '[[Studio#**Foil**|*front*]]'],
+    ] as const) {
+      const changes = [renameNote('Proof', 'Approval'), renameFrame('Studio', 'Ink', 'Foil')]
+      const block = blocksOfMarkdown(source)
+      const file = write(block)
+      expect(file).toBe(source)
+      const withEdges = (line: string) => '\uFEFF# Before\r\n\r\n' + line + '\r\n\r\n' + '`[[Proof]]`'
+      expect(rewriteWikiMarkdown(withEdges(file), changes)).toBe(withEdges(expected))
+      expect(markdownWikiLinks(expected).map(l => l.target)).toEqual([expected.includes('Foil') ? frame('Studio', 'Foil') : note('Approval')])
+      expect(plainTextOf(blocksOfMarkdown(expected))).toBe(rewriteWikiCard(rich(block), changes).text)
+    }
+  })
+
   it('W7: a note card and its file, both rewritten, read back as the same words', () => {
     const file = '﻿# Plan\r\n\r\n- see [[Pressing notes|plan]] and [[Moodboard#Warm]]\r\n- `[[Pressing notes]]`\r\n'
     const changes = [renameNote('Pressing notes', 'Proof'), renameFrame('Moodboard', 'Warm', 'Hot')]

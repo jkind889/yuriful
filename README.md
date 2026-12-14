@@ -363,7 +363,7 @@ Type `[[Pressing notes]]` on a card, finish editing, then hold Ctrl (Cmd on Mac)
 
 - An existing file without a card offers **Add note here**. A dimmed link means there’s no file yet. Follow it to make an empty note beside the card.
 - Select a note to see **Linked from** in the inspector. Follow an entry to go back to a card or note that refers to it, including a card connected by an incoming wire.
-- Rename a note or frame in Yuriful and the links follow it across cards and Markdown files. A label after `|` stays as written. For instance, renaming Pressing notes to Production changes `[[Pressing notes|check this]]` to `[[Production|check this]]`. Examples in code stay as written.
+- Rename a note or frame in Yuriful and the links follow it across cards and Markdown files. You can bold the name inside the brackets. A label after `|` stays as written. For instance, renaming Pressing notes to Production changes `[[Pressing notes|check this]]` to `[[Production|check this]]`. Examples in code stay as written.
 
 ### Notes
 

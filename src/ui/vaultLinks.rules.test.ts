@@ -96,6 +96,10 @@ describe('Linked from (X5, X3)', () => {
     expect(proof?.places.map((p) => p.id)).toEqual(['c-press', 't-press'])
     expect(proof && sourceDestination(proof, 'B2')).toEqual({ kind: 'here', id: 't-press' })
   })
+  it('the live note supersedes its stale file and other copies after a link is removed', () => {
+    const live = { ...tour, cards: tour.cards.map(c => ({ ...c, links: [] })) }
+    expect(keys('t-proof', 'B2', [live, covers, merch])).not.toContain('note:pressing notes')
+  })
   it('4. an entry for a note on no board offers Add note here', () => {
     const loose = linkSources('c-press', boards, notes, 'B1').find((s) => s.key === 'note:ideas/loose')
     expect(loose && sourceDestination(loose, 'B1')).toEqual({ kind: 'unplaced', path: 'Ideas/Loose.md' })

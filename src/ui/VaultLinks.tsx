@@ -142,11 +142,17 @@ export function linkSources(selected: string, boards: readonly WikiBoard[], note
     if (key === self || out.has(key)) return
     out.set(key, { key, label: c ? c.label : frame!.name, places: [{ board: b, id }] })
   }
+  // A local edit reaches the card before the note file and its indexed copies.
+  // Prefer the live words for that note wherever it appears. Wires stay per board.
+  const liveNotes = new Set(board.cards.flatMap(c => c.noteFile ? [noteKey(c.noteFile)] : []))
   for (const b of boards) {
-    for (const c of b.cards) if (c.links.some(linksHere)) addItem(b, c.id)
+    for (const c of b.cards) {
+      if (b !== board && c.noteFile && liveNotes.has(noteKey(c.noteFile))) continue
+      if (c.links.some(linksHere)) addItem(b, c.id)
+    }
     for (const w of b.wires) if (isReached(b, w.to)) addItem(b, w.from)
   }
-  for (const n of notes) if (n.links.some(linksHere)) addNote(n.path)
+  for (const n of notes) if (!liveNotes.has(noteKey(n.path)) && n.links.some(linksHere)) addNote(n.path)
   const here = (s: LinkSource) => (s.places.some((p) => p.board.id === current) ? 0 : 1)
   return [...out.values()].sort((a, b) => here(a) - here(b) || a.label.localeCompare(b.label))
 }

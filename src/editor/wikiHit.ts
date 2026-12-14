@@ -84,6 +84,24 @@ export function wikiRanges(card: Element): { range: Range; target: WikiTarget }[
  * Only the link's own laid-out boxes count, so the words beside it follow nothing.
  */
 export function wikiTargetAt(card: HTMLElement, x: number, y: number): WikiTarget | null {
+  const transform = card.style.transform
+  if (!transform) return targetInBoxes(card, x, y)
+  const matrix = new DOMMatrixReadOnly(transform)
+  if (!matrix.b && !matrix.c && matrix.a > 0 && matrix.d > 0) return targetInBoxes(card, x, y)
+  // A rotated range's page-aligned box can cover several other lines. Measure
+  // with just the card's translation, mapping the click back through the same
+  // linear transform. The viewport zoom applies equally on both axes.
+  try {
+    card.style.transform = 'translate(' + matrix.e + 'px,' + matrix.f + 'px)'
+    const box = card.getBoundingClientRect()
+    const at = matrix.inverse().transformPoint({ x: x - box.left, y: y - box.top, w: 0 })
+    return targetInBoxes(card, box.left + at.x, box.top + at.y)
+  } finally {
+    card.style.transform = transform
+  }
+}
+
+function targetInBoxes(card: HTMLElement, x: number, y: number): WikiTarget | null {
   for (const { range, target } of wikiRanges(card)) {
     // A document that lays nothing out (jsdom) has no boxes, and so no link under any point.
     if (typeof range.getClientRects !== 'function') return null
