@@ -924,13 +924,12 @@ export class Vault {
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
-  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: string): Promise<ProposalDraftAnswer> {
+  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }): Promise<ProposalDraftAnswer> {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
-    const drafted = draftProposal(this.folder, board, draft, agent, this.now())
+    const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox)
     if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
     try {
-      if (inbox) drafted.proposal.inbox = inbox
       const stored = await this.proposalStore.create(drafted.proposal)
       return stored.ok ? { ok: true, proposal: stored.value } : stored
     } catch (e) {

@@ -220,8 +220,9 @@ The rules are in [the Slice 8 plan](agent-canvas-slice-8-plan.md) (Y1 to Y49). T
 
 - The folder's inbox tray and masonry view share waiting pictures, links and words. Show source and capture time. Save records in `inbox/.captures/`, pictures in `assets/`. Leave file drops in place and import the same name and bytes only once. An unreadable drop must not hide the rest.
 - A URL gets a public preview picture and linked title caption, or a linked title without a picture. Apply the outline fetch limits on every hop. Preserve the link when a preview is unavailable. Keep ordinary words literal.
+- While the full inbox covers the canvas, keep keyboard and clipboard actions there. Escape returns to the tray on a board. Keep pending and unsent words across closing and reopening the tray, including a failed capture alongside a second draft. Warn before leaving the page with unsent words or a pending capture.
 - The centre of a dropped item decides ownership. Insert at the drop point in an arranged frame. The original card id identifies the placement. A live board uses its live contents. Other boards use saved contents. Undo or removal of the last original returns the capture. Redo places it again. A failed board save cannot consume the stored capture.
-- Agents can capture and group directly. Placement on a user board always goes through a single proposal. Rejecting leaves the capture waiting. Acceptance follows the same placement history as a manual drop.
+- Agents can capture and group directly. Placement on a user board always goes through a single proposal. Rejecting leaves the capture waiting. Acceptance follows the same placement history as a manual drop. Keep literal text, including blank lines and indentation, through proposal preview and acceptance.
 
 ## Image descriptions and visual search
 

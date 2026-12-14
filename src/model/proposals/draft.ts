@@ -39,6 +39,8 @@ export type DraftImage = { asset: string; width: number; height: number } | { re
 
 /** Inputs needed to validate an agent's draft against the saved board (rules A2, A4, A5, P12, T2, T4). */
 export interface DraftContext {
+  /** Only the inbox can supply literal words. An agent's own words are Markdown. */
+  literalCapture?: boolean
   board: BoardDoc
   noteWords(file: string): string | null
   images: ReadonlyMap<string, DraftImage>
@@ -333,7 +335,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
     case 'add-text': {
       if (has(raw, 'words') === has(raw, 'note')) refuse('an add-text gives either “words” or “note”.')
       let body: { words: string } | { note: string }
-      if (has(raw, 'words')) body = { words: readWords(r, raw, 'words') }
+      if (has(raw, 'words')) body = { words: ctx.literalCapture ? readString(raw, 'words') : readWords(r, raw, 'words') }
       else {
         const note = readString(raw, 'note')
         if (!isValidNoteFile(note)) refuse(`${quoted(note)} is not a note file under notes/.`)
@@ -892,7 +894,7 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
 export function parseProposal(raw: unknown): Proposal | null {
   try {
     if (!isObj(raw)) return null
-    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items', 'inbox']
+    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items', 'inbox', 'literalCapture']
     if (Object.keys(raw).some((k) => !allowed.includes(k))) return null
     const { v, id, board, author, run, at, reason, base, items } = raw
     if (v !== 1 || !isId(id) || !isId(board) || !isId(run) || !isNum(at) || !isStr(base)) return null
@@ -910,7 +912,9 @@ export function parseProposal(raw: unknown): Proposal | null {
     if (oneChangeProblems(out, storedLook(out)).length > 0) return null
     const { inbox } = raw
     if (inbox !== undefined && (!isCaptureId(inbox) || out.length !== 1 || !['add-image', 'add-text'].includes(out[0]!.kind))) return null
-    return { v: 1, id, board, ...(inbox && { inbox }), author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out }
+    const { literalCapture } = raw
+    if (literalCapture !== undefined && (!inbox || literalCapture !== true || out[0]?.kind !== 'add-text' || !out[0].words?.trim())) return null
+    return { v: 1, id, board, ...(inbox && { inbox }), ...(literalCapture && { literalCapture }), author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out }
   } catch {
     return null
   }

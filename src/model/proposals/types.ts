@@ -165,6 +165,7 @@ export type ProposalItem =
 export interface Proposal {
   /** A proposed inbox placement is exactly one addition. */
   inbox?: string
+  literalCapture?: true
   v: 1
   id: string
   board: string

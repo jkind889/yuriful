@@ -222,10 +222,11 @@ export function decideOutcomes(proposal: Proposal, entries: readonly unknown[], 
 export type Drafted = { ok: true; proposal: Proposal } | { ok: false; refusals: string[] }
 
 /** B1 to B3: the proposal a draft makes on the board `board` at revision `base`, by `agent`, or every sentence that refuses it. Writes nothing. */
-export function draftProposal(folder: string, board: { id: string; rev: string; doc: BoardDoc }, draft: ProposalDraftRequest, agent: string, at: number): Drafted {
-  const read = readDraft(draft.changes, draftContextOf(folder, board.doc, confirmImages(folder, draft.images)))
+export function draftProposal(folder: string, board: { id: string; rev: string; doc: BoardDoc }, draft: ProposalDraftRequest, agent: string, at: number, inbox?: { id: string; literal: boolean }): Drafted {
+  const context = draftContextOf(folder, board.doc, confirmImages(folder, draft.images))
+  const read = readDraft(draft.changes, { ...context, literalCapture: inbox?.literal })
   if (!read.ok) return read
-  const proposal = parseProposal(JSON.parse(JSON.stringify({ v: 1, id: newId(), board: board.id, author: { kind: 'agent', name: agent }, run: draft.run ?? newId(), at, reason: draft.reason, base: board.rev, items: read.items })))
+  const proposal = parseProposal(JSON.parse(JSON.stringify({ v: 1, id: newId(), board: board.id, author: { kind: 'agent', name: agent }, run: draft.run ?? newId(), at, reason: draft.reason, base: board.rev, items: read.items, ...(inbox && { inbox: inbox.id }), ...(inbox?.literal && { literalCapture: true }) })))
   return proposal ? { ok: true, proposal } : { ok: false, refusals: ['This proposal could not be stored in a form Yuriful can read back.'] }
 }
 

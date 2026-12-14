@@ -528,6 +528,8 @@ Yuriful checks that it can open each new picture before saving an agent's work d
 
 Open **Inbox** on a folder board. Save a thought, a picture or a web link while you work. Drag a waiting reference onto the canvas, or into a frame. An arranged frame makes room where you drop it. **Undo** returns the reference to the inbox. **Redo** puts it back on the board. You can also open the full inbox from **All boards**.
 
+The full inbox keeps keyboard shortcuts off the canvas behind it. Press **Escape** to return to the tray. If a capture fails, reopen the tray in the same tab to recover your words. If you started a second draft, choose **Edit** beside the unsent one to switch between them.
+
 Every board in the folder shares this inbox. Drop pictures up to 32 MB, UTF-8 `.txt` or `.md` files or `.url` shortcuts into `inbox/`. Yuriful picks them up when the inbox is read. It leaves your originals there. It remembers each file by name and contents, so replacing it with different contents adds a new capture.
 
 For a web address, including one on its own in a text file, Yuriful requests the public page and its preview picture. The linked page title becomes the picture's caption. With no preview you get just the linked title. If the page is unavailable, the address itself stays clickable.

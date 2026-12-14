@@ -226,7 +226,7 @@ export function BoardList(props: Props) {
           {!props.failed && <button type="button" className="text-btn proposals-button" aria-expanded={inbox} onClick={() => setInbox(open => !open)}>Inbox</button>}
         </div>
       </header>
-      {inbox && <Inbox boardOnly vault={vault} onClose={() => setInbox(false)} canPlace={false} place={async () => 'Open a board to place this.'} />}
+      {!props.failed && <Inbox open={inbox} boardOnly vault={vault} onClose={() => setInbox(false)} canPlace={false} place={async () => 'Open a board to place this.'} />}
       <main className="board-list-page">
         <div className="board-list" ref={pageRef}>
           {!props.failed && props.missing !== undefined && sorted && (

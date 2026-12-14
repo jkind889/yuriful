@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ClipboardEvent as ReactClipboardEvent, DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { captureOf, groupsOf, kindOf, nameOf, refusalOf, safeHref, siteOf, whenOf } from '../model/inbox.ts'
 import type { Capture, InboxGroup, InboxItem } from '../model/inbox.ts'
@@ -11,7 +11,7 @@ import './inbox.css'
  * The inbox (agent canvas Slice 12, rules 77 to 78, I1 and I2 in docs/agent-canvas-spec.md): a tray
  * beside the toolbar, the same whichever board is open, and the inbox board as a full view. It reads
  * `GET /api/inbox` while it is open, captures words, links and pictures, and hands a capture to `place`
- * when it is dragged onto the canvas or placed in the middle of the view. It keeps nothing.
+ * when it is dragged onto the canvas or placed in the middle of the view. Unsent words stay in this tab.
  */
 
 /** How often an open inbox asks again, for captures from files, agents and other devices. */
@@ -156,7 +156,7 @@ function usePictures(items: readonly InboxItem[] | null, vault: string | undefin
 }
 
 /** The waiting captures while the inbox is open: asked again on a return to the tab and every few seconds. */
-function useInboxItems(vault: string | undefined, board?: string) {
+function useInboxItems(revision: number, vault: string | undefined, board?: string) {
   const [items, setItems] = useState<InboxItem[] | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])
   const [failed, setFailed] = useState(false)
@@ -194,29 +194,62 @@ function useInboxItems(vault: string | undefined, board?: string) {
       document.removeEventListener('visibilitychange', back)
       pending.current?.abort()
     }
-  }, [load])
+  }, [load, revision])
 
-  /** A capture just kept, shown at once and confirmed by the next answer. */
-  const add = useCallback((item: InboxItem) => setItems((list) => (list?.some((i) => i.id === item.id) ? list : [item, ...(list ?? [])])), [])
-
-  return { items, warnings, failed, load, add }
+  return { items, warnings, failed }
 }
 
 const isFileDrag = (dt: DataTransfer | null) => !!dt && Array.from(dt.types).includes('Files')
 const isInboxDrag = (dt: DataTransfer | null) => !!dt && Array.from(dt.types).includes(INBOX_DRAG_TYPE) && !isFileDrag(dt)
 
-export function Inbox({ vault, onClose, boardOnly = false, canPlace, place, board, placed, preview }: InboxProps) {
+// Input and pending writes outlive the tray. Polling and picture URLs only live while it is open.
+function useCaptures(vault?: string) {
+  const [draft, setDraft] = useState({ words: '', waiting: [] as string[] })
+  const [revision, setRevision] = useState(0)
+  const [sending, setSending] = useState(0)
+  const [said, setSaid] = useState<string | null>(null)
+  const dirty = !!(draft.words.trim() || draft.waiting.length || sending)
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+
+  const capture = useCallback(async (value: Capture, original?: string) => {
+    setSending(n => n + 1)
+    const answer = await sendCapture(value, vault)
+    setSending(n => n - 1)
+    if ('item' in answer) {
+      setRevision(n => n + 1)
+      return
+    }
+    setSaid(answer.refused)
+    if (original) setDraft(now => now.words
+      ? { ...now, waiting: [...now.waiting, original] }
+      : { ...now, words: original })
+  }, [vault])
+  return { draft, setDraft, revision, sending, said, setSaid, capture }
+}
+
+export function Inbox({ open, ...props }: InboxProps & { open: boolean }) {
+  const captures = useCaptures(props.vault)
+  return open ? <InboxView {...props} captures={captures} /> : null
+}
+
+function InboxView({ vault, onClose, boardOnly = false, canPlace, place, board, placed, preview, captures }: InboxProps & { captures: ReturnType<typeof useCaptures> }) {
   const [chosenView, setView] = useState<'tray' | 'board'>('tray')
   const view = boardOnly ? 'board' : chosenView
-  const { items: all, warnings, failed, load, add } = useInboxItems(vault, board)
+  const { draft: { words, waiting }, setDraft, revision, sending, said, setSaid, capture } = captures
+  const { items: all, warnings, failed } = useInboxItems(revision, vault, board)
   const items = useMemo(() => all?.filter(item => !placed?.has(captureCardId(item.id))) ?? null, [all, placed])
   const pictures = usePictures(items, vault)
   const groups = useMemo(() => groupsOf(items ?? []), [items])
   const count = groups.reduce((n, g) => n + g.items.length, 0)
 
-  const [words, setWords] = useState('')
-  const [sending, setSending] = useState(0)
-  const [said, setSaid] = useState<string | null>(null)
   const [placing, setPlacing] = useState<ReadonlySet<string>>(() => new Set())
   const [dragging, setDragging] = useState<string | null>(null)
   const [fileOver, setFileOver] = useState(false)
@@ -249,7 +282,7 @@ export function Inbox({ vault, onClose, boardOnly = false, canPlace, place, boar
       setView('tray')
       if (document.activeElement instanceof HTMLElement && root.current?.contains(document.activeElement)) document.activeElement.blur()
     } else setSaid(refused)
-  }, [])
+  }, [setSaid])
 
   // I1: a capture dragged onto the canvas is placed where it is dropped. Only this drag type is taken, so the
   // canvas never receives it as an address or words; dropped files stay with the canvas's own drop.
@@ -301,22 +334,6 @@ export function Inbox({ vault, onClose, boardOnly = false, canPlace, place, boar
     }
   }, [dragging])
 
-  const capture = useCallback(
-    async (c: Capture) => {
-      setSending((n) => n + 1)
-      const answer = await sendCapture(c, vault)
-      setSending((n) => n - 1)
-      if ('item' in answer) {
-        add(answer.item)
-        void load()
-        return true
-      }
-      setSaid(answer.refused)
-      return false
-    },
-    [vault, add, load],
-  )
-
   const captureFiles = useCallback(
     async (files: readonly File[]) => {
       setSaid(null)
@@ -338,16 +355,15 @@ export function Inbox({ vault, onClose, boardOnly = false, canPlace, place, boar
       }
       if (refusals.length > 0) setSaid(refusals.join(' '))
     },
-    [capture],
+    [capture, setSaid],
   )
 
-  const submitWords = async () => {
+  const submitWords = () => {
     const c = captureOf(words)
     if (!c) return
     setSaid(null)
-    const kept = words
-    setWords('')
-    if (!(await capture(c))) setWords((now) => (now === '' ? kept : now))
+    setDraft(now => ({ ...now, words: '' }))
+    void capture(c, words)
   }
 
   // Files dropped on the inbox are captured here and never reach the canvas's drop underneath, which listens
@@ -402,6 +418,37 @@ export function Inbox({ vault, onClose, boardOnly = false, canPlace, place, boar
       window.removeEventListener('blur', reset)
     }
   }, [captureFiles, view])
+
+  // When the inbox covers the canvas, a selection underneath it must not receive
+  // Delete or paste. Tab can focus the browser itself, leaving the page body active.
+  useLayoutEffect(() => {
+    const panel = root.current
+    if (!panel || view !== 'board') return
+    const hidden: HTMLElement[] = []
+    for (let el: HTMLElement | null = panel; el && !el.classList.contains('app'); el = el.parentElement) {
+      for (const sibling of el.parentElement?.children ?? []) {
+        if (sibling !== el && sibling instanceof HTMLElement && !sibling.inert) {
+          sibling.setAttribute('inert', '')
+          hidden.push(sibling)
+        }
+      }
+    }
+    panel.focus()
+    const outside = (e: Event) => {
+      if (e.target instanceof Node && panel.contains(e.target)) return
+      e.stopPropagation()
+      if (e instanceof KeyboardEvent && e.key === 'Escape' && !e.isComposing) {
+        if (boardOnly) onClose()
+        else setView('tray')
+      }
+    }
+    const events = ['keydown', 'copy', 'cut', 'paste']
+    for (const event of events) document.addEventListener(event, outside, true)
+    return () => {
+      for (const event of events) document.removeEventListener(event, outside, true)
+      for (const sibling of hidden) sibling.removeAttribute('inert')
+    }
+  }, [view, boardOnly, onClose])
 
   // Keys typed in the inbox stay in it: no canvas shortcut acts on them. Escape steps back: out of words being
   // typed, from the board to the tray, then closed.
@@ -480,6 +527,7 @@ export function Inbox({ vault, onClose, boardOnly = false, canPlace, place, boar
       ref={root}
       className={`inbox inbox-${view}${boardOnly ? ' is-alone' : ''}${fileOver ? ' is-file-over' : ''}`}
       aria-label="Inbox"
+      data-clipboard="own"
       tabIndex={-1}
       onKeyDown={onKeyDown}
       // A press on a button keeps the focus where it was, as on the canvas's own panels, so shortcuts still reach the board.
@@ -517,7 +565,10 @@ export function Inbox({ vault, onClose, boardOnly = false, canPlace, place, boar
           rows={1}
           value={words}
           spellCheck={false}
-          onChange={(e) => setWords(e.target.value)}
+          onChange={(e) => {
+            const value = e.target.value
+            setDraft(now => ({ ...now, words: value }))
+          }}
           onPaste={onPaste}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -553,6 +604,19 @@ export function Inbox({ vault, onClose, boardOnly = false, canPlace, place, boar
       )}
 
       <div className="inbox-body">
+        {waiting.map((text, i) => (
+          <div key={i} className="inbox-recovery">
+            <div><strong>Unsent draft</strong><p>{text}</p></div>
+            <button type="button" className="text-btn" onClick={() => {
+              setDraft(now => {
+                const rest = now.waiting.filter((_, index) => index !== i)
+                if (now.words) rest.push(now.words)
+                return { words: text, waiting: rest }
+              })
+              typed.current?.focus()
+            }}>Edit</button>
+          </div>
+        ))}
         {listed}
         {notes}
       </div>

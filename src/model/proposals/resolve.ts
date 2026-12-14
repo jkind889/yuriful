@@ -5,6 +5,7 @@ import { DEFAULT_FRAME_SCREEN, MIN_FRAME_SIZE } from '../frames.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
 import type { BoardState } from '../ops.ts'
 import { paperPad } from '../paper.ts'
+import { blocksOfText } from '../reading/blocksToMarkdown.ts'
 import { withBlocks } from '../textDoc.ts'
 import type { FrameRecord, ImageRecord, TextRecord } from '../types.ts'
 import type { Point, Rect, Size } from '../viewport.ts'
@@ -267,7 +268,7 @@ function resolveAddText(ctx: Context, item: Extract<ProposalItem, { kind: 'add-t
     }
     blocks = noteDocToBlocks(readNoteMarkdown(typeof fileWords === 'string' ? fileWords : ''))
   } else {
-    blocks = cardBlocks(item.words!, undefined, ctx.scene.frames)
+    blocks = ctx.proposal.literalCapture ? blocksOfText({ text: item.words! }) : cardBlocks(item.words!, undefined, ctx.scene.frames)
   }
   const draft = newText(ctx.newId(), width, blocks, note ? { noteFile: item.note } : {})
   const size = { width: draft.width, height: ctx.scene.measure(draft) }

@@ -190,7 +190,7 @@ export default function App() {
         } as CSSProperties}
       >
         <div ref={host} className="canvas-host" />
-        {inboxOpen && folder && state && <Inbox
+        {folder && state && <Inbox open={inboxOpen}
           vault={folder.vault} onClose={closeInbox} placed={placed} board={requestBoard?.id}
           canPlace={state.ready && state.readOnly === null && !state.cropping && !state.gesturing}
           place={place} preview={at => editor?.previewFileDrop(at)}

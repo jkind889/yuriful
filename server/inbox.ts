@@ -229,7 +229,7 @@ export async function inboxAction(vault: Vault, input: Record<string, unknown>, 
       : [{ kind: 'add-text', words, ...where }],
     ...(item.image && { images: { [id]: item.image } }),
   }
-  const answer = await vault.propose(file, draft, agent, id)
+  const answer = await vault.propose(file, draft, agent, { id, literal: !item.image && !item.url })
   if (!answer.ok) throw Error('refusals' in answer ? answer.refusals.join(' ') : 'detail' in answer ? answer.detail : 'Could not write the proposal.')
   notify(file)
   return { proposal: answer.proposal.id }
