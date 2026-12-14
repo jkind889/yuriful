@@ -636,7 +636,7 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 
 On a saved folder board, open **Versions** or choose **View version** on a proposal. The preview shows the whole board with the proposed changes in place. Turn on **Compare** to put the current board or another proposal on the left. Choose a thumbnail to change the right side. Both sides use the same scale. Zoom in and drag either picture to inspect the same detail on both.
 
-**Accept version** applies the changes shown on the right in one Undo step. If some changes are unavailable, the button says how many you can accept. The rest stay in Proposals with their reasons. If the board or proposal changes while you look, **Refresh** before accepting. Closing the view leaves every option open.
+**Accept version** applies the changes shown on the right in one Undo step. Focus returns to **Versions** so you can press Ctrl+Z or Cmd+Z immediately. If some changes are unavailable, the button says how many you can accept. The rest stay in Proposals with their reasons. If the board or proposal changes while you look, **Refresh** before accepting. Closing the view leaves every option open.
 
 For alternatives, select a few cards or a frame and choose **Versions → Ask for 3 arrangements**. You can also ask about the whole board. Try “Give me a quiet grid, a dense collage and a magazine spread.” An agent can pick up the request and reply with three separate proposals. Open **Compare arrangements** under the reply. Accepting one leaves the others for you to decide.
 
@@ -659,6 +659,7 @@ When started with `npm run dev` (without a folder), everything is stored in this
 
 ### Known limits
 
+- If you hold Space while opening Versions and release it inside, the canvas can stay in pan mode when you return. Tap Space once to drag cards again.
 - History lets you look back at saved board changes on this computer. It cannot restore a save, rewind a separate note file or recover an image file. A striped box marks a missing picture. Previews leave out the canvas pattern, requests and editing controls.
 - Use the current build to edit boards with wires between cards. Older builds can drop those wires when saving.
 - Use distinct names for frames you link to. A link names a board and a frame, so it can’t distinguish two frames with the same name on one board. Names that contain brackets, `|` or (in a note or board name) `#` don’t round-trip as link targets. Renaming a file outside Yuriful doesn’t rewrite its links.

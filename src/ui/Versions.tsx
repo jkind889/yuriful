@@ -25,6 +25,7 @@ const when = (at: number) => new Date(at).toLocaleString(undefined, {
 export function Versions(props: Props) {
   const { board, editor, state, initial } = props
   const dialog = useRef<HTMLDialogElement>(null)
+  const accepted = useRef(false)
   const pending = usePendingProposals(editor)
   const [history, setHistory] = useState(() => !initial.ids.length && !pending.length)
   const [asking, setAsking] = useState(false)
@@ -54,6 +55,9 @@ export function Versions(props: Props) {
     return () => {
       for (const event of events) document.removeEventListener(event, guard, true)
       el.close()
+      // A dialog normally restores the opener. A request card keeps its own
+      // keys, so return to the board’s Versions button after applying a change.
+      if (accepted.current) document.querySelector<HTMLButtonElement>('.versions-toggle')?.focus({ preventScroll: true })
     }
   }, [])
 
@@ -106,6 +110,7 @@ export function Versions(props: Props) {
       <footer><button type="button" className="text-btn" disabled={busy} onClick={close}>Cancel</button>
         <button className="primary-btn" disabled={!canAsk || busy}>{busy ? 'Posting…' : 'Post request'}</button></footer>
     </form> : <Comparison key={edition} {...props} pending={pending} history={history} chosen={chosen}
+      onAccepted={() => { accepted.current = true; board.closeVersions() }}
       applying={busy} setApplying={setBusy} choose={setChosen} refresh={() => refresh(n => n + 1)} />}
   </dialog>, document.body)
 }
@@ -116,11 +121,12 @@ interface ComparisonProps extends Props {
   chosen?: string
   applying: boolean
   setApplying(value: boolean): void
+  onAccepted(): void
   choose(id: string): void
   refresh(): void
 }
 
-function Comparison({ editor, state, board, initial, pending, history, chosen, choose, refresh, applying, setApplying }: ComparisonProps) {
+function Comparison({ editor, state, board, initial, pending, history, chosen, choose, refresh, applying, setApplying, onAccepted }: ComparisonProps) {
   const [views] = useState(() => versionViews(editor, board))
   const [entries, setEntries] = useState<HistoryLine[] | null>(null)
   const [problem, setProblem] = useState('')
@@ -174,7 +180,7 @@ function Comparison({ editor, state, board, initial, pending, history, chosen, c
     setApplying(true)
     try {
       const answer = await editor.acceptProposal(shown.id, undefined, shown)
-      if (answer.applied.length) board.closeVersions()
+      if (answer.applied.length) onAccepted()
       else setNotice('The board or proposal changed. Refresh to see it before accepting.')
     } catch {
       setNotice('Could not accept this version. Refresh to check the board.')

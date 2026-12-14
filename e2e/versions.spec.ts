@@ -7,7 +7,7 @@ import { makeImage, makeText } from '../src/model/reading/reading.testkit.ts'
 import { imageFileName } from '../src/model/vaultNames.ts'
 import { waitForBoardReady, withBoardsVault } from './boardPages.ts'
 import { expect, test } from './fixtures.ts'
-import { pagePixels, pngBuffer, undoButton, redoButton, waitAutosaveQuiet } from './helpers.ts'
+import { pagePixels, pngBuffer, undoButton, waitAutosaveQuiet } from './helpers.ts'
 
 const board = 'Sleeves'
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -100,16 +100,23 @@ test('three arrangements compare independently, the chosen one is a single undo 
 
     await page.getByRole('button', { name: 'Proposals, 3 waiting' }).click()
     await page.locator('section.proposal').filter({ hasText: 'Beneath the photo' }).getByText('View version').click()
-    await button(page, 'Accept version').click()
+    await expect(preview(page)).toBeVisible()
+    expect(await picture(page)).toEqual(first)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Proposals, 3 waiting' }).click()
+    // The reply normally owns its keys. After accepting, Undo belongs to the board.
+    await button(page, 'Compare arrangements').press('Enter')
+    await expect(button(page, 'Accept version')).toBeEnabled()
+    await button(page, 'Accept version').press('Enter')
     await expect(page.getByRole('dialog', { name: 'Versions' })).toHaveCount(0)
     const credit = () => saved().objects.find(o => o.id === 'credit')!
     await expect.poll(() => credit().left).toBe(140)
     expect(credit().top).toBeGreaterThan(390)
     await expect(page.getByRole('button', { name: 'Proposals, 2 waiting' })).toBeVisible()
-    await undoButton(page).click()
+    await page.keyboard.press('Control+z')
     await expect.poll(() => credit().left).toBe(530)
     await expect(undoButton(page)).toBeDisabled()
-    await redoButton(page).click()
+    await page.keyboard.press('Control+Shift+z')
     await expect.poll(() => credit().left).toBe(140)
     // The request and the waiting list arrive independently. Let the reply
     // appear first, then release the list without touching the canvas.
