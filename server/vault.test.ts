@@ -63,10 +63,10 @@ const historyOf = (dir: string) => ownHistory(dir, 'naky')
 const local = (dir: string, ...rest: string[]) => path.join(dir, '.yuriful', 'local', 'naky', ...rest)
 
 describe('opening a folder (rules 2, 6, 6a, 22b)', () => {
-  it('creates a folder that does not exist, with boards/, assets/, this computer’s folder and the .gitignore of rule 6a', async () => {
+  it('creates a folder that does not exist, with boards/, assets/, inbox/, this computer’s folder and the .gitignore of rule 6a', async () => {
     const dir = path.join(folder(), 'new vault')
     const v = await openVault(dir)
-    expect(fs.readdirSync(dir).sort()).toEqual(['.yuriful', 'AGENTS.md', 'assets', 'boards'])
+    expect(fs.readdirSync(dir).sort()).toEqual(['.yuriful', 'AGENTS.md', 'assets', 'boards', 'inbox'])
     expect(fs.readFileSync(path.join(dir, '.yuriful', 'local', '.gitignore'), 'utf8')).toBe('*\n')
     expect(JSON.parse(fs.readFileSync(local(dir, 'state.json'), 'utf8'))).toEqual({ format: 1, device: 'naky' })
     expect(fs.readFileSync(local(dir, 'token'), 'utf8').trim()).toBe(v.token)

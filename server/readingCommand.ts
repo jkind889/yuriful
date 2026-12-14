@@ -11,7 +11,10 @@
  *                                        | requests [<board>] | claim <board> <id> | answer <board> <id> --file <answer.json>
  *                                        | ask <board> --file <question.json> | replies [<board>]
  *                                        | undescribed | claim-images [<limit>] | describe-image <asset> --file <answer.json>
- *                                        | similar <board> <item> | mcp
+ *                                        | similar <board> <item>
+ *                                        | inbox | capture --text <words> | --url <address> | --image <file>
+ *                                        | sort-inbox <id> <group> | propose-capture <id> <board> [--frame <frame>] [--reason <line>]
+ *                                        | mcp
  *
  * Started by `yuriful.mjs`, which loads this file through Vite as `vault.mjs` loads `command.ts`.
  * Node only.
@@ -35,6 +38,9 @@
  * `undescribed`, `claim-images`, `describe-image` and `similar` go through `agentImages.ts`, as the tools
  * `list_undescribed`, `claim_images`, `describe_image` and `find_similar` do (Slice 11, rule 76): they ask
  * the Yuriful running on the folder, by "Command line".
+ * `inbox`, `capture`, `sort-inbox` and `propose-capture` go through `agentInbox.ts`, as the tools
+ * `list_inbox`, `capture`, `sort_inbox` and `propose_capture` do (Slice 12, rules 77 to 78): they ask the
+ * Yuriful running on the folder, by "Command line".
  *
  * `mcp` serves the agent tools (`mcp.ts`) on standard input and output until the input ends, then
  * ends with code 0. A folder that is not Yuriful's is refused first, before a word of the protocol.
@@ -48,6 +54,7 @@ import { createAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
+import { agentInbox, type InboxInput } from './agentInbox.ts'
 import { agentRequest } from './agentRequests.ts'
 import { IMAGE_CLAIM } from './readingTools.ts'
 import { liveContext, livePicture } from './liveReading.ts'
@@ -63,7 +70,8 @@ export const USAGE = [
   'running Yuriful to keep a proposal, which changes no board until the owner accepts it, and create-board asks',
   'it to make a new board. follow-up can edit untouched items on closed agent boards directly. claim, answer and',
   'ask keep their words beside the board and change nothing on it; any change to a board comes as a proposal.',
-  'claim-images and describe-image keep claims and agent descriptions with the images.',
+  'claim-images and describe-image keep claims and agent descriptions with the images. capture, sort-inbox',
+  'and propose-capture work on the inbox, beside the boards; a capture reaches a board only when the owner places it.',
   '',
   '  boards                          every board, most recently changed first',
   '  outline <board>                 a board\'s frames and what each holds',
@@ -112,6 +120,16 @@ export const USAGE = [
   '  describe-image <asset>          give the description of an image you claimed',
   '      --file <answer.json>        a JSON file holding { "description" }',
   '  similar <board> <item>          the pictures on any board that look like that picture, closest first',
+  '  inbox                           the captures waiting in the inbox, each with its id, group, source and time;',
+  '                                  needs Yuriful running, as all three below',
+  '  capture                         save one thing into the inbox:',
+  '      --text <words>              a few words',
+  '      --url <address>             a web page (http or https), kept as its preview picture and title',
+  '      --image <file>              a picture file on this computer, at most 32 MB',
+  '  sort-inbox <id> <group>         put an inbox item in a group on the inbox board; "" takes it out of its group',
+  '  propose-capture <id> <board>    propose placing an inbox item on a board, for the owner to accept or reject',
+  '      --frame <frame>             the frame to place it in: its name, label code or id',
+  '      --reason <line>             one line saying why, at most 200 characters',
   '  mcp                             the same readings as tools over the Model Context Protocol, for an agent\'s client to start',
   '',
   'A board is named by its file or its title. Put a name that holds spaces in quotes.',
@@ -127,7 +145,7 @@ export interface Io {
   output?: Writable
 }
 
-const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'create-board', 'requests', 'claim', 'answer', 'ask', 'replies', 'undescribed', 'claim-images', 'describe-image', 'similar', 'mcp'] as const
+const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'create-board', 'requests', 'claim', 'answer', 'ask', 'replies', 'undescribed', 'claim-images', 'describe-image', 'similar', 'inbox', 'capture', 'sort-inbox', 'propose-capture', 'mcp'] as const
 
 type Asked =
   | Reading
@@ -140,6 +158,12 @@ type Asked =
   | { command: 'create-board'; file: string }
   | RequestAsked
   | ImageAsked
+  | InboxAsked
+
+/** What an inbox command asks for; these go through `agentInbox.ts`. */
+type InboxAsked = { command: 'inbox' | 'capture' | 'sort-inbox' | 'propose-capture'; input: InboxInput }
+
+const isInbox = (asked: Asked): asked is InboxAsked => ['inbox', 'capture', 'sort-inbox', 'propose-capture'].includes(asked.command)
 
 /** What an image command asks for; these go through `agentImages.ts`. */
 type ImageAsked =
@@ -311,6 +335,53 @@ function imageOf(command: ImageAsked['command'], args: readonly string[]): Image
   }
 }
 
+/**
+ * The words after an inbox command: nothing for `inbox`; exactly one of `--text`, `--url` and `--image`
+ * for `capture`; an id and a group (which may be "") for `sort-inbox`; an id, a board and optionally
+ * `--frame` and `--reason` for `propose-capture`.
+ */
+function inboxOf(command: InboxAsked['command'], args: readonly string[]): InboxAsked {
+  const options: Record<string, readonly string[]> = { inbox: [], capture: ['--text', '--url', '--image'], 'sort-inbox': [], 'propose-capture': ['--frame', '--reason'] }
+  const names: string[] = []
+  const given = new Map<string, string>()
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (options[command]!.includes(arg)) {
+      const value = args[++i]
+      if (value === undefined) throw new Refusal(`${arg} needs a value.`)
+      if (given.has(arg)) throw new Refusal(`${command} takes ${arg} once.`)
+      given.set(arg, value)
+    } else if (arg.startsWith('--')) throw new Refusal(`${arg} is not an option of ${command}.`)
+    else names.push(arg)
+  }
+  switch (command) {
+    case 'inbox':
+      if (names.length > 0) throw new Refusal('inbox takes nothing after it.')
+      return { command, input: { action: 'list' } }
+    case 'capture': {
+      if (names.length > 0 || given.size !== 1) throw new Refusal('capture takes exactly one of --text <words>, --url <address> or --image <file>.')
+      const [[option, value]] = [...given] as [[string, string]]
+      if (value.trim() === '') throw new Refusal(`${option} needs a value.`)
+      const input: InboxInput = option === '--text' ? { action: 'capture', text: value } : option === '--url' ? { action: 'capture', url: value } : { action: 'capture', image: value }
+      return { command, input }
+    }
+    case 'sort-inbox':
+      if (names.length === 0 || names[0]!.trim() === '') throw new Refusal('sort-inbox needs the inbox item’s id, as inbox gives it.')
+      if (names.length === 1) throw new Refusal('sort-inbox needs a group: its name, or "" to take the item out of its group.')
+      if (names.length > 2) throw new Refusal('sort-inbox takes an id and one group. Put a name that holds spaces in quotes.')
+      return { command, input: { action: 'sort', id: names[0]!, group: names[1]! } }
+    case 'propose-capture': {
+      if (names.length === 0 || names[0]!.trim() === '') throw new Refusal('propose-capture needs the inbox item’s id, as inbox gives it.')
+      if (names.length === 1 || names[1]!.trim() === '') throw new Refusal('propose-capture needs a board: its file or its title.')
+      if (names.length > 2) throw new Refusal('propose-capture takes an id and one board. Put a name that holds spaces in quotes.')
+      for (const option of ['--frame', '--reason']) if (given.get(option)?.trim() === '') throw new Refusal(`${option} needs a value.`)
+      const frame = given.get('--frame')
+      const reason = given.get('--reason')
+      return { command, input: { action: 'propose', id: names[0]!, board: names[1]!, ...(frame !== undefined && { frame }), ...(reason !== undefined && { reason }) } }
+    }
+  }
+}
+
 /** The JSON in a file a command names; refused when it cannot be read or is not JSON. */
 function jsonIn(file: string, holds: string): unknown {
   let text: string
@@ -415,7 +486,7 @@ function changesIn(file: string): unknown[] {
 function parse(rest: readonly string[]): Asked {
   const [command, ...args] = rest
   if (!(COMMANDS as readonly string[]).includes(command!)) {
-    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar and mcp.`)
+    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar, inbox, capture, sort-inbox, propose-capture and mcp.`)
   }
   const c = command as (typeof COMMANDS)[number]
   if ((c === 'boards' || c === 'mcp' || c === 'live') && args.length > 0) throw new Refusal(`${c} takes nothing after it.`)
@@ -448,6 +519,11 @@ function parse(rest: readonly string[]): Asked {
     case 'describe-image':
     case 'similar':
       return imageOf(c, args)
+    case 'inbox':
+    case 'capture':
+    case 'sort-inbox':
+    case 'propose-capture':
+      return inboxOf(c, args)
     case 'outline':
       return { command: c, board: args[0]! }
     case 'read':
@@ -516,10 +592,12 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     return 0
   }
 
-  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'create-board' || isRequest(asked) || isImage(asked)) {
+  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'create-board' || isRequest(asked) || isImage(asked) || isInbox(asked)) {
     let result
     try {
-      result = isImage(asked)
+      result = isInbox(asked)
+        ? await agentInbox(given!, asked.input, { agent: 'Command line' })
+        : isImage(asked)
         ? await agentImages(given!, imageInput(asked), { agent: 'Command line' })
         : isRequest(asked)
         ? await agentRequest(given!, requestInput(asked), { agent: 'Command line' })

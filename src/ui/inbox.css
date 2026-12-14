@@ -1,0 +1,417 @@
+/* The inbox (Slice 12): a tray beside the toolbar, and the inbox board as a full view of the workspace. */
+.inbox {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.inbox:focus {
+  outline: none;
+}
+.inbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Just right of the toolbar, clear of the history controls under it. Under the canvas panels (z-index 5), so
+   the toolbar's tips still show over it. */
+.inbox-tray {
+  z-index: 4;
+  left: 68px;
+  top: 16px;
+  bottom: 96px;
+  width: 296px;
+  max-width: calc(100% - 340px);
+  min-width: 220px;
+}
+
+/* The inbox board covers the workspace; on the board list it covers the page. */
+.inbox-board {
+  z-index: 30;
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg);
+}
+.inbox-board.is-alone {
+  position: fixed;
+}
+
+.inbox-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+}
+.inbox-board .inbox-head {
+  padding: 14px 20px 10px 24px;
+}
+.inbox-title {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+}
+.inbox-board .inbox-title {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.inbox-count {
+  color: var(--muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.inbox-switch {
+  flex: none;
+}
+
+/* The capture box: words grow to four lines, then scroll. */
+.inbox-capture {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 0 8px 8px;
+  padding: 3px 3px 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.inbox-capture:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.inbox-board .inbox-capture {
+  width: min(560px, calc(100% - 48px));
+  margin: 0 24px 14px;
+}
+.inbox-words {
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  max-height: 84px;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 16px;
+  color: var(--text);
+  resize: none;
+  field-sizing: content;
+}
+.inbox-words:focus {
+  outline: none;
+}
+.inbox-words::placeholder {
+  color: var(--muted);
+}
+.inbox-pick {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+}
+.inbox-pick svg {
+  width: 16px;
+  height: 16px;
+}
+.inbox-add {
+  flex: none;
+}
+.inbox-add:disabled {
+  color: #aab0c0;
+  background: var(--surface);
+}
+
+.inbox-said,
+.inbox-quiet,
+.inbox-empty {
+  margin: 0 12px 8px;
+  font-size: 12px;
+}
+.inbox-said {
+  color: var(--danger);
+}
+.inbox-quiet {
+  color: var(--muted);
+}
+.inbox-empty {
+  padding: 18px 0;
+  color: var(--muted);
+  text-align: center;
+}
+.inbox-board .inbox-said,
+.inbox-board .inbox-quiet,
+.inbox-board .inbox-empty {
+  margin-left: 24px;
+  margin-right: 24px;
+}
+
+.inbox-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+  border-top: 1px solid var(--border);
+}
+.inbox-tray .inbox-body {
+  padding-top: 8px;
+}
+.inbox-board .inbox-body {
+  padding: 16px 24px 32px;
+}
+
+/* Groups: the captures not sorted, then each frame of the inbox board, named as on a board. */
+.inbox-group + .inbox-group {
+  margin-top: 12px;
+}
+.inbox-group.is-frame {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+}
+.inbox-board .inbox-group + .inbox-group {
+  margin-top: 24px;
+}
+.inbox-board .inbox-group.is-frame {
+  padding: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.inbox-group-name {
+  margin: 0 0 8px 2px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-board .inbox-group-name {
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* Masonry: two narrow columns in the tray, as many as fit on the board. */
+.inbox-cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  column-count: 2;
+  column-gap: 8px;
+}
+.inbox-board .inbox-cards {
+  column-count: auto;
+  column-width: 210px;
+  column-gap: 14px;
+}
+
+.inbox-card {
+  position: relative;
+  break-inside: avoid;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+  cursor: grab;
+}
+.inbox-board .inbox-card {
+  margin-bottom: 14px;
+}
+.inbox-card[draggable='false'] {
+  cursor: default;
+}
+.inbox-card:hover,
+.inbox-card:focus-within {
+  box-shadow: 0 0 0 1px var(--border-strong), 0 3px 10px -4px rgb(29 34 48 / 0.25);
+}
+.inbox-card.is-dragging,
+.inbox-card.is-placing {
+  opacity: 0.45;
+}
+
+/* Words read as the paper text boxes they become on a board. */
+.inbox-card.is-words {
+  background: var(--paper-fill);
+  box-shadow: var(--paper-edge), var(--paper-shadow);
+}
+.inbox-words-text {
+  margin: 0;
+  padding: 9px 10px 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 7;
+  line-clamp: 7;
+  overflow: hidden;
+}
+.inbox-board .inbox-words-text {
+  font-size: 13.5px;
+  -webkit-line-clamp: 14;
+  line-clamp: 14;
+}
+
+/* Its own shape, from 3:5 tall to 12:5 wide; a height limit would narrow the box through its aspect ratio. */
+.inbox-picture {
+  display: grid;
+  overflow: hidden;
+  background: #e8ebf2;
+}
+.inbox-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.inbox-picture-missing {
+  place-self: center;
+  padding: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.inbox-caption,
+.inbox-link-title {
+  margin: 0;
+  padding: 6px 9px 0;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.inbox-link {
+  display: grid;
+}
+.inbox-card.is-link:not(:has(.inbox-picture)) .inbox-link-title {
+  padding-top: 9px;
+}
+.inbox-link-site {
+  justify-self: start;
+  max-width: calc(100% - 18px);
+  margin: 2px 9px 0;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--accent-strong);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-link-site:hover {
+  text-decoration: underline;
+}
+
+.inbox-card-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 9px 7px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.inbox-source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-when {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Place sits over the card's corner, shown on hover and whenever it has the focus. */
+.inbox-place {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  height: 24px;
+  padding: 0 9px;
+  box-shadow: var(--shadow);
+  opacity: 0;
+}
+.inbox-card:hover .inbox-place,
+.inbox-place:focus-visible,
+.inbox-card.is-placing .inbox-place {
+  opacity: 1;
+}
+.inbox-place:disabled {
+  color: var(--muted);
+}
+
+/* Files over the inbox: it takes them. */
+.inbox.is-file-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
+}
+.inbox-drop-cue {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
+  color: var(--accent-strong);
+  font-weight: 650;
+  pointer-events: none;
+}
+
+@media (max-width: 900px) {
+  .inbox-tray {
+    width: 248px;
+  }
+  .inbox-tray .inbox-cards {
+    column-count: 1;
+  }
+  .inbox-board .inbox-head {
+    flex-wrap: wrap;
+  }
+}
+
+/* Let the title give up space before a header button has to wrap. */
+@media (max-width: 1120px) {
+  .header:has(.inbox-toggle) {
+    grid-template-columns: max-content minmax(90px, 1fr) max-content;
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .header:has(.inbox-toggle) .text-btn {
+    padding-inline: 6px;
+    white-space: nowrap;
+  }
+  .header:has(.inbox-toggle) .save-area {
+    gap: 6px;
+  }
+  .header:has(.inbox-toggle) .save-status > span:last-child,
+  .header:has(.inbox-toggle) .agent-status > span:last-child {
+    white-space: nowrap;
+    max-width: clamp(46px, 12vw, 122px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

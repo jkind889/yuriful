@@ -11,11 +11,13 @@
  * A31), `create_board` through `agentBoards.ts`, as the command's `create-board` does (Slice 9), and
  * the five request tools through `agentRequests.ts`, as the commands `requests`, `claim`, `answer`, `ask`
  * and `replies` do (Slice 10, rules 73 to 75), and the four image tools through `agentImages.ts`, as the
- * commands `undescribed`, `claim-images`, `describe-image` and `similar` do (Slice 11, rule 76).
+ * commands `undescribed`, `claim-images`, `describe-image` and `similar` do (Slice 11, rule 76), and the
+ * four inbox tools through `agentInbox.ts`, as the commands `inbox`, `capture`, `sort-inbox` and
+ * `propose-capture` do (Slice 12, rules 77 to 78).
  * The write tools create a board, submit proposals, follow up on an agent board, claim, answer and
- * ask beside a board, or claim and describe images. The request tools change no saved board: words are kept beside it, and every change
+ * ask beside a board, claim and describe images, or capture, sort and propose inbox items. The request tools change no saved board: words are kept beside it, and every change
  * to a board comes as a proposal of its own.
- * Only create_board may load pictures from the web.
+ * Only create_board and capture may load pictures or pages from the web.
  * Nothing here finds, reads or writes a board in a way of its own. This file needs neither the protocol's library
  * nor a process: `mcp.ts` hands `TOOLS` and `callTool` to the library.
  */
@@ -25,6 +27,7 @@ import { createAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures, type PinPicture } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
+import { agentInbox } from './agentInbox.ts'
 import { agentRequest } from './agentRequests.ts'
 import { liveContext, livePicture } from './liveReading.ts'
 import type { LiveAnswer } from './liveReading.ts'
@@ -161,6 +164,27 @@ const ARGUMENTS = {
   },
   choices: { type: 'array', what: 'a list of the answers the owner can choose from, each a string', schema: 'The answers the owner can choose from, each a short line.' },
   title: { type: 'string', what: 'the new board’s title', schema: 'The new board’s title.' },
+  text: { type: 'string', what: 'the words to capture', schema: 'Words to capture, in plain text. Give exactly one of text, url or image.' },
+  url: {
+    type: 'string',
+    what: 'a web address starting with http:// or https://',
+    schema: 'A public web address starting with http:// or https://. Yuriful fetches the page and keeps its preview picture and title. Give exactly one of text, url or image.',
+  },
+  image: {
+    type: 'string',
+    what: 'the path of a picture file on this computer',
+    schema: 'The path of a picture file on this computer, at most 32 MB. Give exactly one of text, url or image.',
+  },
+  group: {
+    type: 'string',
+    what: 'the name of a group on the inbox board, or an empty string for no group',
+    schema: 'The group on the inbox board to put the item in, made if it is new. An empty string takes the item out of its group.',
+  },
+  frame: {
+    type: 'string',
+    what: 'a frame’s name, a short label code or a frame’s id',
+    schema: 'The frame of the board to place it in: its name, its short label code (e.g. K4) or its id. Left out, it goes wherever it fits.',
+  },
   request: {
     type: 'string',
     what: 'one line saying what the owner asked for',
@@ -187,6 +211,12 @@ interface ToolSpec {
   lead: string
   args: readonly ArgName[]
   optional?: readonly ArgName[]
+  /** Wording of an argument for this tool alone, where the shared wording would mislead. */
+  words?: Partial<Record<ArgName, { what: string; schema: string }>>
+  /** A check across arguments once each is of its kind: the sentence that refuses the call, or null. */
+  check?: (given: Given) => string | null
+  /** String arguments this tool takes empty. */
+  emptyAllowed?: readonly ArgName[]
   /** Whether the tool only reads the folder. Required, so that a new tool has to say. */
   readOnly: boolean
   /** Whether the tool may reach anything outside the folder, such as the web. Required, so that a new tool has to say. */
@@ -202,6 +232,9 @@ const str = (v: Given[ArgName]) => v as string
 
 /** The arguments that are lists of strings; every other list holds objects. */
 const STRING_LISTS: ReadonlySet<ArgName> = new Set(['items', 'choices'])
+
+/** The wording of an inbox item's id in the inbox tools. */
+const INBOX_ID = { what: 'an inbox item’s id, as list_inbox gives it', schema: 'The inbox item’s id, as list_inbox gives it.' }
 
 /** The board, when one is given, for the request tools that take one optionally. */
 const boardIfGiven = (g: Given) => (g.board !== undefined ? { board: str(g.board) } : {})
@@ -376,11 +409,51 @@ const SPECS: readonly ToolSpec[] = [
     openWorld: false,
     proposal: (folder, g, context) => agentImages(folder, { action: 'similar', board: str(g.board), item: str(g.item) }, context),
   },
+  {
+    name: 'list_inbox',
+    lead: 'Lists the captures waiting in the owner’s inbox, which no board holds yet: each with its id, its group on the inbox board, where it came from and when, and its words, link or picture. Imports new files from inbox/ and fetches public previews for web links it finds there. Needs Yuriful running on the folder.',
+    args: [],
+    readOnly: false,
+    openWorld: true,
+    proposal: (folder, _g, context) => agentInbox(folder, { action: 'list' }, context),
+  },
+  {
+    name: 'capture',
+    lead: 'Saves words, a web page or a picture file into the owner’s inbox, beside the boards and on none of them; the owner places it later. Give exactly one of text, url or image. A web page is kept as its preview picture with its title as the caption, linking to the page; a page with no picture is kept as its title as a link. Needs Yuriful running on the folder.',
+    args: [],
+    optional: ['text', 'url', 'image'],
+    readOnly: false,
+    openWorld: true,
+    check: (g) => ([g.text, g.url, g.image].filter((v) => v !== undefined).length === 1 ? null : 'capture needs exactly one of “text”, “url” or “image”.'),
+    proposal: (folder, g, context) =>
+      agentInbox(folder, g.text !== undefined ? { action: 'capture', text: str(g.text) } : g.url !== undefined ? { action: 'capture', url: str(g.url) } : { action: 'capture', image: str(g.image) }, context),
+  },
+  {
+    name: 'sort_inbox',
+    lead: 'Puts an inbox item in a group on the inbox board, which Yuriful owns, or takes it out of its group when the group is empty. The owner’s inbox tray shows the same groups, and no board of the owner’s is touched. Needs Yuriful running on the folder.',
+    args: ['id', 'group'],
+    readOnly: false,
+    openWorld: false,
+    words: { id: INBOX_ID },
+    emptyAllowed: ['group'],
+    proposal: (folder, g, context) => agentInbox(folder, { action: 'sort', id: str(g.id), group: str(g.group) }, context),
+  },
+  {
+    name: 'propose_capture',
+    lead: 'Proposes placing an inbox item on one of the owner’s boards, in a frame when one is named. Nothing on the board changes until the owner accepts: the proposal waits beside the board, and the item stays in the inbox until then. Needs Yuriful running on the folder.',
+    args: ['id', 'board'],
+    optional: ['frame', 'reason'],
+    readOnly: false,
+    openWorld: false,
+    words: { id: INBOX_ID, reason: { what: 'one line of at most 200 characters saying why', schema: 'Why it belongs there, in one line of at most 200 characters. The owner reads it beside the proposal.' } },
+    proposal: (folder, g, context) =>
+      agentInbox(folder, { action: 'propose', id: str(g.id), board: str(g.board), ...(g.frame !== undefined && { frame: str(g.frame) }), ...(g.reason !== undefined && { reason: str(g.reason) }) }, context),
+  },
 ]
 
-const schemaOf = (a: ArgName): PropertySchema => {
+const schemaOf = (spec: ToolSpec, a: ArgName): PropertySchema => {
   const arg = ARGUMENTS[a]
-  return { type: arg.type, description: arg.schema, ...(arg.type === 'integer' && { minimum: arg.minimum, maximum: arg.maximum }), ...(a === 'changes' && { items: { type: 'object' as const } }), ...(STRING_LISTS.has(a) && { items: { type: 'string' as const } }) }
+  return { type: arg.type, description: spec.words?.[a]?.schema ?? arg.schema, ...(arg.type === 'integer' && { minimum: arg.minimum, maximum: arg.maximum }), ...(a === 'changes' && { items: { type: 'object' as const } }), ...(STRING_LISTS.has(a) && { items: { type: 'string' as const } }) }
 }
 
 /** The tools, as the protocol lists them. */
@@ -389,7 +462,7 @@ export const TOOLS: readonly Tool[] = SPECS.map((spec) => ({
   description: `${spec.lead} ${CONTENT_IN_DESCRIPTION}`,
   inputSchema: {
     type: 'object',
-    properties: Object.fromEntries([...spec.args, ...(spec.optional ?? [])].map((a) => [a, schemaOf(a)])),
+    properties: Object.fromEntries([...spec.args, ...(spec.optional ?? [])].map((a) => [a, schemaOf(spec, a)])),
     ...(spec.args.length > 0 ? { required: [...spec.args] } : {}),
   },
   annotations: { readOnlyHint: spec.readOnly, openWorldHint: spec.openWorld },
@@ -408,9 +481,10 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
     const value = record[a]
     const arg = ARGUMENTS[a]
     const kind = arg.type
+    const what = spec.words?.[a]?.what ?? arg.what
     if (value === undefined || value === null) {
       if (optional.has(a)) continue
-      return `${spec.name} needs “${a}”: ${ARGUMENTS[a].what}.`
+      return `${spec.name} needs “${a}”: ${what}.`
     }
     const fits =
       kind === 'string' ? typeof value === 'string'
@@ -418,15 +492,15 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
       : kind === 'array' ? Array.isArray(value)
       : arg.type === 'integer' && typeof value === 'number' && Number.isInteger(value) && value >= arg.minimum && value <= arg.maximum
     if (!fits || (STRING_LISTS.has(a) && !(value as unknown[]).every((v) => typeof v === 'string'))) {
-      return `“${a}” of ${spec.name} must be ${kind === 'string' ? 'a string: ' : ''}${ARGUMENTS[a].what}.`
+      return `“${a}” of ${spec.name} must be ${kind === 'string' ? 'a string: ' : ''}${what}.`
     }
-    if (kind === 'string' && ((a === 'query' || a === 'target' ? (value as string).trim() : value) === '')) {
-      if (optional.has(a)) return `“${a}” of ${spec.name} must not be empty: ${ARGUMENTS[a].what}.`
-      return `${spec.name} needs “${a}”: ${ARGUMENTS[a].what}.`
+    if (kind === 'string' && !spec.emptyAllowed?.includes(a) && ((a === 'query' || a === 'target' || a === 'text' ? (value as string).trim() : value) === '')) {
+      if (optional.has(a)) return `“${a}” of ${spec.name} must not be empty: ${what}.`
+      return `${spec.name} needs “${a}”: ${what}.`
     }
     given[a] = value as string | boolean | number | unknown[]
   }
-  return given
+  return spec.check?.(given) ?? given
 }
 
 /**

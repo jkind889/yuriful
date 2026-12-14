@@ -108,6 +108,7 @@ export function Header({
   waiting = null,
   proposals = null,
   proposalsButton,
+  inbox,
 }: {
   editor: Editor | null
   nameNew?: boolean
@@ -115,6 +116,7 @@ export function Header({
   agents?: LiveAgents | null
   waiting?: BoardsWaiting | null
   proposals?: ProposalsToggle | null
+  inbox?: { open: boolean; toggle: () => void }
   proposalsButton?: RefObject<HTMLButtonElement | null>
 }) {
   const state = useEditorState(editor)
@@ -155,6 +157,7 @@ export function Header({
         <div className="wordmark">yuriful</div>
         {editor && state?.ready && <FrameNavigator editor={editor} state={state} />}
         {editor && state?.ready && <FrameTour editor={editor} state={state} />}
+        {boardMenu && inbox && <button type="button" className={'text-btn inbox-toggle' + (inbox.open ? ' on' : '')} aria-expanded={inbox.open} onClick={inbox.toggle}>Inbox</button>}
       </div>
       <div className="title-field">
         <input

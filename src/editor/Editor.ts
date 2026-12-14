@@ -71,6 +71,9 @@ import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImagePi
 import type { SizeMeasure } from '../model/sizes.ts'
 import { stampItemCodes } from '../model/itemCodes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
+import type { InboxItem } from '../model/inbox.ts'
+import { captureCardId, captureMarkdown } from '../model/inboxPlacement.ts'
+import { newCaption } from '../model/proposals/shared.ts'
 import { fitImageScale, fitViewport, revealViewport, screenToScene, zoomAround } from '../model/viewport.ts'
 import type { ClearPart, Point, Rect, Size } from '../model/viewport.ts'
 import { pastedImageName } from '../model/vaultNames.ts'
@@ -4223,6 +4226,43 @@ export class Editor {
     this.commit()
   }
 
+  /** I1, I2. Check again after decoding. Never put a card onto a board that
+   * closed, became read-only or started another gesture while we waited. */
+  async placeCapture(item: InboxItem, client: Point | undefined, fetchPicture: () => Promise<Blob>): Promise<string | null> {
+    const unavailable = 'Finish the current edit and try again.'
+    if (!this.canDecide()) return unavailable
+    const rect = this.host.getBoundingClientRect()
+    const viewport = this.getViewport()
+    const at = client ? screenToScene(viewport, { x: client.x - rect.left, y: client.y - rect.top }) : this.viewCenterScene()
+    const id = captureCardId(item.id)
+    const objects: ObjectRecord[] = []
+    if (item.image) {
+      const { asset, name } = item.image
+      let el = this.assets.get(asset)
+      if (!el) {
+        const blob = await fetchPicture()
+        el = await this.assets.load({ id: asset, name, type: blob.type, bytes: await blob.arrayBuffer() })
+      }
+      const scale = fitImageScale(el.naturalWidth, el.naturalHeight, 480 / viewport.zoom)
+      const image: ImageRecord = {
+        id, type: 'image', assetId: asset, angle: 0, left: 0, top: 0,
+        sourceWidth: el.naturalWidth, sourceHeight: el.naturalHeight, scaleX: scale, scaleY: scale,
+      }
+      objects.push(image)
+      if (item.url) objects.push(newCaption(newId(), image, {
+        left: 0, top: 0, right: el.naturalWidth * scale, bottom: el.naturalHeight * scale,
+      }, captureMarkdown(item), []))
+    }
+    if (this.disposed || !this.canDecide()) return unavailable
+    this.finishEditing()
+    if (!this.canDecide()) return unavailable
+    if (this.canvas.getObjects().some(o => idOf(o) === id)) return 'This capture is already on the board.'
+    const placed = item.image
+      ? this.addCopies({ scene: { frames: [], objects }, selected: new Set([id]) }, { at, pointed: true, capture: true })
+      : this.pasteExternalText(item.text, at, item)
+    return placed ? null : 'Could not place this capture. It is still in the inbox.'
+  }
+
   // ---- editing ----------------------------------------------------------------------------
 
   /** Adds a default-sized frame in the middle of the view (the Frame tool draws one instead). */
@@ -5105,7 +5145,7 @@ export class Editor {
    * the board before (Duplicate: from its source's owner; a paste: as newly created). False when
    * nothing was added.
    */
-  private addCopies(source: { scene: Scene; selected: ReadonlySet<string> }, place: { dx: number; dy: number } | { at: Point; pointed?: boolean }): boolean {
+  private addCopies(source: { scene: Scene; selected: ReadonlySet<string> }, place: { dx: number; dy: number } | { at: Point; pointed?: boolean; capture?: true }): boolean {
     const { scene, selected } = source
     const board = this.snapshot()
     const pasting = 'at' in place
@@ -5129,7 +5169,7 @@ export class Editor {
     const missing = scene.objects.length - sources.length
     // Said, not silent: a picture cut before a reload is gone from this device by the time it is pasted.
     if (missing > 0) this.notify('error', `${missing === 1 ? 'An image was' : `${missing} images were`} not pasted: ${missing === 1 ? 'it is' : 'they are'} no longer on this board.`)
-    const copies = new Map(sources.map((rec) => [rec.id, newId()]))
+    const copies = new Map(sources.map((rec) => [rec.id, pasting && place.capture ? rec.id : newId()]))
     const content: FabricObject[] = []
     const selection: FabricObject[] = []
     const owners: Array<{ obj: FabricObject; source: Scene['objects'][number]; copiedOwner: string | undefined }> = []
@@ -5165,7 +5205,7 @@ export class Editor {
       // A text proxy has its card's size only once it is on the canvas (the scene layer sizes it when
       // it is added), so the paste's box and every owner are decided after adding, from that size.
       if (content.length) this.canvas.add(...content)
-      const { dx, dy } = pasting ? this.pasteOffset(added, place.at, board) : place
+      const { dx, dy } = pasting ? this.pasteOffset(added, place.at, board, place.capture) : place
       for (const obj of added) this.placeObject(obj, round(obj.left + dx), round(obj.top + dy))
       const byReach = this.framesByReach(board.frames, standing)
       const arrivals = new Map<string, FabricObject[]>()
@@ -5228,7 +5268,12 @@ export class Editor {
    * then Duplicate's offset (24 / zoom) down and right as many times as needed so that nothing pasted
    * has the top-left corner (within 1 unit) of something of its kind already on the board.
    */
-  private pasteOffset(added: readonly FabricObject[], at: Point, board: Scene): { dx: number; dy: number } {
+  private pasteOffset(added: readonly FabricObject[], at: Point, board: Scene, capture = false): { dx: number; dy: number } {
+    // A drop centres the card itself. Its optional caption sits underneath.
+    if (capture) {
+      const center = centerOf(added[0]!)
+      return { dx: at.x - center.x, dy: at.y - center.y }
+    }
     const rects = added.map((o) => o.getBoundingRect())
     const left = Math.min(...rects.map((r) => r.left))
     const top = Math.min(...rects.map((r) => r.top))
@@ -5315,7 +5360,7 @@ export class Editor {
    * persistence of `addCopies`. Oversized or unmeasurable text is refused before mutating the
    * scene with a clear notice and never truncated.
    */
-  private pasteExternalText(text: string, at: Point): boolean {
+  private pasteExternalText(text: string, at: Point, capture?: InboxItem): boolean {
     if (isBlankTextDoc({ text })) return false
     if (text.length > MAX_EXTERNAL_PASTE_CHARS || countLines(text) > MAX_EXTERNAL_PASTE_LINES) {
       this.notify('error', 'Text was not pasted: it is too long for a single card.')
@@ -5325,7 +5370,7 @@ export class Editor {
     const surface = newTextSurface()
     const pad = paperPad({ fontSize, surface })
     const rec: TextRecord = {
-      id: newId(),
+      id: capture ? captureCardId(capture.id) : newId(),
       type: 'text',
       text,
       fontSize,
@@ -5345,7 +5390,8 @@ export class Editor {
       this.notify('error', 'Text was not pasted: it could not be added to the board.')
       return false
     }
-    const added = this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at, pointed: this.pointer !== null })
+    const card = capture?.url ? withBlocks(rec, [{ type: 'paragraph', content: [{ text, url: capture.url }] }]) : rec
+    const added = this.addCopies({ scene: { frames: [], objects: [card] }, selected: new Set([rec.id]) }, capture ? { at, pointed: true, capture: true } : { at, pointed: this.pointer !== null })
     if (!added) this.notify('error', 'Text was not pasted: it could not be added to the board.')
     return added
   }

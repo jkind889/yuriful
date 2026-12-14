@@ -524,6 +524,23 @@ Yuriful checks that it can open each new picture before saving an agent's work d
 
 **Follow-ups.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. On a closed agent board, an addition or a change to an untouched item can go straight onto the board. Renaming a board leaves its cards available for follow-ups. A change affecting your work waits for approval, including moving a frame that would move your note. Open boards and personal boards always get proposals. If the local history is missing or incomplete, changes wait too. Use `propose_changes` or `propose` to make every change wait.
 
+### Save something for later
+
+Open **Inbox** on a folder board. Save a thought, a picture or a web link while you work. Drag a waiting reference onto the canvas, or into a frame. An arranged frame makes room where you drop it. **Undo** returns the reference to the inbox. **Redo** puts it back on the board. You can also open the full inbox from **All boards**.
+
+Every board in the folder shares this inbox. Drop pictures up to 32 MB, UTF-8 `.txt` or `.md` files or `.url` shortcuts into `inbox/`. Yuriful picks them up when the inbox is read. It leaves your originals there. It remembers each file by name and contents, so replacing it with different contents adds a new capture.
+
+For a web address, including one on its own in a text file, Yuriful requests the public page and its preview picture. The linked page title becomes the picture's caption. With no preview you get just the linked title. If the page is unavailable, the address itself stays clickable.
+
+With Yuriful running, an agent can group references in the inbox. It can suggest a destination on one of your boards. The item stays in the inbox until you accept that suggestion or place it yourself.
+
+| Action | Agent tool | Command after the folder |
+| --- | --- | --- |
+| See waiting items | `list_inbox` | `inbox` |
+| Save a reference | `capture` | `capture --text "Try a silver sleeve"`, `capture --url <address>` or `capture --image <file>` |
+| Group an item | `sort_inbox` | `sort-inbox <id> "Sleeves"` |
+| Suggest a destination | `propose_capture` | `propose-capture <id> <board> [--frame <frame>] [--reason <words>]` |
+
 ### Find pictures by description or resemblance
 
 On a saved folder board, select a picture and choose **Image details**. You can see its source and main colours and write what caught your eye. Your words save automatically and stay separate from the agent's description. If you leave the page while a save is pending, the browser can warn you, even if you just put the original words back. If you reuse the same picture on another board, both boards share the details. Board Undo leaves them alone.
@@ -608,6 +625,8 @@ When started with `npm run dev` (without a folder), everything is stored in this
 - If another tab holds the database while a frame is first being saved, the save fails after a few seconds with a Retry; close the other tab and retry.
 
 ### Known limits
+
+- A capture stays filed while a board contains the original card. Removing its last placement brings the original capture back to the inbox. A second tab sees the change after the board saves. The inbox is local to the folder.
 
 - **Visual matches** use the middle of the original picture, even if you cropped it on the board. They can miss a detail near an edge or pick up a similar pattern in a different subject. Older pictures get their companion when you open Image details or an agent describes them. If you edit a companion in another app, reopen Image details to see the change. **Try again** after a conflict replaces the other edit with your draft.
 - Saving a pinned picture in a build from before pins were added can remove its pins. Use the current build to edit boards with pins.

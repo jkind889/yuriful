@@ -25,6 +25,7 @@ import { agentName } from './liveHub.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
+import { inboxAction, inboxImage } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
 import { readAgentBoard } from './agentBoards.ts'
 import { readDraftBody, readOutcomesBody } from './proposals.ts'
@@ -238,6 +239,33 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   }
   if (parts.length === 1 && parts[0] === 'vault') {
     if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
+  } else if (parts[0] === 'inbox' && (parts.length === 1 || (parts.length === 3 && parts[1] === 'image'))) {
+    if (parts.length === 3) {
+      if (!only('GET')) return void req.resume()
+      try {
+        const image = inboxImage(vault, parts[2]!)
+        res.writeHead(200, {
+          'Content-Type': image.type, 'Content-Length': image.bytes.length,
+          'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff',
+        })
+        res.end(image.bytes)
+      } catch {
+        send(res, 404, { ok: false, detail: 'This inbox picture is missing or unreadable.' })
+      }
+      return
+    }
+    if (method !== 'GET' && !only('POST')) return void req.resume()
+    try {
+      const input = method === 'GET' ? { action: 'list' } : JSON.parse((await readBody(req, 44 * 1024 * 1024)).toString('utf8'))
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Choose an inbox action.')
+      const agent = req.headers.authorization ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : null
+      const localBoard = method === 'GET' ? url.searchParams.get('board') ?? undefined : undefined
+      const answer = await inboxAction(vault, input, agent, file => live?.broadcastProposals(file), localBoard)
+      send(res, 200, { ok: true, ...answer })
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, 'Choose a picture up to 32 MB.')
+      send(res, 400, { ok: false, detail: e instanceof Error ? e.message : 'Could not open the inbox.' })
+    }
   } else if (parts.length === 2 && parts[0] === 'images') {
     const action = parts[1]!
     const reading = method === 'GET' && action === 'details'

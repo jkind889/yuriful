@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { addressOf, byChange, dayOf, rowActions, rowName, showsFile, whenChanged, WHY } from '../model/boardAddress.ts'
 import type { RowAction } from '../model/boardAddress.ts'
+import { Inbox } from './Inbox.tsx'
 import { normalizeTitle } from '../model/doc.ts'
 import { agentBoardUnread } from '../persistence/viewStore.ts'
 import { boardList } from '../persistence/chooseStore.ts'
@@ -30,6 +31,7 @@ const focusable = (page: HTMLElement | null, key: string): HTMLElement | undefin
 
 /** The board list of a folder (Slice 3 plan, B5, B8 to B15, B23, B27 to B36; steps 3c-1 and 3c-2). */
 export function BoardList(props: Props) {
+  const [inbox, setInbox] = useState(false)
   // The rows, the bin, and when they were loaded: the moment their times are told from (B8).
   const [{ rows, deleted, now }, setList] = useState<{ rows: BoardRow[] | null; deleted: DeletedRow[]; now: number }>(() => ({
     rows: props.failed ? null : props.rows,
@@ -221,8 +223,10 @@ export function BoardList(props: Props) {
       <header className="header">
         <div className="header-start">
           <div className="wordmark">yuriful</div>
+          {!props.failed && <button type="button" className="text-btn proposals-button" aria-expanded={inbox} onClick={() => setInbox(open => !open)}>Inbox</button>}
         </div>
       </header>
+      {inbox && <Inbox boardOnly vault={vault} onClose={() => setInbox(false)} canPlace={false} place={async () => 'Open a board to place this.'} />}
       <main className="board-list-page">
         <div className="board-list" ref={pageRef}>
           {!props.failed && props.missing !== undefined && sorted && (

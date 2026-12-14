@@ -1,3 +1,4 @@
+import { isCaptureId } from '../inboxPlacement.ts'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFrameName, parseObject, roundPositive, valuesEqual } from '../doc.ts'
 import { arrangedLayout } from '../frameLayout.ts'
 import { MIN_FRAME_SIZE } from '../frames.ts'
@@ -891,7 +892,7 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
 export function parseProposal(raw: unknown): Proposal | null {
   try {
     if (!isObj(raw)) return null
-    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items']
+    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items', 'inbox']
     if (Object.keys(raw).some((k) => !allowed.includes(k))) return null
     const { v, id, board, author, run, at, reason, base, items } = raw
     if (v !== 1 || !isId(id) || !isId(board) || !isId(run) || !isNum(at) || !isStr(base)) return null
@@ -907,7 +908,9 @@ export function parseProposal(raw: unknown): Proposal | null {
     }
     // T15: a stored file can hold what readDraft refuses; it is skipped like any other unreadable one.
     if (oneChangeProblems(out, storedLook(out)).length > 0) return null
-    return { v: 1, id, board, author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out }
+    const { inbox } = raw
+    if (inbox !== undefined && (!isCaptureId(inbox) || out.length !== 1 || !['add-image', 'add-text'].includes(out[0]!.kind))) return null
+    return { v: 1, id, board, ...(inbox && { inbox }), author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out }
   } catch {
     return null
   }

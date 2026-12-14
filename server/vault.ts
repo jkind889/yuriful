@@ -487,6 +487,7 @@ export class Vault {
       fs.mkdirSync(root, { recursive: true }) // rule 2: a folder that does not exist is created
       fs.mkdirSync(path.join(root, 'boards'), { recursive: true })
       fs.mkdirSync(path.join(root, 'assets'), { recursive: true })
+      if (!fs.existsSync(path.join(root, 'inbox'))) fs.mkdirSync(path.join(root, 'inbox'))
       ;({ dir, token } = openLocal(root, device))
       running = await markRunning(dir, path.basename(root))
     } catch (e) {
@@ -923,12 +924,13 @@ export class Vault {
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
-  async propose(file: string, draft: ProposalDraftRequest, agent: string): Promise<ProposalDraftAnswer> {
+  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: string): Promise<ProposalDraftAnswer> {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
     const drafted = draftProposal(this.folder, board, draft, agent, this.now())
     if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
     try {
+      if (inbox) drafted.proposal.inbox = inbox
       const stored = await this.proposalStore.create(drafted.proposal)
       return stored.ok ? { ok: true, proposal: stored.value } : stored
     } catch (e) {
