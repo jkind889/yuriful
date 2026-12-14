@@ -1,6 +1,8 @@
 # yuriful
 
-A desktop-first freeform reference canvas: a local-only editor where you lay out images and text on an infinite, pannable, zoomable board, and group finished spreads into named **frames**. Nothing leaves your machine: there is no account, no remote server and no cloud storage. Keep your board in a folder on your computer, or in this browser.
+Yuriful is a desktop canvas for arranging pictures and text. Pan and zoom across the board, or group a spread in a named **frame**. Boards live in a folder on your computer or in this browser. You don’t need an account.
+
+Saving a [web link to the inbox](#save-something-for-later) or using a web picture in an [agent outline](#an-agent-can-answer-with-a-board) contacts the public site to fetch the page or image. A [connected agent](#reading-a-folder-from-the-command-line-or-with-an-agent) can read material from your folder. If the agent uses a hosted service, its provider may receive that material.
 
 ## Run it
 
@@ -19,6 +21,15 @@ There are two ways to start Yuriful:
   - Only one Yuriful runs on a folder at a time: a second start refuses and names the first. A Yuriful that died without tidying up does not block the next start.
   - Hot reload is off while running on a folder, so restarting Yuriful never reloads your tab out from under unsaved edits (a change to Yuriful's own code reaches an open tab after a manual reload).
 - **In this browser:** `npm run dev` opens at `http://localhost:5173` and keeps the board in this browser's IndexedDB, as before (until that board has been copied into a folder; see [The first copy](#the-first-copy)).
+
+### Try a folder board
+
+1. Start Yuriful on an empty folder. Create a board, give it a name and add a picture.
+2. Save a second picture to the [Inbox](#save-something-for-later). Drag it onto the canvas, try Undo and Redo, then close the tray.
+3. Press **W** and drag from one picture to the other. Press **Esc**, then select the second picture to see **Linked from**. You can also [link a note](#links-across-the-folder) by typing `[[Sleeve ideas]]` on a text card and Ctrl-clicking or Cmd-clicking the words after editing.
+4. Once the board has saved, move a picture and let it save again. Open [Versions](#compare-versions) and slide back through **History**. With a connected agent, try **Ask for 3 arrangements** on a selection.
+
+### Project scripts
 
 | Script              | What it does                          |
 | ------------------- | ------------------------------------- |
