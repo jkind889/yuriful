@@ -21,6 +21,7 @@ import { HttpBoardStore } from '../src/persistence/httpBoardStore.ts'
 import { VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import type { VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { createViewStore } from '../src/persistence/viewStore.ts'
+import { ownBoardChoice } from '../src/persistence/testing/vaultHarness.ts'
 import { firstBoardFilePath, having, makeAsset, none, plainDoc, snapshotTree } from '../src/persistence/vaultRules.testkit.ts'
 import { createVaultHandler, vaultKey } from './handler.ts'
 import { removeDir, tempDir } from './testing.ts'
@@ -93,17 +94,29 @@ afterEach(async () => {
 /** The tab starts on the folder Yuriful runs on: it asks `GET /api/vault` and keeps the key it is given. */
 async function startTab(): Promise<HttpBoardStore> {
   openPage(running!)
-  const choice = await chooseStore({ fetch: (input, init) => globalThis.fetch(`${url}${String(input)}`, init), vaultStore: (info) => new HttpBoardStore({ baseUrl: url, views: createViewStore(() => undefined as unknown as Storage), vault: { key: (info as VaultAnswer).vault, folder: info.folder } }) })
+  const choice = await chooseStore({ fetch: (input, init) => globalThis.fetch(`${url}${String(input)}`, init), vaultStore: (info) => new HttpBoardStore({ baseUrl: url, views: createViewStore(() => undefined as unknown as Storage), vault: { key: (info as VaultAnswer).vault, folder: info.folder }, board: ownBoardChoice }) })
   expect(choice.kind).toBe('vault')
+  if (choice.kind !== 'vault') throw new Error(choice.kind)
   return choice.store as HttpBoardStore
 }
+
+/** A request's method and route, its board's file name and an image's id written as placeholders (a new board stays `new`). */
+const routeOf = (r: (typeof seen)[number]) =>
+  `${r.method} ${r.url
+    .replace(url, '')
+    .replace(/[?].*$/, '')
+    .replace(/^[/]api[/]assets[/].+/, '/api/assets/…')
+    .replace(/^[/]api[/]boards[/](?!new[/])[^/]+/, '/api/boards/<file>')}${r.keepalive ? ' (closing)' : ''}`
 
 const keyOf = (r: (typeof seen)[number]) => Object.entries(r.headers).find(([k]) => k.toLowerCase() === VAULT_HEADER.toLowerCase())?.[1]
 
 describe('rule 28c: every request of the tab’s store carries the key', () => {
-  it('load, image read, save, image upload and the closing save; GET /api/vault is the one without it', async () => {
+  it('list, load, image read, save, image upload and the closing save; GET /api/vault is the one without it', async () => {
     const tab = await startTab()
-    expect(seen.map((r) => [r.url.replace(url, ''), keyOf(r)])).toEqual([['/api/vault', undefined]])
+    expect(seen.map((r) => [r.url.replace(url, ''), keyOf(r)])).toEqual([
+      ['/api/vault', undefined],
+      ['/api/boards', morning.key],
+    ])
     seen.length = 0
     expect(await tab.load()).toBeNull()
     const cover = makeAsset('a1', 'cover.png', 'image/png', 3)
@@ -115,9 +128,7 @@ describe('rule 28c: every request of the tab’s store carries the key', () => {
     const again = await startTab()
     seen.length = 0
     await again.load()
-    const routes = new Set<string>()
-    for (const r of seen) routes.add(`${r.method} ${r.url.replace(url, '').replace(/\/api\/assets\/.+/, '/api/assets/…')}`)
-    expect([...routes].sort()).toEqual(['GET /api/assets/…', 'GET /api/board'])
+    expect([...new Set(seen.map(routeOf))].sort()).toEqual(['GET /api/assets/…', 'GET /api/boards', 'GET /api/boards/<file>'])
     for (const r of seen) expect(keyOf(r), r.url).toBe(morning.key)
   })
 
@@ -127,8 +138,10 @@ describe('rule 28c: every request of the tab’s store carries the key', () => {
     const cover = makeAsset('a1', 'cover.png', 'image/png', 3)
     const t1 = await tab.save(plainDoc('With a cover', ['a1']), ABSENT, having(cover))
     tab.sendClosing(plainDoc('Closing', ['a1']), t1)
-    const kinds = seen.filter((r) => !r.url.endsWith('/api/vault')).map((r) => `${r.method} ${r.url.replace(url, '').split('/').slice(0, 3).join('/')}${r.keepalive ? ' (closing)' : ''}`)
-    expect(kinds).toEqual(['GET /api/board', 'PUT /api/assets', 'POST /api/save', 'POST /api/save (closing)'])
+    const kinds = seen.filter((r) => !r.url.endsWith('/api/vault')).map(routeOf)
+    // B4: the first save of a folder's new board goes to new, and the image before it is for new; the closing save names the file it made.
+    expect(kinds).toEqual(['GET /api/boards', 'GET /api/boards', 'PUT /api/assets/…', 'POST /api/boards/new/save', 'POST /api/boards/<file>/save (closing)'])
+    expect(seen.find((r) => r.method === 'PUT')?.url).toMatch(/[?]board=new$/)
     for (const r of seen.filter((x) => !x.url.endsWith('/api/vault'))) expect(keyOf(r)).toBe(morning.key)
   })
 })

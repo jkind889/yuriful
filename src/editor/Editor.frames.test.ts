@@ -10,7 +10,7 @@ import { canvasOf, dragBy, moveCanvas, press, pressCanvas, release, releaseCanva
 import type { PressOptions } from './testing/drive.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import type { FakeObject } from './testing/fakeFabric.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout, withoutSizes } from './testing/fakes.ts'
 import { boardCanUndo, editedObject, replaceText, startEditing, textAdapterOf } from './testing/editing.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
@@ -949,7 +949,7 @@ describe('undoing an image deletion after another tab pruned its bytes', () => {
     for (let i = 0; i < 30; i++) await new Promise<void>((r) => immediate(r))
     expect(editor.getState().save.kind).toBe('saved')
     const after = await new IndexedDbBoardStore(factory).load()
-    expect(after!.doc.objects).toEqual([img('i', 50, 50, 'A')])
+    expect(withoutSizes(after!.doc.objects)).toEqual([img('i', 50, 50, 'A')])
     expect([...new Uint8Array(after!.assets.get('a1')!.bytes)]).toEqual([7, 8, 9])
   })
 })

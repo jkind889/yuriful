@@ -9,7 +9,7 @@ import { canvasOf, dragBy, press, release, scaleBy, tick } from './testing/drive
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import type { FakeObject } from './testing/fakeFabric.ts'
 import { editedObject, insertText, startEditing } from './testing/editing.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout, withoutSizes } from './testing/fakes.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 
@@ -469,12 +469,12 @@ describe('gestures', () => {
     await flush()
     const saved = b.store.saves.at(-1)!.doc
     expect(saved.title).toBe('Mid-drag')
-    expect(saved.objects[0]).toEqual(img('L', 50, 50, { frameId: 'A', locked: true }))
+    expect(withoutSizes(saved.objects[0])).toEqual(img('L', 50, 50, { frameId: 'A', locked: true }))
     expect(saved.frames[0]).toMatchObject({ left: 0, top: 0 })
     release(b.canvas, t)
     await tick()
     await flush()
-    expect(b.store.saves.at(-1)!.doc.objects[0]).toEqual(img('L', 90, 80, { frameId: 'A', locked: true }))
+    expect(withoutSizes(b.store.saves.at(-1)!.doc.objects[0])).toEqual(img('L', 90, 80, { frameId: 'A', locked: true }))
   })
 })
 

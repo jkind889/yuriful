@@ -171,7 +171,8 @@ describe('Auto height', () => {
     expect(scene()[0]).toEqual(review())
     expect(tb.top).toBe(50)
     expect(tb.height).toBe(100) // four lines of the fake measurer
-    expect(store.saves.at(-1)!.doc.objects[0]).toEqual(review())
+    // Growing with its words again, it is saved with the height its card is drawn at (rule Z1 of the Slice 4 plan).
+    expect(store.saves.at(-1)!.doc.objects[0]).toEqual({ ...review(), drawnHeight: 100 })
     expect(serializeDoc(store.saves.at(-1)!.doc).version).toBe(1)
     expect(editor.getState().selection?.textHeight).toBe('auto')
     editor.undo()
@@ -205,7 +206,7 @@ describe('Auto height', () => {
     replaceText(editor, 'one\ntwo')
     editor.setTextAutoHeight()
     await flush()
-    expect(store.saves.at(-1)!.doc.objects[0]).toEqual(review({ text: 'one\ntwo' }))
+    expect(store.saves.at(-1)!.doc.objects[0]).toEqual({ ...review({ text: 'one\ntwo' }), drawnHeight: tb.height })
     expect(textAdapterOf(editor).editedTarget()).toBe(tb) // the edit stays open
     textAdapterOf(editor).finishEditing()
     await flush()

@@ -45,6 +45,14 @@ export interface ImageRecord extends RecordBase {
    * `crop.height * scaleY`. Never stored when it is the whole image.
    */
   crop?: CropRect
+  /**
+   * The size of the original picture in pixels, written by the tab when it saves (rules Z2 and Z3 of
+   * the Slice 4 plan, `src/model/sizes.ts`), so that whatever reads the board without a browser knows
+   * where the image's edges are. Both or neither, each a finite number above zero. Never part of a
+   * history step; absent on a board written before them.
+   */
+  sourceWidth?: number
+  sourceHeight?: number
 }
 
 /** A named font choice. The board stores the id, never a font name (see src/editor/fonts.ts). */
@@ -129,6 +137,13 @@ export interface TextRecord extends RecordBase {
   minHeight?: number
   /** A fixed, scrollable height in scene units. Absent: the box grows with its text. */
   height?: number
+  /**
+   * A text that grows with its words (no `height`): the height its box was last drawn at, in scene
+   * units (the sheet's, on paper), before rotation. Written by the tab when it saves (rules Z1 and Z3
+   * of the Slice 4 plan, `src/model/sizes.ts`); never on a text with a fixed height, never part of a
+   * history step, absent on a board written before it.
+   */
+  drawnHeight?: number
   /** Absent: 'sans'. */
   font?: FontId
   /** Absent: left. */

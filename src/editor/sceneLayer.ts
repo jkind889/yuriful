@@ -1,5 +1,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { clampCrop } from '../model/crop.ts'
+import { valuesEqual } from '../model/doc.ts'
+import { FABRIC_LINE_HEIGHT, FONT_SIZE_MULT, LINE_PITCH } from '../model/lineHeight.ts'
 import { DEFAULT_TEXT_COLOR, HEADING_SCALE, splitGraphemes } from '../model/richText.ts'
 import type { HeadingLevel } from '../model/richText.ts'
 import type { CropRect, FontId, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord, Viewport } from '../model/types.ts'
@@ -47,12 +49,10 @@ import { docFromText, isListType, nodes, renderStatic, textblocksOf } from './te
 // CSS places from the baseline for every font), thick `--yp-deco`. A tab is drawn as a
 // generated space of the font it sits in, the tab itself taking no room.
 
-/** `lineHeight` of every text box (objects.ts `createObject`). */
-export const FABRIC_LINE_HEIGHT = 1.25
-const FONT_SIZE_MULT = 1.13
+// `FABRIC_LINE_HEIGHT`, `FONT_SIZE_MULT` and `LINE_PITCH` live in the model (`src/model/lineHeight.ts`),
+// which needs the line pitch for the size of a text no browser measured.
+export { FABRIC_LINE_HEIGHT, LINE_PITCH }
 const FONT_SIZE_FRACTION = 0.222
-/** A line's height in font sizes (CSS `line-height` of `.yuriful-prose`). */
-export const LINE_PITCH = FABRIC_LINE_HEIGHT * FONT_SIZE_MULT
 /** Where Fabric puts a line's baseline, in font sizes below the line's top. */
 export const BASELINE_DEPTH = FONT_SIZE_MULT * (1 - FONT_SIZE_FRACTION)
 /** How much shorter than its lines a box is, in font sizes of its last line. */
@@ -886,6 +886,29 @@ export function renderCardBody(body: HTMLElement, rec: CardSource, ranges: NoWra
 
 // ---- measuring ------------------------------------------------------------------------------
 
+/** Within the rounding records get (two decimals): a proxy's data may hold the unrounded length its record rounds. */
+const nearLength = (a: number | undefined, b: number | undefined): boolean =>
+  a === undefined || b === undefined ? a === b : Math.abs(a - b) <= 0.005 + 1e-9
+
+/**
+ * True when a card laid out from `a` is laid out as one from `b` would be: the same words, formatting,
+ * font, paper, size, width and heights. Alignment and colours do not change a card's height.
+ */
+export function sameLayout(a: TextRecord, b: TextRecord): boolean {
+  return (
+    a.text === b.text &&
+    a.font === b.font &&
+    a.surface === b.surface &&
+    nearLength(a.fontSize, b.fontSize) &&
+    nearLength(a.width, b.width) &&
+    nearLength(a.minHeight, b.minHeight) &&
+    nearLength(a.height, b.height) &&
+    valuesEqual(a.spans, b.spans) &&
+    valuesEqual(a.headings, b.headings) &&
+    valuesEqual(a.blocks, b.blocks)
+  )
+}
+
 /** What sizes a text card: the editor's one size authority (plan Section 6). */
 export interface CardMeasurer {
   /** The card's height in scene units: its fixed height, or the laid-out height of its text (at least `minHeight`). */
@@ -1230,6 +1253,20 @@ export class SceneLayer {
   heightOf(id: string): number | undefined {
     const item = this.items.get(id)
     return item?.kind === 'text' ? item.h : undefined
+  }
+
+  /**
+   * The height a save stores for `rec` (rule Z1 of the Slice 4 plan): its card's height as laid out
+   * now, in scene units whatever the zoom (the untransformed layout, `measureHeight`), the sheet's on
+   * paper, before rotation. Null when the card cannot say it: not on the layer, the layer not in the
+   * page, a scale gesture holding its height, or laid out from other words, width or look than `rec`
+   * has (a gesture under way draws the text as it will be, while a save stores the board from before).
+   */
+  drawnHeightOf(rec: TextRecord): number | null {
+    const item = this.items.get(rec.id)
+    if (item?.kind !== 'text' || !this.root.isConnected || item.held !== undefined) return null
+    if (!sameLayout(item.rec as TextRecord, rec)) return null
+    return Number.isFinite(item.h) && item.h > 0 ? item.h : null
   }
 
   /** A text card's drawn width (scene units): its stored width, or its widest word when that is wider (the `cardWidth` option). */

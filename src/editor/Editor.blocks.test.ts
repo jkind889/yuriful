@@ -6,7 +6,7 @@ import { canvasOf } from './testing/drive.ts'
 import type { FakeObject } from './testing/fakeFabric.ts'
 import { editSession, selectText, startEditing, textAdapterOf } from './testing/editing.ts'
 import { isText } from './objects.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout, withoutSizes } from './testing/fakes.ts'
 import { BLOCK_KINDS } from './textRules.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
@@ -33,7 +33,8 @@ async function setup(rec: TextRecord) {
   const canvas = canvasOf(editor)
   const tb = canvas.objects.find((o) => isText(o as never)) as FakeObject
   const stored = () => (editor as unknown as { getDoc: () => BoardDoc }).getDoc().objects.find((o) => o.id === rec.id) as TextRecord
-  const saved = () => store.saves.at(-1)?.doc.objects.find((o) => o.id === rec.id) as TextRecord | undefined
+  // As saved, without the height a save now adds (rule Z1 of the Slice 4 plan): S1 is about the words and their form.
+  const saved = () => withoutSizes(store.saves.at(-1)?.doc.objects.find((o) => o.id === rec.id) as TextRecord | undefined)
   return { editor, canvas, tb, stored, saved, store }
 }
 

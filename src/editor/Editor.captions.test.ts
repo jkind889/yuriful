@@ -5,7 +5,7 @@ import { BoardConflictError } from '../persistence/boardStore.ts'
 import { Editor } from './Editor.ts'
 import { captionOf, idOf, setCaption } from './objects.ts'
 import { canvasOf, dragBy, press, release, tick } from './testing/drive.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, deferred, stubTextLayout } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, deferred, stubTextLayout, withoutSizes } from './testing/fakes.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import type { FakeObject } from './testing/fakeFabric.ts'
 import { editSession, editedObject, replaceText, textAdapterOf } from './testing/editing.ts'
@@ -74,7 +74,7 @@ it('creates immediately above the image, saves typing with the image owner, and 
   replaceText(b.editor, 'The cover 🎵')
   const made = { ...caption, id: idOf(editing as never), text: 'The cover 🎵' }
   await durable()
-  expect(b.store.saves.at(-1)?.doc.objects).toEqual([image, made, text])
+  expect(withoutSizes(b.store.saves.at(-1)?.doc.objects)).toEqual([image, made, text])
   expect((b.editor as unknown as { history: { canUndo: boolean } }).history.canUndo).toBe(false) // history is recorded when the edit ends
   textAdapterOf(b.editor).finishEditing()
   expect(b.scene()).toEqual([image, made, text])
@@ -258,7 +258,7 @@ it('Enter and caption commands are inert before load, while busy, and after a re
   b.store.saveError = new BoardConflictError()
   b.editor.setTitle('New title')
   await durable() // save sees the base and the conflict cancels the held drag
-  expect(b.store.attempts[0]?.doc.objects).toEqual([image, caption, text])
+  expect(withoutSizes(b.store.attempts[0]?.doc.objects)).toEqual([image, caption, text])
   expect(b.editor.getState().readOnly).toBeTruthy()
   expect(b.scene()).toEqual([image, caption, text])
   expect(b.enter()).toBe(false)
@@ -315,11 +315,11 @@ it('a save already in flight and a queued save persist each completed scene', as
   const t = press(b.canvas, b.find('image'))
   dragBy(b.canvas, t, 20, 10)
   b.editor.setTitle('During')
-  expect(b.store.attempts[0]?.doc.objects).toEqual([image, caption, text])
+  expect(withoutSizes(b.store.attempts[0]?.doc.objects)).toEqual([image, caption, text])
   release(b.canvas, t)
   await tick()
   b.store.saveGate.resolve()
   await durable()
   expect(b.store.saves).toHaveLength(2)
-  expect(b.store.saves[1]?.doc.objects.slice(0, 2)).toEqual([{ ...image, left: 40, top: 40 }, { ...caption, left: 40, top: 150 }])
+  expect(withoutSizes(b.store.saves[1]?.doc.objects.slice(0, 2))).toEqual([{ ...image, left: 40, top: 40 }, { ...caption, left: 40, top: 150 }])
 })

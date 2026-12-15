@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
 
 /**
@@ -65,7 +65,7 @@ test('copy a card and paste it over another frame: it belongs there, identical, 
   await page.keyboard.press('Control+v')
   await expect.poll(async () => (await objects(page)).length).toBe(4)
   const [r, , , copy] = await objects(page)
-  expect(r).toEqual(board.objects[0])
+  expect(withoutSizes(r)).toEqual(board.objects[0])
   expect(copy).toMatchObject({ type: 'text', text: REVIEW_TEXT, blocks: REVIEW, fontSize: 18, width: 380, frameId: 'U' })
   expect(copy!.id).not.toBe('r')
   expect(copy!.left + 380 / 2).toBeCloseTo(800, 0) // centred on the pointer
@@ -175,11 +175,11 @@ test('Ctrl+C and Ctrl+V in the frame name and Font size fields act on the field'
   await row(page, 'L').click()
   const name = page.getByLabel('Name', { exact: true })
   await name.click()
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+c')
   expect(await readClipboard(page)).toBe('LOONA [X X]')
   await writeClipboard(page, 'LOONA 1/3')
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+v')
   await expect(name).toHaveValue('LOONA 1/3')
   expect(await count(page)).toBe(5)
@@ -188,11 +188,11 @@ test('Ctrl+C and Ctrl+V in the frame name and Font size fields act on the field'
   await row(page, 'r').click()
   const size = page.getByLabel('Font size')
   await size.click()
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+c')
   expect(await readClipboard(page)).toBe('18')
   await writeClipboard(page, '30')
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+v')
   await expect(size).toHaveValue('30')
   expect(await count(page)).toBe(5)
@@ -613,7 +613,7 @@ test('delayed clipboard image paste never steals focus from a newer text edit, n
   await startDelayedPaste('delayed-fontsize.png', '#0ea5e9')
   const sizeField = page.getByLabel('Font size')
   await sizeField.click()
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.type('31')
   await releaseDelayedPaste()
   await expect.poll(async () => (await objects(page)).length).toBe(4)
@@ -633,7 +633,7 @@ test('delayed clipboard image paste never steals focus from a newer text edit, n
   await pointAt(page, 800, 520)
   await startDelayedPaste('delayed-fontsize-esc.png', '#14b8a6')
   await sizeField.click()
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.type('44')
   await releaseDelayedPaste()
   await expect.poll(async () => (await objects(page)).length).toBe(4)
@@ -653,7 +653,7 @@ test('delayed clipboard image paste never steals focus from a newer text edit, n
   await startDelayedPaste('delayed-framename.png', '#a855f7')
   const nameField = page.getByLabel('Name', { exact: true })
   await nameField.click()
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.type('New Spread')
   await releaseDelayedPaste()
   await expect.poll(async () => (await objects(page)).length).toBe(4)
@@ -673,7 +673,7 @@ test('delayed clipboard image paste never steals focus from a newer text edit, n
   await pointAt(page, 800, 520)
   await startDelayedPaste('delayed-framename-esc.png', '#ec4899')
   await nameField.click()
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.type('Discarded Name')
   await releaseDelayedPaste()
   await expect.poll(async () => (await objects(page)).length).toBe(4)

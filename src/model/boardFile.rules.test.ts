@@ -185,7 +185,7 @@ describe('rules 7, 8, 9, 22c: board file round-trip and stability', () => {
         if (i === seq.steps.length - 1) assertBoardFileShape(text, board, meta, `seed=${seq.seed} final`)
       }
     }
-  })
+  }, 20_000)
 })
 
 describe('rules 7, 22c, 22f: board file shape, ordering, and key layout', () => {

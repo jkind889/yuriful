@@ -27,6 +27,7 @@ export interface StoreSubject {
     namesBecomeFileNames?: true     // rule 12: an image's name comes back as its file name's own name part
     holdBlocksOnlyWrites?: true     // rule 17: while storage is held, load still works; only a save fails as busy
     viewNotStored?: true            // rule 8: the view saved is not the view loaded
+    newBoardsApart?: true           // B4 (Slice 3 plan): two tabs that each make a new board where nothing is stored make two boards, each whole
   }
 }
 
@@ -49,14 +50,18 @@ export interface StorePlace {
    * Everything stored, as a string that is equal exactly when nothing stored has changed. Used to prove "nothing written".
    * When `allowNewAssets` is given (for a busy save on a store that writes images first and never removes them), files
    * belonging to those asset ids are omitted so only those newly uploaded image files may appear.
+   * `besideReadingFiles` (for a load, which puts the board's reading file right, Slice 4 step 4c): a store that keeps
+   * a reading file beside each board leaves those files out; one that has none ignores it.
    */
-  fingerprint(opts?: { allowNewAssets?: ReadonlySet<string> }): Promise<string>
+  fingerprint(opts?: { allowNewAssets?: ReadonlySet<string>; besideReadingFiles?: boolean }): Promise<string>
   /**
    * Stops and starts whatever holds the stored board, as closing and reopening the app would.
    * Stores opened before it are not used afterwards. A subject that cannot do this leaves it out,
    * and the cell that needs it is skipped by name.
    */
   restart?(): Promise<void>
+  /** A store on each board the place holds, for a subject that `differs.newBoardsApart` (B4). */
+  boards?(): BoardStore[]
   dispose(): Promise<void>
 }
 
@@ -127,10 +132,10 @@ const fullDoc = (title = 'Full board', assetIds: readonly [string, string] = ['a
   },
 })
 
-async function expectUnchanged(place: StorePlace, work: () => Promise<void>) {
-  const before = await place.fingerprint()
+async function expectUnchanged(place: StorePlace, work: () => Promise<void>, opts?: { besideReadingFiles?: boolean }) {
+  const before = await place.fingerprint(opts)
   await work()
-  expect(await place.fingerprint()).toBe(before)
+  expect(await place.fingerprint(opts)).toBe(before)
 }
 
 const makeEntry = (before: BoardDoc, after: BoardDoc, base: RevisionToken): OpEntry => ({
@@ -230,6 +235,20 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
       ]
       const won = pairs.filter((p) => p.res.status === 'fulfilled')
       const lost = pairs.filter((p) => p.res.status === 'rejected')
+      if (differs.newBoardsApart && token.kind === 'absent') {
+        // B4: each tab made a new board of its own. Both are saved, each whole, with its own image only.
+        expect(lost.map((p) => (p.res as PromiseRejectedResult).reason)).toEqual([])
+        const stores = place.boards!()
+        expect(stores).toHaveLength(2)
+        const loaded = await Promise.all(stores.map((s) => s.load()))
+        for (const { res, cand, other } of pairs) {
+          const mine = loaded.find((l) => l?.doc.title === cand.doc.title)
+          expectLoadedEqual(mine ?? null, cand.doc, [...cand.kept, cand.asset])
+          expect(tokensMatch(mine!.token, (res as PromiseFulfilledResult<RevisionToken>).value)).toBe(true)
+          expect(referencedAssetIds(mine!.doc.objects).has(other.asset.id)).toBe(false)
+        }
+        return
+      }
       expect(won).toHaveLength(1)
       expect(lost).toHaveLength(1)
       expect((lost[0]!.res as PromiseRejectedResult).reason).toBeInstanceOf(BoardConflictError)
@@ -288,7 +307,7 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         ['no upgrade', plainDoc],
         ['framed upgrade', framedDoc],
       ] as const) {
-        cell(`nothing stored / save (concurrent from ABSENT, ${label}): one wins, one conflicts, winner loads intact`, async (place) => {
+        cell(`nothing stored / save (concurrent from ABSENT, ${label}): ${differs.newBoardsApart ? 'two new boards, each saved and loading intact (B4)' : 'one wins, one conflicts, winner loads intact'}`, async (place) => {
           await assertConcurrentSaves(
             place,
             place.open(),
@@ -425,6 +444,7 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         const seenByB = await tabB.load()
         expect(tokensMatch(seenByB!.token, t1)).toBe(true)
 
+        // In a folder the new title renames the file (B20); the other tab finds its board by id ("For step 3c").
         const v2 = fullDoc('V2 from A', ['a1', 'a2'])
         const t2 = await tabA.save(v2, t1, having(a2))
         const reloadedByB = await tabB.load()
@@ -569,14 +589,19 @@ export function describeBoardStoreContract(subject: StoreSubject): void {
         const doc = fullDoc('Missing one', ['a1', 'a2'])
         const t1 = await tab.save(doc, ABSENT, having(a1, a2))
         await dropImageBytes('a1')
-        await expectUnchanged(place, async () => {
-          const loaded = await tab.load()
-          expect(loaded).not.toBeNull()
-          expect(loaded!.doc).toEqual(expectedDoc(doc))
-          expect(tokensMatch(loaded!.token, t1)).toBe(true)
-          expect(loaded!.assets.has('a1')).toBe(false)
-          expectAssetEqual(loaded!.assets.get('a2'), a2)
-        })
+        // The image now missing changes the board's reading file, which the load puts right (Slice 4, step 4c, point 4).
+        await expectUnchanged(
+          place,
+          async () => {
+            const loaded = await tab.load()
+            expect(loaded).not.toBeNull()
+            expect(loaded!.doc).toEqual(expectedDoc(doc))
+            expect(tokensMatch(loaded!.token, t1)).toBe(true)
+            expect(loaded!.assets.has('a1')).toBe(false)
+            expectAssetEqual(loaded!.assets.get('a2'), a2)
+          },
+          { besideReadingFiles: true },
+        )
       })
 
       cell('a board naming an image with no bytes / save: refused with MissingAssetError without bytes, succeeds when supplied', async (place, ctx) => {

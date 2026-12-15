@@ -132,10 +132,10 @@ describe('rules 28a, 28c and 28d: the handler', () => {
 
   /** A board with one image, stored with no key (as a script would), so every route has something to read. */
   async function seed(): Promise<string> {
-    expect((await send('PUT', '/api/assets/a1', auth(), imageBody({ name: 'cover.png', type: 'image/png', base: null, ids: ['a1'] }, [1, 2, 3]))).status).toBe(200)
-    const save = await send('POST', '/api/save', auth(), JSON.stringify(wholeSave(board('Seeded', [picture('p1', 'a1')]), null, 'naky')))
-    expect(save.json).toMatchObject({ ok: true })
-    const file = fs.readdirSync(path.join(dir, 'assets')).find((n) => !n.startsWith('.'))
+    expect((await send('PUT', '/api/assets/a1?board=new', auth(), imageBody({ name: 'cover.png', type: 'image/png', base: null, ids: ['a1'] }, [1, 2, 3]))).status).toBe(200)
+    const save = await send('POST', '/api/boards/new/save', auth(), JSON.stringify(wholeSave(board('Seeded', [picture('p1', 'a1')]), null, 'naky')))
+    expect(save.json).toMatchObject({ ok: true, file: 'Seeded.board.jsonl' })
+    const file = fs.readdirSync(path.join(dir, 'assets')).find((n) => n.startsWith('cover'))
     expect(file).toBeDefined()
     return file!
   }
@@ -153,10 +153,13 @@ describe('rules 28a, 28c and 28d: the handler', () => {
     const file = await seed()
     const before = snapshotTree(dir)
     const routes: Array<[string, string, string | Buffer | undefined]> = [
-      ['GET', '/api/board', undefined],
+      ['GET', '/api/boards', undefined],
+      ['GET', '/api/boards/Seeded.board.jsonl', undefined],
       ['GET', `/api/assets/${encodeURIComponent(file)}`, undefined],
-      ['PUT', '/api/assets/b2', imageBody({ name: 'new.png', type: 'image/png', base: null, ids: ['b2'] }, [9, 9])],
-      ['POST', '/api/save', JSON.stringify(wholeSave(board('Written elsewhere'), null, 'naky', 'board-2'))],
+      ['PUT', '/api/assets/b2?board=new', imageBody({ name: 'new.png', type: 'image/png', base: null, ids: ['b2'] }, [9, 9])],
+      ['PUT', '/api/assets/b3?board=Seeded.board.jsonl', imageBody({ name: 'new.png', type: 'image/png', base: null, ids: ['b3'] }, [9, 9])],
+      ['POST', '/api/boards/new/save', JSON.stringify(wholeSave(board('Written elsewhere'), null, 'naky', 'board-2'))],
+      ['POST', '/api/boards/Seeded.board.jsonl/save', JSON.stringify(wholeSave(board('Written elsewhere'), null, 'naky'))],
       ['GET', '/api/no-such-route', undefined],
     ]
     for (const [method, target, body] of routes) {
@@ -168,7 +171,7 @@ describe('rules 28a, 28c and 28d: the handler', () => {
   })
 
   it('refuses before reading the body: a save whose body never finishes is answered', async () => {
-    const res = await send('POST', '/api/save', auth({ [VAULT_HEADER]: OTHER, 'Content-Type': 'application/json' }), '{"base":null,', 10_000_000)
+    const res = await send('POST', '/api/boards/new/save', auth({ [VAULT_HEADER]: OTHER, 'Content-Type': 'application/json' }), '{"base":null,', 10_000_000)
     expect(res.status).toBe(409)
     expect(res.json?.error).toBe('other-vault')
   })
@@ -176,18 +179,21 @@ describe('rules 28a, 28c and 28d: the handler', () => {
   it('a request with no key, and one with this folder’s key, are answered as before', async () => {
     await seed()
     for (const headers of [auth(), auth({ [VAULT_HEADER]: key })]) {
-      const load = await send('GET', '/api/board', headers)
+      const list = await send('GET', '/api/boards', headers)
+      expect(list.status).toBe(200)
+      expect((list.json?.boards as Array<{ file: string }>).map((r) => r.file)).toContain('Seeded.board.jsonl')
+      const load = await send('GET', '/api/boards/Seeded.board.jsonl', headers)
       expect(load.status).toBe(200)
       expect(load.json?.state).toBe('ok')
     }
-    const loaded = await send('GET', '/api/board', auth())
-    const save = await send('POST', '/api/save', auth({ [VAULT_HEADER]: key }), JSON.stringify(wholeSave(board('Saved with the key'), loaded.json!.rev as string, 'naky')))
+    const loaded = await send('GET', '/api/boards/Seeded.board.jsonl', auth())
+    const save = await send('POST', '/api/boards/Seeded.board.jsonl/save', auth({ [VAULT_HEADER]: key }), JSON.stringify(wholeSave(board('Saved with the key'), loaded.json!.rev as string, 'naky')))
     expect(save.json).toMatchObject({ ok: true })
   })
 
   it('checks the token first: without it, another key still hears only the refusal of rule 28', async () => {
     const before = snapshotTree(dir)
-    const res = await send('GET', '/api/board', { [VAULT_HEADER]: OTHER })
+    const res = await send('GET', '/api/boards', { [VAULT_HEADER]: OTHER })
     expect(res.status).toBe(401)
     expect(res.json).toMatchObject({ ok: false, error: 'refused' })
     expect(JSON.stringify(res.json)).not.toContain(vault.name)

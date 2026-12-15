@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
 
 /** Duplicate empty (rules D1 to D7): a frame of the same size beside its source, owning nothing. Synthetic content only. */
@@ -42,7 +42,7 @@ test('a populated frame, twice: two empty copies in a row beside it, nothing mov
   expect(first).toEqual({ id: first.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
   await expect(row(page, first.id)).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('frame-item-count')).toHaveText('Nothing yet')
-  expect((await storedDoc(page)).objects).toEqual(initial.objects) // the loose note under the copy stays loose
+  expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(initial.objects)) // the loose note under the copy stays loose
   expect((await storedDoc(page)).viewport).toEqual(initial.viewport) // entirely visible: the view stays
 
   await row(page, 'U').click()
@@ -53,7 +53,7 @@ test('a populated frame, twice: two empty copies in a row beside it, nothing mov
   const second = all[3]!
   expect(second).toMatchObject({ name: 'UNFORGIVEN copy', left: 880, top: 80, width: 360, height: 300 })
   for (const f of all) for (const g of all) if (f !== g) expect(overlap(f, g), `${f.name} and ${g.name}`).toBe(false)
-  expect((await storedDoc(page)).objects).toEqual(initial.objects)
+  expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(initial.objects))
   // Where it landed is under the panel on the right: the view pans, zoom unchanged, until the copy is clear of the panels.
   const host = (await page.locator('.canvas-host').boundingBox())!
   const panel = (await page.locator('.inspector').boundingBox())!

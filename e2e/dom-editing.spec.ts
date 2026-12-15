@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Browser, CDPSession, Page } from '@playwright/test'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton } from './helpers.ts'
+import { SELECT_ALL, asPressed, fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -290,7 +290,7 @@ async function runStep(page: Page, step: Step, frameRects: Map<string, StoredFra
     const p = await pointIn(page, step.dblclick, step.at)
     await page.mouse.dblclick(p.x, p.y)
     if (step.pause) await page.waitForTimeout(step.pause)
-    for (const key of step.then ?? []) await page.keyboard.press(key)
+    for (const key of step.then ?? []) await page.keyboard.press(asPressed(key))
   } else if ('ime' in step) {
     await cdp.send('Input.imeSetComposition', { text: step.ime, selectionStart: step.ime.length, selectionEnd: step.ime.length })
   } else if ('commit' in step) {
@@ -345,11 +345,11 @@ async function runStep(page: Page, step: Step, frameRects: Map<string, StoredFra
     const p = await scenePoint(page, f.left, f.top)
     await page.mouse.click(p.x + 12, p.y - 9)
   } else if ('key' in step) {
-    await page.keyboard.press(step.key)
+    await page.keyboard.press(asPressed(step.key))
   } else if ('type' in step) {
     await page.keyboard.type(step.type)
   } else if ('press' in step) {
-    for (const k of step.press) await page.keyboard.press(k)
+    for (const k of step.press) await page.keyboard.press(asPressed(k))
     await page.keyboard.type(step.thenType)
   } else if ('button' in step) {
     await button(page, step.button).click()
@@ -416,8 +416,8 @@ function without(r: Record<string, unknown>, omit: Omitted): Record<string, unkn
 }
 
 function expectSameRecords(domIn: readonly Record<string, unknown>[], fabricIn: readonly Record<string, unknown>[], where: string, omit: Omitted = new Set()): number {
-  const dom = domIn.map((r) => without(r, omit))
-  const fabric = fabricIn.map((r) => without(r, omit))
+  const dom = withoutSizes(domIn).map((r) => without(r, omit))
+  const fabric = withoutSizes(fabricIn).map((r) => without(r, omit))
   expect(dom.map((r) => r.id), where).toEqual(fabric.map((r) => r.id))
   let worst = 0
   dom.forEach((d, i) => {
@@ -1038,7 +1038,7 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     const errors = errorsOf(page)
     await openBoard(page, board([], [text('A', 100, 100, 'first'), text('B', 500, 300, 'second')]), ASSETS)
     await dblclickIn(page, 'A', [0.1, 0.5])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type(' one')
     // One press on B: the edit ends (one history step) and B is dragged 80 pixels.
@@ -1150,7 +1150,7 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     }
     // The typing shortcuts, the Backspace revert, in-edit Ctrl+Z, then the board's Undo.
     await dblclickIn(page, 'T', [0.03, 0.03])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('Enter')
     await page.keyboard.type('# Big')
@@ -1182,7 +1182,7 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     const errors = errorsOf(page)
     await openBoard(page, board([], [text('T', 100, 100, 'start')]), ASSETS)
     await dblclickIn(page, 'T', [0.1, 0.5])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await expect(undoButton(page)).toBeDisabled() // nothing typed yet in this edit
     await page.keyboard.type(' one')
@@ -1224,7 +1224,7 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     await page.getByLabel('Font size').fill('40')
     await frames(page)
     await clickIn(page, 'T', [0.95, 0.4])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type(' more')
     await page.keyboard.press('Control+z')
@@ -1327,7 +1327,7 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
       return route.continue()
     })
     await dblclickIn(page, 'T', [0.3, 0.5])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.evaluate(async () => {
       const html = '<img src="https://example.invalid/x.png"><style>@import url(https://example.invalid/a.css);</style><h2>Head</h2><p><strong>ok</strong></p>'
       await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob(['Head\nok'], { type: 'text/plain' }) })])
@@ -1445,7 +1445,7 @@ test.describe('the other mouse buttons while a text is edited (Slice 2c-ii)', ()
       }))
     const before = await where()
     await dblclickIn(page, 'T', [0.1, 0.5])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     for (let i = 0; i < 12; i++) await page.keyboard.press('Enter')
     await page.keyboard.type('far below')
@@ -1461,7 +1461,7 @@ test.describe('the other mouse buttons while a text is edited (Slice 2c-ii)', ()
     const errors = errorsOf(page)
     await openBoard(page, board([frame()], [text('T', 240, 160, 'kept', { frameId: 'F' })]))
     await dblclickIn(page, 'T', [0.1, 0.5])
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type(' and typed')
     await button(page, 'Text').click().catch(() => undefined) // ends the edit (a tool button)

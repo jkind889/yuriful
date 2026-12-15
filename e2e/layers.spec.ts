@@ -3,7 +3,7 @@
  */
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, drag, editHasFocus, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -90,7 +90,7 @@ test.describe('dragging layer rows', () => {
     await expect.poll(() => selectedRows(page)).toEqual([])
     await expect(page.locator('body')).toBeFocused()
     const saved = await storedWhen(page, (d) => d.objects[0]?.id === 'big')
-    expect(saved.objects).toEqual([big, small])
+    expect(withoutSizes(saved.objects)).toEqual([big, small])
     expect(saved.frames).toEqual(frames)
 
     const overlap = o.at(390, 275)
@@ -238,7 +238,7 @@ test.describe('dragging layer rows', () => {
     await expect.poll(() => rowIds(page)).toEqual(['a', 'b', 'outer', 'inner'])
     const saved = await storedWhen(page, (d) => d.frames?.[0]?.id === 'inner' && d.objects[0]?.id === 'b')
     await waitSaved(page)
-    expect(saved.objects).toEqual([b, a])
+    expect(withoutSizes(saved.objects)).toEqual([b, a])
     expect(saved.frames).toEqual([inner, outer])
     expect(o.errors).toEqual([])
   })
@@ -398,7 +398,7 @@ test.describe('the layer list', () => {
     await page.keyboard.type(' two')
     await expect(row(page, 'note')).toHaveText('draft two') // still editing
     expect(await editHasFocus(page)).toBe(true)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Backspace')
     await expect(row(page, 'note')).toHaveCount(0)
     await page.keyboard.type('back')

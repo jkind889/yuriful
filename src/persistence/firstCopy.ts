@@ -21,6 +21,7 @@ import type { BoardStore, LoadedBoard, OpEntry } from './boardStore.ts'
 import { reasonInCannotWriteMessage } from './cannotWrite.ts'
 import { hydrateBoard } from './hydrate.ts'
 import type { HydrationOutcome } from './hydrate.ts'
+import { textRevision } from './sha256.ts'
 
 /** Where the mark of rule 33a is kept, in the browser's local storage beside its settings. */
 export const COPIED_MARK_KEY = 'yuriful.copied.v1'
@@ -166,6 +167,9 @@ export async function firstCopy(opts: FirstCopyOptions): Promise<FirstCopyOutcom
 
   const { doc, ops, assets } = looked
   const entry: OpEntry | undefined = ops ? { ops, author: { kind: 'yuriful', why: 'import' }, at: now(), base: ABSENT } : undefined
+  // Point 7 and rule O7 with many boards: tabs copying the same browser board give it the same id, so
+  // the copy that lands second is a save to the first one's file (B4a), and is refused.
+  opts.vault.setNewBoardId?.(`copy-${textRevision(JSON.stringify([doc.title, doc.frames, doc.objects])).slice(0, 32)}`)
   let token
   try {
     token = await opts.vault.save(doc, ABSENT, (id) => assets?.get(id), entry)

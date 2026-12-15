@@ -23,8 +23,11 @@ vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 
 const asset = (id: string): StoredAsset => ({ id, name: `${id}.png`, type: 'image/png', bytes: new Uint8Array([1, 2, 3]).buffer })
 const frame = (id: string, left: number): FrameRecord => ({ id, name: `Frame ${id}`, left, top: 400, width: 300, height: 200 })
-const image: ImageRecord = { type: 'image', id: 'img-1', left: 100, top: 50, angle: 0, assetId: 'a1', scaleX: 1, scaleY: 1 }
-const text: TextRecord = { type: 'text', id: 'txt-1', left: 500, top: 40, angle: 0, text: 'keep me', fontSize: 24, width: 240 }
+// The stored cards already carry the sizes the fakes measure (`FakeAssets`: 200 by 100 pixels; `FakeCardMeasurer`:
+// one line of 24 is 30 tall), so that no save here adds sizes to them (rules Z3 and Z5 of the Slice 4 plan) and
+// each entry holds only what the script changed.
+const image: ImageRecord = { type: 'image', id: 'img-1', left: 100, top: 50, angle: 0, assetId: 'a1', scaleX: 1, scaleY: 1, sourceWidth: 200, sourceHeight: 100 }
+const text: TextRecord = { type: 'text', id: 'txt-1', left: 500, top: 40, angle: 0, text: 'keep me', fontSize: 24, width: 240, drawnHeight: 30 }
 const storedDoc = (): BoardDoc => ({ ...createEmptyDoc(), title: 'Stored', frames: [frame('f1', 0)], objects: [image, text] })
 
 let host: HTMLDivElement

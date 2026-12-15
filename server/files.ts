@@ -167,6 +167,27 @@ export async function replaceWithRetry(temp: string, target: string, waitMs: num
 }
 
 /**
+ * Moves `from` to the path `to()` gives, asked again before every try, so the caller picks a name
+ * that is free at that moment (B27, B30). While another program holds `from` the move is refused on
+ * Windows; it is tried again for up to `waitMs` (rule 17). 'busy' leaves it where it was; any other
+ * failure is thrown. Gives the path it was moved to.
+ */
+export async function moveWithRetry(from: string, to: () => string, waitMs: number): Promise<string | 'busy'> {
+  const deadline = Date.now() + waitMs
+  for (;;) {
+    const target = to()
+    try {
+      fs.renameSync(from, target)
+      return target
+    } catch (e) {
+      if (!isHeld(e)) throw e
+    }
+    if (Date.now() >= deadline) return 'busy'
+    await sleep(50)
+  }
+}
+
+/**
  * Puts `temp` at `target` only where no file is: false when one already is, and `temp` is then
  * left as it was. A hard link does it in one step; where links are not to be had, it checks first
  * and moves (a file appearing in between is the one gap left).

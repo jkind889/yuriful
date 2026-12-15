@@ -7,6 +7,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
+  SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   drag,
   imageFile,
@@ -20,6 +21,7 @@ import {
   storedDoc,
   undoButton,
   waitSaved,
+  withoutSizes,
 } from './helpers.ts'
 import type { StoredObject, View } from './helpers.ts'
 
@@ -119,7 +121,7 @@ test.describe('cancelling', () => {
     const second = { ...IMAGE, id: 'img2', left: 700, top: 420, angle: 25 }
     const { errors, at } = await open(page, [IMAGE, second])
     const before = await snapshotIdb(page)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(page.locator('.inspector-title')).toHaveText('2 objects')
     const handle = at(300, 200) // top-left corner of the selection (the first image's corner)
     await drag(page, handle, { x: handle.x + 150, y: handle.y + 100 }, { hold: true, steps: 10 })
@@ -141,7 +143,7 @@ test.describe('cancelling', () => {
       await drag(page, at(CENTRE.x + 137, CENTRE.y - 53), at(CENTRE.x, CENTRE.y))
       await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(300)
     }
-    expect((await storedDoc(page)).objects).toEqual(before) // no drift after ten gestures
+    expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before)) // no drift after ten gestures
     for (let i = 0; i < 10; i++) {
       await expect(undoButton(page)).toBeEnabled()
       await undoButton(page).click()
@@ -168,7 +170,7 @@ test.describe('a text that ends blank', () => {
     const { errors, at } = await open(page, [IMAGE, NOTE])
     const inside = at(712, 212)
     await page.mouse.dblclick(inside.x, inside.y)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Escape')
     await waitSaved(page)
@@ -184,7 +186,7 @@ test.describe('a text that ends blank', () => {
     const { errors, at } = await open(page, [IMAGE, NOTE])
     const inside = at(712, 212)
     await page.mouse.dblclick(inside.x, inside.y)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Backspace')
     await page.mouse.click(at(CENTRE.x, CENTRE.y).x, at(CENTRE.x, CENTRE.y).y) // the image
     await expect(page.locator('.inspector-title')).toHaveText('Image') // not swallowed by an error
@@ -196,7 +198,7 @@ test.describe('a text that ends blank', () => {
     const { errors, at } = await open(page, [IMAGE, NOTE])
     const inside = at(712, 212)
     await page.mouse.dblclick(inside.x, inside.y)
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await page.keyboard.press('Backspace')
     await page.keyboard.down('Shift')
     await page.mouse.click(at(CENTRE.x, CENTRE.y).x, at(CENTRE.x, CENTRE.y).y)
@@ -331,7 +333,7 @@ test.describe('scaling', () => {
     const { errors, at } = await open(page, [IMAGE, text], view)
     const before = (await storedDoc(page)).objects
 
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     await expect(page.locator('.inspector-title')).toHaveText('2 objects')
     // Drag the top-left handle far up and left: asks for well over 2x about the bottom-right corner.
     const handle = at(300, 200)
@@ -372,7 +374,7 @@ test.describe('scaling', () => {
     await undoButton(page).click()
     await waitSaved(page)
     await expect.poll(async () => byId((await storedDoc(page)).objects, 'txt').fontSize).toBe(300)
-    expect((await storedDoc(page)).objects).toEqual(before) // exact pre-gesture records
+    expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before)) // exact pre-gesture records
     await expect(undoButton(page)).toBeDisabled()
 
     await redoButton(page).click()
@@ -395,7 +397,7 @@ test.describe('scaling', () => {
     const before = await snapshotIdb(page)
 
     // Enlarge: not allowed at all, and the text is not snapped down to 400 either.
-    await page.keyboard.press('Control+a')
+    await page.keyboard.press(SELECT_ALL)
     const handle = at(300, 200)
     await drag(page, handle, { x: handle.x - 200, y: handle.y - 150 }, { steps: 10 })
     await page.waitForTimeout(AUTOSAVE_QUIET_MS)

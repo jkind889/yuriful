@@ -8,7 +8,7 @@ import { ProxyRect, idOf } from './objects.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import { canvasOf, dragBy, press, release, scaleBy, tick } from './testing/drive.ts'
 import type { FakeObject } from './testing/fakeFabric.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, withoutSizes } from './testing/fakes.ts'
 import { fabricReference } from './testing/fabricReference.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
@@ -184,7 +184,8 @@ describe('the DOM renderer, static (Slice 2c-i)', () => {
         }
       }
       await flush()
-      out.push(store.saves.at(-1)?.doc.objects, store.saves.length)
+      // The Fabric renderer's references predate the sizes a save adds (rules Z1 and Z2 of the Slice 4 plan): compared without them.
+      out.push(withoutSizes(store.saves.at(-1)?.doc.objects), store.saves.length)
       return out
     }
     expect(await run(dom())).toStrictEqual(await fabricReference('script', { records, steps }))
@@ -306,6 +307,7 @@ describe('the DOM renderer, static (Slice 2c-i)', () => {
     expect(fabric.reopened.frames).toStrictEqual(fabric.given.frames)
     expect(fabric.reopened.objects).toStrictEqual(fabric.given.objects)
     expect(saved.frames).toStrictEqual(fabric.given.frames)
-    expect(saved.objects).toStrictEqual(fabric.given.objects)
+    // The reference predates the sizes a save adds (rules Z1 and Z2 of the Slice 4 plan): compared without them.
+    expect(withoutSizes(saved.objects)).toStrictEqual(fabric.given.objects)
   })
 })

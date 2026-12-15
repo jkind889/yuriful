@@ -8,8 +8,8 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, drag, sceneToPage, storedDoc, undoButton, waitSaved } from './helpers.ts'
-import { readVaultBoard, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
+import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, sceneToPage, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { openBoardAddress, ownBoardsOnly, readVaultBoard, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
 test.describe.configure({ mode: 'default' })
@@ -43,7 +43,7 @@ async function drawFrame(page: Page) {
 /** Types into a field and leaves it focused: no Enter, no click elsewhere. */
 async function typeAndStay(field: ReturnType<typeof titleField>, text: string) {
   await field.click()
-  await field.press('Control+a')
+  await field.press(SELECT_ALL)
   await field.pressSequentially(text)
   await expect(field).toBeFocused()
 }
@@ -133,7 +133,8 @@ test.describe('with a vault', () => {
   })
 
   async function openVault(page: Page) {
-    await page.goto(vault.url)
+    await ownBoardsOnly(page.context())
+    await openBoardAddress(page, vault)
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
   }
 

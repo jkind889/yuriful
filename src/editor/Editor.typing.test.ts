@@ -8,7 +8,7 @@ import type { Canvas, FakeObject } from './testing/fakeFabric.ts'
 import { boardCanUndo, editSession, editedObject, selectText, startEditing, textAdapterOf } from './testing/editing.ts'
 import { insert } from './testing/textHarness.ts'
 import { isText, textDataOf } from './objects.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, deferred, stubTextLayout } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, deferred, stubTextLayout, withoutSizes } from './testing/fakes.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 
@@ -275,7 +275,7 @@ describe('history and saving', () => {
     typeKeys(tb, ' **b** and')
     await flush()
     const converted = text({ text: 'go b and', spans: [{ start: 3, end: 4, bold: true }] })
-    expect(store.saves.at(-1)?.doc.objects[0]).toStrictEqual(converted)
+    expect(withoutSizes(store.saves.at(-1)?.doc.objects[0])).toStrictEqual(converted)
     expect(boardCanUndo(editor)).toBe(false) // history is recorded when the edit ends
     textAdapterOf(current()).finishEditing()
     expect(rec()).toStrictEqual(converted)
@@ -310,7 +310,7 @@ describe('history and saving', () => {
     await flush()
     const texts = store.attempts.map((a) => (a.doc.objects[0] as TextRecord).text)
     expect(texts).not.toContain('go **b**')
-    expect(store.saves.at(-1)?.doc.objects[0]).toStrictEqual(text({ text: 'go b', spans: [{ start: 3, end: 4, bold: true }] }))
+    expect(withoutSizes(store.saves.at(-1)?.doc.objects[0])).toStrictEqual(text({ text: 'go b', spans: [{ start: 3, end: 4, bold: true }] }))
     textAdapterOf(current()).finishEditing()
   })
 

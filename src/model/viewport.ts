@@ -39,6 +39,32 @@ export function fitViewport(bounds: Rect | null, size: Size, padding = 80): View
   return { zoom, panX: size.width / 2 - cx * zoom, panY: size.height / 2 - cy * zoom }
 }
 
+/** The part of the canvas a person can see: between the panels floating over its sides, the whole height. In screen pixels from the canvas's left edge. */
+export interface ClearPart {
+  left: number
+  right: number
+  height: number
+}
+
+/**
+ * Agent canvas Slice 4, step 4e ("Settled while the tests of 4e were written", point 5): the view that
+ * brings `box` (scene units) whole into `clear`, its centre at the centre of the clear part across and
+ * of the canvas down. The zoom stays when the box at that zoom is no larger than the clear part;
+ * otherwise it is the largest at which the box fits the clear part with `padding` free on each side,
+ * never above the zoom it had. Always a move to the middle, also for a box already in view.
+ */
+export function revealViewport(box: Rect, view: Viewport, clear: ClearPart, padding = 80): Viewport {
+  const w = Math.max(1, box.right - box.left)
+  const h = Math.max(1, box.bottom - box.top)
+  const clearW = Math.max(1, clear.right - clear.left)
+  const clearH = Math.max(1, clear.height)
+  const fits = w * view.zoom <= clearW && h * view.zoom <= clearH
+  const zoom = fits ? view.zoom : clampZoom(Math.min(view.zoom, Math.max(1, clearW - padding * 2) / w, Math.max(1, clearH - padding * 2) / h))
+  const cx = (box.left + box.right) / 2
+  const cy = (box.top + box.bottom) / 2
+  return { zoom, panX: (clear.left + clear.right) / 2 - cx * zoom, panY: clearH / 2 - cy * zoom }
+}
+
 export function screenToScene(vp: Viewport, screen: Point): Point {
   return { x: (screen.x - vp.panX) / vp.zoom, y: (screen.y - vp.panY) / vp.zoom }
 }

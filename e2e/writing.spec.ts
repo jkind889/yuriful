@@ -9,6 +9,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import {
+  SELECT_ALL,
   AUTOSAVE_QUIET_MS,
   dbVersion,
   decodePng,
@@ -28,6 +29,7 @@ import {
   storedDoc,
   undoButton,
   redoButton,
+  withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, StoredObject } from './helpers.ts'
 
@@ -119,7 +121,7 @@ async function open(page: Page, objects: unknown[], frames: unknown[] = []) {
 const byId = (doc: StoredBoard, id: string): StoredObject & Record<string, unknown> => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no object ${id}`)
-  return found as StoredObject & Record<string, unknown>
+  return withoutSizes(found as StoredObject & Record<string, unknown>)
 }
 const texts = (doc: StoredBoard) => doc.objects.filter((o) => o.type === 'text') as Array<StoredObject & Record<string, unknown>>
 async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
@@ -933,7 +935,7 @@ test('9a: Checklist and Numbered list convert a nested item with its parent, on 
   expect(texts(numberedBox)[0]!.blocks).toEqual([{ type: 'orderedList', items: [{ blocks: [p('Album'), { type: 'orderedList', items: [{ blocks: [p('Track')] }] }] }] }])
   // In an edit, with both lines selected: back to bullets, both.
   await editAtEnd(page, at(140, 92))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await btn('Bulleted list').click()
   const bulleted = await storedWhen(page, (d) => !JSON.stringify(texts(d)[0]!.blocks).includes('orderedList'))
   expect(texts(bulleted)[0]!.blocks).toEqual([bullets([p('Album'), bullets([p('Track')])])])
@@ -986,7 +988,7 @@ test('1: the Divider button replaces selected text without an error', async ({ p
   await page.getByRole('button', { name: 'Divider', exact: true }).click()
   const one = await storedWhen(page, (d) => byId(d, 't').blocks !== undefined)
   expect(byId(one, 't').blocks).toEqual([p('ab'), { type: 'divider' }, p()])
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.getByRole('button', { name: 'Divider', exact: true }).click()
   await expect(page.locator('.ProseMirror hr')).toHaveCount(1)
   await storedWhen(page, (d) => JSON.stringify(byId(d, 't').blocks) === JSON.stringify([{ type: 'divider' }, p()]))
@@ -1024,7 +1026,7 @@ test('3: an IME composition that would take a code block past the character boun
 test('4: an HTML-only paste into a selected code line inserts the words of the HTML', async ({ page }) => {
   const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'abc', blocks: [{ type: 'codeBlock', text: 'abc' }] })])
   await editAtEnd(page, at(125, 118))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.evaluate(() => navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob(['<p>new</p>'], { type: 'text/html' }) })]))
   await page.keyboard.press('Control+v')
   expect((await editedText(page))?.value).toBe('new')
@@ -1108,7 +1110,7 @@ test('20: at 1366x768 the Layers header and two rows stay usable whatever is sel
 test('21: in a code block the mark buttons are disabled and say why; their keys do nothing', async ({ page }) => {
   const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'const x', blocks: [{ type: 'codeBlock', text: 'const x' }] })])
   await editAtEnd(page, at(125, 118))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   for (const name of ['Bold', 'Italic', 'Underline', 'Strikethrough', 'Inline code']) {
     const b = page.getByRole('button', { name, exact: true })
     await expect(b, name).toBeDisabled()
@@ -1186,7 +1188,7 @@ test('R2c, R2b, R2a: the block buttons change every selected line and only those
   await newText(page, at, 80, 60)
   await page.keyboard.type('Review\n- Album\nTrack')
   await page.keyboard.press('Tab')
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await btn('Checklist').click()
   await expect(btn('Checklist')).toHaveAttribute('aria-pressed', 'true')
   const want = [tasks([false, [p('Review')]], [false, [p('Album'), tasks([false, [p('Track')]])]])]
@@ -1260,7 +1262,7 @@ test('S3: `Review`, `1. Album`, `Track`, all selected, Numbered list: one list 1
   await page.keyboard.type('Review\n1. Album\nTrack')
   const typed = await storedWhen(page, (d) => texts(d).some((t) => t.id !== 'L' && JSON.stringify(t.blocks) === JSON.stringify(seeded)))
   const id = texts(typed).find((t) => t.id !== 'L')!.id
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await btn('Numbered list').click()
   await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify(one))
   await expect(btn('Numbered list')).toHaveAttribute('aria-pressed', 'true')
@@ -1378,7 +1380,7 @@ test('T2: `Album`, a nested `Track`, then `Cover`, all selected, Numbered list: 
   const bulleted = [bullets([p('Album'), bullets([p('Track')])], [p('Cover')])]
   const typed = await storedWhen(page, (d) => texts(d).some((t) => JSON.stringify(t.blocks) === JSON.stringify(bulleted)))
   const id = texts(typed).find((t) => JSON.stringify(t.blocks) === JSON.stringify(bulleted))!.id
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await btn('Numbered list').click()
   const numbered = [{ type: 'orderedList', items: [{ blocks: [p('Album'), { type: 'orderedList', items: [{ blocks: [p('Track')] }] }] }, { blocks: [p('Cover')] }] }]
   await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify(numbered))
@@ -1721,7 +1723,7 @@ test('copy-then-paste: a selection holding every block comes back as the same bl
   const lines = ['Head', 'biuscf', 'a', 'n', 'x', 'done', 'todo', 'q', 'let a', 'end'].join('\n')
   const { errors, at } = await open(page, [textRec('src', 120, 60, { fontSize: 14, width: 320, text: lines, blocks: every })])
   await editAtEnd(page, at(140, 72))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+c')
   const plain = await page.evaluate(() => navigator.clipboard.readText())
   expect(plain).toBe(lines)
@@ -1951,7 +1953,7 @@ test('Z1: a copy made in Yuriful keeps the font each character was shown in, bet
   ])
   // The Serif box into a new (Sans) box.
   await editAtEnd(page, at(130, 72))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Escape')
   await newText(page, at, 700, 60)
@@ -1961,11 +1963,11 @@ test('Z1: a copy made in Yuriful keeps the font each character was shown in, bet
   await page.keyboard.press('Escape')
   // The Sans box over the Serif box's text.
   await editAtEnd(page, at(130, 272))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Escape')
   await editAtEnd(page, at(705, 272))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+v')
   const done = await storedWhen(page, (d) => byId(d, 'serifBox').text === 'plain serif\nmore')
   expect(byId(done, 'serifBox').spans).toEqual([{ start: 0, end: 6, font: 'sans' }, { start: 12, end: 16, font: 'sans' }])

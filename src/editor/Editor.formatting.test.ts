@@ -8,7 +8,7 @@ import type { Canvas, FakeObject } from './testing/fakeFabric.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import { boardCanUndo, editSession, editedObject, insertText, replaceText, selectText, startEditing, textAdapterOf } from './testing/editing.ts'
 import { isText, textDataOf } from './objects.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, deferred, stubTextLayout } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, deferred, stubTextLayout, withoutSizes } from './testing/fakes.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 
@@ -36,7 +36,8 @@ async function setup(objects: BoardDoc['objects'] = [text()], frames: FrameRecor
   const tb = canvas.objects.find((o) => isText(o as never)) as Tb
   const scene = () => (editor as unknown as { getDoc: () => BoardDoc }).getDoc().objects
   const rec = (id = 't') => scene().find((o) => o.id === id) as TextRecord
-  const saved = (id = 't') => store.saves.at(-1)?.doc.objects.find((o) => o.id === id) as TextRecord | undefined
+  // As saved, without the sizes a save now adds (rules Z1 and Z2 of the Slice 4 plan): these tests are about formatting.
+  const saved = (id = 't') => withoutSizes(store.saves.at(-1)?.doc.objects.find((o) => o.id === id) as TextRecord | undefined)
   return { editor, store, canvas, tb, scene, rec, saved, ready }
 }
 
@@ -107,7 +108,7 @@ describe('formatting a selected box (not being edited)', () => {
     for (let i = 0; i < 5; i++) editor.redo()
     expect(rec()).toStrictEqual(all)
     await flush()
-    expect(store.saves.at(-1)!.doc.objects[0]).toStrictEqual(all)
+    expect(withoutSizes(store.saves.at(-1)!.doc.objects[0])).toStrictEqual(all)
   })
 
   it('a whole-box mark is on unless every character already has it', async () => {
@@ -196,7 +197,7 @@ describe('formatting while a text is being edited', () => {
     editor.redo()
     expect(rec()).toStrictEqual(bold)
     await flush()
-    expect(store.saves.at(-1)!.doc.objects[0]).toStrictEqual(bold)
+    expect(withoutSizes(store.saves.at(-1)!.doc.objects[0])).toStrictEqual(bold)
   })
 
   it('typing and formatting in one edit are one step', async () => {
@@ -322,7 +323,7 @@ describe('formatting while a text is being edited', () => {
     store.saveGate.resolve()
     store.saveGate = null
     await flush()
-    expect(store.saves.at(-1)!.doc.objects[0]).toStrictEqual(text({ text: 'plain words.', spans: [{ start: 0, end: 5, bold: true }] }))
+    expect(withoutSizes(store.saves.at(-1)!.doc.objects[0])).toStrictEqual(text({ text: 'plain words.', spans: [{ start: 0, end: 5, bold: true }] }))
     leaveEdit()
   })
 
@@ -473,7 +474,7 @@ describe('guards', () => {
     await tick()
     expect(rec()).toStrictEqual(text({ left: 110 }))
     await flush()
-    expect(store.saves.at(-1)!.doc.objects[0]).toStrictEqual(text({ left: 110 }))
+    expect(withoutSizes(store.saves.at(-1)!.doc.objects[0])).toStrictEqual(text({ left: 110 }))
   })
 
   it('with no selection, an image, a frame or several objects, commands do nothing', async () => {

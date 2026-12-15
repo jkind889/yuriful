@@ -31,6 +31,7 @@ import {
   having,
   historyLineCountsUnderLocal,
   listBoardFiles,
+  listBoardsDirEntries,
   listDirEntries,
   makeAsset,
   makeEntry,
@@ -389,7 +390,7 @@ describe('grid: a save cut short (rules 15 to 21)', () => {
 
       // While stopped: board file is still b1 and a stray temporary file sits beside it in boards/.
       const boardsDir = path.join(harness.folder, 'boards')
-      const entriesWhileStopped = listDirEntries(boardsDir)
+      const entriesWhileStopped = listBoardsDirEntries(harness.folder)
       const boardFiles = listBoardFiles(harness.folder)
       expect(boardFiles).toHaveLength(1)
       expect(entriesWhileStopped.length).toBeGreaterThan(boardFiles.length)
@@ -398,9 +399,9 @@ describe('grid: a save cut short (rules 15 to 21)', () => {
       expect(parsedStopped.ok).toBe(true)
       if (parsedStopped.ok) expect(boardStateEqual(parsedStopped.board, b1)).toBe(true)
 
-      // Next start: the stray temporary file is gone and the old board is untouched.
+      // Next start: the stray temporary file is gone and the old board is untouched, its reading file beside it (Slice 4, step 4c).
       await harness.start()
-      expect(listDirEntries(boardsDir)).toEqual(boardFiles)
+      expect(listBoardsDirEntries(harness.folder)).toEqual([...boardFiles, ...boardFiles.map((f) => f.replace(/\.board\.jsonl$/, '.md'))])
       const loaded = await harness.store().load()
       expect(loaded).not.toBeNull()
       expect(boardStateEqual(loaded!.doc, b1)).toBe(true)
@@ -642,7 +643,10 @@ describe('rules 21, 22, 22d, 22f, 23: authors, line endings, and compact history
       const t2 = await store.save(b2, loaded!.token, none, makeEntry(b1, b2, loaded!.token, harness.device))
       expect(tokensMatch(t2, loaded!.token)).toBe(false)
 
-      const rewrittenText = fs.readFileSync(boardPath, 'utf8')
+      // B20: the save retitles the board, so its file follows the new title.
+      const savedPath = firstBoardFilePath(harness.folder)!
+      expect(path.basename(savedPath)).toBe('Saved after CRLF.board.jsonl')
+      const rewrittenText = fs.readFileSync(savedPath, 'utf8')
       expect(rewrittenText.includes('\r\n')).toBe(false)
 
       const histAfterSave = await assertHistoryInvariant(harness, true, 'rule 22f after save following CRLF')

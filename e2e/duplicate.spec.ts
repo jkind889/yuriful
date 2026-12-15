@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openApp, openBlank, redoButton, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { openApp, openBlank, redoButton, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 
 const frame = { id: 'frame', name: 'Album art', left: 120, top: 100, width: 680, height: 430 }
 const image = {
@@ -39,15 +39,15 @@ test('duplicate a frame and its owned layers once, with crop, rich text and shar
   const [copiedPhoto, copiedText] = copied.objects.slice(2)
   const unlocked: Partial<typeof image> = { ...image }
   delete unlocked.locked
-  expect(copiedPhoto).toEqual({ ...unlocked, id: copiedPhoto?.id, left: 244, top: 234, frameId: newFrame?.id })
-  expect(copiedText).toEqual({ ...text, id: copiedText?.id, left: 394, top: 174, frameId: newFrame?.id })
+  expect(withoutSizes(copiedPhoto)).toEqual({ ...unlocked, id: copiedPhoto?.id, left: 244, top: 234, frameId: newFrame?.id })
+  expect(withoutSizes(copiedText)).toEqual({ ...text, id: copiedText?.id, left: 394, top: 174, frameId: newFrame?.id })
   expect(new Set(copied.objects.map((o) => o.id)).size).toBe(4)
   expect((await snapshotIdb(page)).assets).toEqual(assets)
   await expect(row(newFrame!.id)).toHaveAttribute('aria-selected', 'true')
   await expect(row(copiedText!.id)).toHaveAttribute('aria-selected', 'true')
 
   await undoButton(page).click()
-  await expect.poll(() => storedDoc(page)).toEqual(initial)
+  await expect.poll(async () => withoutSizes(await storedDoc(page))).toEqual(initial)
   await expect(undoButton(page)).toBeDisabled()
   await redoButton(page).click()
   await expect.poll(() => storedDoc(page)).toEqual(copied)

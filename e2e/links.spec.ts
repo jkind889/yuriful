@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
 
 /**
  * Links from words in a text to a frame of the board (rules L1 to L17), with real keys and the real
@@ -277,11 +277,11 @@ test('the picker keeps its keys: J, Enter, Esc and Ctrl+C/V act in its field, ne
   await page.keyboard.type('j')
   await expect(search(page)).toHaveValue('j')
   await expect(page.locator('.frame-nav-panel')).toHaveCount(1) // the picker's own list only: the Jump panel did not open
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+c')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('j')
   await page.evaluate(() => navigator.clipboard.writeText('Fear'))
-  await page.keyboard.press('Control+a')
+  await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+v')
   await expect(search(page)).toHaveValue('Fear')
   expect((await storedDoc(page)).objects).toHaveLength(3)

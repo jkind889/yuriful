@@ -41,6 +41,22 @@ export function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
+const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight']
+
+/**
+ * A copy of `value` (a record, a board, a list, or anything holding them) without the sizes a save
+ * adds to cards (`drawnHeight`, `sourceWidth`, `sourceHeight`: rules Z1 to Z3 of the Slice 4 plan).
+ * For a test about what a save stores besides them: the sizes have tests of their own
+ * (`src/model/sizes.rules.test.ts`, `src/editor/Editor.sizes.test.ts`).
+ */
+export function withoutSizes<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v) => withoutSizes(v)) as T
+  if (typeof value !== 'object' || value === null) return value
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value)) if (!SIZE_KEYS.includes(k)) out[k] = withoutSizes(v)
+  return out as T
+}
+
 /** What a test stores: the token defaults to a revisioned row. */
 export type StoredBoard = Omit<LoadedBoard, 'token'> & { token?: RevisionToken }
 

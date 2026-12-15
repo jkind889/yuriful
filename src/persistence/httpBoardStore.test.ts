@@ -42,7 +42,7 @@ describe('HttpBoardStore: what it sends', () => {
       const b2 = clone(b1)
       b2.objects[0]!.left += 40
       const t2 = await store.save(b2, t1, none, entry(b1, b2, t1))
-      const saves = seen.filter((r) => r.url.endsWith('/api/save'))
+      const saves = seen.filter((r) => r.url.endsWith('/save'))
       expect(saves).toHaveLength(2)
       expect(saves[0]!.body).toMatchObject({ base: null })
       expect(typeof saves[0]!.body!.text).toBe('string')
@@ -75,7 +75,7 @@ describe('HttpBoardStore: what it sends', () => {
       const seen = watchRequests()
       const wrong: OpEntry = { ...entry(b1, plainDoc('Something else'), t1) }
       const t2 = await store.save(b2, t1, none, wrong)
-      const saves = seen.filter((r) => r.url.endsWith('/api/save'))
+      const saves = seen.filter((r) => r.url.endsWith('/save'))
       expect(saves.map((s) => s.body!.text === undefined)).toEqual([true, false])
       expect((await store.load())?.doc.title).toBe('Named')
       expect(tokensMatch((await store.load())!.token, t2)).toBe(true)
@@ -100,7 +100,7 @@ describe('HttpBoardStore: what it sends', () => {
       const b3 = clone(b2)
       b3.objects.push(makeCompactText('t3', { text: 'next' }))
       const t3 = await store.save(b3, t1, none, entry(b1, b3, t1))
-      expect(seen.find((r) => r.url.endsWith('/api/save'))!.body!.mine).toHaveLength(1)
+      expect(seen.find((r) => r.url.endsWith('/save'))!.body!.mine).toHaveLength(1)
       expect((await store.load())?.doc.objects.map((o) => o.id)).toEqual(['txt-plain', 't2', 't3'])
       expect(tokensMatch((await store.load())!.token, t3)).toBe(true)
       expect(await harness.history()).toHaveLength(3)
@@ -179,7 +179,9 @@ describe('HttpBoardStore: images whose ids begin alike (rules 13 and 15)', () =>
         const fresh = harness.store() // has loaded nothing, so it sends every image of the board
         const seen = watchRequests()
         await fresh.save(plainDoc('Order', order), t1, all)
-        expect(seen.filter((r) => r.method === 'PUT').map((r) => decodeURIComponent(r.url.split('/').pop()!))).toEqual(order)
+        const puts = seen.filter((r) => r.method === 'PUT').map((r) => new URL(r.url, 'http://x'))
+        expect(puts.map((u) => decodeURIComponent(u.pathname.split('/').pop()!))).toEqual(order)
+        expect(puts.map((u) => u.searchParams.get('board'))).toEqual(order.map(() => 'Order.board.jsonl')) // each for the board it is saved with
         expect(files(harness.folder)).toHaveLength(2)
         await loadsExactly(harness, [red, blue])
       })
@@ -240,7 +242,7 @@ describe('HttpBoardStore: a board file another program holds so that it cannot b
         const err = await harness.store().load().catch((e: unknown) => e)
         expect(err).toBeInstanceOf(StorageBusyError)
         expect((err as Error).message).toBe('Held.board.jsonl is open in another program. Close it there, then Reload.')
-        expect(seen.some((r) => r.url.endsWith('/api/board'))).toBe(true)
+        expect(seen.some((r) => r.url.includes('/api/boards/'))).toBe(true)
         await harness.stop()
         await harness.start()
       } finally {

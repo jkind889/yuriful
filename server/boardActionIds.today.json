@@ -1,0 +1,285 @@
+{
+  "rename": {
+    "ok": {
+      "status": 200,
+      "json": {
+        "ok": true,
+        "file": "Sleeves 1971.board.jsonl"
+      },
+      "changed": true,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/boards/id-sleeves.board.jsonl",
+        ".yuriful/local/naky/histories.json",
+        ".yuriful/local/naky/history/id-sleeves.jsonl",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves 1971.board.jsonl",
+        "boards/Sleeves 1971.md"
+      ]
+    },
+    "gone": {
+      "status": 409,
+      "json": {
+        "ok": false,
+        "error": "conflict",
+        "outside": true
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl"
+      ]
+    },
+    "unreadable": {
+      "status": 409,
+      "json": {
+        "ok": false,
+        "error": "conflict",
+        "outside": true
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves.board.jsonl"
+      ]
+    },
+    "held": {
+      "status": 503,
+      "json": {
+        "ok": false,
+        "error": "busy",
+        "file": "Sleeves.board.jsonl"
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves.board.jsonl"
+      ]
+    },
+    "newer": {
+      "status": 409,
+      "json": {
+        "ok": false,
+        "error": "newer",
+        "detail": "it was saved by a newer Yuriful (format 2)"
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves.board.jsonl"
+      ]
+    }
+  },
+  "duplicate": {
+    "ok": {
+      "status": 200,
+      "json": {
+        "ok": true,
+        "file": "Sleeves copy.board.jsonl"
+      },
+      "changed": true,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/boards/<new id>.board.jsonl",
+        ".yuriful/local/naky/boards/id-sleeves.board.jsonl",
+        ".yuriful/local/naky/histories.json",
+        ".yuriful/local/naky/history/<new id>.jsonl",
+        ".yuriful/local/naky/history/id-sleeves.jsonl",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves copy.board.jsonl",
+        "boards/Sleeves copy.md",
+        "boards/Sleeves.board.jsonl"
+      ]
+    },
+    "gone": {
+      "status": 409,
+      "json": {
+        "ok": false,
+        "error": "conflict",
+        "outside": true
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl"
+      ]
+    },
+    "unreadable": {
+      "status": 409,
+      "json": {
+        "ok": false,
+        "error": "conflict",
+        "outside": true
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves.board.jsonl"
+      ]
+    },
+    "held": {
+      "status": 503,
+      "json": {
+        "ok": false,
+        "error": "busy",
+        "file": "Sleeves.board.jsonl"
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves.board.jsonl"
+      ]
+    },
+    "newer": {
+      "status": 409,
+      "json": {
+        "ok": false,
+        "error": "newer",
+        "detail": "it was saved by a newer Yuriful (format 2)"
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves.board.jsonl"
+      ]
+    }
+  },
+  "delete": {
+    "ok": {
+      "status": 200,
+      "json": {
+        "ok": true,
+        "file": "2026-12-08T10-00-00Z Sleeves.board.jsonl"
+      },
+      "changed": true,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/bin/2026-12-08T10-00-00Z Sleeves.board.jsonl",
+        ".yuriful/local/naky/bin/2026-12-08T10-00-00Z Sleeves.copy.jsonl",
+        ".yuriful/local/naky/bin/2026-12-08T10-00-00Z Sleeves.history.jsonl",
+        ".yuriful/local/naky/histories.json",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl"
+      ]
+    },
+    "gone": {
+      "status": 409,
+      "json": {
+        "ok": false,
+        "error": "conflict",
+        "outside": true
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl"
+      ]
+    },
+    "unreadable": {
+      "status": 200,
+      "json": {
+        "ok": true,
+        "file": "2026-12-08T10-00-00Z Sleeves.board.jsonl"
+      },
+      "changed": true,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/bin/2026-12-08T10-00-00Z Sleeves.board.jsonl",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl"
+      ]
+    },
+    "held": {
+      "status": 503,
+      "json": {
+        "ok": false,
+        "error": "busy",
+        "file": "Sleeves.board.jsonl"
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves.board.jsonl"
+      ]
+    },
+    "newer": {
+      "status": 409,
+      "json": {
+        "ok": false,
+        "error": "newer",
+        "detail": "it was saved by a newer Yuriful (format 2)"
+      },
+      "changed": false,
+      "files": [
+        ".yuriful/local/.gitignore",
+        ".yuriful/local/naky/running.json",
+        ".yuriful/local/naky/state.json",
+        ".yuriful/local/naky/token",
+        "AGENTS.md",
+        "boards/Neighbour.board.jsonl",
+        "boards/Sleeves.board.jsonl"
+      ]
+    }
+  }
+}

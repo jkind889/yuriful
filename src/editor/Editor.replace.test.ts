@@ -8,7 +8,7 @@ import { idOf, imageDataOf } from './objects.ts'
 import { canvasOf, dragBy, press, release, scaleBy, tick } from './testing/drive.ts'
 import { ActiveSelection } from './testing/fakeFabric.ts'
 import type { Canvas, FakeObject } from './testing/fakeFabric.ts'
-import { FakeAssets, FakeCardMeasurer, SpyStore, deferred } from './testing/fakes.ts'
+import { FakeAssets, FakeCardMeasurer, SpyStore, deferred, withoutSizes } from './testing/fakes.ts'
 
 vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 
@@ -590,7 +590,7 @@ describe('what is saved (P6)', () => {
     const pending = b.editor.replaceImageFile(target, file('wide-400x100.png'))
     b.editor.setTitle('waiting')
     await flush()
-    expect(b.store.saves.at(-1)!.doc.objects).toEqual([img('P', 100, 50)])
+    expect(withoutSizes(b.store.saves.at(-1)!.doc.objects)).toEqual([img('P', 100, 50)])
     decode.resolve()
     await pending
     await flush()
@@ -612,7 +612,7 @@ describe('what is saved (P6)', () => {
     b.store.saveGate = null
     gate.resolve()
     await flush()
-    expect(b.store.saves[0]!.doc.objects).toEqual([img('P', 100, 50)])
+    expect(withoutSizes(b.store.saves[0]!.doc.objects)).toEqual([img('P', 100, 50)])
     expect((b.store.saves.at(-1)!.doc.objects[0] as ImageRecord).crop).toEqual({ x: 100, y: 0, width: 200, height: 100 })
   })
 
@@ -628,7 +628,7 @@ describe('what is saved (P6)', () => {
     b.editor.undo()
     await flush()
     const saved = b.store.saves.at(-1)!
-    expect(saved.doc.objects).toEqual([img('P', 100, 50)])
+    expect(withoutSizes(saved.doc.objects)).toEqual([img('P', 100, 50)])
     expect(saved.assets).toEqual(['a1']) // the old picture's bytes are still in the session, so they can be stored again
     expect(b.store.saves.length).toBeGreaterThanOrEqual(3)
 

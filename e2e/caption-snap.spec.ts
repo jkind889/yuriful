@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import type { SnapSide } from '../src/model/captionSnap.ts'
 import { albumLayer, openAlbumFeel, readFeedback } from './feel-helpers.ts'
-import { drag, editedText, openApp, redoButton, screenPixel, snapshotIdb, storedDoc, undoButton } from './helpers.ts'
+import { drag, editedText, openApp, redoButton, screenPixel, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject } from './helpers.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -201,14 +201,14 @@ test('a small nudge re-attaches a legacy caption and stores its new position', a
   await page.mouse.up()
   await expect.poll(async () => find(await storedDoc(page)).captionPosition).toBeGreaterThan(0.5)
   await undoButton(page).click()
-  await expect.poll(async () => (await storedDoc(page)).objects).toEqual(before.objects)
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
 
   await drag(page, at(267, 293), at(267, 125), { hold: true })
   expect(await heldSnap(page)).toMatchObject({ side: 'top', imageId: 'front' })
   await page.mouse.up()
   await expect.poll(async () => find(await storedDoc(page)).captionSide).toBe('top')
   await undoButton(page).click()
-  await expect.poll(async () => (await storedDoc(page)).objects).toEqual(before.objects)
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
 })
 
 test('an upright text stored at 360 degrees can preview and snap', async ({ page }) => {
@@ -240,7 +240,7 @@ test('moving a caption to another image transfers it and restores the old attach
   expect((await storedDoc(page)).objects.filter((o) => o.captionOf === 'front')).toEqual([])
   await expectCanonical(page, 'under', 'caption', 'back')
   await undoButton(page).click()
-  await expect.poll(async () => (await storedDoc(page)).objects).toEqual(before.objects)
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
   await expect(undoButton(page)).toBeDisabled()
 })
 
@@ -253,7 +253,7 @@ test('a top snap is one undo step and its side survives redo, reload, duplicate 
   const snapped = await storedCaption(page, 'front')
   expect(snapped).toMatchObject({ captionSide: 'top', minHeight: 0 })
   await undoButton(page).click()
-  await expect.poll(async () => (await storedDoc(page)).objects).toEqual(before.objects)
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
   await expect(undoButton(page)).toBeDisabled()
   await redoButton(page).click()
   await expect.poll(async () => find(await storedDoc(page))).toEqual(snapped)
@@ -301,7 +301,7 @@ test('during a caption preview autosave stores the old scene and a later conflic
   await title(page).fill('Save while snapping')
   await title(page).press('Enter')
   await expect.poll(async () => (await storedDoc(page)).title).toBe('Save while snapping')
-  expect((await storedDoc(page)).objects).toEqual(before.objects)
+  expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
   expect((await heldSnap(page))?.side).toBe('right')
   await page.evaluate(async () => {
     const path = '/src/persistence/boardStore.ts'

@@ -10,9 +10,11 @@ import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import { applyOps, diffBoards } from '../src/model/ops.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import { compactOps } from '../src/model/opsCompact.ts'
+import { isOtherReadingFile } from '../src/persistence/readingFiles.testkit.ts'
+import { isOtherBoardFile, ownBoardFile } from '../src/persistence/testing/otherBoards.ts'
 import { deviceName, VaultError } from './local.ts'
-import { EMPTY, board, holdExclusively, note, picture, removeDir, sha, tempDir, wholeSave } from './testing.ts'
-import { readHistory, Vault } from './vault.ts'
+import { EMPTY, board, holdExclusively, loadOwn, note, ownHistory, picture, putOwn, removeDir, saveOwn, sha, tempDir, wholeSave } from './testing.ts'
+import { Vault } from './vault.ts'
 import type { SaveStep } from './vault.ts'
 
 const dirs: string[] = []
@@ -52,18 +54,19 @@ async function dyingVault(dir: string, step: SaveStep): Promise<{ vault: Vault; 
   return { vault, died }
 }
 
-const boardText = (dir: string) => {
-  const name = fs.readdirSync(path.join(dir, 'boards')).filter((n) => n.endsWith('.board.jsonl'))[0]!
-  return fs.readFileSync(path.join(dir, 'boards', name), 'utf8')
-}
-const historyOf = (dir: string) => readHistory(dir, 'naky')
+/** The test's own board file's text (in the second shape of the recording, not one of the two other boards). */
+const boardText = (dir: string) => fs.readFileSync(path.join(dir, 'boards', ownBoardFile(dir)!), 'utf8')
+/** Everything in boards/, temporary files included, but the two other boards of the recording (which the end of each test checks). */
+// The two other boards and their reading files (Slice 4, step 4c) are the recording's, not the test's.
+const boardsListing = (dir: string) => fs.readdirSync(path.join(dir, 'boards')).filter((n) => !isOtherBoardFile(n) && !isOtherReadingFile(n))
+const historyOf = (dir: string) => ownHistory(dir, 'naky')
 const local = (dir: string, ...rest: string[]) => path.join(dir, '.yuriful', 'local', 'naky', ...rest)
 
 describe('opening a folder (rules 2, 6, 6a, 22b)', () => {
   it('creates a folder that does not exist, with boards/, assets/, this computer’s folder and the .gitignore of rule 6a', async () => {
     const dir = path.join(folder(), 'new vault')
     const v = await openVault(dir)
-    expect(fs.readdirSync(dir).sort()).toEqual(['.yuriful', 'assets', 'boards'])
+    expect(fs.readdirSync(dir).sort()).toEqual(['.yuriful', 'AGENTS.md', 'assets', 'boards'])
     expect(fs.readFileSync(path.join(dir, '.yuriful', 'local', '.gitignore'), 'utf8')).toBe('*\n')
     expect(JSON.parse(fs.readFileSync(local(dir, 'state.json'), 'utf8'))).toEqual({ format: 1, device: 'naky' })
     expect(fs.readFileSync(local(dir, 'token'), 'utf8').trim()).toBe(v.token)
@@ -167,7 +170,7 @@ describe('a save cut short, at the vault (the grid, row by row)', () => {
     const v = await openVault(dir)
     const first = board('First', [note('n1', 'one')])
     const req = wholeSave(first, null, 'naky')
-    expect(await v.save(req)).toMatchObject({ ok: true })
+    expect(await saveOwn(v, req)).toMatchObject({ ok: true })
     v.close()
     return { rev: req.rev, first }
   }
@@ -176,25 +179,25 @@ describe('a save cut short, at the vault (the grid, row by row)', () => {
     const dir = folder()
     const { rev } = await savedOnce(dir)
     const { vault, died } = await dyingVault(dir, 'image')
-    void vault.putImage({ id: 'imageid1234', name: 'cover.png', type: 'image/png', bytes: new Uint8Array([1, 2, 3]) }, { base: rev, ids: [] })
+    void putOwn(vault, { id: 'imageid1234', name: 'cover.png', type: 'image/png', bytes: new Uint8Array([1, 2, 3]) }, { base: rev, ids: [] })
     await died
     expect(fs.readdirSync(path.join(dir, 'assets'))).toEqual(['cover-imageid1234.png'])
     const before = boardText(dir)
     const next = await openVault(dir)
     expect(boardText(dir)).toBe(before)
     expect(historyOf(dir)).toHaveLength(1)
-    expect((await next.load()).state).toBe('ok')
+    expect((await loadOwn(next)).state).toBe('ok')
   })
 
   it('row 2: a stray temporary board file is removed at the next start and the old board kept', async () => {
     const dir = folder()
     const { rev } = await savedOnce(dir)
     const { vault, died } = await dyingVault(dir, 'temp')
-    void vault.save(wholeSave(board('Second'), rev, 'naky'))
+    void saveOwn(vault, wholeSave(board('Second'), rev, 'naky'))
     await died
-    expect(fs.readdirSync(path.join(dir, 'boards')).length).toBe(2)
+    expect(boardsListing(dir).length).toBe(3) // the board, its reading file and the temporary file
     await openVault(dir)
-    expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual(['First.board.jsonl'])
+    expect(boardsListing(dir)).toEqual(['First.board.jsonl', 'First.md'])
     expect(sha(boardText(dir))).toBe(rev)
     expect(historyOf(dir)).toHaveLength(1)
   })
@@ -204,7 +207,7 @@ describe('a save cut short, at the vault (the grid, row by row)', () => {
     const { rev, first } = await savedOnce(dir)
     const second = board('First', [note('n1', 'one, then more')])
     const { vault, died } = await dyingVault(dir, 'move')
-    void vault.save(wholeSave(second, rev, 'naky'))
+    void saveOwn(vault, wholeSave(second, rev, 'naky'))
     await died
     expect(historyOf(dir)).toHaveLength(1)
     await openVault(dir)
@@ -219,12 +222,12 @@ describe('a save cut short, at the vault (the grid, row by row)', () => {
     const { rev } = await savedOnce(dir)
     const req = wholeSave(board('First', [note('n1', 'two')]), rev, 'naky')
     const { vault, died } = await dyingVault(dir, 'history')
-    void vault.save(req)
+    void saveOwn(vault, req)
     await died
-    expect(sha(fs.readFileSync(local(dir, 'boards', 'First.board.jsonl')))).toBe(rev)
+    expect(sha(fs.readFileSync(local(dir, 'boards', 'board-1.board.jsonl')))).toBe(rev)
     await openVault(dir)
     expect(historyOf(dir)).toHaveLength(2)
-    expect(sha(fs.readFileSync(local(dir, 'boards', 'First.board.jsonl')))).toBe(req.rev)
+    expect(sha(fs.readFileSync(local(dir, 'boards', 'board-1.board.jsonl')))).toBe(req.rev)
   })
 
   it('row 5: a save complete but unanswered is found by the next save from the same tab (rule 19)', async () => {
@@ -232,20 +235,20 @@ describe('a save cut short, at the vault (the grid, row by row)', () => {
     const { rev } = await savedOnce(dir)
     const lost = wholeSave(board('First', [note('n1', 'lost answer')]), rev, 'naky')
     const { vault, died } = await dyingVault(dir, 'answer')
-    void vault.save(lost)
+    void saveOwn(vault, lost)
     await died
     const next = await openVault(dir)
     expect(historyOf(dir)).toHaveLength(2)
     const after = wholeSave(board('First', [note('n1', 'carried on')]), rev, 'naky')
-    expect(await next.save(after)).toMatchObject({ ok: false, error: 'conflict' })
-    expect(await next.save({ ...after, mine: [lost.rev] })).toMatchObject({ ok: true, rev: after.rev })
+    expect(await saveOwn(next, after)).toMatchObject({ ok: false, error: 'conflict' })
+    expect(await saveOwn(next, { ...after, mine: [lost.rev] })).toMatchObject({ ok: true, rev: after.rev })
     expect(historyOf(dir).map((l) => l.base)).toEqual([null, rev, lost.rev])
   })
 
   it('a history line cut short while it was written is removed at the next start, and the board recorded', async () => {
     const dir = folder()
     const { rev } = await savedOnce(dir)
-    const historyFile = local(dir, 'history', 'First.jsonl')
+    const historyFile = local(dir, 'history', 'board-1.jsonl')
     fs.appendFileSync(historyFile, '{"v":1,"at":1,"auth')
     fs.writeFileSync(path.join(dir, 'boards', 'First.board.jsonl'), wholeSave(board('First', [note('n1', 'edited')]), rev, 'naky').text)
     await openVault(dir)
@@ -258,10 +261,10 @@ describe('a save cut short, at the vault (the grid, row by row)', () => {
   it('a history that cannot be read is kept beside under another name, and a new one starts from an empty board', async () => {
     const dir = folder()
     await savedOnce(dir)
-    const historyFile = local(dir, 'history', 'First.jsonl')
+    const historyFile = local(dir, 'history', 'board-1.jsonl')
     fs.writeFileSync(historyFile, 'not a history line\n')
     await openVault(dir)
-    expect(fs.readdirSync(local(dir, 'history')).some((n) => n.startsWith('First.jsonl.unreadable-'))).toBe(true)
+    expect(fs.readdirSync(local(dir, 'history')).some((n) => n.startsWith('board-1.jsonl.unreadable-'))).toBe(true)
     const lines = historyOf(dir)
     expect(lines).toHaveLength(1)
     expect(lines[0]!.base).toBeNull()
@@ -279,7 +282,7 @@ describe('saving (rules 14 to 22)', () => {
     const dir = folder()
     const v = await openVault(dir)
     const first = wholeSave(big(), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     const timings: number[] = []
     let base = first.rev
     let before = big()
@@ -288,7 +291,7 @@ describe('saving (rules 14 to 22)', () => {
       const ops = diffBoards(before, after)
       const rev = sha(writeBoardFile(after, { id: 'board-1', savedBy: 'naky' })!)
       const started = performance.now()
-      const answer = await v.save({ base, rev, ops: compactOps(ops) })
+      const answer = await saveOwn(v, { base, rev, ops: compactOps(ops) })
       timings.push(performance.now() - started)
       expect(answer).toEqual({ ok: true, rev, file: 'Big.board.jsonl' })
       base = rev
@@ -306,12 +309,12 @@ describe('saving (rules 14 to 22)', () => {
     const dir = folder()
     const v = await openVault(dir)
     const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     const before = boardText(dir)
     const target = wholeSave(board('A', [note('n1', 'y')]), first.rev, 'naky')
     const wrong = diffBoards(board('A', [note('n1', 'x')]), board('A', [note('n1', 'z')]))
-    expect(await v.save({ base: first.rev, rev: target.rev, ops: compactOps(wrong) })).toEqual({ ok: false, error: 'need-board' })
-    expect(await v.save({ base: first.rev, rev: target.rev, ops: [{ op: 'nonsense' }] })).toEqual({ ok: false, error: 'need-board' })
+    expect(await saveOwn(v, { base: first.rev, rev: target.rev, ops: compactOps(wrong) })).toEqual({ ok: false, error: 'need-board' })
+    expect(await saveOwn(v, { base: first.rev, rev: target.rev, ops: [{ op: 'nonsense' }] })).toEqual({ ok: false, error: 'need-board' })
     expect(boardText(dir)).toBe(before)
     expect(historyOf(dir)).toHaveLength(1)
   })
@@ -321,12 +324,12 @@ describe('saving (rules 14 to 22)', () => {
     const v = await openVault(dir)
     const a = board('A', [note('n1', 'x')])
     const first = wholeSave(a, null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     const stored = board('A', [note('n1', 'y')])
     // Operations that apply cleanly to the board before, but give a different board from the one sent.
     const elsewhere = diffBoards(a, board('A', [note('n1', 'z'), note('n2', 'extra')]))
     const save = wholeSave(stored, first.rev, 'naky')
-    expect(await v.save({ ...save, ops: compactOps(elsewhere) })).toMatchObject({ ok: true, rev: save.rev })
+    expect(await saveOwn(v, { ...save, ops: compactOps(elsewhere) })).toMatchObject({ ok: true, rev: save.rev })
     const lines = historyOf(dir)
     expect(lines).toHaveLength(2)
     const end = lines.reduce<BoardState>((state, line) => applyOps(state, line.ops), EMPTY)
@@ -340,19 +343,19 @@ describe('saving (rules 14 to 22)', () => {
     const dir = folder()
     const v = await openVault(dir)
     const req = wholeSave(board('A'), null, 'naky')
-    expect(await v.save({ ...req, rev: sha('other') })).toMatchObject({ ok: false, error: 'bad-request' })
+    expect(await saveOwn(v, { ...req, rev: sha('other') })).toMatchObject({ ok: false, error: 'bad-request' })
     const spaced = req.text.replace('"title":', '"title": ')
-    expect(await v.save({ base: null, rev: sha(spaced), text: spaced })).toMatchObject({ ok: false, error: 'unstorable' })
-    expect(await v.save({ base: null, rev: 'abc', text: req.text })).toMatchObject({ ok: false, error: 'bad-request' })
-    expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual([])
+    expect(await saveOwn(v, { base: null, rev: sha(spaced), text: spaced })).toMatchObject({ ok: false, error: 'unstorable' })
+    expect(await saveOwn(v, { base: null, rev: 'abc', text: req.text })).toMatchObject({ ok: false, error: 'bad-request' })
+    expect(boardsListing(dir)).toEqual([])
   })
 
   it('rule 15: names every image the vault lacks, writing nothing', async () => {
     const dir = folder()
     const v = await openVault(dir)
     const req = wholeSave(board('A', [picture('p1', 'asset-one'), picture('p2', 'asset-two')]), null, 'naky')
-    expect(await v.save(req)).toEqual({ ok: false, error: 'missing', ids: ['asset-one', 'asset-two'] })
-    expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual([])
+    expect(await saveOwn(v, req)).toEqual({ ok: false, error: 'missing', ids: ['asset-one', 'asset-two'] })
+    expect(boardsListing(dir)).toEqual([])
   })
 
   it('rule 15 and rule 12 (rule 5): an image whose file is already there is not written again, and two ids that share their first eight characters get two files', async () => {
@@ -361,16 +364,16 @@ describe('saving (rules 14 to 22)', () => {
     const one = { id: '3f2a9c1e-6000', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }
     const two = { id: '3f2a9c1e-7000', name: 'b.png', type: 'image/png', bytes: new Uint8Array([2]) }
     const ids = [one.id, two.id]
-    expect(await v.putImage(one, { base: null, ids })).toEqual({ ok: true, file: 'a-3f2a9c1e6000.png' })
-    expect(await v.putImage(two, { base: null, ids })).toEqual({ ok: true, file: 'b-3f2a9c1e7000.png' })
-    expect(await v.putImage({ ...one, name: 'other.png', bytes: new Uint8Array([9]) }, { base: null, ids })).toEqual({ ok: true, file: 'a-3f2a9c1e6000.png' })
+    expect(await putOwn(v, one, { base: null, ids })).toEqual({ ok: true, file: 'a-3f2a9c1e6000.png' })
+    expect(await putOwn(v, two, { base: null, ids })).toEqual({ ok: true, file: 'b-3f2a9c1e7000.png' })
+    expect(await putOwn(v, { ...one, name: 'other.png', bytes: new Uint8Array([9]) }, { base: null, ids })).toEqual({ ok: true, file: 'a-3f2a9c1e6000.png' })
     expect([...fs.readFileSync(path.join(dir, 'assets', 'a-3f2a9c1e6000.png'))]).toEqual([1])
     // A file renamed by hand, its whole id kept, is still the image's file.
     fs.renameSync(path.join(dir, 'assets', 'b-3f2a9c1e7000.png'), path.join(dir, 'assets', 'renamed-3f2a9c1e7000.png'))
-    expect(await v.putImage(two, { base: null, ids })).toEqual({ ok: true, file: 'renamed-3f2a9c1e7000.png' })
+    expect(await putOwn(v, two, { base: null, ids })).toEqual({ ok: true, file: 'renamed-3f2a9c1e7000.png' })
     expect(fs.readdirSync(path.join(dir, 'assets')).sort()).toEqual(['a-3f2a9c1e6000.png', 'renamed-3f2a9c1e7000.png'])
-    expect(await v.save(wholeSave(board('A', [picture('p1', one.id), picture('p2', two.id)]), null, 'naky'))).toMatchObject({ ok: true })
-    const loaded = await v.load()
+    expect(await saveOwn(v, wholeSave(board('A', [picture('p1', one.id), picture('p2', two.id)]), null, 'naky'))).toMatchObject({ ok: true })
+    const loaded = await loadOwn(v)
     expect(loaded.state === 'ok' && loaded.images).toEqual([
       [one.id, 'a-3f2a9c1e6000.png'],
       [two.id, 'renamed-3f2a9c1e7000.png'],
@@ -382,11 +385,11 @@ describe('saving (rules 14 to 22)', () => {
     const v = await openVault(dir)
     fs.writeFileSync(path.join(dir, 'assets', 'cover-3f2a9c1e.png'), new Uint8Array([7]))
     const detail = { id: '3f2a9c1e-77bb', name: 'detail.png', type: 'image/png', bytes: new Uint8Array([2]) }
-    expect(await v.putImage(detail, { base: null, ids: [detail.id] })).toEqual({ ok: true, file: 'detail-3f2a9c1e77bb.png' })
+    expect(await putOwn(v, detail, { base: null, ids: [detail.id] })).toEqual({ ok: true, file: 'detail-3f2a9c1e77bb.png' })
     expect([...fs.readFileSync(path.join(dir, 'assets', 'detail-3f2a9c1e77bb.png'))]).toEqual([2])
-    await v.save(wholeSave(board('A', [picture('p2', detail.id)]), null, 'naky'))
+    await saveOwn(v, wholeSave(board('A', [picture('p2', detail.id)]), null, 'naky'))
     fs.rmSync(path.join(dir, 'assets', 'detail-3f2a9c1e77bb.png')) // not arrived yet on this computer
-    const loaded = await v.load()
+    const loaded = await loadOwn(v)
     expect(loaded.state === 'ok' && loaded.images).toEqual([[detail.id, null]])
   })
 
@@ -397,26 +400,26 @@ describe('saving (rules 14 to 22)', () => {
     const image = (id: string, name = 'a.png') => ({ id, name, type: 'image/png', bytes: new Uint8Array([1]) })
     const refused = { ok: false, error: 'unstorable', detail: expect.any(String) }
     // An id with no letter or digit.
-    expect(await v.putImage(image('---'), { base: null, ids: ['---'] })).toEqual(refused)
+    expect(await putOwn(v, image('---'), { base: null, ids: ['---'] })).toEqual(refused)
     // An id with the letters and digits of another image of the board being saved, whichever comes first.
-    expect(await v.putImage(image('a-1'), { base: null, ids: ['a-1', 'a1'] })).toEqual(refused)
-    expect(await v.putImage(image('a1'), { base: null, ids: ['a-1', 'a1'] })).toEqual(refused)
+    expect(await putOwn(v, image('a-1'), { base: null, ids: ['a-1', 'a1'] })).toEqual(refused)
+    expect(await putOwn(v, image('a1'), { base: null, ids: ['a-1', 'a1'] })).toEqual(refused)
     expect(assets()).toEqual([])
     // An id two files already hold: neither is the image's file, and no third is written.
     fs.writeFileSync(path.join(dir, 'assets', 'x-b2.png'), new Uint8Array([3]))
     fs.writeFileSync(path.join(dir, 'assets', 'y-b2.png'), new Uint8Array([4]))
-    expect(await v.putImage(image('b2', 'z.png'), { base: null, ids: ['b2'] })).toEqual(refused)
+    expect(await putOwn(v, image('b2', 'z.png'), { base: null, ids: ['b2'] })).toEqual(refused)
     expect(assets()).toEqual(['x-b2.png', 'y-b2.png'])
     // An id made by hand too long for a file name.
-    expect(await v.putImage(image('c'.repeat(300)), { base: null, ids: ['c'.repeat(300)] })).toEqual(refused)
+    expect(await putOwn(v, image('c'.repeat(300)), { base: null, ids: ['c'.repeat(300)] })).toEqual(refused)
     expect(assets()).toEqual(['x-b2.png', 'y-b2.png'])
   })
 
   it('rule 15: an image sent against a board that has changed is refused and not written', async () => {
     const dir = folder()
     const v = await openVault(dir)
-    await v.save(wholeSave(board('A'), null, 'naky'))
-    const answer = await v.putImage({ id: 'imageid1', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }, { base: null, ids: [] })
+    await saveOwn(v, wholeSave(board('A'), null, 'naky'))
+    const answer = await putOwn(v, { id: 'imageid1', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }, { base: null, ids: [] })
     expect(answer).toMatchObject({ ok: false, error: 'conflict', outside: false })
     expect(fs.readdirSync(path.join(dir, 'assets'))).toEqual([])
   })
@@ -425,23 +428,23 @@ describe('saving (rules 14 to 22)', () => {
     const dir = folder()
     const v = await openVault(dir)
     const first = wholeSave(board('A'), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     const second = wholeSave(board('A', [note('n', 'b')]), first.rev, 'naky')
-    await v.save(second)
-    expect(await v.save(wholeSave(board('C'), first.rev, 'naky'))).toEqual({ ok: false, error: 'conflict', outside: false })
+    await saveOwn(v, second)
+    expect(await saveOwn(v, wholeSave(board('C'), first.rev, 'naky'))).toEqual({ ok: false, error: 'conflict', outside: false })
     fs.writeFileSync(path.join(dir, 'boards', 'A.board.jsonl'), wholeSave(board('Outside'), null, 'naky').text)
-    expect(await v.save(wholeSave(board('C'), second.rev, 'naky'))).toEqual({ ok: false, error: 'conflict', outside: true })
+    expect(await saveOwn(v, wholeSave(board('C'), second.rev, 'naky'))).toEqual({ ok: false, error: 'conflict', outside: true })
   })
 
   it('rule 22f: after a tool changed only the line endings, saving the same board writes plain line feeds and no line', async () => {
     const dir = folder()
     const v = await openVault(dir)
     const first = wholeSave(board('A', [note('n', 'x')]), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     const file = path.join(dir, 'boards', 'A.board.jsonl')
     fs.writeFileSync(file, first.text.replace(/\n/g, '\r\n'))
     const crlf = sha(fs.readFileSync(file))
-    expect(await v.save({ ...first, base: crlf })).toMatchObject({ ok: true, rev: first.rev })
+    expect(await saveOwn(v, { ...first, base: crlf })).toMatchObject({ ok: true, rev: first.rev })
     expect(fs.readFileSync(file, 'utf8')).toBe(first.text)
     expect(historyOf(dir)).toHaveLength(1)
   })
@@ -451,16 +454,18 @@ describe('saving (rules 14 to 22)', () => {
     const dir = folder()
     const v = await openVault(dir, { busyWaitMs: 300 })
     const first = wholeSave(board('A'), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
+    const reading = fs.readFileSync(path.join(dir, 'boards', 'A.md'))
     const fd = fs.openSync(path.join(dir, 'boards', 'A.board.jsonl'), 'r')
     try {
       const started = Date.now()
-      expect(await v.save(wholeSave(board('B'), first.rev, 'naky'))).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
+      expect(await saveOwn(v, wholeSave(board('B'), first.rev, 'naky'))).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
       expect(Date.now() - started).toBeGreaterThanOrEqual(300)
     } finally {
       fs.closeSync(fd)
     }
-    expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual(['A.board.jsonl'])
+    expect(boardsListing(dir)).toEqual(['A.board.jsonl', 'A.md'])
+    expect(fs.readFileSync(path.join(dir, 'boards', 'A.md')).equals(reading)).toBe(true)
     expect(sha(boardText(dir))).toBe(first.rev)
     expect(historyOf(dir)).toHaveLength(1)
   })
@@ -469,10 +474,10 @@ describe('saving (rules 14 to 22)', () => {
     const dir = folder()
     const v = await openVault(dir)
     const first = wholeSave(board('A'), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     const yoru = wholeSave(board('A', [note('n', 'from yoru')]), first.rev, 'yoru')
     fs.writeFileSync(path.join(dir, 'boards', 'A.board.jsonl'), yoru.text)
-    expect((await v.load()).state).toBe('ok')
+    expect((await loadOwn(v)).state).toBe('ok')
     const lines = historyOf(dir)
     expect(lines[1]).toMatchObject({ author: { kind: 'person', device: 'yoru' }, base: first.rev, rev: yoru.rev })
     expect(diffBoards(applyOps(applyOps(EMPTY, lines[0]!.ops), lines[1]!.ops), readBoardFile(yoru.text).ok ? board('A', [note('n', 'from yoru')]) : EMPTY)).toEqual([])
@@ -501,12 +506,12 @@ describe('a board that arrives while a save is under way (rule 14, checked again
     const arriving = fromYoru(board('A', [note('n1', 'from yoru')]))
     const { v, arm } = await arrivingVault(dir, () => fs.writeFileSync(path.join(dir, 'boards', 'A.board.jsonl'), arriving))
     const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     arm()
-    expect(await v.save(wholeSave(board('A', [note('n1', 'mine')]), first.rev, 'naky'))).toEqual({ ok: false, error: 'conflict', outside: true })
+    expect(await saveOwn(v, wholeSave(board('A', [note('n1', 'mine')]), first.rev, 'naky'))).toEqual({ ok: false, error: 'conflict', outside: true })
     expect(fs.readFileSync(path.join(dir, 'boards', 'A.board.jsonl'), 'utf8')).toBe(arriving)
     expect(temps(dir)).toEqual([])
-    expect(await v.load()).toMatchObject({ state: 'ok', rev: sha(arriving) })
+    expect(await loadOwn(v)).toMatchObject({ state: 'ok', rev: sha(arriving) })
     const lines = historyOf(dir)
     expect(lines).toHaveLength(2)
     expect(lines[1]).toMatchObject({ base: first.rev, rev: sha(arriving), author: { kind: 'person', device: 'yoru' } })
@@ -517,10 +522,10 @@ describe('a board that arrives while a save is under way (rule 14, checked again
     const arriving = fromYoru(board('Theirs'))
     const { v, arm } = await arrivingVault(dir, () => fs.writeFileSync(path.join(dir, 'boards', 'Theirs.board.jsonl'), arriving))
     arm()
-    expect(await v.save(wholeSave(board('Mine'), null, 'naky'))).toMatchObject({ ok: false, error: 'conflict' })
-    expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual(['Theirs.board.jsonl'])
+    expect(await saveOwn(v, wholeSave(board('Mine'), null, 'naky'))).toMatchObject({ ok: false, error: 'conflict' })
+    expect(boardsListing(dir)).toEqual(['Theirs.board.jsonl'])
     expect(fs.readFileSync(path.join(dir, 'boards', 'Theirs.board.jsonl'), 'utf8')).toBe(arriving)
-    expect(await v.load()).toMatchObject({ state: 'ok', rev: sha(arriving) })
+    expect(await loadOwn(v)).toMatchObject({ state: 'ok', rev: sha(arriving) })
     expect(historyOf(dir).map((l) => l.author)).toEqual([{ kind: 'person', device: 'yoru' }])
   })
 
@@ -539,36 +544,38 @@ describe('a board that arrives while a save is under way (rule 14, checked again
       }, 300)
     })
     const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     arm()
-    expect(await v.save(wholeSave(board('A', [note('n1', 'mine')]), first.rev, 'naky'))).toMatchObject({ ok: false, error: 'conflict' })
+    expect(await saveOwn(v, wholeSave(board('A', [note('n1', 'mine')]), first.rev, 'naky'))).toMatchObject({ ok: false, error: 'conflict' })
     expect(fs.readFileSync(target, 'utf8')).toBe(arriving)
     expect(temps(dir)).toEqual([])
-    await v.load()
+    await loadOwn(v)
     expect(historyOf(dir).at(-1)).toMatchObject({ rev: sha(arriving), author: { kind: 'person', device: 'yoru' } })
   })
 })
 
 describe('a board file another program holds so that it cannot even be read (rule 24)', () => {
-  it('a load and an info answer busy, a save answers busy writing nothing, and all go on once it is let go', async ({ skip }) => {
+  it('a load and a list answer busy, a save answers busy writing nothing, and all go on once it is let go', async ({ skip }) => {
     if (process.platform !== 'win32') skip('only Windows lets a program hold a file so that nothing else can read it')
     const dir = folder()
     const v = await openVault(dir, { busyWaitMs: 300 })
     const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
+    const reading = fs.readFileSync(path.join(dir, 'boards', 'A.md'))
     const release = await holdExclusively(path.join(dir, 'boards', 'A.board.jsonl'))
     try {
-      expect(await v.load()).toEqual({ state: 'busy', device: 'naky', file: 'A.board.jsonl' })
-      expect((await v.info()).board).toEqual({ file: 'A.board.jsonl', rev: null, id: null, state: 'busy' })
-      expect(await v.save(wholeSave(board('A', [note('n1', 'y')]), first.rev, 'naky'))).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
-      expect(await v.putImage({ id: 'imageone1', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }, { base: first.rev, ids: [] })).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
+      expect(await loadOwn(v)).toEqual({ state: 'busy', device: 'naky', file: 'A.board.jsonl' })
+      expect((await v.list()).boards.find((r) => r.file === 'A.board.jsonl')).toEqual({ file: 'A.board.jsonl', id: null, title: null, changed: expect.any(Number), state: 'busy' })
+      expect(await saveOwn(v, wholeSave(board('A', [note('n1', 'y')]), first.rev, 'naky'))).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
+      expect(await putOwn(v, { id: 'imageone1', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }, { base: first.rev, ids: [] })).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
     } finally {
       await release()
     }
-    expect(fs.readdirSync(path.join(dir, 'boards'))).toEqual(['A.board.jsonl'])
+    expect(boardsListing(dir)).toEqual(['A.board.jsonl', 'A.md'])
+    expect(fs.readFileSync(path.join(dir, 'boards', 'A.md')).equals(reading)).toBe(true)
     expect(fs.readdirSync(path.join(dir, 'assets'))).toEqual([])
     expect(sha(boardText(dir))).toBe(first.rev)
-    expect(await v.load()).toMatchObject({ state: 'ok', rev: first.rev })
+    expect(await loadOwn(v)).toMatchObject({ state: 'ok', rev: first.rev })
     expect(historyOf(dir)).toHaveLength(1)
   }, 15_000)
 
@@ -577,7 +584,7 @@ describe('a board file another program holds so that it cannot even be read (rul
     const dir = folder()
     const v = await openVault(dir, { busyWaitMs: 300 })
     const first = wholeSave(board('A', [note('n1', 'x')]), null, 'naky')
-    await v.save(first)
+    await saveOwn(v, first)
     v.close()
     open.splice(open.indexOf(v), 1)
     const arriving = writeBoardFile(board('A', [note('n1', 'while stopped')]), { id: 'board-1', savedBy: 'yoru' })!
@@ -590,7 +597,7 @@ describe('a board file another program holds so that it cannot even be read (rul
     } finally {
       await release()
     }
-    expect(await again.load()).toMatchObject({ state: 'ok', rev: sha(arriving) })
+    expect(await loadOwn(again)).toMatchObject({ state: 'ok', rev: sha(arriving) })
     expect(historyOf(dir).at(-1)).toMatchObject({ rev: sha(arriving), author: { kind: 'person', device: 'yoru' } })
   }, 15_000)
 })

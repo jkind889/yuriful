@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { APP_READY_MS, AUTOSAVE_QUIET_MS, sceneToPage } from './helpers.ts'
-import { getFreePort, headerSaveFull, headerSaveStatus, readVaultBoard, waitVaultSaved } from './vaultProcess.ts'
+import { getFreePort, headerSaveFull, headerSaveStatus, leaveNewBoardName, readVaultBoard, waitVaultSaved } from './vaultProcess.ts'
 
 test.describe.configure({ mode: 'default' })
 
@@ -90,6 +90,7 @@ test('rules 28a to 28e: a tab left open writes nothing into the folder Yuriful r
     await expect(first.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     // As Sol did it: the first tab is left open on the new, empty board, with nothing typed yet.
     await expect(headerSaveStatus(first)).toContainText('Not saved yet')
+    await leaveNewBoardName(first)
 
     // Yuriful stopped, then started on the other folder at the same address; its page opened in a second tab.
     await yuriful.stop()

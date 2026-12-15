@@ -74,10 +74,12 @@ const imageBody = (head: object, bytes: number[]) => Buffer.concat([Buffer.from(
 describe('rule 28 on every route', () => {
   const routes: Array<[string, string, string | Buffer | undefined]> = [
     ['GET', '/api/vault', undefined],
-    ['GET', '/api/board', undefined],
+    ['GET', '/api/boards', undefined],
+    ['GET', '/api/boards/A.board.jsonl', undefined],
     ['GET', '/api/assets/cover-a1.png', undefined],
-    ['PUT', '/api/assets/a1', imageBody({ name: 'cover.png', type: 'image/png', base: null, ids: [] }, [1])],
-    ['POST', '/api/save', JSON.stringify(wholeSave(board('Refused'), null, 'naky'))],
+    ['PUT', '/api/assets/a1?board=new', imageBody({ name: 'cover.png', type: 'image/png', base: null, ids: [] }, [1])],
+    ['POST', '/api/boards/new/save', JSON.stringify(wholeSave(board('Refused'), null, 'naky'))],
+    ['POST', '/api/boards/A.board.jsonl/save', JSON.stringify(wholeSave(board('Refused'), sha('any'), 'naky'))],
     ['GET', '/api/nothing-here', undefined],
   ]
 
@@ -120,7 +122,8 @@ describe('rule 28 on every route', () => {
     for (const headers of accepted) {
       const res = await send('GET', '/api/vault', headers)
       expect(res.status, JSON.stringify(headers)).toBe(200)
-      expect(res.json).toMatchObject({ format: 1, folder: path.basename(dir), device: 'naky', board: null })
+      expect(res.json).toMatchObject({ format: 1, folder: path.basename(dir), device: 'naky' })
+      expect(res.json).not.toHaveProperty('board') // which boards the folder holds is told by GET /api/boards (B40)
     }
   })
 
@@ -159,14 +162,19 @@ describe('rule 28 on every route', () => {
 describe('each route’s answers and refusals', () => {
   it('refuses a wrong method and an unknown route', async () => {
     expect((await send('POST', '/api/vault', auth(), '{}')).status).toBe(405)
-    expect((await send('GET', '/api/save', auth())).status).toBe(405)
+    expect((await send('POST', '/api/boards', auth(), '{}')).status).toBe(405)
+    expect((await send('GET', '/api/boards/new/save', auth())).status).toBe(405)
+    expect((await send('PUT', '/api/boards/A.board.jsonl', auth(), '{}')).status).toBe(405)
     expect((await send('DELETE', '/api/assets/x', auth())).status).toBe(405)
-    expect((await send('GET', '/api/boards/x', auth())).status).toBe(404)
+    // The routes of one board per folder are gone (Slice 3 plan, "Fixed for the tests").
+    expect((await send('GET', '/api/board', auth())).status).toBe(404)
+    expect((await send('POST', '/api/save', auth(), '{}')).status).toBe(404)
+    expect((await send('GET', '/api/nothing-here', auth())).status).toBe(404)
   })
 
-  it('POST /api/save: every refusal, each with nothing written', async () => {
+  it('POST /api/boards/<file>/save: every refusal, each with nothing written', async () => {
     const first = wholeSave(board('A', [note('n', 'x')]), null, 'naky')
-    expect((await send('POST', '/api/save', auth(), JSON.stringify(first))).json).toEqual({ ok: true, rev: first.rev, file: 'A.board.jsonl' })
+    expect((await send('POST', '/api/boards/new/save', auth(), JSON.stringify(first))).json).toEqual({ ok: true, rev: first.rev, file: 'A.board.jsonl' })
     const snapshot = () => JSON.stringify(fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).sort().map((f) => [f, fs.statSync(path.join(dir, f)).isFile() ? sha(fs.readFileSync(path.join(dir, f))) : '']))
     const before = snapshot()
     const next = wholeSave(board('A', [note('n', 'y')]), first.rev, 'naky')
@@ -181,20 +189,20 @@ describe('each route’s answers and refusals', () => {
       [422, 'unstorable', { base: first.rev, rev: sha(`${next.text} `), text: `${next.text} ` }],
     ]
     for (const [status, error, body] of expectations) {
-      const res = await send('POST', '/api/save', auth(), typeof body === 'string' ? body : JSON.stringify(body))
+      const res = await send('POST', '/api/boards/A.board.jsonl/save', auth(), typeof body === 'string' ? body : JSON.stringify(body))
       expect(res.status, error).toBe(status)
       expect(res.json?.error, error).toBe(error)
     }
     expect(snapshot()).toBe(before)
   })
 
-  it('POST /api/save: busy while another program holds the board file (rule 17)', async ({ skip }) => {
+  it('POST /api/boards/<file>/save: busy while another program holds the board file (rule 17)', async ({ skip }) => {
     if (process.platform !== 'win32') skip('only Windows refuses to replace a file another program holds open')
     const first = wholeSave(board('A'), null, 'naky')
-    await send('POST', '/api/save', auth(), JSON.stringify(first))
+    await send('POST', '/api/boards/new/save', auth(), JSON.stringify(first))
     const fd = fs.openSync(path.join(dir, 'boards', 'A.board.jsonl'), 'r')
     try {
-      const res = await send('POST', '/api/save', auth(), JSON.stringify(wholeSave(board('B'), first.rev, 'naky')))
+      const res = await send('POST', '/api/boards/A.board.jsonl/save', auth(), JSON.stringify(wholeSave(board('B'), first.rev, 'naky')))
       expect(res.status).toBe(503)
       expect(res.json).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
     } finally {
@@ -202,8 +210,8 @@ describe('each route’s answers and refusals', () => {
     }
   })
 
-  it('PUT /api/assets/<id> and GET /api/assets/<file>: bytes exactly as sent; refusals', async () => {
-    const put = await send('PUT', '/api/assets/a1', auth(), imageBody({ name: 'moodboard: final?.png', type: 'image/png', base: null, ids: ['a1'] }, [0, 10, 13, 255]))
+  it('PUT /api/assets/<id>?board= and GET /api/assets/<file>: bytes exactly as sent; refusals', async () => {
+    const put = await send('PUT', '/api/assets/a1?board=new', auth(), imageBody({ name: 'moodboard: final?.png', type: 'image/png', base: null, ids: ['a1'] }, [0, 10, 13, 255]))
     expect(put.json).toEqual({ ok: true, file: 'moodboard final-a1.png' })
     const got = await new Promise<Buffer>((resolve) => {
       http.get({ host: '127.0.0.1', port, path: `/api/assets/${encodeURIComponent('moodboard final-a1.png')}`, headers: auth() }, (res) => {
@@ -215,8 +223,16 @@ describe('each route’s answers and refusals', () => {
       })
     })
     expect([...got]).toEqual([0, 10, 13, 255])
-    expect((await send('PUT', '/api/assets/a2', auth(), 'no header line')).status).toBe(400)
-    expect((await send('PUT', '/api/assets/a2', auth(), imageBody({ name: 'x.png', type: 'image/png', base: sha('stale'), ids: [] }, [1]))).json?.error).toBe('conflict')
+    expect((await send('PUT', '/api/assets/a2?board=new', auth(), 'no header line')).status).toBe(400)
+    // An image names the board it is for: without ?board=, or with a name that is not a board file's, it is refused.
+    const named = imageBody({ name: 'x.png', type: 'image/png', base: null, ids: [] }, [1])
+    expect((await send('PUT', '/api/assets/a2', auth(), named)).status).toBe(400)
+    expect((await send('PUT', '/api/assets/a2?board=..%2Fsecret.board.jsonl', auth(), named)).status).toBe(400)
+    expect((await send('PUT', '/api/assets/a2?board=notes.txt', auth(), named)).status).toBe(400)
+    // An image for new with a base is refused; one for a board that is not there is that board changed outside.
+    expect((await send('PUT', '/api/assets/a2?board=new', auth(), imageBody({ name: 'x.png', type: 'image/png', base: sha('stale'), ids: [] }, [1]))).status).toBe(400)
+    const gone = await send('PUT', '/api/assets/a2?board=Gone.board.jsonl', auth(), imageBody({ name: 'x.png', type: 'image/png', base: sha('stale'), ids: [] }, [1]))
+    expect([gone.status, gone.json?.error, gone.json?.outside]).toEqual([409, 'conflict', true])
     expect((await send('GET', '/api/assets/missing-a9.png', auth())).status).toBe(404)
     expect((await send('GET', `/api/assets/${encodeURIComponent('../boards/x')}`, auth())).status).toBe(404)
     expect((await send('GET', '/api/assets/%E0%A4%A', auth())).status).toBe(404)
@@ -232,10 +248,10 @@ describe('each route’s answers and refusals', () => {
     try {
       const before = JSON.stringify(fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).sort())
       const hugeSave = JSON.stringify(wholeSave(board('A', Array.from({ length: 50 }, (_, i) => note(`n${i}`, 'x'.repeat(100)))), null, 'naky'))
-      const save = await send('POST', '/api/save', auth(), hugeSave)
+      const save = await send('POST', '/api/boards/new/save', auth(), hugeSave)
       expect(save.status).toBe(413)
       expect(save.json).toMatchObject({ ok: false, error: 'bad-request' })
-      const image = await send('PUT', '/api/assets/a1', auth(), imageBody({ name: 'c.png', type: 'image/png', base: null, ids: ['a1'] }, Array.from({ length: 300_000 }, () => 7)))
+      const image = await send('PUT', '/api/assets/a1?board=new', auth(), imageBody({ name: 'c.png', type: 'image/png', base: null, ids: ['a1'] }, Array.from({ length: 300_000 }, () => 7)))
       expect(image.status).toBe(413)
       expect(JSON.stringify(fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).sort())).toBe(before)
       expect((await send('GET', '/api/vault', auth())).status).toBe(200)
@@ -248,17 +264,17 @@ describe('each route’s answers and refusals', () => {
     }
   })
 
-  it('GET /api/board: empty, then the board with where its images are, then newer and unreadable as found', async () => {
-    expect((await send('GET', '/api/board', auth())).json).toEqual({ state: 'empty', device: 'naky' })
+  it('GET /api/boards/<file>: gone, then the board with where its images are, then newer and unreadable as found', async () => {
+    expect((await send('GET', '/api/boards/A.board.jsonl', auth())).json).toEqual({ state: 'gone', device: 'naky' })
     const first = wholeSave(board('A', [picture('p', 'a1')]), null, 'naky')
-    expect((await send('POST', '/api/save', auth(), JSON.stringify(first))).json?.error).toBe('missing')
-    await send('PUT', '/api/assets/a1', auth(), imageBody({ name: 'c.png', type: 'image/png', base: null, ids: ['a1'] }, [1]))
-    await send('POST', '/api/save', auth(), JSON.stringify(first))
-    expect((await send('GET', '/api/board', auth())).json).toEqual({ state: 'ok', device: 'naky', file: 'A.board.jsonl', rev: first.rev, text: first.text, images: [['a1', 'c-a1.png']] })
+    expect((await send('POST', '/api/boards/new/save', auth(), JSON.stringify(first))).json?.error).toBe('missing')
+    await send('PUT', '/api/assets/a1?board=new', auth(), imageBody({ name: 'c.png', type: 'image/png', base: null, ids: ['a1'] }, [1]))
+    await send('POST', '/api/boards/new/save', auth(), JSON.stringify(first))
+    expect((await send('GET', '/api/boards/A.board.jsonl', auth())).json).toEqual({ state: 'ok', device: 'naky', file: 'A.board.jsonl', rev: first.rev, text: first.text, images: [['a1', 'c-a1.png']] })
     fs.writeFileSync(path.join(dir, 'boards', 'A.board.jsonl'), '{"yuriful":"board","format":9,"id":"x"}\n')
-    expect((await send('GET', '/api/board', auth())).json).toMatchObject({ state: 'newer' })
+    expect((await send('GET', '/api/boards/A.board.jsonl', auth())).json).toMatchObject({ state: 'newer' })
     fs.writeFileSync(path.join(dir, 'boards', 'A.board.jsonl'), 'garbage\n')
-    expect((await send('GET', '/api/board', auth())).json).toMatchObject({ state: 'unreadable' })
+    expect((await send('GET', '/api/boards/A.board.jsonl', auth())).json).toMatchObject({ state: 'unreadable' })
     expect(fs.readFileSync(path.join(dir, 'boards', 'A.board.jsonl'), 'utf8')).toBe('garbage\n')
   })
 })

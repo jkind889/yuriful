@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openBlank } from './helpers.ts'
+import { SELECT_ALL, asPressed, openBlank } from './helpers.ts'
 
 /**
  * The text engine (`src/editor/textSession.ts`) against the canvas it replaced, edit for edit:
@@ -416,7 +416,7 @@ test('real IME compositions keep exactly the text and caret the canvas keeps, an
         } else {
           // Keys and session commands come in order after what was sent before them.
           await Promise.all(sent.splice(0))
-          if ('key' in step) await page.keyboard.press(step.key)
+          if ('key' in step) await page.keyboard.press(asPressed(step.key))
           else if ('clip' in step) await page.keyboard.press('Control+v')
           else if ('wait' in step) await page.waitForTimeout(step.wait)
           else
@@ -726,7 +726,7 @@ test('caret and selection keys do what the browser does, and what is typed lands
         await setup(kind, anchor, head)
         // ProseMirror puts its own selection back 20 ms after gaining focus if the browser's is unchanged: no one presses a key that soon.
         await page.waitForTimeout(40)
-        if (anchor < 0) await page.keyboard.press('Control+a')
+        if (anchor < 0) await page.keyboard.press(SELECT_ALL)
         const steps: Array<{ dom: [number, number]; state?: [number, number]; text: string }> = []
         for (const k of seq) {
           await page.keyboard.press(k)
@@ -771,7 +771,7 @@ test('after select-all, Left and Shift+Right select the first character, and typ
     return true
   })
   expect(out).toBe(true)
-  for (const k of ['Control+a', 'ArrowLeft', 'Shift+ArrowRight', 'x']) {
+  for (const k of [SELECT_ALL, 'ArrowLeft', 'Shift+ArrowRight', 'x']) {
     await page.keyboard.press(k)
     await page.waitForTimeout(80)
   }

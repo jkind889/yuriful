@@ -1,6 +1,7 @@
 /**
  * Where the app saves, chosen once as it starts (agent canvas, Slice 2 plan, "The tab and the
- * command (2c)", points 6 to 8): one question to its own address, `GET /api/vault`.
+ * command (2c)", points 6 to 8): `GET /api/vault`, and for a vault `GET /api/boards`, whose rows say
+ * whether the folder has a board (Slice 3 plan, B40).
  *
  * - A vault's answer: the board is kept in that vault (`HttpBoardStore`), and only in that folder:
  *   the store keeps the folder's key from this answer for as long as the page lives (rule 28a).
@@ -11,13 +12,18 @@
  * - No answer, or a vault that refused or failed to answer: nothing is opened from anywhere, so a
  *   browser's own older board never opens, editable, in place of the vault's.
  */
+import { routeOf } from '../model/boardAddress.ts'
+import type { Place, TabBoard } from '../model/boardAddress.ts'
 import type { StoredAsset } from '../model/types.ts'
+import type { BoardMemory } from './boardMemory.ts'
 import type { BoardStore } from './boardStore.ts'
 import { browserHoldsDatabase, IndexedDbBoardStore, VaultUnreachableError } from './boardStore.ts'
 import { firstCopy, offerCopy, openingOf, openMovedBoard, readCopiedMark } from './firstCopy.ts'
 import type { BoardOpening } from './firstCopy.ts'
 import { HttpBoardStore } from './httpBoardStore.ts'
-import type { VaultAnswer, VaultInfo } from './vaultApi.ts'
+import type { BoardMoment, HttpBoardStoreOptions } from './httpBoardStore.ts'
+import type { BoardList, BoardRow, DeletedRow, VaultAnswer, VaultInfo } from './vaultApi.ts'
+import { VAULT_HEADER } from './vaultApi.ts'
 
 /**
  * How the board opens, when it is not simply loaded from the chosen store: given the editor's own
@@ -25,8 +31,15 @@ import type { VaultAnswer, VaultInfo } from './vaultApi.ts'
  */
 export type Opening = (decode: (asset: StoredAsset) => Promise<unknown>) => Promise<BoardOpening>
 
+/**
+ * `address`: the address that replaces the one the page opened at (point 3), when the page was given
+ * a place. `list`: the board list of a vault (B5, B8 to B15), with the rows it was chosen from and, for
+ * an address with no board behind it, the name typed. `vault`: the folder's key, sent with the list
+ * when the menu in the header asks for it again (B17, rule 28c).
+ */
 export type StoreChoice =
-  | { kind: 'vault'; store: BoardStore; folder: string; opening?: Opening }
+  | { kind: 'vault'; store: BoardStore; folder: string; vault?: string; opening?: Opening; address?: string; isNew?: boolean }
+  | { kind: 'list'; folder: string; vault: string | null; rows: BoardRow[]; deleted: DeletedRow[]; missing?: string; address?: string }
   | { kind: 'browser'; store: BoardStore; opening?: Opening }
   | { kind: 'unreachable'; store: BoardStore }
 
@@ -50,7 +63,14 @@ export interface ChooseStoreOptions {
   fetch?: typeof globalThis.fetch
   /** The browser's own store, made only when it is the one chosen. */
   browserStore?: () => BoardStore
-  vaultStore?: (info: VaultInfo & { vault?: string }) => BoardStore
+  /** `board` is the board the page's address names (`HttpBoardStoreOptions.board`); absent when no place was given. */
+  vaultStore?: (info: VaultInfo & { vault?: string }, board?: Pick<HttpBoardStoreOptions, 'board' | 'onBoard'>) => BoardStore
+  /** Where the page was opened in a vault (step 3c). Absent: the board is chosen as before addresses, first in file-name order. */
+  place?: Place
+  /** What this browser remembers of the folder's boards (point 4), given the folder's key. */
+  memory?: (vault: string) => BoardMemory
+  /** Told the board's id and file as it opens and whenever a save names another file (point 6). */
+  onBoard?: (board: TabBoard) => void
   /**
    * The browser's own store for the first copy to look at, or null when the browser holds no Yuriful
    * storage. Asked for only when a vault answered that it has no board (point 1).
@@ -62,8 +82,8 @@ export interface ChooseStoreOptions {
 }
 
 /** The store for a vault's answer: with its key and folder when the answer has a key (rule 28a). */
-const httpStoreFor = (info: VaultInfo & { vault?: string }): BoardStore =>
-  new HttpBoardStore(typeof info.vault === 'string' ? { vault: { key: info.vault, folder: info.folder } } : {})
+const httpStoreFor = (info: VaultInfo & { vault?: string }, board?: Pick<HttpBoardStoreOptions, 'board' | 'onBoard'>): BoardStore =>
+  new HttpBoardStore({ ...(typeof info.vault === 'string' && { vault: { key: info.vault, folder: info.folder } }), ...board })
 
 /** Point 2: a browser that holds no Yuriful database (and can say so) gets none made by looking. */
 async function existingBrowserStore(): Promise<BoardStore | null> {
@@ -75,6 +95,18 @@ const pageStorage = (): Storage | undefined => {
     return globalThis.localStorage
   } catch {
     return undefined
+  }
+}
+
+/** The vault's list of boards (B40, B8) and its bin (B29), or null when it could not be had: the tab then opens nothing. Sent with the folder's key (rule 28c). */
+export async function boardList(fetchFn: typeof globalThis.fetch, vault: string | undefined): Promise<BoardList | null> {
+  try {
+    const res = await fetchFn('/api/boards', { headers: { Accept: 'application/json', ...(typeof vault === 'string' && { [VAULT_HEADER]: vault }) }, cache: 'no-store' })
+    if (!res.ok) return null
+    const list = (await res.json()) as Partial<BoardList> | null
+    return Array.isArray(list?.boards) ? { boards: list.boards, deleted: Array.isArray(list.deleted) ? list.deleted : [] } : null
+  } catch {
+    return null
   }
 }
 
@@ -103,9 +135,33 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
   }
   if (res.ok && isVaultInfo(body)) {
     const info = body as VaultInfo & Partial<Pick<VaultAnswer, 'vault'>>
-    const store = (opts.vaultStore ?? httpStoreFor)(info)
+    // B40: whether the folder has a board is told by the list. A row in any state counts; the bin does not.
+    const list = await boardList(fetchFn, info.vault)
+    if (list === null) return { kind: 'unreachable', store: unreachableStore }
+    const rows = list.boards
+    const boards = rows.length
+    let store: BoardStore
+    let at: { address?: string; isNew?: boolean } = {}
+    if (opts.place) {
+      // Step 3c, point 3: the list first, then what the address names.
+      const memory = typeof info.vault === 'string' ? opts.memory?.(info.vault) : undefined
+      const route = routeOf(opts.place, rows, memory?.last() ?? null, memory?.tab() ?? null)
+      if (route.address) at = { address: route.address }
+      if (route.kind === 'list') return { kind: 'list', folder: info.folder, vault: info.vault ?? null, rows, deleted: list.deleted, ...at, ...(route.missing !== undefined && { missing: route.missing }) }
+      // Point 4: the board opened last only when a board opens; a later save that renames it is this tab's alone.
+      const onBoard = (board: TabBoard, moment: BoardMoment) => {
+        if (moment === 'opened') memory?.opened(board)
+        else memory?.renamed(board)
+        opts.onBoard?.(board)
+      }
+      // A new board in a folder with none is chosen from the list at each load, so that another tab's first copy is found (rule O7).
+      store = (opts.vaultStore ?? httpStoreFor)(info, { board: route.kind === 'board' ? route.file : boards === 0 ? undefined : null, onBoard })
+      // B4, S1: the name is selected on a new board: a page opened at /new, or / in a folder with no board, which lands there (B2).
+      if (route.kind === 'new') at.isNew = true
+    } else store = (opts.vaultStore ?? httpStoreFor)(info)
     // Point 1: only a vault that answered it has no board looks at the browser's storage; one with a board, in any state, never does.
-    if (info.board !== null) return { kind: 'vault', store, folder: info.folder }
+    const key = typeof info.vault === 'string' ? { vault: info.vault } : {}
+    if (boards > 0) return { kind: 'vault', store, folder: info.folder, ...key, ...at }
     const opening: Opening = async (decode) => {
       const marks = storage()
       const copy = { folder: info.folder, vault: store, browser: opts.browserBoard ?? existingBrowserStore, decode, marks, now: opts.now }
@@ -113,7 +169,7 @@ export async function chooseStore(opts: ChooseStoreOptions = {}): Promise<StoreC
       const mark = marks ? readCopiedMark(marks) : null
       return mark ? offerCopy(mark, copy) : openingOf(await firstCopy(copy))
     }
-    return { kind: 'vault', store, folder: info.folder, opening }
+    return { kind: 'vault', store, folder: info.folder, ...key, opening, ...at }
   }
   if (isVaultRefusal(body)) return { kind: 'unreachable', store: unreachableStore }
   const store = (opts.browserStore ?? (() => new IndexedDbBoardStore()))()
