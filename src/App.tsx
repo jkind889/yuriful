@@ -13,6 +13,9 @@ import type { StoreChoice } from './persistence/chooseStore.ts'
 import { BoardList } from './ui/BoardList.tsx'
 import { createBoardsWaiting } from './ui/boardsWaiting.ts'
 import type { BoardsWaiting } from './ui/boardsWaiting.ts'
+import { Inbox } from './ui/Inbox.tsx'
+import type { InboxItem } from './model/inbox.ts'
+import { VAULT_HEADER } from './persistence/vaultApi.ts'
 import { Header } from './ui/Header.tsx'
 import { Overlays } from './ui/Overlays.tsx'
 import { replaceAddress } from './ui/pageAddress.ts'
@@ -34,12 +37,27 @@ export default function App() {
   // T53, T54, T64: whether the proposals panel is open, for this page only.
   const [requestBoard, setRequestBoard] = useState<{ id: string; file: string } | null>(null)
   const [requestRevision, setRequestRevision] = useState(0)
+  const [inboxOpen, setInboxOpen] = useState(false)
   const [proposalsOpen, setProposalsOpen] = useState(false)
   const [focusButton, setFocusButton] = useState(0)
   const proposalsButton = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   const state = useEditorState(editor)
 
+  const closeInbox = useCallback(() => setInboxOpen(false), [])
+  const place = useCallback(async (item: InboxItem, client?: { x: number; y: number }) => {
+    if (!folder || !editor) return 'Open a board to place this.'
+    try {
+      return await editor.placeCapture(item, client, async () => {
+        const response = await fetch('/api/inbox/image/' + item.id, { headers: folder.vault ? { [VAULT_HEADER]: folder.vault } : {} })
+        if (!response.ok) throw Error()
+        return response.blob()
+      })
+    } catch {
+      return 'Could not open this picture. Check the file in assets and try again.'
+    }
+  }, [editor, folder])
+  const placed = useMemo(() => new Set(state?.layers.map(layer => layer.id)), [state?.layers])
   const onToggle = useCallback(() => setProposalsOpen((open) => !open), [])
   const proposals = useMemo(() => ({ open: proposalsOpen, panelId, onToggle }), [proposalsOpen, panelId, onToggle])
   const panel = useMemo(
@@ -160,7 +178,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header editor={editor} nameNew={nameNew} folder={folder} agents={agents} waiting={waiting} proposals={folder !== null ? proposals : null} proposalsButton={proposalsButton} />
+      <Header editor={editor} inbox={{ open: inboxOpen, toggle: () => setInboxOpen(open => !open) }} nameNew={nameNew} folder={folder} agents={agents} waiting={waiting} proposals={folder !== null ? proposals : null} proposalsButton={proposalsButton} />
       <main
         className={`workspace${state?.handActive ? ' is-hand' : ''}`}
         data-board-pattern={style.pattern}
@@ -172,6 +190,11 @@ export default function App() {
         } as CSSProperties}
       >
         <div ref={host} className="canvas-host" />
+        {folder && state && <Inbox open={inboxOpen}
+          vault={folder.vault} onClose={closeInbox} placed={placed} board={requestBoard?.id}
+          canPlace={state.ready && state.readOnly === null && !state.cropping && !state.gesturing}
+          place={place} preview={at => editor?.previewFileDrop(at)}
+        />}
         {editor && <Overlays editor={editor} requests={folder && requestBoard ? { ...requestBoard, ...folder, revision: requestRevision, openProposal: () => setProposalsOpen(true) } : null} proposals={folder !== null && proposalsOpen ? panel : null} />}
       </main>
     </div>

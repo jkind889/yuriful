@@ -1,3 +1,4 @@
+import { captureCardId } from '../inboxPlacement.ts'
 import type { BoardState } from '../ops.ts'
 import type { Sizer } from './placement.ts'
 import { resolveRows } from './resolve.ts'
@@ -47,7 +48,18 @@ export function acceptRows(
 ): AcceptResult {
   const wanted = new Set(accept)
   const items = proposal.items.filter((item) => wanted.has(item.n))
-  const { resolved, unresolved, board: next } = resolveRows(items, proposal, board, sizer, newId, noteWords)
+  // A capture has a single primary addition, followed at most by its caption.
+  const capture = proposal.inbox && captureCardId(proposal.inbox)
+  if (capture && board.objects.some(o => o.id === capture)) {
+    return { board, applied: [], made: [], notApplied: items.map(({n}) => ({ n, why: 'This capture is already on this board.' })) }
+  }
+  let first = true
+  const allocate = () => {
+    if (!first || !capture) return newId()
+    first = false
+    return capture
+  }
+  const { resolved, unresolved, board: next } = resolveRows(items, proposal, board, sizer, allocate, noteWords)
   const missing = [...wanted].filter((n) => !proposal.items.some((item) => item.n === n)).map((n) => ({ n, why: `The proposal has no change ${n}.` }))
   const applied: number[] = []
   const notApplied = [...unresolved, ...missing]

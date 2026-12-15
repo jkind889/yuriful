@@ -50,6 +50,7 @@ import {
   headerSaveFull,
   headerSaveStatus,
   listVaultAssets,
+  withCompanions,
   listVaultBoardFiles,
   ownBoardsOnly,
   readVaultBoard,
@@ -427,7 +428,7 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
         const images = afterBoard.parsed.board.objects.filter((o): o is ImageRecord => o.type === 'image')
         expect(images).toHaveLength(1)
         const expectedAssetFile = imageFileName({ id: images[0]!.assetId, name: 'photo.png', type: 'image/png' })
-        expect(listVaultAssets(vault.folder)).toEqual([expectedAssetFile])
+        expect(listVaultAssets(vault.folder)).toEqual(withCompanions([expectedAssetFile]))
         expect(Buffer.compare(fs.readFileSync(path.join(assetsDir, expectedAssetFile)), photoBytes)).toBe(0)
 
         await page.reload()

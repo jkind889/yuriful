@@ -340,6 +340,15 @@ function ReplaceButton({ selection, onReplace }: { selection: SelectionInfo; onR
   )
 }
 
+/** Opens and closes the image's details panel (Slice 11): its source, colours, descriptions and similar pictures. */
+function DetailsButton({ open, onDetails }: { open: boolean; onDetails: () => void }) {
+  return (
+    <button type="button" className="secondary-btn inspector-btn details-btn" aria-expanded={open} onClick={onDetails}>
+      Image details
+    </button>
+  )
+}
+
 /** While cropping, the inspector shows only how to finish the crop. */
 function CropPanel({ editor }: { editor: Editor }) {
   return (
@@ -619,7 +628,7 @@ function LayoutPanel({ editor, layout }: { editor: Editor; layout: NonNullable<S
   )
 }
 
-export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk }: {
+export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false }: {
   editor: Editor
   selection: SelectionInfo
   cropping: boolean
@@ -629,6 +638,9 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
   onReplace: () => void
   annotate?: (mode: 'pin' | 'request' | 'area') => void
   canAsk?: boolean
+  /** Only on a saved folder board with one image selected. */
+  onDetails?: () => void
+  detailsOpen?: boolean
 }) {
   const sizeId = useId()
   const isFrame = selection.kind === 'frame'
@@ -673,6 +685,7 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
 
       {selection.kind === 'image' && <ImageTools editor={editor} selection={selection} />}
       {selection.kind === 'image' && <ReplaceButton selection={selection} onReplace={onReplace} />}
+      {selection.kind === 'image' && onDetails && <DetailsButton open={detailsOpen} onDetails={onDetails} />}
 
       {selection.caption.edit && (
         <button type="button" className="secondary-btn inspector-btn" disabled={!selection.caption.canEdit} onClick={() => editor.editCaption()}>

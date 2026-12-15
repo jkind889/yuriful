@@ -219,6 +219,8 @@ export interface CannotWriteAnswer {
 /** What comes with a new image. `ids` are every image the board being saved names, so an image whose id has the same letters and digits as another of them is refused (rule 12). */
 export interface ImageUpload {
   name: string
+  source?: string
+  agentDescription?: string
   type: string
   base: string | null
   /** The board's own id, as in `SaveRequest`. */

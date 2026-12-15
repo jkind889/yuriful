@@ -133,7 +133,7 @@ describe('R21–R24, R27: boards, outline, read and find match the pure function
   it('R23, R27: read <board> prints boardToMarkdown whole and read <board> <part> prints partOf, ending with 0', async () => {
     const dir = makeTempDir('yuriful-cmd-read-')
     const { boardA } = makeColumnVault(dir)
-    const opts = { file: boardA.file, imageFiles: assetMapOf(dir, boardA.doc), order: asGivenOrder }
+    const opts = { details: () => ({owner:'',agent:'',source:'',colours:[]}), file: boardA.file, imageFiles: assetMapOf(dir, boardA.doc), order: asGivenOrder }
 
     const wholeExpected = boardToMarkdown(boardA.doc, opts)
     expect(await runInProcess(run, [dir, 'read', 'Blonde review'])).toEqual({ code: 0, out: wholeExpected, err: '' })
@@ -207,12 +207,14 @@ describe('R1–R6, R22–R24: the command reads a board in the reading order', (
       '^fr-left',
       '',
       '![grain-sleeve-front.png](<../assets/grain-sleeve-front-aaaa0001aaaa0001aaaa0001aaaa0001.png>)',
+      '*(no description yet)*',
       '^im-a',
       '',
       'Grain on the front, warm under the lamp',
       '^tx-a',
       '',
       '![grain-back-print.png](<../assets/grain-back-print-bbbb0002bbbb0002bbbb0002bbbb0002.png>)',
+      '*(no description yet)*',
       '^im-b',
       '',
       '## Scans',
@@ -230,12 +232,14 @@ describe('R1–R6, R22–R24: the command reads a board in the reading order', (
       '## Not in a frame',
       '',
       '![grain-poster.png](<../assets/grain-poster-cccc0003cccc0003cccc0003cccc0003.png>)',
+      '*(no description yet)*',
       '^im-c',
       '',
       'Poster grain, coarser than the sleeve',
       '^tx-c',
       '',
       '![grain-ticket.png](<../assets/grain-ticket-dddd0004dddd0004dddd0004dddd0004.png>)',
+      '*(no description yet)*',
       '^im-d',
       '',
     ].join('\n')
@@ -249,12 +253,14 @@ describe('R1–R6, R22–R24: the command reads a board in the reading order', (
       '^fr-left',
       '',
       '![grain-sleeve-front.png](<../assets/grain-sleeve-front-aaaa0001aaaa0001aaaa0001aaaa0001.png>)',
+      '*(no description yet)*',
       '^im-a',
       '',
       'Grain on the front, warm under the lamp',
       '^tx-a',
       '',
       '![grain-back-print.png](<../assets/grain-back-print-bbbb0002bbbb0002bbbb0002bbbb0002.png>)',
+      '*(no description yet)*',
       '^im-b',
       '',
     ].join('\n')
@@ -820,7 +826,7 @@ describe('L11: live and picture', () => {
     const dir = makeTempDir('yuriful-cmd-live-args-')
     makeColumnVault(dir)
     const help = await runInProcess(run, ['--help'])
-    for (const word of ['live', 'picture <target>', '--board', '--no-labels', '--width', '--out']) expect(help.out).toContain(word)
+    for (const word of ['live', 'picture <target>', '--board', '--no-labels', '--width', '--out', 'undescribed', 'claim-images [<limit>]', 'describe-image <asset>', 'similar <board> <item>']) expect(help.out).toContain(word)
     const cases: Array<[string[], string]> = [
       [[dir, 'live', 'now'], 'live takes nothing after it.\n'],
       [[dir, 'picture'], 'picture needs a target: viewport, selection, a frame, or ids and label codes separated by commas.\n'],
@@ -829,7 +835,21 @@ describe('L11: live and picture', () => {
       [[dir, 'picture', 'K4', '--width', 'wide'], '--width needs a number from 256 to 2048.\n'],
       [[dir, 'picture', 'K4', '--board'], '--board needs a value.\n'],
       [[dir, 'picture', 'K4', '--colour'], '--colour is not an option of picture.\n'],
-      [[dir, 'paint'], 'paint is not a command. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, requests, claim, answer, ask, replies and mcp.\n'],
+      [[dir, 'undescribed', 'now'], 'undescribed takes nothing after it.\n'],
+      [[dir, 'claim-images', '0'], 'claim-images takes a number from 1 to 10.\n'],
+      [[dir, 'claim-images', '11'], 'claim-images takes a number from 1 to 10.\n'],
+      [[dir, 'claim-images', 'few'], 'claim-images takes a number from 1 to 10.\n'],
+      [[dir, 'claim-images', '2', '3'], 'claim-images takes at most one number.\n'],
+      [[dir, 'claim-images', '--all'], '--all is not an option of claim-images.\n'],
+      [[dir, 'describe-image'], 'describe-image needs the image’s asset, as claim-images gives it.\n'],
+      [[dir, 'describe-image', 'a.png'], 'describe-image needs --file: a JSON file holding the description.\n'],
+      [[dir, 'describe-image', 'a.png', 'b.png', '--file', 'x.json'], 'describe-image takes one asset.\n'],
+      [[dir, 'describe-image', 'a.png', '--file'], '--file needs a value.\n'],
+      [[dir, 'describe-image', 'a.png', '--file', path.join(dir, 'missing.json')], `${path.join(dir, 'missing.json')} was not found.\n`],
+      [[dir, 'similar'], 'similar needs a board: its file or its title.\n'],
+      [[dir, 'similar', 'Blonde review'], 'similar needs a picture of the board: its id or label code.\n'],
+      [[dir, 'similar', 'Blonde review', 'K4', 'K5'], 'similar takes a board and one picture. Put a name that holds spaces in quotes.\n'],
+      [[dir, 'paint'], 'paint is not a command. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar, inbox, capture, sort-inbox, propose-capture and mcp.\n'],
     ]
     for (const [argv, err] of cases) expect(await runInProcess(run, argv), argv.join(' ')).toEqual({ code: 1, out: '', err })
   })

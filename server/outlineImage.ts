@@ -30,6 +30,14 @@ export interface FetchedImage {
   name: string
 }
 
+/** A fetched body with the final address after redirects and the content type it was served as. */
+export interface FetchedBody extends FetchedImage {
+  /** The final address, after redirects, without its fragment. */
+  url: string
+  /** The `content-type` header, when there was one. Not trusted: the caller checks the bytes. */
+  contentType?: string
+}
+
 /** The longest a whole fetch may take, redirects included. */
 export const FETCH_TIME_LIMIT_MS = 15_000
 /** The most redirects followed before giving up. */
@@ -67,6 +75,16 @@ export async function fetchOutlineImage(address: string, limit: number): Promise
 
 /** `fetchOutlineImage` with its dependencies given; for tests. */
 export async function fetchOutlineImageWith(address: string, limit: number, deps: FetchDeps): Promise<FetchedImage> {
+  const { bytes, name } = await fetchPublicWith(address, limit, deps, 'image/*')
+  return { bytes, name }
+}
+
+/**
+ * Downloads whatever a public http or https address serves, under the same checks, size limit and time
+ * limit as `fetchOutlineImage`, asking for `accept`. Used for link previews (section 12.1, I2), whose
+ * page and picture are fetched under rule 83.
+ */
+export async function fetchPublicWith(address: string, limit: number, deps: FetchDeps, accept: string): Promise<FetchedBody> {
   if (!Number.isFinite(limit) || limit <= 0) throw new OutlineImageError('The image size limit must be a positive number of bytes.')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), deps.timeoutMs)
@@ -74,8 +92,10 @@ export async function fetchOutlineImageWith(address: string, limit: number, deps
     let url = parseAddress(address)
     for (let hop = 0; ; hop++) {
       const target = await checkedTarget(url, deps, controller.signal)
-      const result = await request(url, target, limit, deps, controller.signal)
-      if (result.kind === 'body') return { bytes: result.bytes, name: imageName(url) }
+      const result = await request(url, target, limit, accept, deps, controller.signal)
+      if (result.kind === 'body') {
+        return { bytes: result.bytes, name: imageName(url), url: url.href, ...(result.contentType ? { contentType: result.contentType } : {}) }
+      }
       if (hop >= deps.maxRedirects) throw new OutlineImageError(`${address} redirected more than ${deps.maxRedirects} times.`)
       url = parseAddress(result.location, url)
     }
@@ -160,9 +180,9 @@ function notPublic(url: URL, address: string): OutlineImageError {
   return new OutlineImageError(`${url.href} points to ${address}, which is this computer or a private network. Images can only be fetched from public addresses.`)
 }
 
-type Response = { kind: 'body'; bytes: Buffer } | { kind: 'redirect'; location: string }
+type Response = { kind: 'body'; bytes: Buffer; contentType?: string } | { kind: 'redirect'; location: string }
 
-function request(url: URL, target: ResolvedAddress, limit: number, deps: FetchDeps, signal: AbortSignal): Promise<Response> {
+function request(url: URL, target: ResolvedAddress, limit: number, accept: string, deps: FetchDeps, signal: AbortSignal): Promise<Response> {
   return new Promise((resolve, reject) => {
     const secure = url.protocol === 'https:'
     const host = hostOf(url)
@@ -175,7 +195,7 @@ function request(url: URL, target: ResolvedAddress, limit: number, deps: FetchDe
       defaultPort: secure ? 443 : 80,
       path: `${url.pathname}${url.search}`,
       signal,
-      headers: { accept: 'image/*', 'accept-encoding': 'identity', 'user-agent': 'Yuriful' },
+      headers: { accept, 'accept-encoding': 'identity', 'user-agent': 'Yuriful' },
       // No agent: a fresh connection, opened to the address that was checked, never to a second lookup of
       // the name, and never shared or kept alive.
       createConnection: (() => connect({ ...target, port, host, secure })) as unknown as https.RequestOptions['createConnection'],
@@ -221,7 +241,10 @@ function request(url: URL, target: ResolvedAddress, limit: number, deps: FetchDe
         if (done) return
         done = true
         if (!res.complete) reject(new OutlineImageError(`The download from ${url.href} stopped before it finished.`))
-        else resolve({ kind: 'body', bytes: Buffer.concat(chunks, size) })
+        else {
+          const contentType = res.headers['content-type']
+          resolve({ kind: 'body', bytes: Buffer.concat(chunks, size), ...(contentType ? { contentType } : {}) })
+        }
       })
       res.on('error', (e) => {
         if (done) return

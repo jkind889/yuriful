@@ -82,7 +82,8 @@ function partsOf(fileName: string): { name: string; id: string; ext: string } | 
 
 /** The id part of a file name: whatever follows the last `-` before the extension, or null when it has no `-`. */
 export function idPartOf(fileName: string): string | null {
-  return partsOf(fileName)?.id ?? null
+  // The Markdown companion carries the same id as its picture.
+  return /\.md$/i.test(fileName) ? null : partsOf(fileName)?.id ?? null
 }
 
 /**

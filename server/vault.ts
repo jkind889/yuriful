@@ -55,6 +55,8 @@ import { compactOps, expandOps } from '../src/model/opsCompact.ts'
 import type { CompactOp } from '../src/model/opsCompact.ts'
 import { DEFAULT_TITLE } from '../src/model/types.ts'
 import type { BoardDoc } from '../src/model/types.ts'
+import { ensureCompanion } from './imageCompanion.ts'
+import { imageInfo } from './imageInfo.ts'
 import { boardFileName, findImageFile, findImageFiles, foldCase, idPartOf, imageFileName, isNamedAfter, reducedId } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
 import type {
@@ -485,6 +487,7 @@ export class Vault {
       fs.mkdirSync(root, { recursive: true }) // rule 2: a folder that does not exist is created
       fs.mkdirSync(path.join(root, 'boards'), { recursive: true })
       fs.mkdirSync(path.join(root, 'assets'), { recursive: true })
+      if (!fs.existsSync(path.join(root, 'inbox'))) fs.mkdirSync(path.join(root, 'inbox'))
       ;({ dir, token } = openLocal(root, device))
       running = await markRunning(dir, path.basename(root))
     } catch (e) {
@@ -514,8 +517,8 @@ export class Vault {
    * this alone: no slot, no history and nothing else is kept of it (point 8). A board file another
    * program holds is not waited for; its reading file is put right at its first load.
    */
-  private settleReadingFiles(): void {
-    removeLeftOvers(this.boards)
+  private settleReadingFiles(asset?: string): void {
+    if (!asset) removeLeftOvers(this.boards)
     let assets: string[]
     try {
       assets = listNames(this.assets)
@@ -524,7 +527,7 @@ export class Vault {
     }
     for (const file of this.boardFiles()) {
       const slot = this.slots.get(file)
-      let read: ReadBoardFile | null = slot?.cur.kind === 'file' ? slot.cur.read : null
+      let read: ReadBoardFile | null = !asset && slot?.cur.kind === 'file' ? slot.cur.read : null
       if (!read) {
         try {
           const bytes = readOrNull(path.join(this.boards, file))
@@ -533,6 +536,7 @@ export class Vault {
           read = null // held by another program
         }
       }
+      if (asset && (!read?.ok || !read.board.objects.some(o => o.type === 'image' && o.assetId === asset))) continue
       if (read) this.putReadingRight(file, read, assets)
     }
   }
@@ -543,10 +547,15 @@ export class Vault {
    */
   private putReadingRight(file: string, read: ReadBoardFile, assets?: readonly string[]): void {
     try {
-      putRight(this.boards, file, wantedFor(file, read, assets ?? listNames(this.assets)), this.device)
+      putRight(this.boards, file, wantedFor(file, read, assets ?? listNames(this.assets), this.folder), this.device)
     } catch {
       /* point 5: put right the next time */
     }
+  }
+
+  /** A changed companion only affects the reading copies that name this picture. */
+  refreshPicture(asset:string) {
+    this.settleReadingFiles(asset)
   }
 
   /** Writes the port into the running mark (rule 5). */
@@ -915,10 +924,10 @@ export class Vault {
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
-  async propose(file: string, draft: ProposalDraftRequest, agent: string): Promise<ProposalDraftAnswer> {
+  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }): Promise<ProposalDraftAnswer> {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
-    const drafted = draftProposal(this.folder, board, draft, agent, this.now())
+    const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox)
     if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
     try {
       const stored = await this.proposalStore.create(drafted.proposal)
@@ -1357,7 +1366,7 @@ export class Vault {
    * nothing is written: an id with no letter or digit, an id with the letters and digits of another
    * image of the board being saved, an id two files already hold, or a name the file system will not take.
    */
-  putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
+  putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array; source?: string; agentDescription?: string }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
     if (board === NEW_BOARD) {
       if (upload.base !== null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'An image for a new board expects no board (base: null).' })
       return this.serialNew(async () => this.writeImage(asset, upload))
@@ -1448,7 +1457,7 @@ export class Vault {
     return this.serial(there, () => work(there))
   }
 
-  private async writeImage(asset: { id: string; name: string; type: string; bytes: Uint8Array }, upload: Pick<ImageUpload, 'ids'>): Promise<ImageAnswer> {
+  private async writeImage(asset: { id: string; name: string; type: string; bytes: Uint8Array; source?: string; agentDescription?: string }, upload: Pick<ImageUpload, 'ids'>): Promise<ImageAnswer> {
     const unstorable = (detail: string): ImageAnswer => ({ ok: false, error: 'unstorable', detail })
     const reduced = reducedId(asset.id)
     if (reduced === '') return unstorable(`The image ${asset.name} has an id with no letter or digit, so it cannot have a file name.`)
@@ -1483,6 +1492,10 @@ export class Vault {
       return unstorable(`${file} is already taken in assets.`)
     }
     flushDir(this.assets)
+    // An unavailable companion must never block saving the original.
+    if (imageInfo(asset.bytes)) {
+      await ensureCompanion(this.folder, file, asset.source || path.basename(asset.name), asset.agentDescription).catch(() => {})
+    }
     await this.step('image')
     return { ok: true, file }
   }

@@ -5,6 +5,7 @@ import type { AnnotationHandle, RequestBoard } from './Annotations.tsx'
 import { HistoryControls, ZoomControls } from './Controls.tsx'
 import { BoardMap } from './BoardMap.tsx'
 import { CloseIcon } from './icons.tsx'
+import { guardDescriptionDrafts, ImageDetailsPanel } from './ImageDetails.tsx'
 import { Inspector } from './Inspector.tsx'
 import { LayerPanel } from './LayerPanel.tsx'
 import { NotePicker } from './NotePicker.tsx'
@@ -52,6 +53,10 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
   // the list becoming empty (which unmounts the panel) and filling again.
   const [layersOpen, setLayersOpen] = useState(true)
   const toggleLayers = useCallback(() => setLayersOpen((v) => !v), [])
+  // Image details (Slice 11): the image it was opened for, on a saved folder board. It stays with that image.
+  const hasFolder = !!requests
+  useEffect(() => hasFolder ? guardDescriptionDrafts() : undefined, [hasFolder])
+  const [detailsFor, setDetailsFor] = useState<string | null>(null)
 
   useEffect(() => {
     editor.setImagePicker(() => {
@@ -151,6 +156,14 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
   const offer = state?.copyOffer ?? null
   const showEmpty = !!state && state.ready && readOnly === null && state.objectCount === 0 && !state.editingText && state.tool !== 'frame' && state.tool !== 'wire'
   const notice = state?.notice ?? null
+  const selectedImage = state?.selection?.kind === 'image' ? (state.layers.find((l) => l.selected && l.kind === 'image')?.id ?? null) : null
+  const detailsLayer = detailsFor !== null && requests ? state?.layers.find((l) => l.id === detailsFor && l.kind === 'image') : undefined
+  const detailsAsset = detailsLayer ? editor.pinImageRecord(detailsLayer.id)?.assetId : undefined
+  const detailsTarget = detailsLayer && detailsAsset ? { id: detailsLayer.id, asset: detailsAsset, name: detailsLayer.label } : null
+  // The image went (deleted, or the board stopped being a saved folder board): the panel closes for good.
+  const detailsGone = detailsFor !== null && !!state?.ready && !detailsTarget
+  if (detailsGone) setDetailsFor(null)
+  const toggleDetails = selectedImage !== null && requests ? () => setDetailsFor((open) => (open === selectedImage ? null : selectedImage)) : undefined
 
   return (
     <div
@@ -219,11 +232,23 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
       {state?.ready && (
         // The inspector on top and the layer list anchored at the bottom share one column, so they never overlap.
         <div className="side-stack">
-          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} annotate={mode => annotations.current?.begin(mode)} canAsk={!!requests && !locked && !state.gesturing} frames={state.frameDestinations} />}
+          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} annotate={mode => annotations.current?.begin(mode)} canAsk={!!requests && !locked && !state.gesturing} frames={state.frameDestinations} onDetails={toggleDetails} detailsOpen={detailsFor !== null && detailsFor === selectedImage} />}
           {state.layers.length > 0 && (
             <LayerPanel editor={editor} layers={state.layers} readOnly={locked} open={layersOpen} onToggleOpen={toggleLayers} />
           )}
         </div>
+      )}
+
+      {state?.ready && requests && detailsTarget && (
+        <ImageDetailsPanel
+          key={`${detailsTarget.id}\n${detailsTarget.asset}`}
+          target={detailsTarget}
+          board={requests.file}
+          {...(requests.vault !== undefined && { vault: requests.vault })}
+          editable={readOnly === null}
+          beside={!!proposals}
+          onClose={() => setDetailsFor(null)}
+        />
       )}
 
       {showEmpty && (

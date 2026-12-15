@@ -2490,6 +2490,7 @@ button.note-pill {
   align-items: center;
   gap: 6px;
 }
+.inbox-toggle.on,
 .proposals-button.on {
   background: var(--accent-soft);
   border-color: var(--accent);

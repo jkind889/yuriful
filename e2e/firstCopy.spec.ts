@@ -56,6 +56,7 @@ import {
   headerSaveFull,
   headerSaveStatus,
   listVaultAssets,
+  withCompanions,
   listVaultBoardFiles,
   ownBoardsOnly,
   readVaultBoard,
@@ -222,7 +223,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       const expectedAssetFiles = assets
         .map((a) => imageFileName({ id: a.id, name: a.name, type: 'image/png' }))
         .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-      expect(listVaultAssets(vault.folder)).toEqual(expectedAssetFiles)
+      expect(listVaultAssets(vault.folder)).toEqual(withCompanions(expectedAssetFiles))
       for (const a of assets) {
         const fileName = imageFileName({ id: a.id, name: a.name, type: 'image/png' })
         expect(Buffer.compare(fs.readFileSync(path.join(vault.folder, 'assets', fileName)), assetBuffers[a.id]!)).toBe(0)
@@ -298,7 +299,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       await waitVaultSaved(page, vault.folderName)
       // N7: what the copy writes is unchanged.
       expect(listVaultAssets(vault.folder)).toEqual(
-        assets.map((a) => imageFileName({ id: a.id, name: a.name, type: 'image/png' })).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        withCompanions(assets.map((a) => imageFileName({ id: a.id, name: a.name, type: 'image/png' }))),
       )
       // Right after the copy the tab still holds the browser's name for an image whose name a file cannot hold in full.
       await expectLabels(back.name)
@@ -347,7 +348,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       const expectedAssetFiles = MILESTONE_1_ASSETS.map((a) =>
         imageFileName({ id: a.id, name: a.name, type: 'image/png' }),
       ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-      expect(listVaultAssets(vault.folder)).toEqual(expectedAssetFiles)
+      expect(listVaultAssets(vault.folder)).toEqual(withCompanions(expectedAssetFiles))
       for (const a of MILESTONE_1_ASSETS) {
         const fileName = imageFileName({ id: a.id, name: a.name, type: 'image/png' })
         expect(Buffer.compare(fs.readFileSync(path.join(vault.folder, 'assets', fileName)), assetBuffers[a.id]!)).toBe(0)
@@ -771,7 +772,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       const expectedAssetFiles = assets
         .map((a) => imageFileName({ id: a.id, name: a.name, type: 'image/png' }))
         .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-      expect(listVaultAssets(vault.folder)).toEqual(expectedAssetFiles)
+      expect(listVaultAssets(vault.folder)).toEqual(withCompanions(expectedAssetFiles))
       for (const a of assets) {
         const fileName = imageFileName({ id: a.id, name: a.name, type: 'image/png' })
         expect(Buffer.compare(fs.readFileSync(path.join(vault.folder, 'assets', fileName)), assetBuffers[a.id]!)).toBe(0)
@@ -856,7 +857,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       const expectedAssetFiles = assets
         .map((a) => imageFileName({ id: a.id, name: a.name, type: 'image/png' }))
         .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-      expect(listVaultAssets(vault.folder)).toEqual(expectedAssetFiles)
+      expect(listVaultAssets(vault.folder)).toEqual(withCompanions(expectedAssetFiles))
       for (const a of assets) {
         const fileName = imageFileName({ id: a.id, name: a.name, type: 'image/png' })
         expect(Buffer.compare(fs.readFileSync(path.join(vault.folder, 'assets', fileName)), assetBuffers[a.id]!)).toBe(0)

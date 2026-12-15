@@ -1,0 +1,177 @@
+/// <reference types="node" />
+/**
+ * The inbox as agents and the command use it (agent canvas Slice 12, rules 77, 77a, 77b, 78 and 83):
+ * the one copy the agent tools (`list_inbox`, `capture`, `sort_inbox`, `propose_capture` in
+ * `readingTools.ts`) and the commands (`inbox`, `capture`, `sort-inbox`, `propose-capture` in
+ * `readingCommand.ts`) both go through. Node only.
+ *
+ * Everything asks the Yuriful running on the folder, through `POST /api/inbox`, so an open tab hears of
+ * it at once; when Yuriful is not running, it says so and writes nothing. A captured picture is a file on
+ * this computer: it is read and checked here (a regular file, at most `CAPTURE_IMAGE_MAX_BYTES`, an image
+ * Yuriful can add) and sent as base64 with its file name only, never its path. A captured address is sent
+ * as given once it is an http or https address; the server fetches the page under rule 83.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import type { InboxItem } from '../src/model/inbox.ts'
+import { utc } from '../src/model/reading/readingViews.ts'
+import { ask, type Proposer } from './agentProposals.ts'
+import { imageInfo } from './imageInfo.ts'
+import type { LiveAnswer } from './liveReading.ts'
+import { findRunningVault } from './local.ts'
+import { checkFolder } from './readingFolder.ts'
+
+/** The largest picture file a capture sends. */
+export const CAPTURE_IMAGE_MAX_BYTES = 32 * 1024 * 1024
+
+/** What one inbox call asks for. A captured image is the path of a file on this computer; it is read here. */
+export type InboxInput =
+  | { action: 'list' }
+  | { action: 'capture'; text: string }
+  | { action: 'capture'; url: string }
+  | { action: 'capture'; image: string }
+  | { action: 'sort'; id: string; group: string }
+  | { action: 'propose'; id: string; board: string; frame?: string; reason?: string }
+
+class InboxRefusal extends Error {}
+
+/** The picture file a capture names, read and checked; the body sends its file name and bytes. */
+function readCaptureImage(file: string): { name: string; base64: string } {
+  if (file.trim() === '') throw new InboxRefusal('Give the picture as a file on this computer.')
+  const full = path.resolve(file)
+  let stat: fs.Stats
+  try {
+    stat = fs.statSync(full)
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    throw new InboxRefusal(code === 'ENOENT' || code === 'ENOTDIR' ? `${file} was not found.` : `${file} could not be read.`)
+  }
+  if (stat.isDirectory()) throw new InboxRefusal(`${file} is a folder, not an image.`)
+  if (!stat.isFile()) throw new InboxRefusal(`${file} is not an image Yuriful can add.`)
+  if (stat.size > CAPTURE_IMAGE_MAX_BYTES) throw new InboxRefusal(`${file} is larger than 32 MB, the most a capture takes.`)
+  let bytes: Buffer
+  try {
+    bytes = fs.readFileSync(full)
+  } catch {
+    throw new InboxRefusal(`${file} could not be read.`)
+  }
+  if (bytes.length > CAPTURE_IMAGE_MAX_BYTES) throw new InboxRefusal(`${file} is larger than 32 MB, the most a capture takes.`)
+  if (!imageInfo(bytes)) throw new InboxRefusal(`${file} is not an image Yuriful can add.`)
+  return { name: path.basename(full), base64: bytes.toString('base64') }
+}
+
+/** Whether an address is one the server may be asked to fetch: http or https, with a host. */
+function webAddress(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim())
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== ''
+  } catch {
+    return false
+  }
+}
+
+/** The JSON body for `POST /api/inbox`, checked first; a refusal names what is wrong. */
+function bodyOf(input: InboxInput): Record<string, unknown> {
+  switch (input.action) {
+    case 'list':
+      return { action: 'list' }
+    case 'capture': {
+      const kinds = (['text', 'url', 'image'] as const).filter((k) => (input as Record<string, unknown>)[k] !== undefined)
+      if (kinds.length !== 1) throw new InboxRefusal('Capture exactly one of words, a web address or a picture file.')
+      if ('text' in input) {
+        if (input.text.trim() === '') throw new InboxRefusal('Give the words to capture.')
+        return { action: 'capture', text: input.text }
+      }
+      if ('url' in input) {
+        if (!webAddress(input.url)) throw new InboxRefusal('Give a web address that starts with http:// or https://.')
+        return { action: 'capture', url: input.url.trim() }
+      }
+      return { action: 'capture', image: readCaptureImage(input.image) }
+    }
+    case 'sort':
+      if (input.id.trim() === '') throw new InboxRefusal('Name the inbox item by its id, as the inbox lists it.')
+      return { action: 'sort', id: input.id, group: input.group.trim() }
+    case 'propose':
+      if (input.id.trim() === '') throw new InboxRefusal('Name the inbox item by its id, as the inbox lists it.')
+      if (input.board.trim() === '') throw new InboxRefusal('Name the board: its file or its title.')
+      return {
+        action: 'propose',
+        id: input.id,
+        board: input.board,
+        ...(input.frame !== undefined && { frame: input.frame }),
+        ...(input.reason !== undefined && { reason: input.reason }),
+      }
+  }
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** Whether the server's answer holds an inbox item as `InboxItem` describes it. */
+function isItem(v: unknown): v is InboxItem {
+  if (!isRecord(v)) return false
+  if (typeof v.id !== 'string' || typeof v.text !== 'string' || typeof v.source !== 'string' || typeof v.created !== 'number' || typeof v.group !== 'string') return false
+  if (v.url !== undefined && typeof v.url !== 'string') return false
+  if (v.image === undefined) return true
+  const image = v.image
+  return isRecord(image) && typeof image.asset === 'string' && typeof image.name === 'string' && typeof image.width === 'number' && typeof image.height === 'number'
+}
+
+const unreadable = () => new InboxRefusal('Yuriful gave an answer the inbox could not read. Check that it is up to date.')
+
+/** One inbox item in words: its id, group, source and time, then its words, link and picture. */
+export function itemText(item: InboxItem): string {
+  const lines = [`${item.id} · ${item.group === '' ? 'no group' : `group “${item.group}”`} · from ${item.source} · ${utc(item.created)}`]
+  if (item.text !== '') lines.push(...item.text.split(/\r?\n/).map((line) => `> ${line}`))
+  if (item.url !== undefined) lines.push(`Link: ${item.url}`)
+  if (item.image) lines.push(`Picture: ${item.image.name}, ${item.image.width} × ${item.image.height} pixels`)
+  return lines.join('\n')
+}
+
+/** What a call answers, in words. */
+function answerText(input: InboxInput, json: Record<string, unknown>): string {
+  switch (input.action) {
+    case 'list': {
+      const { items, warnings } = json
+      if (!Array.isArray(items) || !items.every(isItem)) throw unreadable()
+      const notes = Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === 'string') : []
+      const listed = items.length === 0 ? 'The inbox is empty.' : items.map(itemText).join('\n\n')
+      return [listed, ...notes.map((w) => `Warning: ${w}`)].join('\n\n')
+    }
+    case 'capture':
+    case 'sort': {
+      const { item } = json
+      if (!isItem(item)) throw unreadable()
+      const lead =
+        input.action === 'capture' ? `Captured ${item.id} in the inbox.`
+        : item.group === '' ? `${item.id} is in no group now.`
+        : `${item.id} is in the group “${item.group}” now.`
+      return `${lead}\n\n${itemText(item)}`
+    }
+    case 'propose': {
+      const { proposal } = json
+      if (typeof proposal !== 'string' || proposal === '') throw unreadable()
+      return `Proposal ${proposal} to place ${input.id} on ${input.board} waits for the owner to accept or reject. The item stays in the inbox, and nothing on the board changes until they accept it.`
+    }
+  }
+}
+
+/**
+ * Lists, captures, sorts or proposes one inbox item through the Yuriful running on the folder. Never
+ * throws: a refusal is one sentence. `context.agent` names the caller to the server, as the other agent
+ * calls do.
+ */
+export async function agentInbox(folder: string, input: InboxInput, context: Proposer = {}): Promise<LiveAnswer> {
+  try {
+    const root = checkFolder(folder)
+    const body = bodyOf(input)
+    const running = await findRunningVault(root)
+    if (!running) throw new InboxRefusal('Start Yuriful on this folder to use the inbox.')
+    const response = await ask(running, 'POST', '/api/inbox', JSON.stringify(body), 'application/json', context.agent ?? 'Agent')
+    const json = response?.json
+    if (!json) throw new InboxRefusal('Check that Yuriful is still running.')
+    if (json.ok !== true) throw new InboxRefusal(typeof json.detail === 'string' && json.detail !== '' ? json.detail : 'Yuriful could not do that in the inbox.')
+    return { ok: true, text: `${answerText(input, json)}\n` }
+  } catch (e) {
+    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not open the inbox.' }
+  }
+}

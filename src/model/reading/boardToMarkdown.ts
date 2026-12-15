@@ -21,7 +21,10 @@ import { blocksOfText, blocksToMarkdown, escapeWords } from './blocksToMarkdown.
  */
 export type ReadingOrder = (ids: readonly string[]) => string[]
 
+export interface ImageWords { owner: string; agent: string; source: string; colours: string[] }
+
 export interface BoardToMarkdownOptions {
+  details?: (file: string) => ImageWords
   /** The board file's name, as the first line names it. */
   file: string
   /** An image's asset id to its file name in `assets/`, or null when the folder does not hold it. */
@@ -121,11 +124,19 @@ function pinLines(image: ImageRecord): string[] {
 }
 
 /** An image, its pins and its anchor (R17). The path is written between `<` and `>`, so spaces survive. */
-function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | null>): string[] {
+function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | null>, details?: BoardToMarkdownOptions['details']): string[] {
   const file = imageFiles.get(image.assetId) ?? null
   if (file === null) return ['*(image: file missing)*', ...pinLines(image), anchorLine(image)]
   const path = `../assets/${file}`.replace(/\r\n|\r|\n/g, ' ').replace(/[\\<>]/g, '\\$&')
-  return [`![${escapeWords(image.agentDescription ?? imageNameOfFile(file))}](<${path}>)`, ...pinLines(image), anchorLine(image)]
+  const info = details?.(file)
+  const agent = info?.agent || image.agentDescription
+  const lines = [`![${escapeWords(image.agentDescription || imageNameOfFile(file))}](<${path}>)`]
+  if (info?.owner) lines.push('Description: ' + escapeWords(info.owner))
+  if (info?.agent && info.agent !== image.agentDescription) lines.push('Agent description: ' + escapeWords(info.agent))
+  if (info && !info.owner && !agent) lines.push('*(no description yet)*')
+  if (info?.source) lines.push('Source: ' + escapeWords(info.source))
+  if (info?.colours.length) lines.push('Colours: ' + info.colours.join(' '))
+  return [...lines, ...pinLines(image), anchorLine(image)]
 }
 
 /** A board's title as the reading form names it: "Untitled board" stands in for one with no words. */
@@ -213,7 +224,7 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
 }
 
 /** The lines of one item of the reading form, its anchor last where it has one. */
-export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, string | null>, noteContents?: ReadonlyMap<string, string>, missingNotes?: ReadonlySet<string>): string[] {
+export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, string | null>, noteContents?: ReadonlyMap<string, string>, missingNotes?: ReadonlySet<string>, details?: BoardToMarkdownOptions['details']): string[] {
   switch (item.kind) {
     case 'frame':
       return [`## ${escapeWords(frameNameOf(item.frame))}`, anchorLine(item.frame)]
@@ -222,7 +233,7 @@ export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, str
     case 'text':
       return item.text.noteFile !== undefined ? noteItem(item.text, noteContents, missingNotes) : textItem(item.text)
     case 'image':
-      return imageItem(item.image, imageFiles)
+      return imageItem(item.image, imageFiles, details)
     case 'caption':
       return textItem(item.caption, ['*Caption:*'])
     case 'not-in-frame':
@@ -239,7 +250,7 @@ export const joinItems = (items: ReadonlyArray<readonly string[]>): string => it
  * The reading form of a board. Throws when `order` leaves an id out, gives one back twice or
  * gives back one it was not given; the error names the id.
  */
-export function boardToMarkdown(doc: BoardDoc, { file, imageFiles, order, noteContents, missingNotes }: BoardToMarkdownOptions): string {
+export function boardToMarkdown(doc: BoardDoc, { file, imageFiles, order, noteContents, missingNotes, details }: BoardToMarkdownOptions): string {
   const head = [`<!-- Written by Yuriful from "${file}". Changes made to this file are not read. -->`, `# ${escapeWords(titleOf(doc.title))}`]
-  return joinItems([...head.map((line) => [line]), ...readingItems(doc, order).map((item) => itemLines(item, imageFiles, noteContents, missingNotes))])
+  return joinItems([...head.map((line) => [line]), ...readingItems(doc, order).map((item) => itemLines(item, imageFiles, noteContents, missingNotes, details))])
 }

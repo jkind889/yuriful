@@ -153,9 +153,9 @@ export function findReadingItem(items: readonly ReadingItem[], wanted: string): 
  * after a leading `^`, which means an id; rule L4 of the Slice 6 plan), or for a frame by its name
  * whatever the case, in that order.
  */
-export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order, noteContents, missingNotes }: BoardToMarkdownOptions): Found<{ markdown: string }> {
+export function partOf(doc: BoardDoc, wanted: string, { imageFiles, order, noteContents, missingNotes, details }: BoardToMarkdownOptions): Found<{ markdown: string }> {
   const items = readingItems(doc, order)
-  const write = (item: ReadingItem) => ({ found: true as const, markdown: joinItems(partItems(items, item).map((i) => itemLines(i, imageFiles, noteContents, missingNotes))) })
+  const write = (item: ReadingItem) => ({ found: true as const, markdown: joinItems(partItems(items, item).map((i) => itemLines(i, imageFiles, noteContents, missingNotes, details))) })
   const hit = findReadingItem(items, wanted)
   if (hit.found) return write(hit.item)
   const named = hit.named

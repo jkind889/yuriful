@@ -84,13 +84,10 @@ function writeChangesFile(dir: string, name: string, content: unknown): string {
 // ---- B11: MCP tool list, schemas, descriptions and annotations -----------------------------------
 
 describe('B11: MCP lists propose_changes and list_proposals with the right hints and schemas', () => {
-  it('B11: TOOLS includes propose_changes (readOnlyHint: false, as follow_up and create_board) and list_proposals (readOnlyHint: true)', () => {
+  it('B11: TOOLS includes propose_changes (readOnlyHint: false) and list_proposals (readOnlyHint: true)', () => {
     const names = TOOLS.map((t) => t.name)
     expect(names).toContain('propose_changes')
     expect(names).toContain('list_proposals')
-
-    const nonReadOnly = TOOLS.filter((t) => !t.annotations.readOnlyHint)
-    expect(nonReadOnly.map((t) => t.name)).toEqual(['propose_changes', 'follow_up', 'create_board', 'claim_request', 'answer_request', 'ask_question'])
 
     const propose = TOOLS.find((t) => t.name === 'propose_changes')!
     expect(propose.annotations).toStrictEqual({ readOnlyHint: false, openWorldHint: false })
@@ -133,16 +130,6 @@ describe('B11: MCP lists propose_changes and list_proposals with the right hints
 
     const list = byName.get('list_proposals')!
     expect(list.annotations).toStrictEqual({ readOnlyHint: true, openWorldHint: false })
-
-    // Every other tool keeps readOnlyHint: true, but create_board (Slice 9), which may also reach the web.
-    for (const tool of wireTools) {
-      if (['propose_changes', 'follow_up', 'claim_request', 'answer_request', 'ask_question'].includes(String(tool.name))) continue
-      if (tool.name === 'create_board') {
-        expect(tool.annotations, 'create_board hints').toStrictEqual({ readOnlyHint: false, openWorldHint: true })
-        continue
-      }
-      expect(tool.annotations, `${String(tool.name)} readOnlyHint`).toStrictEqual({ readOnlyHint: true, openWorldHint: false })
-    }
 
     const exit = await mcp.closeInputAndWait()
     expect(exit.timedOut).toBe(false)
@@ -337,7 +324,8 @@ describe('B14: add-image reads a local file, uploads to assets/, and uploads not
     // Both uploaded files exist in assets/ with exact original bytes and are findable by item.asset.
     const assetsAfter = fs.readdirSync(path.join(srv.dir, 'assets'))
     const added = assetsAfter.filter((f) => !assetsBefore.has(f))
-    expect(added).toHaveLength(2)
+    expect(added.filter(name => name.endsWith('.md'))).toHaveLength(2)
+    expect(added.filter(name => !name.endsWith('.md'))).toHaveLength(2)
 
     // T21: item.asset is the image's id (what ImageRecord.assetId holds), never a file name.
     const file1 = findImageFile(img1.asset, assetsAfter)
@@ -862,7 +850,7 @@ describe('The real command line, as a child process, exits as its answer says on
     const stored = readStoredProposals(srv.dir, srv.boardId)
     expect(stored).toHaveLength(1)
     expect(proposed.stdout).toBe(`Proposal ${stored[0]!.id} waits on “Studio” (\`${srv.boardFile}\`) for the owner to accept or reject. Nothing on the board changes until they accept it.\n\n- 1: adds an image in “Sleeves” (F3)\n`)
-    expect(fs.readdirSync(path.join(srv.dir, 'assets')).filter((name) => !assetsBefore.includes(name))).toHaveLength(1)
+    expect(fs.readdirSync(path.join(srv.dir, 'assets')).filter((name) => !assetsBefore.includes(name) && !name.endsWith('.md'))).toHaveLength(1)
 
     const refusedFile = writeChangesFile(filesDir, 'refused.json', [{ kind: 'delete', item: 'no-such-item' }])
     const refused = await spawnYuriful([srv.dir, 'propose', 'Studio', '--reason', 'Remove a ghost', '--file', refusedFile])

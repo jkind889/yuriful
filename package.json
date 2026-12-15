@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "model:install": "node server/model.mjs install",
+    "model:bench": "node server/model.mjs bench",
     "vault": "node server/vault.mjs",
     "yuriful": "node server/yuriful.mjs",
     "build": "tsc -b && vite build",
@@ -33,6 +35,8 @@
     "micromark-extension-gfm-strikethrough": "^2.1.0",
     "micromark-extension-gfm-table": "^2.1.2",
     "micromark-extension-gfm-task-list-item": "^2.1.0",
+    "onnxruntime-node": "1.31.1",
+    "parse5": "8.1.1",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-history": "^1.5.2",
     "prosemirror-keymap": "^1.2.3",

@@ -31,6 +31,7 @@ export interface Hit {
 }
 
 export interface FindBoard {
+  details?: import('./boardToMarkdown.ts').BoardToMarkdownOptions['details']
   file: string
   /** The board's own id, which its file's first line holds. */
   id: string
@@ -217,7 +218,11 @@ export function findIn(boards: readonly FindBoard[], q: string, { orderOf, limit
       } else if (item.kind === 'caption') things.push({ kind: 'caption', id: item.caption.id, code: item.caption.code, frame, lines: () => linesOfText(item.caption) })
       else if (item.kind === 'image') {
         const file = board.imageFiles.get(item.image.assetId) ?? null
-        if (file !== null) things.push({ kind: 'image', id: item.image.id, code: item.image.code, frame, lines: () => [imageNameOfFile(file)] })
+        if (file !== null) things.push({ kind: 'image', id: item.image.id, code: item.image.code, frame, lines: () => {
+          const info = board.details?.(file)
+          return [imageNameOfFile(file), info?.owner, info?.agent || item.image.agentDescription, info?.source, info?.colours.join(' ')]
+            .filter((line): line is string => !!line)
+        } })
       }
     }
     for (const thing of things) {

@@ -110,8 +110,8 @@ interface LocalImage {
 }
 
 /** An image upload's body: a line of JSON saying what it is, then its bytes (`PUT /api/assets/<id>`). */
-export const uploadBody = (image: LocalImage, id: string): Buffer =>
-  Buffer.concat([Buffer.from(`${JSON.stringify({ name: path.basename(image.file), type: image.info.type, base: null, ids: [id] })}\n`, 'utf8'), image.bytes])
+export const uploadBody = (image: LocalImage, id: string, source?: string, agentDescription?: string): Buffer =>
+  Buffer.concat([Buffer.from(`${JSON.stringify({ name: path.basename(image.file), type: image.info.type, source, agentDescription, base: null, ids: [id] })}\n`, 'utf8'), image.bytes])
 
 /** A number of bytes in words: `512 bytes`, `16 KB`, `512 MB`. */
 function bytesWords(n: number): string {
