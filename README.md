@@ -576,6 +576,20 @@ Open the printed HTTPS address (port 8443) on your phone with Tailscale connecte
 
 Keep the computer awake and both commands running. Stop the phone page with Ctrl+C in the second terminal. It uses private Tailscale Serve and does not share the editor, board list or agent tools. Text over 50,000 characters or 2,000 lines stays in the box for you to shorten. Leave the page open until you see **Saved to Inbox**. If the connection drops, check Inbox before sending again. Unsaved drafts live only on that page.
 
+### Edit from a Mac
+
+Keep the folder and its running Yuriful on your main computer. Sign in to Tailscale on the Mac with the same account and enable [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates). The computer's full DNS name goes in a public certificate log. The editor stays private.
+
+In a separate terminal on the main computer, give the running folder and the Mac's short Tailscale name. For a Mac called `studio-mac`, run
+
+```sh
+npm run macs -- "D:\Yuriful" studio-mac
+```
+
+Open the printed **/boards** link on that Mac. The editor uses private Tailscale Serve on HTTPS port 443. Only the named Macs on your account can open it. To allow another Mac, stop this command with Ctrl+C and restart it with both names separated by a space. Restart it too if you rename or re-register a Mac. [Phone capture](#save-from-your-phone) runs separately on port 8443.
+
+Changes save to the same boards, notes and history on the main computer. Keep it awake and connected. Finish saving on one computer before editing the same board on another. If the connection drops, leave the tab open until saving resumes. There is no offline copy on the Mac.
+
 ### Find pictures by description or resemblance
 
 On a saved folder board, select a picture and choose **Image details**. You can see its source and main colours and write what caught your eye. Your words save automatically and stay separate from the agent's description. If you leave the page while a save is pending, the browser can warn you, even if you just put the original words back. If you reuse the same picture on another board, both boards share the details. Board Undo leaves them alone.
