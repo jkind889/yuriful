@@ -49,6 +49,10 @@ remove.onclick = () => select(null)
 form.onsubmit = async event => {
   event.preventDefault()
   if (save.disabled) return
+  if (!photo && (words.value.length > 50_000 || words.value.split('\n').length > 2_000)) {
+    report('Shorten the text to 50,000 characters and 2,000 lines or fewer.', true)
+    return
+  }
   sending = true
   update()
   report('')

@@ -574,7 +574,7 @@ npm run phone -- "D:\Yuriful" studio.example.ts.net
 
 Open the printed HTTPS address (port 8443) on your phone with Tailscale connected. Enter words or a single web link, or choose one photo up to 32 MB. Tap **Save to Inbox**. On the computer, open **Inbox** and look for **Phone**. A link fetches the public page and its preview as above. If a photo format is refused, try a JPEG or PNG.
 
-Keep the computer awake and both commands running. Stop the phone page with Ctrl+C in the second terminal. It uses private Tailscale Serve and does not share the editor, board list or agent tools. Leave the page open until you see **Saved to Inbox**. If the connection drops, check Inbox before sending again. Unsaved drafts live only on that page.
+Keep the computer awake and both commands running. Stop the phone page with Ctrl+C in the second terminal. It uses private Tailscale Serve and does not share the editor, board list or agent tools. Text over 50,000 characters or 2,000 lines stays in the box for you to shorten. Leave the page open until you see **Saved to Inbox**. If the connection drops, check Inbox before sending again. Unsaved drafts live only on that page.
 
 ### Find pictures by description or resemblance
 
