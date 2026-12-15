@@ -265,6 +265,7 @@ export type SaveState =
   | { kind: 'dirty' }
   | { kind: 'saving' }
   | { kind: 'saved'; at: number }
-  | { kind: 'error'; message: string }
+  /** `unreachable`: Yuriful's server could not be reached (rule 29); the save is tried again by itself. */
+  | { kind: 'error'; message: string; unreachable?: true }
   /** Saving is switched off (storage unavailable or stored board unreadable). */
   | { kind: 'unavailable'; message: string }

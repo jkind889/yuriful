@@ -10,8 +10,9 @@ Installed 2026-11-20 as repository-scoped files, with no user-level settings cha
 - Council: https://github.com/t3dotgg/tstack/blob/11e37a74d0a6868c121cd0910ab2b3bd9873b92a/skills/council/SKILL.md (MIT). Added an explicit project authorization boundary and bounded review rounds; original workflow retained below it. Installing Council does not authorize external agent/provider calls or sharing code. Verify recipient/provider and data authorization before invocation. PR changes and fixes require their own scope authorization.
 - Frontend design: https://github.com/anthropics/skills/blob/e4bb5d960d87126ff3b3a8af1a104b7db67560ba/skills/frontend-design/SKILL.md. Skill and its adjacent Apache-2.0 `LICENSE.txt` preserved verbatim.
 - Clean copy: the owner's exact supplied Markdown, with only the outer TypeScript code fence removed. No third-party attribution or license invented.
+- Review triage: written in this repository on 6 December 2026 from the owner's rules for handling review findings (the coordinator sets the priority, rare findings are not fixed, reviewing stops when nothing is above low, an area flagged twice in a row goes to the owner). No third-party source.
 
-The three shared content skills are duplicated byte-for-byte across the runtime directories for cross-platform discoverability; update both together. Do not load two runtime variants of the same workflow or combine their permissions. The root project instructions and platform policy win over any skill. Invoking or installing a workflow is not permission to bypass a separate confirmation requirement.
+The four shared content skills (Council, Frontend design, Clean copy, Review triage) are duplicated byte-for-byte across the runtime directories for cross-platform discoverability; update both together. Do not load two runtime variants of the same workflow or combine their permissions. The root project instructions and platform policy win over any skill. Invoking or installing a workflow is not permission to bypass a separate confirmation requirement.
 
 ## Future branches
 

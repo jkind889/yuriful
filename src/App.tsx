@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
+import { AssetCache } from './editor/assets.ts'
 import { Editor } from './editor/Editor.ts'
 import { DEFAULT_BOARD_STYLE } from './model/appearance.ts'
-import { IndexedDbBoardStore } from './persistence/boardStore.ts'
+import { chooseStore } from './persistence/chooseStore.ts'
 import { Header } from './ui/Header.tsx'
 import { Overlays } from './ui/Overlays.tsx'
 import { useEditorState } from './ui/useEditorState.ts'
@@ -15,11 +16,20 @@ export default function App() {
   useEffect(() => {
     const el = host.current
     if (!el) return
-    const ed = new Editor(el, new IndexedDbBoardStore())
-    setEditor(ed)
-    void ed.init()
+    let ed: Editor | null = null
+    let gone = false
+    // Where the board is kept is asked once, before anything is opened (a vault, or this browser).
+    void chooseStore().then((choice) => {
+      if (gone) return
+      // One image cache: the first copy decodes the browser's images in it, and the editor shows them from it.
+      const assets = new AssetCache()
+      ed = new Editor(el, choice.store, assets, undefined, { place: choice.kind === 'vault' ? choice.folder : undefined })
+      setEditor(ed)
+      void ed.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined)
+    })
     return () => {
-      ed.dispose()
+      gone = true
+      ed?.dispose()
       setEditor(null)
     }
   }, [])

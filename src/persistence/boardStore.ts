@@ -1,7 +1,7 @@
 import { isLoadableDoc, parseDoc, referencedAssetIds, serializeDoc } from '../model/doc.ts'
 import { newId } from '../model/id.ts'
 import type { Op } from '../model/ops.ts'
-import type { BoardDoc, StoredAsset, StoredDoc } from '../model/types.ts'
+import type { BoardDoc, StoredAsset, StoredDoc, Viewport } from '../model/types.ts'
 
 /**
  * What a tab believes is stored, captured when it loaded or last saved. Every write
@@ -54,11 +54,43 @@ export class NewerBoardError extends Error {
   }
 }
 
-/** The stored board is not the one this tab loaded or last saved. Nothing was written. */
+/**
+ * The stored board is not the one this tab loaded or last saved. Nothing was written. `outside` is
+ * true when something other than Yuriful changed it (a vault's board file edited in another
+ * program; rules 34 and 35), false when another tab did.
+ */
 export class BoardConflictError extends Error {
-  constructor(message = 'This board was changed in another tab.') {
+  readonly outside: boolean
+  constructor(message = 'This board was changed in another tab.', outside = false) {
     super(message)
     this.name = 'BoardConflictError'
+    this.outside = outside
+  }
+}
+
+/**
+ * Yuriful's server could not be reached, or answered in a way that leaves open whether the save was
+ * written (rule 29). Retry later.
+ */
+export class VaultUnreachableError extends Error {
+  constructor(message = 'Can’t reach Yuriful. Changes stay in this tab and save when it is back.') {
+    super(message)
+    this.name = 'VaultUnreachableError'
+  }
+}
+
+/**
+ * Rule 28e: Yuriful now runs on another folder than the one this tab opened, `folder`. To the tab
+ * that is Yuriful not running: nothing was written, it tries again by itself, and it saves once
+ * Yuriful runs on its own folder, `own`, again.
+ */
+export class VaultElsewhereError extends VaultUnreachableError {
+  constructor(
+    readonly folder: string,
+    own: string,
+  ) {
+    super(`Yuriful is running on ${folder} now. This tab’s changes will save when it runs on ${own} again.`)
+    this.name = 'VaultElsewhereError'
   }
 }
 
@@ -89,12 +121,18 @@ export class UnstorableBoardError extends Error {
   }
 }
 
+/** Who made a recorded change to the board (agent canvas Slice 2 plan, rule 22). */
+export type EntryAuthor =
+  | { kind: 'person'; device: string }
+  | { kind: 'yuriful'; why: 'import' }
+  | { kind: 'unrecorded' }
+
 /** What one successful save changed (agent canvas plan, rule 17). */
 export interface OpEntry {
   /** From the board at `base` to the board this save stores. Never empty: a save that changed nothing but the view carries no entry. */
   ops: Op[]
-  /** Who made the change. Only the person at this device for now; Slice 2 names devices and Slice 7 agents. */
-  author: { kind: 'person' }
+  /** Who made the change. */
+  author: EntryAuthor
   /** When the save started, in milliseconds since the epoch. */
   at: number
   /** The revision of the board the list starts from. */
@@ -115,6 +153,20 @@ export interface BoardStore {
   save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken>
   /** Best-effort cleanup of asset bytes the document no longer references. Does nothing when `expected` is stale. */
   pruneAssets(keep: ReadonlySet<string>, expected: RevisionToken): Promise<void>
+  /**
+   * Rule 36: the closing save, sent at once from the handler that hears the page being hidden,
+   * small enough for the browser to deliver after the page has gone, and not waiting for a save
+   * already on its way. Its answer is never awaited. A store without it (the browser's own) saves
+   * on page hide as it always has. False when nothing was sent.
+   */
+  sendClosing?(doc: BoardDoc, expected: RevisionToken): boolean
+  /**
+   * Present only on a store that keeps the view outside the board (a vault). Remembers `view` for this
+   * browser and the board this store has open, or will make at its first save. Never asks the server.
+   * With it, a view change is not a change to save (rules V1 to V6); without it (the browser's own
+   * store), the view is part of the stored board and a view change is saved like any other (rule V7).
+   */
+  saveView?(view: Viewport): void
 }
 
 const DB_NAME = 'yuriful'
@@ -234,6 +286,20 @@ async function writeBoard(tx: IDBTransaction, doc: BoardDoc, wire: StoredDoc, ex
 }
 
 const isDomainError = (e: unknown) => e instanceof BoardConflictError || e instanceof MissingAssetError || e instanceof StorageBusyError || e instanceof UnstorableBoardError
+
+/**
+ * Whether this browser holds Yuriful's database, found out without opening it (opening creates it).
+ * Null when the browser cannot list its databases.
+ */
+export async function browserHoldsDatabase(factory: IDBFactory | undefined = globalThis.indexedDB): Promise<boolean | null> {
+  if (!factory) return false
+  if (typeof factory.databases !== 'function') return null
+  try {
+    return (await factory.databases()).some((d) => d.name === DB_NAME)
+  } catch {
+    return null
+  }
+}
 
 export interface IndexedDbBoardStoreOptions {
   /** How long a save that upgrades the database (a first frame, a first rich text) may wait for other tabs to let go before failing with a retryable error. */

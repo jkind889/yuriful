@@ -1,10 +1,11 @@
+import { boardLocked } from '../editor/Editor.ts'
 import type { Editor, EditorState } from '../editor/Editor.ts'
 import { IconButton } from './IconButton.tsx'
 import { FrameIcon, HandIcon, ImageIcon, SelectIcon, TextIcon, WireIcon } from './icons.tsx'
 
 export function Toolbar({ editor, state, onAddImage }: { editor: Editor; state: EditorState; onAddImage: () => void }) {
   const hand = state.tool === 'hand'
-  const locked = state.readOnly !== null // read-only boards can only be panned and zoomed
+  const locked = boardLocked(state) // read-only boards, and one being copied into, can only be panned and zoomed
   return (
     <div className="floating toolbar" role="toolbar" aria-label="Tools" aria-orientation="vertical">
       <IconButton

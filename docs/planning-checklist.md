@@ -36,7 +36,7 @@ It comes from a slice-by-slice retrospective with the owner on the writing miles
 ## Reviewing and stopping
 
 21. **Writer first, attacker second.** Brief the first reviewer to do the real job (write an album review on the board). Brief the adversarial reviewer after that.
-22. **Label every finding A or B from the first round.** A: ordinary use, or lost work, a crash or an unsavable board. B: an unusual sequence, size or device, or a text at a storage limit. Fix A. Dismiss B with a one-line reason unless the fix is nearly free or the finding risks lost work.
+22. **The coordinator sets each finding's priority, and rare means low.** A reviewer's label does not decide anything. High: lost work in ordinary use, a crash, an unsavable board, or met in most sessions. Medium: met now and then in normal use, and visibly wrong. Low: an unusual sequence, a window of milliseconds, a hand edit of stored files, an unusual size or device. Fix what is above low; dismiss low with a one-line reason. Reviewing stops when nothing is above low. An area flagged in two reviews in a row goes to the owner, to simplify or cut. The `review-triage` skill has the whole procedure. *Prevents:* a product that grows a rule for every rare case a reviewer can construct.
 23. **Price a fix by the round it triggers.** A three-line fix still costs a review round of thirty to sixty minutes.
 24. **One round on a commit that changes only tests or documentation,** unless the reviewer shows an app fault the tests would miss.
 25. **Read every failing seed** before calling it test noise.

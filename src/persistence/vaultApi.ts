@@ -1,0 +1,141 @@
+/**
+ * What the tab and the vault server say to each other (agent canvas, Slice 2 plan, rules 14 to 19
+ * and 28). Types and names only: the server (`server/`) and the tab's store (`httpBoardStore.ts`)
+ * both import them, so neither can drift from the other.
+ *
+ * Every route is under `/api/` and answers only a request rule 28 allows:
+ *
+ * - `GET  /api/vault`            what this vault is (`VaultInfo`).
+ * - `GET  /api/board`            the board, for a load (`LoadAnswer`).
+ * - `GET  /api/assets/<file>`    one image file's bytes, exactly as stored.
+ * - `PUT  /api/assets/<id>`       a new image, before the save that names it: an `ImageUpload` as one
+ *                                 line of JSON, a line feed, then the image's bytes exactly as they are.
+ * - `POST /api/save`             a save (`SaveRequest`), answered with `SaveAnswer`.
+ */
+import type { EntryAuthor } from './boardStore.ts'
+import type { Op } from '../model/ops.ts'
+import type { CompactOp } from '../model/opsCompact.ts'
+
+export const VAULT_API_FORMAT = 1
+
+export interface VaultInfo {
+  format: number
+  /** The vault folder's own name, as the header shows it. */
+  folder: string
+  /** The device this server runs as (rule 22). */
+  device: string
+  /** The board this vault opens (the first board file in name order), or null when there is none. `busy`: another program holds it, so it could not be read (rule 24). */
+  board: { file: string; rev: string; id: string | null; state: 'ok' | 'newer' | 'unreadable' } | { file: string; rev: null; id: null; state: 'busy' } | null
+}
+
+/**
+ * The answer to `GET /api/vault` (rule 28a): what the vault is, and `vault`, the key of this folder
+ * on this computer. The tab keeps the key it was given as it started and sends it with every other
+ * request as `VAULT_HEADER`, so a tab left open never saves into another folder.
+ */
+export type VaultAnswer = VaultInfo & { vault: string }
+
+/** The header that carries the tab's vault key (rule 28c). */
+export const VAULT_HEADER = 'X-Yuriful-Vault'
+
+/** Rule 28d: the request's key is not this folder's. Nothing was read or written; `folder` is the folder Yuriful runs on now. */
+export interface OtherVaultAnswer {
+  ok: false
+  error: 'other-vault'
+  folder: string
+  detail: string
+}
+
+export type LoadAnswer =
+  | { state: 'empty'; device: string }
+  | { state: 'newer' | 'unreadable'; device: string; detail: string }
+  /** Another program held the board file for the whole wait, so it could not be read (rule 24). */
+  | { state: 'busy'; device: string; file: string }
+  /** `text` is the board file as it is on disk; `images` pairs each image the board names with its file in `assets/`, or null when it has none. */
+  | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]> }
+
+/** One line of this computer's history of a board (rules 20 to 23), with its operations in full. On disk they are in the small form. */
+export interface HistoryLine {
+  v: 1
+  /** Milliseconds since the epoch. */
+  at: number
+  author: EntryAuthor
+  /** The revision it starts from: the line before's `rev`, null on the first line. */
+  base: string | null
+  /** The revision it produced. */
+  rev: string
+  ops: Op[]
+}
+
+/**
+ * A save. `base` is the revision the tab saved against (null: nothing stored); `mine` are revisions
+ * this tab sent in saves whose answer never came (rule 19): finding one of them stored is not a
+ * conflict. `rev` is the revision the board file must have afterwards (rule 14a). Exactly one of
+ * `ops` (the small form of the change from `base`) or `text` (the whole board file) gives the board;
+ * `ops` may come with `text` for the history line.
+ */
+export interface SaveRequest {
+  base: string | null
+  mine?: string[]
+  rev: string
+  ops?: CompactOp[]
+  text?: string
+  author?: EntryAuthor
+  at?: number
+}
+
+export type SaveAnswer =
+  | { ok: true; rev: string; file: string }
+  /** The board stored is not `base` (nor one of `mine`). `outside` is true when the board there was not written by Yuriful on this computer. */
+  | { ok: false; error: 'conflict'; outside: boolean }
+  | { ok: false; error: 'newer'; detail: string }
+  /** The operations did not give exactly `rev`: send the whole board (rule 14a). */
+  | { ok: false; error: 'need-board' }
+  /** The board names images the vault does not hold; nothing was written. */
+  | { ok: false; error: 'missing'; ids: string[] }
+  | { ok: false; error: 'unstorable'; detail: string }
+  /** The board file is held by another program (rule 17); the board was not written. */
+  | { ok: false; error: 'busy'; file: string }
+  /** Rule W1: the folder refused a write the save or image needed; nothing of the board was written. Sent with status 507. */
+  | CannotWriteAnswer
+  | { ok: false; error: 'bad-request'; detail: string }
+
+/**
+ * Rule W2: what stopped a write, told apart by the code the system gave: `permission` for `EACCES`,
+ * `EPERM` and `EROFS`; `full` for `ENOSPC` and `EDQUOT`; `other` for any other.
+ */
+export type CannotWriteReason = 'permission' | 'full' | 'other'
+
+/**
+ * Rule W1. `place` is the folder that could not be written, as a path from the vault folder with
+ * forward slashes (`Morning references/boards`), or the vault folder's name alone when it is the
+ * vault folder itself: it always starts with the vault folder's name. `code` is the system's (`EACCES`).
+ */
+export interface CannotWriteAnswer {
+  ok: false
+  error: 'cannot-write'
+  reason: CannotWriteReason
+  place: string
+  code: string
+}
+
+/** What comes with a new image. `ids` are every image the board being saved names, so an image whose id has the same letters and digits as another of them is refused (rule 12). */
+export interface ImageUpload {
+  name: string
+  type: string
+  base: string | null
+  mine?: string[]
+  ids: string[]
+}
+
+export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+
+/** The cookie that carries the access token (rule 28). */
+export const TOKEN_COOKIE = 'yuriful_token'
+
+/**
+ * The same token in a cookie named after the vault's key (rule 28e). Cookies are kept per computer
+ * name, not per port, so the page of another folder at this address replaces `TOKEN_COOKIE`; this
+ * one stays, and a tab left open reaches its own folder again when Yuriful runs on it.
+ */
+export const vaultTokenCookieName = (key: string) => `${TOKEN_COOKIE}_${key}`
