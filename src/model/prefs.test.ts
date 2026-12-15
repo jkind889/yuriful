@@ -5,19 +5,26 @@ import { DEFAULT_PREFS, parsePrefs, serializePrefs } from './prefs.ts'
 describe('canvas preferences', () => {
   it('defaults absent and malformed fields independently', () => {
     for (const value of [undefined, null, false, 'true', []]) {
-      expect(parsePrefs(value)).toEqual({ feedback: true, captionSnap: true })
+      expect(parsePrefs(value)).toEqual({ feedback: true, captionSnap: true, showLabels: false })
     }
-    expect(parsePrefs({ feedback: false })).toEqual({ feedback: false, captionSnap: true })
-    expect(parsePrefs({ feedback: false, captionSnap: 'yes', extra: true })).toEqual({ feedback: false, captionSnap: true })
-    expect(parsePrefs({ feedback: 0, captionSnap: true })).toEqual({ feedback: true, captionSnap: true })
-    expect(parsePrefs({ captionSnap: false })).toEqual({ feedback: true, captionSnap: false })
+    expect(parsePrefs({ feedback: false })).toEqual({ feedback: false, captionSnap: true, showLabels: false })
+    expect(parsePrefs({ feedback: false, captionSnap: 'yes', extra: true })).toEqual({ feedback: false, captionSnap: true, showLabels: false })
+    expect(parsePrefs({ feedback: 0, captionSnap: true })).toEqual({ feedback: true, captionSnap: true, showLabels: false })
+    expect(parsePrefs({ captionSnap: false })).toEqual({ feedback: true, captionSnap: false, showLabels: false })
+    // L10: "Show labels" is off unless it was switched on, and a value that is not true or false is off.
+    expect(parsePrefs({ showLabels: true })).toEqual({ feedback: true, captionSnap: true, showLabels: true })
+    expect(parsePrefs({ showLabels: 'yes', feedback: false })).toEqual({ feedback: false, captionSnap: true, showLabels: false })
+    // A preference saved before "Show labels" existed reads as it was, with labels off.
+    expect(parsePrefs(JSON.parse('{"feedback":false,"captionSnap":false}'))).toEqual({ feedback: false, captionSnap: false, showLabels: false })
   })
 
   it('round-trips every combination', () => {
     for (const feedback of [true, false]) {
       for (const captionSnap of [true, false]) {
-        const prefs = { feedback, captionSnap }
-        expect(parsePrefs(JSON.parse(serializePrefs(prefs)))).toEqual(prefs)
+        for (const showLabels of [true, false]) {
+          const prefs = { feedback, captionSnap, showLabels }
+          expect(parsePrefs(JSON.parse(serializePrefs(prefs)))).toEqual(prefs)
+        }
       }
     }
   })
@@ -36,11 +43,13 @@ describe('canvas preferences', () => {
     prefs.set('feedback', false)
     prefs.set('feedback', false)
     expect(change).toHaveBeenCalledTimes(1)
+    prefs.set('showLabels', true)
+    expect(change).toHaveBeenCalledTimes(2)
     unsubscribe()
     prefs.set('captionSnap', false)
-    expect(change).toHaveBeenCalledTimes(1)
+    expect(change).toHaveBeenCalledTimes(2)
     expect([...data.keys()]).toEqual([PREFS_KEY])
-    expect(createPrefsStore(storage).get()).toEqual({ feedback: false, captionSnap: false })
+    expect(createPrefsStore(storage).get()).toEqual({ feedback: false, captionSnap: false, showLabels: true })
   })
 
   it('uses defaults when storage throws and keeps changes for the current session', () => {

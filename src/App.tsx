@@ -7,6 +7,8 @@ import { addressOf, placeOf } from './model/boardAddress.ts'
 import { idOfHash } from './model/boardSearch.ts'
 import { browserMemory } from './persistence/boardMemory.ts'
 import { chooseStore } from './persistence/chooseStore.ts'
+import { startLiveLink } from './persistence/liveClient.ts'
+import type { LiveAgents } from './persistence/liveClient.ts'
 import type { StoreChoice } from './persistence/chooseStore.ts'
 import { BoardList } from './ui/BoardList.tsx'
 import { Header } from './ui/Header.tsx'
@@ -23,6 +25,8 @@ export default function App() {
   const [nameNew, setNameNew] = useState(false)
   // B18: the menu in the header is there only for a board kept in a folder; this is that folder's key.
   const [folder, setFolder] = useState<{ vault?: string } | null>(null)
+  // Slice 6 plan, L8 and L9: the connected agents, told by the live link of a board kept in a folder.
+  const [agents, setAgents] = useState<LiveAgents | null>(null)
   const state = useEditorState(editor)
 
   useEffect(() => {
@@ -31,11 +35,21 @@ export default function App() {
     let ed: Editor | null = null
     let gone = false
     let onHash: (() => void) | null = null
+    let link: { close(): void } | null = null
+    /** The board the tab has open, once it has a file (a new board has none until its first save). */
+    let board: { id: string; file: string } | null = null
     // Started on a folder, the address says which board, or the list (step 3c); the browser's own storage ignores it.
     const place = placeOf(window.location.pathname)
     const target = idOfHash(window.location.hash)
     // Where the board is kept is asked once, before anything is opened (a vault, or this browser).
-    void chooseStore({ place, memory: browserMemory, onBoard: (board) => !gone && replaceAddress(addressOf(board.file)) }).then((choice) => {
+    void chooseStore({
+      place,
+      memory: browserMemory,
+      onBoard: (opened) => {
+        board = { id: opened.id, file: opened.file }
+        if (!gone) replaceAddress(addressOf(opened.file))
+      },
+    }).then((choice) => {
       if (gone) return
       if ((choice.kind === 'vault' || choice.kind === 'list') && choice.address) replaceAddress(choice.address)
       if (choice.kind === 'list') return setList(choice)
@@ -48,6 +62,21 @@ export default function App() {
       setEditor(ed)
       setNameNew(choice.kind === 'vault' && choice.isNew === true)
       setFolder(choice.kind === 'vault' ? { ...(choice.vault !== undefined && { vault: choice.vault }) } : null)
+      // L8: only a board kept in a folder has a live link; the browser's own storage never opens one.
+      if (choice.kind === 'vault') {
+        const live = startLiveLink({
+          ...(choice.vault !== undefined && { vault: choice.vault }),
+          tab: {
+            board: () => board,
+            view: () => opened.liveView(),
+            render: (target, labels, width) => opened.renderLivePicture(target, labels, width),
+            subscribe: opened.subscribe,
+            onNote: (message) => opened.noteEvent(message),
+          },
+        })
+        link = live
+        setAgents(live.agents)
+      }
       void opened.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined).then(() => {
         // Step 4e (R43): in a folder, a board opened at `…#<id>` brings that card or frame to the middle, selected; then the `#…` goes, in place.
         // The same when only the `#…` changes under an open board, which does not load the page again.
@@ -64,6 +93,8 @@ export default function App() {
     return () => {
       gone = true
       if (onHash) window.removeEventListener('hashchange', onHash)
+      link?.close()
+      setAgents(null)
       ed?.dispose()
       setEditor(null)
     }
@@ -81,7 +112,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header editor={editor} nameNew={nameNew} folder={folder} />
+      <Header editor={editor} nameNew={nameNew} folder={folder} agents={agents} />
       <main
         className={`workspace${state?.handActive ? ' is-hand' : ''}`}
         data-board-pattern={style.pattern}

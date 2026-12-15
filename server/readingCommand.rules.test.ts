@@ -9,8 +9,11 @@
  * frame), so no expectation depends on the temporary stand-in reading order.
  */
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
+import WebSocket from 'ws'
 import { afterEach, describe, expect, it } from 'vitest'
 import { referencedAssetIds } from '../src/model/doc.ts'
 import { boardToMarkdown } from '../src/model/reading/boardToMarkdown.ts'
@@ -28,6 +31,8 @@ import {
   createTempDir, removeDirQuietly, runInProcess, snapshotFolderWithMtimes,
   spawnYuriful, writeRawBoardFile, writeVaultAsset, writeVaultBoard,
 } from './readingCommand.testkit.ts'
+import { createVaultHandler, vaultKey } from './handler.ts'
+import { createLiveHub } from './liveHub.ts'
 import { wholeSave } from './testing.ts'
 import { Vault } from './vault.ts'
 
@@ -805,5 +810,102 @@ describe('R27: answers the plan settled or left to the implementer', () => {
     fs.mkdirSync(path.join(dir, '.yuriful'))
     expect(await runInProcess(run, [dir, 'boards'])).toEqual({ code: 0, out: '# Boards\n\n*(no boards)*\n', err: '' })
     expect(await runInProcess(run, [dir, 'find', 'anything'])).toEqual({ code: 0, out: '# Find: anything\n\n*(nothing found)*\n', err: '' })
+  })
+})
+
+// ---- 10. L11: live and picture ----------------------------------------------------------------
+
+describe('L11: live and picture', () => {
+  it('usage names live and picture with its options; wrong words are one sentence on err and 1', async () => {
+    const dir = makeTempDir('yuriful-cmd-live-args-')
+    makeColumnVault(dir)
+    const help = await runInProcess(run, ['--help'])
+    for (const word of ['live', 'picture <target>', '--board', '--no-labels', '--width', '--out']) expect(help.out).toContain(word)
+    const cases: Array<[string[], string]> = [
+      [[dir, 'live', 'now'], 'live takes nothing after it.\n'],
+      [[dir, 'picture'], 'picture needs a target: viewport, selection, a frame, or ids and label codes separated by commas.\n'],
+      [[dir, 'picture', 'K4', 'B2'], 'picture takes one target. Put a name that holds spaces in quotes, and separate ids with commas.\n'],
+      [[dir, 'picture', 'K4', '--width', '100'], '--width needs a number from 256 to 2048.\n'],
+      [[dir, 'picture', 'K4', '--width', 'wide'], '--width needs a number from 256 to 2048.\n'],
+      [[dir, 'picture', 'K4', '--board'], '--board needs a value.\n'],
+      [[dir, 'picture', 'K4', '--colour'], '--colour is not an option of picture.\n'],
+      [[dir, 'paint'], 'paint is not a command. The commands are boards, outline, read, find, live, picture and mcp.\n'],
+    ]
+    for (const [argv, err] of cases) expect(await runInProcess(run, argv), argv.join(' ')).toEqual({ code: 1, out: '', err })
+  })
+
+  it('live on a folder Yuriful is not running on: one sentence, code 1, nothing written', async () => {
+    const dir = makeTempDir('yuriful-cmd-live-off-')
+    makeColumnVault(dir)
+    const before = snapshotFolderWithMtimes(dir)
+    expect(await runInProcess(run, [dir, 'live'])).toEqual({ code: 1, out: '', err: `Yuriful is not running on ${path.basename(dir)}. Start it to read live context.\n` })
+    expect(snapshotFolderWithMtimes(dir)).toBe(before)
+  })
+
+  it('beside a running Yuriful with an open tab: live prints the tab’s board, selection and view; picture writes the tab’s picture to --out', async () => {
+    const dir = makeTempDir('yuriful-cmd-live-on-')
+    const vault = await Vault.open(dir, { device: 'naky', busyWaitMs: 200 })
+    const hub = createLiveHub({ token: vault.token, key: vaultKey(vault.folder, vault.token) })
+    const handler = createVaultHandler(vault, undefined, hub)
+    const server = http.createServer((req, res) => handler(req, res))
+    server.on('upgrade', (req, socket, head) => void (hub.upgrade(req, socket, head) || socket.destroy()))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    vault.announce(port)
+    const tab = new WebSocket(`ws://127.0.0.1:${port}/api/live?role=tab&board=Live.board.jsonl&tabId=t`, { headers: { Authorization: `Bearer ${vault.token}` } })
+    try {
+      const doc = makeDoc({
+        title: 'Live board',
+        frames: [{ ...makeFrame('f-a', { name: 'Covers', left: 0, top: 0, width: 400, height: 300 }), code: 'K4' }],
+        objects: [{ ...makeText('t-a', 'Warm grain', { frameId: 'f-a', left: 20, top: 20 }), code: 'Q7' }, makeText('t-b', 'Far away', { left: 5000, top: 5000 })],
+      })
+      writeVaultBoard(dir, 'Live.board.jsonl', doc, { id: 'b-live' })
+      await new Promise<void>((resolve, reject) => {
+        tab.once('open', () => resolve())
+        tab.once('error', reject)
+      })
+      tab.on('message', (data) => {
+        const m = JSON.parse(String(data)) as { type: string; requestId?: string; width?: number }
+        if (m.type === 'render-request') tab.send(JSON.stringify({ type: 'render-response', requestId: m.requestId, ok: true, mimeType: 'image/webp', dataBase64: Buffer.from('RIFFpicture').toString('base64'), width: m.width, height: 300, legend: [{ code: 'K4', id: 'f-a', kind: 'frame' }] }))
+      })
+      tab.send(JSON.stringify({ type: 'context', boardFile: 'Live.board.jsonl', boardId: 'b-live', selectedIds: ['t-a', 't-new'], visibleIds: ['f-a', 't-a'], viewport: { zoom: 1, panX: 0, panY: 0 }, canvasSize: { width: 800, height: 600 }, active: true, at: Date.now() }))
+      let live = await runInProcess(run, [dir, 'live'])
+      for (let i = 0; i < 50 && live.code !== 0; i++) live = await runInProcess(run, [dir, 'live'])
+      expect(live).toEqual({
+        code: 0,
+        err: '',
+        out: [
+          'Board: “Live board” (`Live.board.jsonl`)',
+          '',
+          '## Selected (2)',
+          '',
+          'Warm grain',
+          '[Q7] ^t-a',
+          '',
+          '^t-new: not saved yet',
+          '',
+          '## In view (2)',
+          '',
+          '- frame “Covers” [K4] (^f-a)',
+          '- text [Q7] (^t-a): Warm grain',
+          '',
+        ].join('\n'),
+      })
+
+      const out = path.join(makeTempDir('yuriful-cmd-pic-out-'), 'covers.webp')
+      const pic = await runInProcess(run, [dir, 'picture', 'K4', '--width', '512', '--out', out])
+      expect(pic.err).toBe('')
+      expect(pic.code).toBe(0)
+      expect(fs.readFileSync(out, 'utf8')).toBe('RIFFpicture')
+      expect(pic.out).toBe(`Picture of “K4” on “Live board” (\`Live.board.jsonl\`), 512 × 300 pixels, drawn now by the open Yuriful tab.\n\nLabels drawn on it:\n- K4: frame “Covers” [K4] (^f-a)\n\nWritten to ${out}\n`)
+    } finally {
+      tab.terminate()
+      hub.close()
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      })
+      vault.close()
+    }
   })
 })

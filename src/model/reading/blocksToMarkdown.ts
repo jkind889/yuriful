@@ -1,6 +1,7 @@
 import { DEFAULT_FONT } from '../richText.ts'
 import { legacyToBlocks } from '../textDoc.ts'
-import type { BlockNode, InlineRun, TextRecord } from '../types.ts'
+import { isHardBreakInline } from '../types.ts'
+import type { BlockNode, InlineNode, InlineRun, TextRecord } from '../types.ts'
 import { anchorId } from '../vaultNames.ts'
 
 /**
@@ -43,8 +44,8 @@ function escapeLineStart(line: string): string {
 // ---- inline marks ------------------------------------------------------------------------------
 
 /** The marks a reading form keeps, outermost first. Underline and fonts are left out. */
-type Kept = { text: string; bold: boolean; italic: boolean; strike: boolean; code: boolean; link: string | undefined }
-type OuterMark = 'link' | 'bold' | 'italic' | 'strike'
+type Kept = { text: string; bold: boolean; italic: boolean; strike: boolean; code: boolean; link: string | undefined; url: string | undefined }
+type OuterMark = 'link' | 'url' | 'bold' | 'italic' | 'strike'
 
 const keptOf = (run: InlineRun): Kept => ({
   text: run.text,
@@ -53,9 +54,10 @@ const keptOf = (run: InlineRun): Kept => ({
   strike: run.strike === true,
   code: run.code === true,
   link: run.link,
+  url: run.url,
 })
 
-const sameKept = (a: Kept, b: Kept) => a.bold === b.bold && a.italic === b.italic && a.strike === b.strike && a.code === b.code && a.link === b.link
+const sameKept = (a: Kept, b: Kept) => a.bold === b.bold && a.italic === b.italic && a.strike === b.strike && a.code === b.code && a.link === b.link && a.url === b.url
 
 /** Runs whose kept marks are the same, next to each other, as one run. */
 function mergedRuns(content: readonly InlineRun[]): Kept[] {
@@ -69,18 +71,22 @@ function mergedRuns(content: readonly InlineRun[]): Kept[] {
   return out
 }
 
-/** The marks of a run, outermost first, with the link's target where there is one. Code is innermost and written apart. */
-function outerMarks(run: Kept): Array<{ mark: OuterMark; link?: string }> {
-  const out: Array<{ mark: OuterMark; link?: string }> = []
+type OpenMark = { mark: OuterMark; link?: string; url?: string }
+
+/** The marks of a run, outermost first, with the link's target or web URL where there is one. Code is innermost and written apart. */
+function outerMarks(run: Kept): OpenMark[] {
+  const out: OpenMark[] = []
   if (run.link !== undefined) out.push({ mark: 'link', link: run.link })
+  else if (run.url !== undefined) out.push({ mark: 'url', url: run.url })
   if (run.bold) out.push({ mark: 'bold' })
   if (run.italic) out.push({ mark: 'italic' })
   if (run.strike) out.push({ mark: 'strike' })
   return out
 }
 
-const OPEN: Readonly<Record<OuterMark, string>> = { link: '[', bold: '**', italic: '*', strike: '~~' }
-const closeOf = (m: { mark: OuterMark; link?: string }) => (m.mark === 'link' ? `](#^${anchorId(m.link ?? '')})` : OPEN[m.mark])
+const formatUrlDest = (url: string): string => (/[\s()<>]/.test(url) ? `<${url.replace(/ /g, '%20').replace(/</g, '%3C').replace(/>/g, '%3E')}>` : url)
+const OPEN: Readonly<Record<OuterMark, string>> = { link: '[', url: '[', bold: '**', italic: '*', strike: '~~' }
+const closeOf = (m: OpenMark) => (m.mark === 'link' ? `](#^${anchorId(m.link ?? '')})` : m.mark === 'url' ? `](${formatUrlDest(m.url ?? '')})` : OPEN[m.mark])
 
 /** Inline code: a backtick, or more than the longest run of them inside; a space inside each end when it starts or ends with one. */
 function codeSpan(code: string): string {
@@ -90,20 +96,14 @@ function codeSpan(code: string): string {
   return `${fence}${pad}${code}${pad}${fence}`
 }
 
-/**
- * A paragraph's or heading's runs as one line of Markdown. Marks nest from the outside in as
- * link, bold, italic, strikethrough, code; a mark that goes on into the next run stays open.
- * Spaces at the start or end of a marked run are written outside its marks, and a run that is
- * only spaces is written as the spaces.
- */
-export function inlineMarkdown(content: readonly InlineRun[]): string {
+function inlineRunsMarkdown(content: readonly InlineRun[]): string {
   let out = ''
   let pending = ''
-  const open: Array<{ mark: OuterMark; link?: string }> = []
+  const open: OpenMark[] = []
   /** Closes every open mark from the first one `want` does not continue; a closing mark goes before any waiting spaces. */
-  const closeTo = (want: ReadonlyArray<{ mark: OuterMark; link?: string }>) => {
+  const closeTo = (want: readonly OpenMark[]) => {
     let keep = 0
-    while (keep < open.length && keep < want.length && open[keep]!.mark === want[keep]!.mark && open[keep]!.link === want[keep]!.link) keep++
+    while (keep < open.length && keep < want.length && open[keep]!.mark === want[keep]!.mark && open[keep]!.link === want[keep]!.link && open[keep]!.url === want[keep]!.url) keep++
     while (open.length > keep) out += closeOf(open.pop()!)
     return keep
   }
@@ -133,6 +133,24 @@ export function inlineMarkdown(content: readonly InlineRun[]): string {
   return out + pending
 }
 
+function splitOnHardBreaks(content: readonly InlineNode[]): InlineRun[][] {
+  const lines: InlineRun[][] = [[]]
+  for (const item of content) {
+    if (isHardBreakInline(item)) lines.push([])
+    else lines[lines.length - 1]!.push(item)
+  }
+  return lines
+}
+
+/**
+ * A paragraph's or heading's inline content as Markdown (hard breaks become plain newlines).
+ * Marks nest from the outside in as link/url, bold, italic, strikethrough, code; a mark that
+ * goes on into the next run stays open.
+ */
+export function inlineMarkdown(content: readonly InlineNode[]): string {
+  return splitOnHardBreaks(content).map(inlineRunsMarkdown).join('\n')
+}
+
 // ---- blocks ------------------------------------------------------------------------------------
 
 export interface BlocksToMarkdownOptions {
@@ -155,12 +173,12 @@ const indent = (lines: readonly string[], by: string) => lines.map((l) => (l ===
 function writeBlock(block: BlockNode, options: BlocksToMarkdownOptions): string[] | null {
   switch (block.type) {
     case 'paragraph': {
-      const line = inlineMarkdown(block.content ?? [])
-      return line.trim() === '' ? null : [escapeLineStart(line)]
+      const lines = splitOnHardBreaks(block.content ?? []).map((runs) => escapeLineStart(inlineRunsMarkdown(runs)))
+      return lines.every((l) => l.trim() === '') ? null : lines
     }
     case 'heading': {
       const marks = '#'.repeat(block.level + options.headingShift)
-      const words = inlineMarkdown(block.content ?? [])
+      const words = inlineRunsMarkdown(block.content ?? [])
       return [words.trim() === '' ? marks : `${marks} ${words}`]
     }
     case 'codeBlock': {
@@ -168,6 +186,11 @@ function writeBlock(block: BlockNode, options: BlocksToMarkdownOptions): string[
       const fence = '`'.repeat(Math.max(3, longest + 1))
       return block.text === '' ? [fence, fence] : [fence, ...block.text.split(/\r\n|\r|\n/), fence]
     }
+    case 'rawBlock':
+    case 'htmlComment':
+      return block.text.split(/\r\n|\r|\n/)
+    case 'noteImage':
+      return [block.raw || `![${block.alt}](${block.src})`]
     case 'divider':
       return ['***']
     case 'blockquote':

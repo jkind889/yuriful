@@ -9,6 +9,7 @@
  * Boards placed on disk keep frames and cards in one vertical column, well apart, so no expectation
  * depends on the temporary stand-in reading order.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -23,6 +24,7 @@ import {
   createTempDir, removeDirQuietly, runInProcess, snapshotFolderWithMtimes,
   writeRawBoardFile, writeVaultAsset, writeVaultBoard,
 } from './readingCommand.testkit.ts'
+import { writePreview } from './previews.ts'
 import { CONTENT_IN_DESCRIPTION, CONTENT_NOTICE, TOOLS, callTool } from './readingTools.ts'
 
 const EXPECTED_CONTENT_NOTICE =
@@ -186,13 +188,19 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     expect(CONTENT_IN_DESCRIPTION).toBe(EXPECTED_CONTENT_IN_DESCRIPTION)
   })
 
-  it('R40, R26: TOOLS lists exactly the five read-only tools with descriptions ending in CONTENT_IN_DESCRIPTION and exact JSON Schemas', () => {
+  it('R40, R26, L11: TOOLS lists exactly the seven read-only tools with descriptions ending in CONTENT_IN_DESCRIPTION and exact JSON Schemas', () => {
     const expectedSpecs: Readonly<Record<string, readonly string[]>> = {
       list_boards: [],
       board_outline: ['board'],
       read_board: ['board'],
       read_item: ['board', 'item'],
       find: ['query'],
+      live_context: [],
+      read_picture: ['target'],
+    }
+    // L11: arguments a tool may be given, and the kind of each (every required one is a string).
+    const optionalSpecs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+      read_picture: { board: 'string', labels: 'boolean', width: 'integer' },
     }
     const expectedNames = Object.keys(expectedSpecs)
 
@@ -234,15 +242,18 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
         expect(isRecord(rawProps), `${tool.name} inputSchema.properties is an object`).toBe(true)
       }
       const propKeys = Object.keys(props)
-      expect(propKeys, `${tool.name} property count`).toHaveLength(requiredFields.length)
-      expect(new Set(propKeys), `${tool.name} property names`).toEqual(new Set(requiredFields))
+      const optional = optionalSpecs[tool.name] ?? {}
+      expect(propKeys, `${tool.name} property count`).toHaveLength(requiredFields.length + Object.keys(optional).length)
+      expect(new Set(propKeys), `${tool.name} property names`).toEqual(new Set([...requiredFields, ...Object.keys(optional)]))
 
-      for (const field of requiredFields) {
+      for (const field of propKeys) {
         const propDef = props[field]
         expect(isRecord(propDef), `${tool.name}.properties.${field} is a schema object`).toBe(true)
         if (!isRecord(propDef)) continue
-        expect(propDef.type, `${tool.name}.properties.${field}.type`).toBe('string')
+        expect(propDef.type, `${tool.name}.properties.${field}.type`).toBe(optional[field] ?? 'string')
+        expect(typeof propDef.description, `${tool.name}.properties.${field}.description`).toBe('string')
       }
+      if (tool.name === 'read_picture') expect(props.width).toMatchObject({ minimum: 256, maximum: 2048 })
 
       const rawRequired = schema.required
       if (requiredFields.length === 0) {
@@ -259,8 +270,8 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
 })
 
 describe('Hints: each tool tells the client it only reads the folder and reaches nothing outside it', () => {
-  it('every one of the five tools carries annotations exactly { readOnlyHint: true, openWorldHint: false }, no other hint and no title', () => {
-    expect(TOOLS).toHaveLength(5)
+  it('every one of the seven tools carries annotations exactly { readOnlyHint: true, openWorldHint: false }, no other hint and no title', () => {
+    expect(TOOLS).toHaveLength(7)
     for (const tool of TOOLS) {
       expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint: true, openWorldHint: false })
       expect(Object.keys(tool).sort(), `${tool.name} carries no field but name, description, inputSchema and annotations`).toEqual(
@@ -304,7 +315,7 @@ describe('R24: what find says about itself is what it does', () => {
 // ---- 2. R40: Every tool against the command, as a grid -------------------------------------
 
 describe('R40: every tool matches the command across a multi-board vault', () => {
-  it('R40, R28: grid of all five tools and argument forms gives CONTENT_NOTICE, a blank line, and run’s out verbatim', async () => {
+  it('R40, R28: grid of the five reading tools and argument forms gives CONTENT_NOTICE, a blank line, and run’s out verbatim', async () => {
     const dir = makeTempDir('yuriful-tools-grid-')
     makeGridVault(dir)
     expect(fs.existsSync(path.join(dir, '.yuriful'))).toBe(false)
@@ -737,5 +748,101 @@ describe('R40, R25, R28: the folder cannot be changed by a call', () => {
 
     expect(snapshotFolderWithMtimes(vaultA)).toBe(beforeA)
     expect(snapshotFolderWithMtimes(vaultB)).toBe(beforeB)
+  })
+})
+
+// ---- L11: live_context and read_picture with no Yuriful running ---------------------------------
+
+describe('L11, spec rules 31 and 33: the live tools on a folder Yuriful is not running on', () => {
+  /** A WebP picture's header, as `pictureInfo` reads it (VP8X: 640 by 480). */
+  const webp = (() => {
+    const b = Buffer.alloc(30)
+    b.write('RIFF', 0, 'latin1')
+    b.writeUInt32LE(22, 4)
+    b.write('WEBPVP8X', 8, 'latin1')
+    b.writeUIntLE(639, 24, 3)
+    b.writeUIntLE(479, 27, 3)
+    return b
+  })()
+  const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+
+  function makeLiveVault(dir: string) {
+    const doc = makeDoc({
+      title: 'Blonde review',
+      frames: [{ ...makeFrame('f-sleeves', { name: 'Sleeves', left: 0, top: 0, width: 420, height: 460 }), code: 'K4' }, { ...makeFrame('f-notes', { name: 'Notes', left: 0, top: 700, width: 420, height: 300 }), code: 'P3' }],
+      objects: [{ ...makeText('tx-sleeve', 'No title on the front', { frameId: 'f-sleeves', left: 20, top: 40 }), code: 'Q7' }],
+    })
+    return writeVaultBoard(dir, 'Blonde review.board.jsonl', doc, { id: 'b-blonde' })
+  }
+
+  it('live_context: says Yuriful is not running, with the notice and isError, and touches nothing', async () => {
+    const dir = makeTempDir('yuriful-tools-live-')
+    makeLiveVault(dir)
+    const before = snapshotFolderWithMtimes(dir)
+    const res = await callTool(dir, 'live_context', {})
+    expect(res).toEqual({ isError: true, text: `${CONTENT_NOTICE}\n\nYuriful is not running on ${path.basename(dir)}. Start it to read live context.` })
+    expect(snapshotFolderWithMtimes(dir)).toBe(before)
+  })
+
+  it('read_picture: each wrong argument is refused in one sentence', async () => {
+    const dir = makeTempDir('yuriful-tools-pic-args-')
+    makeLiveVault(dir)
+    const cases: Array<[unknown, string]> = [
+      [{}, 'read_picture needs “target”: “viewport”, “selection”, a frame, or item ids and codes separated by commas.'],
+      [{ target: '  ' }, 'read_picture needs “target”: “viewport”, “selection”, a frame, or item ids and codes separated by commas.'],
+      [{ target: 'K4', labels: 'yes' }, '“labels” of read_picture must be true or false.'],
+      [{ target: 'K4', width: 100 }, '“width” of read_picture must be a whole number from 256 to 2048.'],
+      [{ target: 'K4', width: 3000 }, '“width” of read_picture must be a whole number from 256 to 2048.'],
+      [{ target: 'K4', width: 512.5 }, '“width” of read_picture must be a whole number from 256 to 2048.'],
+      [{ target: 'K4', board: 7 }, '“board” of read_picture must be a string: a board’s file name or its title.'],
+    ]
+    for (const [args, sentence] of cases) expect(await callTool(dir, 'read_picture', args), JSON.stringify(args)).toEqual({ isError: true, text: `${CONTENT_NOTICE}\n\n${sentence}` })
+  })
+
+  it('read_picture of a frame: the saved picture, its time and age, whether the board changed since, and that it has no labels', async () => {
+    const dir = makeTempDir('yuriful-tools-pic-saved-')
+    const written = makeLiveVault(dir)
+    const drawnAt = Date.now() - 3 * 60 * 60 * 1000 - 5000
+    await writePreview(dir, 'b-blonde', 'f-sleeves', webp, { revision: sha(fs.readFileSync(written.fullPath)), now: drawnAt, owner: 'test', waitMs: 100 })
+    const before = snapshotFolderWithMtimes(dir)
+
+    for (const target of ['K4', 'k4', 'Sleeves', 'f-sleeves', '^f-sleeves']) {
+      const res = await callTool(dir, 'read_picture', { target, board: 'Blonde review' })
+      expect(res.isError, target).toBe(false)
+      expect(res.image).toEqual({ data: webp.toString('base64'), mimeType: 'image/webp' })
+      expect(res.text).toBe(
+        `${CONTENT_NOTICE}\n\nSaved picture of the frame “Sleeves” [K4] on “Blonde review” (\`Blonde review.board.jsonl\`), 640 × 480 pixels, drawn ${new Date(drawnAt).toISOString()} (3 hours ago). The board has not changed since.\n\nYuriful is not running on ${path.basename(dir)}. This is the picture saved with the board; saved pictures have no labels drawn on them.\n`,
+      )
+    }
+    // The only board of the folder is meant when none is named; without labels asked, nothing is said of them.
+    const unnamed = await callTool(dir, 'read_picture', { target: 'Sleeves', labels: false })
+    expect(unnamed.text).toContain('This is the picture saved with the board.\n')
+    expect(snapshotFolderWithMtimes(dir)).toBe(before)
+
+    // The board changed after the picture was drawn.
+    writeVaultBoard(dir, 'Blonde review.board.jsonl', { ...written.doc, frames: written.doc.frames.map((f) => ({ ...f, left: f.left + 10 })) }, { id: 'b-blonde' })
+    expect((await callTool(dir, 'read_picture', { target: 'K4' })).text).toContain('The board has changed since it was drawn.')
+  })
+
+  it('read_picture without a tab: the view, the selection, a frame with no saved picture and a card are refused plainly; nothing is written', async () => {
+    const dir = makeTempDir('yuriful-tools-pic-refused-')
+    makeLiveVault(dir)
+    const before = snapshotFolderWithMtimes(dir)
+    const name = path.basename(dir)
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ target: 'viewport' }, `Yuriful is not running on ${name}. A picture of the current view needs a Yuriful tab open on the board.`],
+      [{ target: 'selection', board: 'Blonde review' }, `Yuriful is not running on ${name}. A picture of the selection needs a Yuriful tab open on the board.`],
+      [{ target: 'Notes' }, `Yuriful is not running on ${name}. No picture of the frame “Notes” [P3] is saved yet; one is saved after the board next changes in an open tab.`],
+      [{ target: 'Q7' }, `Yuriful is not running on ${name}. Pictures are saved for frames only, and no frame on “Blonde review” is “Q7”.`],
+      [{ target: 'K4', board: 'Nope' }, 'No board in this folder has the file name or title “Nope”.'],
+    ]
+    for (const [args, sentence] of cases) {
+      const res = await callTool(dir, 'read_picture', args)
+      expect(res.isError, JSON.stringify(args)).toBe(true)
+      expect(res.image).toBeUndefined()
+      if (args.board === 'Nope') expect(res.text.startsWith(`${CONTENT_NOTICE}\n\n`)).toBe(true)
+      else expect(res.text).toBe(`${CONTENT_NOTICE}\n\n${sentence}`)
+    }
+    expect(snapshotFolderWithMtimes(dir)).toBe(before)
   })
 })

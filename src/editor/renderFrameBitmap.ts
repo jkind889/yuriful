@@ -1,7 +1,8 @@
 import { clampCrop } from '../model/crop.ts'
 import { isBlankTextDoc } from '../model/textDoc.ts'
 import type { BlockNode, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord } from '../model/types.ts'
-import type { Size } from '../model/viewport.ts'
+import { DEFAULT_BOARD_STYLE } from '../model/appearance.ts'
+import type { Rect, Size } from '../model/viewport.ts'
 import { FRAME_FILL } from './objects.ts'
 import { DomCardMeasurer, effectiveCardWidth, paperWidth, renderCardBody } from './sceneLayer.ts'
 import { innerText, paperPad } from '../model/paper.ts'
@@ -12,7 +13,8 @@ import type { CardMeasurer } from './sceneLayer.ts'
  * A frame's composition drawn into a bitmap, from the same DOM the scene layer shows (plan
  * Section 10): frame paper, then every object in `objects[]` order, images drawn directly
  * (with their crop) and text cards rasterized through an SVG `<foreignObject>`. The frame tour's
- * previews use it (`Editor.startFrameTour`).
+ * previews use it (`Editor.startFrameTour`), and so do the pictures of frames saved after each save
+ * (`previewCapture.ts`, rule L7) and of any region with its item labels (`renderSceneRegionToCanvas`, L5 and L6).
  *
  * Supported in desktop Chromium. A browser that refuses to decode the SVG, or taints the
  * canvas with it, makes `renderFrameToCanvas` reject (or `toDataURL` throw a `SecurityError`):
@@ -281,6 +283,48 @@ export const PROSE_CSS = `
 .yuriful-prose .yp-link u {
   text-decoration-line: none;
 }
+/* A web link: subtle accent underline while keeping ink readable on light and dark paper */
+.yuriful-prose .yp-weblink {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, #6c7bf2 75%, currentColor);
+  text-decoration-thickness: max(1px, 0.05em);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.1em;
+  cursor: pointer;
+}
+.yuriful-prose .yp-weblink u {
+  text-decoration-line: none;
+}
+/* Raw Markdown blocks (H4-H6, tables, frontmatter, footnotes) and HTML comments: plain monospace, no code-block panel */
+.yuriful-prose pre.yp-raw,
+.yuriful-prose pre.yp-comment {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-family: Consolas, "Cascadia Mono", Menlo, Monaco, "Courier New", monospace;
+}
+.yuriful-prose pre.yp-comment {
+  opacity: 0.5;
+}
+/* A standalone vault image in a note card: fits the card's width, never cropped or stretched */
+.yuriful-prose .yp-note-image {
+  position: relative;
+  margin: 0.4em 0;
+}
+.yuriful-prose .yp-note-image:first-child {
+  margin-top: 0;
+}
+.yuriful-prose .yp-note-image:last-child {
+  margin-bottom: 0;
+}
+.yuriful-prose .yp-note-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.2em;
+}
 .yuriful-prose .yp-nowrap {
   white-space: nowrap;
 }
@@ -479,12 +523,121 @@ async function decodeSvg(svg: string, doc: Document): Promise<HTMLImageElement> 
   return img
 }
 
-/** Nothing to draw: no visible character and no caption background. */
-const isBlank = (rec: TextRecord) => isBlankTextDoc(rec) && !rec.captionBackground
+/** Nothing to draw: no visible character and no caption background (a note card with an empty file is still drawn, as the canvas shows it). */
+const isBlank = (rec: TextRecord) => isBlankTextDoc(rec) && !rec.captionBackground && rec.noteFile === undefined
+
+/**
+ * A decoded picture of an image asset drawn at another size than its original (`decodePreviewImage`,
+ * Spike 0 S4): `image` is `width` × `height` pixels, the original `sourceWidth` × `sourceHeight`. A
+ * crop is stored in original pixels, so it is mapped onto `image` by the ratio of the two.
+ */
+export interface ScaledPicture {
+  image: CanvasImageSource
+  width: number
+  height: number
+  sourceWidth: number
+  sourceHeight: number
+}
+
+/** What a picture draws an image from: the page's decoded `<img>`, or a `ScaledPicture`. */
+export type PictureSource = HTMLImageElement | ScaledPicture
+
+/** The image to draw, its original size (what crops and scales are in) and its own pixel size. */
+function geometryOf(src: PictureSource): { image: CanvasImageSource; natural: Size; pixels: Size } {
+  if ('sourceWidth' in src) return { image: src.image, natural: { width: src.sourceWidth, height: src.sourceHeight }, pixels: { width: src.width, height: src.height } }
+  const natural = { width: src.naturalWidth || src.width, height: src.naturalHeight || src.height }
+  return { image: src, natural, pixels: natural }
+}
+
+/**
+ * The part of the decoded picture to draw for a crop: `crop` clamped to the original (as on the canvas),
+ * in original pixels, and `source`, the same rectangle in the decoded picture's own pixels.
+ */
+export function cropInPicture(rec: Pick<ImageRecord, 'crop'>, natural: Size, pixels: Size): { crop: { x: number; y: number; width: number; height: number }; source: { x: number; y: number; width: number; height: number } } {
+  const crop = clampCrop(rec.crop, natural) ?? { x: 0, y: 0, width: natural.width, height: natural.height }
+  const kx = pixels.width / natural.width
+  const ky = pixels.height / natural.height
+  return { crop, source: { x: crop.x * kx, y: crop.y * ky, width: crop.width * kx, height: crop.height * ky } }
+}
+
+/**
+ * Decodes an image's bytes away from the page at `target` pixels (Spike 0 S4: an `<img>` whose decoded
+ * pixels the browser has dropped freezes the page for up to two seconds when drawn), never larger than
+ * the original `source` (when known; otherwise at its own size). Gives `fallback`, the page's own `<img>`,
+ * where `createImageBitmap` is not to be had or cannot decode the bytes.
+ */
+export async function decodePreviewImage(blob: Blob, source: Size | undefined, target: Size, fallback?: HTMLImageElement): Promise<PictureSource | undefined> {
+  if (typeof globalThis.createImageBitmap !== 'function') return fallback
+  try {
+    const resize = source !== undefined && (target.width < source.width || target.height < source.height)
+    const width = Math.max(1, Math.min(source?.width ?? 1, Math.ceil(target.width)))
+    const height = Math.max(1, Math.min(source?.height ?? 1, Math.ceil(target.height)))
+    const bitmap = resize ? await globalThis.createImageBitmap(blob, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' }) : await globalThis.createImageBitmap(blob)
+    if (!bitmap.width || !bitmap.height) return fallback
+    return { image: bitmap, width: bitmap.width, height: bitmap.height, sourceWidth: source?.width ?? bitmap.width, sourceHeight: source?.height ?? bitmap.height }
+  } catch {
+    return fallback
+  }
+}
+
+export interface RegionImages {
+  getImage(assetId: string): PictureSource | undefined
+  /** Images in the region with neither a decoded `<img>` nor bytes: the picture would miss them (spec rule 33: drawn later). */
+  missing: number
+  /** Frees the bitmaps decoded for this picture. */
+  close(): void
+}
+
+/**
+ * Decodes, away from the page, every image of `scene` that reaches `region` at the size a picture at
+ * `scale` pixels per scene unit draws it (Spike 0 S4), each asset once. Where an image cannot be
+ * decoded so, the page's own `<img>` is drawn instead.
+ */
+export async function decodeRegionImages(
+  scene: Scene,
+  region: Rect,
+  scale: number,
+  deps: { getImage(assetId: string): HTMLImageElement | undefined; bytes(assetId: string): Blob | undefined },
+): Promise<RegionImages> {
+  const wanted = new Map<string, { source: Size | undefined; target: Size }>()
+  let missing = 0
+  for (const rec of scene.objects) {
+    if (rec.type !== 'image') continue
+    const el = deps.getImage(rec.assetId)
+    const natural = el ? geometryOf(el).natural : rec.sourceWidth && rec.sourceHeight ? { width: rec.sourceWidth, height: rec.sourceHeight } : undefined
+    if (natural) {
+      const size = imageSize(rec, natural)
+      if (!overlapsFrame(boxCorners(rec, size), rectBox(region))) continue
+    }
+    if (!el && !deps.bytes(rec.assetId)) {
+      missing++
+      continue
+    }
+    const k = Math.abs(scale)
+    const target = natural ? { width: natural.width * Math.abs(rec.scaleX) * k, height: natural.height * Math.abs(rec.scaleY) * k } : { width: Infinity, height: Infinity }
+    const had = wanted.get(rec.assetId)
+    wanted.set(rec.assetId, { source: natural, target: had ? { width: Math.max(had.target.width, target.width), height: Math.max(had.target.height, target.height) } : target })
+  }
+  const decoded = new Map<string, PictureSource | undefined>()
+  await Promise.all(
+    [...wanted].map(async ([assetId, { source, target }]) => {
+      const blob = deps.bytes(assetId)
+      const el = deps.getImage(assetId)
+      decoded.set(assetId, blob ? await decodePreviewImage(blob, source, target, el) : el)
+    }),
+  )
+  return {
+    getImage: (assetId) => (decoded.has(assetId) ? decoded.get(assetId) : deps.getImage(assetId)),
+    missing,
+    close: () => {
+      for (const src of decoded.values()) if (src && 'sourceWidth' in src && 'close' in src.image) (src.image as ImageBitmap).close()
+    },
+  }
+}
 
 export interface FrameBitmapOptions {
   /** The decoded image of an asset; a missing one is left out (a read-only board may lack image bytes). */
-  getImage(assetId: string): HTMLImageElement | undefined
+  getImage(assetId: string): PictureSource | undefined
   /** Pixel size of the bitmap; by default `frameBitmapSize(frame)`. */
   size?: Size
   /** Sizes the text cards; by default a `DomCardMeasurer`. */
@@ -541,18 +694,67 @@ export function overlapsFrame(corners: readonly Point2[], frame: Pick<FrameRecor
   return true
 }
 
-/** An image's displayed box before rotation (its crop, clamped to the decoded picture, at its scale), or null when it cannot be drawn. */
-function imageSize(rec: ImageRecord, el: HTMLImageElement | undefined): Size | null {
-  if (!el) return null
-  const natural = { width: el.naturalWidth || el.width, height: el.naturalHeight || el.height }
+/** An image's displayed box before rotation (its crop, clamped to the original, at its scale). */
+function imageSize(rec: ImageRecord, natural: Size): Size {
   const crop = clampCrop(rec.crop, natural) ?? natural
   return { width: crop.width * rec.scaleX, height: crop.height * rec.scaleY }
 }
+
+const rectBox = (r: Rect) => ({ left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top })
+const frameRect = (f: Pick<FrameRecord, 'left' | 'top' | 'width' | 'height'>): Rect => ({ left: f.left, top: f.top, right: f.left + f.width, bottom: f.top + f.height })
 
 interface DecodedCard {
   img: HTMLImageElement
   bleed: number
   size: Size
+}
+
+/** A frame or item drawn in a picture: its upright box there, in picture pixels (L6). */
+export interface PictureBox {
+  id: string
+  code?: string
+  kind: 'frame' | 'image' | 'text'
+  rect: Rect
+}
+
+/** The upright box, in picture pixels, of a box with these scene corners, for a picture of `region` at `scale` pixels per unit. */
+export function pictureBox(corners: readonly Point2[], region: Pick<Rect, 'left' | 'top'>, scale: { x: number; y: number }): Rect {
+  const xs = corners.map((p) => (p.x - region.left) * scale.x)
+  const ys = corners.map((p) => (p.y - region.top) * scale.y)
+  return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
+}
+
+/** The largest side a region picture has (a tall region at a wide width stays a picture a browser can hold). */
+export const MAX_PICTURE_SIDE = 4096
+
+/** A region picture's pixel size: `width` clamped to 256..2048 (default 1024, L5), the region's proportions kept. */
+export function regionBitmapSize(region: Rect, width = 1024): Size {
+  const w = Math.max(1, region.right - region.left)
+  const h = Math.max(1, region.bottom - region.top)
+  const target = Math.min(2048, Math.max(256, Math.round(Number.isFinite(width) ? width : 1024)))
+  const scale = Math.min(target / w, MAX_PICTURE_SIDE / h)
+  return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) }
+}
+
+export interface RegionPictureOptions extends Omit<FrameBitmapOptions, 'size'> {
+  /** The picture's width in pixels, 256..2048 (default 1024); ignored when `size` is given. */
+  width?: number
+  /** The exact pixel size. */
+  size?: Size
+  /** The board's colour behind everything; the default board colour when absent. */
+  background?: string
+}
+
+/**
+ * Draws a picture of any rectangle of the scene (L5): a frame, the box round a set of items, or the
+ * view. The board's colour first, then every frame reaching the rectangle (its paper and a thin edge),
+ * then every object, as the frame tour's previews draw them. Gives the canvas and the box of each frame
+ * and item drawn, for `drawItemLabels`.
+ */
+export async function renderSceneRegionToCanvas(scene: Scene, region: Rect, opts: RegionPictureOptions): Promise<{ canvas: HTMLCanvasElement; boxes: PictureBox[] }> {
+  const size = opts.size ?? regionBitmapSize(region, opts.width)
+  const frames = scene.frames.filter((f) => overlapsFrame(boxCorners({ ...f, angle: 0 }, f), rectBox(region)))
+  return renderRegion(scene, region, size, opts, { backdrop: opts.background ?? DEFAULT_BOARD_STYLE.background, frames, paintFrames: true })
 }
 
 /**
@@ -568,12 +770,25 @@ interface DecodedCard {
 export async function renderFrameToCanvas(scene: Scene, frameId: string, opts: FrameBitmapOptions): Promise<HTMLCanvasElement> {
   const frame = scene.frames.find(({ id }) => id === frameId)
   if (!frame) throw new Error('The frame is unavailable.')
-  const { width, height } = opts.size ?? frameBitmapSize(frame)
-  const scaleX = width / frame.width
-  const scaleY = height / frame.height
-  if (![scaleX, scaleY, frame.left, frame.top].every(Number.isFinite)) throw new Error('The frame cannot be rendered at this size.')
+  const { canvas } = await renderRegion(scene, frameRect(frame), opts.size ?? frameBitmapSize(frame), opts, { backdrop: FRAME_FILL, frames: [frame], paintFrames: false })
+  return canvas
+}
+
+async function renderRegion(
+  scene: Scene,
+  region: Rect,
+  { width, height }: Size,
+  opts: FrameBitmapOptions,
+  how: { backdrop: string; frames: readonly FrameRecord[]; paintFrames: boolean },
+): Promise<{ canvas: HTMLCanvasElement; boxes: PictureBox[] }> {
+  const area = rectBox(region)
+  const scaleX = width / area.width
+  const scaleY = height / area.height
+  if (![scaleX, scaleY, area.left, area.top].every(Number.isFinite)) throw new Error('The frame cannot be rendered at this size.')
   const doc = document
   const measurer = opts.measurer ?? new DomCardMeasurer()
+  const scale = { x: scaleX, y: scaleY }
+  const boxes: PictureBox[] = how.frames.map((f) => ({ id: f.id, ...(f.code !== undefined && { code: f.code }), kind: 'frame', rect: pictureBox(boxCorners({ ...f, angle: 0 }, f), area, scale) }))
 
   // Lay every card out first, in one hidden host, then decode their SVGs together.
   const host = doc.createElement('div')
@@ -581,18 +796,20 @@ export async function renderFrameToCanvas(scene: Scene, frameId: string, opts: F
   host.style.cssText = 'position:absolute;left:-100000px;top:0;visibility:hidden;contain:layout style'
   doc.body.append(host)
   const pending: Array<Promise<[string, DecodedCard] | null>> = []
-  const images = new Set<string>()
+  const images = new Map<string, Point2[]>()
   try {
     for (const rec of scene.objects) {
       if (rec.type === 'image') {
-        const size = imageSize(rec, opts.getImage(rec.assetId))
-        if (size && overlapsFrame(boxCorners(rec, size), frame)) images.add(rec.id)
+        const src = opts.getImage(rec.assetId)
+        if (!src) continue
+        const corners = boxCorners(rec, imageSize(rec, geometryOf(src).natural))
+        if (overlapsFrame(corners, area)) images.set(rec.id, corners)
         continue
       }
       if (isBlank(rec)) continue
       const known = opts.cardSize?.(rec)
       const sheetBleed = rec.surface === 'card' ? PAPER_BLEED : 0
-      if (known && !overlapsFrame(boxCorners(rec, known, Math.max(cardBleed(rec), numberReach(rec), sheetBleed)), frame)) continue
+      if (known && !overlapsFrame(boxCorners(rec, known, Math.max(cardBleed(rec), numberReach(rec), sheetBleed)), area)) continue
       try {
         const body = doc.createElement('div')
         body.className = 'scene-text-body'
@@ -606,7 +823,7 @@ export async function renderFrameToCanvas(scene: Scene, frameId: string, opts: F
         renderCardBody(body, inner)
         const size = { width: cardWidth, height: measurer.measureHeight(body, inner) + 2 * pad.y }
         const bleed = Math.max(cardBleed(rec), Math.ceil(body.scrollWidth - innerWidth) + 2, Math.ceil(numberOverhang(body)) + 2, sheetBleed)
-        if (!overlapsFrame(boxCorners(rec, size, bleed), frame)) {
+        if (!overlapsFrame(boxCorners(rec, size, bleed), area)) {
           body.remove()
           continue
         }
@@ -626,29 +843,94 @@ export async function renderFrameToCanvas(scene: Scene, frameId: string, opts: F
   canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('The frame cannot be rendered: no 2D canvas.')
-  ctx.fillStyle = FRAME_FILL
+  ctx.fillStyle = how.backdrop
   ctx.fillRect(0, 0, width, height)
-  ctx.setTransform(scaleX, 0, 0, scaleY, -frame.left * scaleX, -frame.top * scaleY)
+  ctx.setTransform(scaleX, 0, 0, scaleY, -area.left * scaleX, -area.top * scaleY)
+  if (how.paintFrames) {
+    for (const f of how.frames) {
+      ctx.fillStyle = FRAME_FILL
+      ctx.fillRect(f.left, f.top, f.width, f.height)
+      ctx.strokeStyle = FRAME_EDGE
+      ctx.lineWidth = 1 / Math.max(scaleX, scaleY)
+      ctx.strokeRect(f.left, f.top, f.width, f.height)
+    }
+  }
   for (const rec of scene.objects) {
-    if (rec.type === 'image' ? !images.has(rec.id) : !cards.has(rec.id)) continue
+    const card = rec.type === 'text' ? cards.get(rec.id) : undefined
+    const corners = rec.type === 'image' ? images.get(rec.id) : card && boxCorners(rec, card.size)
+    if (!corners) continue
     ctx.save()
     ctx.translate(rec.left, rec.top)
     if (rec.angle) ctx.rotate((rec.angle * Math.PI) / 180)
-    if (rec.type === 'image') drawImage(ctx, rec, opts.getImage(rec.assetId))
-    else {
-      const card = cards.get(rec.id)
-      if (card) ctx.drawImage(card.img, -card.bleed, -card.bleed, card.size.width + 2 * card.bleed, card.size.height + 2 * card.bleed)
-    }
+    if (rec.type === 'image') drawPicture(ctx, rec, opts.getImage(rec.assetId))
+    else if (card) ctx.drawImage(card.img, -card.bleed, -card.bleed, card.size.width + 2 * card.bleed, card.size.height + 2 * card.bleed)
     ctx.restore()
+    boxes.push({ id: rec.id, ...(rec.code !== undefined && { code: rec.code }), kind: rec.type, rect: pictureBox(corners, area, scale) })
   }
-  return canvas
+  return { canvas, boxes }
 }
 
-/** An image at its scale, showing only its crop (clamped to the decoded picture, as on the canvas). */
-function drawImage(ctx: CanvasRenderingContext2D, rec: ImageRecord, el: HTMLImageElement | undefined) {
-  if (!el) return
-  const natural = { width: el.naturalWidth || el.width, height: el.naturalHeight || el.height }
-  const crop = clampCrop(rec.crop, natural) ?? { x: 0, y: 0, width: natural.width, height: natural.height }
+/** A frame's thin edge in a region picture, where frames sit on the board's colour. */
+const FRAME_EDGE = '#d4d8e2'
+
+/** An image at its scale, showing only its crop (clamped to the original, as on the canvas), from a picture of any decoded size. */
+export function drawPicture(ctx: CanvasRenderingContext2D, rec: ImageRecord, src: PictureSource | undefined) {
+  if (!src) return
+  const { image, natural, pixels } = geometryOf(src)
+  const { crop, source } = cropInPicture(rec, natural, pixels)
   ctx.scale(rec.scaleX, rec.scaleY)
-  ctx.drawImage(el, crop.x, crop.y, crop.width, crop.height, 0, 0, crop.width, crop.height)
+  ctx.drawImage(image, source.x, source.y, source.width, source.height, 0, 0, crop.width, crop.height)
+}
+
+// ---- labels (L6, Spike 0 S5) ----------------------------------------------------------------------
+
+/** The label pill: the same pixel size at every picture width (Spike 0 S5: read correctly from 256 px). */
+export const LABEL_PILL = {
+  background: '#1d2230',
+  border: 'rgba(255, 255, 255, 0.35)',
+  color: '#ffffff',
+  font: 'bold 13px system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+  height: 18,
+  padX: 5,
+  /** The least room kept between a pill and the picture's edge. */
+  inset: 2,
+} as const
+
+/** Where a label pill `textWidth` pixels wide sits: at its box's top-left, moved inside the picture so none of it is cut off. */
+export function labelPillRect(rect: Pick<Rect, 'left' | 'top'>, textWidth: number, canvas: Size): { left: number; top: number; width: number; height: number } {
+  const width = Math.ceil(textWidth) + 2 * LABEL_PILL.padX
+  const height = LABEL_PILL.height
+  const place = (at: number, room: number, length: number) => Math.max(LABEL_PILL.inset, Math.min(Math.round(at), room - length - LABEL_PILL.inset))
+  return { left: place(rect.left, canvas.width, width), top: place(rect.top, canvas.height, height), width, height }
+}
+
+/** Draws each box's code as an upright dark pill at its top-left corner, in picture pixels (L6). A box without a code gets none. */
+export function drawItemLabels(ctx: CanvasRenderingContext2D, boxes: readonly PictureBox[], canvasSize: Size): void {
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.font = LABEL_PILL.font
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.lineWidth = 1
+  for (const box of boxes) {
+    if (!box.code) continue
+    const pill = labelPillRect(box.rect, ctx.measureText(box.code).width, canvasSize)
+    ctx.beginPath()
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(pill.left, pill.top, pill.width, pill.height, 4)
+    else ctx.rect(pill.left, pill.top, pill.width, pill.height)
+    ctx.fillStyle = LABEL_PILL.background
+    ctx.fill()
+    ctx.strokeStyle = LABEL_PILL.border
+    ctx.stroke()
+    ctx.fillStyle = LABEL_PILL.color
+    ctx.fillText(box.code, pill.left + pill.width / 2, pill.top + pill.height / 2 + 0.5)
+  }
+  ctx.restore()
+}
+
+/** The canvas as WebP (L5; PNG from a browser that cannot encode WebP), through `toBlob`, which never blocks the page as `toDataURL` does (Spike 0 S4). */
+export function canvasToWebpBlob(canvas: HTMLCanvasElement, quality = 0.8): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The picture could not be encoded.'))), 'image/webp', quality)
+  })
 }

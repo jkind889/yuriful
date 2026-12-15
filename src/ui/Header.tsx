@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { boardLocked } from '../editor/Editor.ts'
 import type { Editor } from '../editor/Editor.ts'
 import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import type { SaveState } from '../model/types.ts'
 import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
+import type { LiveAgents, LiveAgentsState } from '../persistence/liveClient.ts'
 import { AppearanceMenu } from './AppearanceMenu.tsx'
 import { BoardMenu } from './BoardMenu.tsx'
 import { CanvasOptionsMenu } from './CanvasOptionsMenu.tsx'
@@ -37,12 +38,32 @@ export function describeSave(s: SaveState, place?: string): StatusView {
   }
 }
 
+/** V1: "Codex connected", or "2 agents connected" with each name in its title; null when none is. */
+export function describeAgents(agents: LiveAgentsState['agents']): { label: string; title?: string } | null {
+  if (agents.length === 0) return null
+  const names = agents.map((a) => a.name)
+  return agents.length === 1 ? { label: `${names[0]} connected` } : { label: `${agents.length} agents connected`, title: names.join(', ') }
+}
+
+/** V1 of the Slice 6 plan's spec: which agents are connected, pulsing when one reads the selection or takes a picture. Never takes the focus. */
+function AgentStatus({ live }: { live: LiveAgents }) {
+  const state = useSyncExternalStore(live.subscribe, live.get)
+  const shown = describeAgents(state.agents)
+  if (!shown) return null
+  return (
+    <div className="agent-status" role="status" title={shown.title}>
+      <span key={state.pulses} className={`agent-dot${state.pulsing ? ' is-pulse' : ''}`} aria-hidden="true" />
+      <span>{shown.label}</span>
+    </div>
+  )
+}
+
 /**
  * `nameNew`: a new board of a folder (B4), whose name is selected and ready to type once it has opened.
  * `folder`: the folder the board is kept in, with its key; null for this browser's storage, and for a tab
- * that could not reach Yuriful as it started (B18).
+ * that could not reach Yuriful as it started (B18). `agents`: the connected agents of the live link, only in a folder (V1).
  */
-export function Header({ editor, nameNew = false, folder = null }: { editor: Editor | null; nameNew?: boolean; folder?: { vault?: string } | null }) {
+export function Header({ editor, nameNew = false, folder = null, agents = null }: { editor: Editor | null; nameNew?: boolean; folder?: { vault?: string } | null; agents?: LiveAgents | null }) {
   const state = useEditorState(editor)
   const title = state?.title ?? ''
   const titleField = useRef<HTMLInputElement>(null)
@@ -103,6 +124,7 @@ export function Header({ editor, nameNew = false, folder = null }: { editor: Edi
       <div className="save-area">
         {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}
         <CanvasOptionsMenu editor={editor} />
+        {agents && <AgentStatus live={agents} />}
         <div className={`save-status tone-${status.tone}`} role="status" aria-live="polite" title={status.detail}>
           <span className="save-dot" aria-hidden="true" />
           <span>{status.label}</span>

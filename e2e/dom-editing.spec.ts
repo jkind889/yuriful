@@ -484,7 +484,7 @@ async function expectPaired(browser: Browser, doc: StoredBoard, steps: readonly 
     if (!f.state.editing) expect([du, dr], `undo and redo ${where}`).toStrictEqual([fu, fr])
   })
   worst = Math.max(worst, expectSameRecords(dom.saved.objects as never, fabric.saved.objects as never, 'saved', omit))
-  expect(dom.saved.frames, 'saved frames').toStrictEqual(fabric.saved.frames)
+  expect(withoutSizes(dom.saved.frames), 'saved frames').toStrictEqual(withoutSizes(fabric.saved.frames))
   expect(dom.saved.version).toBe(fabric.saved.version)
   return { worst, fabric, dom }
 }

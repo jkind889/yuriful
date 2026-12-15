@@ -50,6 +50,7 @@ export function CanvasOptionsMenu({ editor }: { editor: Editor | null }) {
           <label><input type="checkbox" checked={prefs.captionSnap} onChange={(e) => {
             if (editor?.canChangeCaptionSnap() !== false) canvasPrefs.set('captionSnap', e.currentTarget.checked)
           }} /> Snap captions to images</label>
+          <label><input type="checkbox" checked={prefs.showLabels} onChange={(e) => canvasPrefs.set('showLabels', e.currentTarget.checked)} /> Show labels</label>
         </div>
       )}
     </div>

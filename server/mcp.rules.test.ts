@@ -152,7 +152,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     const wireTools = listRes.result.tools
     expect(Array.isArray(wireTools)).toBe(true)
     if (!Array.isArray(wireTools)) return
-    expect(wireTools).toHaveLength(5)
+    expect(wireTools).toHaveLength(7)
     expect(wireTools.map((t: unknown) => (isRecord(t) ? t.name : undefined))).toEqual(TOOLS.map((t) => t.name))
 
     for (const [i, expected] of TOOLS.entries()) {
@@ -235,7 +235,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     expect(exit.timedOut).toBe(false)
   }, 30_000)
 
-  it('R40: tools/call of a tool that is not one of the five returns a result with isError true and the sentence callTool gives, not a protocol error', async () => {
+  it('R40: tools/call of a tool that is not one of the seven returns a result with isError true and the sentence callTool gives, not a protocol error', async () => {
     const dir = makeTempDir('yuriful-mcp-unknown-')
     makeMcpVault(dir)
     const server = launchMcp(dir)

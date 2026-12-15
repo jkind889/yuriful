@@ -2,7 +2,7 @@ import { closeHistory, history, isHistoryTransaction, redo, redoDepth, undo, und
 import { keydownHandler } from 'prosemirror-keymap'
 import { DOMParser as PMDOMParser, DOMSerializer, Fragment, Slice } from 'prosemirror-model'
 import type { Mark as PMMark, Node as PMNode, ParseOptions, ResolvedPos } from 'prosemirror-model'
-import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection } from 'prosemirror-state'
+import { AllSelection, EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection } from 'prosemirror-state'
 import type { Command, Transaction } from 'prosemirror-state'
 import { ReplaceStep } from 'prosemirror-transform'
 import { DecorationSet, EditorView } from 'prosemirror-view'
@@ -11,9 +11,10 @@ import { resolveEditingShortcut, typedCharacter } from '../input/shortcuts.ts'
 import type { KeyEventLike } from '../input/shortcuts.ts'
 import { DEFAULT_FONT, canonicalTextFormatting, splitGraphemes } from '../model/richText.ts'
 import type { Mark, TextFormatting } from '../model/richText.ts'
-import { isListStart, keepLinks, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
+import { isOrderedListStart, keepLinks, legacyToBlocks, parseBlocks } from '../model/textDoc.ts'
 import { markdownToBlocks } from '../model/markdownPaste.ts'
 import type { TextContent } from '../model/textDoc.ts'
+import { isHardBreakInline } from '../model/types.ts'
 import type { BlockNode, FontId } from '../model/types.ts'
 import { DROPPED, YURIFUL_COPY, htmlToBlocks } from './pasteHtml.ts'
 import type { PastedHtml } from './pasteHtml.ts'
@@ -22,17 +23,19 @@ import type { PastedHtml } from './pasteHtml.ts'
 function copyKey(read: PastedHtml): string {
   return JSON.stringify([read.blocks, read.inline, read.openStart, read.openEnd])
 }
-import { blockOf, boxOf, contentFromDoc, docFromBlocks, docFromText, exceedsBounds, fontOf, isCompactDoc, marks, nodes, plainTextOfDoc, posAtTextOffset, renderStaticInto, taskItemDOM, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
+import { blockOf, blockText, boxOf, contentFromDoc, docFromBlocks, docFromText, exceedsBounds, fontOf, isCompactDoc, marks, nodes, noteImageDOM, plainTextOfDoc, posAtTextOffset, renderStaticInto, taskItemDOM, textOffsetAt, textSchema, textblocksOf } from './textSchema.ts'
 import type { TextSource } from './textSchema.ts'
 import {
   META,
   allText,
+  hasEdgeNoteImage,
   linkCommand,
   marksOverSelection,
   selectionLinks,
   applyPending,
   canonicalGuard,
   canonicalizeDoc,
+  commitNoteImageEdit,
   completesShortcut,
   deleteSelected,
   editKeys,
@@ -42,6 +45,8 @@ import {
   insertDivider,
   insertedRanges,
   lineLevels,
+  noteImageEditPlugin,
+  openNoteImageAt,
   outdentItem,
   linesOfSelection,
   normalPending,
@@ -268,6 +273,74 @@ class TaskItemView implements NodeView {
 }
 
 /**
+ * A standalone vault note image in the live editor (Spike 1 Q5): renders the image via `noteImageDOM`,
+ * falls back to raw Markdown text if the image fails to load, and clicking it switches the block into
+ * an editable raw paragraph (`open`).
+ */
+class NoteImageView implements NodeView {
+  dom: HTMLElement
+  private img: HTMLImageElement | null
+  private raw: string
+  constructor(
+    node: PMNode,
+    private readonly getPos: () => number | undefined,
+    private readonly open: (pos: number) => void,
+  ) {
+    this.raw = node.attrs.raw as string
+    const { dom } = DOMSerializer.renderSpec(document, noteImageDOM(this.raw, node.attrs.alt as string, node.attrs.src as string))
+    this.dom = dom as HTMLElement
+    this.img = this.dom.querySelector('img')
+    this.img?.addEventListener('error', this.onError)
+    this.dom.addEventListener('mousedown', this.onPress)
+  }
+
+  private readonly onPress = (e: MouseEvent) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const pos = this.getPos()
+    if (pos !== undefined) this.open(pos)
+  }
+
+  private readonly onError = () => {
+    this.dom.replaceChildren(document.createTextNode(this.raw))
+    this.img = null
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type !== nodes.noteImage) return false
+    const raw = node.attrs.raw as string
+    const alt = node.attrs.alt as string
+    const src = node.attrs.src as string
+    if (raw === this.raw && this.dom.getAttribute('data-src') === src && this.dom.getAttribute('data-alt') === alt) return true
+    this.raw = raw
+    this.img?.removeEventListener('error', this.onError)
+    const { dom } = DOMSerializer.renderSpec(document, noteImageDOM(raw, alt, src))
+    const next = dom as HTMLElement
+    this.dom.setAttribute('data-raw', raw)
+    this.dom.setAttribute('data-alt', alt)
+    this.dom.setAttribute('data-src', src)
+    this.dom.replaceChildren(...Array.from(next.childNodes))
+    this.img = this.dom.querySelector('img')
+    this.img?.addEventListener('error', this.onError)
+    return true
+  }
+
+  stopEvent(e: Event): boolean {
+    return e.type === 'mousedown' || e.type === 'click'
+  }
+
+  ignoreMutation(): boolean {
+    return true
+  }
+
+  destroy() {
+    this.dom.removeEventListener('mousedown', this.onPress)
+    this.img?.removeEventListener('error', this.onError)
+  }
+}
+
+/**
  * `offset` moved off the middle of a character (a surrogate pair or any grapheme cluster) to
  * before it, as the canvas maps an offset to its character positions: a caret is never inside
  * a character, and Backspace never leaves half a surrogate pair.
@@ -310,9 +383,9 @@ export function clipboardSlice(slice: Slice, selection: Selection, baseFont: Fon
   const shown = marks.font.create({ font: baseFont })
   slice = new Slice(withShownFonts(slice.content, baseFont), slice.openStart, slice.openEnd)
   const { $from, $to } = selection
-  // Inside a code block each code line is a line: a selection over code lines is a copy across lines.
-  const overCodeLines = $from.parent.type.spec.code === true && $from.sameParent($to) && $from.parent.textBetween($from.parentOffset, $to.parentOffset).includes('\n')
-  if ($from.parent.isTextblock && $from.sameParent($to) && !overCodeLines) return slice
+  // Inside a code block or paragraph with hardBreaks, each line is a line: a selection spanning a break is a copy across lines.
+  const overLines = $from.parent.isTextblock && $from.sameParent($to) && blockText($from.parent).slice($from.parentOffset, $to.parentOffset).includes('\n')
+  if ($from.parent.isTextblock && $from.sameParent($to) && !overLines) return slice
   if (slice.openStart !== $from.depth) return slice // not a selection's own content (with its parents): left as it is
   let unstorable = false
   const edge = (frag: Fragment, d: number): Fragment => {
@@ -322,7 +395,7 @@ export function clipboardSlice(slice: Slice, selection: Selection, baseFont: Fon
     let attrs = first.attrs
     if (first.type === nodes.orderedList && ancestor.type === nodes.orderedList) {
       const painted = (ancestor.attrs.start as number) + $from.index(d)
-      if (isListStart(painted)) attrs = { ...attrs, start: painted }
+      if (isOrderedListStart(painted)) attrs = { ...attrs, start: painted }
       else unstorable = true
     }
     return frag.replaceChild(0, first.type.create(attrs, edge(first.content, d + 1), first.marks))
@@ -347,13 +420,13 @@ export function clipboardSlice(slice: Slice, selection: Selection, baseFont: Fon
     })
     return new Slice(Fragment.fromArray(lines), 0, 0)
   }
-  // An edge inside its line (a code line, in a code block) is open.
+  // An edge inside its line (a code line, in a code block, or around a hardBreak) is open.
   const inside = ($p: ResolvedPos, start: boolean) => {
     if (!$p.parent.isTextblock) return false
-    const text = $p.parent.textContent
+    const text = blockText($p.parent)
     const offset = $p.parentOffset
-    if (start ? offset === 0 : offset === text.length) return false
-    return !$p.parent.type.spec.code || text[start ? offset - 1 : offset] !== '\n'
+    if (start ? offset === 0 : offset === $p.parent.content.size) return false
+    return (!$p.parent.type.spec.code && !text.includes('\n')) || text[start ? offset - 1 : offset] !== '\n'
   }
   const open = [inside($from, true) ? 'open-start' : '', inside($to, false) ? 'open-end' : ''].filter(Boolean)
   copyEdges = open.join(' ')
@@ -371,8 +444,13 @@ function withShownFonts(frag: Fragment, baseFont: FontId, code = false): Fragmen
   return Fragment.fromArray(out)
 }
 
-/** The plain words a copy puts on the clipboard: a line per line. */
-const copiedText = (slice: Slice): string => slice.content.textBetween(0, slice.content.size, '\n')
+/** The plain words a copy puts on the clipboard: a line per line, with `\n` for `hardBreak` and raw Markdown for `noteImage`. */
+const copiedText = (slice: Slice): string =>
+  slice.content.textBetween(0, slice.content.size, '\n', (node) => {
+    if (node.type === nodes.hardBreak) return '\n'
+    if (node.type === nodes.noteImage) return (node.attrs.raw as string) || `![${node.attrs.alt as string}](${node.attrs.src as string})`
+    return ''
+  })
 
 /**
  * What copying whole cards from the board puts on the clipboard as text (`text/html` and
@@ -385,7 +463,7 @@ export function textClipboard(sources: readonly TextSource[]): { html: string; t
   const read: Array<NonNullable<ReturnType<typeof docFromText>>> = []
   for (const source of sources) {
     const r = docFromText(source)
-    if (r && textblocksOf(r.doc).length > 0) read.push(r)
+    if (r && (textblocksOf(r.doc).length > 0 || hasEdgeNoteImage(r.doc))) read.push(r)
   }
   if (read.length === 0) return null
   const only = read.length === 1 ? read[0] : undefined
@@ -435,7 +513,7 @@ export class EditSession {
   private readonly hooks: EditSessionHooks
   /** The record as the session found it: its content stands until the document or a box setting changes. */
   private readonly initial: { doc: PMNode; box: TextFormatting; content: TextContent }
-  private mounted: { view: EditorView; el: HTMLElement; attrs: Array<[string, string]> } | null = null
+  private mounted: { view: EditorView; el: HTMLElement; attrs: Array<[string, string]>; onClipboard: (e: ClipboardEvent) => void } | null = null
   private done = false
   /** True while ProseMirror serializes a drag's slice (`dragstart`), which is not a copy. */
   private draggingOut = false
@@ -535,6 +613,7 @@ export class EditSession {
         canonicalGuard({ baseFont: () => this.baseFont, busy: () => this.busy }),
         pendingMarks({ baseFont: () => this.baseFont, afterHistory: (redone, depth) => (redone ? (this.conversions.get(depth) ?? null) : null), busy: () => this.busy }),
         selectionOnCharacters({ busy: () => this.busy }),
+        noteImageEditPlugin(),
         this.boundsPlugin(),
         ...(opts.decorate ? [this.decorationsPlugin(opts.decorate)] : []),
       ],
@@ -1213,6 +1292,11 @@ export class EditSession {
     return this.unlessComposing(() => this.runStep(toggleTaskAt(pos)))
   }
 
+  /** Opens a `noteImage` at `pos` as an editable raw Markdown paragraph (Spike 1 Q5). */
+  openNoteImage(pos: number): boolean {
+    return this.unlessComposing(() => this.runStep(openNoteImageAt(pos)))
+  }
+
   /**
    * A block command (a list, quote, code block, divider, checkbox, indent or outdent) as an in-edit
    * undo step of its own: never merged with typing before it, a command just before it, or typing
@@ -1416,9 +1500,9 @@ export class EditSession {
       // HTML that carries nothing a paste keeps (as a code editor puts on the clipboard): its plain text goes
       // through the Markdown converter, but its characters still arrive as HTML's do (own marks only, never
       // the place's). HTML with no words at all is pasted as before (a blank line, whatever the plain text).
-      const words = read.blocks.some((b) => b.type === 'paragraph' && (b.content ?? []).some((r) => r.text !== ''))
+      const words = read.blocks.some((b) => b.type === 'paragraph' && (b.content ?? []).some((r) => !isHardBreakInline(r) && r.text !== ''))
       if (read.plain && data.text && words) return this.pastePlainText(data.text, true)
-      const structural = read.blocks.some((b) => b.type !== 'paragraph' || (b.content ?? []).some((r) => r.font !== undefined || r.code === true))
+      const structural = read.blocks.some((b) => b.type !== 'paragraph' || (b.content ?? []).some((r) => isHardBreakInline(r) || r.font !== undefined || r.code === true || r.url !== undefined))
       // (Yuriful's own copy always follows the copy-and-paste rule, even lines with no marks at all.)
       if (structural || read.own) return this.pasteHtmlBlocks(read, data)
       // Only lines with bold, italic, underline or strikethrough: as before (never takes the place's link).
@@ -1663,7 +1747,7 @@ export class EditSession {
     let changed = false
     doc.forEach((block, offset, i) => {
       const b = blockOf(expected.child(i))
-      const runs = b.type === 'paragraph' || b.type === 'heading' ? (b.content ?? []) : []
+      const runs = b.type === 'paragraph' || b.type === 'heading' ? (b.content ?? []).filter((x): x is Extract<typeof x, { text: string }> => !isHardBreakInline(x)) : []
       if (imposeRuns(tr, block, offset + 1, runs)) changed = true
     })
     return changed
@@ -1971,10 +2055,45 @@ export class EditSession {
       {
         state: this.current,
         dispatchTransaction: (tr) => this.dispatch(tr),
-        nodeViews: { taskItem: (node, _view, getPos) => new TaskItemView(node, getPos, (pos) => this.toggleTask(pos)) },
+        nodeViews: {
+          taskItem: (node, _view, getPos) => new TaskItemView(node, getPos, (pos) => this.toggleTask(pos)),
+          noteImage: (node, _view, getPos) => new NoteImageView(node, getPos, (pos) => this.openNoteImage(pos)),
+        },
       },
     )
-    this.mounted = { view, el, attrs }
+    // In Chromium, an AllSelection whose first and last children are non-editable leaf blocks (e.g.
+    // noteImage) can dispatch copy/cut/paste on `document.body` while the editor still holds focus,
+    // bypassing ProseMirror's own listener on `el`. Handle that fallback directly on the document.
+    const onClipboard = (e: ClipboardEvent) => {
+      if (e.defaultPrevented || this.done || !this.mounted) return
+      if (!(this.current.selection instanceof AllSelection)) return
+      const active = el.ownerDocument.activeElement
+      if (!active || (active !== el && !el.contains(active))) return
+      const data = e.clipboardData
+      if (!data) return
+      if (e.type === 'copy' || e.type === 'cut') {
+        const { dom, text } = view.serializeForClipboard(this.current.selection.content())
+        e.preventDefault()
+        data.clearData()
+        data.setData('text/html', dom.innerHTML)
+        data.setData('text/plain', text)
+        if (e.type === 'cut' && this.editable) {
+          this.dispatch(this.current.tr.deleteSelection().scrollIntoView().setMeta('uiEvent', 'cut'))
+        }
+        return
+      }
+      if (e.type === 'paste' && this.editable) {
+        const html = data.getData('text/html')
+        const text = data.getData('text/plain')
+        e.preventDefault()
+        if (!html && !text) return
+        this.paste({ text, ...(html ? { html } : {}) })
+      }
+    }
+    el.ownerDocument.addEventListener('copy', onClipboard)
+    el.ownerDocument.addEventListener('cut', onClipboard)
+    el.ownerDocument.addEventListener('paste', onClipboard)
+    this.mounted = { view, el, attrs, onClipboard }
     return view
   }
 
@@ -1993,12 +2112,19 @@ export class EditSession {
     // record and the static HTML are final.
     if (m) {
       m.el.ownerDocument.removeEventListener('selectionchange', this.keepMoveToStart)
+      m.el.ownerDocument.removeEventListener('copy', m.onClipboard)
+      m.el.ownerDocument.removeEventListener('cut', m.onClipboard)
+      m.el.ownerDocument.removeEventListener('paste', m.onClipboard)
       m.view.destroy()
       for (const a of Array.from(m.el.attributes)) if (!m.attrs.some(([name]) => name === a.name)) m.el.removeAttribute(a.name)
       for (const [name, value] of m.attrs) m.el.setAttribute(name, value)
     }
     this.compositionEnded()
     this.followUp()
+    commitNoteImageEdit(this.current, (tr) => {
+      if (this.editable) this.dispatch(tr)
+      else this.current = this.current.apply(tr)
+    })
     this.done = true
     this.revert = null
     this.typed = null

@@ -309,4 +309,37 @@ describe('following by Ctrl/Cmd+click (K1, K4, K5; the hit test itself only in t
     host.dispatchEvent(next)
     expect(next.defaultPrevented).toBe(false)
   })
+
+  it('Ctrl/Cmd+click on a saved web link on an idle card opens it in a new tab with noopener,noreferrer', async () => {
+    const webCard = txt('w', 20, 600, 'Visit site', {
+      blocks: [{ type: 'paragraph', content: [{ text: 'Visit site', url: 'https://example.com/notes' }] }],
+    })
+    const b = await board(FRAMES, [...OBJECTS, webCard])
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const textAdapter = (b.editor as unknown as { text: { linkAt: () => string | null; webLinkAt: () => string | null } }).text
+    textAdapter.linkAt = () => null
+    textAdapter.webLinkAt = () => 'https://example.com/notes'
+
+    const target = b.obj('w')
+    b.canvas.setActiveObject(target)
+    const transform = press(b.canvas, target)
+    const [, , , , x = 0, y = 0] = (target as unknown as { calcTransformMatrix(): number[] }).calcTransformMatrix()
+    b.canvas.fire('mouse:up', { e: new MouseEvent('mouseup', { button: 0, clientX: x, clientY: y, ctrlKey: true }), isClick: true, target, transform })
+    b.canvas._currentTransform = null
+    await tick()
+    await tick()
+
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    expect(openSpy).toHaveBeenCalledWith('https://example.com/notes', '_blank', 'noopener,noreferrer')
+    expect(b.editor.getState().editingText).toBe(false)
+
+    // Dragging or holding Shift does not open the web link.
+    const t2 = press(b.canvas, target)
+    dragBy(b.canvas, t2, 10, 0)
+    b.canvas.fire('mouse:up', { e: new MouseEvent('mouseup', { button: 0, clientX: x + 10, clientY: y, ctrlKey: true }), isClick: false, target, transform: t2 })
+    b.canvas._currentTransform = null
+    await tick()
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    openSpy.mockRestore()
+  })
 })

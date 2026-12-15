@@ -90,6 +90,26 @@ describe('records round-trip through a proxy exactly', () => {
     for (const rec of texts) expect(toRecord(createProxy(rec, getImage)!)).toStrictEqual(rec)
   })
 
+  it('preserves noteFile through createProxy, textDataOf, setTextData, scaling, and toRecord', () => {
+    const rec: TextRecord = {
+      id: 'n1',
+      type: 'text',
+      noteFile: 'Cover.md',
+      left: 10,
+      top: 20,
+      angle: 0,
+      text: 'Hello note',
+      fontSize: 20,
+      width: 240,
+    }
+    const p = createProxy(rec, getImage)!
+    expect(textDataOf(p)?.noteFile).toBe('Cover.md')
+    expect(toRecord(p)).toStrictEqual(rec)
+    setTextData(p, { ...textDataOf(p)!, text: 'Edited note' })
+    p.set({ left: 50, top: 60, scaleX: 1.5, scaleY: 1.5 })
+    expect(toRecord(p)).toMatchObject({ id: 'n1', noteFile: 'Cover.md', text: 'Edited note', fontSize: 30, width: 360 })
+  })
+
   it('every image field, crop and lock included; a crop that reaches outside the picture is clamped like a Fabric image', async () => {
     for (const rec of images) expect(toRecord(createProxy(rec, getImage)!)).toStrictEqual(rec)
     const outside: ImageRecord = { ...images[0]!, crop: { x: 150, y: 0, width: 100, height: 100 } }

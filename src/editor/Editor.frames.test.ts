@@ -137,7 +137,7 @@ describe('a stored board with frames', () => {
     b.editor.setTitle('Edited')
     await flush()
     const saved = b.store.saves[0]!.doc
-    expect(saved.frames).toEqual([F('A', 0, 0)])
+    expect(withoutSizes(saved.frames)).toEqual([F('A', 0, 0)]) // the code a save adds has tests of its own
     expect(saved.objects.map((o) => o.frameId)).toEqual([undefined, 'A'])
   })
 

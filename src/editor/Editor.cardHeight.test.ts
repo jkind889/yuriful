@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyDoc, parseDoc, serializeDoc } from '../model/doc.ts'
+import { stripItemCodes } from '../model/itemCodes.ts'
 import type { BoardDoc, FrameRecord, TextRecord } from '../model/types.ts'
 import { Editor } from './Editor.ts'
 import { FIX_HEIGHT_ACTION, createProxy, textDataOf, toRecord } from './objects.ts'
@@ -111,7 +112,7 @@ describe('the bottom handle as the editor settles it', () => {
     await tick()
     await flush()
     expect(scene()[0]).toEqual(review({ height: 61.24 }))
-    expect(store.saves.at(-1)!.doc.objects[0]).toEqual(review({ height: 61.24 }))
+    expect(stripItemCodes(store.saves.at(-1)!.doc).objects[0]).toEqual(review({ height: 61.24 }))
     expect(editor.getState().selection).toMatchObject({ kind: 'text', textHeight: 'fixed' })
     editor.undo()
     await flush()
@@ -172,7 +173,7 @@ describe('Auto height', () => {
     expect(tb.top).toBe(50)
     expect(tb.height).toBe(100) // four lines of the fake measurer
     // Growing with its words again, it is saved with the height its card is drawn at (rule Z1 of the Slice 4 plan).
-    expect(store.saves.at(-1)!.doc.objects[0]).toEqual({ ...review(), drawnHeight: 100 })
+    expect(stripItemCodes(store.saves.at(-1)!.doc).objects[0]).toEqual({ ...review(), drawnHeight: 100 })
     expect(serializeDoc(store.saves.at(-1)!.doc).version).toBe(1)
     expect(editor.getState().selection?.textHeight).toBe('auto')
     editor.undo()
@@ -206,7 +207,7 @@ describe('Auto height', () => {
     replaceText(editor, 'one\ntwo')
     editor.setTextAutoHeight()
     await flush()
-    expect(store.saves.at(-1)!.doc.objects[0]).toEqual({ ...review({ text: 'one\ntwo' }), drawnHeight: tb.height })
+    expect(stripItemCodes(store.saves.at(-1)!.doc).objects[0]).toEqual({ ...review({ text: 'one\ntwo' }), drawnHeight: tb.height })
     expect(textAdapterOf(editor).editedTarget()).toBe(tb) // the edit stays open
     textAdapterOf(editor).finishEditing()
     await flush()

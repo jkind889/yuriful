@@ -238,7 +238,7 @@ test('after edge panning a frame lands under the pointer and its owned member mo
   expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
   await undoButton(page).click()
   await waitSaved(page)
-  await expect.poll(async () => (await storedDoc(page)).frames).toEqual([FRAME])
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).frames)).toEqual([FRAME])
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual([IMAGE, loose])
   expect((await storedDoc(page)).viewport).toEqual(stopped)
   await expect(undoButton(page)).toBeDisabled()

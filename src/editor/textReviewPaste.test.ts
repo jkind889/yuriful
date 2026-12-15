@@ -277,7 +277,7 @@ describe('Y3: Yuriful\'s own copy comes back as it was', () => {
           } else if (b.type === 'taskList') {
             const items = b.items.map((it) => ({ checked: it.checked, blocks: walk(it.blocks) })).filter((it) => it.blocks.length > 0)
             if (items.length > 0) out.push({ type: 'taskList', items })
-          } else {
+          } else if (b.type === 'bulletList' || b.type === 'orderedList') {
             const kept = b.items.map((it, n) => ({ n, blocks: walk(it.blocks) })).filter((it) => it.blocks.length > 0)
             if (kept.length === 0) continue
             if (b.type === 'bulletList') out.push({ type: 'bulletList', items: kept.map((it) => ({ blocks: it.blocks })) })

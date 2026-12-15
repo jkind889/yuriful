@@ -39,7 +39,7 @@ test('a populated frame, twice: two empty copies in a row beside it, nothing mov
   await duplicateEmpty(page).click()
   await expect.poll(async () => (await frames(page)).length).toBe(3)
   const first = (await frames(page))[2]!
-  expect(first).toEqual({ id: first.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
+  expect(withoutSizes(first)).toEqual({ id: first.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
   await expect(row(page, first.id)).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('frame-item-count')).toHaveText('Nothing yet')
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(initial.objects)) // the loose note under the copy stays loose
@@ -115,6 +115,6 @@ test('a locked frame: its empty copy is unlocked, and the source is unchanged', 
   await expect.poll(async () => (await frames(page)).length).toBe(3)
   const after = await storedDoc(page)
   expect(after.frames!.slice(0, 2)).toEqual(before.frames)
-  expect(after.frames![2]).toEqual({ id: after.frames![2]!.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
+  expect(withoutSizes(after.frames![2])).toEqual({ id: after.frames![2]!.id, name: 'UNFORGIVEN copy', left: 480, top: 80, width: 360, height: 300 })
   expect(after.objects).toEqual(before.objects)
 })

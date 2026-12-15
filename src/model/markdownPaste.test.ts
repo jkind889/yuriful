@@ -813,7 +813,7 @@ describe('randomised: protected spans and blank lines between lists', () => {
   /** Every run in the blocks, at any depth. */
   function runsOf(blocks: readonly BlockNode[], out: InlineRun[] = []): InlineRun[] {
     for (const b of blocks) {
-      if (b.type === 'paragraph' || b.type === 'heading') out.push(...(b.content ?? []))
+      if (b.type === 'paragraph' || b.type === 'heading') { for (const r of b.content ?? []) if (!('type' in r)) out.push(r) }
       else if (b.type === 'blockquote') runsOf(b.blocks, out)
       else if (b.type === 'bulletList' || b.type === 'orderedList' || b.type === 'taskList') for (const i of b.items) runsOf(i.blocks, out)
     }

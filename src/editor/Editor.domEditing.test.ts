@@ -411,3 +411,41 @@ describe("Fabric 7.4's double-click word", () => {
     expect(fabricWordAt(g('x'), 1)).toEqual({ start: 1, end: 1 })
   })
 })
+
+describe('note card persistence through editing, moving, undo/redo, and saving', () => {
+  it('never drops noteFile when loading, editing, moving, undoing, redoing, or saving a note card', async () => {
+    const noteRec = txt('n1', 10, 20, { text: 'Initial', noteFile: 'Cover.md' })
+    const { editor, store, canvas, obj, rec, internals, type } = await open([], [noteRec])
+    expect(rec('n1')?.noteFile).toBe('Cover.md')
+
+    // Edit text and finish
+    canvas.setActiveObject(obj('n1'))
+    internals.text.startEditing(obj('n1') as never)
+    type(' edited')
+    internals.text.finishEditing()
+    expect(rec('n1')).toMatchObject({ text: 'Initial edited', noteFile: 'Cover.md' })
+
+    // Move card
+    const t = press(canvas, obj('n1'))
+    dragBy(canvas, t, 40, 25)
+    release(canvas, t)
+    await microtasks()
+    expect(rec('n1')).toMatchObject({ left: 50, top: 45, noteFile: 'Cover.md' })
+
+    // Resize / change font size
+    canvas.setActiveObject(obj('n1'))
+    internals.text.setFontSize(28)
+    expect(rec('n1')).toMatchObject({ fontSize: 28, noteFile: 'Cover.md' })
+
+    // Undo and redo both preserve noteFile
+    editor.undo()
+    expect(rec('n1')).toMatchObject({ fontSize: 20, left: 50, top: 45, text: 'Initial edited', noteFile: 'Cover.md' })
+    editor.redo()
+    expect(rec('n1')).toMatchObject({ fontSize: 28, left: 50, top: 45, text: 'Initial edited', noteFile: 'Cover.md' })
+
+    // Save preserves noteFile
+    await flush()
+    const saved = store.saves.at(-1)?.doc.objects.find((o) => o.id === 'n1') as TextRecord | undefined
+    expect(saved?.noteFile).toBe('Cover.md')
+  })
+})

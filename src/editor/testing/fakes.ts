@@ -41,13 +41,14 @@ export function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
-const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight']
+const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight', 'code']
 
 /**
- * A copy of `value` (a record, a board, a list, or anything holding them) without the sizes a save
- * adds to cards (`drawnHeight`, `sourceWidth`, `sourceHeight`: rules Z1 to Z3 of the Slice 4 plan).
- * For a test about what a save stores besides them: the sizes have tests of their own
- * (`src/model/sizes.rules.test.ts`, `src/editor/Editor.sizes.test.ts`).
+ * A copy of `value` (a record, a board, a list, or anything holding them) without what a save adds
+ * to frames and cards on its own: the sizes (`drawnHeight`, `sourceWidth`, `sourceHeight`: rules Z1
+ * to Z3 of the Slice 4 plan) and the label `code` (rule L3 of the Slice 6 plan). For a test about
+ * what a save stores besides them: both have tests of their own (`src/model/sizes.rules.test.ts`,
+ * `src/editor/Editor.sizes.test.ts`, `src/model/itemCodes.rules.test.ts`, `src/editor/Editor.codes.test.ts`).
  */
 export function withoutSizes<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v) => withoutSizes(v)) as T

@@ -80,7 +80,7 @@ const obj = (doc: StoredBoard, id: string) => {
 const frameOf = (doc: StoredBoard, id: string) => {
   const found = (doc.frames ?? []).find((f) => f.id === id)
   if (!found) throw new Error(`no stored frame ${id}`)
-  return found as NonNullable<StoredBoard['frames']>[number] & { locked?: unknown }
+  return withoutSizes(found as NonNullable<StoredBoard['frames']>[number] & { locked?: unknown })
 }
 async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
   await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)

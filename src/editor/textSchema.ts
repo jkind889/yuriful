@@ -2,9 +2,10 @@ import { DOMSerializer, Schema } from 'prosemirror-model'
 import type { Mark as PMMark, Node as PMNode, NodeType } from 'prosemirror-model'
 import { DEFAULT_FONT, FONT_IDS, MARKS, canonicalTextFormatting, isHeadingLevel, isLinkTarget } from '../model/richText.ts'
 import type { HeadingLevel, Mark, TextFormatting } from '../model/richText.ts'
-import { blocksToLegacy, canonicalTextContent, isListStart, legacyToBlocks, parseBlocks, plainTextOf } from '../model/textDoc.ts'
+import { blocksToLegacy, canonicalTextContent, isOrderedListStart, isVaultImageSrc, isWebUrl, legacyToBlocks, parseBlocks, plainTextOf } from '../model/textDoc.ts'
 import type { TextContent } from '../model/textDoc.ts'
-import type { BlockNode, FontId, InlineRun, ListItemNode, TaskItemNode, TextMark, TextRecord } from '../model/types.ts'
+import { isHardBreakInline } from '../model/types.ts'
+import type { BlockNode, FontId, InlineNode, InlineRun, ListItemNode, TaskItemNode, TextMark, TextRecord } from '../model/types.ts'
 
 /**
  * The ProseMirror form of a text while it is shown or edited as DOM. Only this file (and the
@@ -36,7 +37,7 @@ export const textSchema = new Schema({
     doc: { content: 'block+' },
     paragraph: {
       group: 'block',
-      content: 'text*',
+      content: '(text | hardBreak)*',
       marks: '_',
       parseDOM: [{ tag: 'p' }],
       toDOM: () => ['p', 0],
@@ -73,7 +74,7 @@ export const textSchema = new Schema({
         start: {
           default: 1,
           validate: (v: unknown) => {
-            if (!isListStart(v)) throw new RangeError(`list start ${String(v)} is not a whole number from 1`)
+            if (!isOrderedListStart(v)) throw new RangeError(`list start ${String(v)} is not a whole number from 0`)
           },
         },
       },
@@ -81,7 +82,7 @@ export const textSchema = new Schema({
       // The numbers are drawn by CSS counters (`.yuriful-prose ol`), which start from the counter reset here.
       toDOM: (node) => {
         const start = node.attrs.start as number
-        return ['ol', start > 1 ? { start: String(start), style: `counter-reset: yp-item ${start - 1}` } : {}, 0]
+        return ['ol', start !== 1 ? { start: String(start), style: `counter-reset: yp-item ${start - 1}` } : {}, 0]
       },
     },
     listItem: {
@@ -124,6 +125,60 @@ export const textSchema = new Schema({
       parseDOM: [{ tag: 'hr' }],
       toDOM: () => ['hr'],
     },
+    rawBlock: {
+      group: 'block',
+      content: 'text*',
+      marks: '',
+      code: true,
+      defining: true,
+      parseDOM: [{ tag: 'pre[data-raw-block]', priority: 60, preserveWhitespace: 'full' }],
+      toDOM: () => ['pre', { class: 'yp-raw', 'data-raw-block': 'true' }, 0],
+    },
+    htmlComment: {
+      group: 'block',
+      content: 'text*',
+      marks: '',
+      code: true,
+      defining: true,
+      parseDOM: [{ tag: 'pre[data-html-comment]', priority: 60, preserveWhitespace: 'full' }],
+      toDOM: () => ['pre', { class: 'yp-comment', 'data-html-comment': 'true' }, 0],
+    },
+    noteImage: {
+      group: 'block',
+      atom: true,
+      attrs: {
+        raw: { default: '' },
+        alt: { default: '' },
+        src: {
+          default: '',
+          validate: (v: unknown) => {
+            if (!isVaultImageSrc(v)) throw new RangeError(`noteImage src ${String(v)} is not a vault-relative path`)
+          },
+        },
+      },
+      parseDOM: [
+        {
+          tag: 'div.yp-note-image[data-src]',
+          priority: 60,
+          getAttrs: (el) => {
+            const src = el.getAttribute('data-src') ?? ''
+            if (!isVaultImageSrc(src)) return false
+            return {
+              raw: el.getAttribute('data-raw') ?? '',
+              alt: el.getAttribute('data-alt') ?? '',
+              src,
+            }
+          },
+        },
+      ],
+      toDOM: (node) => noteImageDOM(node.attrs.raw as string, node.attrs.alt as string, node.attrs.src as string),
+    },
+    hardBreak: {
+      inline: true,
+      selectable: false,
+      parseDOM: [{ tag: 'br.yp-br', priority: 60 }],
+      toDOM: () => ['br', { class: 'yp-br' }],
+    },
     text: {},
   },
   marks: {
@@ -147,6 +202,7 @@ export const textSchema = new Schema({
     // (`htmlToBlocks`) and a drop (`copiedSlice`) leave it out.
     link: {
       inclusive: false,
+      excludes: 'link webLink',
       attrs: {
         frame: {
           validate: (v: unknown) => {
@@ -156,6 +212,22 @@ export const textSchema = new Schema({
       },
       parseDOM: [{ tag: 'span[data-link]', getAttrs: (el) => (isLinkTarget(el.getAttribute('data-link')) ? { frame: el.getAttribute('data-link') } : false) }],
       toDOM: (mark) => ['span', { 'data-link': mark.attrs.frame as string, class: 'yp-link' }, 0],
+    },
+    webLink: {
+      inclusive: false,
+      excludes: 'link webLink',
+      attrs: {
+        url: {
+          validate: (v: unknown) => {
+            if (!isWebUrl(v)) throw new RangeError(`webLink ${String(v)} is not an http(s) URL`)
+          },
+        },
+      },
+      parseDOM: [{ tag: 'a[data-url]', getAttrs: (el) => (isWebUrl(el.getAttribute('data-url')) ? { url: el.getAttribute('data-url') } : false) }],
+      toDOM: (mark) => {
+        const url = mark.attrs.url as string
+        return ['a', { class: 'yp-weblink', href: url, 'data-url': url }, 0]
+      },
     },
     bold: { parseDOM: [{ tag: 'strong' }], toDOM: () => ['strong', 0] },
     italic: { parseDOM: [{ tag: 'em' }], toDOM: () => ['em', 0] },
@@ -168,8 +240,23 @@ export const textSchema = new Schema({
 })
 
 function listStart(raw: string | null): number {
-  const n = raw === null ? 1 : Number(raw)
-  return isListStart(n) ? n : 1
+  if (raw === null || raw.trim() === '') return 1
+  const n = Number(raw)
+  return isOrderedListStart(n) ? n : 1
+}
+
+/** Encodes each path segment of a vault-relative image path for `/api/notes-assets/...`. */
+export function encodeVaultAssetPath(src: string): string {
+  return src.split('/').map((seg) => encodeURIComponent(seg)).join('/')
+}
+
+/** A standalone vault note image's DOM (static card and live node view). */
+export function noteImageDOM(raw: string, alt: string, src: string): [string, Record<string, string>, [string, Record<string, string>]] {
+  return [
+    'div',
+    { class: 'yp-note-image', 'data-raw': raw, 'data-alt': alt, 'data-src': src, contenteditable: 'false' },
+    ['img', { src: `/api/notes-assets/${encodeVaultAssetPath(src)}`, alt, draggable: 'false' }],
+  ]
 }
 
 /**
@@ -192,10 +279,15 @@ export const nodes = {
   blockquote: textSchema.nodes.blockquote!,
   codeBlock: textSchema.nodes.codeBlock!,
   divider: textSchema.nodes.divider!,
+  rawBlock: textSchema.nodes.rawBlock!,
+  htmlComment: textSchema.nodes.htmlComment!,
+  noteImage: textSchema.nodes.noteImage!,
+  hardBreak: textSchema.nodes.hardBreak!,
 }
 export const marks = {
   font: textSchema.marks.font!,
   link: textSchema.marks.link!,
+  webLink: textSchema.marks.webLink!,
   bold: textSchema.marks.bold!,
   italic: textSchema.marks.italic!,
   underline: textSchema.marks.underline!,
@@ -228,16 +320,22 @@ export function linkOf(set: readonly PMMark[]): string | undefined {
   return set.find((m) => m.type === marks.link)?.attrs.frame as string | undefined
 }
 
+/** The web URL a mark set links to, if any. */
+export function urlOf(set: readonly PMMark[]): string | undefined {
+  return set.find((m) => m.type === marks.webLink)?.attrs.url as string | undefined
+}
+
 /** The marks of a run, as a ProseMirror mark set. */
-export function marksOfRun(run: Partial<Record<TextMark, true | undefined>> & { font?: FontId; link?: string }): readonly PMMark[] {
+export function marksOfRun(run: Partial<Record<TextMark, true | undefined>> & { font?: FontId; link?: string; url?: string }): readonly PMMark[] {
   let set: readonly PMMark[] = []
   if (run.font) set = marks.font.create({ font: run.font }).addToSet(set)
   if (run.link) set = marks.link.create({ frame: run.link }).addToSet(set)
+  else if (run.url) set = marks.webLink.create({ url: run.url }).addToSet(set)
   for (const m of RUN_MARKS) if (run[m]) set = marks[m].create().addToSet(set)
   return set
 }
 
-/** One text node as a run (key order as in the record: text, marks, font). */
+/** One text node as a run (key order as in the record: text, marks, font, link/url). */
 function runOf(node: PMNode): InlineRun {
   const run: InlineRun = { text: node.text ?? '' }
   for (const m of RUN_MARKS) if (marks[m].isInSet(node.marks)) run[m] = true
@@ -245,6 +343,10 @@ function runOf(node: PMNode): InlineRun {
   if (font) run.font = font
   const link = linkOf(node.marks)
   if (link) run.link = link
+  else {
+    const url = urlOf(node.marks)
+    if (url) run.url = url
+  }
   return run
 }
 
@@ -260,6 +362,9 @@ function childBlocks(node: PMNode): BlockNode[] {
 export function blockOf(block: PMNode): BlockNode {
   const t = block.type
   if (t === nodes.codeBlock) return { type: 'codeBlock', text: block.textContent }
+  if (t === nodes.rawBlock) return { type: 'rawBlock', text: block.textContent }
+  if (t === nodes.htmlComment) return { type: 'htmlComment', text: block.textContent }
+  if (t === nodes.noteImage) return { type: 'noteImage', raw: block.attrs.raw as string, alt: block.attrs.alt as string, src: block.attrs.src as string }
   if (t === nodes.divider) return { type: 'divider' }
   if (t === nodes.blockquote) return { type: 'blockquote', blocks: childBlocks(block) }
   if (t === nodes.bulletList || t === nodes.orderedList) {
@@ -268,7 +373,7 @@ export function blockOf(block: PMNode): BlockNode {
       items.push({ blocks: childBlocks(item) })
     })
     const start = block.attrs.start as number | undefined
-    return t === nodes.bulletList ? { type: 'bulletList', items } : { type: 'orderedList', ...(start !== undefined && start > 1 && { start }), items }
+    return t === nodes.bulletList ? { type: 'bulletList', items } : { type: 'orderedList', ...(start !== undefined && start !== 1 && { start }), items }
   }
   if (t === nodes.taskList) {
     const items: TaskItemNode[] = []
@@ -277,13 +382,20 @@ export function blockOf(block: PMNode): BlockNode {
     })
     return { type: 'taskList', items }
   }
-  const content: InlineRun[] = []
-  block.forEach((child) => {
-    if (child.isText) content.push(runOf(child))
-  })
   const level = levelOf(block)
-  const withContent = content.length > 0 ? { content } : {}
-  return isHeadingLevel(level) ? { type: 'heading', level, ...withContent } : { type: 'paragraph', ...withContent }
+  if (isHeadingLevel(level)) {
+    const content: InlineRun[] = []
+    block.forEach((child) => {
+      if (child.isText) content.push(runOf(child))
+    })
+    return content.length > 0 ? { type: 'heading', level, content } : { type: 'heading', level }
+  }
+  const content: InlineNode[] = []
+  block.forEach((child) => {
+    if (child.type === nodes.hardBreak) content.push({ type: 'hardBreak' })
+    else if (child.isText) content.push(runOf(child))
+  })
+  return content.length > 0 ? { type: 'paragraph', content } : { type: 'paragraph' }
 }
 
 /** Every block of a document as record blocks (before canonicalization). */
@@ -294,14 +406,24 @@ export function blocksOfDoc(doc: PMNode): BlockNode[] {
 /** A record block as a ProseMirror node. */
 function blockNode(block: BlockNode): PMNode {
   switch (block.type) {
-    case 'paragraph':
+    case 'paragraph': {
+      const content = (block.content ?? []).map((item) =>
+        isHardBreakInline(item) ? nodes.hardBreak.create() : textSchema.text(item.text, marksOfRun(item)),
+      )
+      return nodes.paragraph.create(null, content)
+    }
     case 'heading': {
       const content = (block.content ?? []).map((run) => textSchema.text(run.text, marksOfRun(run)))
-      const { type, attrs } = blockTypeFor(block.type === 'heading' ? block.level : 0)
-      return type.create(attrs, content)
+      return nodes.heading.create({ level: block.level }, content)
     }
     case 'codeBlock':
       return nodes.codeBlock.create(null, block.text ? textSchema.text(block.text) : null)
+    case 'rawBlock':
+      return nodes.rawBlock.create(null, block.text ? textSchema.text(block.text) : null)
+    case 'htmlComment':
+      return nodes.htmlComment.create(null, block.text ? textSchema.text(block.text) : null)
+    case 'noteImage':
+      return nodes.noteImage.create({ raw: block.raw, alt: block.alt, src: block.src })
     case 'divider':
       return nodes.divider.create()
     case 'blockquote':
@@ -344,7 +466,7 @@ export function boxOf(fmt: TextFormatting): TextFormatting {
   return canonicalTextFormatting('', { font: fmt.font, align: fmt.align, color: fmt.color })
 }
 
-/** True when the document is stored compact: top-level paragraphs and headings only, no inline code. */
+/** True when the document is stored compact: top-level paragraphs and headings only, no inline code, web links or hard breaks. */
 export function isCompactDoc(doc: PMNode): boolean {
   let compact = true
   doc.forEach((block) => {
@@ -352,7 +474,7 @@ export function isCompactDoc(doc: PMNode): boolean {
     if (block.type !== nodes.paragraph && block.type !== nodes.heading) compact = false
     else
       block.forEach((child) => {
-        if (marks.code.isInSet(child.marks)) compact = false
+        if (child.type === nodes.hardBreak || marks.code.isInSet(child.marks) || marks.webLink.isInSet(child.marks)) compact = false
       })
   })
   return compact
@@ -407,9 +529,18 @@ export function textblocksOf(doc: PMNode): Textblock[] {
   return out
 }
 
+/**
+ * A textblock's text with every `hardBreak` represented as `'\n'`. Its UTF-16 length always
+ * equals `node.content.size` (since `hardBreak.nodeSize === 1`), so ProseMirror offsets map
+ * 1-to-1 to UTF-16 offsets inside every textblock.
+ */
+export function blockText(node: PMNode): string {
+  return node.textBetween(0, node.content.size, undefined, '\n')
+}
+
 /** The text of each textblock (each line of the record's text). */
 export function linesOf(doc: PMNode): string[] {
-  return textblocksOf(doc).map((t) => t.node.textContent)
+  return textblocksOf(doc).map((t) => blockText(t.node))
 }
 
 /** The plain text of a document: its lines joined by "\n". */
@@ -466,11 +597,24 @@ export function renderStatic(doc: PMNode, ownerDocument: Document = document): D
   DOMSerializer.fromSchema(textSchema).serializeFragment(doc.content, { document: ownerDocument }, frag)
   const tbs = textblocksOf(doc)
   // Each textblock's content element, in document order (a code block's is its `code`).
-  const els = frag.querySelectorAll('p, h1, h2, h3, pre > code')
+  const els = frag.querySelectorAll('p, h1, h2, h3, pre > code, pre[data-raw-block], pre[data-html-comment]')
   tbs.forEach(({ node }, i) => {
     const el = els[i]
-    if (el && (node.content.size === 0 || /\n$/.test(node.textContent))) el.appendChild(ownerDocument.createElement('br'))
+    if (el && (node.content.size === 0 || node.lastChild?.type === nodes.hardBreak || /\n$/.test(node.textContent))) el.appendChild(ownerDocument.createElement('br'))
   })
+  // Missing/broken note images on idle cards fall back to their raw Markdown line (Spike 1 Q5, N10).
+  for (const wrap of Array.from(frag.querySelectorAll('.yp-note-image'))) {
+    const img = wrap.querySelector('img')
+    if (!img) continue
+    const raw = wrap.getAttribute('data-raw') || `![${wrap.getAttribute('data-alt') ?? ''}](${wrap.getAttribute('data-src') ?? ''})`
+    img.addEventListener(
+      'error',
+      () => {
+        wrap.replaceChildren(ownerDocument.createTextNode(raw))
+      },
+      { once: true },
+    )
+  }
   return frag
 }
 
@@ -480,6 +624,6 @@ export function renderStaticInto(el: HTMLElement, doc: PMNode) {
 }
 
 /** The record's run marks as a mark readout key (for comparing runs). */
-export function runKey(run: Partial<Record<Mark | 'code', true | undefined>> & { font?: FontId; link?: string }): string {
-  return `${RUN_MARKS.map((m) => (run[m] ? 1 : 0)).join('')}|${run.font ?? ''}|${run.link ?? ''}`
+export function runKey(run: Partial<Record<Mark | 'code', true | undefined>> & { font?: FontId; link?: string; url?: string }): string {
+  return `${RUN_MARKS.map((m) => (run[m] ? 1 : 0)).join('')}|${run.font ?? ''}|${run.link ?? ''}|${run.url ?? ''}`
 }

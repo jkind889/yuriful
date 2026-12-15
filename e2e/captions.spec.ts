@@ -44,7 +44,7 @@ async function select(page: Page, ...ids: string[]) {
 async function undoRedo(page: Page, before: StoredBoard, after: StoredBoard, expectFirstStep = true) {
   await button(page, 'Undo').click()
   await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
-  await expect.poll(async () => (await storedDoc(page)).frames).toEqual(before.frames)
+  await expect.poll(async () => withoutSizes((await storedDoc(page)).frames)).toEqual(withoutSizes(before.frames))
   if (expectFirstStep) await expect(button(page, 'Undo')).toBeDisabled()
   await button(page, 'Redo').click()
   await expect.poll(async () => (await storedDoc(page)).objects).toEqual(after.objects)

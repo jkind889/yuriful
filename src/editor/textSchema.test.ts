@@ -112,11 +112,11 @@ describe('a stored text read into the editor document and back', () => {
 
 describe('the schema', () => {
   it('holds exactly the blocks and marks a record can store', () => {
-    expect(Object.keys(textSchema.nodes)).toEqual(['doc', 'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem', 'blockquote', 'codeBlock', 'divider', 'text'])
-    expect(Object.keys(textSchema.marks)).toEqual(['font', 'link', 'bold', 'italic', 'underline', 'strike', 'code'])
+    expect(Object.keys(textSchema.nodes)).toEqual(['doc', 'paragraph', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem', 'blockquote', 'codeBlock', 'divider', 'rawBlock', 'htmlComment', 'noteImage', 'hardBreak', 'text'])
+    expect(Object.keys(textSchema.marks)).toEqual(['font', 'link', 'webLink', 'bold', 'italic', 'underline', 'strike', 'code'])
     expect(() => textSchema.nodes.heading!.create({ level: 4 })).toThrow()
     expect(() => textSchema.marks.font!.create({ font: 'comic' })).toThrow()
-    expect(() => textSchema.nodes.orderedList!.create({ start: 0 }, textSchema.nodes.listItem!.create(null, textSchema.nodes.paragraph!.create()))).toThrow()
+    expect(() => textSchema.nodes.orderedList!.create({ start: -1 }, textSchema.nodes.listItem!.create(null, textSchema.nodes.paragraph!.create()))).toThrow()
     // A code block holds no marks; inline code does not carry on past its end.
     expect(textSchema.nodes.codeBlock!.allowsMarkType(textSchema.marks.bold!)).toBe(false)
     expect(textSchema.marks.code!.spec.inclusive).toBe(false)

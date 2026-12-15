@@ -136,6 +136,33 @@ export async function findRunning(folder: string): Promise<VaultError | null> {
   return null
 }
 
+/**
+ * Slice 6 plan, L8: the port and token of the Yuriful running on this folder on this computer, for the
+ * agent tools to reach it; null when none is. Reads the running mark and the token beside it, and
+ * writes nothing at all.
+ */
+export async function findRunningVault(folder: string): Promise<{ port: number; token: string } | null> {
+  const localRoot = path.join(folder, '.yuriful', 'local')
+  let dirs: string[]
+  try {
+    dirs = fs.readdirSync(localRoot, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
+  } catch {
+    return null
+  }
+  for (const dir of dirs) {
+    const found = readJson(path.join(localRoot, dir, 'running.json'))
+    if (!found || typeof found.port !== 'number' || !(found.port > 0)) continue
+    let token = ''
+    try {
+      token = readOrNull(path.join(localRoot, dir, 'token'))?.toString('utf8').trim() ?? ''
+    } catch {
+      /* unreadable: not this one */
+    }
+    if (/^[0-9a-f]{64}$/.test(token) && (await markIsLive(found))) return { port: found.port, token }
+  }
+  return null
+}
+
 const runningError = (found: RunningMark, folderName: string): VaultError => {
   const where = typeof found.port === 'number' ? ` at http://127.0.0.1:${found.port}` : ''
   return new VaultError('running', `Yuriful is already running on ${folderName}${where} (process ${String(found.pid)}).`)

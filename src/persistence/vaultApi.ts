@@ -19,6 +19,11 @@
  * - `POST /api/boards/<file>/delete`     `{ id }`: the board into this computer's bin (B27).
  * - `POST /api/bin/<bin>/restore`        a board out of the bin (B30).
  * - `GET  /api/find?q=<words>`           what the board list's search found (`FindAnswer`, Slice 4 step 4e).
+ * - `PUT  /api/boards/<file>/previews/<frameId>?id=<board id>`  a frame's picture (`PreviewAnswer`, Slice 6, rule L7).
+ * - `GET  /api/boards/<file>/previews/<frameId>?id=<board id>`  that picture as stored.
+ * - `GET  /api/live`                     the live link of open tabs and connected agents, a WebSocket (Slice 6, rule L8).
+ * - `GET  /api/live/context`             what the most recently used tab shows (`LiveContextAnswer`).
+ * - `POST /api/live/picture`             a picture drawn by an open tab (`LivePictureRequest`, `LivePictureAnswer`).
  *
  * The four actions answer `ActionAnswer`. Rename, duplicate and delete carry an `ActionRequest`: the
  * id of the board the list's row showed, so that a row left showing a file another board has taken
@@ -226,3 +231,139 @@ export const TOKEN_COOKIE = 'yuriful_token'
  * one stays, and a tab left open reaches its own folder again when Yuriful runs on it.
  */
 export const vaultTokenCookieName = (key: string) => `${TOKEN_COOKIE}_${key}`
+
+/**
+ * Rule L7 of the Slice 6 plan: a frame's picture, drawn by the tab after a save is written.
+ *
+ * - `PUT /api/boards/<file>/previews/<frameId>?id=<boardId>`: the picture's bytes (`image/webp`, or
+ *   `image/png` from a browser that cannot encode WebP), at most `PREVIEW_UPLOAD_LIMIT`, with the board
+ *   revision it was drawn from in `PREVIEW_REVISION_HEADER` (absent: not known). Answers `PreviewAnswer`.
+ * - `GET /api/boards/<file>/previews/<frameId>?id=<boardId>`: the picture as stored, with when it was
+ *   drawn (`PREVIEW_UPDATED_HEADER`, milliseconds since the epoch) and its revision; 404 when there is none.
+ *
+ * `id` is the board's own id, as in `SaveRequest`. A frame that is not on the board as stored is refused
+ * (`no-frame`, 404): a picture never outlives its frame.
+ */
+export const PREVIEW_REVISION_HEADER = 'X-Yuriful-Revision'
+export const PREVIEW_UPDATED_HEADER = 'X-Yuriful-Updated-At'
+export const PREVIEW_UPLOAD_LIMIT = 16 * 1024 * 1024
+
+export type PreviewAnswer =
+  | { ok: true; file: string; width: number; height: number; updatedAt: number }
+  | { ok: false; error: 'no-frame' }
+  | Exclude<ImageAnswer, { ok: true }>
+
+// ---- The live link (Slice 6 plan, rules L8 to L11; spec rules 31 to 33, section 7.1 V1) ----------
+
+/**
+ * `GET /api/live` upgrades to a WebSocket, under rule 28 like every route. A tab connects with
+ * `?role=tab&board=<file>&tabId=<id>&vault=<key>`, an agent's tools with `?role=agent&name=<client name>`.
+ * A tab sends `LiveTabMessage`s and hears `LiveServerMessage`s; an agent sends nothing and only keeps
+ * the link open, so the header can say it is connected.
+ */
+export const LIVE_PATH = '/api/live'
+
+/** Names the agent asking `/api/live/context` or `/api/live/picture`, so the open tabs' headers pulse (V1). */
+export const AGENT_HEADER = 'X-Yuriful-Agent'
+
+/** What a tab shows now. `visibleIds`: the frames and items any part of which is in view, back to front. */
+export interface LiveContext {
+  boardFile: string
+  boardId: string
+  selectedIds: string[]
+  visibleIds: string[]
+  viewport: { zoom: number; panX: number; panY: number }
+  canvasSize: { width: number; height: number }
+  /** The tab's window has the focus and the page is shown. */
+  active: boolean
+  /** When the tab took this, milliseconds since the epoch. */
+  at: number
+}
+
+/** A frame or item a picture labelled, with the code drawn on it. */
+export interface LiveLegendEntry {
+  code: string
+  id: string
+  kind: 'frame' | 'image' | 'text'
+}
+
+export interface LivePictureRequest {
+  /** The board the picture is of, by file; absent: the board the most recently used tab shows. */
+  boardFile?: string
+  /** `viewport`, `selection`, a frame (id, code or name) or item ids and codes separated by commas. */
+  target: string
+  labels?: boolean
+  width?: number
+}
+
+export type LiveTabMessage =
+  | ({ type: 'context' } & LiveContext)
+  | { type: 'render-response'; requestId: string; ok: true; mimeType: string; dataBase64: string; width: number; height: number; legend: LiveLegendEntry[] }
+  | { type: 'render-response'; requestId: string; ok: false; error: string }
+
+/**
+ * N14 and T9 of the Slice 5 plan: a change to a note, told to every open tab. `note-changed` and
+ * `note-deleted` come from the watcher of `notes/` (changes made outside Yuriful; Yuriful's own writes
+ * are not told); `note-renamed` comes from the watcher (renamed outside, no `updatedBoards`) or from a
+ * rename made in a tab (`updatedBoards`: the board files whose cards now name `to`).
+ */
+export type LiveNoteMessage =
+  | { type: 'note-changed'; path: string; revision: string; content: string; mtimeMs: number }
+  | { type: 'note-deleted'; path: string }
+  | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
+
+export type LiveServerMessage =
+  | { type: 'agents'; agents: Array<{ id: string; name: string }> }
+  | { type: 'pulse'; agent: string; what: 'context' | 'picture'; at: number }
+  | { type: 'render-request'; requestId: string; target: string; labels: boolean; width: number }
+  | LiveNoteMessage
+
+// ---- Notes (Slice 5 plan, N12 and N13, T1 and T5 to T10) -----------------------------------------
+
+/** A note in `notes/` (`GET /api/notes`): its path relative to `notes/`, its first line, when it last changed. */
+export interface NoteRow {
+  path: string
+  firstLine: string
+  modifiedAt: number
+  size: number
+}
+
+/** A note in this computer's note bin. */
+export interface DeletedNoteRow {
+  id: string
+  path: string
+  deletedAt: number
+}
+
+export interface NoteListAnswer {
+  ok: true
+  notes: NoteRow[]
+  deleted: DeletedNoteRow[]
+}
+
+/** What the note routes refuse with: `exists` (a name taken), `not-found`, `busy` (held), `conflict` (a stale save), `bad-path`, `cannot-write`. */
+export type NoteRefusal =
+  | { ok: false; error: 'bad-path'; detail?: string }
+  | { ok: false; error: 'not-found' | 'busy' | 'exists'; path?: string; message?: string }
+  | { ok: false; error: 'conflict'; path: string; content: string; revision: string }
+  | (CannotWriteAnswer & { message?: string })
+
+export type NoteReadAnswer = { ok: true; path: string; content: string; revision: string; size: number; modifiedAt: number } | NoteRefusal
+export type NoteWriteAnswer = { ok: true; path: string; revision: string; modifiedAt: number; size: number } | NoteRefusal
+export type NoteRenameAnswer = { ok: true; from: string; to: string; revision: string | null; updatedBoards: string[] } | NoteRefusal
+/**
+ * T7: a note into the bin. With `onlyIfUnreferenced`, the server first looks for a card of the note on
+ * any board in `boards/` but `ignoreBoard`; when there is one, nothing is moved (`binned: false`).
+ */
+export type NoteDeleteAnswer = { ok: true; binned: true; binId: string; path: string } | { ok: true; binned: false; path: string } | NoteRefusal
+export type NoteRestoreAnswer = { ok: true; path: string; binId: string; revision: string | null } | NoteRefusal
+
+export type LiveContextAnswer = { ok: true; context: LiveContext } | { ok: false; reason: 'no-tab' }
+
+export type LivePictureAnswer =
+  | { ok: true; boardFile: string; mimeType: string; dataBase64: string; width: number; height: number; legend: LiveLegendEntry[] }
+  /** `no-tab`: no tab has that board open; `target`: the tab could not draw it (`message` says why); `timeout`, `tab-closed`: the tab did not answer. */
+  | { ok: false; reason: 'no-tab' | 'target' | 'timeout' | 'tab-closed' | 'bad-request'; message: string }
+
+/** The width of a live picture in pixels (L11). */
+export const PICTURE_WIDTH = { min: 256, max: 2048, default: 1024 } as const

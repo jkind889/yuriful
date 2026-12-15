@@ -1,3 +1,4 @@
+import { noteDocToPlainText, readNoteMarkdown } from '../notes/index.ts'
 import { plainTextOf } from '../textDoc.ts'
 import type { BoardDoc, TextRecord } from '../types.ts'
 import { anchorId, imageNameOfFile } from '../vaultNames.ts'
@@ -21,6 +22,8 @@ export interface Hit {
   title: string
   frame: string | null
   id: string
+  /** The thing's label code, when it has one (rule L4 of the Slice 6 plan). Never on a board's title. */
+  code?: string
   kind: HitKind
   line: string
 }
@@ -32,6 +35,8 @@ export interface FindBoard {
   changed: number
   doc: BoardDoc
   imageFiles: ReadonlyMap<string, string | null>
+  /** Optional fresh note contents keyed by `noteFile` so note cards are searched against disk. */
+  noteContents?: ReadonlyMap<string, string>
 }
 
 export interface FindOptions {
@@ -82,7 +87,12 @@ export function parseQuery(q: string): string[] {
 }
 
 /** A text's lines as words, with no Markdown in them: its paragraphs, headings, list items and the lines of its code. */
-const linesOfText = (text: TextRecord): string[] => plainTextOf(blocksOfText(text)).split(/\r\n|\r|\n/)
+const linesOfText = (text: TextRecord, noteContents?: ReadonlyMap<string, string>): string[] => {
+  if (text.noteFile !== undefined && noteContents?.has(text.noteFile)) {
+    return noteDocToPlainText(readNoteMarkdown(noteContents.get(text.noteFile)!)).split(/\r\n|\r|\n/)
+  }
+  return plainTextOf(blocksOfText(text)).split(/\r\n|\r|\n/)
+}
 
 /** `line` whole when it is short enough, else cut to `LINE_LIMIT` characters around `at`, with `…` at each cut end. */
 function cutAround(line: string, at: number, length: number): string {
@@ -190,24 +200,24 @@ export function findIn(boards: readonly FindBoard[], q: string, { orderOf, limit
   const sorted = [...boards].sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
   for (const board of sorted) {
     const title = titleOf(board.doc.title)
-    const things: Array<{ kind: HitKind; id: string; frame: string | null; lines: () => string[] }> = [
+    const things: Array<{ kind: HitKind; id: string; code?: string; frame: string | null; lines: () => string[] }> = [
       { kind: 'board', id: board.id, frame: null, lines: () => [title] },
     ]
     for (const item of readingItems(board.doc, orderOf(board.doc))) {
       const frame = item.frame ? frameNameOf(item.frame) : null
-      if (item.kind === 'frame') things.push({ kind: 'frame', id: item.frame.id, frame, lines: () => [frame!] })
-      else if (item.kind === 'text') things.push({ kind: 'text', id: item.text.id, frame, lines: () => linesOfText(item.text) })
-      else if (item.kind === 'caption') things.push({ kind: 'caption', id: item.caption.id, frame, lines: () => linesOfText(item.caption) })
+      if (item.kind === 'frame') things.push({ kind: 'frame', id: item.frame.id, code: item.frame.code, frame, lines: () => [frame!] })
+      else if (item.kind === 'text') things.push({ kind: 'text', id: item.text.id, code: item.text.code, frame, lines: () => linesOfText(item.text, board.noteContents) })
+      else if (item.kind === 'caption') things.push({ kind: 'caption', id: item.caption.id, code: item.caption.code, frame, lines: () => linesOfText(item.caption) })
       else if (item.kind === 'image') {
         const file = board.imageFiles.get(item.image.assetId) ?? null
-        if (file !== null) things.push({ kind: 'image', id: item.image.id, frame, lines: () => [imageNameOfFile(file)] })
+        if (file !== null) things.push({ kind: 'image', id: item.image.id, code: item.image.code, frame, lines: () => [imageNameOfFile(file)] })
       }
     }
     for (const thing of things) {
       const line = match(thing.lines(), terms)
       if (line === null) continue
       if (hits.length === limit) return { hits, more: true }
-      hits.push({ file: board.file, title, frame: thing.frame, id: thing.id, kind: thing.kind, line })
+      hits.push({ file: board.file, title, frame: thing.frame, id: thing.id, ...(thing.code !== undefined && { code: thing.code }), kind: thing.kind, line })
     }
   }
   return { hits, more: false }
@@ -218,9 +228,10 @@ const LABEL: Readonly<Record<Exclude<HitKind, 'board' | 'frame'>, string>> = { t
 function hitLine(hit: Hit): string {
   if (hit.kind === 'board') return `- Title: ${hit.line}`
   const anchor = `^${anchorId(hit.id)}`
-  if (hit.kind === 'frame') return `- Frame (${anchor}): ${hit.line}`
+  const code = hit.code ? `[${hit.code}] ` : ''
+  if (hit.kind === 'frame') return `- Frame ${code}(${anchor}): ${hit.line}`
   const where = hit.frame === null ? 'in no frame' : `in “${escapeWords(hit.frame)}”`
-  return `- ${LABEL[hit.kind]} ${where} (${anchor}): ${hit.line}`
+  return `- ${LABEL[hit.kind]} ${where} ${code}(${anchor}): ${hit.line}`
 }
 
 /**

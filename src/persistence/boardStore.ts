@@ -2,6 +2,7 @@ import { isLoadableDoc, parseDoc, referencedAssetIds, serializeDoc } from '../mo
 import { newId } from '../model/id.ts'
 import type { Op } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset, StoredDoc, Viewport } from '../model/types.ts'
+import type { NoteApi } from './noteApi.ts'
 
 /**
  * What a tab believes is stored, captured when it loaded or last saved. Every write
@@ -184,6 +185,24 @@ export interface BoardStore {
    * point 7 and rule O7) makes it with the same id, and the one that lands second is refused (B4a).
    */
   setNewBoardId?(id: string): void
+  /**
+   * Present only on a store that keeps frame pictures beside the board (a vault, Slice 6 plan, rule L7).
+   * Stores `blob` (WebP, or PNG) as the picture of the frame `frameId` of the board this store has open,
+   * drawn from the board of revision `revision` ('' when not known). Called after a save is written,
+   * never as part of one; a rejection changes nothing of the board or its saving.
+   */
+  saveFramePreview?(frameId: string, blob: Blob, revision: string): Promise<void>
+  /** Present only on a store of a folder (a vault, Slice 5): the note routes. The browser's own storage has no notes. */
+  readonly notes?: NoteApi
+  /** Present only on a vault's store: the board file this store holds, or null before a new board's first save. */
+  boardFile?(): string | null
+  /**
+   * Present only on a vault's store (T9): a rename of the note `from` to `to` has rewritten the board
+   * files `updatedBoards`. When this store's board is one of them and the file now holds exactly the
+   * board last loaded or saved with its cards of `from` naming `to`, the store takes the file's new
+   * revision as its own and gives it (the next save is then no conflict); otherwise null, and nothing changes.
+   */
+  followNoteRename?(from: string, to: string, updatedBoards: readonly string[]): Promise<RevisionToken | null>
 }
 
 const DB_NAME = 'yuriful'

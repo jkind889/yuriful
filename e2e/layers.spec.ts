@@ -91,7 +91,7 @@ test.describe('dragging layer rows', () => {
     await expect(page.locator('body')).toBeFocused()
     const saved = await storedWhen(page, (d) => d.objects[0]?.id === 'big')
     expect(withoutSizes(saved.objects)).toEqual([big, small])
-    expect(saved.frames).toEqual(frames)
+    expect(withoutSizes(saved.frames)).toEqual(frames)
 
     const overlap = o.at(390, 275)
     await page.mouse.click(overlap.x, overlap.y)
@@ -239,7 +239,7 @@ test.describe('dragging layer rows', () => {
     const saved = await storedWhen(page, (d) => d.frames?.[0]?.id === 'inner' && d.objects[0]?.id === 'b')
     await waitSaved(page)
     expect(withoutSizes(saved.objects)).toEqual([b, a])
-    expect(saved.frames).toEqual([inner, outer])
+    expect(withoutSizes(saved.frames)).toEqual([inner, outer])
     expect(o.errors).toEqual([])
   })
 })
