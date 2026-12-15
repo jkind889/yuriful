@@ -2,6 +2,7 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { describe, expect, it, vi } from 'vitest'
 import { createEmptyDoc, serializeDoc } from '../model/doc.ts'
+import { diffBoards } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import {
   ABSENT,
@@ -1055,5 +1056,47 @@ describe('cropped images', () => {
     await store.save(doc, ABSENT, having(asset('a1', 1)))
     expect((await readRaw(factory)).version).toBe(2)
     expect((await store.load())?.doc).toEqual(doc)
+  })
+})
+
+describe('entries (agent canvas Slice 1b, rule 27)', () => {
+  it('a save with an entry stores exactly the row a save without one stores, and the database version does not change', async () => {
+    const plain = createEmptyDoc()
+    const framed = withFrame(docWith('a1', 'Framed'))
+    const wired: BoardDoc = {
+      ...framed,
+      title: 'Wired',
+      frames: [...framed.frames, { id: 'f2', name: 'Frame 2', left: 700, top: 0, width: 300, height: 200 }],
+      wires: [{ id: 'w1', fromFrameId: 'f1', fromEdge: 'right', toFrameId: 'f2', toEdge: 'left' }],
+    }
+    // A plain write, then the frame fence (version 2), then the wire fence (version 4).
+    const steps: BoardDoc[] = [textOnly(), framed, wired]
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    try {
+      const run = async (withEntries: boolean) => {
+        const { factory, store } = newStore()
+        const raws: Array<{ version: number; row: Record<string, unknown>; assets: Raw['assets'] }> = []
+        let token: RevisionToken = ABSENT
+        let before: BoardDoc = plain
+        for (const doc of steps) {
+          const entry = { ops: diffBoards(before, doc), author: { kind: 'person' as const }, at: 1, base: token }
+          expect(entry.ops.length).toBeGreaterThan(0)
+          token = withEntries ? await store.save(doc, token, having(asset('a1', 1, 2)), entry) : await store.save(doc, token, having(asset('a1', 1, 2)))
+          const raw = await readRaw(factory)
+          const { rev, ...row } = raw.row as Record<string, unknown>
+          expect(typeof rev).toBe('string') // a fresh revision on every write, with or without an entry
+          raws.push({ version: raw.version, row, assets: raw.assets })
+          before = doc
+        }
+        return raws
+      }
+      const without = await run(false)
+      const withEntry = await run(true)
+      expect(withEntry).toEqual(without)
+      expect(JSON.stringify(withEntry)).toBe(JSON.stringify(without)) // byte for byte, key order included
+      expect(without.map((r) => r.version)).toEqual([1, 2, 4])
+    } finally {
+      now.mockRestore()
+    }
   })
 })

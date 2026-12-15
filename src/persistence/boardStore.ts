@@ -1,5 +1,6 @@
 import { isLoadableDoc, parseDoc, referencedAssetIds, serializeDoc } from '../model/doc.ts'
 import { newId } from '../model/id.ts'
+import type { Op } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset, StoredDoc } from '../model/types.ts'
 
 /**
@@ -88,6 +89,18 @@ export class UnstorableBoardError extends Error {
   }
 }
 
+/** What one successful save changed (agent canvas plan, rule 17). */
+export interface OpEntry {
+  /** From the board at `base` to the board this save stores. Never empty: a save that changed nothing but the view carries no entry. */
+  ops: Op[]
+  /** Who made the change. Only the person at this device for now; Slice 2 names devices and Slice 7 agents. */
+  author: { kind: 'person' }
+  /** When the save started, in milliseconds since the epoch. */
+  at: number
+  /** The revision of the board the list starts from. */
+  base: RevisionToken
+}
+
 export interface BoardStore {
   /** Resolves null when nothing has been saved yet (the token is then `ABSENT`). */
   load(): Promise<LoadedBoard | null>
@@ -95,9 +108,11 @@ export interface BoardStore {
    * Atomically writes the document, provided the stored board still matches `expected`,
    * together with the bytes of any referenced asset that is not stored. Resolves with
    * the token of the new revision only once the write is durable. Never writes a document
-   * that would not load again: such a save rejects with `UnstorableBoardError`.
+   * that would not load again: such a save rejects with `UnstorableBoardError`. `entry` is what
+   * this save changed, when anything but the view did; a store that keeps entries writes it
+   * together with the board.
    */
-  save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes): Promise<RevisionToken>
+  save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken>
   /** Best-effort cleanup of asset bytes the document no longer references. Does nothing when `expected` is stale. */
   pruneAssets(keep: ReadonlySet<string>, expected: RevisionToken): Promise<void>
 }
@@ -331,7 +346,9 @@ export class IndexedDbBoardStore implements BoardStore {
     return { doc, assets, token: tokenOf(row), ...(needsWireFence && { needsWireFence: true }) }
   }
 
-  async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes): Promise<RevisionToken> {
+  /** `entry` is accepted and ignored: this store keeps no entries, and its rows and database version are exactly as without one (rule 27). */
+  async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken> {
+    void entry
     // What is written must load again: checked before anything is opened, upgraded or written.
     // A document that cannot even be prepared for writing (one that is not a tree, say) is
     // refused the same way.

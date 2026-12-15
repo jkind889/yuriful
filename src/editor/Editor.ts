@@ -679,7 +679,7 @@ export class Editor {
           if (this.disposed) return
         }
         this.showStoredBoard(outcome.doc) // ownership is restored exactly as stored, never recomputed
-        this.autosaver.markLoaded(token)
+        this.autosaver.markLoaded(token, outcome.doc) // what `token` holds: the board the first entry starts from
         // Only after a complete, successful restore: drop bytes the stored board never referenced.
         // The store re-checks the token, so a prune that arrives after the board changed does nothing.
         void this.store.pruneAssets(referencedAssetIds(outcome.doc.objects), token).catch(() => {

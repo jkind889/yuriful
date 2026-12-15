@@ -1,0 +1,334 @@
+# Agent canvas: specification
+
+**Status:** Direction agreed with the owner on 2 December 2026. Nothing is built. All ten owner decisions of section 15 were settled the same day; the options are kept there as the record of what was chosen and why. The judgement rules of section 16 still need their worked examples before each slice's brief. Spike 0 has run: its [findings](agent-canvas-spike-0-findings.md) changed rules 3, 24, 32 and 33 and opened one new decision, D11, settled the same day and written into rule 10. A second short spike, on reading and writing real Markdown, comes before Slice 5. **Base:** `origin/main` at `be1a8ee`.
+
+**What this document is.** The spec for the whole direction: what Yuriful becomes, the rules that hold across it, and the order of the slices. It is not a slice plan. Each slice gets its own plan before its brief goes out, with the grid, the list of new surfaces and the worked examples that [the planning checklist](planning-checklist.md) asks for. A rule here is the authority for that plan; a slice plan may add rules and may not change these without the owner.
+
+## 1. What changes for the person using Yuriful
+
+Today a board lives inside one browser, and nothing outside that browser can see it. After this work:
+
+- **Your boards live in a folder on disk** (a vault): boards, notes as plain Markdown files, and your original images. You can back it up, put it in Git, or open the notes in Obsidian.
+- **Any agent you already use can read a board.** In T3 or a terminal you say "look at what I have selected" or "use the Hero frame as the direction for this page", and the agent reads the words, the structure and the pictures.
+- **Agents suggest, you accept.** An agent's change to your board arrives as a proposal you can see on the canvas. Nothing on the board changes until you accept it, and accepting is one undo step.
+- **An agent can answer with a board.** Research or a comparison arrives laid out as cards, frames and wires, on a new board of its own, in place of a wall of chat.
+- **You can point.** Pin a note to a region of an image ("this spacing"), or leave a request on a frame ("find three more like these") for whichever agent connects next.
+- **Images carry meaning.** Each image keeps a description, where it came from and its main colours, so that a text-only read of a reference board is not blind, and you can search for "the ones with warm light".
+- **Capture from anywhere.** Once the vault is hosted, your phone or a claude.ai connector can drop an image, a link or a thought into an inbox.
+- **A frame can keep a layout, if you ask.** Freeform stays the default. A frame switched to column, grid or masonry keeps its contents arranged as you add and remove things.
+
+What stays exactly as it is: the freeform canvas, frames and what belongs to them, undo and redo, text editing, captions, wires, layers, locks and crop. Everything in [Expected behaviour](expected-behavior.md) holds unless section 3 names it.
+
+## 2. Decisions the owner has made
+
+1. **Yuriful's own format first.** Obsidian's `.canvas` format is not the source of truth. Notes and images are plain files that Obsidian and agents can read.
+2. **Longer notes are individual `.md` files.**
+3. **Server, vault and agent bridge come before styling work.**
+4. **External agents first.** No built-in chat. The owner talks to agents in T3 and their own harnesses.
+5. **Local now, hosting welcome later.** Nothing in the design may depend on staying local.
+6. **The server is in charge:** the saved truth lives on the server, not in a browser tab.
+7. **Proposals now, direct edits later.** An agent's change to a board the owner made or edited is a proposal. Direct edits come once the owner trusts the system.
+8. **A new board made by an agent arrives directly,** because it touches nothing on a board the owner made.
+9. **Frame layout is opt-in per frame.** Freeform is the default.
+10. **In the vision:** readable images, capture from anywhere, the board as a brief for agents, agents answering on the canvas, and proposals as versions of a board.
+11. **The four foundations of section 4 are built first.**
+
+## 3. Settled rules this replaces
+
+The owner approved breaking these for this direction. Each is replaced only from the slice named; until then it holds.
+
+| Today's rule | Becomes | From |
+| --- | --- | --- |
+| Local-only: no server. The board lives in the browser's IndexedDB. | A Yuriful server on your machine owns a vault folder. Nothing leaves the machine until hosting. | Slice 2 |
+| One board per browser profile and origin. | Many boards in one vault, with a board list. | Slice 3 |
+| Markdown export is cut (document-cards plan, section 2). | Every board has a Markdown reading form, and notes are Markdown files. | Slices 4 and 5 |
+| Out of scope: any backend, accounts, auth. | A backend from Slice 2. Sign-in only when hosted. | Slices 2 and 13 |
+| Out of scope: mobile. | Capture from a phone. Editing on a phone stays out of scope. | Slice 12 |
+| The view (pan and zoom) is saved in the board. | Each device remembers its own view of each board. | Slice 2 |
+
+Not reopened: frame ownership, transforms, text rules, undo. Layout frames (section 9) add rules beside the frame rules; they change nothing about a freeform frame.
+
+## 4. The four foundations
+
+Every later idea depends on these, in any order. They are Slices 1 to 5.
+
+### 4.1 Every change is a recorded operation
+
+1. A change to a board is a list of **operations** on its records: add a record, remove a record, set named fields of a record, change the stacking order. Records are the frames, images, texts and wires the board already stores, each with its stable `id`.
+2. Every list of operations carries **who made it** (you on a named device, a named agent, or Yuriful itself for an import), **when**, and **which version of the board it was made against**.
+3. The editor keeps working as it does: gestures and commands produce a new scene, and undo keeps its snapshots. Operations are taken when the board saves, by comparing the last saved board with the one being saved; applying them to the first gives exactly the second. Both are new pure functions in `src/model/` (working names `diffScenes` and `applyOps`). They are not taken per undo step: typing, undo and redo all save without recording a history step (Spike 0, S1). The board's history is therefore recorded per save, and the board's title and appearance get an operation of their own.
+4. Operations are validated by the rules the editor already has: nothing is applied that `parseDoc` would not read back.
+5. The same operation format serves your saves, an agent's proposal, the board's history, and later direct agent edits and versions. There is one format, not one per feature.
+
+### 4.2 Every item has a stable id and a text form
+
+6. Every board can be read as Markdown: frames as headings in reading order, each frame's cards under it, loose items after, wires as "links to" lines, an image as its description, caption and file path. Every item ends with an anchor `^id` (Obsidian's block id form).
+7. The reading form is the same whichever way it is fetched: a file in the vault, the command-line tool or an agent tool.
+8. Reading changes nothing: no save, no history step, no selection change.
+9. Words are never left out of the reading form. Formatting Markdown cannot hold (underline, a font on a range, colour, alignment) is left out of it.
+10. Writing Markdown is the inverse of the conversion pasted Markdown already goes through (`markdownToBlocks`): for everything Markdown can express, converting a text out and back in gives the same blocks. **Replaced by decision D11, option A:** a board's reading form and every note file are real Markdown, meaning the CommonMark standard with the common additions for strikethrough and checklists, which is what Obsidian and agents write. Note files are read by a reader for that standard, separate from paste. Paste and the typing shortcuts keep their own grammar (`markdownToBlocks`) exactly as it is; Spike 0 (S3) showed it cannot hold ordinary Markdown such as bold and italic together, strikethrough, or a quote in a list item. For everything the text model can hold, writing a text as Markdown and reading it back gives the same blocks; a second short spike proves that, and rule 66, with the new reader before Slice 5.
+
+### 4.3 Images carry meaning
+
+11. An image file in the vault has a companion file with its description, its source (the page or file it came from, when known) and its main colours.
+12. Your own description and an agent's are stored separately. An agent never overwrites yours.
+13. The original bytes are never changed, as today.
+
+### 4.4 One interface under everything
+
+14. The server offers one set of actions. The app, the agent tools (MCP) and a command-line tool (`yuriful`) all go through it. An action that exists for one exists for all three, apart from live context (rule 31), which needs an open tab.
+15. The vault root holds a short guide file that tells any agent how the vault is laid out and how to read it, so an agent with nothing but file access can still find its way.
+
+## 5. The vault
+
+```text
+my-vault/
+  AGENTS.md                  how to read this vault (written once, then yours to edit)
+  boards/
+    moodboard.board.json     the board: frames, items, wires, appearance
+    moodboard.md             its reading form, rewritten on every save
+  notes/                     your notes, freely nested .md files
+  assets/
+    hero-ref-3f2a.png        the original image
+    hero-ref-3f2a.md         its description, source and colours
+  inbox/                     captured things waiting to be placed
+  .yuriful/
+    history/                 the operation log of each board
+    proposals/               pending, accepted and rejected proposals
+    previews/                a saved picture of each frame
+    cache/                   search index; can be deleted and rebuilt
+```
+
+16. Everything that matters is a file in the vault. Deleting `.yuriful/cache/` loses nothing.
+17. A board file is written one record per line with a fixed key order, so that a Git diff shows the items that changed and nothing else.
+18. A board's reading form (`moodboard.md`) opens with a line saying it is written by Yuriful and that changes to it are not read.
+19. Image files are named from their original name plus a short id, so they are recognisable in a file browser and unique.
+20. Only the server writes board files. A board file that something else changed is validated when the server notices: a valid one is taken as the board (a tab that has it open goes read-only with "changed outside Yuriful", as a stale tab does today); an invalid one opens read-only with the reason and is left exactly as found.
+
+## 6. The server in charge: saving and loading
+
+21. The server holds the saved truth. A tab loads a board from it and saves to it. Every save names the version it was made against and is refused if the stored board has moved on, exactly as the revision token works today.
+22. While a board is open in a tab, that tab is the only thing that changes it. Proposals, inbox items, image descriptions and new boards arrive beside the board, never in it.
+23. One device edits a board at a time. A second tab or device opens it read-only, with the reason, as today.
+24. A save writes the board and the bytes of any new image together or not at all, and never writes a board that would not load again, as today. On Windows the board file cannot be replaced while another program has it open (Spike 0, S2): the save retries, and if the file stays held it reports busy through the existing save state and Retry, with nothing half written.
+25. Loading fails closed, as today: a board that cannot be fully restored opens read-only and nothing stored is rewritten or removed.
+26. If the server cannot be reached, the header says so, the board stays as it is in the tab, and saving resumes when the server is back (the existing save states and Retry).
+27. On a local vault the server listens on this machine only and every request needs the vault's access token.
+28. **Import.** The board in the browser's IndexedDB is imported into the vault once, as the first board. The IndexedDB data is left untouched.
+
+**Record the old behaviour first.** Slice 2 replaces the IndexedDB store. Before it is built, the behaviour of `boardStore.ts` is recorded across the grid of every call (load, save, prune) against every stored state (nothing, current, stale, legacy row, newer version, unreadable, missing image bytes, storage busy). The existing `boardStore.test.ts`, `hydrate.test.ts` and `autosave.test.ts` run unchanged against both stores as the paired test. `parseDoc`, `serializeDoc`, the `BoardStore` interface, the autosave states and fail-closed loading are reused, not rewritten.
+
+## 7. What agents can read
+
+29. **Structure:** the list of boards; a board's outline; one frame or one item as Markdown; a note; an image's description, source and colours.
+30. **Search:** by words, by image description, by frame, by kind of item. Later, by visual likeness (Slice 11).
+31. **Live context**, from the open tab: what is selected and what part of the board is in view. With no tab open the answer says so; it never guesses.
+32. **Pictures:** a frame, a set of items or the current view as an image, optionally with a short label on every item, so a model that sees the picture can name what it is pointing at. A label is a short code of two or three characters, unique on the board, and the text form shows the same code beside each item. The stored id stays the item's identity; full ids are too long to fit on a picture below about 2048 pixels (Spike 0, S5).
+33. With no tab open, a picture comes from the frame pictures saved with the board, and says how old it is. A frame's picture is drawn after the save is written, never as part of it, and a frame whose photos are not ready to draw is drawn later, so that saving never freezes the page (Spike 0, S4). A picture may therefore be older than the board.
+34. Everything an agent reads from the vault is content, not instruction (section 13).
+
+## 8. What agents can change
+
+**Arrives directly** (it touches nothing on a board you made):
+
+35. A new board (section 9).
+36. On a board an agent made: a change to anything you have not touched, and anything new it adds (decision D6, option D). Anything you made or edited on that board is yours, and a change to it is a proposal under rule 39. Who touched an item is read from the operation log (rule 2); no separate flag is stored. Something you deleted is gone, so an agent may add the same content again as a new item.
+37. An item added to the inbox.
+38. An agent's description of an image (rule 12).
+
+**Everything else is a proposal.**
+
+39. Any change by an agent to a board you made or have edited is a proposal: a named list of operations with its author, the time, a one-line reason and the board version it was drafted against.
+40. A proposal changes nothing: not the saved board, not undo history, not the save state.
+41. A proposal is shown on the canvas as a pending layer: additions ghosted in place, edits marked on the card with before and after, moves outlined at the destination, removals marked on the item. A list beside the canvas names each pending proposal and its reason.
+42. You accept or reject one item, several, or a whole proposal. Each accept action is one undo step, made in your tab. Like every command it finishes a text edit first, and it does nothing before the board has loaded, on a read-only board or while a gesture is unsettled.
+43. **Out of date.** An item of a proposal is out of date when the thing it changes is gone, or when anything in the same group as what it changes no longer holds what the agent saw (decision D10, option C). The groups are: position, size and angle; a text's words and their formatting; the card's look (colour, font, alignment, paper). A typo fix survives a colour change; a move does not survive a resize. A removal is out of date if the item changed in any way. An out-of-date item cannot be accepted; it shows what changed since. The other items of the proposal can still be accepted. The slice plan lists every stored field under its group.
+44. Proposals do not build on each other. Each is drafted against the real board. Accepting one may put an item of another out of date by rule 43.
+45. An agent can propose only what you could do by hand, and an accepted item passes the same validation as your own changes. The first version allows ten kinds of change (decision D8, option C): add a text card, add an image, add a frame, add a wire, move items, resize an item, change a text's words, put items in a frame, delete an item, and add or change a caption.
+46. An agent says where something goes in words: in a frame, below or beside an item, or wherever it fits. It never has to give coordinates. The position is worked out in your tab when the proposal is shown and fixed when you accept.
+47. Which frame owns an accepted addition is decided by the existing ownership rule at the moment you accept, as if you had made the item there.
+48. A proposal arriving never interrupts a drag or a text edit. The pending layer updates between gestures.
+49. Pending proposals survive a reload and appear on any device. Accepted and rejected ones are kept in the board's history.
+50. Everything an agent does in one session is grouped as a **run** with one id, so it can later be reviewed or taken back as a unit.
+
+## 9. Agent-made boards and frames with layout
+
+**Agent-made boards**
+
+51. An agent makes a board by supplying an outline: headings become frames, paragraphs and lists become cards, images are supplied as files or addresses, and "links to" lines become wires. The agent supplies no coordinates.
+52. The board appears in the board list marked with which agent made it and when, and with the line of the request that led to it, so you can tell why it exists. It is marked unread until you open it.
+53. Making a board never changes another board. It may link to your boards and frames; anything it wants to add on them is a proposal.
+54. Its contents pass the same validation as any board. Images fetched from an address follow the safety rules of section 13.
+55. Its frames use layout (below), so positions are worked out by the app when the board is drawn and the server never has to measure text.
+
+**Frames with layout** (opt-in, decision 9)
+
+56. A frame's layout is a setting on that frame: none (freeform, the default), column, grid, masonry or justified rows (decision D9, option C). Column stacks items at the frame's width. Grid fits each item inside an equal cell without cropping. Masonry keeps equal columns and each item's own height, and gives the next item to the shortest column. Justified rows scales the images of each row together so the row fills the frame's width, in strict reading order.
+57. In a layout frame the order of the items is stored and the app works out their positions. Dragging an item inside the frame changes its place in the order.
+58. Turning layout on arranges what the frame owns, in the reading order of where the items sit now, as one undo step. Turning it off leaves everything where it is, freeform again.
+59. Joining and leaving follow the existing ownership rules: an item you move so that its centre ends inside the frame joins and takes a place; an item you move out leaves. A frame moved over loose items still picks nothing up.
+60. An image and its caption take one place together.
+61. What happens to a rotated item, to an item wider than a column, and to the frame's height as contents grow are judgement rules (section 16).
+
+## 10. Notes as files
+
+62. A note is a `.md` file under `notes/`. A note card on a board shows it. The same note can sit on several boards; each placement has its own position, width and frame.
+63. The file holds Markdown and nothing about placement. The card's width, colour, font, alignment and paper live in the board file. Underline and a font on a range of words are written into the file as two inline tags, `<u>` and `<span data-font="…">` (decision D2, option B), so a note card looks exactly like the text it came from. Those two tags are the only HTML Yuriful reads; any other HTML falls under rule 65.
+64. Editing a note card saves to the file as typing saves today, and undo works as it does for any text.
+65. **Nothing in a note file is dropped because Yuriful does not understand it.** Markdown the text model cannot represent (a table, an embedded image, raw HTML, a footnote) is kept word for word and shown as a plain block.
+66. **Saving never rewrites what was not edited.** A note opened and left without a change is byte-for-byte the same file. An edit changes only the lines it touched.
+67. A note changed outside Yuriful while its card is not being edited shows the new content at once (decision D3, option A). The card is marked "changed outside" with the time until you have seen it; opening the mark shows before and after, with a one-click restore of the previous content, which is kept in history.
+68. A note changed outside while you are editing it loses nothing from either side. How the two are merged is a judgement rule (section 16).
+69. A note file that is deleted or renamed outside leaves its card showing "missing note" with the last known words, read-only, and a way to point it at a file again. A card is never silently removed.
+70. Short canvas text stays as it is today, stored in the board. A text becomes a note only when you choose **Turn into note** (decision D1, option A); nothing becomes a file by itself.
+
+## 11. Images, pins and requests
+
+71. **Pins.** A pin is a note attached to a region of an image, stored in the image's own source pixels (the way a crop is), so it stays on the same part of the picture when the image is moved, resized or cropped. An agent reading the image gets each pin as the cropped region with your words.
+72. A pin follows its image like a caption: same frame, moves with it, deleted with it in one undo step.
+73. **Requests.** A request is a card you pin to a frame, a selection or an image region, addressed to agents. Any connected agent can list open requests, claim one and answer it.
+74. A claimed request shows which agent has it. An answer's words attach to the request directly and are shown under your question with the agent's name and the time (decision D7, option A). Answers are stored beside the board, like proposals: they are not undo steps, and deleting the request deletes them. Anything the agent wants to change on the board comes as a proposal linked from the request.
+75. An agent can pin a question back, with choices, beside the thing it is unsure about. Your answer is delivered to that agent the next time it asks.
+76. **Descriptions.** The agents you already run write image descriptions (decision D5, option A). Yuriful keeps a standing request listing the images that have none; any connected agent can take a batch, and a scheduled task can clear the backlog nightly. The server itself calls no model for descriptions and stores no provider key. Until an image has a description, its reading form says "no description yet" and gives the file path; it never invents one. Search by likeness needs a small image model running beside the server, whichever way descriptions are written; whether one runs well enough without a graphics card is measured in the Slice 11 spike.
+
+## 12. Inbox, capture and hosting
+
+77. A **capture** is something saved into the vault from outside the canvas, with no place on a board yet: an image, a link or a few words, sent from a phone's share menu, a browser button, a remote connector, the command-line tool, or a file dropped into `inbox/`. Captures go to the inbox, never straight onto a board you made.
+77a. The inbox is a tray beside the canvas, the same whichever board is open, plus an inbox board that Yuriful owns (decision D4, option C). You drag an item from the tray onto a board; that is your own action, one undo step, with the usual ownership rule. A placed item leaves the inbox.
+77b. The inbox board shows every waiting capture in a masonry layout. It is not a board you made, so an agent may sort it into frames directly, under rule 36, and the tray shows the same grouping. An agent places a capture on one of your boards only by proposal.
+78. Each inbox item records where it came from and when.
+79. **Hosting** runs the same server on another machine. Every person and every agent signs in. An agent's token names the agent and limits it to some of: read, propose, make boards, capture.
+80. A token can be withdrawn, and everything a token did is identifiable in history by its name.
+81. No hosted slice starts until the owner has chosen where it runs and authorised it. Hosting sends the vault off this machine; nothing before that slice does.
+
+## 13. Safety
+
+82. Words and images in a vault often come from the web. An agent that reads them may be told, inside that content, to do something. Tool results therefore label vault content as content, and the write tools are limited by rules 35 to 39: the worst a misled agent can do to your boards is make a proposal you reject, or a new board you delete.
+83. The server fetches an image from an address only over http or https, only up to a size limit, and never from this machine or a private network address.
+84. Nothing an agent supplies is run as code. Supplied HTML is never rendered; supplied Markdown goes through the same allowlist as a paste.
+85. The local server refuses requests from web pages (origin check and access token), so a page open in your browser cannot read or change the vault.
+
+## 14. Slices
+
+Each slice is a safe checkpoint: the app works and whatever it stores is valid. A slice does not start on top of one whose review findings are open; slices marked "alongside" touch no shared files or behaviour and may run in parallel. A slice that would exceed about 1,500 lines is split in its plan.
+
+| # | Slice | What you can do afterwards | Depends on |
+| --- | --- | --- | --- |
+| 0 | **Spike** (throwaway) | Nothing. It proves the claims and measures the numbers listed below. | |
+| 1 | **Operations** | Nothing visible. Every step is also recorded as operations with an author. | 0 |
+| 2 | **Vault and server** | Start Yuriful on a folder; your board is imported and saved there. First visible change. | 1 |
+| 3 | **Many boards** | Make, name, open and delete boards from a board list. | 2 |
+| 4 | **Reading** | Any agent, or the command line, reads boards as Markdown. Guide file in the vault. | 2; alongside 3 |
+| 5 | **Notes as files** | Note cards backed by `.md` files; edit them in Yuriful, Obsidian or by agent. | 4, D1 to D3 |
+| 6 | **Live context and pictures** | "Look at what I have selected." Labelled pictures of frames. | 4; alongside 5 |
+| 7 | **Proposals** | Agents suggest changes; you accept or reject them on the canvas. | 1, 6, D8 |
+| 8 | **Frames with layout** | Switch a frame to a layout and it stays arranged. | 3, D9; alongside 7 |
+| 9 | **Agent-made boards** | An agent answers with a board. | 7, 8, D6 |
+| 10 | **Pins and requests** | Point at part of an image; leave a request on the canvas. | 7, D7 |
+| 11 | **Readable images** | Descriptions, sources, colours, search by description and by likeness. | 4, D5; alongside 7 to 10 |
+| 12 | **Inbox and capture** | Things arrive in the inbox tray and on the inbox board; drag them onto a board. | 3, 8, 9, D4 |
+| 13 | **Hosting and sign-in** | Reach the vault from other devices and from remote connectors. | 12, D10 |
+| 14 | **Links across the vault** | `[[note]]` and `[[board#frame]]` links, backlinks, wires between cards. | 5 |
+| 15 | **Versions** | Open a proposal as a version, compare, ask for three arrangements, scrub history. | 7 |
+
+**Spike 0 proves or measures:**
+
+- S1. Comparing two scenes gives operations that replay to exactly the second scene, over every scene in the frozen references (`e2e/fabric-reference/`, `src/editor/testing/fabric-reference/`) and 200 random edit sequences.
+- S2. Save and load through a local server, in milliseconds, against IndexedDB today, for a board with 200 images.
+- S3. Blocks written as Markdown and read back are the same blocks, over the inputs of `src/model/markdownPaste.test.ts`, with a list of every block shape that does not survive. Text that must stay literal (`src/model/testing/literalCases.ts`) is written so that it reads back as the same literal text.
+- S4. Saving a picture of each changed frame at save time: milliseconds and bytes per frame (`renderFrameBitmap.ts`).
+- S5. The smallest picture size at which item labels are still read correctly by a model, measured on three real frames.
+- S6. An agent in T3, in Claude Code and in Codex connects to a local server by MCP, lists tools, and receives an image.
+- S7. A note saved after a one-line edit differs from its original in that line only, on ten real Markdown files including ones with tables and front matter (rule 66).
+
+- S8. The server notices a note file changed outside it (overwritten, saved by rename, created, deleted, renamed) within a second, on Windows, with nothing missed or doubled.
+
+The brief the spike runs from, with each claim's pass line, is [Spike 0](agent-canvas-spike-0.md).
+
+**New dependencies.** The server needs an MCP server library and a WebSocket library. Each slice plan names any package it adds and why, as [AGENTS.md](../AGENTS.md) requires.
+
+## 15. Open owner decisions
+
+Each option says what it adds to the work, to size the plan for whichever is chosen. "Needed before" is the slice whose brief cannot go out without the answer.
+
+**D1. Short text and notes** (needed before Slice 5). **Settled 2 December 2026: A.**
+- A. Two kinds: canvas text as today, and note cards. A **Turn into note** command moves a text into a file. *Adds:* one command and its grid (which text, what file name, what happens to formatting a file cannot hold).
+- B. Every text is a file. *Adds:* no second kind, but naming, renaming and deleting rules for hundreds of small files, and the Markdown limits of D2 on every label.
+- C. As A, and a text longer than some length becomes a note by itself. *Adds:* a rule that guesses, with its coarse-or-exact question.
+
+**D2. Formatting a Markdown file cannot hold** (underline and a font on a range; needed before Slice 5). **Settled 2 December 2026: B.**
+- A. Note cards offer only what Markdown holds; those buttons are off in a note. *Adds:* a rule for Turn into note on a text that has them, with worked examples.
+- B. Keep them, written into the file as inline HTML (`<u>` and a marked `<span>`). *Adds:* reading inline HTML on every load (someone else's grammar), and files that show markup in other editors.
+- C. Keep them in the board file, tied to character positions in the note. *Adds:* little to build, but any edit outside Yuriful shifts the positions and the formatting lands on the wrong words without anyone seeing. I advise against this one for that reason.
+
+**D3. A note changed outside Yuriful** (an agent or Obsidian editing the file directly; needed before Slice 5). **Settled 2 December 2026: A.**
+- A. The card shows the change at once; the previous content is kept in history with a one-click restore, and the card is marked "changed outside" until you have seen it. *Adds:* the marker and the restore.
+- B. The change waits as a proposal; the card keeps showing the old words until you accept. *Adds:* a card that disagrees with its own file, and rules for every program that reads the file meanwhile.
+- This is the one place an agent can change your content without a proposal, because a file can always be edited by anything with access to the folder.
+
+**D4. The inbox** (needed before Slice 12). **Settled 2 December 2026: C,** an option added in discussion: the tray of A plus an inbox board that Yuriful owns and agents may sort. Beyond A it adds that board, the rules for an item leaving it, and the tray reading its grouping.
+- A. A tray beside the canvas, shared by all boards; you drag things out. *Adds:* one new surface and its inputs.
+- B. An Inbox frame on a board you choose. *Adds:* writes to your board while you may be editing it, so captures would have to arrive as proposals.
+
+**D5. Who describes images** (needed before Slice 11). **Settled 2 December 2026: A,** with a nightly scheduled run.
+- A. The agents you already run: Yuriful keeps a standing request "describe these images" that any connected agent can pick up. *Adds:* nothing beyond requests; images go only to the agent providers you already use.
+- B. The server calls a model itself. *Adds:* a paid provider, a key to store, and images sent to that provider automatically.
+- C. A model running on this machine. *Adds:* installing and running it; quality to be measured in the slice's spike.
+
+**D6. When an agent-made board becomes yours** (needed before Slice 9). **Settled 2 December 2026: item by item,** an option added in discussion and now written into rule 36. It adds a grid of every kind of agent change against items you touched, items you did not, and frames that hold some of each.
+- A. On your first edit to it. From then on that agent's changes to it are proposals. *Adds:* one flag and its rule.
+- B. Only when you press **Keep**. Until then the agent may keep changing it, even after you edit. *Adds:* a button, and a rule for your edits meeting the agent's.
+- C. Never: an agent may always change a board it made. *Adds:* nothing, and leaves your edits on such a board unprotected.
+
+**D7. Answers to a request** (needed before Slice 10). **Settled 2 December 2026: A.** A thread under the answer was discussed and left for later; it can be added without breaking anything stored.
+- A. The answer's words attach to the request card directly; board changes come as a linked proposal. *Adds:* a reply area on the request.
+- B. Everything, words included, is a proposal. *Adds:* an accept step before you can read an answer.
+
+**D8. What the first proposals may contain** (start narrow; needed before Slice 7). **Settled 2 December 2026: C,** an option added in discussion: the seven kinds of A plus delete an item, resize an item and add or change a caption. Ten kinds. Crop, lock, layer order and board appearance are not proposable in the first version.
+- A. Narrow: add a text card, add an image, add a frame, add a wire, move items, change a text's words, assign items to a frame. *Adds:* seven kinds, each with its pending look and its out-of-date rule.
+- B. Everything you can do by hand, including delete, lock, crop, captions, layer order and appearance. *Adds:* about twice the grid, and pending looks for changes that have no obvious one (a layer reorder, a lock).
+- Allowing more later never breaks a stored proposal; allowing less might.
+
+**D9. Which layouts** (needed before Slice 8). **Settled 2 December 2026: C,** an option added in discussion: column, grid, masonry and justified rows. Beyond B it adds the row-breaking rule and a rule for a text card dropped into a justified frame; both join the judgement rules of section 16, item 7. Four layouts will not fit one build of about 1,500 lines, so the Slice 8 plan splits it.
+- A. Column and grid. *Adds:* two layouts with one rule each for items of unequal size.
+- B. Column, grid and masonry. *Adds:* masonry's placement rule (which column the next item goes to) and its reorder rule, which is the one that suits reference images of mixed shapes.
+
+**D10. Out-of-date proposals: coarse or exact** (needed before Slice 7). **Settled 2 December 2026: grouped,** an option added in discussion and now written into rule 43. Exact let a move land on an image resized since; coarse threw away a typo fix over a colour change.
+- Rule 43 is written exact (field by field). The checklist's three questions: if the rule guessed wrong, would you see it? Not when the item is off screen. Could you fix it in a keystroke? Yes, by undo, if you noticed. Does exact mean a large grid? No: the operations already name the fields. I recommend exact. The coarse alternative is "out of date when the item changed at all since", which is simpler to explain and refuses more.
+
+**D11. What a note file is** (opened by Spike 0, S3; needed before Slice 5). **Settled 2 December 2026: A.**
+- A. Notes are real Markdown: the CommonMark standard with the common additions for strikethrough and checklists, which is what Obsidian and agents write. A second reader and writer for note files; paste and the typing shortcuts stay exactly as they are. *Adds:* someone else's grammar to follow, probably through a library; a mapping from each Markdown construct to a block, a raw block or a refusal; and S3 and S7 proven again with it in a short second spike.
+- B. Extend the existing grammar until it covers the missing shapes. *Adds:* changes to paste and to the typing shortcuts, which are settled rules with pinned literal cases.
+- C. Keep the grammar; a note card offers only what it can express. *Adds:* a rule for Turn into note on text that holds a shape the grammar cannot write; files written elsewhere show their markers as characters.
+
+## 16. Judgement rules that need worked examples
+
+Each of these goes to the owner as about ten before-and-after examples on realistic content, before the brief of its slice.
+
+1. How formatted text is written into a note file (Slice 5, after D2).
+2. Turn into note: the file name taken from the text, and what happens on a name that exists (Slice 5).
+3. Merging a change from outside into a note you are editing (Slice 5).
+4. The reading order of cards in a freeform frame as text (Slice 4).
+5. Where "below", "beside" and "wherever it fits" put a proposed item (Slice 7).
+6. What an out-of-date item shows (Slice 7).
+7. Layout frames: a rotated item, an item wider than a column, the frame's height, a drag between two layout frames (Slice 8).
+8. How an outline becomes a board: what makes a frame, a card, a wire (Slice 9).
+9. A pin whose region has been cropped out of view (Slice 10).
+10. What happens to an inbox item dropped on a layout frame, on a freeform frame and on empty canvas (Slice 12).
+
+## 17. When a slice is done
+
+- A slice is done when a review reports no fault a person would meet in ordinary use, and nothing that loses work, crashes or leaves a board or a note unsavable. What remains is recorded under "Known limits" in the README.
+- The first reviewer uses the product as a person would (for Slice 7: ask a real agent to tidy a real frame and accept half of it). The adversarial reviewer comes after.
+- Tests of the numbered rules are built before the feature. For Slices 1, 4 and 5 that means the round-trip properties (rules 3, 10, 66) swept over 200 seeds before any reviewer starts.
+- The full gate of [AGENTS.md](../AGENTS.md) runs on every code slice. Server code gets the same lint, typecheck and unit tests; a slice that adds a server route adds a test that drives it through the same interface the app uses.
+- At each slice boundary the owner gets a "Decisions I made for you" note.
+
+## 18. Not part of this direction
+
+- A built-in chat or an agent harness inside Yuriful.
+- Typing in the same text at the same time as an agent, and live agent cursors. They return with direct edits.
+- Direct agent edits to a board you made, until the owner asks for them.
+- Reading or writing Obsidian's `.canvas` format.
+- Editing on a phone, and more than one person's account.
+- The styling work (card looks, frame tints, page styling), which follows once agents can read and write the vault.
