@@ -284,7 +284,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     if (m.type === 'agents' && Array.isArray(m.agents)) agents.set({ agents: m.agents.filter((a) => typeof a?.name === 'string' && typeof a.id === 'string') })
     else if (m.type === 'pulse') agents.pulse()
     else if (m.type === 'render-request' && typeof m.requestId === 'string') void draw(m)
-    else if (m.type === 'note-changed' || m.type === 'note-deleted' || m.type === 'note-renamed') opts.tab.onNote?.(m)
+    else if (m.type === 'note-changed' || m.type === 'note-deleted' || m.type === 'note-renamed' || (m.type === 'links-renamed' && typeof m.source === 'string' && Array.isArray(m.changes) && Array.isArray(m.updatedBoards))) opts.tab.onNote?.(m)
     else if (m.type === 'requests' && typeof m.boardFile === 'string') opts.tab.onRequests?.(m.boardFile)
     else if (m.type === 'proposals' && typeof m.boardFile === 'string' && m.boardFile !== '') opts.tab.onProposals?.(m.boardFile)
   }

@@ -25,11 +25,13 @@ import { agentName } from './liveHub.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
+import { boardVersions, BoardVersionsError } from './boardVersions.ts'
 import { inboxAction, inboxImage } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
 import { readAgentBoard } from './agentBoards.ts'
 import { readDraftBody, readOutcomesBody } from './proposals.ts'
 import { findInFolder } from './readingFolder.ts'
+import { wikiIndex } from './wikiIndex.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
 
@@ -239,6 +241,8 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   }
   if (parts.length === 1 && parts[0] === 'vault') {
     if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
+  } else if (parts.length === 1 && parts[0] === 'links') {
+    if (only('GET')) send(res, 200, { ok: true, ...await wikiIndex(vault.folder) })
   } else if (parts[0] === 'inbox' && (parts.length === 1 || (parts.length === 3 && parts[1] === 'image'))) {
     if (parts.length === 3) {
       if (!only('GET')) return void req.resume()
@@ -381,6 +385,19 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
     if (pictureInfo(body)?.type !== type) return send(res, 415, { ok: false, error: 'bad-request', detail: `This is not an ${type} picture.` })
     sendPreviewAnswer(res, await vault.putPreview(name, id, frameId, body, revision))
+  } else if (parts.length === 3 && parts[0] === 'boards' && parts[2] === 'versions') {
+    if (!only('GET')) return
+    const file = boardName(parts[1]!, false)
+    if (!file) return
+    const id = url.searchParams.get('id')
+    if (!id) return send(res, 400, { ok: false, detail: 'Open the board again to see its history.' })
+    try {
+      const versions = await boardVersions(vault, file, id)
+      send(res, 200, { ok: true, ...versions })
+    } catch (e) {
+      if (e instanceof BoardVersionsError) return send(res, e.reason === 'gone' ? 404 : 409, { ok: false, detail: e.message })
+      send(res, 500, { ok: false, detail: 'Could not read the saved changes.' })
+    }
   } else if (parts.length === 3 && parts[0] === 'boards' && parts[2] === 'requests') {
     const file = boardName(parts[1]!, false)
     if (!file) return void req.resume()
@@ -417,7 +434,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (e instanceof TooLarge) return tooLarge(res, 'This save is too large.')
       return send(res, 400, { ok: false, error: 'bad-request', detail: 'A save is JSON.' })
     }
-    sendAnswer(res, await vault.save(name, body))
+    sendAnswer(res, await vault.save(name, body, event => live?.broadcastNote(event)))
   } else if (parts.length >= 3 && parts[0] === 'boards' && ACTIONS.has(parts[parts.length - 1]!)) {
     // `/api/boards/<file>/rename`, `/duplicate` and `/delete` (Slice 3 plan, "Fixed for the tests").
     if (!only('POST')) return

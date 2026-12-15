@@ -6,6 +6,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { noteRename } from '../src/model/wikiIndex.ts'
+import { rewriteWikiMarkdown, type WikiRename } from '../src/model/wikiLinks.ts'
 import { suggestNoteName } from '../src/model/notes/noteNames.ts'
 import { foldCase } from '../src/model/vaultNames.ts'
 import type { CannotWriteAnswer } from '../src/persistence/vaultApi.ts'
@@ -501,58 +503,101 @@ export class NoteStore {
   }
 
   saveNote(relPath: string, content: string, baseRevision: string): Promise<SaveNoteResult> {
-    return this.serial(async (): Promise<SaveNoteResult> => {
-      const check = normalizeNotePath(relPath)
-      if (!check.ok) return check
-      const safe = this.verifyNotePath(check.path, true)
-      if (!safe.ok) return safe.error === 'bad-path' ? safe : { ok: false, error: 'not-found', path: check.path }
+    return this.serial(() => this.saveNoteNow(relPath, content, baseRevision))
+  }
 
-      const currentBytes = await readWaiting(safe.abs, this.waitMs)
-      if (currentBytes === 'busy') return { ok: false, error: 'busy', path: check.path }
-      if (currentBytes === null) return { ok: false, error: 'not-found', path: check.path }
+  private async saveNoteNow(relPath: string, content: string, baseRevision: string): Promise<SaveNoteResult> {
+    const check = normalizeNotePath(relPath)
+    if (!check.ok) return check
+    const safe = this.verifyNotePath(check.path, true)
+    if (!safe.ok) return safe.error === 'bad-path' ? safe : { ok: false, error: 'not-found', path: check.path }
 
-      const currentRev = noteRevision(currentBytes)
-      if (currentRev !== baseRevision) return { ok: false, error: 'conflict', path: check.path, content: currentBytes.toString('utf8'), revision: currentRev }
+    const currentBytes = await readWaiting(safe.abs, this.waitMs)
+    if (currentBytes === 'busy') return { ok: false, error: 'busy', path: check.path }
+    if (currentBytes === null) return { ok: false, error: 'not-found', path: check.path }
 
-      const newBytes = Buffer.from(content, 'utf8')
-      const newRev = noteRevision(newBytes)
-      if (newRev === currentRev) return { ok: true, path: check.path, revision: newRev, modifiedAt: fs.statSync(safe.abs).mtimeMs, size: newBytes.byteLength }
+    const currentRev = noteRevision(currentBytes)
+    if (currentRev !== baseRevision) return { ok: false, error: 'conflict', path: check.path, content: currentBytes.toString('utf8'), revision: currentRev }
 
-      const targetDir = path.dirname(safe.abs)
-      const temp = tempPath(targetDir, this.device)
-      const unchanged = (): boolean | null => {
-        try { const latest = readOrNull(safe.abs); return latest !== null && noteRevision(latest) === baseRevision } catch (e) { if (isHeld(e)) return null; throw e }
+    const newBytes = Buffer.from(content, 'utf8')
+    const newRev = noteRevision(newBytes)
+    if (newRev === currentRev) return { ok: true, path: check.path, revision: newRev, modifiedAt: fs.statSync(safe.abs).mtimeMs, size: newBytes.byteLength }
+
+    const targetDir = path.dirname(safe.abs)
+    const temp = tempPath(targetDir, this.device)
+    const unchanged = (): boolean | null => {
+      try { const latest = readOrNull(safe.abs); return latest !== null && noteRevision(latest) === baseRevision } catch (e) { if (isHeld(e)) return null; throw e }
+    }
+
+    let outcome: 'moved' | 'busy' | 'changed'
+    let recorded = false
+    try {
+      writingIn(targetDir, () => writeFlushed(temp, newBytes))
+      this.recordOwnWrite(check.path, newRev)
+      recorded = true
+      outcome = await replaceWithRetry(temp, safe.abs, this.waitMs, unchanged)
+    } catch (e) {
+      if (recorded) this.clearOwnWrite(check.path)
+      removeQuietly(temp)
+      return this.catchWrite(e, targetDir)
+    }
+
+    if (outcome === 'busy') {
+      this.clearOwnWrite(check.path)
+      removeQuietly(temp)
+      return { ok: false, error: 'busy', path: check.path }
+    }
+    if (outcome === 'changed') {
+      this.clearOwnWrite(check.path)
+      removeQuietly(temp)
+      const latest = await readWaiting(safe.abs, this.waitMs)
+      if (latest === null) return { ok: false, error: 'not-found', path: check.path }
+      if (latest === 'busy') return { ok: false, error: 'busy', path: check.path }
+      return { ok: false, error: 'conflict', path: check.path, content: latest.toString('utf8'), revision: noteRevision(latest) }
+    }
+    flushDir(targetDir)
+    return { ok: true, path: check.path, revision: newRev, modifiedAt: fs.statSync(safe.abs).mtimeMs, size: newBytes.byteLength }
+  }
+
+  /** X2. Keep note saves out of the board update, just as for a note rename. */
+  withFrameLinks(changes: readonly WikiRename[], update: () => Promise<BoardsUpdateResult>) {
+    return this.serial(() => this.withLinksNow(changes, update))
+  }
+
+  /** A failed update puts back only bytes we actually wrote, and only if nobody edited them since. */
+  private async withLinksNow(changes: readonly WikiRename[], update: () => BoardsUpdateResult | Promise<BoardsUpdateResult>): Promise<BoardsUpdateResult> {
+    const root = this.realNotesDir()
+    if (!root || root === 'escape') return update()
+    const done: { path: string; before: string; revision: string }[] = []
+    let complete = false
+    try {
+      for (const { rel } of walkSafeNotesDir(root)) {
+        const file = await this.readNote(rel)
+        if (!file.ok) {
+          if (file.error === 'not-found') continue
+          return { ok: false, error: 'busy', message: `Could not check links in ${rel}.` }
+        }
+        if (!file.content.includes('[[')) continue
+        const after = rewriteWikiMarkdown(file.content, changes)
+        if (after === file.content) continue
+        // A lossy UTF-8 decode must never be written back over the original bytes.
+        if (noteRevision(file.content) !== file.revision) return { ok: false, error: 'cannot-write', message: `Save ${rel} as UTF-8 before renaming.` }
+        const result = await this.saveNoteNow(rel, after, file.revision)
+        if (!result.ok) {
+          if (result.error === 'cannot-write') return { ...result, message: `Could not update links in ${rel}.` }
+          return { ok: false, error: 'busy', message: `${rel} is open or changed while updating links.` }
+        }
+        done.push({ path: rel, before: file.content, revision: result.revision })
       }
-
-      let outcome: 'moved' | 'busy' | 'changed'
-      let recorded = false
-      try {
-        writingIn(targetDir, () => writeFlushed(temp, newBytes))
-        this.recordOwnWrite(check.path, newRev)
-        recorded = true
-        outcome = await replaceWithRetry(temp, safe.abs, this.waitMs, unchanged)
-      } catch (e) {
-        if (recorded) this.clearOwnWrite(check.path)
-        removeQuietly(temp)
-        return this.catchWrite(e, targetDir)
+      const answer = await update()
+      complete = !answer || answer.ok
+      return answer
+    } finally {
+      if (!complete) for (const file of done.reverse()) {
+        const restored = await this.saveNoteNow(file.path, file.before, file.revision).catch(() => null)
+        if (!restored?.ok) console.error('Yuriful could not restore the links in', file.path)
       }
-
-      if (outcome === 'busy') {
-        this.clearOwnWrite(check.path)
-        removeQuietly(temp)
-        return { ok: false, error: 'busy', path: check.path }
-      }
-      if (outcome === 'changed') {
-        this.clearOwnWrite(check.path)
-        removeQuietly(temp)
-        const latest = await readWaiting(safe.abs, this.waitMs)
-        if (latest === null) return { ok: false, error: 'not-found', path: check.path }
-        if (latest === 'busy') return { ok: false, error: 'busy', path: check.path }
-        return { ok: false, error: 'conflict', path: check.path, content: latest.toString('utf8'), revision: noteRevision(latest) }
-      }
-      flushDir(targetDir)
-      return { ok: true, path: check.path, revision: newRev, modifiedAt: fs.statSync(safe.abs).mtimeMs, size: newBytes.byteLength }
-    })
+    }
   }
 
   renameNote(
@@ -656,7 +701,7 @@ export class NoteStore {
 
         let hookOutcome: BoardsUpdateResult
         try {
-          hookOutcome = await onBoardsUpdate(fromCheck.path, toCheck.path)
+          hookOutcome = await this.withLinksNow([noteRename(fromCheck.path, toCheck.path)], () => onBoardsUpdate(fromCheck.path, toCheck.path))
         } catch (e) {
           await rollbackRename()
           const message = e instanceof Error ? e.message : String(e)

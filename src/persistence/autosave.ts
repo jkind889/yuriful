@@ -71,6 +71,8 @@ export class Autosaver {
   private token: RevisionToken = ABSENT
   private timer: unknown = null
   private inFlight: Promise<void> | null = null
+  private following: Promise<void> | null = null
+  private renameConflict: BoardConflictError | null = null
   /** Something changed after the in-flight save snapshot was taken. */
   private changedWhileSaving = false
   private disabled = false
@@ -129,6 +131,36 @@ export class Autosaver {
     if (board) this.base = { board, revision: token }
     else this.base = token.kind === 'absent' ? { board: { title: DEFAULT_TITLE, frames: [], objects: [] }, revision: token } : null
     this.setStatus(token.kind === 'absent' ? { kind: 'new' } : { kind: 'saved', at: this.now() })
+  }
+
+  /** X2. Keep the next edit behind the revision check for a rename on another board.
+   * The user can keep editing in the meantime. Reads queue behind any earlier save or rename. */
+  async follow(read: () => Promise<RevisionToken | null> | undefined, change: (board: BoardState) => BoardState) {
+    let retry = false
+    const before = this.following ?? this.inFlight
+    const taking = async () => {
+      if (before) await before
+      if (this.disposed || this.disabled || !this.armed) return
+      const token = await read()?.catch(() => null)
+      const adopted = token && this.adopt(token, change)
+      if (adopted && this.renameConflict) {
+        // The store verified that the entire difference was this rename. Snapshot the
+        // latest local edits against the adopted board once the rename queue drains.
+        this.renameConflict = null
+        this.markDirty()
+        retry = true
+      } else if (this.renameConflict && !this.disposed && !this.disabled) {
+        this.reportConflict(this.renameConflict)
+        this.renameConflict = null
+      }
+    }
+    const current = this.following = taking()
+    try {
+      await current
+    } finally {
+      if (this.following === current) this.following = null
+    }
+    if (retry) await this.flush()
   }
 
   /**
@@ -219,6 +251,7 @@ export class Autosaver {
 
   private save(automatic = false): Promise<void> {
     if (!this.armed || this.disabled) return Promise.resolve()
+    if (this.following) return this.following.then(() => this.save(automatic))
     if (this.inFlight) return this.inFlight
     this.inFlight = this.run(automatic).finally(() => {
       this.inFlight = null
@@ -270,6 +303,12 @@ export class Autosaver {
     }
   }
 
+  private reportConflict(e: BoardConflictError | BoardDeletedError | NewerBoardError) {
+    const message = e instanceof BoardDeletedError ? e.message : e instanceof NewerBoardError ? NEWER_BUILD_MESSAGE : e.outside ? OUTSIDE_CHANGE_MESSAGE : CONFLICT_MESSAGE
+    this.disable(message)
+    this.opts.onConflict?.(message)
+  }
+
   /** `automatic`: a try of rule 29 made by itself, which keeps "Can’t reach Yuriful" showing while it runs. */
   private async run(automatic = false): Promise<void> {
     this.changedWhileSaving = false
@@ -294,11 +333,10 @@ export class Autosaver {
     } catch (e) {
       if (this.disabled || this.disposed) return // switched off while the save was in flight; its reason stays visible
       if (e instanceof BoardConflictError || e instanceof NewerBoardError || e instanceof BoardDeletedError) {
-        // Never overwrite, never retry: what is stored now is the truth, and it is not ours.
-        // B32: a board deleted into this computer's bin says so, and how to get it back.
-        const message = e instanceof BoardDeletedError ? e.message : e instanceof NewerBoardError ? NEWER_BUILD_MESSAGE : e.outside ? OUTSIDE_CHANGE_MESSAGE : CONFLICT_MESSAGE
-        this.disable(message)
-        this.opts.onConflict?.(message)
+        // A link rename can win the lock while this save is on its way. Its verification
+        // waits on this very save. Keep the unsaved status until it can decide the conflict.
+        if (e instanceof BoardConflictError && this.following) this.renameConflict = e
+        else this.reportConflict(e)
         return
       }
       // Everything else (quota, missing image bytes, storage held by another tab) wrote

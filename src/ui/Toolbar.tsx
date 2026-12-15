@@ -40,7 +40,7 @@ export function Toolbar({ editor, state, onAddImage }: { editor: Editor; state: 
         <FrameIcon />
       </IconButton>
       <IconButton
-        label="Wire frames"
+        label="Wire frames or cards"
         shortcut="W"
         keys="W"
         tipSide="right"

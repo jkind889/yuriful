@@ -1,0 +1,222 @@
+.versions-toggle { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.versions-toggle svg { flex: none; }
+.proposal-head .view-version { margin-left: auto; padding: 2px 4px; font-size: 12px; white-space: nowrap; }
+.versions {
+  width: min(1560px, 96vw);
+  height: min(1180px, 94dvh);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 12px 48px #10193033;
+  color: var(--text);
+  overflow: hidden;
+}
+.versions[open] { display: flex; flex-direction: column; }
+.versions::backdrop { background: rgb(21 27 45 / .45); }
+.versions button:disabled { opacity: .5; cursor: default; }
+.versions-bar, .versions-heading, .versions-tools, .versions-switch, .versions-viewbar,
+.versions-viewbar label, .versions-zoom, .versions-footer, .version-history, .versions-request footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.versions-bar { padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.versions-heading, .versions-tools { flex: 1; min-width: 0; }
+.versions-heading h2 { flex: none; margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -.02em; }
+.versions-heading span, .version-pane header :is(strong, span) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.versions-heading span { color: var(--muted); border-left: 1px solid var(--border); padding-left: 12px; }
+.versions-tools { justify-content: flex-end; }
+.versions-tools .secondary-btn { white-space: nowrap; color: var(--accent-strong); padding: 0 12px; }
+.versions-switch { background: var(--bg); padding: 3px; gap: 2px; border-radius: 9px; }
+.versions-switch button {
+  height: 30px;
+  padding: 0 16px;
+  color: var(--muted);
+  font-weight: 550;
+  border-radius: 6px;
+  border: 0;
+  background: none;
+}
+.versions-switch button:hover { color: var(--text); }
+.versions-switch button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 1px 3px #111c3a22;
+}
+.versions-switch span { margin-left: 6px; color: var(--accent-strong); font-variant-numeric: tabular-nums; }
+.versions-viewbar { min-height: 49px; padding: 8px 21px; font-size: 12px; }
+.versions-viewbar label { gap: 6px; cursor: pointer; }
+.versions-viewbar input { margin: 0; accent-color: var(--accent-strong); }
+.versions select {
+  font: inherit;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 22px 5px 9px;
+  max-width: min(36vw, 320px);
+  background: var(--surface);
+}
+.versions-zoom { gap: 1px; margin-left: auto; }
+.versions-zoom button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 30px;
+  height: 28px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font-variant-numeric: tabular-nums;
+}
+.versions-zoom button:nth-child(2) { width: 42px; }
+.versions-zoom button:enabled:hover { background: var(--bg); }
+.versions-zoom svg { width: 16px; height: 16px; }
+.versions-stage {
+  flex: 1;
+  display: flex;
+  gap: 12px;
+  padding: 0 18px 12px;
+  min-height: 0;
+}
+.version-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.version-pane header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 39px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.version-pane header strong { font-weight: 600; }
+.version-pane header span { flex-shrink: 0; max-width: 40%; margin-left: auto; font-size: 12px; color: var(--muted); }
+.version-sheet, .versions-empty {
+  flex: 1;
+  display: grid;
+  position: relative;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--muted);
+}
+.versions-empty { padding: 0 20px; text-align: center; }
+.version-sheet.can-pan { touch-action: none; cursor: grab; }
+.version-sheet.can-pan:active { cursor: grabbing; }
+.version-picture { position: absolute; inset: 0; pointer-events: none; container-type: size; }
+.version-paper { position: absolute; inset: 0; }
+.version-picture canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.version-drawing {
+  position: relative;
+  max-width: 82%;
+  background: var(--surface);
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  text-align: center;
+}
+.version-picture:has(canvas) + .version-drawing { position: absolute; left: 12px; bottom: 12px; }
+.versions-strip {
+  display: flex;
+  overflow: auto hidden;
+  gap: 10px;
+  flex: none;
+  padding: 2px 18px 14px;
+  scrollbar-width: thin;
+}
+.versions-strip:empty { display: none; }
+.versions-strip button {
+  flex: 0 0 242px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-radius: 8px;
+  padding: 7px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.versions-strip button:hover { border-color: var(--accent); }
+.versions-strip button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-strong);
+  box-shadow: inset 0 0 0 .5px var(--accent-strong);
+}
+.versions-strip button:focus-visible { outline-offset: -3px; }
+.versions-strip .version-sheet { flex: 0 0 88px; height: 62px; border-radius: 4px; border: 1px solid #20284513; }
+.versions-strip button > span { min-width: 0; }
+.versions-strip strong {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.versions-strip small { display: block; margin-top: 4px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.versions-footer, .version-history { min-height: 60px; padding: 10px 20px; border-top: 1px solid var(--border); }
+.versions-footer { justify-content: space-between; }
+.versions-footer [role="status"] { max-height: 50px; overflow: auto; overflow-wrap: anywhere; }
+.versions-footer span, .version-history span { color: var(--muted); }
+.versions-footer button { flex: none; }
+.version-history > div { display: grid; min-width: 130px; font-variant-numeric: tabular-nums; }
+.version-history strong { font-weight: 600; }
+.version-history span { font-size: 12px; }
+.version-history input { flex: 1; min-width: 0; cursor: ew-resize; accent-color: var(--accent-strong); }
+.version-history .icon-btn { font-size: 22px; line-height: 1; }
+.versions.is-asking { width: min(424px, 94vw); height: auto; max-height: 94dvh; overflow-y: auto; }
+.versions.is-asking .versions-heading { flex: 1 0 auto; }
+.versions-request { display: grid; gap: 16px; padding: 18px; }
+.versions-request p { margin: 0; color: var(--muted); line-height: 1.5; }
+.versions-request label { font-weight: 550; }
+.versions-request select { margin-left: 12px; }
+.versions-request label span { color: var(--muted); font-weight: 400; }
+.versions-request textarea {
+  margin-top: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  display: block;
+  width: 100%;
+  padding: 10px;
+  resize: vertical;
+  font: 400 14px/1.45 var(--font);
+  color: inherit;
+}
+.versions-request footer { justify-content: flex-end; }
+.versions-request [role="alert"] { color: var(--danger); }
+@media (max-width: 1020px) {
+  .versions-ask { font-size: 12px; }
+  .versions-bar, .versions-tools { gap: 6px; }
+  .versions-bar { padding-inline: 12px; }
+  .versions-heading span { display: none; }
+  .versions-switch button { padding-inline: 10px; }
+}
+@media (max-width: 840px) {
+  .versions-heading, .versions-tools { flex: auto; }
+  .versions-stage { padding-inline: 10px; gap: 6px; }
+}
+@media (max-height: 640px) {
+  .versions-bar, .versions-viewbar, .versions-footer, .version-history { min-height: 40px; padding-block: 5px; }
+  .versions-strip { padding: 2px 10px 6px; }
+  .versions-strip button { flex-basis: min(242px, calc((94vw - 40px) / 3)); min-width: 192px; }
+  .versions-strip .version-sheet { height: 44px; flex-basis: 68px; }
+  .version-pane header { min-height: 28px; padding-block: 4px; }
+}

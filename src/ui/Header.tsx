@@ -53,7 +53,7 @@ function AgentStatus({ live }: { live: LiveAgents }) {
   const shown = describeAgents(state.agents)
   if (!shown) return null
   return (
-    <div className="agent-status" role="status" title={shown.title}>
+    <div className="agent-status" role="status" title={shown.title ?? shown.label}>
       <span key={state.pulses} className={`agent-dot${state.pulsing ? ' is-pulse' : ''}`} aria-hidden="true" />
       <span>{shown.label}</span>
     </div>
@@ -109,6 +109,7 @@ export function Header({
   proposals = null,
   proposalsButton,
   inbox,
+  versions,
 }: {
   editor: Editor | null
   nameNew?: boolean
@@ -117,6 +118,7 @@ export function Header({
   waiting?: BoardsWaiting | null
   proposals?: ProposalsToggle | null
   inbox?: { open: boolean; toggle: () => void }
+  versions?: () => void
   proposalsButton?: RefObject<HTMLButtonElement | null>
 }) {
   const state = useEditorState(editor)
@@ -158,6 +160,12 @@ export function Header({
         {editor && state?.ready && <FrameNavigator editor={editor} state={state} />}
         {editor && state?.ready && <FrameTour editor={editor} state={state} />}
         {boardMenu && inbox && <button type="button" className={'text-btn inbox-toggle' + (inbox.open ? ' on' : '')} aria-expanded={inbox.open} onClick={inbox.toggle}>Inbox</button>}
+        {boardMenu && versions && <button type="button" className="text-btn versions-toggle" onClick={() => versions()}
+          disabled={!state?.ready || state.gesturing || state.cropping} aria-label="Versions" aria-haspopup="dialog" title="Versions">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2 3v5h5M2.5 8a7.6 7.6 0 1 1 .8 6M10 6v4l3 2"/>
+          </svg><span>Versions</span>
+        </button>}
       </div>
       <div className="title-field">
         <input
@@ -182,7 +190,7 @@ export function Header({
         {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}
         <CanvasOptionsMenu editor={editor} />
         {agents && <AgentStatus live={agents} />}
-        <div className={`save-status tone-${status.tone}`} role="status" aria-live="polite" title={status.detail}>
+        <div className={`save-status tone-${status.tone}`} role="status" aria-live="polite" title={status.detail ?? status.label}>
           <span className="save-dot" aria-hidden="true" />
           <span>{status.label}</span>
         </div>

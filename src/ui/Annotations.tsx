@@ -6,6 +6,8 @@ import { sourceToScene, uncroppedPlacement } from '../model/crop.ts'
 import type { ImagePin, ImageRecord, CropRect, Viewport } from '../model/types.ts'
 import type { RequestTarget } from '../model/requests.ts'
 import { screenToScene, type Point } from '../model/viewport.ts'
+import { usePendingProposals } from './ProposalPanel.tsx'
+import { Versions } from './Versions.tsx'
 import { Conversation, targetBox, useRequests, type RequestBoard } from './RequestCards.tsx'
 import './annotations.css'
 
@@ -108,9 +110,10 @@ export function Annotations({ ref, editor, board, state }: {
   const [mark, setMark] = useState<{ start: Point; region: CropRect | null } | null>(null)
   const [hover, setHover] = useState<{ image: string; pin: string } | null>(null)
   const { cards, save, error, retry } = useRequests(board)
+  const pending = usePendingProposals(cards.some(c => c.answer?.proposal || c.answer?.arrangements) ? editor : null)
   const picking = !!draft && draft.mode !== 'request' && !draft.target.region
   const blocked = !canDecideIn(state)
-  const view = editor.annotationView(!!board && (cards.length > 0 || !!draft), draft?.target.ids[0])
+  const view = editor.annotationView(!!board && (cards.length > 0 || !!draft || !!board.versions), draft?.target.ids[0])
   const { vp, images } = view
   const following = images.size > 0 || cards.length > 0
   useLayoutEffect(() => following ? editor.watchAnnotations(paint) : undefined, [editor, following])
@@ -152,8 +155,12 @@ export function Annotations({ ref, editor, board, state }: {
       if (ok) close()
       return
     }
+    if (await post(target, words)) close()
+  }
+
+  const post = async (target: RequestTarget, words: string, arrangements = false) => {
     const box = targetBox(target, view)
-    if (!box) return
+    if (!box || blocked) return false
     const width = 240 * Math.min(1.5, Math.max(.45, vp.zoom))
     const right = box.right * vp.zoom + vp.panX + 32
     const left = box.left * vp.zoom + vp.panX - width - 32
@@ -163,7 +170,7 @@ export function Annotations({ ref, editor, board, state }: {
     // Some older boards have no stored image dimensions until their next edit.
     const marked = target.region && selected?.sourceWidth && selected.sourceHeight
       ? { ...target, source: { width:selected.sourceWidth, height:selected.sourceHeight } } : target
-    if (await save({ action: 'create', words, target:marked, ...screenToScene(vp, {x, y}) })) close()
+    return save({ action: 'create', words, target: marked, ...(arrangements && { arrangements: true }), ...screenToScene(vp, { x, y }) })
   }
 
   const active = hover && images.get(hover.image)
@@ -174,6 +181,8 @@ export function Annotations({ ref, editor, board, state }: {
     setDraft({mode:'pin', target:{ ids:[image.id], region:pin.region }, pinId:pin.id, words:pin.words, asset:image.assetId})
   }
   return <>
+    {board?.versions && <Versions key={board.id} editor={editor} board={board} initial={board.versions} state={state}
+      error={error} ask={(ids, words) => post({ ids }, words, true)} />}
     {choices && <PinChoices pins={choices} open={openPin} close={() => setChoices(null)} />}
     {!state.cropping && <div className="annotation-layer">
       {active && visible && <svg aria-hidden="true" className="pin-region">
@@ -193,7 +202,8 @@ export function Annotations({ ref, editor, board, state }: {
         </button>
       })}
       {board && cards.map(card => <Conversation key={card.id} card={card} view={view} save={save} disabled={blocked}
-        pending={editor.pendingProposals().some(p => p.proposal.id === card.answer?.proposal)} openProposal={board.openProposal} />)}
+        pending={pending.some(p => p.proposal.id === card.answer?.proposal || card.answer?.arrangements?.includes(p.proposal.id))}
+        openProposal={board.openProposal} openVersions={board.openVersions} />)}
     </div>}
     {error && !draft && <div className="annotation-error" role="status">{error} <button className="text-btn" onClick={retry}>Retry</button></div>}
     {picking && selected && draft && <div className="pin-picker" data-testid="pin-picker"

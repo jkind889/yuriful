@@ -8,6 +8,7 @@ import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
 import {
   quickBoardSaves,
+  settleEditFocus,
   SELECT_ALL,
   waitAutosaveQuiet,
   drag,
@@ -69,6 +70,7 @@ const byId = (doc: StoredBoard, id: string) => {
 /** Enters editing of the text under `p` and puts the caret after `n` characters (graphemes). */
 async function caretAt(page: Page, p: { x: number; y: number }, n: number) {
   await page.mouse.dblclick(p.x, p.y)
+  await settleEditFocus(page)
   await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('ArrowLeft')
   for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight')

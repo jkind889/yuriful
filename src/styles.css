@@ -82,6 +82,39 @@ button:disabled {
   position: relative;
   z-index: 2;
 }
+/* Folder tools need room for the board name, agent and save status together. */
+.header:has(.inbox-toggle) {
+  grid-template-columns: minmax(max-content, 1fr) minmax(90px, 320px) minmax(max-content, 1fr);
+}
+.header:has(.inbox-toggle) :is(.text-btn, .save-status) {
+  white-space: nowrap;
+}
+.header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
+  max-width: min(12vw, 152px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1120px) {
+  .header:has(.inbox-toggle) {
+    grid-template-columns: max-content minmax(90px, 1fr) max-content;
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .header:has(.inbox-toggle) .text-btn { padding-inline: 6px; }
+  .header:has(.inbox-toggle) .save-area { gap: 6px; }
+  .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child { max-width: 96px; }
+}
+@media (max-width: 1024px) {
+  .app:has(.inbox-toggle) { --header-h: 80px; }
+  .header:has(.inbox-toggle) {
+    grid-template-columns: max-content 1fr;
+    row-gap: 0;
+    padding-block: 4px;
+  }
+  .header:has(.inbox-toggle) .save-area { grid-column: 1 / -1; justify-self: stretch; }
+  .header:has(.inbox-toggle) .save-status { margin-left: auto; }
+  .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child { max-width: 144px; }
+}
 .wordmark {
   font-size: 15px;
   font-weight: 650;
@@ -2694,4 +2727,134 @@ button.note-pill {
 }
 .proposal-btn[aria-disabled='true']:hover {
   background: var(--surface);
+}
+
+/* ---- links across the vault (Slice 14) ---- */
+/* A [[link]] written on a card: the frame link's accent underline, drawn as a highlight over the static
+   words so nothing on the card moves; a note or frame that is not there is dimmer, its line dotted. */
+::highlight(yp-wiki) {
+  text-decoration-line: underline;
+  text-decoration-color: #6c7bf2;
+  text-decoration-thickness: max(1px, 0.05em);
+  text-underline-offset: 0.1em;
+}
+::highlight(yp-wiki-missing) {
+  color: color-mix(in srgb, #8b92a6 80%, #6c7bf2);
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: color-mix(in srgb, #6c7bf2 55%, transparent);
+  text-decoration-thickness: max(1px, 0.05em);
+  text-underline-offset: 0.1em;
+}
+/* Linked from: one row per note or card, its board on the right when it is elsewhere */
+.linked-from {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.linked-list,
+.linked-boards,
+.wiki-choice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.linked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.linked-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+a.linked-entry:hover,
+button.linked-entry:hover {
+  background: var(--accent-soft);
+}
+.linked-entry:focus-visible,
+.linked-boards a:focus-visible,
+.wiki-choice-board:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.linked-unplaced {
+  cursor: default;
+}
+.linked-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.linked-where {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.linked-add {
+  flex: none;
+  font-size: 11px;
+}
+.linked-boards {
+  margin: 0 0 4px 14px;
+  border-left: 1px solid var(--border);
+}
+.linked-boards a,
+.wiki-choice-board {
+  display: block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.linked-boards a:hover,
+.wiki-choice-board:hover {
+  background: var(--accent-soft);
+}
+/* The short choice beside a followed link: the boards a note is on, or Add note here */
+.overlays > .wiki-choice {
+  z-index: 30;
+  min-width: 160px;
+  max-width: 260px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wiki-choice-title {
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wiki-choice-message {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 12px;
+  color: var(--muted);
 }

@@ -393,28 +393,6 @@
   }
 }
 
-/* Let the title give up space before a header button has to wrap. */
-@media (max-width: 1120px) {
-  .header:has(.inbox-toggle) {
-    grid-template-columns: max-content minmax(90px, 1fr) max-content;
-    gap: 8px;
-    padding-inline: 10px;
-  }
-  .header:has(.inbox-toggle) .text-btn {
-    padding-inline: 6px;
-    white-space: nowrap;
-  }
-  .header:has(.inbox-toggle) .save-area {
-    gap: 6px;
-  }
-  .header:has(.inbox-toggle) .save-status > span:last-child,
-  .header:has(.inbox-toggle) .agent-status > span:last-child {
-    white-space: nowrap;
-    max-width: clamp(46px, 12vw, 122px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
 
 .inbox-recovery {
   display: flex;

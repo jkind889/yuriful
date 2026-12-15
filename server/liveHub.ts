@@ -52,10 +52,7 @@ export interface LiveHubOptions {
  * note that appeared. `note-renamed`: `updatedBoards` names the board files whose cards Yuriful made
  * follow (an in-app rename only; after a rename outside, cards keep the old name and show it missing).
  */
-export type LiveNoteMessage =
-  | { type: 'note-changed'; path: string; revision: string; content: string; mtimeMs: number }
-  | { type: 'note-deleted'; path: string }
-  | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
+export type LiveNoteMessage = import('../src/persistence/vaultApi.ts').LiveNoteMessage
 
 /** The message every tab hears for a change the watcher of `notes/` saw outside Yuriful. */
 export function noteMessageOf(event: NoteWatchEvent): LiveNoteMessage {

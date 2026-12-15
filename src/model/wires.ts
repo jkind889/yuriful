@@ -1,6 +1,7 @@
 import type { Box } from './frames.ts'
 import { containsPoint } from './frames.ts'
-import type { FrameEdge, FrameWireRecord } from './types.ts'
+import { plainTextOf } from './textDoc.ts'
+import type { FrameEdge, FrameWireRecord, ObjectRecord } from './types.ts'
 import type { Point } from './viewport.ts'
 
 export const FRAME_EDGES: readonly FrameEdge[] = ['top', 'right', 'bottom', 'left']
@@ -214,14 +215,64 @@ export function sameWireEndpoints(a: WireEndpoints, b: WireEndpoints): boolean {
   return a.fromFrameId === b.fromFrameId && a.fromEdge === b.fromEdge && a.toFrameId === b.toFrameId && a.toEdge === b.toEdge
 }
 
-/** Keeps only valid wires whose endpoints exist in `frameIds`, with no self-wires or exact duplicates. */
-export function pruneWires(wires: readonly FrameWireRecord[], frameIds: ReadonlySet<string>): FrameWireRecord[] {
+const NO_IDS: ReadonlySet<string> = new Set()
+
+/**
+ * What a wire joins (agent canvas spec X3): two frames, two cards (pictures or texts, note cards
+ * included), or nothing it may join. The stored ids `fromFrameId` and `toFrameId` name the two ends
+ * whichever they are: both must be frames, or both cards. A frame and a card are never joined, and
+ * nothing is joined to itself.
+ */
+export function wireJoins(w: WireEndpoints, frameIds: ReadonlySet<string>, cardIds: ReadonlySet<string> = NO_IDS): 'frames' | 'cards' | null {
+  if (w.fromFrameId === w.toFrameId) return null
+  if (frameIds.has(w.fromFrameId) && frameIds.has(w.toFrameId)) return 'frames'
+  if (cardIds.has(w.fromFrameId) && cardIds.has(w.toFrameId)) return 'cards'
+  return null
+}
+
+/**
+ * Keeps only valid wires: both ends frames in `frameIds` or both cards in `cardIds` (X3), with no
+ * self-wires or exact duplicates.
+ */
+export function pruneWires(wires: readonly FrameWireRecord[], frameIds: ReadonlySet<string>, cardIds: ReadonlySet<string> = NO_IDS): FrameWireRecord[] {
   const out: FrameWireRecord[] = []
   for (const w of wires) {
-    if (w.fromFrameId === w.toFrameId) continue
-    if (!frameIds.has(w.fromFrameId) || !frameIds.has(w.toFrameId)) continue
+    if (wireJoins(w, frameIds, cardIds) === null) continue
     if (out.some((existing) => sameWireEndpoints(existing, w))) continue
     out.push(w)
   }
   return out
+}
+
+/** The wires that stay when the records `gone` leave the board: a wire goes with either of its ends (X3). */
+export function wiresWithout(wires: readonly FrameWireRecord[], gone: ReadonlySet<string>): FrameWireRecord[] {
+  return wires.filter((w) => !gone.has(w.fromFrameId) && !gone.has(w.toFrameId))
+}
+
+/** Longest card name a wire's end is given before it is shortened with an ellipsis. */
+const CARD_NAME_CHARS = 48
+
+/**
+ * The name a card goes by at the end of a wire (X3): a note card by its note's name, a text by its first
+ * line of words, a picture by `pictureName` (its caption or file, when the caller knows one), else
+ * "Picture". A blank text is "Text".
+ */
+export function cardNameOf(card: ObjectRecord, pictureName?: string): string {
+  const shorten = (s: string) => (s.length > CARD_NAME_CHARS ? `${s.slice(0, CARD_NAME_CHARS - 1).trimEnd()}…` : s)
+  if (card.type === 'image') {
+    const named = pictureName?.trim() || card.agentDescription?.trim()
+    return named ? shorten(firstLineOf(named) || named) : 'Picture'
+  }
+  if (card.noteFile !== undefined) {
+    const base = card.noteFile.split('/').pop() ?? card.noteFile
+    const name = base.replace(/\.md$/i, '')
+    if (name.trim() !== '') return shorten(name)
+  }
+  const line = firstLineOf(card.blocks ? plainTextOf(card.blocks) : card.text)
+  return line === '' ? 'Text' : shorten(line)
+}
+
+/** The first line of `words` that has any, trimmed; '' when none has. */
+export function firstLineOf(words: string): string {
+  return words.split(/\r\n|\r|\n/).map((l) => l.trim()).find((l) => l !== '') ?? ''
 }

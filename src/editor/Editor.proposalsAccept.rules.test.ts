@@ -57,6 +57,36 @@ async function open(opts: Parameters<typeof setupProposalEditor>[1] = {}) {
 }
 
 describe('T33, A22: acceptProposal guards and finishing a text edit', () => {
+  it('Versions refuses to accept an old view after the board or proposal changes, then uses the ids shown on refresh', async () => {
+    const doc = makeMoodboardDoc()
+    const p = buildProposal(doc, [
+      { kind: 'add-text', words: 'A new credit' },
+      { kind: 'add-text', words: 'A second credit' },
+    ], { id: 'p-version' })
+    const { editor, getDoc, fakeProposals } = await open({ doc, proposals: [p] })
+    const show = async () => (await editor.previewProposal(p.id, editor.versionBoard()))!
+    const first = await show()
+    expect(first.plan.result?.applied).toEqual([1, 2])
+    expect(editor.getState().canUndo).toBe(false)
+    editor.setTitle('Revised title')
+    const changed = getDoc()
+    expect((await editor.acceptProposal(p.id, undefined, first)).applied).toEqual([])
+    expect(fakeProposals.decideCalls).toHaveLength(0)
+
+    const next = await show()
+    await editor.rejectProposal(p.id, [2])
+    expect((await editor.acceptProposal(p.id, undefined, next)).applied).toEqual([])
+    expect(getDoc()).toEqual(changed)
+    expect(fakeProposals.decideCalls).toHaveLength(1)
+
+    const refreshed = await show()
+    const made = refreshed.plan.result!.made[0]!
+    expect((await editor.acceptProposal(p.id, undefined, refreshed)).applied).toEqual([1])
+    expect(getDoc().objects.find(o => o.id === made.id)).toMatchObject({ text: 'A new credit' })
+    editor.undo()
+    expect(getDoc().objects).toEqual(changed.objects)
+  })
+
   it('T33, A22: does nothing before load, on a read-only board, mid-gesture and mid-crop (no change, no undo step, nothing sent)', async () => {
     const doc = makeMoodboardDoc()
     const p = buildProposal(doc, [{ kind: 'add-text', words: 'Guarded addition' }], { id: 'p-guard' })

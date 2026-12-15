@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode } from 'react'
 import type { BlockKind, Editor, FrameLayoutInfo, RowSizeChoice, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
 import type { ArrangedLayout } from '../editor/frameArrange.ts'
 import { FONT_STACKS } from '../editor/fonts.ts'
@@ -628,7 +628,7 @@ function LayoutPanel({ editor, layout }: { editor: Editor; layout: NonNullable<S
   )
 }
 
-export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false }: {
+export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false, linkedFrom = null }: {
   editor: Editor
   selection: SelectionInfo
   cropping: boolean
@@ -641,6 +641,8 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
   /** Only on a saved folder board with one image selected. */
   onDetails?: () => void
   detailsOpen?: boolean
+  /** Slice 14 (X5): what links to the one selected card, on a saved folder board (see `useVaultLinks`). */
+  linkedFrom?: ReactNode
 }) {
   const sizeId = useId()
   const isFrame = selection.kind === 'frame'
@@ -726,6 +728,7 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
       )}
 
       {selection.kind === 'text' && selection.note && <NotePanel editor={editor} note={selection.note} />}
+      {linkedFrom}
 
       {selection.kind === 'text' && selection.text && selection.textBlocks && (
         <TextPanel

@@ -157,6 +157,11 @@ const ARGUMENTS = {
     what: 'the id of a proposal you made with propose_changes for this request',
     schema: 'The id of a proposal you made with propose_changes for this request, which the request then links to. Leave it out to answer in words only.',
   },
+  arrangements: {
+    type: 'array',
+    what: 'a list of the ids of three open proposals you made with propose_changes for this request',
+    schema: 'For a request for three arrangements, give the ids of three distinct open proposals you made on this board. Omit proposal.',
+  },
   items: {
     type: 'array',
     what: 'a list of the ids or label codes of the frames and cards you ask about',
@@ -231,7 +236,7 @@ interface ToolSpec {
 const str = (v: Given[ArgName]) => v as string
 
 /** The arguments that are lists of strings; every other list holds objects. */
-const STRING_LISTS: ReadonlySet<ArgName> = new Set(['items', 'choices'])
+const STRING_LISTS: ReadonlySet<ArgName> = new Set(['items', 'choices', 'arrangements'])
 
 /** The wording of an inbox item's id in the inbox tools. */
 const INBOX_ID = { what: 'an inbox item’s id, as list_inbox gives it', schema: 'The inbox item’s id, as list_inbox gives it.' }
@@ -350,13 +355,17 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'answer_request',
-    lead: 'Answers a request in words. Your words are kept beside the board, not on it, and shown directly under the owner’s request with your name and the time: the saved board stays unchanged. Anything you want to change on the board goes in a proposal of its own: make it with propose_changes first and give its id as proposal, so the request links to it; the owner accepts or rejects each change there. Needs Yuriful running on the folder.',
+    lead: 'Shows your reply under the owner’s request with your name and the time. The saved board stays unchanged. To suggest a change, use propose_changes first and link its id as proposal. For a request for three arrangements, make three separate proposals on this board and give their ids in order as arrangements. The owner decides which changes to accept. Needs Yuriful running on the folder.',
     args: ['board', 'id', 'words'],
-    optional: ['proposal'],
+    optional: ['proposal', 'arrangements'],
     readOnly: false,
     openWorld: false,
+    check: (g) => (g.proposal !== undefined && g.arrangements !== undefined ? 'Choose either “proposal” or “arrangements” for answer_request.' : null),
     proposal: (folder, g, context) =>
-      agentRequest(folder, { action: 'answer', board: str(g.board), id: str(g.id), words: str(g.words), ...(g.proposal !== undefined && { proposal: str(g.proposal) }) }, context),
+      agentRequest(folder, {
+        action: 'answer', board: str(g.board), id: str(g.id), words: str(g.words),
+        ...(g.proposal !== undefined && { proposal: str(g.proposal) }), ...(g.arrangements !== undefined && { arrangements: g.arrangements as string[] }),
+      }, context),
   },
   {
     name: 'ask_question',

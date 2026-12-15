@@ -13,6 +13,7 @@ import { ProposalPanel } from './ProposalPanel.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import { BOARD_DELETED_MESSAGE } from '../persistence/boardStore.ts'
 import { useEditorState } from './useEditorState.ts'
+import { useVaultLinks } from './VaultLinks.tsx'
 
 /**
  * One file input serves Add image (several files) and Replace image (one file, for the image
@@ -57,6 +58,8 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
   const hasFolder = !!requests
   useEffect(() => hasFolder ? guardDescriptionDrafts() : undefined, [hasFolder])
   const [detailsFor, setDetailsFor] = useState<string | null>(null)
+  // Slice 14: links across the vault, on a saved folder board only.
+  const links = useVaultLinks(editor, state, requests)
 
   useEffect(() => {
     editor.setImagePicker(() => {
@@ -197,7 +200,7 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
 
       {state?.ready && <Annotations ref={annotations} editor={editor} state={state} board={requests} />}
       {/* First of the panels in the keyboard order, so Tab from the Proposals button reaches it soon (T54). */}
-      {state && proposals && <ProposalPanel editor={editor} state={state} id={proposals.id} onClose={proposals.onClose} />}
+      {state && proposals && <ProposalPanel openVersions={requests?.openVersions} editor={editor} state={state} id={proposals.id} onClose={proposals.onClose} />}
 
       {readOnly !== null && (
         <div className="readonly-banner" role="status" data-testid="readonly-banner">
@@ -232,7 +235,7 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
       {state?.ready && (
         // The inspector on top and the layer list anchored at the bottom share one column, so they never overlap.
         <div className="side-stack">
-          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} annotate={mode => annotations.current?.begin(mode)} canAsk={!!requests && !locked && !state.gesturing} frames={state.frameDestinations} onDetails={toggleDetails} detailsOpen={detailsFor !== null && detailsFor === selectedImage} />}
+          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} annotate={mode => annotations.current?.begin(mode)} canAsk={!!requests && !locked && !state.gesturing} frames={state.frameDestinations} onDetails={toggleDetails} detailsOpen={detailsFor !== null && detailsFor === selectedImage} linkedFrom={links.linkedFrom} />}
           {state.layers.length > 0 && (
             <LayerPanel editor={editor} layers={state.layers} readOnly={locked} open={layersOpen} onToggleOpen={toggleLayers} />
           )}
@@ -250,6 +253,8 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
           onClose={() => setDetailsFor(null)}
         />
       )}
+
+      {links.overlay}
 
       {showEmpty && (
         <div className="empty-state">

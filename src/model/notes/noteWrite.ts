@@ -1,6 +1,7 @@
 import { isHardBreakInline } from '../types.ts'
 import type { BlockNode, FontId, InlineNode, InlineRun } from '../types.ts'
 import { canonicalNoteBlock, canonicalNoteBlocks, fontIdToNoteAttr, isValidWebUrl, isVaultRelativeImageSrc, readNoteMarkdown, sameNoteRunFormat } from './noteMarkdown.ts'
+import { wikiLinks } from '../wikiLinks.ts'
 import { lcsStringMatches } from './noteMerge.ts'
 import { isHardBreak } from './types.ts'
 import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline, NoteListItem, NoteRun, NoteTaskItem } from './types.ts'
@@ -164,14 +165,45 @@ function writeCodeSpan(text: string): string {
   return pad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
 }
 
-function escapeInlineText(text: string, nextStartsWithPunct: boolean): string {
+/** Work across runs so a name in bold still writes as [[**Proof**]]. Code,
+ * web links and brackets that would form a Markdown link stay escaped. */
+function wikiBrackets(runs: readonly NoteRun[]): Map<NoteRun, Set<number>> {
+  const keep = new Map<NoteRun, Set<number>>()
+  const text = runs.map(r => r.text).join('')
+  if (!text.includes('[[')) return keep
+  let first = 0
+  let at = 0
+  for (const { start, end } of wikiLinks(text)) {
+    if (text[end] === '(' || (text[end] === '[' && text[end + 1] !== '[')) continue
+    const inner = text.slice(start + 2, end - 2)
+    if (escapeWords(inner, false) !== inner) continue
+    while (at + runs[first]!.text.length <= start) at += runs[first++]!.text.length
+    let last = first
+    let stop = at + runs[first]!.text.length
+    while (stop < end) stop += runs[++last]!.text.length
+    if (stop === end && runs[last + 1]?.url) continue
+    if (runs.slice(first, last + 1).some(r => r.code || r.url)) continue
+    // Formatting may split the target, but splitting a pair of brackets
+    // would leave no literal token to follow in the file.
+    if (at + runs[first]!.text.length < start + 2 || stop - runs[last]!.text.length > end - 2) continue
+    for (const [i, offset] of [[first, start - at], [last, end - 2 - stop + runs[last]!.text.length]] as const) {
+      const run = runs[i]!
+      const positions = keep.get(run) ?? new Set<number>()
+      positions.add(offset).add(offset + 1)
+      keep.set(run, positions)
+    }
+  }
+  return keep
+}
+
+function escapeWords(text: string, nextStartsWithPunct: boolean, brackets?: Set<number>): string {
   let out = ''
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!
     const prev = i > 0 ? text[i - 1]! : ''
     const next = i + 1 < text.length ? text[i + 1]! : ''
     if (ch === '\\') out += (next !== '' && ASCII_PUNCT.test(next)) || (next === '' && nextStartsWithPunct) ? '\\\\' : '\\'
-    else if (ch === '*' || ch === '`' || ch === '<' || ch === '[' || ch === ']') out += '\\' + ch
+    else if (ch === '*' || ch === '`' || ch === '<' || ((ch === '[' || ch === ']') && !brackets?.has(i))) out += '\\' + ch
     else if (ch === '~') out += prev === '~' || next === '~' || (next === '' && nextStartsWithPunct) ? '\\~' : '~'
     else if (ch === '_') out += prev !== '' && next !== '' && WORD_CHAR.test(prev) && WORD_CHAR.test(next) ? '_' : '\\_'
     else if (ch === '&' && HTML_ENTITY.test(text.slice(i))) out += '\\&'
@@ -204,7 +236,7 @@ function wrapLayer(layer: LayerName, val: string, inner: string): string {
   return layer === 'bold' ? `**${inner}**` : `*${inner}*`
 }
 
-function serializeRuns(runs: readonly NoteRun[], allowed: ReadonlySet<LayerName>, hasFollowing: boolean): string {
+function serializeRuns(runs: readonly NoteRun[], allowed: ReadonlySet<LayerName>, hasFollowing: boolean, brackets: Map<NoteRun, Set<number>>): string {
   let out = ''
   for (let i = 0; i < runs.length; ) {
     const cur = runs[i]!
@@ -226,10 +258,10 @@ function serializeRuns(runs: readonly NoteRun[], allowed: ReadonlySet<LayerName>
     if (bestLayer) {
       const nextAllowed = new Set(allowed)
       nextAllowed.delete(bestLayer)
-      out += wrapLayer(bestLayer, layerKey(cur, bestLayer)!, serializeRuns(runs.slice(i, bestEnd), nextAllowed, true))
+      out += wrapLayer(bestLayer, layerKey(cur, bestLayer)!, serializeRuns(runs.slice(i, bestEnd), nextAllowed, true, brackets))
       i = bestEnd
     } else {
-      out += cur.code ? writeCodeSpan(cur.text) : escapeInlineText(cur.text, i < runs.length - 1 || hasFollowing)
+      out += cur.code ? writeCodeSpan(cur.text) : escapeWords(cur.text, i < runs.length - 1 || hasFollowing, brackets.get(cur))
       i++
     }
   }
@@ -240,7 +272,7 @@ function writeLineRuns(runs: readonly NoteRun[], kind: 'paragraph' | 'heading', 
   const tidied = tidyDelimiterSpaces(runs, kind === 'heading')
   if (tidied.length === 0) return ''
   const allowed = new Set<LayerName>(kind === 'heading' ? LAYER_PRIORITY.filter((l) => l !== 'bold') : LAYER_PRIORITY)
-  const raw = serializeRuns(tidied, allowed, false)
+  const raw = serializeRuns(tidied, allowed, false, wikiBrackets(tidied))
   const isRaw = (r: NoteRun) => !r.code && !r.bold && !r.italic && !r.strike && !r.underline && !r.font && !r.url
   return escapeLineBoundaries(raw, kind, inBulletFirst, isRaw(tidied[0]!), isRaw(tidied[tidied.length - 1]!))
 }

@@ -18,6 +18,7 @@ interface RequestInput {
   choices?: string[]
   items?: string[]
   proposal?: string
+  arrangements?: string[]
 }
 
 export async function agentRequest(folder: string, input: RequestInput, context: Proposer = {}): Promise<LiveAnswer> {
@@ -25,7 +26,7 @@ export async function agentRequest(folder: string, input: RequestInput, context:
     checkFolder(folder)
     const running = await findRunningVault(folder)
     if (!running) throw Error('Start Yuriful on this folder to use requests.')
-    const { action, id, words, choices, proposal } = input
+    const { action, id, words, choices, proposal, arrangements } = input
     const listing = action === 'list' || action === 'replies'
     if (!listing && !input.board) throw Error('Name the board.')
     const boards = input.board ? [await chooseBoard(folder, input.board)] : await readableBoards(folder)
@@ -45,7 +46,7 @@ export async function agentRequest(folder: string, input: RequestInput, context:
         })
       }
       const route = '/api/boards/' + encodeURIComponent(board.file) + '/requests?id=' + encodeURIComponent(board.id)
-      const result = await ask(running, listing ? 'GET' : 'POST', route, listing ? '' : JSON.stringify({ action, id, items, words, choices, proposal }), 'application/json', agent)
+      const result = await ask(running, listing ? 'GET' : 'POST', route, listing ? '' : JSON.stringify({ action, id, items, words, choices, proposal, arrangements }), 'application/json', agent)
       if (!result?.json.ok) throw Error(String(result?.json.detail ?? 'Check the request in Yuriful before trying again.'))
       if (!listing) {
         const card = result.json.card as RequestCard
@@ -60,7 +61,8 @@ export async function agentRequest(folder: string, input: RequestInput, context:
         const item = card.target.region && board.doc.objects.find(o => o.id === card.target.ids[0])
         const region = requestRegion(card.target, item?.type === 'image' ? item : undefined)
         const where = card.target.ids.join(', ') + (region ? ' · source pixels ' + JSON.stringify(region) : '')
-        lines.push([board.file + ' · ' + card.id, 'About ' + where, card.words, status].join('\n'))
+        const wants = card.arrangements ? ['Wants three arrangements. Make separate proposals against the same board, then answer with all three ids in arrangements.'] : []
+        lines.push([board.file + ' · ' + card.id, 'About ' + where, card.words, ...wants, status].join('\n'))
       }
     }
     return { ok: true, text: (lines.join('\n\n') || (action === 'replies' ? 'No replies yet.' : 'No open requests.')) + '\n' }

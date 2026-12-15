@@ -1,6 +1,8 @@
 # yuriful
 
-A desktop-first freeform reference canvas: a local-only editor where you lay out images and text on an infinite, pannable, zoomable board, and group finished spreads into named **frames**. Nothing leaves your machine: there is no account, no remote server and no cloud storage. Keep your board in a folder on your computer, or in this browser.
+Yuriful is a desktop canvas for arranging pictures and text. Pan and zoom across the board, or group a spread in a named **frame**. Boards live in a folder on your computer or in this browser. You don’t need an account.
+
+Saving a [web link to the inbox](#save-something-for-later) or using a web picture in an [agent outline](#an-agent-can-answer-with-a-board) contacts the public site to fetch the page or image. A [connected agent](#reading-a-folder-from-the-command-line-or-with-an-agent) can read material from your folder. If the agent uses a hosted service, its provider may receive that material.
 
 ## Run it
 
@@ -19,6 +21,15 @@ There are two ways to start Yuriful:
   - Only one Yuriful runs on a folder at a time: a second start refuses and names the first. A Yuriful that died without tidying up does not block the next start.
   - Hot reload is off while running on a folder, so restarting Yuriful never reloads your tab out from under unsaved edits (a change to Yuriful's own code reaches an open tab after a manual reload).
 - **In this browser:** `npm run dev` opens at `http://localhost:5173` and keeps the board in this browser's IndexedDB, as before (until that board has been copied into a folder; see [The first copy](#the-first-copy)).
+
+### Try a folder board
+
+1. Start Yuriful on an empty folder. Create a board, give it a name and add a picture.
+2. Save a second picture to the [Inbox](#save-something-for-later). Drag it onto the canvas, try Undo and Redo, then close the tray.
+3. Press **W** and drag from one picture to the other. Press **Esc**, then select the second picture to see **Linked from**. You can also [link a note](#links-across-the-folder) by typing `[[Sleeve ideas]]` on a text card and Ctrl-clicking or Cmd-clicking the words after editing.
+4. Once the board has saved, move a picture and let it save again. Open [Versions](#compare-versions) and slide back through **History**. With a connected agent, try **Ask for 3 arrangements** on a selection.
+
+### Project scripts
 
 | Script              | What it does                          |
 | ------------------- | ------------------------------------- |
@@ -109,13 +120,13 @@ Open **Jump to…** or press `J` to search by frame name. Use the arrow keys and
 
 Open **Frame tour** for a detached view of the selected frames, or the frames on screen if you have no frame selected. Use **Previous frame**, **Next frame**, or the left and right arrows. Press Esc to return to the canvas. The tour leaves the board view and selection as they were.
 
-### Visual frame wires
+### Wires between frames or cards
 
-Frames can be connected visually with thin curved wires between their edges, including one-to-many fan-out from one frame edge to several frames. Visual wires are independent of inline text-to-frame links and never move connected frames together: dragging or resizing either frame stretches its wires in place.
+Press `W` and drag from one card to another, or between two frames. For example, draw a wire from a cover photo to your production notes. On a folder board the photo now appears under **Linked from** when you select the note. The wire leaves the note’s words alone. Move either end and the wire stretches to follow it. Inside a frame, start on the photo to wire it. Start on the frame’s edge, label or empty space to wire the frame.
 
-- **Create a wire:** select an unlocked frame and drag from any of the four edge connector dots outside its outline to another frame (the source frame stays selected so you can fan out several wires in a row; any dot covered by a text card, image, or another frame's label or outline hides itself so it never blocks clicking or dragging that item), or choose **Wire frames** (`W`) and drag from any frame to another. Press `Esc` while dragging to cancel.
+- Choose **Wire frames or cards** (`W`) or drag from a connector dot on a selected, unlocked card or frame. The source stays selected so you can draw several wires in a row. Dots hide where they would block another item. Press `Esc` while dragging to cancel.
 - **Inspect or edit a wire:** click a wire on empty canvas to select it (content, frame labels, outlines and marquee drags always take priority so wires never block editing). In the Inspector, turn **Arrowhead** on or off, **Flip direction**, or click **Delete wire** (or press `Delete` / `Backspace`). Selecting a wired frame also lists its attached wires in the Inspector with one-click selection and removal.
-- **Deleting or duplicating frames:** deleting or cutting a frame removes its attached wires in the same undo step; Undo restores both together. Duplicating or pasting several wired frames together copies the wires between them; duplicating a single frame or using **Duplicate empty** leaves the copy unwired.
+- Deleting or cutting a card or frame removes its wires in the same undo step. Undo restores them together. Duplicate or paste both ends to copy the wire too.
 
 ### Transforming several things at once
 
@@ -357,11 +368,19 @@ What happens if you touch files in the folder:
 - **Editing, replacing or deleting the board file while a tab is open:** Yuriful notices on the tab's next save or reload, not immediately. The tab refuses to overwrite the file, stops saving and shows `"This board was changed outside Yuriful, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved."` Reloading opens a valid file, or opens an unreadable or newer-format file read-only without changing it.
 - **Board file held open by another program** (for example on Windows): Yuriful waits up to two seconds, then fails without writing (`"<file> is open in another program. Close it there, then Retry."`) or opens read-only (`"<file> is open in another program. Close it there, then Reload."`).
 
+### Links across the folder
+
+Type `[[Pressing notes]]` on a card, finish editing, then hold Ctrl (Cmd on Mac) and click the words. With the Select tool, you’ll go to that note on this board first. If it’s on several other boards you can choose one. Use `[[Releases/Pressing notes]]` for a note in a subfolder, or `[[Sleeves#Blue]]` to visit the Blue frame on the Sleeves board.
+
+- An existing file without a card offers **Add note here**. A dimmed link means there’s no file yet. Follow it to make an empty note beside the card.
+- Select a note to see **Linked from** in the inspector. Follow an entry to go back to a card or note that refers to it, including a card connected by an incoming wire.
+- Rename a note or frame in Yuriful and the links follow it across cards and Markdown files. You can bold the name inside the brackets. A label after `|` stays as written. For instance, renaming Pressing notes to Production changes `[[Pressing notes|check this]]` to `[[Production|check this]]`. Examples in code stay as written.
+
 ### Notes
 
 A note is a text on the board whose words live in a Markdown file under `notes/`, so you can edit it on the canvas, in Obsidian or another editor, or with an agent. Notes exist only when Yuriful is started on a folder.
 
-- **Turn into note** in the panel, with one text selected, opens a name field filled in from the first line (`.md` is added for you; a name already taken gets ` 2`). Enter makes `notes/<name>.md` and the text becomes a note; Escape leaves it as it was. Links to frames become plain words in the note. Undo takes the file away and gives the text back exactly as it was, links included; Redo makes the note again.
+- **Turn into note** in the panel, with one text selected, opens a name field filled in from the first line (`.md` is added for you; a name already taken gets ` 2`). Enter makes `notes/<name>.md` and the text becomes a note; Escape leaves it as it was. Links made with **Link to frame…** become plain words in the note. Written `[[links]]` stay in the file. Undo takes the file away and gives the text back exactly as it was, links included; Redo makes the note again.
 - **One card per note on a board.** A board shows a note on one card at most. The same note can be on several boards, one card on each, and every one of them follows the file.
 - **Add note…** in the toolbar lists the notes in `notes/` with their first lines. Type to filter, click one to place it in the middle of the view. An empty file is placed too, as an empty card ready for words. A note the board already shows says `On this board`: clicking it selects its card, and brings it into view if it is not wholly in view, without adding anything. Under the list, **Recently deleted** shows notes that went to the bin, each with **Restore**.
 - **Typing in a note saves to its file** half a second after you stop, and when you leave the text or the tab. Only the lines you changed are rewritten: front matter, tables, `####` headings, comments, footnotes and anything else Yuriful does not show as formatting stay byte for byte. A change made to the file outside Yuriful reaches the card at once, even while you are typing in it. Clearing a note’s words leaves its card on the board and the file empty.
@@ -613,6 +632,18 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 - Accept and Reject are off on a read-only board, while you crop a picture and while you hold a drag. The panel never takes the focus or changes what is selected when a proposal arrives; when you decide a change with the keyboard, the focus moves to the same button of the next change.
 - **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row or button that has the focus and nothing else, Space ticks a tick box, and Escape only closes the panel. A held key presses once, and the second click of a double-click presses nothing. Words you select in the panel are what Copy takes; otherwise Copy, Cut and Paste act on the board, even after you used the panel.
 
+### Compare versions
+
+On a saved folder board, open **Versions** or choose **View version** on a proposal. The preview shows the whole board with the proposed changes in place. Turn on **Compare** to put the current board or another proposal on the left. Choose a thumbnail to change the right side. Both sides use the same scale. Zoom in and drag either picture to inspect the same detail on both.
+
+**Accept version** applies the changes shown on the right in one Undo step. Focus returns to **Versions** so you can press Ctrl+Z or Cmd+Z immediately. If some changes are unavailable, the button says how many you can accept. The rest stay in Proposals with their reasons. If the board or proposal changes while you look, **Refresh** before accepting. Closing the view leaves every option open.
+
+For alternatives, select a few cards or a frame and choose **Versions → Ask for 3 arrangements**. You can also ask about the whole board. Try “Give me a quiet grid, a dense collage and a magazine spread.” An agent can pick up the request and reply with three separate proposals. Open **Compare arrangements** under the reply. Accepting one leaves the others for you to decide.
+
+An agent answering that request makes three proposals on the same board with `propose_changes` or `propose`. Pass the three open proposal IDs in order to `answer_request` or in the file for `answer`, for example `{"words":"Three ways to use the cover.","arrangements":["id1","id2","id3"]}`.
+
+Open **History** and drag the slider to see earlier saves on this computer. Use the arrows for one save at a time or **Latest** to jump to the end. You can compare an earlier save with the current board or a proposal.
+
 ## Storage, tabs and older builds
 
 When started with `npm run dev` (without a folder), everything is stored in this browser's IndexedDB, for this origin (`http://localhost:5173` and `http://127.0.0.1:5173` are different origins and have separate boards). Once that board has been copied into a folder, starting with `npm run dev` opens the browser's copy read-only (see [The first copy](#the-first-copy)).
@@ -627,6 +658,11 @@ When started with `npm run dev` (without a folder), everything is stored in this
 - If another tab holds the database while a frame is first being saved, the save fails after a few seconds with a Retry; close the other tab and retry.
 
 ### Known limits
+
+- If you hold Space while opening Versions and release it inside, the canvas can stay in pan mode when you return. Tap Space once to drag cards again.
+- History lets you look back at saved board changes on this computer. It cannot restore a save, rewind a separate note file or recover an image file. A striped box marks a missing picture. Previews leave out the canvas pattern, requests and editing controls.
+- Use the current build to edit boards with wires between cards. Older builds can drop those wires when saving.
+- Use distinct names for frames you link to. A link names a board and a frame, so it can’t distinguish two frames with the same name on one board. Names that contain brackets, `|` or (in a note or board name) `#` don’t round-trip as link targets. Renaming a file outside Yuriful doesn’t rewrite its links.
 
 - A capture stays filed while a board contains the original card. Removing its last placement brings the original capture back to the inbox. A second tab sees the change after the board saves. The inbox is local to the folder.
 
@@ -804,7 +840,7 @@ Shortcuts never fire while you are typing in a field or editing text (copy, cut 
 
 | Key                         | Action                         |
 | --------------------------- | ------------------------------ |
-| `V` / `H` / `T` / `F` / `W` / `I` | Select / Hand / Text / Frame / Wire frames / Add image |
+| `V` / `H` / `T` / `F` / `W` / `I` | Select / Hand / Text / Frame / Wire frames or cards / Add image |
 | `Space` (hold)              | Temporary hand                 |
 | `Ctrl/Cmd+Z`                | Undo (in a text you are editing, one step of that text) |
 | `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`| Redo (likewise)                |

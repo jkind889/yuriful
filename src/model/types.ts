@@ -249,13 +249,18 @@ export interface FrameRecord {
 export type FrameEdge = 'top' | 'right' | 'bottom' | 'left'
 
 /**
- * A visual curved wire connecting two frame edges. Independent of inline text links to frames
- * and independent of frame movement (connected frames move freely and the wire stretches).
+ * A visual curved wire connecting the edges of two frames, or of two cards (agent canvas spec X3).
+ * Independent of inline text links and of movement (connected things move freely and the wire
+ * stretches). Despite their names, `fromFrameId` and `toFrameId` are the ids of the two ends: both
+ * frames or both cards (pictures or texts), never one of each. A wire between two cards counts as a
+ * link from `fromFrameId` to `toFrameId`.
  */
 export interface FrameWireRecord {
   id: string
+  /** The id of the frame or card the wire leaves. */
   fromFrameId: string
   fromEdge: FrameEdge
+  /** The id of the frame or card the wire goes to: the same kind as `fromFrameId`. */
   toFrameId: string
   toEdge: FrameEdge
   /** Optional arrowhead at the target (`toFrameId`) edge. Only ever `true`; absent means plain curve. */
@@ -314,7 +319,8 @@ export interface StoredDocV3 {
 }
 
 /**
- * Written only for a board with visual frame wires. `frames` and `wires` are always present.
+ * Written only for a board with visual wires (between frames or between cards). `frames` and `wires`
+ * are always present, `frames` even when empty.
  * Promotes IndexedDB to version 4 so older builds (which stop at version 3) fail closed
  * read-only instead of stripping wires on save.
  */

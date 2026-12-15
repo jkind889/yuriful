@@ -63,7 +63,7 @@ const ownsKey = (e: ReactKeyboardEvent<HTMLElement>) =>
 type Focused = { key: string; ctl: string }
 
 /** `onClose(focusButton)`: Escape inside closes it, and the focus goes to its button (T54). */
-export function ProposalPanel({ editor, state, id, onClose }: { editor: Editor; state: EditorState; id: string; onClose: (focusButton: boolean) => void }) {
+export function ProposalPanel({ editor, state, id, onClose, openVersions }: { openVersions?: (ids: string[]) => void; editor: Editor; state: EditorState; id: string; onClose: (focusButton: boolean) => void }) {
   const proposals = usePendingProposals(editor)
   const shown = useSyncExternalStore(editor.subscribe, () => editor.pendingShown(), notShown)
   const [ticks, setTicks] = useState<ReadonlySet<string>>(() => new Set())
@@ -182,6 +182,7 @@ export function ProposalPanel({ editor, state, id, onClose }: { editor: Editor; 
               <section key={pid} className="proposal" data-proposal={pid} data-key={pid}>
                 <div className="proposal-head">
                   <span className="proposal-author">{p.proposal.author.name}</span>
+                  {openVersions && <button className="text-btn view-version" onClick={() => openVersions([pid])}>View version</button>}
                   <time className="proposal-time" dateTime={new Date(p.proposal.at).toISOString()}>
                     {timeOf(p.proposal.at)}
                   </time>

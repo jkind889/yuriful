@@ -252,6 +252,29 @@ describe('Autosaver: revision token and asset bytes', () => {
     }
   })
 
+  it.each([true, false])('an in-flight conflict retries only a verified link rename (exact match %s)', async (exact) => {
+    const a = setup()
+    a.saver.markLoaded(STORED, createEmptyDoc())
+    a.gate.fail = new BoardConflictError()
+    let release!: () => void
+    a.gate.hold = new Promise<void>((done) => { release = done })
+    a.saver.markDirty()
+    const sending = a.saver.flush()
+    const renaming = a.saver.follow(async () => {
+      a.gate.fail = null
+      return exact ? { kind: 'rev', rev: 'renamed' } : null
+    }, (base) => base)
+    release()
+    await Promise.all([sending, renaming])
+    expect(a.gate.attempts).toBe(exact ? 2 : 1)
+    expect(a.conflicts).toEqual(exact ? [] : [CONFLICT_MESSAGE])
+    expect(a.saver.state.kind).toBe(exact ? 'saved' : 'unavailable')
+    if (exact) {
+      expect(a.saves[0]?.expected).toEqual({ kind: 'rev', rev: 'renamed' })
+      expect(a.saves[0]?.doc.title).toBe('v2')
+    }
+  })
+
   it('a conflict disables saving for good and is never retried', async () => {
     const a = setup()
     a.saver.markLoaded(STORED)

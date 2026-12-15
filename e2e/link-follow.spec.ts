@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { quickBoardSaves, editedText, openApp, openBlank, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { quickBoardSaves, editedText, openApp, openBlank, seedRaw, settleEditFocus, storedDoc, undoButton, waitSaved } from './helpers.ts'
 import type { View } from './helpers.ts'
 
 /**
@@ -290,8 +290,7 @@ test.describe('links through copy and paste of words', () => {
     }, id)
     await page.mouse.dblclick(p.x, p.y)
     await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-    // Let the double-click's word selection settle before moving the caret.
-    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    await settleEditFocus(page)
     await page.keyboard.press('Control+Home')
     for (let i = 0; i < start; i++) await page.keyboard.press('ArrowRight')
     for (let i = start; i < end; i++) await page.keyboard.press('Shift+ArrowRight')

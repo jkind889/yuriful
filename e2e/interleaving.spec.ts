@@ -736,7 +736,7 @@ async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Ste
   // `cc` in the upright side-handle script). Hidden here, the toolbar is exactly as recorded: a
   // press the recording sent to the toolbar (the left handle of `cl`, under Add image) still
   // lands there, so the toolbar is not made to ignore the mouse.
-  await page.addStyleTag({ content: '.toolbar [aria-label="Wire frames"] { display: none !important }' })
+  await page.addStyleTag({ content: '.toolbar [aria-label="Wire frames or cards"] { display: none !important }' })
   const scenes: Array<{ step: string; scene: Scene }> = []
   for (const step of steps) {
     if ('select' in step) {
