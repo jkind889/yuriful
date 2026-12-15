@@ -8,6 +8,7 @@
     "model:install": "node server/model.mjs install",
     "model:bench": "node server/model.mjs bench",
     "vault": "node server/vault.mjs",
+    "phone": "node server/phone.mjs",
     "yuriful": "node server/yuriful.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",

@@ -562,6 +562,20 @@ With Yuriful running, an agent can group references in the inbox. It can suggest
 | Group an item | `sort_inbox` | `sort-inbox <id> "Sleeves"` |
 | Suggest a destination | `propose_capture` | `propose-capture <id> <board> [--frame <frame>] [--reason <words>]` |
 
+### Save from your phone
+
+Sign in to Tailscale on both devices with the same account. Enable [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) for your network. Getting a certificate publishes the computer’s full DNS name in a public log. The page stays private to your account.
+
+Start Yuriful on your folder as usual. From a second terminal on the same computer, use the same folder and the computer’s full Tailscale name. For example, on Windows run
+
+```sh
+npm run phone -- "D:\Yuriful" studio.example.ts.net
+```
+
+Open the printed HTTPS address (port 8443) on your phone with Tailscale connected. Enter words or a single web link, or choose one photo up to 32 MB. Tap **Save to Inbox**. On the computer, open **Inbox** and look for **Phone**. A link fetches the public page and its preview as above. If a photo format is refused, try a JPEG or PNG.
+
+Keep the computer awake and both commands running. Stop the phone page with Ctrl+C in the second terminal. It uses private Tailscale Serve and does not share the editor, board list or agent tools. Leave the page open until you see **Saved to Inbox**. If the connection drops, check Inbox before sending again. Unsaved drafts live only on that page.
+
 ### Find pictures by description or resemblance
 
 On a saved folder board, select a picture and choose **Image details**. You can see its source and main colours and write what caught your eye. Your words save automatically and stay separate from the agent's description. If you leave the page while a save is pending, the browser can warn you, even if you just put the original words back. If you reuse the same picture on another board, both boards share the details. Board Undo leaves them alone.
