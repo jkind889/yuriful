@@ -87,6 +87,7 @@ function deleteStatus(item: DeleteItem, board: BoardState, noteWords: (file: str
   if (differs(WORDS_FIELDS) || (rec.type === 'text' && rec.noteFile !== undefined && fileWords !== (item.sawNoteWords ?? null))) return outOfDate(`${name} was edited since.`)
   if (differs(LOOK_FIELDS)) return outOfDate(`${name} was restyled since.`)
   if (differs(PICTURE_FIELDS)) return outOfDate(`${name}'s picture was replaced since.`)
+  if (differs(['pins'])) return outOfDate(`${name}'s pins changed since.`)
   if (differs(CAPTION_FIELDS)) return outOfDate(`${name}'s caption was changed since.`)
   // F1: a picture's caption goes with it, so it is the picture's fifth group: added, removed or changed.
   if (rec.type === 'image' && item.sawCaption !== undefined) {

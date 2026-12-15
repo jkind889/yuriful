@@ -32,6 +32,8 @@ export default function App() {
   // T63: the proposals waiting on the folder's boards, for the dot on the Boards button.
   const [waiting, setWaiting] = useState<BoardsWaiting | null>(null)
   // T53, T54, T64: whether the proposals panel is open, for this page only.
+  const [requestBoard, setRequestBoard] = useState<{ id: string; file: string } | null>(null)
+  const [requestRevision, setRequestRevision] = useState(0)
   const [proposalsOpen, setProposalsOpen] = useState(false)
   const [focusButton, setFocusButton] = useState(0)
   const proposalsButton = useRef<HTMLButtonElement>(null)
@@ -77,7 +79,10 @@ export default function App() {
       memory: browserMemory,
       onBoard: (opened) => {
         board = { id: opened.id, file: opened.file }
-        if (!gone) replaceAddress(addressOf(opened.file))
+        if (!gone) {
+          setRequestBoard(board)
+          replaceAddress(addressOf(opened.file))
+        }
       },
     }).then((choice) => {
       if (gone) return
@@ -105,6 +110,9 @@ export default function App() {
             render: (target, labels, width) => opened.renderLivePicture(target, labels, width),
             subscribe: opened.subscribe,
             onNote: (message) => opened.noteEvent(message),
+            onRequests: (file) => {
+              if (!gone && board?.file === file) setRequestRevision(n => n + 1)
+            },
             onProposals: (boardFile) => {
               opened.proposalsChanged(boardFile)
               // T63: another board's proposals changed: the Boards list is asked again for the dot.
@@ -164,7 +172,7 @@ export default function App() {
         } as CSSProperties}
       >
         <div ref={host} className="canvas-host" />
-        {editor && <Overlays editor={editor} proposals={folder !== null && proposalsOpen ? panel : null} />}
+        {editor && <Overlays editor={editor} requests={folder && requestBoard ? { ...requestBoard, ...folder, revision: requestRevision, openProposal: () => setProposalsOpen(true) } : null} proposals={folder !== null && proposalsOpen ? panel : null} />}
       </main>
     </div>
   )

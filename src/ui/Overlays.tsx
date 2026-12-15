@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { boardLocked, Editor } from '../editor/Editor.ts'
+import { Annotations } from './Annotations.tsx'
+import type { AnnotationHandle, RequestBoard } from './Annotations.tsx'
 import { HistoryControls, ZoomControls } from './Controls.tsx'
 import { BoardMap } from './BoardMap.tsx'
 import { CloseIcon } from './icons.tsx'
@@ -41,8 +43,9 @@ function DeletedSentence() {
  * Everything floating over the canvas, plus the file input and drop target. `proposals`: the proposals panel
  * when it is open (T54), with its id and what closes it.
  */
-export function Overlays({ editor, proposals = null }: { editor: Editor; proposals?: { id: string; onClose: (focusButton: boolean) => void } | null }) {
+export function Overlays({ editor, requests = null, proposals = null }: { editor: Editor; requests?: RequestBoard | null; proposals?: { id: string; onClose: (focusButton: boolean) => void } | null }) {
   const state = useEditorState(editor)
+  const annotations = useRef<AnnotationHandle>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const root = useRef<HTMLDivElement>(null)
   // Whether the layer list is expanded. Kept here, for this session only, so that it survives
@@ -179,6 +182,7 @@ export function Overlays({ editor, proposals = null }: { editor: Editor; proposa
         }}
       />
 
+      {state?.ready && <Annotations ref={annotations} editor={editor} state={state} board={requests} />}
       {/* First of the panels in the keyboard order, so Tab from the Proposals button reaches it soon (T54). */}
       {state && proposals && <ProposalPanel editor={editor} state={state} id={proposals.id} onClose={proposals.onClose} />}
 
@@ -215,7 +219,7 @@ export function Overlays({ editor, proposals = null }: { editor: Editor; proposa
       {state?.ready && (
         // The inspector on top and the layer list anchored at the bottom share one column, so they never overlap.
         <div className="side-stack">
-          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} frames={state.frameDestinations} />}
+          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} annotate={mode => annotations.current?.begin(mode)} canAsk={!!requests && !locked && !state.gesturing} frames={state.frameDestinations} />}
           {state.layers.length > 0 && (
             <LayerPanel editor={editor} layers={state.layers} readOnly={locked} open={layersOpen} onToggleOpen={toggleLayers} />
           )}

@@ -68,7 +68,7 @@ function stateWords(status: ItemStatus): string {
  * nothing of it is still in flight when the command exits straight after (with `fetch`, a command that
  * exited just after its second request failed a libuv assertion on Windows, Node 24).
  */
-function ask(running: { port: number; token: string }, method: string, route: string, body: string | Buffer, type: string, agent?: string): Promise<{ status: number; json: Record<string, unknown> } | null> {
+export function ask(running: { port: number; token: string }, method: string, route: string, body: string | Buffer, type: string, agent?: string): Promise<{ status: number; json: Record<string, unknown> } | null> {
   const bytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body
   return new Promise((resolve) => {
     let answer: { status: number; json: Record<string, unknown> } | null = null
@@ -110,7 +110,7 @@ interface LocalImage {
 }
 
 /** An image upload's body: a line of JSON saying what it is, then its bytes (`PUT /api/assets/<id>`). */
-const uploadBody = (image: LocalImage, id: string): Buffer =>
+export const uploadBody = (image: LocalImage, id: string): Buffer =>
   Buffer.concat([Buffer.from(`${JSON.stringify({ name: path.basename(image.file), type: image.info.type, base: null, ids: [id] })}\n`, 'utf8'), image.bytes])
 
 /** A number of bytes in words: `512 bytes`, `16 KB`, `512 MB`. */
@@ -121,7 +121,7 @@ function bytesWords(n: number): string {
 }
 
 /** Every image file the changes name, read once: the ones the editor can import, and a sentence for each that cannot be added. */
-function readImages(changes: readonly unknown[]): { good: LocalImage[]; refused: Map<string, string> } {
+export function readImages(changes: readonly unknown[]): { good: LocalImage[]; refused: Map<string, string> } {
   const files = [...new Set(changes.flatMap((c) => (isObj(c) && c.kind === 'add-image' && typeof c.file === 'string' && c.file !== '' ? [c.file] : [])))]
   const good: LocalImage[] = []
   const refused = new Map<string, string>()
@@ -157,7 +157,7 @@ function proposedText(proposal: Proposal, board: { file: string; doc: BoardDoc }
   return `${lines.join('\n')}\n`
 }
 
-async function propose(folder: string, given: { board: string; reason: string; changes: readonly unknown[] }, who: Proposer): Promise<string> {
+async function propose(folder: string, given: { board: string; reason: string; changes: readonly unknown[] }, who: Proposer, followUp: boolean): Promise<string> {
   checkFolder(folder)
   const reasonRefused = reasonRefusal(given.reason)
   if (reasonRefused !== null) throw new Refusal(reasonRefused)
@@ -194,9 +194,13 @@ async function propose(folder: string, given: { board: string; reason: string; c
   }
 
   const draft = { reason: given.reason, changes: given.changes, ...(who.run !== undefined && { run: who.run }), ...(stored.size > 0 && { images: Object.fromEntries(stored) }) }
-  const answer = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/proposals`, JSON.stringify(draft), 'application/json', who.agent)
+  const answer = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/proposals${followUp ? `?followUp=${encodeURIComponent(board.id)}` : ''}`, JSON.stringify(draft), 'application/json', who.agent)
   if (answer === null) throw notRunning(folder)
   const json = answer.json as ProposalDraftAnswer
+  if (json.ok && json.proposal.items.some(i => i.outcome)) {
+    const rows = json.proposal.items.map(i => `- ${i.n} (${i.outcome ? 'applied' : 'pending'}): ${itemWords(i)}`)
+    return [`Follow-up ${json.proposal.id} on ${board.file}`, ...rows, ''].join('\n')
+  }
   if (json.ok) return proposedText(json.proposal, board)
   if (json.error === 'invalid-draft') throw new Refusal(json.refusals.join('\n'))
   throw new Refusal('detail' in json && typeof json.detail === 'string' ? json.detail : `Yuriful could not take the proposal: it answered ${answer.status}.`)
@@ -206,9 +210,9 @@ async function propose(folder: string, given: { board: string; reason: string; c
  * A31: an agent's draft proposed on a board of the folder through the running Yuriful: the answer
  * naming the proposal and each item's number, or every sentence that refuses it. Never throws.
  */
-export async function proposeChanges(folder: string, given: { board: string; reason: string; changes: readonly unknown[] }, who: Proposer = {}): Promise<LiveAnswer> {
+export async function proposeChanges(folder: string, given: { board: string; reason: string; changes: readonly unknown[] }, who: Proposer = {}, followUp = false): Promise<LiveAnswer> {
   try {
-    return { ok: true, text: await propose(folder, given, who) }
+    return { ok: true, text: await propose(folder, given, who, followUp) }
   } catch (e) {
     return { ok: false, sentence: e instanceof Refusal ? e.message : `Yuriful could not take the proposal: ${e instanceof Error ? e.message : String(e)}` }
   }

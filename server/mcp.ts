@@ -59,8 +59,13 @@ export async function serve(folder: string, { input, output, err }: Streams): Pr
   const answering = new Set<Promise<unknown>>()
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: TOOLS.map((t) => ({ ...t, inputSchema: { ...t.inputSchema } })) }))
   server.setRequestHandler(CallToolRequestSchema, (request) => {
-    const call = callTool(folder, request.params.name, request.params.arguments, { agent: agent ?? 'Agent', run }).then(({ text, isError, image }) => ({
-      content: [{ type: 'text' as const, text }, ...(image ? [{ type: 'image' as const, data: image.data, mimeType: image.mimeType }] : [])],
+    const call = callTool(folder, request.params.name, request.params.arguments, { agent: agent ?? 'Agent', run }).then(({ text, isError, image, pins }) => ({
+      content: [{ type: 'text' as const, text }, ...(image ? [{ type: 'image' as const, data: image.data, mimeType: image.mimeType }] : []),
+        ...(pins ?? []).flatMap(pin => [
+          { type: 'text' as const, text: (pin.outside ? 'Outside crop: ' : 'Pin: ') + pin.words },
+          { type: 'image' as const, data: pin.data, mimeType: pin.mimeType },
+        ]),
+      ],
       isError,
     }))
     answering.add(call)

@@ -70,6 +70,7 @@ export function linkNotes(vault: { onNoteEvent(listener: (event: NoteWatchEvent)
 }
 
 export interface LiveHub {
+  hasBoard(file: string, id: string): boolean
   /** Answers an upgrade to `/api/live`; false for any other address, which is left to whoever else listens. */
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean
   /** What the tab used most recently shows. `agent`: who asks, pulsing every tab's header. */
@@ -81,6 +82,7 @@ export interface LiveHub {
   broadcastNote(message: LiveNoteMessage): void
   /** Tells every open tab that the proposals of the board in `boardFile` changed, and nothing else about them (Slice 7, A29). */
   broadcastProposals(boardFile: string): void
+  broadcastRequests?(boardFile: string): void
   /** Ends every link; for a server that stops. */
   close(): void
 }
@@ -254,6 +256,10 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
       return true
     },
 
+    hasBoard(file, id) {
+      return [...tabs.values()].some(tab => tab.board === file || tab.context?.boardFile === file || tab.context?.boardId === id)
+    },
+
     context(agent) {
       pulse(agent, 'context')
       const tab = latest(tabs.values())
@@ -283,6 +289,10 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
 
     broadcastNote(message) {
       for (const tab of tabs.values()) send(tab.socket, message)
+    },
+
+    broadcastRequests(boardFile) {
+      for (const tab of tabs.values()) send(tab.socket, { type: 'requests', boardFile })
     },
 
     broadcastProposals(boardFile) {

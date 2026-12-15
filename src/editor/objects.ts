@@ -1,11 +1,12 @@
 import { Control, Rect, controlsUtils, util } from 'fabric'
 import type { FabricObject, TransformActionHandler } from 'fabric'
 import { clampCrop, storedCrop } from '../model/crop.ts'
+import { copyPins, remapPins } from '../model/imagePins.ts'
 import { round, roundPositive } from '../model/doc.ts'
 import { canonicalTextFormatting } from '../model/richText.ts'
 import { heldFixedHeight, minFixedHeight } from '../model/paper.ts'
 import type { FrameLayout, RowSize } from '../model/frameLayout.ts'
-import type { CaptionSide, CropRect, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../model/types.ts'
+import type { CaptionSide, CropRect, FrameRecord, ImagePin, ImageRecord, ObjectRecord, TextRecord } from '../model/types.ts'
 import type { Point, Size } from '../model/viewport.ts'
 
 export const ACCENT = '#6c7bf2'
@@ -16,6 +17,9 @@ interface Meta {
   id: string
   kind: 'image' | 'text' | 'frame'
   assetId?: string
+  agentDescription?: string
+  /** Images only: its pins, in the original's source pixels (never empty; never shared with a record). */
+  pins?: ImagePin[]
   /** Content only: the frame that owns it. */
   frameId?: string
   /** Frames only. */
@@ -75,6 +79,19 @@ export function setFrameName(obj: FabricObject, name: string) {
 }
 
 export const isLocked = (obj: FabricObject): boolean => meta.get(obj)?.locked === true
+
+export const hasImagePins = (obj: FabricObject): boolean => !!meta.get(obj)?.pins?.length
+
+/** An image's pins, fresh copies (empty for anything else). */
+export const imagePinsOf = (obj: FabricObject): ImagePin[] => copyPins(meta.get(obj)?.pins ?? [])
+
+/** Sets an image's pins (copied; an empty list clears them). Changes nothing else. */
+export function setImagePins(obj: FabricObject, pins: readonly ImagePin[]) {
+  const m = meta.get(obj)
+  if (m?.kind !== 'image') return
+  if (pins.length > 0) m.pins = copyPins(pins)
+  else delete m.pins
+}
 
 /** A frame's stored layout (rule Y1 of the Slice 8 plan); undefined for a freeform frame or content. */
 export const frameLayoutOf = (obj: FabricObject): FrameLayout | undefined => meta.get(obj)?.layout
@@ -366,7 +383,7 @@ export function createProxy(rec: ObjectRecord, getImage: (assetId: string) => HT
       height: crop?.height ?? natural.height,
     })
     proxy.setControlsVisibility({ ml: false, mr: false, mt: false, mb: false })
-    meta.set(proxy, { id: rec.id, kind: 'image', assetId: rec.assetId, ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec) })
+    meta.set(proxy, { id: rec.id, kind: 'image', assetId: rec.assetId, ...(rec.agentDescription && { agentDescription: rec.agentDescription }), ...(rec.pins && rec.pins.length > 0 && { pins: copyPins(rec.pins) }), ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec) })
     proxyImage.set(proxy, { natural, cropX: crop?.x ?? 0, cropY: crop?.y ?? 0 })
     applyLockFlags(proxy, 'image', rec.locked === true)
     return proxy
@@ -511,9 +528,11 @@ export function toRecord(obj: FabricObject): ObjectRecord | null {
     ...base,
     type: 'image',
     assetId: m.assetId,
+    ...(m.agentDescription && { agentDescription: m.agentDescription }),
     scaleX: roundPositive(sx, 5),
     scaleY: roundPositive(sy, 5),
     ...(crop && { crop }),
+    ...(m.pins && m.pins.length > 0 && { pins: copyPins(m.pins) }),
     ...owner,
   }
   return rec
@@ -560,8 +579,16 @@ export function setImageElement(img: FabricObject, assetId: string, el: HTMLImag
   const m = meta.get(img)
   if (!m || m.kind !== 'image' || !proxyImage.has(img)) return
   // A new data object tells the scene layer to draw the new picture.
+  if (m.assetId !== assetId) delete m.agentDescription
   m.assetId = assetId
   const natural = naturalSizeOf(el)
+  // Pins stay on the same part of the picture, as a fraction of it (rule P5 of `imagePins.ts`).
+  const old = proxyImage.get(img)!.natural
+  if (m.pins) {
+    const pins = remapPins(m.pins, old, natural)
+    if (pins.length > 0) m.pins = pins
+    else delete m.pins
+  }
   proxyImage.set(img, { natural, cropX: 0, cropY: 0 })
   img.set({ width: natural.width, height: natural.height })
   img.setCoords()

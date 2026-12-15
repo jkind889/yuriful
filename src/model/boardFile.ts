@@ -21,7 +21,26 @@ import type { BoardDoc } from './types.ts'
 
 export const BOARD_FILE_FORMAT = 1
 
+/** Attribution travels with the board. Only the local operation log confers editing rights. */
+export interface BoardOrigin {
+  agent: string
+  run: string
+  at: number
+  request: string
+}
+
+function originOf(value: unknown): { origin?: BoardOrigin } {
+  if (!isObj(value)) return {}
+  const { agent, run, at, request } = value
+  if (typeof agent !== 'string' || !agent.trim() || agent.length > 40 ||
+      typeof run !== 'string' || !/^[\w-]{1,128}$/.test(run) ||
+      typeof at !== 'number' || !Number.isFinite(new Date(at).getTime()) ||
+      typeof request !== 'string' || !request.trim() || request.length > 200 || /[\r\n]/.test(request)) return {}
+  return { origin: { agent, run, at, request } }
+}
+
 export interface BoardFileMeta {
+  origin?: BoardOrigin
   id: string // the board's own id, made when the file is first written
   savedBy: string // the device that saved it last (rule 22c)
 }
@@ -92,6 +111,7 @@ const stateOf = (doc: BoardDoc): BoardState => ({
  */
 export function writeBoardFile(board: BoardState, meta: BoardFileMeta): string | null {
   if (typeof meta?.id !== 'string' || meta.id === '' || typeof meta.savedBy !== 'string') return null
+  if (meta.origin !== undefined && !originOf(meta.origin).origin) return null
   let stored
   try {
     // `parseDoc` refuses exactly what `isLoadableDoc` refuses: it is the same walk.
@@ -103,7 +123,7 @@ export function writeBoardFile(board: BoardState, meta: BoardFileMeta): string |
   }
   const head =
     `{"yuriful":"board","format":${BOARD_FILE_FORMAT},"id":${JSON.stringify(meta.id)},"savedBy":${JSON.stringify(meta.savedBy)},` +
-    `"title":${JSON.stringify(stored.title)}${stored.appearance ? `,"appearance":${sortedJson(stored.appearance)}` : ''}}`
+    `"title":${JSON.stringify(stored.title)}${meta.origin ? `,"origin":${sortedJson(meta.origin)}` : ''}${stored.appearance ? `,"appearance":${sortedJson(stored.appearance)}` : ''}}`
   const lines = [head]
   if ('frames' in stored) for (const f of stored.frames) lines.push(recordLine('frame', f))
   for (const o of stored.objects) lines.push(recordLine('object', o))
@@ -197,7 +217,7 @@ function read(text: string): ReadBoardFile {
   }
   const doc = parseDoc(docFrom(head, lists))
   if (!doc) return unreadable(refusal(rows))
-  return { ok: true, board: stateOf(doc), meta: { id: head.id, savedBy: typeof head.savedBy === 'string' ? head.savedBy : '' } }
+  return { ok: true, board: stateOf(doc), meta: { id: head.id, savedBy: typeof head.savedBy === 'string' ? head.savedBy : '', ...originOf(head.origin) } }
 }
 
 /**

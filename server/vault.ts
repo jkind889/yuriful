@@ -43,6 +43,7 @@
  */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardFileMeta, ReadBoardFile } from '../src/model/boardFile.ts'
@@ -103,6 +104,7 @@ import { NoteWatcher } from './noteWatcher.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
 import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
 import type { PreviewEntry, PreviewType } from './previews.ts'
+import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.ts'
 import { draftProposal, ProposalStore } from './proposals.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 import { docOf } from './readingFolder.ts'
@@ -301,7 +303,7 @@ function lastLine(file: string): string | null {
 }
 
 /** Every line of a history file with its operations in full, replayed from an empty board. Throws when a line does not follow from the one before. */
-function replay(file: string): { lines: HistoryLine[]; end: BoardState } {
+function replay(file: string, touched?: Set<string>): { lines: HistoryLine[]; end: BoardState } {
   const text = readOrNull(file)?.toString('utf8') ?? ''
   const lines: HistoryLine[] = []
   let board = EMPTY_BOARD
@@ -310,7 +312,9 @@ function replay(file: string): { lines: HistoryLine[]; end: BoardState } {
     const line = parseLine(raw)
     if (!line) throw new Error('a history line cannot be read')
     const ops = expandOps(line.ops, board)
+    const before = board
     board = applyOps(board, ops)
+    if (touched && line.author.kind !== 'agent') recordTouches(touched, before, board, ops)
     lines.push({ v: 1, at: line.at, author: line.author, base: line.base, rev: line.rev, ops })
   }
   return { lines, end: board }
@@ -375,7 +379,7 @@ function resolveKey(index: HistoryIndex, local: string, file: string, id: string
  * This computer's history of the board file `boardFile`, read without a running server and without
  * writing anything. Empty when this computer keeps none for it.
  */
-export function readHistory(folder: string, device: string, boardFile: string): HistoryLine[] {
+export function readHistory(folder: string, device: string, boardFile: string, touched?: Set<string>): HistoryLine[] {
   const local = path.join(folder, '.yuriful', 'local', deviceName(device))
   const index = readIndex(local)
   const boards = path.join(folder, 'boards')
@@ -394,7 +398,7 @@ export function readHistory(folder: string, device: string, boardFile: string): 
     // A new history would start at this file's next request: until then it has none.
     key = found.follow && !(found.key in index) && !fs.existsSync(historyPathOf(local, found.key)) ? undefined : found.key
   } else key = Object.keys(index).find((k) => index[k]!.file === boardFile)
-  return key === undefined ? [] : replay(historyPathOf(local, key)).lines
+  return key === undefined ? [] : replay(historyPathOf(local, key), touched).lines
 }
 
 /** Rule 2, looked at without touching anything: why this folder cannot be opened as a vault, or null. */
@@ -826,7 +830,7 @@ export class Vault {
    * outside the board's waiting line and without its history, so that nothing a proposal does reaches
    * the board, its revision, its history or its pictures (A3). Proposals belong to the board's id (B8).
    */
-  private async proposalBoard(file: string): Promise<{ id: string; rev: string; doc: BoardDoc } | ProposalRefusal> {
+  async proposalBoard(file: string): Promise<{ id: string; rev: string; doc: BoardDoc } | ProposalRefusal> {
     const notFound: ProposalRefusal = { ok: false, error: 'not-found', detail: `No board is stored as ${file}.` }
     if (!this.isListed(file)) return notFound
     let bytes: Buffer | null | 'busy'
@@ -856,6 +860,58 @@ export class Vault {
     for (const p of proposals) for (const item of p.items) if (item.kind === 'add-image') ids.add(item.asset)
     const images = ids.size === 0 ? [] : [...findImageFiles(ids, listNames(this.assets))]
     return { ok: true, proposals, images }
+  }
+
+  /** Only this path can stamp the first operation as an agent. A tab's SaveRequest cannot do so. */
+  createAgentBoard(doc: BoardDoc, agent: string, request: string, run: string): Promise<SaveAnswer> {
+    return this.serialNew(async () => {
+      const at = this.now()
+      const meta = { id: this.freeId(), savedBy: this.device, origin: { agent, request, run, at } }
+      doc = withoutEstimates(doc)
+      const text = writeBoardFile(doc, meta)
+      const back = text && readBoardFile(text)
+      if (!text || !back || !back.ok || diffBoards(doc, back.board).length) {
+        return { ok: false, error: 'unstorable', detail: 'Check the outline. Saving would change its contents.' } as const
+      }
+      return this.saveNow(null, { base: null, text, rev: sha256(text), at }, undefined, undefined, { author: { kind: 'agent', name: agent, run } })
+    })
+  }
+
+  /** Check ownership and write in the same per-board queue as a tab save. */
+  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean): Promise<ProposalDraftAnswer> {
+    const slot = this.slot(file)
+    return this.serial(slot, async (): Promise<ProposalDraftAnswer> => {
+      const cur = await this.refresh(slot, id)
+      if (cur.kind === 'other' || cur.kind === 'none') return { ok: false, error: 'not-found', detail: 'The board changed. Read it again.' }
+      if (cur.kind === 'busy' || !cur.read.ok || !cur.read.meta.origin || isOpen()) return this.propose(file, draft, agent)
+      const { meta, board } = cur.read
+      const doc = docOf(board)
+      const checked = draftProposal(this.folder, { id, doc, rev: cur.rev }, draft, agent, this.now())
+      if (!checked.ok) return { ok: false, error: 'invalid-draft', refusals: checked.refusals }
+      let direct
+      try {
+        const touched = new Set<string>()
+        const history = readHistory(this.folder, this.device, file, touched)
+        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal, touched)
+      } catch {
+        // A missing or damaged history grants no direct editing rights.
+        return this.propose(file, draft, agent)
+      }
+      if (!direct || isOpen()) return this.propose(file, draft, agent)
+      const text = writeBoardFile(direct.board, { ...meta, savedBy: this.device })
+      if (!text) return this.propose(file, draft, agent)
+      const { proposal } = direct
+      const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, isOpen })
+      if (!saved.ok && saved.error === 'conflict' && isOpen()) return this.propose(file, draft, agent)
+      if (!saved.ok) return { ok: false, error: 'bad-request', detail: saved.error === 'bad-request' ? saved.detail : 'The board could not be updated. Check it before trying again.' }
+      try {
+        const stored = await this.proposalStore.create(proposal)
+        if (stored.ok) return { ok: true, proposal }
+      } catch {
+        // The board is already saved. Never suggest repeating additions that succeeded.
+      }
+      return { ok: false, error: 'bad-request', detail: 'The direct edits were saved, but the proposal record was not. Read the board before sending any remaining changes.' }
+    })
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
@@ -923,7 +979,7 @@ export class Vault {
       if (!bytes) continue
       const read = readBoardFile(bytes.toString('utf8'))
       // P11: how many of the board's proposals still wait on a decision.
-      rows.push(read.ok ? { file, id: read.meta.id, title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id) } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
+      rows.push(read.ok ? { file, id: read.meta.id, ...(read.meta.origin && { origin: read.meta.origin }), title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id) } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
     }
     rows.sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
     const deleted: DeletedRow[] = this.binEntries().map(({ entry, at, file }) => {
@@ -1059,7 +1115,7 @@ export class Vault {
       if (!read.ok) return Vault.GONE
       const next = normalizeTitle(title)
       if (next === read.board.title) return { ok: true, file: slot.file }
-      const text = writeBoardFile({ ...read.board, title: next }, { id: read.meta.id, savedBy: this.device })
+      const text = writeBoardFile({ ...read.board, title: next }, { ...read.meta, savedBy: this.device })
       if (text === null) return { ok: false, error: 'unstorable', detail: 'This title cannot be stored.' }
       const answer = await this.saveNow(slot, { base: rev, rev: sha256(text), text }, found.cur)
       if (answer.ok) return { ok: true, file: answer.file }
@@ -1476,7 +1532,7 @@ export class Vault {
   }
 
   /** A save, to the board of `slot`, or to a new board file when `slot` is null. `known`: the board file as just read in this turn of the slot's line. */
-  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void): Promise<SaveAnswer> {
+  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void, agent?: { author: Extract<EntryAuthor, { kind: 'agent' }>; isOpen?: () => boolean }): Promise<SaveAnswer> {
     const bad = (detail: string): SaveAnswer => ({ ok: false, error: 'bad-request', detail })
     const mine = Array.isArray(req.mine) ? req.mine.filter(isRev) : []
     if ((req.base !== null && typeof req.base !== 'string') || !isRev(req.rev)) return bad('A save names the revision it expects as a SHA-256 hash.')
@@ -1516,7 +1572,7 @@ export class Vault {
       ;({ board, meta } = read)
       text = req.text
     } else {
-      const written = applied && fromBase ? writeBoardFile(applied, { id: fromBase.meta.id, savedBy: this.device }) : null
+      const written = applied && fromBase ? writeBoardFile(applied, { ...fromBase.meta, savedBy: this.device }) : null
       const read = written !== null && sha256(written) === req.rev ? readBoardFile(written) : null
       if (!read?.ok || written === null) return { ok: false, error: 'need-board' }
       ;({ board, meta } = read)
@@ -1527,6 +1583,23 @@ export class Vault {
     const found = findImageFiles(referencedAssetIds(board.objects), listNames(this.assets))
     const missing = [...found].filter(([, file]) => file === null).map(([id]) => id)
     if (missing.length > 0) return { ok: false, error: 'missing', ids: missing }
+    // A direct write has no tab to decode new images before accepting them. A header
+    // can survive a partial download, leaving the board read-only on its first open.
+    if (agent && found.size) {
+      const existing = referencedAssetIds(baseBoard?.objects ?? [])
+      for (const [id, file] of found) {
+        if (!file || existing.has(id)) continue
+        try {
+          // The vault command's Vite runner closes after startup. Load the native decoder through Node.
+          const { loadImage } = createRequire(import.meta.url)('@napi-rs/canvas') as typeof import('@napi-rs/canvas')
+          const image = await loadImage(await fs.promises.readFile(path.join(this.assets, file)))
+          if (image.width && image.height) continue
+        } catch {
+          // Refuse the whole write rather than storing a broken reference.
+        }
+        return bad(`Yuriful could not open ${file}. Check the picture and try again.`)
+      }
+    }
     await this.step('image')
 
     // Rules 16 and 17: a temporary file beside the board, flushed, then moved over it in one step.
@@ -1549,6 +1622,7 @@ export class Vault {
       // the check (a sync tool holding the file while it writes another computer's version) is never
       // replaced. The save is refused as a conflict and the board that arrived is recorded.
       const unchanged = (): boolean | null => {
+        if (agent?.isOpen?.()) return false
         try {
           const bytes = readOrNull(full)
           return bytes !== null && sha256(bytes) === cur.rev
@@ -1609,7 +1683,7 @@ export class Vault {
       if (check && diffBoards(check, board).length === 0) ops = given
     }
     ops ??= diffBoards(end, board)
-    const author: EntryAuthor = req.author?.kind === 'yuriful' && req.author.why === 'import' ? { kind: 'yuriful', why: 'import' } : { kind: 'person', device: this.device }
+    const author: EntryAuthor = agent?.author ?? (req.author?.kind === 'yuriful' && req.author.why === 'import' ? { kind: 'yuriful', why: 'import' } : { kind: 'person', device: this.device })
     const at = typeof req.at === 'number' && Number.isFinite(req.at) ? req.at : this.now()
     const recorded = ops.length > 0 && this.append(hist, { at, author, rev: req.rev, ops }, board)
     await this.step('history')
@@ -1794,7 +1868,7 @@ export class Vault {
       const { board, meta } = cur.read
       const ids = new Set(board.objects.filter(names).map((o) => o.id))
       if (ids.size === 0) continue
-      const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: to } : o)) }, { id: meta.id, savedBy: this.device })
+      const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: to } : o)) }, { ...meta, savedBy: this.device })
       if (text === null) return { ok: false, refusal: { ok: false, error: 'cannot-write', reason: 'other', place: `${this.name}/boards/${file}`, code: 'BOARD_UPDATE_FAILED', message: `${file} cannot be written with the new name.` } }
       plan.push({ slot, cur, text, ids })
     }
@@ -1828,7 +1902,7 @@ export class Vault {
         const cur = await this.refresh(slot)
         if (cur.kind !== 'file' || !cur.read.ok) continue
         const { board, meta } = cur.read
-        const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: from } : o)) }, { id: meta.id, savedBy: this.device })
+        const text = writeBoardFile({ ...board, objects: board.objects.map((o) => (ids.has(o.id) && o.type === 'text' ? { ...o, noteFile: from } : o)) }, { ...meta, savedBy: this.device })
         if (text !== null) await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text }, cur)
       } catch (e) {
         console.error(`Yuriful could not put back the note cards of ${slot.file}:`, e)

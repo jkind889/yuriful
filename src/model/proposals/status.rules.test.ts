@@ -790,6 +790,15 @@ describe('F1/F2: a delete notices its picture’s caption; a note card’s own w
     return out
   }
 
+  it('a pending delete cannot discard a pin added afterwards', () => {
+    const { board } = makeProposalBoard()
+    const proposal = readOne(board, [{ kind: 'delete', item: 'i1' }])
+    const image = board.objects.find(o => o.id === 'i1')!
+    if (image.type !== 'image') throw Error('Missing picture')
+    image.pins = [{ id: 'p', words: 'Keep this', region: { x: 0, y: 0, width: 12, height: 9 } }]
+    expect(statusOf(proposal.items[0]!, proposal, board, noNotes).state).not.toBe('pending')
+  })
+
   it('F1: a pending delete of a captioned picture goes out of date when the caption’s words, look, side, place or background change', () => {
     const { board } = makeProposalBoard()
     const proposal = readOne(board, [{ kind: 'delete', item: 'i1' }])

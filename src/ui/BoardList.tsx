@@ -3,6 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { addressOf, byChange, dayOf, rowActions, rowName, showsFile, whenChanged, WHY } from '../model/boardAddress.ts'
 import type { RowAction } from '../model/boardAddress.ts'
 import { normalizeTitle } from '../model/doc.ts'
+import { agentBoardUnread } from '../persistence/viewStore.ts'
 import { boardList } from '../persistence/chooseStore.ts'
 import { BoardSearchField, BoardSearchResults, useBoardSearch } from './BoardSearch.tsx'
 import { WaitingCount } from './BoardMenu.tsx'
@@ -283,8 +284,15 @@ export function BoardList(props: Props) {
                           <a data-focus={`link:${row.file}`} className="board-row-open" href={addressOf(row.file)}>
                             {name}
                           </a>
+                          {row.origin && row.id && agentBoardUnread(row.id) && <span className="board-row-unread">Unread</span>}
                           {row.pending > 0 && <WaitingCount n={row.pending} />}
                           {withFile.has(row.file) && <span className="board-row-file">· {row.file}</span>}
+                          {row.origin && (
+                            <span className="board-row-origin">
+                              Made by <bdi>{row.origin.agent}</bdi> on <time dateTime={new Date(row.origin.at).toISOString()}>{new Date(row.origin.at).toLocaleString()}</time>
+                              <span dir="auto">{row.origin.request}</span>
+                            </span>
+                          )}
                           {row.state !== 'ok' && <span className="board-row-why">{WHY[row.state]}</span>}
                         </>
                       )}

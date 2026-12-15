@@ -24,6 +24,8 @@ import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREV
 import { agentName } from './liveHub.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
+import { requests, CardRefusal } from './requests.ts'
+import { readAgentBoard } from './agentBoards.ts'
 import { readDraftBody, readOutcomesBody } from './proposals.ts'
 import { findInFolder } from './readingFolder.ts'
 import { boardNameRefusal } from './vault.ts'
@@ -235,6 +237,18 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   }
   if (parts.length === 1 && parts[0] === 'vault') {
     if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
+  } else if (parts.length === 1 && parts[0] === 'agent-boards') {
+    if (!only('POST')) return void req.resume()
+    let input
+    try {
+      const body = JSON.parse((await readBody(req, limits.save)).toString('utf8'))
+      input = readAgentBoard(vault.folder, body)
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, 'The outline is too large.')
+      return send(res, 400, { ok: false, error: 'bad-request', detail: e instanceof Error ? e.message : 'Check the board outline.' })
+    }
+    const answer = await vault.createAgentBoard(input.doc, agentName(req.headers[AGENT_HEADER.toLowerCase()]), input.request, input.run)
+    send(res, answer.ok ? 201 : 422, answer)
   } else if (parts.length === 1 && parts[0] === 'boards') {
     if (only('GET')) send(res, 200, await vault.list())
   } else if (parts.length === 1 && parts[0] === 'find') {
@@ -320,6 +334,24 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
     if (pictureInfo(body)?.type !== type) return send(res, 415, { ok: false, error: 'bad-request', detail: `This is not an ${type} picture.` })
     sendPreviewAnswer(res, await vault.putPreview(name, id, frameId, body, revision))
+  } else if (parts.length === 3 && parts[0] === 'boards' && parts[2] === 'requests') {
+    const file = boardName(parts[1]!, false)
+    if (!file) return void req.resume()
+    if (method !== 'GET' && !only('POST')) return void req.resume()
+    try {
+      const action = method === 'POST' ? JSON.parse((await readBody(req, 128 * 1024)).toString('utf8')) : undefined
+      const board = await vault.proposalBoard(file)
+      if ('ok' in board) return send(res, 409, board)
+      if (url.searchParams.get('id') !== board.id) return send(res, 409, { ok: false, detail: 'Open this board again.' })
+      const agent = req.headers.authorization ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : null
+      const result = requests(vault.folder, board, agent, action)
+      if (method === 'POST') live?.broadcastRequests?.(file)
+      send(res, 200, { ok: true, ...result })
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, 'This request is too large.')
+      const detail = e instanceof CardRefusal ? e.message : 'Yuriful could not read or save the request. Check the folder.'
+      send(res, 400, { ok: false, detail })
+    }
   } else if ((parts.length === 3 || parts.length === 5) && parts[0] === 'boards' && parts[2] === 'proposals' && (parts.length === 3 || parts[4] === 'outcomes')) {
     await proposalRoute(vault, req, res, url, parts, limits, live, method, boardName)
   } else if (parts.length >= 3 && parts[0] === 'boards' && parts[parts.length - 1] === 'save') {
@@ -470,7 +502,11 @@ async function proposalRoute(
   if (parts.length === 3) {
     const draft = readDraftBody(body)
     if (typeof draft === 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: draft })
-    const proposed = await vault.propose(name, draft, agentName(req.headers[AGENT_HEADER.toLowerCase()]))
+    const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
+    const follow = url.searchParams.get('followUp')
+    const proposed = follow && live
+      ? await vault.followUp(name, follow, draft, agent, () => live.hasBoard(name, follow))
+      : await vault.propose(name, draft, agent)
     if (proposed.ok) live?.broadcastProposals(name)
     return answer(proposed, 201)
   }
