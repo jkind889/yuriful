@@ -1,14 +1,7 @@
 /**
- * Step 3-0 of the Slice 3 plan (docs/agent-canvas-slice-3-plan.md): the recording of today's single
- * board. Every test that starts Yuriful on a folder runs in two shapes: once on a folder holding only
- * its own board, and once more for each place below, on a folder that also holds two other boards the
- * test never touches (see `otherBoards.ts`). Read by `vite.config.ts` and `playwright.config.ts`, so
- * it imports nothing.
- *
- * THE SWITCH FOR STEP 3a: where the two other boards sort beside the test's own board. Step 3-0's code
- * opened the first board file in name order (rule 22g), so only 'after' passed on it; since step 3a the
- * server holds every board on its own and both places run. A one-off run of another set:
- * `YURIFUL_OTHER_BOARDS_PLACES=before npm test`.
+ * Extra board orders exercise requests that can read or change the wrong board.
+ * Vitest repeats the files below. Playwright repeats cases tagged @board-order.
+ * YURIFUL_OTHER_BOARDS_PLACES accepts before, after, both comma-separated, or none.
  */
 export const OTHER_BOARDS_PLACES: readonly OtherBoardsPlace[] = ['after', 'before']
 
@@ -33,31 +26,42 @@ export function otherBoardsPlaces(env: Record<string, string | undefined>): Othe
  */
 export const OTHER_BOARDS_FILES: readonly string[] = [
   'src/persistence/boardActions.rules.test.ts',
+  'src/persistence/boardActions.more.rules.test.ts',
   'src/persistence/boardMemory.rules.test.ts',
   'src/persistence/httpBoardStore.test.ts',
   'src/persistence/readingFiles.rules.test.ts',
-  'src/persistence/vaultCannotWrite.rules.test.ts',
   'src/persistence/vaultHistory.rules.test.ts',
   'src/persistence/vaultLoadedNames.test.ts',
   'src/persistence/vaultOwnSaves.test.ts',
   'src/persistence/vaultRequests.rules.test.ts',
-  'src/persistence/vaultSaveView.rules.test.ts',
-  'src/persistence/vaultStore.contract.test.ts',
-  'src/persistence/vaultTab.test.ts',
   'src/persistence/vaultTwoComputers.rules.test.ts',
   'server/boardGone.test.ts',
-  'server/findRoute.rules.test.ts',
-  'server/handler.test.ts',
-  'server/notesRoutes.rules.test.ts',
-  'server/otherVault.test.ts',
-  'server/previews.rules.test.ts',
   'server/vault.test.ts',
-  'server/vaultKey.test.ts',
   'server/vaultLoadTogether.test.ts',
 ]
 
 /** Whole files that start a vault and stay in the first shape only, each with why. */
 export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
+  'src/persistence/vaultCannotWrite.rules.test.ts':
+    'Permission failures and retry rules run once. The board actions and HTTP suites exercise held files with siblings.',
+  'src/persistence/vaultSaveView.rules.test.ts':
+    'Viewport state is local to the tab. The browser checks view restoration with siblings.',
+  'src/persistence/vaultStore.contract.test.ts':
+    'Store contract tests apply to individual stores. The HTTP store, vault and history suites exercise the real folder with siblings.',
+  'src/persistence/vaultTab.test.ts':
+    'Tab selection and storage detection use one origin. Multi-board navigation and stale writes run in the browser.',
+  'server/handler.test.ts':
+    'HTTP transport checks run once. Targeted request tests exercise the handler in both board orders.',
+  'server/notesRoutes.rules.test.ts':
+    'The note routes use file names in the shared notes directory. Their own cross-board note cases exercise shared references.',
+  'server/otherVault.test.ts':
+    'Folder identity checks already start distinct vaults.',
+  'server/previews.rules.test.ts':
+    'Preview routes use board and frame IDs. The suite explicitly supplies its own board IDs.',
+  'server/vaultKey.test.ts':
+    'The key identifies a folder independently of board order.',
+  'server/findRoute.rules.test.ts':
+    'The search fixtures supply their own result sets. Opening a search result runs in all three browser configurations.',
   'src/persistence/firstCopy.test.ts':
     'The first copy (rules 30 to 33a): every vault test in it is about a folder with no board, and a folder holding two other boards is not empty.',
   'src/persistence/copyOffer.rules.test.ts':
@@ -72,43 +76,13 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
     'The live link (Slice 6, L8 to L11): it is about sockets, the running mark and pictures handed over by a stand-in tab; it reads or writes no board of the folder but the one it writes itself to name a picture.',
   'server/guideFile.rules.test.ts':
     'The guide file (Slice 4, R38, R39): it starts missing, empty or unrelated folders to check AGENTS.md at the top of the folder, and runs the vault command as a child process loaded through Vite for --init, which the in-process seeding cannot reach. Its one test of saving and renaming without AGENTS.md is not recorded here.',
+  'src/persistence/vaultHistory.sweep2.rules.test.ts':
+    'Single-board shard of the 200-seed history sweep (seeds 51..100). `vaultHistory.rules.test.ts` runs seeds 1..20 and all explicit interruption/rule cases in both sibling board orders.',
+  'src/persistence/vaultHistory.sweep3.rules.test.ts':
+    'Single-board shard of the 200-seed history sweep (seeds 101..150). `vaultHistory.rules.test.ts` runs seeds 1..20 and all explicit interruption/rule cases in both sibling board orders.',
+  'src/persistence/vaultHistory.sweep4.rules.test.ts':
+    'Single-board shard of the 200-seed history sweep (seeds 151..200). `vaultHistory.rules.test.ts` runs seeds 1..20 and all explicit interruption/rule cases in both sibling board orders.',
 }
-
-/** The browser specs that start Yuriful on a folder through `e2e/vaultProcess.ts` and run in the second shape. */
-export const OTHER_BOARDS_SPECS: readonly string[] = ['vault.spec.ts', 'vaultView.spec.ts', 'vaultViewNotAChange.spec.ts', 'vaultCannotWrite.spec.ts', 'leaveSettles.spec.ts', 'vaultSizes.spec.ts', 'boardAddresses.spec.ts', 'boardList.spec.ts', 'boardListActions.spec.ts', 'boardMenu.spec.ts', 'boardSearch.spec.ts']
-
-/**
- * Browser specs in the first shape only except for the tests named here by title, which run in the
- * second shape too. `why` is the reason the rest of the spec stays in the first shape only.
- */
-export const OTHER_BOARDS_SPEC_TESTS: ReadonlyArray<{ spec: string; titles: readonly RegExp[]; why: string }> = [
-  {
-    spec: 'firstCopy.spec.ts',
-    // A folder that already has a board (rule 33): step 3a changes how the tab learns that it has one.
-    titles: [/^vault already has a board, browser holds nothing \(rule 33/, /^vault already has a board, browser holds a complete different board \(rule 33/, /^vault already has a board, browser holds an unreadable board \(rule 33/, /^vault already has an unreadable board, browser holds a complete board \(rule 33/],
-    why: 'The rest of the first copy (rules 30 to 33a) is about a folder with no board, and a folder holding two other boards is not empty.',
-  },
-  {
-    spec: 'copyOffer.spec.ts',
-    // Row 9: a folder that has its board shows it with no strip (rule O10).
-    titles: [/^table row 9 \(rule O10\)/],
-    why: 'The rest of "Copy it here too" (O1 to O10) is about a folder with no board, and a folder holding two other boards is not empty.',
-  },
-]
-
-/** Browser specs that start a vault and stay in the first shape only, each with why. */
-export const SINGLE_BOARD_SPECS: Readonly<Record<string, string>> = {
-  'vaultFolders.spec.ts':
-    'Starts the server itself rather than through e2e/vaultProcess.ts, to see how it names the folder it is given, so the seeding cannot reach it. It saves a board in its "morning" folder; that save is not recorded here.',
-}
-
-const FIRST_COPY = 'The first copy or "Copy it here too" (rules 30 to 33a, O1 to O10), about a folder with no board; a folder holding two other boards is not empty.'
-
-/** Browser tests of the specs above that stay in the first shape only, by title, each with why. */
-export const SINGLE_BOARD_SPEC_TESTS: ReadonlyArray<{ title: RegExp; why: string }> = [
-  { title: /rule W6 \(first copy\)/, why: FIRST_COPY },
-  { title: /rule W6 \(Copy it here too\)/, why: FIRST_COPY },
-]
 
 /**
  * Why some tests of the second shape get the two other boards without board A's photo: they list
@@ -117,6 +91,3 @@ export const SINGLE_BOARD_SPEC_TESTS: ReadonlyArray<{ title: RegExp; why: string
  * an image whose file is missing would not), and no photo file is put in assets/.
  */
 export const WITHOUT_PHOTO_WHY = 'It lists every file in assets/ and expects only the test’s own images.'
-
-/** Browser tests of the specs above that run in the second shape without board A's photo, by title (see `WITHOUT_PHOTO_WHY`). */
-export const WITHOUT_PHOTO_SPEC_TESTS: readonly RegExp[] = [/rule N2: a dropped "Train window\.png" is listed in Layers/, /rules W1, W2, W4: dropping an image into an unwritable assets\//]

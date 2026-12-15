@@ -108,7 +108,7 @@ describe('HttpBoardStore: what it sends', () => {
   })
 
   it('rule 17: a held board file fails as busy, naming the file, after the image went first (rule 15)', async () => {
-    await withVault('yuriful-http-busy-', undefined, async (harness) => {
+    await withVault('yuriful-http-busy-', { busyWaitMs: 150 }, async (harness) => {
       const store = harness.store()
       const t1 = await store.save(plainDoc('Held'), ABSENT, none)
       const release = holdFile(firstBoardFilePath(harness.folder)!)
@@ -234,7 +234,7 @@ describe('HttpBoardStore: images whose ids begin alike (rules 13 and 15)', () =>
 describe('HttpBoardStore: a board file another program holds so that it cannot be read (rule 24)', () => {
   it('a load raises the busy reason, a restart on the folder succeeds while it is held, and the board loads once it is let go', async ({ skip }) => {
     if (process.platform !== 'win32') skip('only Windows lets a program hold a file so that nothing else can read it')
-    await withVault('yuriful-http-held-', undefined, async (harness) => {
+    await withVault('yuriful-http-held-', { busyWaitMs: 150 }, async (harness) => {
       const t1 = await harness.store().save(plainDoc('Held'), ABSENT, none)
       const release = await holdExclusively(firstBoardFilePath(harness.folder)!)
       try {

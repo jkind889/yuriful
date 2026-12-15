@@ -5,7 +5,7 @@
  * Every test uses its own temporary vault folder, free port (never 5173 or `E2E_PORT`), and
  * isolated browser context. Tests in this file run one after another (`mode: 'default'`).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test, withWarmedContext } from './fixtures.ts'
 import type { Browser, BrowserContext, Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -42,7 +42,7 @@ import {
   seedVaultFixture,
   sha256Hex,
   snapshotVaultTree,
-  startPlainDevServer,
+  startPlainAppServer,
   watchToasts,
   writeRawCopiedMark,
 } from './firstCopyHelpers.ts'
@@ -59,8 +59,6 @@ import {
   openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 // Exact strings from the plan (O3, O4, O6, O10 / rule 33a) and `src/persistence/hydrate.ts`.
 const MISSING_ONE_IMAGE_MSG =
@@ -91,19 +89,16 @@ async function withVaultContext(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
-  await ownBoardsOnly(context)
-  const page = await context.newPage()
-  const errors: string[] = []
-  page.on('pageerror', (e) => errors.push(e.message))
   try {
-    await run({ vault, context, page, errors })
+    await withWarmedContext(browser, async (context) => {
+      await ownBoardsOnly(context)
+      const page = await context.newPage()
+      const errors: string[] = []
+      page.on('pageerror', (e) => errors.push(e.message))
+      await run({ vault, context, page, errors })
+    })
   } finally {
-    try {
-      await context.close()
-    } finally {
-      await vault.cleanup()
-    }
+    await vault.cleanup()
   }
 }
 
@@ -799,131 +794,125 @@ test.describe('copy offer (Slice 2f: rules O1 to O10)', () => {
   test('rule O10: after copying into Album-review, stopping Yuriful and starting the plain app on the same port shows the read-only sentence naming Album-review', async ({ browser }) => {
     test.setTimeout(120_000)
     const vault = await startVaultProcess({ folderName: 'Album-review' })
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
-    await ownBoardsOnly(context)
-    let devServer: PlainDevServer | null = null
     try {
-      const vaultPage = await context.newPage()
-      const errors: string[] = []
-      vaultPage.on('pageerror', (e) => errors.push(e.message))
-      const { assets, assetBuffers, expectedBoard, idbBefore, versionBefore, rowBefore } = await seedMoodboardWithMark(vaultPage, vault.url)
-
-      await vaultPage.goto(vault.url)
-      await expect(vaultPage.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
-      await expectOfferStripVisible(vaultPage)
-
-      await copyButton(vaultPage).click()
-      await expect(vaultPage.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
-      await waitVaultSaved(vaultPage, 'Album-review', 20_000)
-      await expect(titleInput(vaultPage)).toHaveValue('Moodboard', { timeout: APP_READY_MS })
-      await expect(strip(vaultPage)).toHaveCount(0)
-
-      // Verify the copied folder and updated mark before stopping Yuriful.
-      expectCopiedFolder(vault.folder, 'Moodboard', expectedBoard, assets, assetBuffers)
-      await expectCopiedMark(vaultPage, 'Album-review')
-      await expectBrowserStorageUnchanged(vaultPage, idbBefore, versionBefore, rowBefore)
-      await vaultPage.close()
-
-      // Stop Yuriful and start the plain Vite dev server on the exact same port.
-      await vault.stop()
-      devServer = await startPlainDevServer(vault.port)
-
-      const devPage = await context.newPage()
-      devPage.on('pageerror', (e) => errors.push(e.message))
-      await devPage.goto(`${devServer.url}/`)
-      await expect(devPage.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
-      await expect(banner(devPage)).toBeVisible()
-      await expect(bannerMessage(devPage)).toHaveText(movedToVaultMsg('Album-review'))
-      await expect(status(devPage)).toContainText('Not saving')
-      await expect(strip(devPage)).toHaveCount(0)
-
-      // The browser's copy is shown read-only and stays unchanged even after edit attempts.
-      await expect(titleInput(devPage)).toHaveValue('Moodboard')
-      await expect(titleInput(devPage)).toBeDisabled()
-      await expect(devPage.getByRole('button', { name: 'Text' })).toBeDisabled()
-      await expect(devPage.getByRole('button', { name: 'Add image' })).toBeDisabled()
-      await expect(devPage.locator('.scene-layer')).toContainText('Front sleeve study')
-
-      await devPage.keyboard.press('t')
-      await devPage.mouse.click(300, 300)
-      await devPage.keyboard.type('must not save')
-      await devPage.waitForTimeout(AUTOSAVE_QUIET_MS)
-
-      await expectBrowserStorageUnchanged(devPage, idbBefore, versionBefore, rowBefore)
-      expect(errors).toEqual([])
-    } finally {
-      try {
-        await devServer?.stop()
-      } finally {
+      await withWarmedContext(browser, async (context) => {
+        let devServer: PlainDevServer | null = null
         try {
-          await context.close()
+          await ownBoardsOnly(context)
+          const vaultPage = await context.newPage()
+          const errors: string[] = []
+          vaultPage.on('pageerror', (e) => errors.push(e.message))
+          const { assets, assetBuffers, expectedBoard, idbBefore, versionBefore, rowBefore } = await seedMoodboardWithMark(vaultPage, vault.url)
+
+          await vaultPage.goto(vault.url)
+          await expect(vaultPage.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+          await expectOfferStripVisible(vaultPage)
+
+          await copyButton(vaultPage).click()
+          await expect(vaultPage.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+          await waitVaultSaved(vaultPage, 'Album-review', 20_000)
+          await expect(titleInput(vaultPage)).toHaveValue('Moodboard', { timeout: APP_READY_MS })
+          await expect(strip(vaultPage)).toHaveCount(0)
+
+          // Verify the copied folder and updated mark before stopping Yuriful.
+          expectCopiedFolder(vault.folder, 'Moodboard', expectedBoard, assets, assetBuffers)
+          await expectCopiedMark(vaultPage, 'Album-review')
+          await expectBrowserStorageUnchanged(vaultPage, idbBefore, versionBefore, rowBefore)
+          await vaultPage.close()
+
+          // Stop Yuriful and start the in-process plain app server on the exact same port.
+          await vault.stop()
+          devServer = await startPlainAppServer(vault.port)
+
+          const devPage = await context.newPage()
+          devPage.on('pageerror', (e) => errors.push(e.message))
+          await devPage.goto(`${devServer.url}/`)
+          await expect(devPage.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+          await expect(banner(devPage)).toBeVisible()
+          await expect(bannerMessage(devPage)).toHaveText(movedToVaultMsg('Album-review'))
+          await expect(status(devPage)).toContainText('Not saving')
+          await expect(strip(devPage)).toHaveCount(0)
+
+          // The browser's copy is shown read-only and stays unchanged even after edit attempts.
+          await expect(titleInput(devPage)).toHaveValue('Moodboard')
+          await expect(titleInput(devPage)).toBeDisabled()
+          await expect(devPage.getByRole('button', { name: 'Text' })).toBeDisabled()
+          await expect(devPage.getByRole('button', { name: 'Add image' })).toBeDisabled()
+          await expect(devPage.locator('.scene-layer')).toContainText('Front sleeve study')
+
+          await devPage.keyboard.press('t')
+          await devPage.mouse.click(300, 300)
+          await devPage.keyboard.type('must not save')
+          await devPage.waitForTimeout(AUTOSAVE_QUIET_MS)
+
+          await expectBrowserStorageUnchanged(devPage, idbBefore, versionBefore, rowBefore)
+          expect(errors).toEqual([])
         } finally {
-          await vault.cleanup()
+          await devServer?.stop()
         }
-      }
+      })
+    } finally {
+      await vault.cleanup()
     }
   })
 
   test('rule O10: a second tab whose board load is held while the first tab copies opens the copied board with no strip', async ({ browser }) => {
     test.setTimeout(90_000)
     const vault = await startVaultProcess({ folderName: 'Album-review' })
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
-    await ownBoardsOnly(context)
     let releaseLoad!: () => void
     const loadHeld = new Promise<void>((resolve) => {
       releaseLoad = resolve
     })
     try {
-      const seeder = await context.newPage()
-      await seedMoodboardWithMark(seeder, vault.url)
-      await seeder.close()
+      await withWarmedContext(browser, async (context) => {
+        await ownBoardsOnly(context)
+        const seeder = await context.newPage()
+        await seedMoodboardWithMark(seeder, vault.url)
+        await seeder.close()
 
-      const [tabA, tabB] = await Promise.all([context.newPage(), context.newPage()])
-      const errors: string[] = []
-      tabA.on('pageerror', (e) => errors.push(e.message))
-      tabB.on('pageerror', (e) => errors.push(e.message))
+        const [tabA, tabB] = await Promise.all([context.newPage(), context.newPage()])
+        const errors: string[] = []
+        tabA.on('pageerror', (e) => errors.push(e.message))
+        tabB.on('pageerror', (e) => errors.push(e.message))
 
-      // Hold the second tab's board load: it has already heard that the folder has no board.
-      let held = false
-      let reachedLoad!: () => void
-      const loadReached = new Promise<void>((resolve) => {
-        reachedLoad = resolve
+        // Hold the second tab's board load: it has already heard that the folder has no board.
+        let held = false
+        let reachedLoad!: () => void
+        const loadReached = new Promise<void>((resolve) => {
+          reachedLoad = resolve
+        })
+        // The tab hears it from the list as it starts (B40); its board load is the store's own list, the second.
+        let lists = 0
+        await tabB.route('**/api/boards', async (route: Route) => {
+          if (!held && route.request().method() === 'GET' && ++lists === 2) {
+            held = true
+            reachedLoad()
+            await loadHeld
+          }
+          await route.continue()
+        })
+        await tabB.goto(vault.url)
+        await loadReached
+
+        await tabA.goto(vault.url)
+        await expectOfferStripVisible(tabA)
+        await copyButton(tabA).click()
+        await waitVaultSaved(tabA, 'Album-review', 20_000)
+        await expect(titleInput(tabA)).toHaveValue('Moodboard', { timeout: APP_READY_MS })
+
+        releaseLoad()
+        await expect(tabB.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+        await waitVaultSaved(tabB, 'Album-review', 20_000)
+        await expect(titleInput(tabB)).toHaveValue('Moodboard')
+        await expect(titleInput(tabB)).toBeEnabled()
+        await expect(tabB.locator('.scene-layer')).toContainText('Front sleeve study')
+        await expect(strip(tabB)).toHaveCount(0)
+        await expect(banner(tabB)).toHaveCount(0)
+        expect(errors).toEqual([])
       })
-      // The tab hears it from the list as it starts (B40); its board load is the store's own list, the second.
-      let lists = 0
-      await tabB.route('**/api/boards', async (route: Route) => {
-        if (!held && route.request().method() === 'GET' && ++lists === 2) {
-          held = true
-          reachedLoad()
-          await loadHeld
-        }
-        await route.continue()
-      })
-      await tabB.goto(vault.url)
-      await loadReached
-
-      await tabA.goto(vault.url)
-      await expectOfferStripVisible(tabA)
-      await copyButton(tabA).click()
-      await waitVaultSaved(tabA, 'Album-review', 20_000)
-      await expect(titleInput(tabA)).toHaveValue('Moodboard', { timeout: APP_READY_MS })
-
-      releaseLoad()
-      await expect(tabB.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
-      await waitVaultSaved(tabB, 'Album-review', 20_000)
-      await expect(titleInput(tabB)).toHaveValue('Moodboard')
-      await expect(titleInput(tabB)).toBeEnabled()
-      await expect(tabB.locator('.scene-layer')).toContainText('Front sleeve study')
-      await expect(strip(tabB)).toHaveCount(0)
-      await expect(banner(tabB)).toHaveCount(0)
-      expect(errors).toEqual([])
     } finally {
       releaseLoad()
-      try {
-        await context.close()
-      } finally {
-        await vault.cleanup()
-      }
+      await vault.cleanup()
     }
   })
 

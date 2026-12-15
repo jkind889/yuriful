@@ -86,7 +86,7 @@ function expectCompactRoundTrip(a: BoardState, b: BoardState, ctx: string, maxBy
   const compactJson = JSON.stringify(compact)
   const jsonRoundTripped = JSON.parse(compactJson) as CompactOp[]
   expect(jsonRoundTripped, `${ctx}: compact form survives JSON round-trip`).toEqual(compact)
-  expect(compactJson.length, `${ctx}: compact size within +64 of full ops`).toBeLessThanOrEqual(JSON.stringify(ops).length + 64)
+  expect(compactJson.length, `${ctx}: compact size never exceeds full ops`).toBeLessThanOrEqual(JSON.stringify(ops).length)
   if (maxBytes !== undefined) expect(compactJson.length, `${ctx}: compact size < ${maxBytes}`).toBeLessThan(maxBytes)
 
   const expanded = expandOps(jsonRoundTripped, a)
@@ -120,20 +120,20 @@ describe('rule 23: compactOps / expandOps round-trip and size bound across sweep
     expect(expandOps(compact, board)).toEqual([])
   })
 
-  it('round-trips every frozen reference pair with compact size <= full + 64', async () => {
+  it('round-trips every frozen reference pair with compact size <= full', async () => {
     const pairs = await getFrozenPairs()
     expect(pairs.length).toBeGreaterThan(1000)
     for (const p of pairs) expectCompactRoundTrip(p.a, p.b, `frozen:${p.label}`)
   })
 
-  it(`round-trips every step across ${SEED_COUNT} seeds with compact size <= full + 64`, () => {
+  it(`round-trips every step across ${SEED_COUNT} seeds with compact size <= full`, () => {
     for (const seq of getSeededSequences()) {
       for (let i = 0; i < seq.steps.length; i++) {
         const s = seq.steps[i]!
         expectCompactRoundTrip(s.before, s.after, `seed=${seq.seed} step=${i} (${s.kinds.join(', ')})`)
       }
     }
-  })
+  }, 20_000) // Same 5,000 transitions as the board-file sweep, including concurrent browser runs.
 })
 
 describe('rule 23: pass lines for 5,000-word plain and rich cards (< 1,000 chars)', () => {

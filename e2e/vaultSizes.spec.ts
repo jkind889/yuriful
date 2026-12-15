@@ -2,7 +2,7 @@
  * Real-browser tests for step 4a-0: "the board says how big its cards are"
  * (docs/agent-canvas-slice-4-plan.md, rules Z1 to Z8).
  *
- * Every test starts its own `npm run vault` process on its own temporary folder and free port
+ * Every test starts its own vault server on its own temporary folder and free port
  * (`e2e/vaultProcess.ts`), runs in an isolated browser context, reads the real `.board.jsonl`
  * file from disk after saves, and cleans up its temporary folder in `finally`.
  *
@@ -13,14 +13,14 @@
  * Box-reading helper: `itemBoxRelativeToCanvas` (the same `.scene-layer [data-id="${id}"]`
  * helper used in `e2e/vault.spec.ts` and `e2e/vaultViewNotAChange.spec.ts`).
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import fs from 'node:fs'
 import { writeBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
 import type { ImageRecord, TextRecord } from '../src/model/types.ts'
 import { imageFileName } from '../src/model/vaultNames.ts'
-import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, dropImage, pngBuffer, sceneToPage } from './helpers.ts'
+import { SELECT_ALL, APP_READY_MS, waitAutosaveQuiet, drag, dropImage, pngBuffer, quickBoardSaves, sceneToPage } from './helpers.ts'
 import {
   headerSaveStatus,
   ownBoardsOnly,
@@ -31,8 +31,6 @@ import {
   openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 const banner = (page: Page) => page.getByTestId('readonly-banner')
@@ -49,12 +47,13 @@ async function withVaultBrowser(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
+    await quickBoardSaves({ page }, test.info())
     await run({ vault, context, page, errors })
   } finally {
     try {
@@ -367,7 +366,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
     })
   })
 
-  test('Z5: with three texts saved, moving one changes only that text’s line in the board file', async ({ browser }) => {
+  test('Z5: with three texts saved, moving one changes only that text’s line in the board file', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(60_000)
     await withVaultBrowser(browser, { folderName: 'Sizes One Line Vault' }, async ({ vault, page, errors }) => {
       await openVaultPage(page, vault)
@@ -407,7 +406,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
     })
   })
 
-  test('Z4: opening a board whose cards lack sizes and panning/zooming leaves the board file byte-unchanged; moving one card fills sizes for every card', async ({ browser }) => {
+  test('Z4: opening a board whose cards lack sizes and panning/zooming leaves the board file byte-unchanged; moving one card fills sizes for every card', { tag: '@save-timing' }, async ({ browser }) => {
     test.setTimeout(60_000)
 
     const assetId = 'img-z4-asset'
@@ -451,7 +450,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
         await page.getByRole('button', { name: 'Zoom out', exact: true }).click()
         await expect(page.locator('.zoom-readout')).toHaveText('100%')
 
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         expect(Buffer.compare(fs.readFileSync(before.filePath), before.bytes)).toBe(0)
         expect(snapshotVaultHistory(vault.folder)).toBe(beforeHistory)
 
@@ -540,7 +539,7 @@ test.describe('the board says how big its cards are (step 4a-0: Z1 to Z8)', () =
     })
   })
 
-  test('Z7: a save right after load, before cards could be measured, still succeeds and writes a valid board file', async ({ browser }) => {
+  test('Z7: a save right after load, before cards could be measured, still succeeds and writes a valid board file', { tag: '@save-timing' }, async ({ browser }) => {
     test.setTimeout(60_000)
 
     const assetId = 'img-z7-offscreen'

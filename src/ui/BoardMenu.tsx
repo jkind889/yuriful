@@ -1,8 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { menuRows, placeOf, withOpenBoard } from '../model/boardAddress.ts'
 import type { MenuRow } from '../model/boardAddress.ts'
 import { boardList } from '../persistence/chooseStore.ts'
+import { waitingLabel } from './boardsWaiting.ts'
+import type { BoardsWaiting } from './boardsWaiting.ts'
 import { menuKeyDown, menuPointerMove } from './menuKeys.ts'
 import { usePathname } from './pageAddress.ts'
 
@@ -18,6 +20,19 @@ const openFile = (): string | null => {
   return place.kind === 'board' ? place.file : null
 }
 
+/** T63: the number of proposals waiting on a board, after its name in the Boards menu and on the Boards page. */
+export function WaitingCount({ n, id }: { n: number; id?: string }) {
+  return (
+    <span className="board-waiting" role="img" id={id} aria-label={waitingLabel(n)}>
+      {n}
+    </span>
+  )
+}
+
+const noSubscribe = () => () => {}
+const NONE_WAITING: ReadonlyMap<string, number> = new Map()
+const noneWaiting = () => NONE_WAITING
+
 /** A click that the browser turns into a new tab or window leaves the menu as it is (3d, point 5). */
 const opensElsewhere = (e: ReactMouseEvent) => e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey
 
@@ -25,8 +40,10 @@ const opensElsewhere = (e: ReactMouseEvent) => e.button !== 0 || e.ctrlKey || e.
  * The menu in the header (Slice 3 plan, B16 to B18; "Settled before the tests of 3d were written",
  * points 1 to 7, and "Settled while the tests of 3d were written"). Its items are links: following one
  * is an ordinary page load (B6). It writes nothing and changes nothing on the board.
+ * `waiting` (T63, A40): the proposals waiting on each board; the dot on the button is on while another board has any.
  */
-export function BoardMenu({ vault, title, disabled }: { vault: string | undefined; title: string; disabled: boolean }) {
+export function BoardMenu({ vault, title, disabled, waiting = null }: { vault: string | undefined; title: string; disabled: boolean; waiting?: BoardsWaiting | null }) {
+  const pending = useSyncExternalStore(waiting ? waiting.subscribe : noSubscribe, waiting ? waiting.get : noneWaiting)
   const [shown, setShown] = useState<Shown>({ kind: 'closed' })
   const pathname = usePathname()
   const wrapper = useRef<HTMLDivElement>(null)
@@ -37,6 +54,9 @@ export function BoardMenu({ vault, title, disabled }: { vault: string | undefine
   // Disabled while a text is edited or an image cropped (point 2): the menu closes, and one waiting for its answer does not open.
   if (disabled && shown.kind !== 'closed') setShown({ kind: 'closed' })
   const isOpen = (shown.kind === 'open' || shown.kind === 'unreachable') && !disabled
+  const here = placeOf(pathname)
+  const hereFile = here.kind === 'board' ? here.file : null
+  const othersWaiting = [...pending].some(([file, n]) => file !== hereFile && n > 0)
 
   const close = (focusButton: boolean) => {
     asks.current++
@@ -50,6 +70,7 @@ export function BoardMenu({ vault, title, disabled }: { vault: string | undefine
     const ask = ++asks.current
     setShown({ kind: 'asking' })
     const list = await boardList((input, init) => globalThis.fetch(input, init), vault)
+    if (list) waiting?.took(list.boards)
     if (ask !== asks.current) return
     const next: Shown = list ? { kind: 'open', rows: menuRows(list.boards, openFile()) } : { kind: 'unreachable' }
     setShown((was) => (was.kind === 'asking' ? next : was))
@@ -110,6 +131,7 @@ export function BoardMenu({ vault, title, disabled }: { vault: string | undefine
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
           <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
+        {othersWaiting && <span className="board-menu-dot" data-dot="" aria-hidden="true" />}
       </button>
       {isOpen && (
         <div ref={menu} id={id} className="board-menu-list" role="menu" aria-label="Boards" tabIndex={-1} onPointerMove={menuPointerMove}>
@@ -119,36 +141,42 @@ export function BoardMenu({ vault, title, disabled }: { vault: string | undefine
             <>
               {shown.kind === 'open' &&
                 // F1: the open board's row as the tab has it now, its name and address following a rename while the menu is open.
-                withOpenBoard(shown.rows, title, pathname).map((row, i) => (
-                  <a
-                    key={i} // the rows stay in place while the menu is open; the open board's file can change under it
-                    role="menuitem"
-                    tabIndex={-1}
-                    href={row.address}
-                    className={`board-menu-board${row.current ? ' here' : ''}`}
-                    aria-current={row.current ? 'page' : undefined}
-                    aria-labelledby={`${id}-${i}-name`}
-                    aria-describedby={row.showFile || row.why ? `${id}-${i}-more` : undefined}
-                    onClick={(e) => opensElsewhere(e) || close(true)}
-                  >
-                    <span className="board-menu-mark" aria-hidden="true">
-                      {row.current ? '✓' : ''}
-                    </span>
-                    <span className="board-menu-name" id={`${id}-${i}-name`}>
-                      {row.name}
-                    </span>
-                    {row.showFile && (
-                      <span className="board-menu-file" id={`${id}-${i}-more`}>
-                        {row.file}
+                withOpenBoard(shown.rows, title, pathname).map((row, i) => {
+                  const count = pending.get(shown.rows[i]!.file) ?? 0
+                  const more = row.showFile || row.why ? `${id}-${i}-more` : null
+                  const described = [more, count > 0 ? `${id}-${i}-waiting` : null].filter(Boolean).join(' ')
+                  return (
+                    <a
+                      key={i} // the rows stay in place while the menu is open; the open board's file can change under it
+                      role="menuitem"
+                      tabIndex={-1}
+                      href={row.address}
+                      className={`board-menu-board${row.current ? ' here' : ''}`}
+                      aria-current={row.current ? 'page' : undefined}
+                      aria-labelledby={`${id}-${i}-name`}
+                      aria-describedby={described || undefined}
+                      onClick={(e) => opensElsewhere(e) || close(true)}
+                    >
+                      <span className="board-menu-mark" aria-hidden="true">
+                        {row.current ? '✓' : ''}
                       </span>
-                    )}
-                    {row.why && (
-                      <span className="board-menu-why" id={`${id}-${i}-more`}>
-                        {row.why}
+                      <span className="board-menu-name" id={`${id}-${i}-name`}>
+                        {row.name}
                       </span>
-                    )}
-                  </a>
-                ))}
+                      {count > 0 && <WaitingCount n={count} id={`${id}-${i}-waiting`} />}
+                      {row.showFile && (
+                        <span className="board-menu-file" id={`${id}-${i}-more`}>
+                          {row.file}
+                        </span>
+                      )}
+                      {row.why && (
+                        <span className="board-menu-why" id={`${id}-${i}-more`}>
+                          {row.why}
+                        </span>
+                      )}
+                    </a>
+                  )
+                })}
               {shown.kind === 'open' && shown.rows.length > 0 && <hr className="board-menu-line" />}
               <a role="menuitem" tabIndex={-1} href="/new" className="board-menu-go" onClick={(e) => opensElsewhere(e) || close(true)}>
                 New board

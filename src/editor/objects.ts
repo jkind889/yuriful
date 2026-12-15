@@ -4,6 +4,7 @@ import { clampCrop, storedCrop } from '../model/crop.ts'
 import { round, roundPositive } from '../model/doc.ts'
 import { canonicalTextFormatting } from '../model/richText.ts'
 import { heldFixedHeight, minFixedHeight } from '../model/paper.ts'
+import type { FrameLayout, RowSize } from '../model/frameLayout.ts'
 import type { CaptionSide, CropRect, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../model/types.ts'
 import type { Point, Size } from '../model/viewport.ts'
 
@@ -21,6 +22,18 @@ interface Meta {
   name?: string
   /** Locked (content and frames). Absent means unlocked. */
   locked?: true
+  /** Frames only: how the frame keeps its contents arranged (absent: freeform), its masonry columns and its row size. */
+  layout?: FrameLayout
+  columns?: number
+  rowSize?: RowSize
+  /**
+   * Texts only: a tile of a Rows frame (rule R5). Its proxy's scale is then the scale it is drawn at, stored
+   * as `scale` beside its own sizes; on any other text a scale is a corner drag's, folded into its sizes.
+   */
+  tile?: true
+  /** Content only: two columns wide (Y2), and the masonry column it remembers (M3). */
+  span?: 2
+  column?: number
   captionOf?: string
   captionSide?: CaptionSide
   captionPosition?: number
@@ -35,6 +48,7 @@ export const ownerOf = (obj: FabricObject): string | undefined => meta.get(obj)?
 export const frameNameOf = (obj: FabricObject): string | undefined => meta.get(obj)?.name
 export const captionOf = (obj: FabricObject): string | undefined => meta.get(obj)?.captionOf
 export const captionSideOf = (obj: FabricObject): CaptionSide | undefined => meta.get(obj)?.captionSide
+export const captionPositionOf = (obj: FabricObject): number | undefined => meta.get(obj)?.captionPosition
 
 export function setCaption(obj: FabricObject, imageId: string | undefined, side?: CaptionSide, position?: number) {
   const m = meta.get(obj)
@@ -61,6 +75,65 @@ export function setFrameName(obj: FabricObject, name: string) {
 }
 
 export const isLocked = (obj: FabricObject): boolean => meta.get(obj)?.locked === true
+
+/** A frame's stored layout (rule Y1 of the Slice 8 plan); undefined for a freeform frame or content. */
+export const frameLayoutOf = (obj: FabricObject): FrameLayout | undefined => meta.get(obj)?.layout
+/** A frame's stored `columns` (rule Z1); undefined when absent (which means 3). */
+export const frameColumnsOf = (obj: FabricObject): number | undefined => meta.get(obj)?.columns
+/** A frame's stored `rowSize` (rules Z1, R2); undefined when absent (which means Medium). */
+export const frameRowSizeOf = (obj: FabricObject): RowSize | undefined => meta.get(obj)?.rowSize
+/** Whether a text is a tile of a Rows frame, drawn at its proxy's scale (rule R5). */
+export const isTile = (obj: FabricObject): boolean => meta.get(obj)?.tile === true
+/** An item's `span` (rule Y2). */
+export const spanOf = (obj: FabricObject): 2 | undefined => meta.get(obj)?.span
+/** An item's remembered masonry column (rule M3). */
+export const itemColumnOf = (obj: FabricObject): number | undefined => meta.get(obj)?.column
+
+/** Sets or clears a frame's layout. Changes nothing else. */
+export function setFrameLayout(obj: FabricObject, layout: FrameLayout | undefined) {
+  const m = meta.get(obj)
+  if (m?.kind !== 'frame') return
+  if (layout === undefined) delete m.layout
+  else m.layout = layout
+}
+
+/** Sets or clears a frame's `columns`. Changes nothing else. */
+export function setFrameColumns(obj: FabricObject, columns: number | undefined) {
+  const m = meta.get(obj)
+  if (m?.kind !== 'frame') return
+  if (columns === undefined) delete m.columns
+  else m.columns = columns
+}
+
+/** Sets or clears a frame's `rowSize`. Changes nothing else. */
+export function setFrameRowSize(obj: FabricObject, rowSize: RowSize | undefined) {
+  const m = meta.get(obj)
+  if (m?.kind !== 'frame') return
+  if (rowSize === undefined) delete m.rowSize
+  else m.rowSize = rowSize
+}
+
+/** Marks a text as a tile of a Rows frame, or not (rule R5). Changes nothing else: not its scale. */
+export function setTile(obj: FabricObject, tile: boolean) {
+  const m = meta.get(obj)
+  if (m?.kind !== 'text') return
+  if (tile) m.tile = true
+  else delete m.tile
+}
+
+/** Sets or clears an item's `span` and remembered column. Frames have neither. */
+export function setItemLayout(obj: FabricObject, fields: { span?: 2 | undefined; column?: number | undefined }) {
+  const m = meta.get(obj)
+  if (!m || m.kind === 'frame') return
+  if ('span' in fields) {
+    if (fields.span === 2) m.span = 2
+    else delete m.span
+  }
+  if ('column' in fields) {
+    if (fields.column === undefined) delete m.column
+    else m.column = fields.column
+  }
+}
 
 /**
  * The Fabric flags of a locked or an unlocked object of the given kind: the only place
@@ -94,6 +167,37 @@ export function setLocked(obj: FabricObject, locked: boolean) {
   obj.setCoords()
 }
 
+/** The size handles a member of a frame that keeps it arranged hides (rules Y29, H1); the turn handle stays. */
+const SIZE_HANDLES = ['tl', 'tr', 'bl', 'br', 'ml', 'mr', 'mt', 'mb'] as const
+
+/**
+ * The handles an item shows besides its turn handle (rules Y29, H1): `free`, the ones it is made with (an
+ * image: its corners; a text: its corners, sides and bottom); `turn`, none (a card of a Column frame or of
+ * one showing a single column, a caption in a layout frame); `sides`, its left and right side handles only,
+ * which set how many columns it takes (a card of a Masonry or Grid frame showing two columns or more).
+ */
+export type LayoutHandles = 'free' | 'turn' | 'sides'
+
+/** The handles each item shows now, so that the visibility is set only when it changes (absent: `free`, as made). */
+const layoutHandles = new WeakMap<FabricObject, LayoutHandles>()
+
+/** Gives an item the handles of `handles` (rules Y29, H1). A frame keeps its own. */
+export function setLayoutHandles(obj: FabricObject, handles: LayoutHandles) {
+  const m = meta.get(obj)
+  if (!m || m.kind === 'frame' || (layoutHandles.get(obj) ?? 'free') === handles) return
+  if (handles === 'free') {
+    layoutHandles.delete(obj)
+    const sides = m.kind === 'text'
+    obj.setControlsVisibility({ tl: true, tr: true, bl: true, br: true, ml: sides, mr: sides, mb: sides, mt: false })
+    return
+  }
+  layoutHandles.set(obj, handles)
+  obj.setControlsVisibility({ ...Object.fromEntries(SIZE_HANDLES.map((h) => [h, false])), ...(handles === 'sides' && { ml: true, mr: true }) })
+}
+
+/** The handles an item shows now (rules Y29, H1). */
+export const layoutHandlesOf = (obj: FabricObject): LayoutHandles => layoutHandles.get(obj) ?? 'free'
+
 export { newId } from '../model/id.ts'
 
 const SELECTION_STYLE = {
@@ -112,6 +216,19 @@ const SELECTION_STYLE = {
   // which would make center<->top-left conversion drift by half a pixel per round trip.
   strokeWidth: 0,
 } as const
+
+/** An item's `span` and `column` when set, else nothing (rule Y4). */
+const itemLayoutMeta = (rec: { span?: 2; column?: number }): { span?: 2; column?: number } => ({
+  ...(rec.span === 2 && { span: 2 as const }),
+  ...(rec.column !== undefined && { column: rec.column }),
+})
+
+/** A frame's `layout`, `columns` and `rowSize` when set, else nothing (rules Y4, Z1). */
+const frameLayoutMeta = (rec: { layout?: FrameLayout; columns?: number; rowSize?: RowSize }): { layout?: FrameLayout; columns?: number; rowSize?: RowSize } => ({
+  ...(rec.layout !== undefined && { layout: rec.layout }),
+  ...(rec.columns !== undefined && { columns: rec.columns }),
+  ...(rec.rowSize !== undefined && { rowSize: rec.rowSize }),
+})
 
 /** `{ locked: true }` when set, else nothing: never an explicit `false` or `undefined`. */
 const lockMeta = (rec: { locked?: true }): { locked?: true } => (rec.locked === true ? { locked: true } : {})
@@ -249,17 +366,20 @@ export function createProxy(rec: ObjectRecord, getImage: (assetId: string) => HT
       height: crop?.height ?? natural.height,
     })
     proxy.setControlsVisibility({ ml: false, mr: false, mt: false, mb: false })
-    meta.set(proxy, { id: rec.id, kind: 'image', assetId: rec.assetId, ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec) })
+    meta.set(proxy, { id: rec.id, kind: 'image', assetId: rec.assetId, ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec) })
     proxyImage.set(proxy, { natural, cropX: crop?.x ?? 0, cropY: crop?.y ?? 0 })
     applyLockFlags(proxy, 'image', rec.locked === true)
     return proxy
   }
-  const proxy = new ProxyRect({ ...SELECTION_STYLE, ...PROXY_STYLE, left: rec.left, top: rec.top, angle: rec.angle, width: rec.width, height: rec.height ?? rec.minHeight ?? 0 })
+  // Rule R5: a tile of a Rows frame is drawn at its scale, which its proxy carries (the scene layer, hit
+  // testing and the selection box all follow the proxy's transform).
+  const tile = rec.scale !== undefined && Number.isFinite(rec.scale) && rec.scale > 0 ? rec.scale : undefined
+  const proxy = new ProxyRect({ ...SELECTION_STYLE, ...PROXY_STYLE, left: rec.left, top: rec.top, angle: rec.angle, width: rec.width, height: rec.height ?? rec.minHeight ?? 0, ...(tile !== undefined && { scaleX: tile, scaleY: tile }) })
   // A text box's handles: the sides change the wrap width (Fabric's `changeWidth`), the bottom one
   // fixes the height (`textHeightControl`), the corners scale.
   proxy.controls = { ...controlsUtils.createTextboxDefaultControls(), mb: textHeightControl() }
   proxy.setControlsVisibility({ mt: false })
-  meta.set(proxy, { id: rec.id, kind: 'text', ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec) })
+  meta.set(proxy, { id: rec.id, kind: 'text', ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec), ...(tile !== undefined && { tile: true as const }) })
   setCaption(proxy, rec.captionOf, rec.captionSide, rec.captionPosition)
   proxyText.set(proxy, textDataFrom(rec))
   applyLockFlags(proxy, 'text', rec.locked === true)
@@ -281,13 +401,17 @@ export function createFrameProxy(rec: FrameRecord): FabricObject {
     lockSkewingY: true,
   })
   rect.setControlsVisibility({ mtr: false })
-  meta.set(rect, { id: rec.id, kind: 'frame', name: rec.name, ...lockMeta(rec) })
+  meta.set(rect, { id: rec.id, kind: 'frame', name: rec.name, ...lockMeta(rec), ...frameLayoutMeta(rec) })
   applyLockFlags(rect, 'frame', rec.locked === true)
   return rect
 }
 
-/** A text proxy's record, from its card data and its transform. */
-function proxyTextRecord(td: TextData, m: Meta, base: { id: string; left: number; top: number; angle: number }, owner: { frameId?: string; locked?: true }, sx: number, sy: number): TextRecord {
+/**
+ * A text proxy's record, from its card data and its transform. A tile of a Rows frame (rule R5) stores its
+ * own sizes and the scale it is drawn at; any other text folds a scale into its sizes, as a corner drag does.
+ */
+function proxyTextRecord(td: TextData, m: Meta, base: { id: string; left: number; top: number; angle: number }, owner: { frameId?: string; locked?: true; span?: 2; column?: number }, sx: number, sy: number): TextRecord {
+  if (m.tile) return { ...proxyTextRecord(td, { ...m, tile: undefined }, base, owner, 1, 1), scale: roundPositive((sx + sy) / 2, 5) }
   const s = (sx + sy) / 2
   const { font, align, color, spans, headings, blocks } = td
   const fontSize = roundPositive(td.fontSize * s, 2)
@@ -377,7 +501,7 @@ export function toRecord(obj: FabricObject): ObjectRecord | null {
   // translateX/Y is the object's centre; convert to its (unrotated) top-left.
   const [ox, oy] = rotate((obj.width * sx) / 2, (obj.height * sy) / 2, d.angle)
   const base = { id: m.id, left: round(d.translateX - ox), top: round(d.translateY - oy), angle: round(d.angle) }
-  const owner = { ...(m.frameId !== undefined && { frameId: m.frameId }), ...lockMeta(m) }
+  const owner = { ...(m.frameId !== undefined && { frameId: m.frameId }), ...lockMeta(m), ...itemLayoutMeta(m) }
   const proxyTextData = proxyText.get(obj)
   if (proxyTextData) return proxyTextRecord(proxyTextData, m, base, owner, sx, sy)
   if (m.assetId === undefined) return null
@@ -471,6 +595,7 @@ export function toFrameRecord(obj: FabricObject): FrameRecord | null {
     width: roundPositive(width),
     height: roundPositive(height),
     ...lockMeta(m),
+    ...frameLayoutMeta(m),
   }
 }
 

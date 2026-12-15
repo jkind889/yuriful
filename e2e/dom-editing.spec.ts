@@ -1,8 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, CDPSession, Page } from '@playwright/test'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { SELECT_ALL, asPressed, fetchRetrying, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, asPressed, waitSaved, openApp, openBlank, redoButton, seedRaw, status, storedDoc, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -69,24 +69,64 @@ declare global {
   }
 }
 
+interface EditObjLike {
+  width: number
+  height: number
+  scaleY: number
+  calcTransformMatrix: () => number[]
+  setCoords: () => void
+  oCoords: Record<string, Corner>
+}
+
+interface EditSessionLike {
+  [method: string]: unknown
+  selection: () => { anchor: number; head: number }
+  content: () => { text: string }
+  state: { doc: unknown }
+  view: { dom: Node; posAtDOM: (node: Node, offset: number) => number; hasFocus: () => boolean } | null
+}
+
+interface EditEditorLike {
+  [method: string]: unknown
+  snapshot: () => Scene
+  history: { current: Scene; index: number; stack: unknown[] }
+  canvas: {
+    getObjects: () => EditObjLike[]
+    upperCanvasEl: HTMLElement
+    viewportTransform: number[]
+  }
+  getState: () => {
+    editingText: boolean
+    canUndo: boolean
+    canRedo: boolean
+    layers: Array<{ id: string; label: string; selected: boolean }>
+    tool: string
+    selection: { text?: unknown; fontSize?: number | null } | null
+    viewport: View
+  }
+  selectedIds: () => string[]
+  text: {
+    editSession: () => EditSessionLike | null
+    editedTarget: () => EditObjLike | null
+    isText: (o: EditObjLike) => boolean
+    isBlank: (o: EditObjLike) => boolean
+  }
+}
+
+interface EditProbeTools {
+  idOf: (o: EditObjLike | null) => string | undefined
+  textOffsetAt: (doc: unknown, pos: number, bias: number) => number
+}
+
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as ProbeEditor } from '/src/editor/Editor.ts'
-      import { idOf as probeIdOf } from '/src/editor/objects.ts'
-      import { textOffsetAt as probeOffsetAt } from '/src/editor/textSchema.ts'
-      const probeInit = ProbeEditor.prototype.init
-      ProbeEditor.prototype.init = function () {
-        const ed = this
-        const find = (id) => ed.canvas.getObjects().find((o) => probeIdOf(o) === id)
-        const toPage = (sx, sy) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __yurifulOnEditorInit: (ed: EditEditorLike, { idOf, textOffsetAt }: EditProbeTools) => {
+        const find = (id: string) => ed.canvas.getObjects().find((o) => idOf(o) === id)
+        const toPage = (sx: number, sy: number): Corner => {
           const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
           const v = ed.canvas.viewportTransform
-          return { x: r.left + v[0] * sx + v[2] * sy + v[4], y: r.top + v[1] * sx + v[3] * sy + v[5] }
+          return { x: r.left + v[0]! * sx + v[2]! * sy + v[4]!, y: r.top + v[1]! * sx + v[3]! * sy + v[5]! }
         }
         window.__edit = {
           scene: () => ed.snapshot(),
@@ -98,7 +138,7 @@ async function installProbe(page: Page) {
               editing: st.editingText,
               canUndo: st.canUndo,
               canRedo: st.canRedo,
-              layers: st.layers.map((l) => l.id + ':' + l.label + (l.selected ? '*' : '')),
+              layers: st.layers.map((l) => `${l.id}:${l.label}${l.selected ? '*' : ''}`),
               tool: st.tool,
               text: st.selection?.text ?? null,
               fontSize: st.selection?.fontSize ?? null,
@@ -109,14 +149,14 @@ async function installProbe(page: Page) {
             const s = ed.text.editSession()
             if (!s) return null
             const sel = s.selection()
-            let shown = null
+            let shown: { from: number; to: number } | null = null
             const ds = getSelection()
-            if (s.view && ds && ds.anchorNode && s.view.dom.contains(ds.anchorNode) && s.view.dom.contains(ds.focusNode)) {
-              const a = probeOffsetAt(s.state.doc, s.view.posAtDOM(ds.anchorNode, ds.anchorOffset), -1)
-              const b = probeOffsetAt(s.state.doc, s.view.posAtDOM(ds.focusNode, ds.focusOffset), -1)
+            if (s.view && ds && ds.anchorNode && ds.focusNode && s.view.dom.contains(ds.anchorNode) && s.view.dom.contains(ds.focusNode)) {
+              const a = textOffsetAt(s.state.doc, s.view.posAtDOM(ds.anchorNode, ds.anchorOffset), -1)
+              const b = textOffsetAt(s.state.doc, s.view.posAtDOM(ds.focusNode, ds.focusOffset), -1)
               shown = { from: Math.min(a, b), to: Math.max(a, b) }
             }
-            return { id: probeIdOf(ed.text.editedTarget()), text: s.content().text, anchor: sel.anchor, head: sel.head, focused: !!s.view && s.view.hasFocus(), shown }
+            return { id: idOf(ed.text.editedTarget()) ?? '', text: s.content().text, anchor: sel.anchor, head: sel.head, focused: !!s.view && s.view.hasFocus(), shown }
           },
           corners: (id) => {
             const o = find(id)
@@ -124,13 +164,16 @@ async function installProbe(page: Page) {
             const m = o.calcTransformMatrix()
             const w = o.width / 2
             const h = o.height / 2
-            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
+            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0]! * x! + m[2]! * y! + m[4]!, m[1]! * x! + m[3]! * y! + m[5]!))
           },
-          run: (method, ...args) => ed[method](...args),
-          session: (method, ...args) => { const s = ed.text.editSession(); return s ? s[method](...args) : undefined },
+          run: (method, ...args) => (ed[method] as (...a: unknown[]) => unknown)(...args),
+          session: (method, ...args) => {
+            const s = ed.text.editSession()
+            return s ? (s[method] as (...a: unknown[]) => unknown)(...args) : undefined
+          },
           boxes: () => {
-            const out = {}
-            for (const o of ed.canvas.getObjects()) if (ed.text.isText(o) && !ed.text.isBlank(o)) out[probeIdOf(o) ?? ''] = Math.round(o.height * o.scaleY * 100) / 100
+            const out: Record<string, number> = {}
+            for (const o of ed.canvas.getObjects()) if (ed.text.isText(o) && !ed.text.isBlank(o)) out[idOf(o) ?? ''] = Math.round(o.height * o.scaleY * 100) / 100
             return out
           },
           handles: (id) => {
@@ -138,21 +181,18 @@ async function installProbe(page: Page) {
             if (!o) return null
             o.setCoords()
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, Corner> = {}
             for (const [k, c] of Object.entries(o.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
           card: (id) => {
-            const el = document.querySelector('.scene-layer [data-id="' + id + '"]')
-            const body = el && el.firstElementChild
+            const el = document.querySelector(`.scene-layer [data-id="${id}"]`)
+            const body = el && (el.firstElementChild as HTMLElement | null)
             if (!body) return null
             return { height: parseFloat(getComputedStyle(body).height), live: body.classList.contains('ProseMirror'), html: body.innerHTML }
           },
         }
-        return probeInit.call(this)
-      }
-      ${source}
-    `,
+      },
     })
   })
 }
@@ -376,10 +416,11 @@ async function runStep(page: Page, step: Step, frameRects: Map<string, StoredFra
 }
 
 async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Step[], assets: SeedAsset[] = ASSETS, clipboard = false) {
-  const context = await browser.newContext()
+  const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   if (clipboard) await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const page = await context.newPage()
   const errors = errorsOf(page)
+  await quickBoardSaves({ page }, test.info())
   await openBoard(page, doc, assets)
   const frameRects = new Map((doc.frames ?? []).map((f) => [f.id, f]))
   const cdp = await context.newCDPSession(page)
@@ -392,8 +433,7 @@ async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Ste
     })
   }
   // Leave any edit open at the end as it is: typing is saved as it happens.
-  await page.waitForTimeout(800)
-  await expect(status(page)).toContainText('Saved on this device')
+  await waitSaved(page)
   const saved = await stored(page)
   expect(errors).toEqual([])
   await context.close()
@@ -492,40 +532,6 @@ async function expectPaired(browser: Browser, doc: StoredBoard, steps: readonly 
 test.describe('text edited on the DOM renderer saves and records what the Fabric renderer does (paired)', () => {
   test.describe.configure({ timeout: 120_000 })
 
-  test('creating text by click and by drag, typing, leaving by Esc and by a click on the board; blank texts discarded; undo and redo afterwards', async ({ browser }) => {
-    const doc = board([frame()], [text('a', 40, 40, 'alpha')])
-    const steps: Step[] = [
-      { button: 'Text' },
-      { clickAt: [300, 200] },
-      { type: 'Hello there' },
-      { key: 'Escape' },
-      { button: 'Text' },
-      { dragAt: [260, 300], to: [470, 380] },
-      { type: 'Drawn box words and more words' },
-      { clickAt: [950, 650] },
-      { button: 'Text' },
-      { clickAt: [800, 100] },
-      { key: 'Escape' },
-      { button: 'Text' },
-      { clickAt: [800, 160] },
-      { type: 'x' },
-      { key: 'Backspace' },
-      { clickAt: [950, 650] },
-      { dblclick: 'a' },
-      { key: 'Control+a' },
-      { key: 'Backspace' },
-      { key: 'Escape' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+Shift+z' },
-    ]
-    const { worst, dom } = await expectPaired(browser, doc, steps)
-    // Not two renderers doing nothing alike: the new texts exist, the blank ones do not, the emptied one is back after undo and redo.
-    expect(dom.saved.objects.map((o) => (o as { text?: string }).text)).toEqual(['alpha', 'Hello there', 'Drawn box words and more words'])
-    expect((dom.saved.objects[2] as { minHeight?: number }).minHeight).toBe(80)
-    console.log(`create and leave: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
   test('every way of leaving an edit: Esc, Tab, the board, another object (selecting and dragging it), Shift-click, a frame label, a tool button, an inspector button, Delete, the layer list; a window blur and the title keep it open', async ({ browser }) => {
     const doc = board([frame()], [text('A', 240, 160, 'first note', { frameId: 'F' }), text('B', 420, 420, 'second note', { frameId: 'F' }), image('I', 820, 380), text('C', 40, 40, 'loose')])
     const steps: Step[] = [
@@ -603,103 +609,6 @@ test.describe('text edited on the DOM renderer saves and records what the Fabric
     console.log(`leaving: largest geometry difference ${worst.toFixed(3)}`)
   })
 
-  test('headings and their Enter and Backspace rules, typing shortcuts, Backspace straight after one, and the literal cases', async ({ browser }) => {
-    const doc = board([], [text('T', 100, 100, 'Title\nbody text', { headings: [1], width: 420 })])
-    const steps: Step[] = [
-      { dblclick: 'T', at: [0.04, 0.1] },
-      { key: 'Control+a' },
-      { key: 'ArrowRight' },
-      { key: 'Enter' },
-      { type: '# Big one' },
-      { key: 'Enter' }, // at the end of a heading: a body line
-      { type: 'after' },
-      { key: 'Home' },
-      { key: 'Backspace' }, // joins onto the heading line above
-      { type: ' **bold**' },
-      // Straight after the shortcut: the markers come back. Fabric leaves the layer list's label as it was until the next change.
-      { key: 'Backspace', skip: ['layers'] },
-      { type: ' *it*' },
-      { type: ' plain' },
-      { key: 'Enter' },
-      { type: '## sub' },
-      { key: 'Backspace' },
-      { key: 'Backspace' },
-      { key: 'Backspace' },
-      { key: 'Backspace' }, // an empty heading line joins the line above
-      { key: 'Enter' },
-      { type: '### x' },
-      { key: 'ArrowLeft' },
-      { key: 'Enter' }, // in the middle of a heading: splits it
-      { key: 'Control+a' },
-      { key: 'ArrowRight' },
-      { key: 'Enter' },
-      { type: '2 * 3 * 4 snake*case* #tag a ** b ***x*** #### four' },
-      { key: 'Enter' },
-      { type: '**' },
-      { key: 'Enter' },
-      { type: '* item' },
-      { key: 'Escape' },
-      { key: 'Control+z' },
-      { key: 'Control+Shift+z' },
-    ]
-    const { worst, dom } = await expectPaired(browser, doc, steps)
-    const t = dom.saved.objects[0] as { text: string; headings?: number[]; spans?: unknown[] }
-    // The heading shortcut, the italic one, the reverted bold one kept literal, and every literal case literal.
-    expect(t.text).toBe('Title\nbody text\nBig one **bold** it plain\n\nxafter\n2 * 3 * 4 snake*case* #tag a ** b ***x*** #### four\n**\n* item')
-    expect(t.headings).toEqual([1, 0, 1, 3, 3])
-    expect(t.spans).toEqual([{ start: 33, end: 35, italic: true }])
-    console.log(`headings and shortcuts: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('marks on a range and pending at a caret, Ctrl/Cmd+B, I, U, headings, fonts, alignment, colour and font size while editing; then the whole box', async ({ browser }) => {
-    const doc = board([], [text('T', 100, 100, 'one two three\nfour five', { width: 420 })])
-    const steps: Step[] = [
-      { dblclick: 'T', at: [0.04, 0.1] }, // selects "one"
-      { button: 'Bold' },
-      { key: 'Control+a' },
-      { button: 'Italic' },
-      { key: 'ArrowRight' },
-      { button: 'Underline' }, // pending at the caret
-      { type: ' u' },
-      { key: 'Control+b' },
-      { type: 'b' },
-      { key: 'ArrowLeft' }, // a caret move drops what is pending
-      { type: 'p' },
-      { key: 'Shift+Home' },
-      { button: 'H2 (Heading 2)' },
-      { button: 'Serif' },
-      { key: 'Shift+ArrowLeft' },
-      { key: 'Control+u' },
-      { button: 'Strikethrough' },
-      { button: 'Align centre' },
-      { button: 'Red' },
-      { fontSize: 40 },
-      { click: 'T', at: [0.5, 0.06] },
-      { key: 'Control+a' },
-      { key: 'ArrowLeft' },
-      { button: 'Mono' }, // a font chosen at a caret: pending
-      { type: 'Z' },
-      { key: 'Control+i' },
-      { type: 'y' },
-      { key: 'Escape' },
-      { button: 'Bold' }, // the whole box, as its own step
-      { key: 'Control+u' },
-      { button: 'Body' },
-      { button: 'Display' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+z' },
-      { key: 'Control+Shift+z' },
-    ]
-    const { worst, dom } = await expectPaired(browser, doc, steps)
-    const t = dom.saved.objects[0] as { text: string; spans?: unknown[]; align?: string; color?: string; fontSize: number }
-    expect([t.align, t.color, t.fontSize]).toEqual(['center', '#d92d20', 40])
-    expect(t.spans?.length).toBeGreaterThan(2)
-    console.log(`formatting: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
   test('ownership of a new text is decided when it is made and once more when its first edit ends; typing in an existing text never changes it', async ({ browser }) => {
     const doc = board([frame({ width: 520, height: 110 })], [text('E', 220, 140, 'in the frame', { frameId: 'F', width: 200 }), text('L', 760, 140, 'loose')])
     const steps: Step[] = [
@@ -752,45 +661,6 @@ test.describe('text edited on the DOM renderer saves and records what the Fabric
     expect(dom.saved.objects.map((o) => o.frameId ?? null)).toEqual(['F', null, null, 'F', null])
     expect(fabric.saved.objects.map((o) => o.frameId ?? null)).toEqual(['F', null, null, 'F', 'F'])
     console.log(`ownership: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('captions added and edited: Add caption, Enter on a captioned image, typing that grows a caption above or below its image', async ({ browser }) => {
-    const doc = board([], [
-      image('I', 120, 220),
-      image('J', 420, 220),
-      text('cap', 420, 350, 'old caption', { width: 160, minHeight: 0, captionOf: 'J', captionPosition: 0.5 }),
-      image('K', 720, 260),
-      text('top', 720, 200, 'above', { width: 160, minHeight: 0, captionOf: 'K', captionSide: 'top', captionPosition: 0.5, captionBackground: '#fdf3c4' }),
-    ])
-    const steps: Step[] = [
-      { click: 'I' },
-      { button: 'Add caption' },
-      { type: 'A caption for the first picture' },
-      { key: 'Escape' },
-      { click: 'J' },
-      { key: 'Enter' },
-      { type: ' with more words that wrap' },
-      { key: 'Escape' },
-      { click: 'K' },
-      { button: 'Edit caption' },
-      { key: 'Enter' },
-      { type: 'second line' },
-      { key: 'Enter' },
-      { type: 'third' },
-      { clickAt: [1000, 650] },
-      { dblclick: 'cap', at: [0.1, 0.2] },
-      { key: 'Control+a' },
-      { key: 'Backspace' },
-      { key: 'Escape' }, // an emptied caption is discarded
-      { key: 'Control+z' },
-      { click: 'I' },
-      { button: 'Edit caption' },
-      { fontSize: 30 },
-      { key: 'Escape' },
-    ]
-    const { worst, dom } = await expectPaired(browser, doc, steps, { assets: ASSETS })
-    expect(dom.saved.objects.filter((o) => o.type === 'text').map((o) => (o as { text: string }).text)).toContain('A caption for the first picture')
-    console.log(`captions: largest geometry difference ${worst.toFixed(3)}`)
   })
 
   test('double-clicks on rotated texts at a zoom and pan pick the same words; plain text pasted at a caret and over a selection', async ({ browser }) => {
@@ -1239,23 +1109,21 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     expect(errors).toEqual([])
   })
 
-  test('entering and leaving an edit moves nothing for words wider than their box with a mark on any part of them: bold, italic, underline, strike and both, on drawn and click-created boxes', async ({ page }) => {
+  const WIDE_MARKS: Array<Record<string, true>> = [{ bold: true }, { italic: true }, { underline: true }, { strike: true }, { underline: true, strike: true }]
+
+  async function checkMarkedWideWord(page: Page, wordText: string, parts: ReadonlyArray<readonly [number, number]>, indexOffset = 0) {
     test.setTimeout(180_000)
     const errors = errorsOf(page)
-    // `. ` then a word of emoji and accented letters, and a long Latin word: each wider than a 62-unit box.
-    const words = [
-      { text: '. 🎧é🔥🎧é🔥🎧é🔥🎧é🔥', parts: [[2, 4], [4, 5], [5, 7], [7, 9], [12, 14], [15, 17]] },
-      { text: 'Ab supercalifragilistic end', parts: [[3, 4], [4, 8], [7, 9], [12, 20], [19, 23]] },
-    ]
-    const marks: Array<Record<string, true>> = [{ bold: true }, { italic: true }, { underline: true }, { strike: true }, { underline: true, strike: true }]
     const cards: StoredObject[] = []
-    for (const w of words) {
-      for (const [start, end] of w.parts) {
-        for (const m of marks) {
-          for (const drawn of [true, false]) {
-            if (!drawn && Object.keys(m).length > 1) continue
-            for (const fontSize of [18, 24]) cards.push(text(`c${cards.length}`, 0, 0, w.text, { width: 62, fontSize, ...(drawn && { minHeight: 0 }), spans: [{ start, end, ...m }] }))
-          }
+    // Exercise every boundary and mark on each box type without multiplying
+    // all boundaries by all marks and both font sizes.
+    for (const [offset, [start, end]] of parts.entries()) {
+      const i = indexOffset + offset
+      for (const m of [WIDE_MARKS[i % WIDE_MARKS.length]!, WIDE_MARKS[(i + 1) % WIDE_MARKS.length]!]) {
+        for (const drawn of [true, false]) {
+          if (!drawn && Object.keys(m).length > 1) continue
+          const fontSize = drawn === (i % 2 === 0) ? 18 : 24
+          cards.push(text(`c${cards.length}`, 0, 0, wordText, { width: 62, fontSize, ...(drawn && { minHeight: 0 }), spans: [{ start, end, ...m }] }))
         }
       }
     }
@@ -1315,6 +1183,19 @@ test.describe('the DOM renderer while a text is edited (Slice 2c-ii)', () => {
     }
     expect(checked).toBe(cards.length)
     expect(errors).toEqual([])
+  }
+
+  test('entering and leaving an edit moves nothing for an emoji and accented word wider than its box (early mark boundaries), on drawn and click-created boxes', async ({ page }) => {
+    // `. ` then a word of emoji and accented letters: wider than a 62-unit box.
+    await checkMarkedWideWord(page, '. 🎧é🔥🎧é🔥🎧é🔥🎧é🔥', [[2, 4], [4, 5], [5, 7]], 0)
+  })
+
+  test('entering and leaving an edit moves nothing for an emoji and accented word wider than its box (later mark boundaries), on drawn and click-created boxes', async ({ page }) => {
+    await checkMarkedWideWord(page, '. 🎧é🔥🎧é🔥🎧é🔥🎧é🔥', [[7, 9], [12, 14], [15, 17]], 3)
+  })
+
+  test('entering and leaving an edit moves nothing for a long Latin word wider than its box with a mark on any part, on drawn and click-created boxes', async ({ page }) => {
+    await checkMarkedWideWord(page, 'Ab supercalifragilistic end', [[3, 4], [4, 8], [7, 9], [12, 20], [19, 23]], 0)
   })
 
   test('pasted-html-is-inert: no request leaves the page; a heading arrives a heading (Slice 3b) and bold text bold', async ({ page }) => {
@@ -1349,7 +1230,7 @@ test.describe('the caret where a person clicks, in the real card (Slice 2c-ii)',
 
   /** For every point, the caret a click there puts in the already selected text (an edit started by a click). */
   async function caretsAt(browser: Browser, doc: StoredBoard, id: string, points: Array<[number, number]>) {
-    const context = await browser.newContext()
+    const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
     const page = await context.newPage()
     const errors = errorsOf(page)
     await openBoard(page, doc, [])

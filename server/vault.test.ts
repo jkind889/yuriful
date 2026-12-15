@@ -100,14 +100,14 @@ describe('opening a folder (rules 2, 6, 6a, 22b)', () => {
     expect(yoru.token).not.toBe(first.token)
   })
 
-  it('refuses this computer’s files written by a newer Yuriful', async () => {
+  it('refuses this computer’s files written by a newer Yuriful', { tags: ['base-only'] }, async () => {
     const dir = folder()
     fs.mkdirSync(local(dir), { recursive: true })
     fs.writeFileSync(local(dir, 'state.json'), JSON.stringify({ format: 2, device: 'naky' }))
     await expect(Vault.open(dir, { device: 'naky' })).rejects.toMatchObject({ code: 'newer-local' })
   })
 
-  it('names the device in lower case without .local, as a name every file system takes (rule 22)', () => {
+  it('names the device in lower case without .local, as a name every file system takes (rule 22)', { tags: ['base-only'] }, () => {
     expect(deviceName('Yoru.local')).toBe('yoru')
     expect(deviceName('NAKY')).toBe('naky')
     expect(deviceName('Mars’s PC: 2')).toBe('mars-s-pc-2')
@@ -565,7 +565,7 @@ describe('a board file another program holds so that it cannot even be read (rul
     const release = await holdExclusively(path.join(dir, 'boards', 'A.board.jsonl'))
     try {
       expect(await loadOwn(v)).toEqual({ state: 'busy', device: 'naky', file: 'A.board.jsonl' })
-      expect((await v.list()).boards.find((r) => r.file === 'A.board.jsonl')).toEqual({ file: 'A.board.jsonl', id: null, title: null, changed: expect.any(Number), state: 'busy' })
+      expect((await v.list()).boards.find((r) => r.file === 'A.board.jsonl')).toEqual({ file: 'A.board.jsonl', id: null, title: null, changed: expect.any(Number), state: 'busy', pending: 0 })
       expect(await saveOwn(v, wholeSave(board('A', [note('n1', 'y')]), first.rev, 'naky'))).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
       expect(await putOwn(v, { id: 'imageone1', name: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) }, { base: first.rev, ids: [] })).toEqual({ ok: false, error: 'busy', file: 'A.board.jsonl' })
     } finally {

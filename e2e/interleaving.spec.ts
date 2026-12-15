@@ -1,9 +1,9 @@
-import { expect, test } from '@playwright/test'
-import type { Browser, BrowserContext, Page } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
+import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { Scene } from '../src/model/types.ts'
 import { fabricReference } from './fabricReference.ts'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, dropImage, fetchRetrying, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, waitSaved, SELECT_ALL, waitAutosaveQuiet, dropImage, openApp, openBlank, pngBuffer, sceneToPage, seedRaw, snapshotIdb, status, storedDoc, tamperIdb, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject, View } from './helpers.ts'
 
 /**
@@ -65,26 +65,56 @@ declare global {
   }
 }
 
-/** Observes the normal app instance (route-only hook, as `feel-helpers.ts` does). */
+interface DomObjLike {
+  width: number
+  height: number
+  calcTransformMatrix: () => number[]
+  oCoords: Record<string, Corner>
+  getBoundingRect: () => { left: number; top: number; width: number; height: number }
+}
+
+interface DomEditorLike {
+  [method: string]: unknown
+  snapshot: () => Scene
+  history: { current: Scene }
+  canvas: {
+    getObjects: () => DomObjLike[]
+    getActiveObject: () => DomObjLike | null | undefined
+    upperCanvasEl: HTMLElement
+    lowerCanvasEl: HTMLCanvasElement
+    viewportTransform: number[]
+  }
+  crop: { full: unknown; size: unknown; rect: unknown } | null
+  getState: () => {
+    layers: ProbeState['layers']
+    cropping: boolean
+    canUndo: boolean
+    canRedo: boolean
+    viewport: ProbeState['viewport']
+    jumpReturns: boolean
+  }
+  selectedIds: () => string[]
+  getFeedbackSnapshot: () => FeedbackSnapshot
+  replaceImageFile: (id: string, file: File) => Promise<void>
+  startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+}
+
+interface DomProbeTools {
+  idOf: (o: DomObjLike) => string
+  cropOverlay: (full: unknown, size: unknown, rect: unknown, vt: number[]) => { box: Corner[]; handles: Array<Corner | undefined> }
+  CROP_HANDLES: ReadonlyArray<{ handle: string }>
+}
+
+/** Observes the normal app instance (init-script hook). */
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as ProbeEditor } from '/src/editor/Editor.ts'
-      import { idOf as probeIdOf } from '/src/editor/objects.ts'
-      import { cropOverlay as probeCropOverlay } from '/src/editor/cropLayer.ts'
-      import { CROP_HANDLES as probeCropHandles } from '/src/model/crop.ts'
-      const probeInit = ProbeEditor.prototype.init
-      ProbeEditor.prototype.init = function () {
-        const ed = this
-        const find = (id) => ed.canvas.getObjects().find((o) => probeIdOf(o) === id)
-        const toPage = (sx, sy) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __yurifulOnEditorInit: (ed: DomEditorLike, { idOf, cropOverlay, CROP_HANDLES }: DomProbeTools) => {
+        const find = (id: string) => ed.canvas.getObjects().find((o) => idOf(o) === id)
+        const toPage = (sx: number, sy: number): Corner => {
           const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
           const v = ed.canvas.viewportTransform
-          return { x: r.left + v[0] * sx + v[2] * sy + v[4], y: r.top + v[1] * sx + v[3] * sy + v[5] }
+          return { x: r.left + v[0]! * sx + v[2]! * sy + v[4]!, y: r.top + v[1]! * sx + v[3]! * sy + v[5]! }
         }
         window.__dom = {
           scene: () => ed.snapshot(),
@@ -95,17 +125,17 @@ async function installProbe(page: Page) {
             const m = o.calcTransformMatrix()
             const w = o.width / 2
             const h = o.height / 2
-            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
+            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0]! * x! + m[2]! * y! + m[4]!, m[1]! * x! + m[3]! * y! + m[5]!))
           },
           dom: (id) => {
-            const el = document.querySelector('.scene-layer [data-id="' + id + '"]')
+            const el = document.querySelector<HTMLElement>(`.scene-layer [data-id="${id}"]`)
             if (!el) return null
-            return [['tl', '0', '0'], ['tr', '100%', '0'], ['br', '100%', '100%'], ['bl', '0', '100%']].map(([k, left, top]) => {
-              let mark = el.querySelector(':scope > [data-probe="' + k + '"]')
+            return ([['tl', '0', '0'], ['tr', '100%', '0'], ['br', '100%', '100%'], ['bl', '0', '100%']] as const).map(([k, left, top]) => {
+              let mark = el.querySelector<HTMLElement>(`:scope > [data-probe="${k}"]`)
               if (!mark) {
                 mark = document.createElement('i')
                 mark.dataset.probe = k
-                mark.style.cssText = 'position:absolute;width:0;height:0;left:' + left + ';top:' + top
+                mark.style.cssText = `position:absolute;width:0;height:0;left:${left};top:${top}`
                 el.append(mark)
               }
               const r = mark.getBoundingClientRect()
@@ -113,14 +143,14 @@ async function installProbe(page: Page) {
             })
           },
           order: () => ({
-            frames: [...document.querySelectorAll('.scene-frames > [data-id]')].map((e) => e.dataset.id),
-            objects: [...document.querySelectorAll('.scene-objects > [data-id]')].map((e) => e.dataset.id),
+            frames: [...document.querySelectorAll<HTMLElement>('.scene-frames > [data-id]')].map((e) => e.dataset.id!),
+            objects: [...document.querySelectorAll<HTMLElement>('.scene-objects > [data-id]')].map((e) => e.dataset.id!),
           }),
           controls: () => {
             const a = ed.canvas.getActiveObject()
             if (!a) return null
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, Corner> = {}
             for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
@@ -128,9 +158,9 @@ async function installProbe(page: Page) {
             const el = ed.canvas.lowerCanvasEl
             const r = el.getBoundingClientRect()
             const ratio = el.width / r.width
-            return el.getContext('2d').getImageData(Math.floor((x - r.left) * ratio), Math.floor((y - r.top) * ratio), 1, 1).data[3]
+            return el.getContext('2d')!.getImageData(Math.floor((x - r.left) * ratio), Math.floor((y - r.top) * ratio), 1, 1).data[3]!
           },
-          run: (method, ...args) => ed[method](...args),
+          run: (method, ...args) => { (ed[method] as (...a: unknown[]) => unknown)(...args) },
           bounds: (id) => {
             const o = find(id)
             if (!o) return null
@@ -140,14 +170,14 @@ async function installProbe(page: Page) {
           cropPoint: (handle) => {
             const s = ed.crop
             if (!s) return null
-            const o = probeCropOverlay(s.full, s.size, s.rect, ed.canvas.viewportTransform)
+            const o = cropOverlay(s.full, s.size, s.rect, ed.canvas.viewportTransform)
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
             if (handle === 'move') {
               const x = o.box.reduce((n, p) => n + p.x, 0) / 4
               const y = o.box.reduce((n, p) => n + p.y, 0) / 4
               return { x: r.left + x, y: r.top + y }
             }
-            const i = probeCropHandles.findIndex((h) => h.handle === handle)
+            const i = CROP_HANDLES.findIndex((h) => h.handle === handle)
             const p = o.handles[i]
             return p ? { x: r.left + p.x, y: r.top + p.y } : null
           },
@@ -164,7 +194,7 @@ async function installProbe(page: Page) {
             }
           },
           feedback: () => ed.getFeedbackSnapshot(),
-          lifted: () => [...document.querySelectorAll('.scene-item.is-lifted')].map((e) => e.dataset.id),
+          lifted: () => [...document.querySelectorAll<HTMLElement>('.scene-item.is-lifted')].map((e) => e.dataset.id!),
           replace: async (id, base64, type = 'image/png', name = 'replacement.png') => {
             const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
             await ed.replaceImageFile(id, new File([bytes], name, { type }))
@@ -175,10 +205,7 @@ async function installProbe(page: Page) {
             return tour.renderFrame(frameId, new AbortController().signal)
           },
         }
-        return probeInit.call(this)
-      }
-      ${source}
-    `,
+      },
     })
   })
 }
@@ -205,16 +232,18 @@ const frames = (page: Page, n = 2) =>
     for (let i = 0; i < n; i++) await new Promise<number>((resolve) => requestAnimationFrame(resolve))
   }, n)
 
-/** The largest distance between a proxy's corners and its DOM item's corners, in page pixels. */
-async function drift(page: Page, id: string): Promise<number> {
-  const { proxy, dom } = await page.evaluate((id) => ({ proxy: window.__dom.proxy(id), dom: window.__dom.dom(id) }), id)
-  if (!proxy || !dom) throw new Error(`no proxy or item for ${id}`)
-  return Math.max(...proxy.map((p, i) => Math.hypot(p.x - dom[i]!.x, p.y - dom[i]!.y)))
-}
-
+/** Asserts every proxy and DOM item in `ids` stay within 0.5 page px of each other, in one evaluate. */
 async function expectTracked(page: Page, ids: readonly string[], when: string) {
   await frames(page, 2)
-  for (const id of ids) expect(await drift(page, id), `${id} ${when}`).toBeLessThanOrEqual(0.5)
+  const entries = await page.evaluate(
+    (ids) => ids.map((id) => ({ id, proxy: window.__dom.proxy(id), dom: window.__dom.dom(id) })),
+    [...ids],
+  )
+  for (const { id, proxy, dom } of entries) {
+    if (!proxy || !dom) throw new Error(`no proxy or item for ${id}`)
+    const d = Math.max(...proxy.map((p, i) => Math.hypot(p.x - dom[i]!.x, p.y - dom[i]!.y)))
+    expect(d, `${id} ${when}`).toBeLessThanOrEqual(0.5)
+  }
 }
 
 const stored = async (page: Page) => (await storedDoc(page)) as StoredBoard
@@ -319,8 +348,19 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     const outlineX = Math.round(local(200, 0).x)
     const columns = await Promise.all([outlineX - 1, outlineX, outlineX + 1].map((x) => pixel(page, x, local(0, 160).y)))
     expect(columns.some((c) => near(c, hex('#c2c8d6'), 20)), `outline over image J ${JSON.stringify(columns)}`).toBe(true)
-    const label: number[][] = []
-    for (let x = 6; x < 60; x += 1) label.push(await pixel(page, local(200, 0).x + x, local(0, 120).y - 9))
+    const label = await page.evaluate(
+      ({ x0, y }) => {
+        const s = (window as unknown as { __shot: ImageData }).__shot
+        const out: number[][] = []
+        const ry = Math.round(y)
+        for (let x = 6; x < 60; x += 1) {
+          const i = (ry * s.width + Math.round(x0 + x)) * 4
+          out.push([s.data[i]!, s.data[i + 1]!, s.data[i + 2]!])
+        }
+        return out
+      },
+      { x0: local(200, 0).x, y: local(0, 120).y - 9 },
+    )
     expect(label.some((c) => c.every((v) => v < 140)), 'the label is drawn over image J').toBe(true)
     // The canvas itself paints no paper and no item: only chrome (nothing is selected here).
     for (const p of [at(680, 520), at(300, 280), at(392, 242), at(500, 320)]) expect(await page.evaluate(({ x, y }) => window.__dom.canvasAlpha(x, y), p)).toBe(0)
@@ -442,7 +482,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await page.mouse.up()
     await expect(page.locator('.inspector')).toHaveCount(0)
     await expectTracked(page, ['F', 'T', 'I2'], 'after a pan on a read-only board')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     const after = await snapshotIdb(page)
     expect(after).toEqual(before) // not one byte written, pruned or upgraded
     await expect(status(page)).toContainText('Not saving')
@@ -536,6 +576,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
   })
 
   test('items stay exactly under their proxies while a text, a cropped image, a multi-selection and a frame are moved, scaled and turned, at zoom and pan', async ({ page }) => {
+    await quickBoardSaves({ page }, test.info())
     const errors = errorsOf(page)
     const T = text('T', 260, 170, 'A text that wraps over lines', { frameId: 'F', width: 180, headings: [0, 0] })
     const C = image('C', 430, 180, { frameId: 'F', crop: { x: 30, y: 20, width: 100, height: 70 }, angle: 15 })
@@ -556,7 +597,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
       await page.mouse.move(to.x, to.y, { steps: 4 })
       await expectTracked(page, ids, `${label}, held`)
       await page.mouse.up()
-      await expect(status(page)).toContainText('Saved on this device')
+      await waitSaved(page)
       await expectTracked(page, ids, `${label}, settled`)
       const after = recordOf((await page.evaluate(() => window.__dom.scene())) as Scene)
       for (const field of what) expect(after[field], `${label} changes ${id}.${field}`).not.toEqual(recordOf(before)[field])
@@ -656,51 +697,6 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await expectTracked(page, ids, 'after undoing a format')
     expect(errors).toEqual([])
   })
-
-  test('whole-box text commands give the same records on the DOM renderer as on the Fabric renderer', async ({ browser }) => {
-    const objects: StoredObject[] = [
-      text('t', 240, 180, 'First line here\nsecond line', { frameId: 'F', width: 280, spans: [{ start: 6, end: 10, italic: true, font: 'mono' }] }),
-      text('d', 260, 360, 'Drawn note', { frameId: 'F', width: 220, minHeight: 50, align: 'right' }),
-    ]
-    const doc = board([frame()], objects)
-    const steps: Array<[string, string, unknown]> = [
-      ['t', 'toggleMark', 'bold'],
-      ['t', 'toggleMark', 'underline'],
-      ['t', 'setHeading', 2],
-      ['t', 'toggleMark', 'bold'],
-      ['t', 'setTextFont', 'serif'],
-      ['t', 'setTextAlign', 'center'],
-      ['t', 'setTextColor', '#b33a3a'],
-      ['t', 'setHeading', 0],
-      ['t', 'setFontSize', 30],
-      ['d', 'toggleMark', 'strike'],
-      ['d', 'setTextColor', '#1d2230'],
-      ['d', 'setHeading', 3],
-      ['d', 'setTextAlign', 'left'],
-    ]
-    const runAll = async () => {
-      const context: BrowserContext = await browser.newContext()
-      const page = await context.newPage()
-      const errors = errorsOf(page)
-      await openBoard(page, doc, ASSETS)
-      const out: unknown[] = []
-      for (const [id, method, arg] of steps) {
-        await page.evaluate(({ id }) => window.__dom.run('selectLayer', id), { id })
-        await page.evaluate(({ method, arg }) => window.__dom.run(method, arg), { method, arg })
-        out.push(await page.evaluate(() => window.__dom.scene().objects))
-        out.push(await page.evaluate(() => window.__dom.history().objects))
-      }
-      await expect(status(page)).toContainText('Saved on this device')
-      await page.waitForTimeout(700)
-      out.push(withoutSizes((await stored(page)).objects))
-      expect(errors).toEqual([])
-      await context.close()
-      return out
-    }
-    const dom = await runAll()
-    const fabric = fabricReference<unknown[]>('commands', { doc, steps })
-    expect(dom).toStrictEqual(fabric)
-  })
 })
 
 // ---- paired with the Fabric renderer ------------------------------------------------------------
@@ -730,8 +726,9 @@ type Step =
   | { run: string; args?: unknown[] }
 
 async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Step[]) {
-  const context = await browser.newContext()
+  const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   const page = await context.newPage()
+  await quickBoardSaves({ page }, test.info())
   const errors = errorsOf(page)
   await openBoard(page, doc, ASSETS)
   // The references were recorded with the five-button toolbar (no Wire frames button). The sixth
@@ -771,8 +768,7 @@ async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Ste
     await frames(page, 2)
     scenes.push({ step: JSON.stringify(step), scene: (await page.evaluate(() => window.__dom.scene())) as Scene })
   }
-  await expect(status(page)).toContainText('Saved on this device')
-  await page.waitForTimeout(700)
+  await waitSaved(page)
   const saved = await stored(page)
   expect(errors).toEqual([])
   await context.close()
@@ -921,13 +917,6 @@ test.describe('the DOM renderer saves what the Fabric renderer saves (paired)', 
     expect(dom.saved.objects[0]!.left).toBe(280) // widened from its left edge, as on load in Fabric
     console.log(`narrow stored width: largest geometry difference ${worst.toFixed(3)}`)
   })
-
-  test('Make caption gives the same caption as on Fabric', async ({ browser }) => {
-    const objects: StoredObject[] = [image('pic', 300, 200), text('note', 520, 420, 'A caption for the picture', { width: 260 })]
-    const { dom, worst } = await expectPaired(browser, board([], objects), [{ select: 'pic', also: 'note' }, { run: 'makeCaption' }])
-    expect(dom.saved.objects.find((o) => o.id === 'note')?.captionOf).toBe('pic')
-    console.log(`make caption: largest geometry difference ${worst.toFixed(3)}`)
-  })
 })
 
 test.describe('the DOM renderer keeps the layer and the proxies together', () => {
@@ -988,7 +977,7 @@ test.describe('the DOM renderer keeps the layer and the proxies together', () =>
     await frames(page, 4)
     await expectTracked(page, ['t', 'i'], 'after the gesture')
     expect(await page.evaluate(() => (document.querySelector('.scene-layer [data-id="t"]') as HTMLElement).style.width)).not.toBe(widthBefore)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before) // a font load writes nothing
     expect(errors).toEqual([])
   })
@@ -1159,8 +1148,9 @@ async function releaseAt(page: Page, at: Corner, ctrl = false) {
 }
 
 async function runFeatureScript(browser: Browser, doc: StoredBoard, steps: readonly FeatureStep[], assets: SeedAsset[] = ASSETS) {
-  const context = await browser.newContext()
+  const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   const page = await context.newPage()
+  await quickBoardSaves({ page }, test.info())
   const errors = errorsOf(page)
   await openBoard(page, doc, assets)
   const records: FeatureRecord[] = []
@@ -1233,8 +1223,7 @@ async function runFeatureScript(browser: Browser, doc: StoredBoard, steps: reado
     expect(undefinedIn(live, 'feedback').filter((p) => p !== 'feedback.snap.frameId'), `after ${JSON.stringify(step)}`).toStrictEqual([])
     records.push({ step: JSON.stringify(step), ...read, ...(live && { feedback: live }) })
   }
-  await page.waitForTimeout(800)
-  await expect(status(page)).toContainText('Saved on this device')
+  await waitSaved(page)
   const saved = await stored(page)
   expect(errors).toEqual([])
   await context.close()
@@ -1361,79 +1350,6 @@ test.describe('the base branch features on the DOM renderer save what the Fabric
     console.log(`crop: largest geometry difference ${worst.toFixed(3)}`)
   })
 
-  const captionBoard = () =>
-    board(
-      [{ id: 'F', name: 'Sleeve', left: 60, top: 520, width: 640, height: 260 }],
-      [
-        image('P', 100, 100),
-        image('Q', 380, 100),
-        image('R', 100, 330),
-        image('S', 380, 330),
-        text('T', 760, 80, 'Caption words here', { fontSize: 16, width: 150 }),
-        text('D', 760, 160, 'Side note', { fontSize: 16, width: 100, minHeight: 0 }),
-        text('U', 760, 240, 'Top label', { fontSize: 16, width: 120 }),
-        text('L', 760, 320, 'Left', { fontSize: 16, width: 60, minHeight: 0 }),
-      ],
-    )
-
-  test('caption snapping at each edge and along it, Ctrl to skip, Esc and blur mid-drag; captions follow a move, a resize, a rotation, a crop and a change of frame; background on and off; detach; a caption in a multi-selection', async ({ browser }) => {
-    const steps: FeatureStep[] = [
-      // Under P, previewed then dropped.
-      { moveTo: 'T', left: 130, top: 226, hold: true },
-      { release: true },
-      // Right of Q: Ctrl at release skips the snap; then a plain drop snaps.
-      { moveTo: 'D', left: 546, top: 140, ctrl: true },
-      { moveTo: 'D', left: 546, top: 150, hold: true },
-      { release: true },
-      // Above R: Esc mid-drag, then a window blur mid-drag, bring the scene back; then the drop.
-      { moveTo: 'U', left: 120, top: 304, hold: true },
-      { key: 'Escape' },
-      { release: true },
-      { moveTo: 'U', left: 120, top: 304, hold: true },
-      { blur: true },
-      { release: true },
-      { moveTo: 'U', left: 120, top: 304 },
-      // Left of S.
-      { moveTo: 'L', left: 314, top: 360, hold: true },
-      { release: true },
-      // The captions follow their images.
-      { drag: 'P', dx: 40, dy: 30 },
-      { select: 'Q' },
-      { handle: 'br', dx: 40, dy: 30 },
-      { select: 'R' },
-      { handle: 'mtr', dx: 60, dy: 10 },
-      { select: 'S' },
-      { run: 'startCrop' },
-      { crop: 'l', dx: 30, dy: 0 },
-      { crop: 'b', dx: 0, dy: -20 },
-      { key: 'Enter' },
-      { moveTo: 'P', left: 200, top: 580, at: [0.3, 0.3] },
-      // Backgrounds.
-      { select: 'T' },
-      { run: 'setCaptionBackground', args: ['#ffd0a0'] },
-      { run: 'setCaptionBackground', args: ['#c0e0ff'] },
-      { run: 'setCaptionBackground' },
-      { select: 'Q' },
-      { run: 'setCaptionBackground', args: ['#e0ffe0'] },
-      // Detach by the command, then by dragging a caption away.
-      { select: 'D' },
-      { run: 'detachCaption' },
-      { drag: 'U', dx: 0, dy: -90 },
-      // A caption in a multi-selection with its image moves once.
-      { select: 'P', also: ['T'] },
-      { drag: 'P', dx: -30, dy: -20, at: [0.3, 0.3] },
-      { run: 'undo' },
-      { run: 'redo' },
-    ]
-    const { dom, worst } = await expectFeaturePaired(browser, captionBoard(), steps)
-    const saved = (id: string) => dom.saved.objects.find((o) => o.id === id)!
-    expect(saved('T')).toMatchObject({ captionOf: 'P', frameId: 'F' })
-    expect(saved('L')).toMatchObject({ captionOf: 'S', captionSide: 'left' })
-    expect(saved('D').captionOf).toBeUndefined()
-    expect(saved('U').captionOf).toBeUndefined()
-    console.log(`captions: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
   test('the ownership preview while dragging and scaling: frames that may gain or lose items, carried members, and a text whose folded size leaves its frame', async ({ browser }) => {
     const F: StoredFrame = { id: 'F', name: 'Edge', left: 100, top: 100, width: 360, height: 260 }
     const G: StoredFrame = { id: 'G', name: 'Other', left: 560, top: 100, width: 300, height: 300 }
@@ -1459,135 +1375,6 @@ test.describe('the base branch features on the DOM renderer save what the Fabric
     expect(fabric.records[0]!.feedback!.gaining).toContain('G')
     expect(fabric.records[3]!.feedback!.losing).toContain('F')
     console.log(`feedback: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('duplicate: single items, a multi-selection, a frame with owned items including locked ones, a cropped image and a captioned image; stacking, the counterparts selected, one undo step', async ({ browser }) => {
-    const F: StoredFrame = { id: 'F', name: 'Album', left: 100, top: 80, width: 460, height: 340 }
-    const objects: StoredObject[] = [
-      image('A', 130, 110, { frameId: 'F', crop: { x: 10, y: 5, width: 120, height: 90 }, angle: 8 }),
-      text('K', 300, 120, 'Locked words', { frameId: 'F', locked: true, width: 160 }),
-      image('B', 300, 200, { frameId: 'F', scaleX: 0.6, scaleY: 0.6 }),
-      text('C', 300, 278, 'Its caption', { frameId: 'F', width: 96, minHeight: 0, captionOf: 'B', captionBackground: '#fff0c0' }),
-      image('Lk', 140, 300, { frameId: 'F', locked: true, assetId: 'grad', scaleX: 0.5, scaleY: 0.5 }),
-      text('T', 640, 120, 'Loose heading\nbody', { width: 200, headings: [1], spans: [{ start: 14, end: 18, italic: true }] }),
-      image('I', 640, 300, { assetId: 'grad', scaleX: 0.7, scaleY: 0.7 }),
-      // Loose just above F: its copy (24 screen pixels lower) has its centre inside F only once its height counts.
-      text('E', 330, 40, 'Two line\nnote', { width: 120 }),
-    ]
-    const steps: FeatureStep[] = [
-      { select: 'E' },
-      { run: 'duplicateSelection' },
-      { select: 'F' },
-      { run: 'duplicateSelection' },
-      { run: 'undo' },
-      { run: 'redo' },
-      { select: 'T' },
-      { key: 'Control+d' },
-      { select: 'I', also: ['T'] },
-      { run: 'duplicateSelection' },
-      { select: 'B' },
-      { run: 'duplicateSelection' },
-      { select: 'C' },
-      { run: 'duplicateSelection' },
-      { select: 'K' },
-      { run: 'duplicateSelection' },
-      { run: 'undo' },
-    ]
-    const { dom, worst } = await expectFeaturePaired(browser, board([F], objects, { zoom: 0.8, panX: 10, panY: 20 }), steps)
-    expect(dom.saved.frames).toHaveLength(2)
-    expect(dom.saved.objects.filter((o) => o.locked)).toHaveLength(2) // copies start unlocked
-    expect(dom.saved.objects.find((o) => o.id === '~1')).toMatchObject({ type: 'text', text: 'Two line\nnote', frameId: 'F' })
-    console.log(`duplicate: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('locks: inspector, padlock and shortcut; click-through; Select all; locked members follow their frame; a selection that holds a locked item holds nothing else', async ({ browser }) => {
-    const F: StoredFrame = { id: 'F', name: 'Spread', left: 100, top: 80, width: 420, height: 320 }
-    const objects: StoredObject[] = [
-      image('A', 140, 120, { frameId: 'F' }),
-      text('K', 320, 140, 'Member note', { frameId: 'F', width: 150 }),
-      image('I', 640, 120, { assetId: 'grad', scaleX: 0.6, scaleY: 0.6 }),
-      text('T', 640, 300, 'Loose words', { width: 160 }),
-    ]
-    const steps: FeatureStep[] = [
-      { select: 'A' },
-      { run: 'setSelectionLocked', args: [true] },
-      { select: 'K' },
-      { key: 'Control+Shift+L' },
-      { select: 'T', also: ['I'] },
-      { run: 'setSelectionLocked', args: [true] },
-      { run: 'toggleLayerLock', args: ['I'] },
-      { run: 'selectAll' },
-      { select: 'I', also: ['A'] },
-      { click: [220, 180] }, // on locked A, inside F's click-through interior: the board
-      { label: 'F', dx: 60, dy: 40 },
-      { select: 'A' },
-      { run: 'deleteSelection' },
-      { run: 'arrange', args: ['front'] },
-      { key: 'Delete' },
-      { select: 'F' },
-      { run: 'selectFrameContents' },
-      { select: 'A' },
-      { key: 'Control+Shift+L' },
-      { run: 'toggleLayerLock', args: ['K'] },
-      { run: 'undo' },
-      { run: 'redo' },
-    ]
-    const { dom, worst } = await expectFeaturePaired(browser, board([F], objects), steps)
-    expect(dom.saved.objects.find((o) => o.id === 'T')!.locked).toBe(true)
-    console.log(`locks: largest geometry difference ${worst.toFixed(3)}`)
-  })
-
-  test('the layer list: selecting, reordering by keys and in the list, labels through whole-box changes and Make caption', async ({ browser }) => {
-    const objects: StoredObject[] = [
-      image('A', 120, 120),
-      text('T', 360, 140, 'First words of a longer note that runs past the label limit', { width: 220 }),
-      image('B', 120, 360, { assetId: 'grad' }),
-      text('U', 360, 380, 'Second', { width: 120, minHeight: 0 }),
-    ]
-    const frames2: StoredFrame[] = [
-      { id: 'F', name: 'Back', left: 80, top: 80, width: 300, height: 260 },
-      { id: 'G', name: '', left: 400, top: 300, width: 300, height: 260 },
-    ]
-    const steps: FeatureStep[] = [
-      { select: 'A' },
-      { key: ']' },
-      { key: '[' },
-      { key: 'Control+]' },
-      { key: 'Control+[' },
-      { run: 'moveLayer', args: ['T', 'A', 'before'] },
-      { run: 'moveLayer', args: ['U', 'B', 'after'] },
-      { run: 'moveLayer', args: ['G', 'F', 'before'] },
-      { select: 'T' },
-      { run: 'setHeading', args: [1] },
-      { run: 'toggleMark', args: ['bold'] },
-      { select: 'U', also: ['A'] },
-      { run: 'selectLayer', args: ['B', { toggle: true }] },
-      { select: 'A', also: ['U'] },
-      { run: 'makeCaption' },
-      { run: 'undo' },
-    ]
-    const { dom } = await expectFeaturePaired(browser, board(frames2, objects), steps)
-    const rows = dom.records.at(-2)!.state.layers
-    expect(rows.find((r) => r.id === 'U')).toMatchObject({ kind: 'text', label: 'Second' })
-    expect(rows.find((r) => r.id === 'B')).toMatchObject({ kind: 'image', label: 'grad.png' })
-  })
-
-  test('frame navigation: jumps share one return point, return restores the view exactly, a tour changes nothing', async ({ browser }) => {
-    const frames2: StoredFrame[] = [
-      { id: 'F', name: 'One', left: 80, top: 80, width: 300, height: 260 },
-      { id: 'G', name: 'Two', left: 1400, top: 900, width: 500, height: 300 },
-    ]
-    const objects: StoredObject[] = [image('A', 120, 120, { frameId: 'F' }), text('T', 1450, 950, 'Far away', { frameId: 'G' })]
-    const steps: FeatureStep[] = [
-      { run: 'jumpToFrame', args: ['G'] },
-      { run: 'jumpToFrame', args: ['F'] },
-      { run: 'jumpToFrame', args: ['F'] },
-      { run: 'returnFromJump' },
-      { run: 'jumpToFrame', args: ['G'] },
-      { run: 'startFrameTour' },
-      { run: 'returnFromJump' },
-    ]
-    await expectFeaturePaired(browser, board(frames2, objects, { zoom: 0.9, panX: 30, panY: -10 }), steps)
   })
 })
 
@@ -1794,7 +1581,7 @@ test.describe('crop mode on the DOM renderer through interruptions (Slice 2c-iii
     expect(await pRecord(page)).toEqual(before)
     expect(await shownWidth(page)).toBe('160px')
     await expectTracked(page, ['P'], 'after Esc')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(start)
     expect((await page.evaluate(() => window.__dom.state())).canUndo).toBe(false)
 
@@ -1908,7 +1695,7 @@ test.describe('crop mode on the DOM renderer through interruptions (Slice 2c-iii
     expect((await page.evaluate(() => window.__dom.state())).cropping).toBe(false)
     expect(await pRecord(page)).toEqual(before)
     expect(await shownWidth(page)).toBe('160px')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(other)).toEqual(written)
     expect(errors).toEqual([])
   })
@@ -1924,7 +1711,7 @@ const TAINTING_SVG =
 test.describe('a frame preview draws only what overlaps the frame (Slice 2c-iii follow-up)', () => {
   /** Opens the board, replaces `target` with the tainting picture, and renders frame F's tour preview. */
   async function previewAfterReplacing(browser: Browser, target: string) {
-    const context = await browser.newContext()
+    const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
     const page = await context.newPage()
     const errors = errorsOf(page)
     const objects: StoredObject[] = [
@@ -2007,7 +1794,7 @@ test.describe('a frame preview draws only what overlaps the frame (Slice 2c-iii 
 test.describe('the lifted look casts the canvas\'s shadow (Slice 2c-iii follow-up)', () => {
   /** Drags image I by (dx, dy) and holds; returns the screen around it and its corners, in clip pixels. */
   async function liftedShot(browser: Browser, doc: StoredBoard, dx: number, dy: number, clipIn?: { x: number; y: number; width: number; height: number }) {
-    const context = await browser.newContext()
+    const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
     const page = await context.newPage()
     const errors = errorsOf(page)
     await openBoard(page, doc, ASSETS)

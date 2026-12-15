@@ -1,202 +1,30 @@
 import { expect, test } from '@playwright/test'
 import type { BrowserContext, Page } from '@playwright/test'
-import { spawn, spawnSync } from 'node:child_process'
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
-import net from 'node:net'
-import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { getFreePort, launchVault } from '../server/vaultCommand.testkit.ts'
 import { addressOf } from '../src/model/boardAddress.ts'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { ReadBoardFile } from '../src/model/boardFile.ts'
 import { isOtherBoardFile, otherBoardsProblems, ownBoardFiles, seedFromTheStart, watchFolder } from '../src/persistence/testing/otherBoards.ts'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
-import { WITHOUT_PHOTO_SPEC_TESTS } from '../src/persistence/testing/otherBoardsShape.ts'
 import type { OtherBoardsPlace } from '../src/persistence/testing/otherBoardsShape.ts'
+import { waitForSaveLabel } from './helpers.ts'
+import { startFastVaultServer } from './fastVaultServer.ts'
+import { claimWorkerCache } from './vaultCaches.ts'
+import type { VaultCache } from './vaultCaches.ts'
 
-const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
+export { getFreePort }
+
 const READY_TIMEOUT_MS = 45_000
-const STOP_TIMEOUT_MS = 10_000
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-export async function getFreePort(): Promise<number> {
-  const srv = net.createServer()
-  await new Promise<void>((resolve, reject) => {
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () => resolve())
-  })
-  const port = (srv.address() as AddressInfo).port
-  await new Promise<void>((resolve) => srv.close(() => resolve()))
-  return port
-}
-
-function canConnectTcp(host: string, port: number, timeoutMs = 300): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.createConnection({ host, port })
-    let done = false
-    const finish = (connected: boolean) => {
-      if (done) return
-      done = true
-      socket.destroy()
-      resolve(connected)
-    }
-    socket.setTimeout(timeoutMs, () => finish(false))
-    socket.once('connect', () => finish(true))
-    socket.once('error', () => finish(false))
-  })
-}
-
-async function waitForPortClosed(port: number, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (!(await canConnectTcp('127.0.0.1', port, 200))) return
-    await delay(100)
-  }
-}
-
-function npmSpawnSpec(vaultArgs: readonly string[]): { command: string; args: string[]; shell: boolean } {
-  const npmArgs = ['run', 'vault', '--', ...vaultArgs]
-  if (process.platform === 'win32') {
-    const envExec = process.env.npm_execpath
-    if (envExec && /\.[cm]?js$/i.test(envExec) && fs.existsSync(envExec)) {
-      return { command: process.execPath, args: [envExec, ...npmArgs], shell: false }
-    }
-    const bundledCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
-    if (fs.existsSync(bundledCli)) {
-      return { command: process.execPath, args: [bundledCli, ...npmArgs], shell: false }
-    }
-    return { command: 'npm.cmd', args: npmArgs, shell: true }
-  }
-  return { command: 'npm', args: npmArgs, shell: false }
-}
-
-function readRunningPids(folder: string): number[] {
-  const localRoot = path.join(folder, '.yuriful', 'local')
-  if (!fs.existsSync(localRoot)) return []
-  const pids: number[] = []
-  for (const entry of fs.readdirSync(localRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const markPath = path.join(localRoot, entry.name, 'running.json')
-    if (!fs.existsSync(markPath)) continue
-    try {
-      const parsed = JSON.parse(fs.readFileSync(markPath, 'utf8')) as { pid?: unknown }
-      if (typeof parsed.pid === 'number' && parsed.pid > 0) pids.push(parsed.pid)
-    } catch {
-      /* ignore unreadable mark */
-    }
-  }
-  return pids
-}
-
-function killPidQuietly(pid: number, signal: NodeJS.Signals = 'SIGKILL'): void {
-  try {
-    process.kill(pid, signal)
-  } catch {
-    /* already exited */
-  }
-}
-
-function forceKillTree(child: ChildProcessWithoutNullStreams, folder: string): void {
-  for (const pid of readRunningPids(folder)) killPidQuietly(pid, 'SIGKILL')
-  const pid = child.pid
-  if (pid === undefined) return
-  if (process.platform === 'win32') {
-    killPidQuietly(pid, 'SIGKILL')
-    try {
-      spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' })
-    } catch {
-      /* best-effort tree kill */
-    }
-  } else {
-    killPidQuietly(-pid, 'SIGKILL')
-    killPidQuietly(pid, 'SIGKILL')
-  }
-}
-
-interface SpawnedHandle {
-  child: ChildProcessWithoutNullStreams
-  readyLine: string
-  exitPromise: Promise<void>
-  isExited: () => boolean
-}
-
-async function spawnAndAwaitReady(folder: string, port: number, extraArgs: readonly string[]): Promise<SpawnedHandle> {
-  const spec = npmSpawnSpec([folder, '--port', String(port), ...extraArgs])
-  const child = spawn(spec.command, spec.args, {
-    cwd: REPO_ROOT,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    shell: spec.shell,
-    detached: process.platform !== 'win32',
-    windowsHide: true,
-  })
-
-  let stdoutAll = ''
-  let stderrAll = ''
-  let lineBuf = ''
-  let exited = false
-  const exitPromise = new Promise<void>((resolve) => {
-    child.once('exit', () => {
-      exited = true
-      resolve()
-    })
-  })
-
-  const expectedAddress = `http://127.0.0.1:${port}`
-  const folderName = path.basename(folder)
-  const readyLine = await new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(
-        new Error(
-          `Timed out waiting for vault ready line (${expectedAddress}, ${folderName}).\nstdout:\n${stdoutAll}\nstderr:\n${stderrAll}`,
-        ),
-      )
-    }, READY_TIMEOUT_MS)
-
-    const onLine = (line: string) => {
-      if (line.includes(expectedAddress)) {
-        clearTimeout(timer)
-        resolve(line)
-      }
-    }
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
-      stdoutAll += text
-      lineBuf += text
-      const parts = lineBuf.split(/\r?\n/)
-      lineBuf = parts.pop() ?? ''
-      for (const line of parts) onLine(line)
-    })
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderrAll += chunk.toString('utf8')
-    })
-
-    child.once('error', (err) => {
-      clearTimeout(timer)
-      reject(err)
-    })
-
-    void exitPromise.then(() => {
-      if (lineBuf.length > 0) {
-        const last = lineBuf
-        lineBuf = ''
-        onLine(last)
-      }
-      clearTimeout(timer)
-      reject(new Error(`Vault process exited before ready.\nstdout:\n${stdoutAll}\nstderr:\n${stderrAll}`))
-    })
-  }).catch(async (err) => {
-    forceKillTree(child, folder)
-    await Promise.race([exitPromise, delay(3_000)])
-    await waitForPortClosed(port)
-    throw err
-  })
-
-  return { child, readyLine, exitPromise, isExited: () => exited }
+/**
+ * A Vite cache folder of this worker's own for a Yuriful server a test starts (`e2e/vaultCaches.ts`):
+ * start the server with `env`, and `release()` once it has stopped for good.
+ */
+export function claimVaultCache(): VaultCache {
+  return claimWorkerCache(test.info().parallelIndex)
 }
 
 export interface VaultProcessOptions {
@@ -220,7 +48,7 @@ export interface VaultProcess {
   readonly readyLine: string
   /** Ends the running vault process normally, falling back to force-kill if it stalls. */
   stop(): Promise<void>
-  /** Hard-kills the running vault process and its children, leaving `running.json`. */
+  /** Hard-kills the running vault process, leaving `running.json`. */
   kill(): Promise<void>
   /** Restarts the vault process on the exact same folder and port. */
   restart(): Promise<void>
@@ -230,10 +58,13 @@ export interface VaultProcess {
 
 /**
  * Step 3-0 of the Slice 3 plan: the place of the two other boards when this test runs in the second
- * shape (a project of playwright.config.ts carries it as `metadata.otherBoards`), or null.
+ * shape (carried on the test's `otherBoards` annotation or project `metadata.otherBoards`), or null.
  */
 function otherBoardsPlaceOfThisTest(): OtherBoardsPlace | null {
-  const place = (test.info().project.metadata as { otherBoards?: unknown } | undefined)?.otherBoards
+  const info = test.info()
+  const place =
+    info.annotations.find((a) => a.type === 'otherBoards')?.description ??
+    (info.project.metadata as { otherBoards?: unknown } | undefined)?.otherBoards
   return place === 'after' || place === 'before' ? place : null
 }
 
@@ -245,11 +76,9 @@ function otherBoardsPlaceOfThisTest(): OtherBoardsPlace | null {
 function otherBoardsFor(folder: string): { seed(): void; check(): string[] } {
   const place = otherBoardsPlaceOfThisTest()
   if (place === null) return { seed() {}, check: () => [] }
-  // A test that lists every file in assets/ gets board A without its photo (WITHOUT_PHOTO_WHY).
-  const photo = !WITHOUT_PHOTO_SPEC_TESTS.some((t) => t.test(test.info().title))
   watchFolder(folder)
   return {
-    seed: () => void seedFromTheStart(folder, place, photo),
+    seed: () => void seedFromTheStart(folder, place),
     check: () => otherBoardsProblems(folder),
   }
 }
@@ -311,7 +140,6 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
   const parentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-e2e-vault-'))
   const folderName = opts.folderName ?? 'Studio Vault'
   const folder = path.join(parentDir, folderName)
-  const port = await getFreePort()
   const extraArgs: string[] = []
   if (opts.device) extraArgs.push('--device', opts.device)
   if (opts.init) extraArgs.push('--init')
@@ -330,12 +158,58 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
   }
 
   const others = otherBoardsFor(folder)
-  let current: SpawnedHandle | null = null
+  // Keep actual process behaviour for tests of the command itself. UI recovery tests only need a real network outage.
+  if (!opts.init && opts.device === undefined && !test.info().tags.includes('@vault-process') && process.env.YURIFUL_E2E_VAULT_MODE !== 'process') {
+    let server: Awaited<ReturnType<typeof startFastVaultServer>> | undefined
+    const remove = () => fs.rmSync(parentDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    try {
+      server = await startFastVaultServer(folder, test.info().project.use.baseURL!)
+      if (opts.seedBoardFile) await openSeededBoard(folder, server.port, opts.seedBoardFile.fileName)
+      others.seed()
+    } catch (error) {
+      await server?.close()
+      remove()
+      throw error
+    }
+    const { port } = server
+    const url = 'http://127.0.0.1:' + port
+    async function stop() {
+      const current = server
+      server = undefined
+      await current?.stop()
+    }
+    return {
+      folder, folderName, port, url,
+      get readyLine(): string { throw new Error('Tag this test @vault-process to read the command output') },
+      stop,
+      async kill() { throw new Error('Tag this test @vault-process to exercise a hard kill') },
+      async restart() {
+        if (server) throw new Error('Stop the vault before restarting it')
+        server = await startFastVaultServer(folder, test.info().project.use.baseURL!, port)
+      },
+      async cleanup() {
+        try {
+          const current = server
+          server = undefined
+          await current?.close()
+          expect(others.check(), 'the two other boards in the folder were touched').toEqual([])
+        } finally {
+          remove()
+        }
+      },
+    }
+  }
+
+  const port = await getFreePort()
+  const cache = claimVaultCache()
+  let current: Awaited<ReturnType<typeof launchVault>> | null = null
   try {
-    current = await spawnAndAwaitReady(folder, port, extraArgs)
+    current = await launchVault(folder, port, extraArgs, { env: cache.env })
     if (opts.seedBoardFile) await openSeededBoard(folder, port, opts.seedBoardFile.fileName)
     others.seed()
   } catch (err) {
+    await current?.kill()
+    cache.release()
     try {
       fs.rmSync(parentDir, { recursive: true, force: true })
     } catch {
@@ -349,39 +223,13 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
   const killCurrent = async (): Promise<void> => {
     const h = current
     current = null
-    if (h) {
-      if (!h.isExited()) {
-        forceKillTree(h.child, folder)
-        await Promise.race([h.exitPromise, delay(5_000)])
-      } else {
-        for (const pid of readRunningPids(folder)) killPidQuietly(pid, 'SIGKILL')
-      }
-    }
-    await waitForPortClosed(port)
+    await h?.kill()
   }
 
   const stopCurrent = async (): Promise<void> => {
     const h = current
-    if (!h) {
-      await waitForPortClosed(port)
-      return
-    }
-    if (!h.isExited()) {
-      if (process.platform === 'win32') {
-        // Per "Settled while 2c's tests were written" (Stopping Yuriful from a program):
-        // byte 3 (\x03) on non-TTY stdin stops Yuriful cleanly (EOF alone does not).
-        try {
-          h.child.stdin.write('\x03')
-        } catch {
-          /* ignore */
-        }
-      } else {
-        for (const pid of readRunningPids(folder)) killPidQuietly(pid, 'SIGINT')
-        if (h.child.pid !== undefined) killPidQuietly(-h.child.pid, 'SIGINT')
-      }
-      await Promise.race([h.exitPromise, delay(STOP_TIMEOUT_MS)])
-    }
-    await killCurrent()
+    current = null
+    await h?.stop()
   }
 
   return {
@@ -395,11 +243,10 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
     stop: stopCurrent,
     kill: killCurrent,
     async restart() {
-      if (current && !current.isExited()) {
+      if (current && !current.exited()) {
         throw new Error('Vault process is already running; stop or kill it before restarting.')
       }
-      await waitForPortClosed(port)
-      current = await spawnAndAwaitReady(folder, port, extraArgs)
+      current = await launchVault(folder, port, extraArgs, { env: cache.env })
       lastReadyLine = current.readyLine
     },
     async cleanup() {
@@ -407,6 +254,7 @@ export async function startVaultProcess(opts: VaultProcessOptions = {}): Promise
       try {
         await killCurrent()
       } finally {
+        cache.release()
         touched = others.check()
         try {
           fs.rmSync(parentDir, { recursive: true, force: true })
@@ -491,7 +339,7 @@ export async function headerSaveFull(page: Page): Promise<string> {
 }
 
 export async function waitVaultSaved(page: Page, folderName: string, timeout = 15_000): Promise<void> {
-  await expect(headerSaveStatus(page)).toContainText(`Saved to ${folderName}`, { timeout })
+  await waitForSaveLabel(page, `Saved to ${folderName}`, timeout)
 }
 
 // ---- Opening the test's own board (Slice 3, step 3c, point 9) -----------------------------------

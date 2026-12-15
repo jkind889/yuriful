@@ -18,10 +18,11 @@ export const captionGap = (fontSize: number): number => Math.round(0.4 * fontSiz
 export function captionPlacement(
   bounds: Rect,
   side: CaptionSide | undefined,
-  caption: { width: number; height: number; fontSize: number },
+  caption: { width: number; height: number; fontSize: number; scale?: number },
   position?: number,
 ): { left: number; top: number; width: number } {
-  const gap = captionGap(caption.fontSize)
+  // A caption that is a tile of a Rows frame (rule R4) is drawn `scale` times its own size, its gap too.
+  const gap = captionGap(caption.fontSize) * (caption.scale ?? 1)
   if (side === 'left' || side === 'right') {
     const left = side === 'left' ? bounds.left - gap - caption.width : bounds.right + gap
     const top = position === undefined ? bounds.top : bounds.top + position * (bounds.bottom - bounds.top) - caption.height / 2

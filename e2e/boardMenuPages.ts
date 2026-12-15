@@ -56,9 +56,12 @@ export async function expectMenuClosed(page: Page): Promise<void> {
 
 // ---- Vault helpers for multi-board folders & recording shapes -----------------------------------
 
-/** Whether the current Playwright project runs in the recording's second shape (two other boards in the folder). */
+/** Whether the current test runs in the recording's second shape (two other boards in the folder). */
 export function isOtherBoardsShape(): boolean {
-  const place = (test.info().project.metadata as { otherBoards?: unknown } | undefined)?.otherBoards
+  const info = test.info()
+  const place =
+    info.annotations.find((a) => a.type === 'otherBoards')?.description ??
+    (info.project.metadata as { otherBoards?: unknown } | undefined)?.otherBoards
   return place === 'after' || place === 'before'
 }
 

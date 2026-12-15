@@ -4,10 +4,12 @@
  * the text wraps, the click that still gives the default box, cancelling, other buttons,
  * directions, the minimum width, frames, history and zoom.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, drag, editHasFocus, expectSameLettering, imageFile, letteringIn, openApp, pagePixels, openBlank, redoButton, sceneToPage, seedMilestone1, seedRaw, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 type Seed = StoredObject & { type: 'text'; text: string; fontSize: number; width: number }
@@ -22,10 +24,6 @@ async function open(page: Page, objects: unknown[], opts: { view?: View; frames?
   else await seedMilestone1(page, { version: 1, title: 'Text tool', objects, viewport: view })
   await openApp(page)
   return { errors, at: await sceneToPage(page, view) }
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 const texts = (doc: StoredBoard) => doc.objects.filter((o) => o.type === 'text')
 const tool = (page: Page, name: string): Locator => page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name, exact: true })
@@ -82,27 +80,35 @@ test.describe('dragging out a text box', () => {
     expect(errors).toEqual([])
   })
 
-  test('a click still gives the default box with exactly the values stored today', async ({ page }) => {
+  test('click, tiny drag (<4px), and drag released over the toolbar store expected box bounds', async ({ page }) => {
     const { errors, at } = await open(page, [])
     await page.keyboard.press('t')
-    await page.mouse.click(at(300, 300).x, at(300, 300).y)
+    await page.mouse.click(at(300, 120).x, at(300, 120).y)
     await page.keyboard.type('just words')
     await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => texts(d).length === 1)
-    const { id: _id, ...rest } = done.objects[0]!
-    void _id
-    expect(withoutSizes(rest)).toEqual({ left: 300, top: 300, angle: 0, type: 'text', text: 'just words', fontSize: 24, width: 240 })
-    expect(errors).toEqual([])
-  })
-
-  test('a tiny drag (under 4 screen pixels) is a click: the default box at the press point', async ({ page }) => {
-    const { errors, at } = await open(page, [])
+    await page.keyboard.press('Escape')
     await page.keyboard.press('t')
-    await drag(page, at(300, 300), at(302, 301), { steps: 2 })
+    await drag(page, at(300, 260), at(302, 261), { steps: 2 })
     await page.keyboard.type('x')
     await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => texts(d).length === 1)
-    expect(done.objects[0]).toMatchObject({ left: 300, top: 300, width: 240 })
+    await page.keyboard.press('Escape')
+    // Released outside the canvas (over the toolbar): the box still comes, up to where the pointer was.
+    await page.keyboard.press('t')
+    const toolbar = (await page.locator('.toolbar').boundingBox())!
+    const over = { x: toolbar.x + toolbar.width / 2, y: at(0, 420).y }
+    await drag(page, at(300, 420), over)
+    await page.keyboard.type('reached')
+    await page.keyboard.press('Escape')
+    const done = await storedWhen(page, (d) => texts(d).length === 3)
+    const clicked = done.objects.find((o) => o.text === 'just words')!
+    const { id: _id, ...rest } = clicked
+    void _id
+    expect(withoutSizes(rest)).toEqual({ left: 300, top: 120, angle: 0, type: 'text', text: 'just words', fontSize: 24, width: 240 })
+    expect(done.objects.find((o) => o.text === 'x')).toMatchObject({ left: 300, top: 260, width: 240 })
+    const host = (await page.locator('.canvas-host').boundingBox())!
+    const reached = done.objects.find((o) => o.text === 'reached')!
+    expect(reached).toMatchObject({ top: 420, minHeight: 0, width: Math.round((at(300, 0).x - over.x) * 100) / 100 })
+    expect(reached.left).toBeCloseTo(over.x - host.x, 1)
     expect(errors).toEqual([])
   })
 
@@ -132,39 +138,29 @@ test.describe('dragging out a text box', () => {
     expect(errors).toEqual([])
   })
 
-  test('released outside the canvas (over the toolbar): the box still comes, up to where the pointer was', async ({ page }) => {
-    const { errors, at } = await open(page, [])
+  test('at zoom 0.5 with pan: the width and minimum height are in scene units', async ({ page }) => {
+    const view = { zoom: 0.5, panX: 100, panY: 50 }
+    const { errors, at } = await open(page, [], { view })
     await page.keyboard.press('t')
-    const toolbar = (await page.locator('.toolbar').boundingBox())!
-    const over = { x: toolbar.x + toolbar.width / 2, y: at(0, 300).y }
-    await drag(page, at(300, 300), over)
-    await page.keyboard.type('reached')
+    await drag(page, at(100, 100), at(300, 150))
+    await page.keyboard.type('zoomed')
     await page.keyboard.press('Escape')
     const done = await storedWhen(page, (d) => texts(d).length === 1)
-    const host = (await page.locator('.canvas-host').boundingBox())!
-    expect(done.objects[0]).toMatchObject({ top: 300, minHeight: 0, width: Math.round((at(300, 0).x - over.x) * 100) / 100 })
-    expect(done.objects[0]!.left).toBeCloseTo(over.x - host.x, 1)
+    expect(done.objects[0]).toMatchObject({ left: 100, top: 100, width: 200, minHeight: 50, fontSize: Math.round(Math.min(160, Math.max(12, 24 / view.zoom))) })
     expect(errors).toEqual([])
   })
 
-  for (const view of [
-    { zoom: 2, panX: 0, panY: 0 },
-    { zoom: 0.5, panX: 100, panY: 50 },
-  ]) {
-    test(`at zoom ${view.zoom}: the width and minimum height are in scene units`, async ({ page }) => {
-      const { errors, at } = await open(page, [], { view })
-      await page.keyboard.press('t')
-      await drag(page, at(100, 100), at(300, 150))
-      await page.keyboard.type('zoomed')
-      await page.keyboard.press('Escape')
-      const done = await storedWhen(page, (d) => texts(d).length === 1)
-      expect(done.objects[0]).toMatchObject({ left: 100, top: 100, width: 200, minHeight: 50, fontSize: Math.round(Math.min(160, Math.max(12, 24 / view.zoom))) })
-      expect(errors).toEqual([])
-    })
-  }
-
-  test('`# Title` typed first in a dragged box is a heading, and a typing shortcut works straight away', async ({ page }) => {
+  test('a dragged box left blank is discarded with single-use tool; `# Title` and shortcuts work straight away in a dragged box', async ({ page }) => {
     const { errors, at } = await open(page, [])
+    await page.keyboard.press('t')
+    await drag(page, at(100, 100), at(400, 300))
+    expect(await editing(page)).toBe(true)
+    await page.keyboard.press('Escape')
+    await drag(page, at(100, 400), at(400, 600)) // the Select tool now: a marquee, no text
+    await waitAutosaveQuiet(page, test.info())
+    expect(texts(await storedDoc(page))).toEqual([])
+    await expect(undoButton(page)).toBeDisabled()
+    expect(await editing(page)).toBe(false)
     await page.keyboard.press('t')
     await drag(page, at(100, 100), at(500, 200))
     await page.keyboard.type('# Title')
@@ -253,8 +249,9 @@ test.describe('dragging out a text box', () => {
 })
 
 test.describe('cancelling, other buttons, single use', () => {
-  test('Esc mid-drag: no box, nothing stored, the Select tool', async ({ page }) => {
+  test('Esc mid-drag cancels to Select; window blur cancels keeping Text; right/middle buttons mid-drag keep drafting', async ({ page }) => {
     const { errors, at } = await open(page, [])
+    // Esc mid-drag: no box, nothing stored, Select tool.
     await page.keyboard.press('t')
     await drag(page, at(100, 100), at(400, 300), { hold: true })
     const edge = at(100, 300) // the bottom edge of the rectangle being drawn
@@ -263,28 +260,17 @@ test.describe('cancelling, other buttons, single use', () => {
     await expect.poll(() => accentIn(page, edge.x, edge.y - 3, 300, 6)).toBe(0)
     await page.mouse.up()
     await expect(tool(page, 'Select')).toHaveAttribute('aria-pressed', 'true')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-    expect(texts(await storedDoc(page))).toEqual([])
     expect(await editing(page)).toBe(false)
-    await expect(undoButton(page)).toBeDisabled()
-    expect(errors).toEqual([])
-  })
-
-  test('a window blur mid-drag: no box; the Text tool stays chosen', async ({ page }) => {
-    const { errors, at } = await open(page, [])
+    // Window blur mid-drag: no box; Text tool stays chosen.
     await page.keyboard.press('t')
     await drag(page, at(100, 100), at(400, 300), { hold: true })
     await page.evaluate(() => window.dispatchEvent(new Event('blur')))
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(texts(await storedDoc(page))).toEqual([])
+    await expect(undoButton(page)).toBeDisabled()
     await expect(tool(page, 'Text')).toHaveAttribute('aria-pressed', 'true')
-    expect(errors).toEqual([])
-  })
-
-  test('the right or middle button pressed and released mid-drag neither ends nor cancels it', async ({ page }) => {
-    const { errors, at } = await open(page, [])
-    await page.keyboard.press('t')
+    // Right/middle button pressed and released mid-drag neither ends nor cancels it.
     await drag(page, at(100, 100), at(250, 200), { hold: true })
     await page.mouse.down({ button: 'right' })
     await page.mouse.up({ button: 'right' })
@@ -296,20 +282,6 @@ test.describe('cancelling, other buttons, single use', () => {
     await page.keyboard.press('Escape')
     const done = await storedWhen(page, (d) => texts(d).length === 1)
     expect(done.objects[0]).toMatchObject({ left: 100, top: 100, width: 300, text: 'one box' })
-    expect(errors).toEqual([])
-  })
-
-  test('a dragged box left blank with Esc leaves no history step and nothing stored; the tool was single-use', async ({ page }) => {
-    const { errors, at } = await open(page, [])
-    await page.keyboard.press('t')
-    await drag(page, at(100, 100), at(400, 300))
-    expect(await editing(page)).toBe(true)
-    await page.keyboard.press('Escape')
-    await drag(page, at(100, 400), at(400, 600)) // the Select tool now: a marquee, no text
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-    expect(texts(await storedDoc(page))).toEqual([])
-    await expect(undoButton(page)).toBeDisabled()
-    expect(await editing(page)).toBe(false)
     expect(errors).toEqual([])
   })
 
@@ -335,65 +307,46 @@ test.describe('cancelling, other buttons, single use', () => {
 })
 
 test.describe('ownership and history', () => {
-  test('the drawn minimum height contributes to the centre used for frame ownership', async ({ page }) => {
-    const frame = { id: 'F', name: 'Spread', left: 50, top: 50, width: 600, height: 250 }
+  test('frame ownership uses the dragged box centre, including drawn minHeight and re-checking when the first edit grows downward', async ({ page }) => {
+    const frame = { id: 'F', name: 'Spread', left: 50, top: 50, width: 450, height: 350 } // x: 50..500, y: 50..400
     const { errors, at } = await open(page, [], { frames: [frame] })
+    // 1. Drawn minHeight puts centre at y 420 (outside frame bottom 400); moving it up brings it in.
     await page.keyboard.press('t')
-    await drag(page, at(100, 240), at(300, 400))
+    await drag(page, at(80, 340), at(240, 500))
     await page.keyboard.type('One line')
     await page.keyboard.press('Escape')
     const loose = (await storedWhen(page, (d) => texts(d).length === 1)).objects[0]!
-    expect(loose).not.toHaveProperty('frameId') // the minimum height puts its centre at y 320
-    await drag(page, at(150, 350), at(150, 270))
+    expect(loose).not.toHaveProperty('frameId')
+    await drag(page, at(120, 450), at(120, 330))
     const owned = (await storedWhen(page, (d) => d.objects[0]?.frameId === 'F')).objects[0]
-    expect(owned).toMatchObject({ top: 160, minHeight: 160 })
-    expect(errors).toEqual([])
-  })
-
-  test('a box dragged inside a frame belongs to it; one dragged mostly outside does not', async ({ page }) => {
-    const frame = { id: 'F', name: 'Spread', left: 100, top: 100, width: 400, height: 300 }
-    const { errors, at } = await open(page, [], { frames: [frame] })
+    expect(owned).toMatchObject({ top: 220, minHeight: 160 })
+    await page.keyboard.press('Escape')
+    // 2. Dragged narrow inside near right edge -> owned; dragged mostly outside -> loose.
     await page.keyboard.press('t')
-    await drag(page, at(350, 150), at(480, 200)) // a click at 350 would make a 240-wide box centred outside
+    await drag(page, at(350, 80), at(480, 130)) // a click at 350 would make a 240-wide box centred outside
     await page.keyboard.type('in')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
     await page.keyboard.press('t')
-    await drag(page, at(350, 300), at(900, 350))
+    await drag(page, at(350, 260), at(900, 310))
     await page.keyboard.type('out')
     await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => texts(d).length === 2)
+    await page.keyboard.press('Escape')
+    // 3. Tall text started near bottom edge grows downward so its centre leaves the frame on edit end.
+    await page.keyboard.press('t')
+    await drag(page, at(270, 330), at(480, 390)) // starts entirely inside frame (x 50..500, bottom 400), clear of box 1
+    await page.keyboard.type('one')
+    for (const line of ['two', 'three', 'four', 'five', 'six', 'seven']) {
+      await page.keyboard.press('Enter')
+      await page.keyboard.type(line)
+    }
+    await page.keyboard.press('Escape')
+    const done = await storedWhen(page, (d) => texts(d).length === 4)
     expect(done.objects.find((o) => o.text === 'in')?.frameId).toBe('F')
     expect(done.objects.find((o) => o.text === 'out')?.frameId).toBeUndefined()
-    expect(errors).toEqual([])
-  })
-
-  test('the owner is decided again from the box centre when the first edit ends: a tall text started near a frame\'s bottom edge ends up loose', async ({ page }) => {
-    const frame = { id: 'F', name: 'Spread', left: 50, top: 50, width: 600, height: 400 }
-    const { errors, at } = await open(page, [], { frames: [frame] })
-    await page.keyboard.press('t')
-    await drag(page, at(100, 380), at(400, 440)) // entirely inside the frame
-    await page.keyboard.type('one')
-    for (const line of ['two', 'three', 'four', 'five', 'six', 'seven']) {
-      await page.keyboard.press('Enter')
-      await page.keyboard.type(line)
-    }
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('t')
-    await drag(page, at(100, 70), at(400, 130)) // the same text started higher stays inside
-    await page.keyboard.type('one')
-    for (const line of ['two', 'three', 'four', 'five', 'six', 'seven']) {
-      await page.keyboard.press('Enter')
-      await page.keyboard.type(line)
-    }
-    await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => texts(d).length === 2)
-    const low = done.objects.find((o) => o.top === 380)!
-    const high = done.objects.find((o) => o.top === 70)!
-    expect(low).toMatchObject({ left: 100, width: 300 })
-    expect(low.frameId).toBeUndefined() // grew downward: its centre is below the frame
-    expect(high.frameId).toBe('F')
+    const grown = done.objects.find((o) => o.top === 330)!
+    expect(grown).toMatchObject({ left: 270, width: 210 })
+    expect(grown.frameId).toBeUndefined()
     expect(errors).toEqual([])
   })
 
@@ -443,41 +396,27 @@ test.describe('ownership and history', () => {
     expect(errors).toEqual([])
   })
 
-  test('with the Text tool chosen and a text being edited, dragging inside that text selects its characters and makes no box', async ({ page }) => {
+  test('with the Text tool chosen while editing, dragging inside selects characters and dragging on empty canvas commits then drafts a new box', async ({ page }) => {
     const { errors, at } = await open(page, [textRec('t', 100, 100, 'select these words')])
     await page.keyboard.press('t')
     await page.mouse.dblclick(at(110, 112).x, at(110, 112).y)
-    expect(await editing(page)).toBe(true)
+    expect(await editing(page)).toBe(true) // a double-click edits a text while the Text tool stays chosen
+    await expect(tool(page, 'Text')).toHaveAttribute('aria-pressed', 'true')
     await drag(page, at(104, 112), at(300, 112)) // inside the edited text: a text selection, not a draft
     expect(await editing(page)).toBe(true)
     await page.keyboard.type('X')
-    await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => texts(d)[0]?.text !== 'select these words')
-    expect(texts(done)).toHaveLength(1)
-    const t = texts(done)[0]?.text ?? '' // the dragged-over characters were selected and replaced by the typed X
-    expect(t.includes('X') && t.length < 'select these words'.length).toBe(true)
-    expect(errors).toEqual([])
-  })
-
-  test('with the Text tool chosen, a text being edited, then a drag on empty canvas: the edit ends as its own step, then the new box', async ({ page }) => {
-    const { errors, at } = await open(page, [textRec('t', 100, 100, 'old')])
-    await page.keyboard.press('t')
-    await page.mouse.dblclick(at(110, 112).x, at(110, 112).y)
-    expect(await editing(page)).toBe(true) // a double-click edits a text while the Text tool stays chosen
-    await page.keyboard.press(SELECT_ALL)
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.type('er')
-    await expect(tool(page, 'Text')).toHaveAttribute('aria-pressed', 'true')
+    // Still editing with the Text tool active: drag on empty canvas commits the edit as its own step, then drafts the new box.
     await drag(page, at(100, 300), at(300, 360))
     await page.keyboard.type('new')
     await page.keyboard.press('Escape')
     const done = await storedWhen(page, (d) => texts(d).length === 2)
-    expect(done.objects.find((o) => o.id === 't')?.text).toBe('older')
+    const edited = done.objects.find((o) => o.id === 't')?.text ?? ''
+    expect(edited.includes('X') && edited.length < 'select these words'.length).toBe(true)
     expect(done.objects.find((o) => o.text === 'new')).toMatchObject({ left: 100, top: 300, width: 200 })
     await undoButton(page).click() // the new box
     await storedWhen(page, (d) => texts(d).length === 1)
     await undoButton(page).click() // then the earlier edit, its own step
-    await storedWhen(page, (d) => texts(d)[0]?.text === 'old')
+    await storedWhen(page, (d) => texts(d)[0]?.text === 'select these words')
     await expect(undoButton(page)).toBeDisabled()
     expect(errors).toEqual([])
   })

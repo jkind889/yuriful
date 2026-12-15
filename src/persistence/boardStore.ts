@@ -3,6 +3,7 @@ import { newId } from '../model/id.ts'
 import type { Op } from '../model/ops.ts'
 import type { BoardDoc, StoredAsset, StoredDoc, Viewport } from '../model/types.ts'
 import type { NoteApi } from './noteApi.ts'
+import type { ProposalsApi } from './proposalsClient.ts'
 
 /**
  * What a tab believes is stored, captured when it loaded or last saved. Every write
@@ -194,6 +195,8 @@ export interface BoardStore {
   saveFramePreview?(frameId: string, blob: Blob, revision: string): Promise<void>
   /** Present only on a store of a folder (a vault, Slice 5): the note routes. The browser's own storage has no notes. */
   readonly notes?: NoteApi
+  /** Present only on a store of a folder (Slice 7, T44): the proposal routes. The browser's own storage has none (T29). */
+  readonly proposals?: ProposalsApi
   /** Present only on a vault's store: the board file this store holds, or null before a new board's first save. */
   boardFile?(): string | null
   /**

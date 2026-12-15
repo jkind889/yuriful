@@ -3,6 +3,15 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { OTHER_BOARDS_ENV, OTHER_BOARDS_FILES, otherBoardsPlaces } from './src/persistence/testing/otherBoardsShape.ts'
 
+// Reuse the worker across isolated DOMs. Keep the block round-trip checks
+// in a process of their own: they compare prototypes across structuredClone.
+const nodeEditorTests = [
+  'src/editor/textBlocksRule.buttons.test.ts',
+  'src/editor/textBlocksRule.replace.test.ts',
+]
+const domTests = ['src/editor/**/*.test.ts', 'src/ui/**/*.test.ts', 'src/input/**/*.test.ts', 'src/persistence/liveClient*.test.ts']
+const dedicated = ['src/editor/Editor.blocks.test.ts']
+const modelTests = ['src/model/**/*.test.ts']
 // Tests from before paper make bare text boxes, as when they were written (see the file).
 const setupFiles = ['src/editor/testing/bareNewText.ts']
 
@@ -12,6 +21,8 @@ export default defineConfig({
   // (worktrees, a reviewer's copy) would otherwise rebuild each other's dependency cache while their
   // dev servers run, and pages then fail to load. `server/command.ts` keeps the vault's beside it.
   cacheDir: '.vite/dev',
+  // The Node compile cache alone can add thousands of files to each new vault watcher.
+  server: { watch: { ignored: ['**/.vite/**'] } },
   build: {
     // Fabric.js alone is about a quarter of the bundle; a single chunk is fine for a desktop editor. The
     // editor also imports ProseMirror and the whole text engine (the scene layer, live editing),
@@ -20,10 +31,48 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    tags: [{ name: 'base-only', description: 'No sibling boards are seeded for this case' }],
     projects: [
       {
         extends: true,
-        test: { name: 'one board', include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'server/**/*.test.ts'], setupFiles },
+        test: {
+          name: 'one board',
+          environment: 'node',
+          pool: 'threads',
+          isolate: false,
+          restoreMocks: true,
+          unstubGlobals: true,
+          include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'server/**/*.test.ts'],
+          exclude: [...modelTests, ...domTests],
+          setupFiles: [],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'DOM',
+          include: domTests,
+          exclude: [...dedicated, ...nodeEditorTests],
+          pool: 'vmThreads',
+          setupFiles,
+        },
+      },
+      {
+        extends: true,
+        test: { name: 'blocks', include: dedicated, setupFiles },
+      },
+      {
+        extends: true,
+        // Pure model tests can share imports within a worker. Keep real Node
+        // prototypes for structuredClone and fresh environments for storage.
+        test: {
+          name: 'model',
+          include: [...modelTests, ...nodeEditorTests],
+          environment: 'node',
+          pool: 'threads',
+          isolate: false,
+          setupFiles: [],
+        },
       },
       // Step 3-0 of the Slice 3 plan: the tests that start Yuriful on a folder, again, on a folder that
       // also holds two other boards (src/persistence/testing/otherBoardsShape.ts holds the switch).
@@ -31,9 +80,14 @@ export default defineConfig({
         extends: true as const,
         test: {
           name: `other boards ${place}`,
+          environment: 'node' as const,
+          pool: 'threads' as const,
+          isolate: false,
+          restoreMocks: true,
+          unstubGlobals: true,
           include: [...OTHER_BOARDS_FILES],
           env: { [OTHER_BOARDS_ENV]: place },
-          setupFiles: [...setupFiles, 'src/persistence/testing/otherBoards.setup.ts'],
+          setupFiles: ['src/persistence/testing/otherBoards.setup.ts'],
         },
       })),
     ],

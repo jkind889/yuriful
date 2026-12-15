@@ -24,6 +24,9 @@
  * - `GET  /api/live`                     the live link of open tabs and connected agents, a WebSocket (Slice 6, rule L8).
  * - `GET  /api/live/context`             what the most recently used tab shows (`LiveContextAnswer`).
  * - `POST /api/live/picture`             a picture drawn by an open tab (`LivePictureRequest`, `LivePictureAnswer`).
+ * - `POST /api/boards/<file>/proposals`              a proposal from an agent (`ProposalDraftRequest`, `ProposalDraftAnswer`, Slice 7 A28).
+ * - `GET  /api/boards/<file>/proposals?state=pending|all` a board's proposals, oldest first (`ProposalListAnswer`).
+ * - `POST /api/boards/<file>/proposals/<id>/outcomes`     item decisions from the tab (`ProposalOutcomesRequest`, `ProposalOutcomesAnswer`).
  *
  * The four actions answer `ActionAnswer`. Rename, duplicate and delete carry an `ActionRequest`: the
  * id of the board the list's row showed, so that a row left showing a file another board has taken
@@ -35,6 +38,7 @@
 import type { EntryAuthor } from './boardStore.ts'
 import type { Op } from '../model/ops.ts'
 import type { CompactOp } from '../model/opsCompact.ts'
+import type { DraftChange, DraftImage, Proposal } from '../model/proposals/index.ts'
 import type { Hit } from '../model/reading/find.ts'
 
 export const VAULT_API_FORMAT = 1
@@ -61,6 +65,8 @@ export interface BoardRow {
   title: string | null
   changed: number
   state: 'ok' | 'newer' | 'unreadable' | 'busy'
+  /** P11: how many proposals of this board still have an undecided item (0 for none). */
+  pending: number
 }
 
 /** A board in this computer's bin (step 3b). `bin` is the bin file's name. */
@@ -316,6 +322,7 @@ export type LiveServerMessage =
   | { type: 'agents'; agents: Array<{ id: string; name: string }> }
   | { type: 'pulse'; agent: string; what: 'context' | 'picture'; at: number }
   | { type: 'render-request'; requestId: string; target: string; labels: boolean; width: number }
+  | { type: 'proposals'; boardFile: string }
   | LiveNoteMessage
 
 // ---- Notes (Slice 5 plan, N12 and N13, T1 and T5 to T10) -----------------------------------------
@@ -367,3 +374,56 @@ export type LivePictureAnswer =
 
 /** The width of a live picture in pixels (L11). */
 export const PICTURE_WIDTH = { min: 256, max: 2048, default: 1024 } as const
+
+// ---- Proposals (Slice 7 plan, rules A1, A28, A29, A30, T3, T4) -----------------------------------
+
+/**
+ * Body of `POST /api/boards/<file>/proposals` (A28, T4): a one-line reason (1 to 200 characters),
+ * the agent's draft changes, an optional session run id (A33), and an optional map of uploaded or
+ * refused images keyed by the `file` path in `add-image` changes (T4).
+ */
+export interface ProposalDraftRequest {
+  reason: string
+  changes: DraftChange[]
+  run?: string
+  images?: Record<string, DraftImage>
+}
+
+/** Route-level refusals shared by the proposal endpoints. */
+export type ProposalRefusal =
+  | { ok: false; error: 'bad-request' | 'not-found' | 'busy' | 'newer' | 'unreadable'; detail: string }
+  | CannotWriteAnswer
+
+/** Answer to `POST /api/boards/<file>/proposals` (A28): 201 with the stored proposal, 422 with `readDraft` refusals, or a route refusal. */
+export type ProposalDraftAnswer =
+  | { ok: true; proposal: Proposal }
+  | { ok: false; error: 'invalid-draft'; refusals: string[] }
+  | ProposalRefusal
+
+/**
+ * Answer to `GET /api/boards/<file>/proposals?state=pending|all` (A28): oldest first. `images` (T39) gives, for
+ * every `add-image` row of the proposals listed, the image's id and its file in `assets/`, or null when that file
+ * is gone, in the form `LoadAnswer.images` uses.
+ */
+export type ProposalListAnswer =
+  | { ok: true; proposals: Proposal[]; images: Array<[id: string, file: string | null]> }
+  | ProposalRefusal
+
+/** One item decision sent by the tab to `POST /api/boards/<file>/proposals/<id>/outcomes` (A28, T3). */
+export interface ProposalOutcomeEntry {
+  n: number
+  state: 'accepted' | 'rejected'
+  /** T3: the record id created by an accepted `add-text`, `add-image` or `add-frame`. */
+  made?: string
+}
+
+/** Body of `POST /api/boards/<file>/proposals/<id>/outcomes` (A28, T3). */
+export interface ProposalOutcomesRequest {
+  outcomes: ProposalOutcomeEntry[]
+}
+
+/** Answer to `POST /api/boards/<file>/proposals/<id>/outcomes` (A28): all or nothing. */
+export type ProposalOutcomesAnswer =
+  | { ok: true; proposal: Proposal }
+  | { ok: false; error: 'invalid-outcomes'; refusals: string[] }
+  | ProposalRefusal

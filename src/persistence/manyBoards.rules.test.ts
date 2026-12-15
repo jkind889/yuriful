@@ -12,7 +12,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { readBoardFile } from '../model/boardFile.ts'
 import { applyOps, invertOps } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
@@ -445,6 +445,7 @@ describe('3. GET /api/boards/<file> (load, B1, B5, B37, rules 24 and 25)', () =>
     )
   })
 
+  // Hold through several retries. The store contract checks the full two-second window.
   it(
     'B37 / rule 24: loading a newer, unreadable, or held board answers with its state and leaves every file untouched',
     async () => {
@@ -456,7 +457,7 @@ describe('3. GET /api/boards/<file> (load, B1, B5, B37, rules 24 and 25)', () =>
           seedUnreadableBoardFile(folder, 'Corrupt.board.jsonl')
           seedBoardFile(folder, 'Held.board.jsonl', makeSampleBoard('Held', 'Locked'), { id: 'id-held', savedBy: 'naky' })
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 150 },
         async (harness) => {
           const beforeBoards = snapshotBoardsDir(harness.folder)
 
@@ -856,7 +857,7 @@ describe('4. POST /api/boards/<file>/save (rules B37, B38, and Slice 2 rules 14 
           seedNewerBoardFile(folder, 'Future.board.jsonl', { id: 'id-f', title: 'Future', format: 3 })
           seedUnreadableBoardFile(folder, 'Broken.board.jsonl')
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 150 },
         async (harness) => {
           const before = snapshotBoardsDir(harness.folder)
 
@@ -1365,7 +1366,7 @@ describe('7. Images (rules B37, B39, and Slice 2 rules 12, 13, 15)', () => {
           seedUnreadableBoardFile(folder, 'Broken.board.jsonl')
           seedBoardFile(folder, 'Held.board.jsonl', makeSampleBoard('Held', 'Locked'), { id: 'id-h', savedBy: 'naky' })
         },
-        { device: 'naky' },
+        { device: 'naky', busyWaitMs: 150 },
         async (harness) => {
           const img = makeAsset('6666777788889999aaaabbbbccccdddd', 'refused.png', 'image/png', 9, 64)
 
@@ -2332,15 +2333,12 @@ async function runRequestForA(harness: VaultHarness, request: RequestToA, revA: 
 
 const ALL_B_STATES: readonly BoardBState[] = ['readable', 'newer', 'unreadable', 'busy', 'gone']
 const ALL_A_REQUESTS: readonly RequestToA[] = ['load', 'saveWhole', 'saveOps', 'putImage', 'getImage', 'saveNew', 'listRow']
-const ISOLATION_TABLE: Array<[RequestToA, BoardBState]> = ALL_A_REQUESTS.flatMap((req) =>
-  ALL_B_STATES.map((state): [RequestToA, BoardBState] => [req, state]),
-)
 
 describe('11. What a board keeps to itself: (request to A) × (state of B) matches baseline without B (rule B37)', () => {
-  it.each(ISOLATION_TABLE)(
-    'B37 table: [%s] on Alpha gives the same answer with 00-Other in state [%s] as when 00-Other is absent',
-    async (request, bState) => {
-      let baselineAnswer: unknown
+  describe.each(ALL_A_REQUESTS)('B37 table: [%s]', (request) => {
+    // Share only the reference response. Each state still gets a fresh folder and server.
+    let baselineAnswer: unknown
+    beforeAll(async () => {
       await withPreparedVault(
         `yuriful-3a-tbl-base-${request}-`,
         (folder) => {
@@ -2352,7 +2350,9 @@ describe('11. What a board keeps to itself: (request to A) × (state of B) match
           baselineAnswer = await runRequestForA(harness, request, revA)
         },
       )
+    }, 15_000)
 
+    it.each(ALL_B_STATES)('Alpha gives the same answer with 00-Other [%s] as when absent', async (bState) => {
       await withPreparedVault(
         `yuriful-3a-tbl-${request}-${bState}-`,
         (folder) => {
@@ -2380,9 +2380,8 @@ describe('11. What a board keeps to itself: (request to A) × (state of B) match
           }
         },
       )
-    },
-    15_000,
-  )
+    }, 15_000)
+  })
 })
 
 // =================================================================================================

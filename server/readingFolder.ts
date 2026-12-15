@@ -148,6 +148,15 @@ export function noteContentsOf(folder: string, docs: readonly BoardDoc[]): Map<s
   return contents
 }
 
+/**
+ * P12: the `noteFile` of every note card of `docs` whose words `noteContentsOf` could not read, so an
+ * agent is told the file is missing and the words are the last known ones. This is the same test a
+ * proposal to change the note's words is refused by.
+ */
+export function missingNotesOf(docs: readonly BoardDoc[], contents: ReadonlyMap<string, string>): Set<string> {
+  return new Set(noteFilesOf(docs).filter((noteFile) => !contents.has(noteFile)))
+}
+
 /** A note in `notes/` that no card of a readable board names, whose words or path hold all the terms (N11). */
 export interface NoteHit {
   /** Its path under `notes/`. */
@@ -205,11 +214,13 @@ function findText(query: string, found: FoundHits, notSearched: readonly string[
 }
 
 /** R24 over the boards of `folder` as read: at most `limit` hits, and the files that could not be read, in file-name order. Note cards are searched by their note's words now (T11). */
-function findAmong(folder: string, boards: readonly Board[], query: string, limit: number): FoundHits & { notSearched: string[] } {
+function findAmong(folder: string, boards: readonly Board[], query: string, limit: number, { markMissing = false } = {}): FoundHits & { notSearched: string[] } {
   const assets = listNames(path.join(folder, 'assets'))
   const ok = boards.filter((b): b is Extract<Board, { state: 'ok' }> => b.state === 'ok')
   const noteContents = noteContentsOf(folder, ok.map((b) => b.doc))
-  const readable = ok.map((b): FindBoard => ({ file: b.file, id: b.id, changed: b.changed, doc: b.doc, imageFiles: imageFilesOf(b.doc, assets), noteContents }))
+  // P12: an agent's find names a missing note; the board list's search has no line to show it on.
+  const missingNotes = markMissing ? missingNotesOf(ok.map((b) => b.doc), noteContents) : undefined
+  const readable = ok.map((b): FindBoard => ({ file: b.file, id: b.id, changed: b.changed, doc: b.doc, imageFiles: imageFilesOf(b.doc, assets), noteContents, ...(missingNotes && { missingNotes }) }))
   const notSearched = boards.flatMap((b) => (b.state === 'ok' ? [] : [b.file])).sort(byName)
   return { ...findIn(readable, query, { orderOf: readingOrderOf, limit }), notSearched }
 }
@@ -236,7 +247,7 @@ async function textOf(given: string, asked: Reading): Promise<string> {
   }
 
   if (asked.command === 'find') {
-    const { notSearched, ...found } = findAmong(folder, boards, asked.query, FIND_LIMIT)
+    const { notSearched, ...found } = findAmong(folder, boards, asked.query, FIND_LIMIT, { markMissing: true })
     const placed = noteFilesOf(boards.flatMap((b) => (b.state === 'ok' ? [b.doc] : [])))
     const loose = parseQuery(asked.query).length === 0 ? { hits: [], more: false } : findInLooseNotes(folder, placed, asked.query, FIND_LIMIT)
     return findText(asked.query, found, notSearched, loose)
@@ -246,11 +257,26 @@ async function textOf(given: string, asked: Reading): Promise<string> {
   if (asked.command === 'outline') return outlineOf(board.doc, { order: readingOrderOf(board.doc) })
   const assets = listNames(path.join(folder, 'assets'))
   // T11: a note card is read with its note's words as they are on disk now (the reading file keeps one line).
-  const options = { ...optionsOf(board.file, board.doc, assets), noteContents: noteContentsOf(folder, [board.doc]) }
+  const noteContents = noteContentsOf(folder, [board.doc])
+  const options = { ...optionsOf(board.file, board.doc, assets), noteContents, missingNotes: missingNotesOf([board.doc], noteContents) }
   if (asked.item === undefined) return boardToMarkdown(board.doc, options)
   const part = partOf(board.doc, asked.item, options)
   if (!part.found) throw new Refusal(part.message)
   return part.markdown
+}
+
+/** The board a name means (R25), as it is on disk now; refused as `read` refuses one. Writes nothing. */
+export async function chooseBoard(given: string, wanted: string): Promise<{ file: string; id: string; changed: number; doc: BoardDoc }> {
+  const { file, id, changed, doc } = chosen(await readBoards(checkFolder(given)), wanted)
+  return { file, id, changed, doc }
+}
+
+/** Every board of the folder that can be read, most recently changed first, the same moment by file name. Writes nothing. */
+export async function readableBoards(given: string): Promise<Array<{ file: string; id: string; changed: number; doc: BoardDoc }>> {
+  const boards = await readBoards(checkFolder(given))
+  return boards
+    .flatMap((b) => (b.state === 'ok' ? [{ file: b.file, id: b.id, changed: b.changed, doc: b.doc }] : []))
+    .sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
 }
 
 /**

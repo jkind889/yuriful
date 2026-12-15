@@ -4,7 +4,8 @@ import { snapCandidate, storedSnapSide } from '../model/captionSnap.ts'
 import type { SnapCandidate, SnapImage } from '../model/captionSnap.ts'
 import type { CaptionSide } from '../model/types.ts'
 import type { Point, Rect } from '../model/viewport.ts'
-import { ACCENT, captionOf, idOf, imageSizeOf, isImage, isLocked, toRecord } from './objects.ts'
+import { arrangedLayoutOf } from './frameArrange.ts'
+import { ACCENT, captionOf, idOf, imageSizeOf, isFrame, isImage, isLocked, toRecord } from './objects.ts'
 
 export interface CaptionSnapPreview extends SnapCandidate {
   readonly textId: string
@@ -72,10 +73,15 @@ export function snapPreview(
   const measured = previous?.textId === textId ? previous.size : probe()
   if (!measured) return null
   const size = { width: measured.width, height: measured.height, fontSize: measured.fontSize }
-  const pos = captionPlacement(image.bounds, storedSnapSide(result.side), size, result.position)
+  // Rule Y49 (points 2 and 7): next to a picture in a layout frame the outline shows the caption square to
+  // it, as it will land, placed as a caption with no snapped place is (under or over it, the picture's
+  // width). The place along the edge is still the one stored on release (`position`, Y49 point 5).
+  const square = image.frameId !== undefined && objects.some((o) => isFrame(o) && idOf(o) === image.frameId && arrangedLayoutOf(o) !== undefined)
+  const pos = captionPlacement(image.bounds, storedSnapSide(result.side), size, square ? undefined : result.position)
+  const boxWidth = square ? pos.width : size.width
   return {
     ...result, textId, frameId: image.frameId, bounds: image.bounds, size,
-    box: { left: pos.left, top: pos.top, right: pos.left + size.width, bottom: pos.top + size.height },
+    box: { left: pos.left, top: pos.top, right: pos.left + boxWidth, bottom: pos.top + size.height },
   }
 }
 

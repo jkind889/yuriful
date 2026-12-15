@@ -35,6 +35,7 @@ import type { BoardRow, HttpJsonResult } from './manyBoards.testkit.ts'
  * (`src/persistence/testing/vaultHarness.ts`), forwarded on both initial open and `harness.start()`.
  */
 export interface ClockVaultOptions {
+  busyWaitMs?: number
   device?: string
   now?: () => number
 }
@@ -162,13 +163,8 @@ export function makeManualClock(initialMs: number): ManualClock {
   }
 }
 
-/**
- * Starts the vault server passing `ClockVaultOptions` (`device` and `now`).
- * Casts through `ClockVaultOptions` so this testkit compiles against the pre-3b `startVault`
- * signature while passing `now` straight through once step 3b adds it to `startVault` and `Vault.open`.
- */
 export function startVaultWithClock(folder?: string, opts?: ClockVaultOptions): Promise<VaultHarness> {
-  return (startVault as (folder?: string, opts?: ClockVaultOptions) => Promise<VaultHarness>)(folder, opts)
+  return startVault(folder, opts)
 }
 
 export async function withClockVault(

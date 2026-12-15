@@ -126,6 +126,19 @@ function isPage(req: IncomingMessage): boolean {
 /** Slice 3 plan, B1: the addresses the app's page is served at besides `/`, whatever a board's name holds (dots, or letters that do not decode). */
 const PAGE_ADDRESS = /^\/(?:boards|new|b\/.*)$/
 
+/** Sets the vault's Vite cache folder (an absolute path) in place of `<root>/.vite/vault`. */
+export const VITE_CACHE_DIR_ENV = 'YURIFUL_VITE_CACHE_DIR'
+
+/**
+ * The vault's Vite cache folder: `<root>/.vite/vault`, unless `YURIFUL_VITE_CACHE_DIR` names another.
+ * The variable is for the browser tests, which start many vaults at once: each Playwright worker gives the
+ * vaults it starts a folder of their own (`e2e/vaultCaches.ts`), so that one never replaces the dependencies another is serving.
+ */
+export function viteCacheDir(root: string, env: NodeJS.ProcessEnv = process.env): string {
+  const given = env[VITE_CACHE_DIR_ENV]
+  return given ? path.resolve(given) : path.join(root, '.vite', 'vault')
+}
+
 export interface CommandOptions {
   /** The repository: where the app and its Vite config are. */
   root: string
@@ -186,8 +199,9 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
       root: opts.root,
       configFile: path.join(opts.root, 'vite.config.ts'),
       // Its own cache, so that a vault never re-optimises the dependencies under a running `npm run dev`; in
-      // the checkout and not under node_modules, which several checkouts may share through a link.
-      cacheDir: path.join(opts.root, '.vite', 'vault'),
+      // the checkout and not under node_modules, which several checkouts may share through a link. The browser
+      // tests name another folder with YURIFUL_VITE_CACHE_DIR, so that the vaults they start at once do not share one.
+      cacheDir: viteCacheDir(opts.root),
       appType: 'spa',
       clearScreen: false,
       // Nothing on standard output before the ready line (Vite's own lines name addresses); warnings go to standard error.

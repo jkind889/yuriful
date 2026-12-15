@@ -5,9 +5,8 @@
  * step 4d: docs/agent-canvas-slice-4-plan.md, rules R25, R26, R28, R29, R40, and "Agent tools
  * (step 4d)" under "Fixed for the tests").
  *
- * Each test spawns the real child process and speaks newline-delimited JSON-RPC 2.0 over stdin and
- * stdout by hand (never importing `@modelcontextprotocol/sdk`), ends every process it starts even
- * when an assertion fails, and removes its temporary folder afterwards.
+ * The same JSON-RPC client drives isolated streams for the tool checks and
+ * a separate process for tool metadata, stdout, refusal and EOF checks.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -30,8 +29,8 @@ function makeTempDir(prefix = 'yuriful-mcp-'): string {
   return dir
 }
 
-function launchMcp(folder: string): McpProcess {
-  const server = startMcpServer(folder)
+function launchMcp(folder: string, mode: 'streams' | 'process' = 'streams'): McpProcess {
+  const server = startMcpServer(folder, mode)
   startedServers.push(server)
   return server
 }
@@ -74,7 +73,7 @@ function makeMcpVault(vaultDir: string): void {
   writeVaultBoard(vaultDir, 'Autumn sleeves.board.jsonl', docB, { id: 'b-autumn', mtimeMs: Date.UTC(2026, 11, 6, 12, 0, 0) })
 }
 
-describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
+describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
   it('R40: initialize names the server "yuriful" with tools capability, and tools/list matches TOOLS', async () => {
     const dir = makeTempDir('yuriful-mcp-init-')
     makeMcpVault(dir)
@@ -139,10 +138,10 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     expect(exit.timedOut).toBe(false)
   }, 30_000)
 
-  it('Hints: every tool in tools/list carries annotations exactly { readOnlyHint: true, openWorldHint: false }, and its name, description and inputSchema are TOOLS’s', async () => {
+  it('Hints: every tool in tools/list but propose_changes carries annotations exactly { readOnlyHint: true, openWorldHint: false } (propose_changes: readOnlyHint false), and its name, description and inputSchema are TOOLS’s', async () => {
     const dir = makeTempDir('yuriful-mcp-hint-')
     makeMcpVault(dir)
-    const server = launchMcp(dir)
+    const server = launchMcp(dir, 'process')
     await server.initialize()
 
     const listRes = await server.request('tools/list', {})
@@ -152,7 +151,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     const wireTools = listRes.result.tools
     expect(Array.isArray(wireTools)).toBe(true)
     if (!Array.isArray(wireTools)) return
-    expect(wireTools).toHaveLength(7)
+    expect(wireTools).toHaveLength(9)
     expect(wireTools.map((t: unknown) => (isRecord(t) ? t.name : undefined))).toEqual(TOOLS.map((t) => t.name))
 
     for (const [i, expected] of TOOLS.entries()) {
@@ -161,7 +160,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
         name: expected.name,
         description: expected.description,
         inputSchema: expected.inputSchema,
-        annotations: { readOnlyHint: true, openWorldHint: false },
+        annotations: { readOnlyHint: expected.name !== 'propose_changes', openWorldHint: false },
       })
     }
 
@@ -235,7 +234,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     expect(exit.timedOut).toBe(false)
   }, 30_000)
 
-  it('R40: tools/call of a tool that is not one of the seven returns a result with isError true and the sentence callTool gives, not a protocol error', async () => {
+  it('R40: tools/call of a tool that is not one of the nine returns a result with isError true and the sentence callTool gives, not a protocol error', async () => {
     const dir = makeTempDir('yuriful-mcp-unknown-')
     makeMcpVault(dir)
     const server = launchMcp(dir)
@@ -270,7 +269,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     expect(fs.existsSync(path.join(dir, '.yuriful'))).toBe(false)
     const before = snapshotFolderWithMtimes(dir)
 
-    const server = launchMcp(dir)
+    const server = launchMcp(dir, 'process')
     await server.initialize()
     await server.request('tools/list', {})
     await server.request('tools/call', { name: 'list_boards', arguments: {} })
@@ -314,7 +313,7 @@ describe('MCP child process: node server/yuriful.mjs <folder> mcp', () => {
     const before = snapshotFolderWithMtimes(notVault)
 
     // Start without closing stdin: must refuse at startup before speaking any protocol.
-    const server = launchMcp(notVault)
+    const server = launchMcp(notVault, 'process')
     const exit = await server.waitForExit(15_000)
 
     expect(exit.timedOut).toBe(false)

@@ -6,6 +6,7 @@ import { CloseIcon } from './icons.tsx'
 import { Inspector } from './Inspector.tsx'
 import { LayerPanel } from './LayerPanel.tsx'
 import { NotePicker } from './NotePicker.tsx'
+import { ProposalPanel } from './ProposalPanel.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import { BOARD_DELETED_MESSAGE } from '../persistence/boardStore.ts'
 import { useEditorState } from './useEditorState.ts'
@@ -36,8 +37,11 @@ function DeletedSentence() {
   )
 }
 
-/** Everything floating over the canvas, plus the file input and drop target. */
-export function Overlays({ editor }: { editor: Editor }) {
+/**
+ * Everything floating over the canvas, plus the file input and drop target. `proposals`: the proposals panel
+ * when it is open (T54), with its id and what closes it.
+ */
+export function Overlays({ editor, proposals = null }: { editor: Editor; proposals?: { id: string; onClose: (focusButton: boolean) => void } | null }) {
   const state = useEditorState(editor)
   const fileInput = useRef<HTMLInputElement>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -174,6 +178,9 @@ export function Overlays({ editor }: { editor: Editor }) {
           } else if (files.length > 0) void editor.addImageFiles(files)
         }}
       />
+
+      {/* First of the panels in the keyboard order, so Tab from the Proposals button reaches it soon (T54). */}
+      {state && proposals && <ProposalPanel editor={editor} state={state} id={proposals.id} onClose={proposals.onClose} />}
 
       {readOnly !== null && (
         <div className="readonly-banner" role="status" data-testid="readonly-banner">

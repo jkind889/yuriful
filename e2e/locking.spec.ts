@@ -1,10 +1,12 @@
 /**
  * Real-browser tests (real Fabric, real IndexedDB) for locking.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, dbVersion, drag, editedText, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 const PIC: SeedAsset = { id: 'a1', name: 'pic.png', width: 200, height: 120 }
@@ -81,10 +83,6 @@ const frameOf = (doc: StoredBoard, id: string) => {
   const found = (doc.frames ?? []).find((f) => f.id === id)
   if (!found) throw new Error(`no stored frame ${id}`)
   return withoutSizes(found as NonNullable<StoredBoard['frames']>[number] & { locked?: unknown })
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 const focusIsOnBody = (page: Page) => page.evaluate(() => document.activeElement === document.body)
 const cursorAt = async (page: Page, p: { x: number; y: number }) => {
@@ -166,7 +164,7 @@ test.describe('a locked object on the canvas', () => {
     await expect.poll(() => selectedRows(page)).toEqual(['other'])
     await expect(title(page)).toHaveText('Image')
     await expect(undoButton(page)).toBeDisabled()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before) // nothing was written
 
     // Unlock in the inspector: it drags again.
@@ -281,7 +279,7 @@ test.describe('locked text', () => {
     await page.mouse.dblclick(o.at(130, 412).x, o.at(130, 412).y)
     expect(await editedText(page)).toBeNull()
     await page.keyboard.type('zz')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(obj(await storedDoc(page), 't').text).toBe('hello world')
 
     // With the Text tool, a click on the locked image places a new text there.

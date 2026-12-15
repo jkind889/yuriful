@@ -48,6 +48,16 @@ export class EdgePan {
     } else this.pause()
   }
 
+  /** A stationary drag still has the new modifiers, including on the next edge-pan replay. */
+  updateModifiers(e: KeyboardEvent): MouseEvent | null {
+    const p = this.pointer
+    if (!p || (p.ctrlKey === e.ctrlKey && p.metaKey === e.metaKey)) return null
+    const { clientX, clientY, buttons, button } = p
+    const { ctrlKey, metaKey, shiftKey, altKey } = e
+    this.pointer = new MouseEvent('mousemove', { clientX, clientY, buttons, button, ctrlKey, metaKey, shiftKey, altKey })
+    return this.pointer
+  }
+
   /** Called after the viewport changes, whether or not edge pan is enabled. */
   replay() {
     const { pointer, transform } = this

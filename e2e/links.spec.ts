@@ -1,6 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, editedText, openApp, openBlank, redoButton, seedRaw, settleEditFocus, pollStored, storedDoc, undoButton, waitSaved } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 /**
  * Links from words in a text to a frame of the board (rules L1 to L17), with real keys and the real
@@ -42,6 +44,7 @@ async function edit(page: Page, x: number, y: number) {
   const p = await at(page, x, y)
   await page.mouse.dblclick(p.x, p.y)
   await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+  await settleEditFocus(page)
 }
 /** Highlights [start, end) of the edited text with the keys. */
 async function highlight(page: Page, range: { start: number; end: number }) {
@@ -148,16 +151,16 @@ test('a contents card links three lines to three frames; each is followed from t
   const start = (await storedDoc(page)).viewport
   await button(page, '→ Fearless').click()
   await expect.poll(async () => (await editedText(page)) === null).toBe(true)
-  await expect.poll(async () => (await storedDoc(page)).viewport).not.toEqual(start)
+  await pollStored(page, doc => doc.viewport).not.toEqual(start)
   await button(page, 'Return to start').click()
-  await expect.poll(async () => (await storedDoc(page)).viewport).toEqual(start)
+  await pollStored(page, doc => doc.viewport).toEqual(start)
   // The card only selected: every frame it links to, in reading order.
   await row(page, 'c').click()
   await expect(page.locator('.link-follow')).toHaveText(['→ LOONA [X X]', '→ UNFORGIVEN', '→ Fearless'])
   await button(page, '→ UNFORGIVEN').click()
-  await expect.poll(async () => (await storedDoc(page)).viewport).not.toEqual(start)
+  await pollStored(page, doc => doc.viewport).not.toEqual(start)
   await button(page, 'Return to start').click()
-  await expect.poll(async () => (await storedDoc(page)).viewport).toEqual(start)
+  await pollStored(page, doc => doc.viewport).toEqual(start)
 })
 
 test('renaming the target shows on the button; deleting it makes the words plain, and one Undo brings back frame and link', async ({ page }) => {
@@ -177,7 +180,7 @@ test('renaming the target shows on the button; deleting it makes the words plain
   await row(page, 'U').click()
   await page.keyboard.press('Delete')
   await expect.poll(async () => (await rec(page, 'c'))?.spans).toBeUndefined()
-  await expect.poll(async () => (await storedDoc(page)).frames?.map((f) => f.id)).toEqual(['L', 'Fe'])
+  await pollStored(page, doc => doc.frames?.map((f) => f.id)).toEqual(['L', 'Fe'])
   await undoButton(page).click()
   await expect.poll(async () => (await rec(page, 'c'))?.spans).toEqual([{ start: 0, end: CONTENTS.length, link: 'U' }])
   expect((await storedDoc(page)).frames?.map((f) => f.id)).toEqual(['L', 'U', 'Fe'])
@@ -205,7 +208,7 @@ test('a whole card linked and unlinked; a locked linked card is followed from th
   await waitSaved(page)
   const start = (await storedDoc(page)).viewport
   await button(page, '→ LOONA [X X]').click()
-  await expect.poll(async () => (await storedDoc(page)).viewport).not.toEqual(start)
+  await pollStored(page, doc => doc.viewport).not.toEqual(start)
   await button(page, 'Return to start').click()
   await page.keyboard.press('Control+Shift+L')
   await expect(page.locator('.inspector-title')).toHaveText('Text')
@@ -240,69 +243,73 @@ test('typing inside a link is linked, at its end it is not; Enter inside leaves 
   await expect.poll(async () => (await rec(page, 'r'))?.spans).toBeUndefined()
 })
 
-test('the frame tour shows a frame with linked words; Duplicate and board copy and paste keep the links', async ({ page, context }) => {
-  await row(page, 'c').click()
-  await page.keyboard.press('Control+k')
-  await page.keyboard.type('Fear')
-  await page.keyboard.press('Enter')
-  await expect.poll(async () => (await rec(page, 'c'))?.spans).toEqual([{ start: 0, end: CONTENTS.length, link: 'Fe' }])
-  await waitSaved(page)
-  await button(page, 'Frame tour').click()
-  const tour = page.getByRole('dialog', { name: 'Frame tour' })
-  await expect(tour).toBeVisible()
-  for (let i = 0; i < 3 && !(await tour.getByRole('img', { name: 'LOONA [X X]' }).count()); i++) await tour.getByRole('button', { name: 'Next frame' }).click()
-  await expect(tour.getByRole('img', { name: 'LOONA [X X]' })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(tour).toHaveCount(0)
+test.describe('clipboard', () => {
+  test.describe.configure({ mode: 'serial' })
 
-  await row(page, 'c').click()
-  await page.keyboard.press('Control+d')
-  await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(4)
-  expect((await storedDoc(page)).objects[3]).toMatchObject({ text: CONTENTS, spans: [{ start: 0, end: CONTENTS.length, link: 'Fe' }] })
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-  await row(page, 'c').click()
-  await page.keyboard.press('Control+c')
-  const empty = await at(page, 700, 650)
-  await page.mouse.move(empty.x, empty.y)
-  await page.keyboard.press('Control+v')
-  await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(5)
-  expect((await storedDoc(page)).objects[4]).toMatchObject({ text: CONTENTS, spans: [{ start: 0, end: CONTENTS.length, link: 'Fe' }] })
-})
+  test('the frame tour shows a frame with linked words; Duplicate and board copy and paste keep the links', async ({ page, context }) => {
+    await row(page, 'c').click()
+    await page.keyboard.press('Control+k')
+    await page.keyboard.type('Fear')
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => (await rec(page, 'c'))?.spans).toEqual([{ start: 0, end: CONTENTS.length, link: 'Fe' }])
+    await waitSaved(page)
+    await button(page, 'Frame tour').click()
+    const tour = page.getByRole('dialog', { name: 'Frame tour' })
+    await expect(tour).toBeVisible()
+    for (let i = 0; i < 3 && !(await tour.getByRole('img', { name: 'LOONA [X X]' }).count()); i++) await tour.getByRole('button', { name: 'Next frame' }).click()
+    await expect(tour.getByRole('img', { name: 'LOONA [X X]' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(tour).toHaveCount(0)
 
-test('the picker keeps its keys: J, Enter, Esc and Ctrl+C/V act in its field, never on the board; the Jump panel and the Font size field are untouched', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-  await edit(page, 100, 100)
-  await highlight(page, NOTES)
-  await page.keyboard.press('Control+k')
-  await page.keyboard.type('j')
-  await expect(search(page)).toHaveValue('j')
-  await expect(page.locator('.frame-nav-panel')).toHaveCount(1) // the picker's own list only: the Jump panel did not open
-  await page.keyboard.press(SELECT_ALL)
-  await page.keyboard.press('Control+c')
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('j')
-  await page.evaluate(() => navigator.clipboard.writeText('Fear'))
-  await page.keyboard.press(SELECT_ALL)
-  await page.keyboard.press('Control+v')
-  await expect(search(page)).toHaveValue('Fear')
-  expect((await storedDoc(page)).objects).toHaveLength(3)
-  await page.keyboard.press('Escape') // closes the picker only: the edit stays open, with its range
-  await expect(search(page)).toHaveCount(0)
-  expect(await editedText(page)).toMatchObject({ start: NOTES.start, end: NOTES.end, focused: true })
-  expect((await rec(page, 'r'))?.spans).toBeUndefined()
-  // A press outside the picker closes it and changes nothing.
-  await page.keyboard.press('Control+k')
-  await page.getByLabel('Font size').click()
-  await expect(search(page)).toHaveCount(0)
-  await expect(page.getByLabel('Font size')).toHaveValue('18')
-  expect(await editedText(page)).not.toBeNull() // the edit stays open (the page shows its range again when it has the keyboard)
-  await page.keyboard.press('Enter') // nothing typed: the field gives the keyboard back to the text
-  expect(await editedText(page)).toMatchObject({ start: NOTES.start, end: NOTES.end, focused: true })
-  await page.keyboard.press('Escape')
-  await expect.poll(async () => (await editedText(page)) === null).toBe(true)
-  await page.keyboard.press('j')
-  await expect(page.getByRole('combobox', { name: 'Search frames' })).toBeFocused() // the Jump panel, now that the board has the keys
-  await page.keyboard.press('Escape')
-  expect((await rec(page, 'r'))?.spans).toBeUndefined()
+    await row(page, 'c').click()
+    await page.keyboard.press('Control+d')
+    await pollStored(page, doc => doc.objects.length).toBe(4)
+    expect((await storedDoc(page)).objects[3]).toMatchObject({ text: CONTENTS, spans: [{ start: 0, end: CONTENTS.length, link: 'Fe' }] })
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await row(page, 'c').click()
+    await page.keyboard.press('Control+c')
+    const empty = await at(page, 700, 650)
+    await page.mouse.move(empty.x, empty.y)
+    await page.keyboard.press('Control+v')
+    await pollStored(page, doc => doc.objects.length).toBe(5)
+    expect((await storedDoc(page)).objects[4]).toMatchObject({ text: CONTENTS, spans: [{ start: 0, end: CONTENTS.length, link: 'Fe' }] })
+  })
+
+  test('the picker keeps its keys: J, Enter, Esc and Ctrl+C/V act in its field, never on the board; the Jump panel and the Font size field are untouched', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await edit(page, 100, 100)
+    await highlight(page, NOTES)
+    await page.keyboard.press('Control+k')
+    await page.keyboard.type('j')
+    await expect(search(page)).toHaveValue('j')
+    await expect(page.locator('.frame-nav-panel')).toHaveCount(1) // the picker's own list only: the Jump panel did not open
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Control+c')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('j')
+    await page.evaluate(() => navigator.clipboard.writeText('Fear'))
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('Control+v')
+    await expect(search(page)).toHaveValue('Fear')
+    expect((await storedDoc(page)).objects).toHaveLength(3)
+    await page.keyboard.press('Escape') // closes the picker only: the edit stays open, with its range
+    await expect(search(page)).toHaveCount(0)
+    expect(await editedText(page)).toMatchObject({ start: NOTES.start, end: NOTES.end, focused: true })
+    expect((await rec(page, 'r'))?.spans).toBeUndefined()
+    // A press outside the picker closes it and changes nothing.
+    await page.keyboard.press('Control+k')
+    await page.getByLabel('Font size').click()
+    await expect(search(page)).toHaveCount(0)
+    await expect(page.getByLabel('Font size')).toHaveValue('18')
+    expect(await editedText(page)).not.toBeNull() // the edit stays open (the page shows its range again when it has the keyboard)
+    await page.keyboard.press('Enter') // nothing typed: the field gives the keyboard back to the text
+    expect(await editedText(page)).toMatchObject({ start: NOTES.start, end: NOTES.end, focused: true })
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await editedText(page)) === null).toBe(true)
+    await page.keyboard.press('j')
+    await expect(page.getByRole('combobox', { name: 'Search frames' })).toBeFocused() // the Jump panel, now that the board has the keys
+    await page.keyboard.press('Escape')
+    expect((await rec(page, 'r'))?.spans).toBeUndefined()
+  })
 })
 
 for (const size of [{ width: 1280, height: 800 }, { width: 1366, height: 650 }, { width: 1536, height: 730 }]) {

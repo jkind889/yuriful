@@ -28,15 +28,15 @@ export function vaultStartFetch(info: Record<string, unknown>, rows: readonly Bo
 
 /** One row of the list for a board in each state the list can give (B8; `id` and `title` null when not `ok`). */
 export const LISTED_BOARDS: ReadonlyArray<[string, BoardRow]> = [
-  ['readable', { file: 'Notes.board.jsonl', id: 'b', title: 'Notes', changed: 1, state: 'ok' }],
-  ['from a newer build', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'newer' }],
-  ['unreadable', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'unreadable' }],
-  ['held by another program', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'busy' }],
+  ['readable', { file: 'Notes.board.jsonl', id: 'b', title: 'Notes', changed: 1, state: 'ok', pending: 0 }],
+  ['from a newer build', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'newer', pending: 0 }],
+  ['unreadable', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'unreadable', pending: 0 }],
+  ['held by another program', { file: 'Notes.board.jsonl', id: null, title: null, changed: 1, state: 'busy', pending: 0 }],
 ]
 
 export async function withVault(
   prefix: string,
-  opts: { device?: string } | undefined,
+  opts: { device?: string; busyWaitMs?: number } | undefined,
   run: (harness: VaultHarness) => Promise<void>,
 ): Promise<void> {
   const folder = createTempVaultDir(prefix)
@@ -446,9 +446,19 @@ export async function expectSaveDidNotResolve(savePromise: Promise<RevisionToken
     (token) => ({ kind: 'resolved' as const, token }),
     () => ({ kind: 'rejected' as const }),
   )
-  const outcome = await Promise.race([settled, delay(waitMs).then(() => ({ kind: 'pending' as const }))])
-  if (outcome.kind === 'resolved') {
-    throw new Error(`Expected save cut short not to resolve, but it resolved with ${JSON.stringify(outcome.token)}`)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const outcome = await Promise.race([
+      settled,
+      new Promise<{ kind: 'pending' }>((resolve) => {
+        timer = setTimeout(() => resolve({ kind: 'pending' }), waitMs)
+      }),
+    ])
+    if (outcome.kind === 'resolved') {
+      throw new Error(`Expected save cut short not to resolve, but it resolved with ${JSON.stringify(outcome.token)}`)
+    }
+    return outcome.kind
+  } finally {
+    clearTimeout(timer)
   }
-  return outcome.kind
 }

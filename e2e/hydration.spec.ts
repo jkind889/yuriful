@@ -7,7 +7,7 @@
  *     are never rewritten, deleted, or pruned.
  *  3. Control: a fully successful restore stays editable and still prunes orphaned bytes.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import {
   SELECT_ALL,
   AUTOSAVE_QUIET_MS,

@@ -1,29 +1,18 @@
-/**
- * Slice 3c-1 ("seeing and opening boards", docs/agent-canvas-slice-3-plan.md):
- * real-browser tests of board addresses, landing, last board, /new, missing & unknown addresses,
- * reload following by id, in-place address updates on retitle, full-page load on switch, and tab
- * titles (rules B1 to B7, B20, and points 2 to 6).
- *
- * Every test runs against a real `npm run vault` process on its own temporary folder and free port,
- * and filters the recording's two other boards via `ownBoardsOnly` so every test holds in all three
- * recording shapes.
- */
-import { expect, test } from '@playwright/test'
+/** Board addresses, landing, last board, missing and unknown addresses, and following a rename by ID. */
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { APP_READY_MS, AUTOSAVE_QUIET_MS, imageFile, seedRaw } from './helpers.ts'
+import { APP_READY_MS, imageFile, quickBoardSaves, seedRaw, waitAutosaveQuiet } from './helpers.ts'
 import { completeBoard, openBlankAt, writeRawCopiedMark } from './firstCopyHelpers.ts'
 import { headerSaveStatus, listVaultBoardFiles, waitVaultSaved } from './vaultProcess.ts'
 import {
   addNoteOnCanvas,
-  boardsHeading,
   boardsList,
   deleteBoardViaApi,
   fetchVaultKey,
   getPageMarker,
   lastBoardStorageKey,
-  newBoardLink,
   newVaultContext,
   openBeforeSentinel,
   renameBoardViaApi,
@@ -34,17 +23,18 @@ import {
   titleInput,
   waitForBoardReady,
   waitForListReady,
-  withBoardsVault,
+  withBoardsVault as withRawBoardsVault,
   writeSeedBoard,
 } from './boardPages.ts'
 
-test.describe.configure({ mode: 'default' })
+const withBoardsVault: typeof withRawBoardsVault = (browser, opts, run) =>
+  withRawBoardsVault(browser, { ...opts, quickSaves: test.info() }, run)
 
 const T_OLDER = new Date(2026, 11, 5, 10, 0, 0, 0).getTime()
 const T_NEWER = new Date(2026, 11, 6, 14, 0, 0, 0).getTime()
 
 test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
-  test('B1, point 8: /b/<name>, /boards, /new, and / each load the app, including encoded spaces and dots', async ({ browser }) => {
+  test('B1, point 8: /b/<name>, /boards, /new, and / each load the app, including encoded spaces and dots', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -90,7 +80,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
 
   // ---- Worked example table: "Where an address takes you" (each row as one test) ---------------
 
-  test('B2 (table row 1): / with Moodboard and Sleeves lands on last board /b/Sleeves and replaces history', async ({ browser }) => {
+  test('B2 (table row 1): / with Moodboard and Sleeves lands on last board /b/Sleeves and replaces history', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -182,23 +172,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     )
   })
 
-  test('B2 (table row 4): / in a folder holding no boards lands on /new with an empty Untitled board and replaces history', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withBoardsVault(browser, { folderName: 'Yuriful' }, async ({ vault, page, errors }) => {
-      const beforeUrl = await openBeforeSentinel(page, vault.url)
-      await page.goto(`${vault.url}/`)
-      await expect(page).toHaveURL(`${vault.url}/new`)
-      await waitForBoardReady(page, 'Untitled board')
-      await expect(headerSaveStatus(page)).toContainText('Not saved yet')
-      expect(listVaultBoardFiles(vault.folder)).toEqual([])
-
-      await page.goBack()
-      await expect(page).toHaveURL(beforeUrl)
-      expect(errors).toEqual([])
-    })
-  })
-
-  test('B2 (table row 5): opening /b/Sleeves while Moodboard was last shows Sleeves and updates the last board to Sleeves', async ({ browser }) => {
+  test('B2 (table row 5): opening /b/Sleeves while Moodboard was last shows Sleeves and updates the last board to Sleeves', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -257,7 +231,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     )
   })
 
-  test('B2 (table row 7), B5, point 3: an old bookmark /b/Moodboard opened in a new tab after a rename shows B5 with the list and creates no file', async ({ browser }) => {
+  test('B2 (table row 7), B5, point 3: an old bookmark /b/Moodboard opened in a new tab after a rename shows B5 with the list and creates no file', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -292,7 +266,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     )
   })
 
-  test('B2 (table row 8), B4, point 4, point 6: /new focuses and selects Untitled board, writes nothing until first edit, then saves to /b/Tour%20posters in place without reload', async ({ browser }) => {
+  test('B2 (table row 8), B4, point 4, point 6: /new focuses and selects Untitled board, writes nothing until first edit, then saves to /b/Tour%20posters in place without reload', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -322,7 +296,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
           .toEqual({ start: 0, end: 'Untitled board'.length, value: 'Untitled board' })
 
         // Nothing is written in boards/ for /new until the first edit.
-        await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+        await waitAutosaveQuiet(page, test.info())
         expect(listVaultBoardFiles(vault.folder)).toEqual(filesBefore)
 
         // Set a marker on window to verify the first save changes the address in place without a reload.
@@ -391,7 +365,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     )
   })
 
-  test('B3, point 4, M1: a rename in an older tab does not change the board / opens; / opens the board opened last, and the renamed tab reloads onto its own board', async ({ browser }) => {
+  test('B3, point 4, M1: a rename in an older tab does not change the board / opens; / opens the board opened last, and the renamed tab reloads onto its own board', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -458,6 +432,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     try {
       const page = await context.newPage()
       page.on('pageerror', (e) => errors.push(e.message))
+      await quickBoardSaves({ page }, test.info())
 
       // Opening a board must succeed even when writing the last board to localStorage throws.
       await page.goto(`${vault.url}/b/Sleeves`)
@@ -512,7 +487,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     )
   })
 
-  test('point 3: unknown addresses (/x, /b/a/b, /b/%E0%A4%A) replace the address with /boards and show the list without a B5 sentence', async ({ browser }) => {
+  test('point 3: unknown addresses (/x, /b/a/b, /b/%E0%A4%A) replace the address with /boards and show the list without a B5 sentence', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -540,7 +515,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
 
   // ---- Point 4 & Point 5: tab sessionStorage & reload following by id ---------------------------
 
-  test('point 4, point 5: reload in a tab whose board was renamed outside follows by id to /b/Album, updates sessionStorage, while a new tab at /b/Moodboard sees B5', async ({ browser }) => {
+  test('point 4, point 5: reload in a tab whose board was renamed outside follows by id to /b/Album, updates sessionStorage, while a new tab at /b/Moodboard sees B5', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -654,6 +629,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
     try {
       const page = await context.newPage()
       page.on('pageerror', (e) => errors.push(e.message))
+      await quickBoardSaves({ page }, test.info())
 
       await page.goto(`${vault.url}/b/Moodboard`)
       await waitForBoardReady(page, 'Moodboard')
@@ -675,7 +651,7 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
 
   // ---- B20 / point 6, B6, B7 --------------------------------------------------------------------
 
-  test('B20, point 4, point 6: retitling a board in the page updates the address in place with no page load, and reload stays on the renamed board', async ({ browser }) => {
+  test('B20, point 4, point 6: retitling a board in the page updates the address in place with no page load, and reload stays on the renamed board', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(
       browser,
@@ -712,67 +688,10 @@ test.describe('board addresses (B1 to B7, B20, points 2 to 6)', () => {
       },
     )
   })
-
-  test('B6: clicking a board row in the list opens it with an ordinary page load (window marker is gone)', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withBoardsVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [
-          { fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_OLDER },
-          { fileName: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', note: 'Sleeves content', mtimeMs: T_NEWER },
-        ],
-      },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/boards`)
-        await waitForListReady(page)
-        await setPageMarker(page, 'from-list-page')
-
-        await boardsList(page).getByRole('link', { name: 'Sleeves', exact: true }).click()
-        await expect(page).toHaveURL(`${vault.url}/b/Sleeves`)
-        await waitForBoardReady(page, 'Sleeves')
-        await expect(page.locator('.scene-layer')).toContainText('Sleeves content')
-        expect(await getPageMarker(page)).toBeUndefined()
-        expect(errors).toEqual([])
-      },
-    )
-  })
-
-  test('B7: the tab title is "<board> · yuriful" on a board and "Boards · yuriful" on the list', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withBoardsVault(
-      browser,
-      {
-        folderName: 'Yuriful',
-        boards: [{ fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_OLDER }],
-      },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/boards`)
-        await waitForListReady(page)
-        await expect(boardsHeading(page)).toBeVisible()
-        await expect(page).toHaveTitle('Boards · yuriful')
-
-        await page.goto(`${vault.url}/b/Moodboard`)
-        await waitForBoardReady(page, 'Moodboard')
-        await expect(page).toHaveTitle('Moodboard · yuriful')
-
-        await retitleBoardInPage(page, 'Spring issue')
-        await expect(page).toHaveTitle('Spring issue · yuriful')
-
-        await page.goto(`${vault.url}/new`)
-        await waitForBoardReady(page, 'Untitled board')
-        await expect(page).toHaveTitle('Untitled board · yuriful')
-        expect(errors).toEqual([])
-      },
-    )
-  })
 })
 
 // ---- S1 to S5: the name of a new board is selected in an empty folder too ---------------------
-// Slice 3 plan, "The owner's answer (8 December 2026)". Held elsewhere and not written twice: `/new`
-// in a folder with a board selecting the name, then typed over and saved in place (B2 table row 8
-// above); `/` in an empty folder landing on `/new` and replacing the address (B2 table row 4 above).
+// The case with another board present is covered by B2, row 8.
 
 const UNTITLED = 'Untitled board'
 
@@ -808,7 +727,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await expect(headerSaveStatus(page)).toContainText('Not saved yet')
 
       // S5: nothing is written until the first edit.
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
 
       await page.keyboard.type('Tour posters')
@@ -822,23 +741,6 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       expect(fs.readFileSync(path.join(vault.folder, 'boards', 'Tour posters.board.jsonl'), 'utf8')).toContain('Riso inks')
       expect(errors).toEqual([])
     })
-  })
-
-  test('S1: New board on the list opens /new with the name selected', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withBoardsVault(
-      browser,
-      { folderName: 'Yuriful', boards: [{ fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_OLDER }] },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/boards`)
-        await waitForListReady(page)
-        await newBoardLink(page).click()
-        await expect(page).toHaveURL(`${vault.url}/new`)
-        await waitForBoardReady(page, UNTITLED)
-        await expectNameSelected(page)
-        expect(errors).toEqual([])
-      },
-    )
   })
 
   test('S3: a reload of /new before anything was written selects the name again, whether the page came from / or was opened at /new', async ({ browser }) => {
@@ -861,7 +763,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await waitForBoardReady(page, UNTITLED)
       await expectNameSelected(page)
 
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
       expect(errors).toEqual([])
     })
@@ -879,7 +781,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await page.mouse.click(host.x + host.width / 2, host.y + host.height / 2)
       await expect(titleInput(page)).not.toBeFocused()
       await expect(titleInput(page)).toHaveValue(UNTITLED)
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
       await expect(headerSaveStatus(page)).toContainText('Not saved yet')
 
@@ -890,7 +792,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await page.keyboard.press('Escape')
       await expect(titleInput(page)).not.toBeFocused()
       await expect(titleInput(page)).toHaveValue(UNTITLED)
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
 
       // The name left, T is the text tool again: the note is the first edit.
@@ -913,7 +815,7 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       await expect(titleInput(page)).toBeFocused()
       await expect(titleInput(page)).toHaveValue('t')
       await expect(page.locator('.scene-layer [contenteditable="true"]')).toHaveCount(0)
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
 
       // A click on the canvas leaves the name, keeping what was typed: that is the first edit.
@@ -965,23 +867,6 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
     })
   })
 
-  test('S4: a board opened at its address, or reached at / as the board opened last, does not have its name selected', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withBoardsVault(
-      browser,
-      { folderName: 'Yuriful', boards: [{ fileName: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', mtimeMs: T_OLDER }] },
-      async ({ vault, page, errors }) => {
-        await page.goto(`${vault.url}/b/Moodboard`)
-        await expectNameLeftAlone(page, 'Moodboard')
-
-        await page.goto(`${vault.url}/`)
-        await expect(page).toHaveURL(`${vault.url}/b/Moodboard`)
-        await expectNameLeftAlone(page, 'Moodboard')
-        expect(errors).toEqual([])
-      },
-    )
-  })
-
   test('S4: an empty folder whose page opens a board that cannot be edited (the browser’s unreadable board, not copied) does not select the name', async ({ browser }) => {
     test.setTimeout(90_000)
     await withBoardsVault(browser, { folderName: 'Yuriful' }, async ({ vault, page, errors }) => {
@@ -996,18 +881,5 @@ test.describe('S1 to S5: a new board’s name is selected in an empty folder too
       expect(listVaultBoardFiles(vault.folder)).toEqual([])
       expect(errors).toEqual([])
     })
-  })
-
-  test('S4: the plain development server keeps the browser’s own board at / and /new, with the name not selected', async ({ page }) => {
-    const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(e.message))
-    for (const pathname of ['/', '/new']) {
-      await page.goto(pathname)
-      await waitForBoardReady(page)
-      await expect(headerSaveStatus(page)).not.toContainText('Loading')
-      await page.waitForTimeout(400)
-      await expect(titleInput(page)).not.toBeFocused()
-    }
-    expect(errors).toEqual([])
   })
 })

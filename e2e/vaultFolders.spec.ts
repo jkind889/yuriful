@@ -4,7 +4,7 @@
  * opened in a second tab of the same browser; an edit in the first tab writes nothing in the second
  * folder and waits, as for a Yuriful that is not running, until Yuriful runs on its own folder again.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -12,16 +12,23 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { APP_READY_MS, AUTOSAVE_QUIET_MS, sceneToPage } from './helpers.ts'
-import { getFreePort, headerSaveFull, headerSaveStatus, leaveNewBoardName, readVaultBoard, waitVaultSaved } from './vaultProcess.ts'
+import { startFastVaultServer } from './fastVaultServer.ts'
+import { claimVaultCache, getFreePort, headerSaveFull, headerSaveStatus, leaveNewBoardName, readVaultBoard, waitVaultSaved } from './vaultProcess.ts'
 
 test.describe.configure({ mode: 'default' })
 
 const REPO = path.resolve(import.meta.dirname, '..')
 
-/** Starts `npm run vault` on `folder` at `port` (as `node server/vault.mjs`) and waits for its ready line. */
+/** Rebind the same port to a fresh vault. The open tab must recognize the folder change. */
 async function startYuriful(folder: string, port: number): Promise<{ stop: () => Promise<void> }> {
-  const child: ChildProcessWithoutNullStreams = spawn(process.execPath, ['server/vault.mjs', folder, '--port', String(port)], { cwd: REPO, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  if (process.env.YURIFUL_E2E_VAULT_MODE !== 'process') {
+    const server = await startFastVaultServer(folder, test.info().project.use.baseURL!, port)
+    return { stop: server.close }
+  }
+  const cache = claimVaultCache()
+  const child: ChildProcessWithoutNullStreams = spawn(process.execPath, ['server/vault.mjs', folder, '--port', String(port)], { cwd: REPO, env: cache.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  void exited.then(() => cache.release())
   let out = ''
   let err = ''
   child.stderr.on('data', (c: Buffer) => (err += c.toString('utf8')))

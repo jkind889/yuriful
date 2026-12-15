@@ -452,6 +452,30 @@ export function canonicalTextContent(raw: Record<string, unknown>): TextContent 
   return { text: plainTextOf(blocks), ...box, blocks }
 }
 
+/**
+ * The record content of `blocks` in a box of `box`'s font, alignment and colour, in canonical form, or
+ * null when the blocks cannot be stored (over the bounds of `parseBlocks`). Moved here from
+ * `src/editor/noteSync.ts` for the proposal model (agent canvas Slice 7).
+ */
+export function strictContentOfBlocks(blocks: readonly BlockNode[], box: Pick<TextRecord, 'font' | 'align' | 'color'>): TextContent | null {
+  const raw = { text: plainTextOf(blocks), ...(box.font && { font: box.font }), ...(box.align && { align: box.align }), ...(box.color && { color: box.color }), blocks }
+  return canonicalTextContent(raw)
+}
+
+/** The record content of `blocks` in a box of `box`'s font, alignment and colour, in canonical form. */
+export function contentOfBlocks(blocks: readonly BlockNode[], box: Pick<TextRecord, 'font' | 'align' | 'color'>): TextContent {
+  return strictContentOfBlocks(blocks, box) ?? { text: plainTextOf(blocks) }
+}
+
+/** `rec` with the words `blocks`, everything else kept. */
+export function withBlocks<T extends TextRecord>(rec: T, blocks: readonly BlockNode[]): T {
+  const out = { ...rec }
+  delete out.spans
+  delete out.headings
+  delete out.blocks
+  return { ...out, ...contentOfBlocks(blocks, rec) }
+}
+
 // ---- links ---------------------------------------------------------------------------------------
 
 /** Every run of `blocks` mapped by `fn` (paragraphs and headings; code blocks hold no runs), merged again where they became alike. */

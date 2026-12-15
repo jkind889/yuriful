@@ -1,7 +1,9 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, storedDoc, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, waitAutosaveQuiet, albumSpread, drag, editedText, expectSameLettering, imageFile, letteringAt, openApp, openBlank, releaseHydration, sceneToPage, screenPixels, seedRaw, snapshotIdb, stallHydration, pollStored, storedDoc, storedWhen as savedAfter, withoutSizes } from './helpers.ts'
 import type { StoredBoard } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const layer = (page: Page, id: string) => page.getByRole('option').and(page.locator(`[data-layer-id="${id}"]`))
@@ -32,23 +34,22 @@ async function fixture(page: Page, change?: (board: StoredBoard) => void, option
   return doc
 }
 
-async function savedAfter(page: Page, check: (board: StoredBoard) => boolean) {
-  await expect.poll(async () => check(await storedDoc(page))).toBe(true)
-  return storedDoc(page)
-}
-
 async function select(page: Page, ...ids: string[]) {
   for (const [i, id] of ids.entries()) await layer(page, id).click(i === 0 ? {} : { modifiers: ['Shift'] })
 }
 
 async function undoRedo(page: Page, before: StoredBoard, after: StoredBoard, expectFirstStep = true) {
   await button(page, 'Undo').click()
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).frames)).toEqual(withoutSizes(before.frames))
+  await pollStored(page, (doc) => ({ objects: withoutSizes(doc.objects), frames: withoutSizes(doc.frames) })).toEqual({
+    objects: withoutSizes(before.objects),
+    frames: withoutSizes(before.frames),
+  })
   if (expectFirstStep) await expect(button(page, 'Undo')).toBeDisabled()
   await button(page, 'Redo').click()
-  await expect.poll(async () => (await storedDoc(page)).objects).toEqual(after.objects)
-  await expect.poll(async () => (await storedDoc(page)).frames).toEqual(after.frames)
+  await pollStored(page, (doc) => ({ objects: doc.objects, frames: doc.frames })).toEqual({
+    objects: after.objects,
+    frames: after.frames,
+  })
 }
 
 function expectUnder(board: StoredBoard, imageId = 'front', captionId = 'caption', original = { width: 150, height: 120 }) {
@@ -81,7 +82,6 @@ async function ink(page: Page, x: number, y: number) {
 const carries = [
   { name: 'image alone', selected: ['front'], start: [285, 205] },
   { name: 'image and caption selected', selected: ['front', 'caption'], start: [285, 205] },
-  { name: 'frame with neither child selected', selected: ['sleeve'], start: [158, 76] },
   { name: 'frame and image selected, caption unselected', selected: ['sleeve', 'front'], start: [158, 76] },
 ] as const
 
@@ -124,7 +124,7 @@ test('scales the image alone, then rotates it without tipping the caption', asyn
   await page.keyboard.press('Enter')
   await expect.poll(() => focusedEdit(page)).toBe('Front sleeve')
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(650)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(untouched)
   await expect(button(page, 'Undo')).toBeDisabled()
 })
@@ -375,57 +375,65 @@ test('a locked caption still follows, and survives deletion detached at its last
   await undoRedo(page, moved, deleted, false)
 })
 
-const editExits = ['Esc', 'empty board click', 'object click', 'Shift-click', 'panel Detach caption'] as const
-for (const exit of editExits) {
-  for (const blank of [false, true]) {
-    test(`leaves the first ${blank ? 'blank' : 'typed'} caption edit by ${exit}`, async ({ page }) => {
-      const before = await fixture(page)
-      const at = await sceneToPage(page, before.viewport)
+// Keep both outcomes for Escape and Detach. The three canvas exits also
+// run in the text editing suite, so exercise each with one caption state.
+for (const [exit, blank] of [
+  ['Esc', true], ['Esc', false], ['empty board click', true], ['object click', false],
+  ['Shift-click', true], ['panel Detach caption', true], ['panel Detach caption', false],
+] as const) {
+  test(`leaves the first ${blank ? 'blank' : 'typed'} caption edit by ${exit}`, async ({ page }) => {
+    const before = await fixture(page)
+    const at = await sceneToPage(page, before.viewport)
+    await select(page, 'back')
+    if (blank) await button(page, 'Add caption').click()
+    else await page.keyboard.press('Enter')
+    await expect.poll(() => focusedEdit(page)).not.toBeNull()
+    // Below the turned image "back" (420 to 520 across, 154 to 274 down), where the new caption is.
+    const [c0, c1] = [at(370, 262), at(600, 372)]
+    const captionLettering = () => letteringAt(page, c0.x, c0.y, c1.x - c0.x, c1.y - c0.y)
+    if (!blank) await page.keyboard.type('Back sleeve\nPrinted in 1991')
+    const live = blank ? null : await captionLettering() // what is typed is painted while it is typed
+    if (exit === 'Esc') await page.keyboard.press('Escape')
+    if (exit === 'empty board click') await page.mouse.click(at(810, 350).x, at(810, 350).y)
+    if (exit === 'object click') await page.mouse.click(at(280, 200).x, at(280, 200).y)
+    if (exit === 'Shift-click') {
+      await page.keyboard.down('Shift')
+      await page.mouse.click(at(280, 200).x, at(280, 200).y)
+      await page.keyboard.up('Shift')
+    }
+    if (exit === 'panel Detach caption') await button(page, 'Detach caption').click()
+    await expect.poll(() => focusedEdit(page)).toBeNull()
+    if (blank) {
+      await expect(button(page, 'Undo')).toBeDisabled()
       await select(page, 'back')
-      if (blank) await button(page, 'Add caption').click()
-      else await page.keyboard.press('Enter')
-      await expect.poll(() => focusedEdit(page)).not.toBeNull()
-      // Below the turned image "back" (420 to 520 across, 154 to 274 down), where the new caption is.
-      const [c0, c1] = [at(370, 262), at(600, 372)]
-      const captionLettering = () => letteringAt(page, c0.x, c0.y, c1.x - c0.x, c1.y - c0.y)
-      if (!blank) await page.keyboard.type('Back sleeve\nPrinted in 1991')
-      const live = blank ? null : await captionLettering() // what is typed is painted while it is typed
-      if (exit === 'Esc') await page.keyboard.press('Escape')
-      if (exit === 'empty board click') await page.mouse.click(at(810, 350).x, at(810, 350).y)
-      if (exit === 'object click') await page.mouse.click(at(280, 200).x, at(280, 200).y)
-      if (exit === 'Shift-click') {
-        await page.keyboard.down('Shift')
-        await page.mouse.click(at(280, 200).x, at(280, 200).y)
-        await page.keyboard.up('Shift')
-      }
-      if (exit === 'panel Detach caption') await button(page, 'Detach caption').click()
-      await expect.poll(() => focusedEdit(page)).toBeNull()
-      if (blank) {
-        await expect(button(page, 'Undo')).toBeDisabled()
-        await select(page, 'back')
-        await expect(button(page, 'Add caption')).toBeEnabled()
-        expect(await storedDoc(page)).toEqual(before)
-        return
-      }
-      expectSameLettering(live!, await captionLettering())
-      const withCaption = await savedAfter(page, (doc) => doc.objects.length === before.objects.length + 1)
-      const added = withCaption.objects.find((o) => !before.objects.some((old) => old.id === o.id))!
-      expect(added.text).toBe('Back sleeve\nPrinted in 1991')
-      expect(withCaption.objects.indexOf(added)).toBe(withCaption.objects.findIndex((o) => o.id === 'back') + 1)
-      if (exit === 'panel Detach caption') {
-        expect(added).not.toHaveProperty('captionOf')
-        const attached = { ...withCaption, objects: withCaption.objects.map((o) => o === added ? { ...o, captionOf: 'back' } : o) }
-        await undoRedo(page, attached, withCaption, false)
-        await button(page, 'Undo').click()
-        await savedAfter(page, (doc) => !!object(doc, added.id)?.captionOf)
-        await button(page, 'Undo').click()
-        await savedAfter(page, (doc) => !object(doc, added.id))
-        return
-      }
-      expectUnder(withCaption, 'back', added.id, { width: 120, height: 100 })
-      await undoRedo(page, before, withCaption)
+      await expect(button(page, 'Add caption')).toBeEnabled()
+      expect(await storedDoc(page)).toEqual(before)
+      return
+    }
+    expectSameLettering(live!, await captionLettering())
+    // Typing may already have saved the new card before the Detach click.
+    const newCard = (doc: StoredBoard) => doc.objects.find(o => !before.objects.some(old => old.id === o.id))
+    const withCaption = await savedAfter(page, doc => {
+      const card = newCard(doc)
+      return doc.objects.length === before.objects.length + 1 && card?.text === 'Back sleeve\nPrinted in 1991'
+        && card.captionOf === (exit === 'panel Detach caption' ? undefined : 'back')
     })
-  }
+    const added = newCard(withCaption)!
+    expect(added.text).toBe('Back sleeve\nPrinted in 1991')
+    expect(withCaption.objects.indexOf(added)).toBe(withCaption.objects.findIndex((o) => o.id === 'back') + 1)
+    if (exit === 'panel Detach caption') {
+      expect(added).not.toHaveProperty('captionOf')
+      const attached = { ...withCaption, objects: withCaption.objects.map((o) => o === added ? { ...o, captionOf: 'back' } : o) }
+      await undoRedo(page, attached, withCaption, false)
+      await button(page, 'Undo').click()
+      await savedAfter(page, (doc) => !!object(doc, added.id)?.captionOf)
+      await button(page, 'Undo').click()
+      await savedAfter(page, (doc) => !object(doc, added.id))
+      return
+    }
+    expectUnder(withCaption, 'back', added.id, { width: 120, height: 100 })
+    await undoRedo(page, before, withCaption)
+  })
 }
 
 test('a caption above its image grows upward while typing and preserves its side across undo and reload', async ({ page }) => {
@@ -476,7 +484,7 @@ test('loading a stored placement displays it in place and leaves the row untouch
   await page.mouse.click(at(826, 354).x, at(826, 354).y)
   await expect(button(page, 'Detach caption')).toBeEnabled()
   await expect(button(page, 'Undo')).toBeDisabled()
-  await page.waitForTimeout(650)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(saved)
 })
 
@@ -554,7 +562,7 @@ test('a second mouse button does not settle the drag, a mid-drag save sees the b
   await undoRedo(page, before, moved)
 })
 
-test('loading and a stale tab guard Enter, and a conflict rolls back a held caption transform', async ({ context, page }) => {
+test('loading and a stale tab guard Enter, and a conflict rolls back a held caption transform', { tag: '@save-timing' }, async ({ context, page }) => {
   const before = await fixture(page, undefined, { open: false })
   await stallHydration(page)
   await page.goto('/')

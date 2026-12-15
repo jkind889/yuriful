@@ -936,3 +936,15 @@ describe('M2: 200-seed round-trip property sweep', () => {
     )
   })
 })
+
+describe('T17: a note file keeps Obsidian’s block links as written', () => {
+  it('T17: reading a note makes no frame link of a [text](#^id) link, and writing it back gives the same Markdown', () => {
+    for (const source of ['See [Sleeves](#^f1)\n', '- One\n- See [the draft](#^x) again\n', '# Heading\n\nBack to [notes](#^abc123)\n']) {
+      const doc = readNoteMarkdown(source)
+      expect(JSON.stringify(doc), source).not.toMatch(/"link":/)
+      expect(JSON.stringify(noteDocToBlocks(doc)), source).not.toMatch(/"link":/)
+      expect(writeNoteMarkdown(doc), source).toBe(source)
+      expect(writeNoteMarkdown(blocksToNoteDoc(noteDocToBlocks(doc))), source).toBe(source.replace(/\n$/, ''))
+    }
+  })
+})

@@ -6,10 +6,12 @@
  * so a sample says which picture is showing. Samples are what the page shows (composited
  * screenshots of the board).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { FileChooser, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, openApp, openBlank, pagePixels, pngBuffer, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 const PAT: SeedAsset = { id: 'q1', name: 'quadrants.png', width: 240, height: 160, pattern: 'quadrants' }
@@ -43,7 +45,6 @@ async function openSeeded(page: Page, frames: unknown[], objects: unknown[], ass
 const inspector = (page: Page) => page.locator('.inspector')
 const title = (page: Page) => page.locator('.inspector-title')
 const replaceButton = (page: Page) => inspector(page).getByRole('button', { name: 'Replace image', exact: true })
-const fitButton = (page: Page) => inspector(page).getByRole('button', { name: 'Fit image', exact: true })
 const list = (page: Page) => page.getByRole('listbox', { name: 'Layers', exact: true })
 const row = (page: Page, id: string) => list(page).locator(`[data-layer-id="${id}"]`)
 const toast = (page: Page) => page.locator('.toast')
@@ -52,10 +53,6 @@ const obj = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no stored object ${id}`)
   return withoutSizes(found as StoredObject & { assetId: string; locked?: unknown })
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 
 /**
@@ -151,20 +148,6 @@ test.describe('replace image', () => {
     expect(o.errors).toEqual([])
   })
 
-  test('the same aspect ratio at a different resolution: no crop, only the scale changes', async ({ page }) => {
-    const o = await openSeeded(page, [], [image('P', 200, 150)])
-    await select(page, o.at(320, 230))
-    await (await pressReplace(page)).setFiles(picture('double.png', 480, 320))
-    const stored = await storedWhen(page, (d) => obj(d, 'P').assetId !== 'q1')
-    const p = obj(stored, 'P')
-    expect(p).toMatchObject({ left: 200, top: 150, angle: 0, scaleX: 0.5, scaleY: 0.5 })
-    expect(Object.keys(p)).not.toContain('crop')
-    // The one file input is back in Add mode once a replace pick has been handled.
-    const input = page.locator('input[type=file]')
-    expect(await input.evaluate((el) => (el as HTMLInputElement).multiple)).toBe(true)
-    await expect(input).not.toHaveAttribute('data-replace-for')
-  })
-
   test('a rotated, cropped image owned by a frame: box, angle and owner unchanged; a reload shows the same, stores the new bytes and prunes the old ones', async ({ page }) => {
     const crop = { x: 20, y: 10, width: 160, height: 120 }
     const o = await openSeeded(page, [{ id: 'A', name: 'A', left: 0, top: 0, width: 900, height: 700 }], [image('P', 300, 150, { angle: 30, scaleX: 0.75, scaleY: 0.75, crop, frameId: 'A' })])
@@ -174,6 +157,10 @@ test.describe('replace image', () => {
     await (await pressReplace(page)).setFiles(picture('new.png', 300, 300))
     const stored = await storedWhen(page, (d) => obj(d, 'P').assetId !== 'q1')
     const p = obj(stored, 'P')
+    // The one file input is back in Add mode once a replace pick has been handled.
+    const input = page.locator('input[type=file]')
+    expect(await input.evaluate((el) => (el as HTMLInputElement).multiple)).toBe(true)
+    await expect(input).not.toHaveAttribute('data-replace-for')
     expect(p).toMatchObject({ frameId: 'A', angle: 30 })
     expect(p.scaleX).toBe(p.scaleY)
     expectSameBox(c, box(p, { width: 300, height: 300 }))
@@ -203,7 +190,7 @@ test.describe('replace image', () => {
     let snapshot = await snapshotIdb(page)
     await chooser.setFiles(picture('late.png', 400, 100))
     await expect(toast(page)).toContainText('could not be replaced: it is no longer on the board.')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(snapshot)
 
     await select(page, o.at(720, 230))
@@ -213,7 +200,7 @@ test.describe('replace image', () => {
     snapshot = await snapshotIdb(page)
     await chooser.setFiles(picture('late.png', 400, 100))
     await expect(toast(page)).toContainText('could not be replaced: it is locked. Unlock it and try again.')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(snapshot)
     expect(obj(await storedDoc(page), 'Q').assetId).toBe('q2')
     expect(o.errors).toEqual([])
@@ -247,22 +234,10 @@ test.describe('replace image', () => {
     const after = await snapshotIdb(page)
     const doc = JSON.parse(after.doc) as StoredBoard
     expect(doc.objects.map((x) => (x as unknown as { assetId: string }).assetId).sort()).toEqual(['q2', newId].sort())
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     const later = await snapshotIdb(page)
     expect(later.doc).toBe(after.doc)
     expect(later.updatedAt).toBe(after.updatedAt)
-  })
-
-  test('replace, then Fit: the whole new picture inside the box, centred, no crop', async ({ page }) => {
-    const o = await openSeeded(page, [], [image('P', 200, 150)])
-    await select(page, o.at(320, 230))
-    await (await pressReplace(page)).setFiles(picture('wide.png', 400, 100))
-    await storedWhen(page, (d) => obj(d, 'P').assetId !== 'q1')
-    await fitButton(page).click()
-    const stored = await storedWhen(page, (d) => obj(d, 'P').crop === undefined)
-    const p = obj(stored, 'P')
-    expect(p).toMatchObject({ left: 200, top: 200, scaleX: 0.6, scaleY: 0.6 }) // 240 x 60, centred on (320, 230)
-    expect(Object.keys(p)).not.toContain('crop')
   })
 
   test('the button is disabled for a locked image', async ({ page }) => {

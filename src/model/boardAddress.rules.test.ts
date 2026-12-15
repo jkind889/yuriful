@@ -12,11 +12,11 @@ import { addressOf, dayOf, landing, placeOf, rowActions, showsFile, whenChanged 
 const T0 = new Date(2026, 11, 7, 12, 0).getTime()
 
 function okRow(file: string, id: string, title: string, changed = T0): BoardRow {
-  return { file, id, title, changed, state: 'ok' }
+  return { file, id, title, changed, state: 'ok', pending: 0 }
 }
 
 function nonOkRow(file: string, state: 'unreadable' | 'newer' | 'busy', changed = T0): BoardRow {
-  return { file, id: null, title: null, changed, state }
+  return { file, id: null, title: null, changed, state, pending: 0 }
 }
 
 function localTime(year: number, month: number, day: number, hour = 0, minute = 0): number {

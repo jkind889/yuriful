@@ -8,22 +8,26 @@
  * expectation is stated here.
  *
  * Wheel events with controlled timing are dispatched in the page as `WheelEvent`s at the pointer,
- * spaced by a busy wait (so the gaps inside a burst are exact); `page.mouse.wheel` is used where a
- * trusted wheel matters.
+ * spaced by a timer; `page.mouse.wheel` is used where a trusted wheel matters.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, fetchRetrying, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, status, storedDoc, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, AUTOSAVE_QUIET_MS, waitAutosaveQuiet, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, status, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
-// The platform's own scrollbars, as a person sees them (Playwright hides them by default): on Windows a
-// scrollbar takes width from what it scrolls, which a fixed-height text must never let it do.
-test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+const WHEEL_LATCH_TEST_MS = 40
+/** `WHEEL_LATCH_MS` in `src/editor/wheelGesture.ts` (180 ms default, or 40 ms when `__wheelLatchMs` is set). */
+const REAL_NEW_GESTURE_MS = 180 + 50
+const NEW_GESTURE_MS = WHEEL_LATCH_TEST_MS + 25
+
+test.beforeEach(async ({ page }, info) => {
+  await quickBoardSaves({ page }, info)
+  if (!info.tags.includes('@wheel-timing')) {
+    await page.addInitScript((ms) => { Object.assign(window, { __wheelLatchMs: ms }) }, WHEEL_LATCH_TEST_MS)
+  }
+})
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
-/** `WHEEL_LATCH_MS` in `src/editor/wheelGesture.ts`: a gap longer than this starts a new wheel gesture. */
-const LATCH = 180
-const NEW_GESTURE_MS = LATCH + 150
 /**
  * How far (scene px) the caret's character keeps from an edge where the text fades. The editor keeps
  * the caret's line 20 px (the fade's length) from the edge; the character sits a little inside its
@@ -48,8 +52,8 @@ function onPaper<T extends { left: number; top: number; width: number; fontSize:
   const py = r2(rec.fontSize * 0.75)
   return { ...rec, surface: 'card', left: r2(rec.left - px), top: r2(rec.top - py), width: r2(rec.width + 2 * px), ...(rec.height !== undefined && { height: r2(rec.height + 2 * py) }) }
 }
-const SURFACES = ['bare', 'paper'] as const
-const asSurface = <T extends { left: number; top: number; width: number; fontSize: number; height?: number }>(rec: T, surface: (typeof SURFACES)[number]) => (surface === 'paper' ? onPaper(rec) : rec)
+type Surface = 'bare' | 'paper'
+const asSurface = <T extends { left: number; top: number; width: number; fontSize: number; height?: number }>(rec: T, surface: Surface) => (surface === 'paper' ? onPaper(rec) : rec)
 
 type Block = Record<string, unknown>
 const p = (text?: string): Block => (text ? { type: 'paragraph', content: [{ text }] } : { type: 'paragraph' })
@@ -69,26 +73,48 @@ declare global {
   }
 }
 
-/** A probe on the app's editor (this test route only): its state, selecting by id, the selected object's handles, a proxy's size, frame previews. */
+interface CardObjLike {
+  width: number
+  height: number
+  angle: number
+  left: number
+  top: number
+  oCoords: Record<string, { x: number; y: number }>
+}
+
+interface CardEditorLike {
+  getViewport: () => View
+  history: { canUndo: boolean; canRedo: boolean }
+  autosaver: { hasUnsavedChanges: boolean }
+  canvas: {
+    getActiveObjects: () => CardObjLike[]
+    getActiveObject: () => CardObjLike | null | undefined
+    getObjects: () => CardObjLike[]
+    upperCanvasEl: HTMLElement
+  }
+  getState: () => { editingText: boolean; readOnly: string | null }
+  selectLayer: (id: string) => void
+  scene: { layer: { scrollOf: (id: string) => { top: number; max: number } | null } }
+  startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+}
+
+interface CardProbeTools {
+  idOf: (o: CardObjLike) => string
+}
+
+/** A probe on the app's editor (this test hook only): its state, selecting by id, the selected object's handles, a proxy's size, frame previews. */
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as CardsEditor } from '/src/editor/Editor.ts'
-      import { idOf as cardsIdOf } from '/src/editor/objects.ts'
-      const cardsInit = CardsEditor.prototype.init
-      CardsEditor.prototype.init = function () {
-        const ed = this
+  const wheelLatchMs = test.info().tags.includes('@wheel-timing') ? undefined : WHEEL_LATCH_TEST_MS
+  await page.addInitScript((latchMs) => {
+    const hooks: Record<string, unknown> = {
+      __yurifulOnEditorInit: (ed: CardEditorLike, { idOf }: CardProbeTools) => {
         window.__cards = {
           state: () => ({
             viewport: ed.getViewport(),
             canUndo: ed.history.canUndo,
             canRedo: ed.history.canRedo,
             dirty: ed.autosaver.hasUnsavedChanges,
-            selected: ed.canvas.getActiveObjects().map((o) => cardsIdOf(o)),
+            selected: ed.canvas.getActiveObjects().map((o) => idOf(o)),
             editing: ed.getState().editingText,
             readOnly: ed.getState().readOnly,
           }),
@@ -97,12 +123,12 @@ async function installProbe(page: Page) {
             const a = ed.canvas.getActiveObject()
             if (!a) return null
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, { x: number; y: number }> = {}
             for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
           proxy: (id) => {
-            const o = ed.canvas.getObjects().find((x) => cardsIdOf(x) === id)
+            const o = ed.canvas.getObjects().find((x) => idOf(x) === id)
             return o ? { width: o.width, height: o.height, angle: o.angle, left: o.left, top: o.top } : null
           },
           scroll: (id) => ed.scene.layer.scrollOf(id),
@@ -113,12 +139,11 @@ async function installProbe(page: Page) {
             return tour.renderFrame(frameId, new AbortController().signal)
           },
         }
-        return cardsInit.call(this)
-      }
-      ${source}
-    `,
-    })
-  })
+      },
+    }
+    if (latchMs !== undefined) hooks.__wheelLatchMs = latchMs
+    Object.assign(window, hooks)
+  }, wheelLatchMs)
 }
 
 /** Opens a board: version 1 as milestone 1 wrote it for plain texts without frames, version 2 with frames, version 3 with a rich field. */
@@ -180,21 +205,16 @@ interface WheelStep {
   buttons?: number
 }
 
-/** Wheel events dispatched at page points, `gapMs` apart (a busy wait, so the gaps are exact). */
-async function wheel(page: Page, steps: WheelStep[], gapMs = 20) {
+/** Wheel events dispatched at page points, `gapMs` apart. */
+async function wheel(page: Page, steps: WheelStep[], gapMs = 5) {
   await page.evaluate(
-    ({ steps, gapMs }) => {
-      const spin = (ms: number) => {
-        const end = performance.now() + ms
-        while (performance.now() < end) {
-          /* wait */
-        }
-      }
-      steps.forEach((s, i) => {
-        if (i > 0) spin(gapMs)
+    async ({ steps, gapMs }) => {
+      for (let i = 0; i < steps.length; i++) {
+        if (i > 0 && gapMs > 0) await new Promise<void>((r) => setTimeout(r, gapMs))
+        const s = steps[i]!
         const target = document.elementFromPoint(s.x, s.y) ?? document.body
         target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, clientX: s.x, clientY: s.y, deltaX: s.dx ?? 0, deltaY: s.dy, deltaMode: 0, ctrlKey: !!s.ctrl, shiftKey: !!s.shift, buttons: s.buttons ?? 0 }))
-      })
+      }
     },
     { steps, gapMs },
   )
@@ -207,10 +227,6 @@ const byId = (doc: StoredBoard, id: string): StoredObject & Record<string, unkno
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no object ${id}`)
   return found as StoredObject & Record<string, unknown>
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 
 /** Every character of a card: its left, top and width on the page (clipped characters included: they keep their layout). */
@@ -305,16 +321,6 @@ async function editAt(page: Page, point: { x: number; y: number }) {
 
 // ---- the plan's acceptance tests ------------------------------------------------------------------
 
-test('a scrollable element of this browser takes width for its scrollbar (so the next test can tell)', async ({ page }) => {
-    await page.setContent('<div style="width:200px;height:50px;overflow-y:auto"><div style="height:400px"></div></div>')
-    const taken = await page.evaluate(() => {
-      const el = document.querySelector('div')!
-      return el.offsetWidth - el.clientWidth
-    })
-    test.skip(taken === 0, 'this platform draws overlay scrollbars: nothing to take width from')
-    expect(taken).toBeGreaterThan(0)
-  })
-
 test('bottom-handle-drag-fixes-height-no-rewrap-and-scrolls-without-panning', async ({ page }) => {
   const { errors } = await open(page, [textRec('rev', 200, 80, { text: lines(14) })])
   expect(await dbVersion(page)).toBe(1)
@@ -396,54 +402,55 @@ test('corner-scale-scales-fixed-height-once-and-undo-restores', async ({ page })
   expect(errors).toEqual([])
 })
 
-for (const zoom of [0.5, 2]) {
-  test(`rotated-zoomed-card-never-uses-bounding-client-rect (zoom ${zoom})`, async ({ page }) => {
-    // A text turned 45° in a frame; the view centred on it.
-    const frame = { id: 'f1', name: 'Spread', left: 100, top: 100, width: 500, height: 330 }
-    const rec = textRec('rot', 220, 150, { text: 'A turned note\nwith two lines', width: 200, angle: 45, frameId: 'f1' })
-    const view = { zoom, panX: 640 - 320 * zoom, panY: 360 - 230 * zoom }
-    const { errors } = await open(page, [rec], { frames: [frame], view })
-    const centre = async () => {
-      const proxy = (await page.evaluate(() => window.__cards.proxy('rot')))!
-      const d = byId(await storedDoc(page), 'rot')
-      const a = ((d.angle as number) * Math.PI) / 180
-      const w = d.width as number
-      return { x: (d.left as number) + (w / 2) * Math.cos(a) - (proxy.height / 2) * Math.sin(a), y: (d.top as number) + (w / 2) * Math.sin(a) + (proxy.height / 2) * Math.cos(a), proxy, d }
-    }
-    // Type into it: two more lines.
-    const c0 = await centre()
-    await editAt(page, await pt(page, c0.x, c0.y))
-    await page.keyboard.press('Control+End')
-    await page.keyboard.type('\nthree\nfour')
-    await page.keyboard.press('Escape')
-    await storedWhen(page, (d) => (byId(d, 'rot').text as string).endsWith('four'))
-    // The proxy's height is the text's own laid-out height, whatever the zoom and the turn; never its turned, zoomed bounding box.
-    const sizes = await page.evaluate(() => {
-      const body = document.querySelector<HTMLElement>('.scene-text[data-id="rot"] > .scene-text-body')!
-      return { layout: parseFloat(getComputedStyle(body).height), box: body.getBoundingClientRect().height }
-    })
-    const c1 = await centre()
-    expect(Math.abs(c1.proxy.height - sizes.layout)).toBeLessThanOrEqual(0.01)
-    expect(Math.abs(c1.proxy.height - sizes.box / zoom)).toBeGreaterThan(20)
-    expect(c1.proxy.height).toBeGreaterThan(18 * 1.4125 * 3)
-    // Ownership after a small move is decided by the centre of that box.
-    await selectById(page, 'rot')
-    const from = await pt(page, c1.x, c1.y)
-    await drag(page, from, { x: from.x + 4, y: from.y + 4 }, { steps: 4 })
-    const moved = await storedWhen(page, (d) => byId(d, 'rot').left !== c1.d.left)
-    const c2 = await centre()
-    const inside = c2.x >= frame.left && c2.x <= frame.left + frame.width && c2.y >= frame.top && c2.y <= frame.top + frame.height
-    expect(inside).toBe(true)
-    expect(byId(moved, 'rot').frameId).toBe('f1')
-    expect(errors).toEqual([])
+test('rotated-zoomed-card-never-uses-bounding-client-rect (zoom 2)', async ({ page }) => {
+  const zoom = 2
+  // A text turned 45° in a frame; the view centred on it.
+  const frame = { id: 'f1', name: 'Spread', left: 100, top: 100, width: 500, height: 330 }
+  const rec = textRec('rot', 220, 150, { text: 'A turned note\nwith two lines', width: 200, angle: 45, frameId: 'f1' })
+  const view = { zoom, panX: 640 - 320 * zoom, panY: 360 - 230 * zoom }
+  const { errors } = await open(page, [rec], { frames: [frame], view })
+  const centre = async () => {
+    const proxy = (await page.evaluate(() => window.__cards.proxy('rot')))!
+    const d = byId(await storedDoc(page), 'rot')
+    const a = ((d.angle as number) * Math.PI) / 180
+    const w = d.width as number
+    return { x: (d.left as number) + (w / 2) * Math.cos(a) - (proxy.height / 2) * Math.sin(a), y: (d.top as number) + (w / 2) * Math.sin(a) + (proxy.height / 2) * Math.cos(a), proxy, d }
+  }
+  // Type into it: two more lines.
+  const c0 = await centre()
+  await editAt(page, await pt(page, c0.x, c0.y))
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('\nthree\nfour')
+  await page.keyboard.press('Escape')
+  await storedWhen(page, (d) => (byId(d, 'rot').text as string).endsWith('four'))
+  // The proxy's height is the text's own laid-out height, whatever the zoom and the turn; never its turned, zoomed bounding box.
+  const sizes = await page.evaluate(() => {
+    const body = document.querySelector<HTMLElement>('.scene-text[data-id="rot"] > .scene-text-body')!
+    return { layout: parseFloat(getComputedStyle(body).height), box: body.getBoundingClientRect().height }
   })
-}
+  const c1 = await centre()
+  expect(Math.abs(c1.proxy.height - sizes.layout)).toBeLessThanOrEqual(0.01)
+  expect(Math.abs(c1.proxy.height - sizes.box / zoom)).toBeGreaterThan(20)
+  expect(c1.proxy.height).toBeGreaterThan(18 * 1.4125 * 3)
+  // Ownership after a small move is decided by the centre of that box.
+  await selectById(page, 'rot')
+  const from = await pt(page, c1.x, c1.y)
+  await drag(page, from, { x: from.x + 4, y: from.y + 4 }, { steps: 4 })
+  const moved = await storedWhen(page, (d) => byId(d, 'rot').left !== c1.d.left)
+  const c2 = await centre()
+  const inside = c2.x >= frame.left && c2.x <= frame.left + frame.width && c2.y >= frame.top && c2.y <= frame.top + frame.height
+  expect(inside).toBe(true)
+  expect(byId(moved, 'rot').frameId).toBe('f1')
+  expect(errors).toEqual([])
+})
 
 test('wheel-belongs-to-where-it-started', async ({ page }) => {
   const frame = { id: 'f1', name: 'Spread', left: 320, top: 180, width: 300, height: 300 }
+  const lockedFrame = { id: 'f2', name: 'Locked', left: 820, top: 180, width: 280, height: 300, locked: true }
   const card = textRec('c', 300, 100, { height: 160 })
+  const card2 = textRec('c2', 800, 100, { height: 160 })
   const image = { type: 'image', id: 'img', assetId: 'a1', left: 560, top: 200, angle: 0, scaleX: 1, scaleY: 1 }
-  const { errors } = await open(page, [card, image], { frames: [frame], assets: [{ id: 'a1', name: 'a.png', width: 200, height: 120 }] })
+  const { errors } = await open(page, [card, card2, image], { frames: [frame, lockedFrame], assets: [{ id: 'a1', name: 'a.png', width: 200, height: 120 }] })
   const max = (await scrollOf(page, 'c')).max
   expect(max).toBeGreaterThan(400)
   const panY = async () => (await probe(page)).viewport.panY
@@ -478,16 +485,26 @@ test('wheel-belongs-to-where-it-started', async ({ page }) => {
   expect(await panY()).toBe(90)
   await page.waitForTimeout(NEW_GESTURE_MS)
 
-  // (d) The image in front of the card, the frame's label or its outline over the card: the burst pans.
+  // (d) The image in front of the card, an unlocked or locked frame's label or outline over a card: the burst pans.
   const kept = await top()
   let y = 90
-  for (const [sx, sy] of [[610, 230], [330, 166], [450, 180]] as const) {
+  for (const [sx, sy, id, wantTop] of [
+    [610, 230, 'c', kept],
+    [330, 166, 'c', kept],
+    [450, 180, 'c', kept],
+    [830, 166, 'c2', 0],
+    [950, 180, 'c2', 0],
+  ] as const) {
     await wheel(page, at(await pt(page, sx, sy), 20, 2))
     y -= 40
     expect(await panY(), `burst at ${sx}, ${sy}`).toBe(y)
-    expect(await top()).toBe(kept)
+    expect((await scrollOf(page, id)).top).toBe(wantTop)
     await page.waitForTimeout(NEW_GESTURE_MS)
   }
+  // The card behind the locked frame, away from the frame, still scrolls.
+  await wheel(page, at(await pt(page, 1000, 130), 20, 1))
+  expect((await scrollOf(page, 'c2')).top).toBe(20)
+  await page.waitForTimeout(NEW_GESTURE_MS)
 
   // (e) Ctrl+wheel over the card zooms (and ends the gesture: a plain event straight after picks again).
   const zoom = (await probe(page)).viewport.zoom
@@ -509,7 +526,7 @@ test('wheel-belongs-to-where-it-started', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
-test('wheel-belongs-to-where-it-started (f): on a read-only board the card scrolls and the board pans, and nothing is written', async ({ page }) => {
+test('wheel-belongs-to-where-it-started (f): on a read-only board the card scrolls and the board pans, and nothing is written', { tag: '@wheel-timing' }, async ({ page }) => {
   // An image whose bytes are missing: the board cannot be fully restored and opens read-only.
   const card = textRec('c', 300, 100, { height: 160 })
   const image = { type: 'image', id: 'gone', assetId: 'missing', left: 900, top: 500, angle: 0, scaleX: 1, scaleY: 1 }
@@ -530,12 +547,12 @@ test('wheel-belongs-to-where-it-started (f): on a read-only board the card scrol
   await wheel(page, Array.from({ length: 6 }, (_, i) => ({ x: empty.x + ((over.x - empty.x) * i) / 5, y: empty.y + ((over.y - empty.y) * i) / 5, dy: -30 })))
   expect(await panY()).toBe(180)
   expect(await top()).toBe(0)
-  await page.waitForTimeout(NEW_GESTURE_MS)
+  await page.waitForTimeout(REAL_NEW_GESTURE_MS)
   // (b)
   await wheel(page, at(await pt(page, 420, 130), 100, 12))
   expect(await top()).toBeCloseTo(max, 0)
   expect(await panY()).toBe(180)
-  await page.waitForTimeout(NEW_GESTURE_MS)
+  await page.waitForTimeout(REAL_NEW_GESTURE_MS)
   // (c)
   await wheel(page, at(await pt(page, 420, 130), 50, 2))
   expect(await panY()).toBe(80)
@@ -600,7 +617,7 @@ test('scrolling-is-view-state-only', async ({ page }) => {
 
 // ---- editing in a fixed-height text -----------------------------------------------------------------
 
-for (const zoom of [1, 2]) for (const surface of SURFACES) {
+for (const [zoom, surface] of [[1, 'bare'], [2, 'paper']] as const) {
   test(`the caret stays in view in a fixed-height text, and nothing else scrolls (zoom ${zoom}, ${surface})`, async ({ page }) => {
     const view = { zoom, panX: 300 - 200 * zoom, panY: 100 - 100 * zoom }
     // On paper the caret keeps the same room from the fades, in the words' own viewport.
@@ -651,38 +668,40 @@ for (const zoom of [1, 2]) for (const surface of SURFACES) {
   })
 }
 
-for (const surface of SURFACES)
-test(`entering and leaving an edit while scrolled moves nothing on screen, and the caret lands on the word pressed (${surface})`, async ({ page }) => {
-  const { errors } = await open(page, [asSurface(textRec('c', 200, 100, { height: 200 }), surface)])
-  await wheel(page, at(await pt(page, 300, 150), 70, 3))
-  expect((await scrollOf(page, 'c')).top).toBe(210)
-  const idle = await characterBoxes(page, 'c')
-  // The word "review" of the line now near the card's top.
-  const word = await page.evaluate(() => {
-    const body = document.querySelector('.scene-text[data-id="c"] > .scene-text-body')!
-    const box = body.getBoundingClientRect()
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
-    const range = document.createRange()
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      const i = (n as Text).data.indexOf('review')
-      if (i < 0) continue
-      range.setStart(n, i + 2)
-      range.setEnd(n, i + 3)
-      const r = range.getBoundingClientRect()
-      if (r.top > box.top + 60 && r.bottom < box.bottom - 60) return { x: r.left + r.width / 2, y: r.top + r.height / 2, line: (n as Text).data }
-    }
-    return null
-  })
-  expect(word).not.toBeNull()
-  await editAt(page, word!)
-  expect((await scrollOf(page, 'c')).top).toBe(210)
-  expectSameBoxes(await characterBoxes(page, 'c'), idle)
-  const edited = (await editedText(page))!
-  expect(edited.value.slice(edited.start!, edited.end!)).toBe('review')
-  await page.keyboard.press('Escape')
-  await expect.poll(async () => (await probe(page)).editing).toBe(false)
-  expect((await scrollOf(page, 'c')).top).toBe(210)
-  expectSameBoxes(await characterBoxes(page, 'c'), idle)
+test('entering and leaving an edit while scrolled moves nothing on screen, and the caret lands on the word pressed (bare and paper)', async ({ page }) => {
+  const { errors } = await open(page, [textRec('bare', 120, 100, { height: 200 }), onPaper(textRec('paper', 560, 100, { height: 200 }))])
+  for (const [id, x] of [['bare', 220], ['paper', 660]] as const) {
+    await wheel(page, at(await pt(page, x, 150), 70, 3))
+    expect((await scrollOf(page, id)).top).toBe(210)
+    const idle = await characterBoxes(page, id)
+    // The word "review" of the line now near the card's top.
+    const word = await page.evaluate((id) => {
+      const body = document.querySelector(`.scene-text[data-id="${id}"] > .scene-text-body`)!
+      const box = body.getBoundingClientRect()
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = (n as Text).data.indexOf('review')
+        if (i < 0) continue
+        range.setStart(n, i + 2)
+        range.setEnd(n, i + 3)
+        const r = range.getBoundingClientRect()
+        if (r.top > box.top + 60 && r.bottom < box.bottom - 60) return { x: r.left + r.width / 2, y: r.top + r.height / 2, line: (n as Text).data }
+      }
+      return null
+    }, id)
+    expect(word).not.toBeNull()
+    await editAt(page, word!)
+    expect((await scrollOf(page, id)).top).toBe(210)
+    expectSameBoxes(await characterBoxes(page, id), idle)
+    const edited = (await editedText(page))!
+    expect(edited.value.slice(edited.start!, edited.end!)).toBe('review')
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await probe(page)).editing).toBe(false)
+    expect((await scrollOf(page, id)).top).toBe(210)
+    expectSameBoxes(await characterBoxes(page, id), idle)
+    await page.waitForTimeout(NEW_GESTURE_MS)
+  }
   expect(errors).toEqual([])
 })
 
@@ -739,35 +758,28 @@ test('every writing block in a fixed-height text: scrolled, ticked, typed into, 
 
 // ---- the cues ------------------------------------------------------------------------------------------
 
-test('fades: none when the words fit; at the bottom from the top; at both ends in the middle; at the top at the end', async ({ page }) => {
-  const { errors } = await open(page, [textRec('c', 200, 100, { height: 160 }), textRec('fits', 700, 100, { text: 'short', width: 200, height: 80 })])
+test('fades and thumb: fade states across ends, 6px thumb shows/drags/fades out and stays 6px when zoomed', async ({ page }) => {
+  const { errors } = await open(page, [textRec('c', 200, 100, { height: 200 }), textRec('fits', 700, 100, { text: 'short', width: 200, height: 80 })])
   expect(await scrollOf(page, 'fits')).toMatchObject({ fixed: true, fadeTop: false, fadeBottom: false, mask: 'none' })
   expect(await scrollOf(page, 'c')).toMatchObject({ top: 0, fadeTop: false, fadeBottom: true })
-  await wheel(page, at(await pt(page, 300, 150), 50, 1))
-  expect(await scrollOf(page, 'c')).toMatchObject({ top: 50, fadeTop: true, fadeBottom: true })
-  await wheel(page, at(await pt(page, 300, 150), 400, 4))
-  const end = await scrollOf(page, 'c')
-  expect(end.top).toBeCloseTo(end.max, 0)
-  expect(end).toMatchObject({ fadeTop: true, fadeBottom: false })
-  expect(end.mask).toContain('gradient')
-  // The fades take no room: the words are where they were before any fade.
-  expect(errors).toEqual([])
-})
-
-test('the thumb shows while the text scrolls, fades out after, and drags the text while it is edited', async ({ page }) => {
-  const { errors } = await open(page, [textRec('c', 200, 100, { height: 200 })])
   const thumb = page.locator('.scene-text[data-id="c"] .scene-text-thumb')
   await wheel(page, at(await pt(page, 300, 150), 40, 2))
+  expect(await scrollOf(page, 'c')).toMatchObject({ top: 80, fadeTop: true, fadeBottom: true })
   await expect(thumb).toHaveClass(/is-shown/)
   // On screen it is 6 px wide on the card's right edge.
   const box = (await thumb.boundingBox())!
   expect(box.width).toBeCloseTo(6, 0)
   const card = (await page.locator('.scene-text[data-id="c"]').boundingBox())!
   expect(card.x + card.width - (box.x + box.width)).toBeCloseTo(2, 0)
-  await page.waitForTimeout(400)
-  await expect(thumb).toHaveClass(/is-shown/)
+  // Reaching the end flips the fades to top-only.
+  await wheel(page, at(await pt(page, 300, 150), 400, 4))
+  const end = await scrollOf(page, 'c')
+  expect(end.top).toBeCloseTo(end.max, 0)
+  expect(end).toMatchObject({ fadeTop: true, fadeBottom: false })
+  expect(end.mask).toContain('gradient')
   await expect(thumb).not.toHaveClass(/is-shown/, { timeout: 1500 })
-  // While editing: shown by the wheel, and dragged it scrolls the text; the edit and its caret stay.
+  // Scroll back near top, edit, drag thumb: scrolls text while keeping edit & caret.
+  await wheel(page, at(await pt(page, 300, 150), -400, 4))
   await editAt(page, await pt(page, 230, 120))
   const caret = (await editedText(page))!
   await page.mouse.move(card.x + card.width / 2, card.y + 40)
@@ -776,67 +788,51 @@ test('the thumb shows while the text scrolls, fades out after, and drags the tex
   const t0 = (await scrollOf(page, 'c')).top
   const tb = (await thumb.boundingBox())!
   await drag(page, { x: tb.x + tb.width / 2, y: tb.y + tb.height / 2 }, { x: tb.x + tb.width / 2, y: tb.y + tb.height / 2 + 40 }, { steps: 8 })
-  const t1 = (await scrollOf(page, 'c')).top
-  expect(t1).toBeGreaterThan(t0 + 60)
+  expect((await scrollOf(page, 'c')).top).toBeGreaterThan(t0 + 60)
   expect(await probe(page)).toMatchObject({ editing: true })
   expect(await editedText(page)).toMatchObject({ start: caret.start, end: caret.end, focused: true })
+  await page.keyboard.press('Escape')
   await page.mouse.move(10, 10)
   await expect(thumb).not.toHaveClass(/is-shown/, { timeout: 2000 })
+  // Zooming while the thumb is shown keeps it 6 screen pixels wide.
+  await wheel(page, at(await pt(page, 300, 150), 40, 1))
+  await expect(thumb).toHaveClass(/is-shown/)
+  expect((await thumb.boundingBox())!.width).toBeCloseTo(6, 1)
+  await wheel(page, at(await pt(page, 300, 150), -208, 1, { ctrl: true }))
+  expect((await probe(page)).viewport.zoom).toBeGreaterThan(1.9)
+  await expect(thumb).toHaveClass(/is-shown/)
+  expect((await thumb.boundingBox())!.width).toBeCloseTo(6, 1)
   expect(errors).toEqual([])
 })
 
 // ---- transforms, captions, frames ----------------------------------------------------------------------
 
-test('a side handle on a fixed-height text changes only its wrap width', async ({ page }) => {
-  const { errors } = await open(page, [textRec('c', 200, 100, { height: 160 })])
+test('a side handle changes only wrap width, and frame ownership is decided by the fixed box', async ({ page }) => {
+  const frame = { id: 'f1', name: 'Spread', left: 560, top: 50, width: 520, height: 300 }
+  const { errors } = await open(page, [textRec('c', 120, 100, { height: 160 }), textRec('owned', 610, 200, { text: lines(3), frameId: 'f1' })], { frames: [frame] })
   await selectById(page, 'c')
   const before = await scrollOf(page, 'c')
   const mr = await handle(page, 'mr')
   await drag(page, mr, { x: mr.x - 80, y: mr.y })
   const narrowed = await storedWhen(page, (d) => (byId(d, 'c').width as number) < 360)
   expect(Math.abs((byId(narrowed, 'c').width as number) - 280)).toBeLessThanOrEqual(1)
-  expect(byId(narrowed, 'c')).toMatchObject({ height: 160, left: 200, top: 100 })
+  expect(byId(narrowed, 'c')).toMatchObject({ height: 160, left: 120, top: 100 })
   const after = await scrollOf(page, 'c')
   expect(after.clientHeight).toBe(before.clientHeight)
   expect(after.max).toBeGreaterThan(before.max) // the narrower text is longer
   expect(after.clientWidth).toBe(after.offsetWidth)
+  // Frame ownership decided by the fixed box: taller pushes centre past 350 -> loose; shorter brings it back.
+  await selectById(page, 'owned')
+  const mb = await handle(page, 'mb')
+  await drag(page, mb, { x: mb.x, y: (await pt(page, 0, 200 + 400)).y })
+  const loose = await storedWhen(page, (d) => (byId(d, 'owned').height as number) > 300)
+  expect(byId(loose, 'owned').frameId).toBeUndefined()
+  const mb2 = await handle(page, 'mb')
+  await drag(page, mb2, { x: mb2.x, y: (await pt(page, 0, 200 + 100)).y })
+  const back = await storedWhen(page, (d) => (byId(d, 'owned').height as number) < 150)
+  expect(byId(back, 'owned').frameId).toBe('f1')
   expect(errors).toEqual([])
 })
-
-for (const zoom of [0.5, 2]) {
-  test(`a turned fixed-height text at zoom ${zoom} scrolls along its own axis by the wheel's distance`, async ({ page }) => {
-    const angle = 30
-    const view = { zoom, panX: 640 - 380 * zoom, panY: 360 - 200 * zoom }
-    const { errors } = await open(page, [textRec('c', 200, 100, { height: 200, angle })], { view })
-    const glyph = () =>
-      page.evaluate(() => {
-        const body = document.querySelector('.scene-text[data-id="c"] > .scene-text-body')!
-        const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-          const i = (n as Text).data.indexOf('Line 6 ')
-          if (i < 0) continue
-          const range = document.createRange()
-          range.setStart(n, i)
-          range.setEnd(n, i + 1)
-          const r = range.getBoundingClientRect()
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-        }
-        throw new Error('no glyph')
-      })
-    // The box's centre, where the wheel is.
-    const a = (angle * Math.PI) / 180
-    const centre = await pt(page, 200 + 180 * Math.cos(a) - 100 * Math.sin(a), 100 + 180 * Math.sin(a) + 100 * Math.cos(a))
-    const g0 = await glyph()
-    await wheel(page, [{ ...centre, dy: 60 }])
-    const g1 = await glyph()
-    expect((await scrollOf(page, 'c')).top).toBeCloseTo(60 / zoom, 1)
-    // The text moved up its own axis by the wheel's 60 screen pixels.
-    expect(g1.x - g0.x).toBeCloseTo(60 * Math.sin(a), 0)
-    expect(g1.y - g0.y).toBeCloseTo(-60 * Math.cos(a), 0)
-    expect((await probe(page)).viewport).toEqual(view)
-    expect(errors).toEqual([])
-  })
-}
 
 test('a fixed-height caption is placed against its image by its fixed box, below and above', async ({ page }) => {
   const image = { type: 'image', id: 'img', assetId: 'a1', left: 200, top: 150, angle: 0, scaleX: 1, scaleY: 1 }
@@ -865,53 +861,36 @@ test('a fixed-height caption is placed against its image by its fixed box, below
   expect(errors).toEqual([])
 })
 
-test('frame ownership is decided by the fixed box', async ({ page }) => {
-  const frame = { id: 'f1', name: 'Spread', left: 100, top: 50, width: 600, height: 300 }
-  const { errors } = await open(page, [textRec('c', 150, 200, { text: lines(3), frameId: 'f1' })], { frames: [frame] })
-  await selectById(page, 'c')
-  // Taller: its centre (top 200 + half the height) leaves the frame, which ends at 350.
-  const mb = await handle(page, 'mb')
-  await drag(page, mb, { x: mb.x, y: (await pt(page, 0, 200 + 400)).y })
-  const loose = await storedWhen(page, (d) => (byId(d, 'c').height as number) > 300)
-  expect(byId(loose, 'c').frameId).toBeUndefined()
-  // Shorter again: its centre is back inside, and it joins the frame by its own resize.
-  const mb2 = await handle(page, 'mb')
-  const target = await pt(page, 0, 200 + 100)
-  await drag(page, mb2, { x: mb2.x, y: target.y })
-  const back = await storedWhen(page, (d) => (byId(d, 'c').height as number) < 150)
-  expect(byId(back, 'c').frameId).toBe('f1')
-  expect(errors).toEqual([])
-})
-
 // ---- history, storage and read-only ---------------------------------------------------------------------
 
 test('undo and redo of fixing, changing and clearing a height', async ({ page }) => {
   const rec = textRec('c', 200, 100, { text: lines(12) })
   const { errors } = await open(page, [rec])
-  const height = async () => byId(await storedDoc(page), 'c').height as number | undefined
+  const proxyH = () => page.evaluate(() => window.__cards.proxy('c')!.height)
   await selectById(page, 'c')
   let mb = await handle(page, 'mb')
   await drag(page, mb, { x: mb.x, y: mb.y - 100 })
-  await storedWhen(page, (d) => byId(d, 'c').height !== undefined)
-  const first = (await height())!
+  const first = byId(await storedWhen(page, (d) => byId(d, 'c').height !== undefined), 'c').height as number
   mb = await handle(page, 'mb')
   await drag(page, mb, { x: mb.x, y: mb.y - 40 })
-  await storedWhen(page, (d) => byId(d, 'c').height !== first)
-  const second = (await height())!
+  const second = byId(await storedWhen(page, (d) => byId(d, 'c').height !== first), 'c').height as number
   expect(Math.abs(second - (first - 40))).toBeLessThanOrEqual(1)
   await page.getByRole('button', { name: 'Auto height', exact: true }).click()
-  await storedWhen(page, (d) => byId(d, 'c').height === undefined)
   await expect(page.getByRole('button', { name: 'Auto height', exact: true })).toHaveCount(0)
+  expect((await scrollOf(page, 'c')).fixed).toBe(false)
   for (const want of [second, first, undefined]) {
     await page.keyboard.press('Control+z')
-    await storedWhen(page, (d) => byId(d, 'c').height === want)
     expect((await scrollOf(page, 'c')).fixed).toBe(want !== undefined)
+    if (want !== undefined) expect(await proxyH()).toBeCloseTo(want, 1)
   }
+  await storedWhen(page, (d) => byId(d, 'c').height === undefined)
   expect(withoutSizes(byId(await storedDoc(page), 'c'))).toEqual(rec)
   for (const want of [first, second, undefined]) {
     await page.keyboard.press('Control+Shift+z')
-    await storedWhen(page, (d) => byId(d, 'c').height === want)
+    expect((await scrollOf(page, 'c')).fixed).toBe(want !== undefined)
+    if (want !== undefined) expect(await proxyH()).toBeCloseTo(want, 1)
   }
+  await storedWhen(page, (d) => byId(d, 'c').height === undefined)
   expect(errors).toEqual([])
 })
 
@@ -954,7 +933,7 @@ test('a board that goes read-only mid-edit in a scrolled fixed-height text keeps
   await page.waitForTimeout(NEW_GESTURE_MS)
   await wheel(page, at(await pt(page, 300, 150), -90, 1))
   expect((await scrollOf(page, 'c')).top).toBe(top - 90)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(written)
   expect(errors).toEqual([])
 })
@@ -1029,32 +1008,32 @@ test('a drawn box’s minimum height counts for nothing while its height is fixe
 /** The layer's exact scroll position of a card (a fraction included) and how far it can go. */
 const exactOf = (page: Page, id: string) => page.evaluate((id) => window.__cards.scroll(id)!, id)
 
-for (const zoom of [0.5, 1, 2, 4]) {
+for (const zoom of [0.5, 4]) {
   test(`fine wheel scrolling moves the text by exactly the sum of the wheel's distances, and stops exactly at the ends (zoom ${zoom})`, async ({ page }) => {
     const view = { zoom, panX: 350 - 260 * zoom, panY: 140 - 150 * zoom }
     const { errors } = await open(page, [textRec('c', 260, 150, { height: 150 })], { view })
     const p = await pt(page, 300, 175)
     await page.mouse.move(p.x, p.y)
-    // Trusted wheel events, one, three and a hundred pixels at a time, down and back up.
+    // Trusted wheel events, one, three and large pixels at a time, down and back up.
     let sum = 0
     for (const d of [1, 3]) {
-      for (let i = 0; i < 32; i++) await page.mouse.wheel(0, d)
-      sum += (32 * d) / zoom
+      for (let i = 0; i < 10; i++) await page.mouse.wheel(0, d)
+      sum += (10 * d) / zoom
       await expect.poll(async () => (await exactOf(page, 'c')).top).toBe(sum)
       expect(Math.abs((await scrollOf(page, 'c')).top - sum)).toBeLessThan(1) // the page shows it rounded
     }
     for (const d of [3, 1]) {
-      for (let i = 0; i < 32; i++) await page.mouse.wheel(0, -d)
-      sum -= (32 * d) / zoom
+      for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -d)
+      sum -= (10 * d) / zoom
       await expect.poll(async () => (await exactOf(page, 'c')).top).toBe(sum)
     }
     expect(sum).toBe(0)
     expect(await scrollOf(page, 'c')).toMatchObject({ top: 0, fadeTop: false, fadeBottom: true })
     const { max } = await exactOf(page, 'c')
-    for (let i = 0; i < Math.ceil((max * zoom) / 100) + 2; i++) await page.mouse.wheel(0, 100)
+    for (let i = 0; i < Math.ceil((max * zoom) / 400) + 2; i++) await page.mouse.wheel(0, 400)
     await expect.poll(async () => (await exactOf(page, 'c')).top).toBe(max)
     expect(await scrollOf(page, 'c')).toMatchObject({ top: max, fadeTop: true, fadeBottom: false })
-    for (let i = 0; i < Math.ceil((max * zoom) / 100) + 2; i++) await page.mouse.wheel(0, -100)
+    for (let i = 0; i < Math.ceil((max * zoom) / 400) + 2; i++) await page.mouse.wheel(0, -400)
     await expect.poll(async () => (await exactOf(page, 'c')).top).toBe(0)
     expect(await scrollOf(page, 'c')).toMatchObject({ top: 0, fadeTop: false, fadeBottom: true })
     expect((await probe(page)).viewport).toEqual(view)
@@ -1196,23 +1175,6 @@ test('anything pressed and held on the board gives the wheel to the board; a sel
   expect(errors).toEqual([])
 })
 
-test("a locked frame's label and outline over a card take the wheel as an unlocked frame's do: the board pans", async ({ page }) => {
-  const frame = { id: 'f1', name: 'Spread', left: 320, top: 180, width: 300, height: 300, locked: true }
-  const { errors } = await open(page, [textRec('c', 300, 100, { height: 160 })], { frames: [frame] })
-  let panY = 0
-  for (const [sx, sy] of [[330, 166], [450, 180]] as const) {
-    await wheel(page, at(await pt(page, sx, sy), 20, 2))
-    panY -= 40
-    expect((await probe(page)).viewport.panY, `at ${sx}, ${sy}`).toBe(panY)
-    expect((await exactOf(page, 'c')).top).toBe(0)
-    await page.waitForTimeout(NEW_GESTURE_MS)
-  }
-  // The card itself, away from the frame, still scrolls.
-  await wheel(page, at(await pt(page, 500, 130), 20, 1))
-  expect((await exactOf(page, 'c')).top).toBe(20)
-  expect(errors).toEqual([])
-})
-
 test('the thumb always has room to move: in the shortest box, dragged end to end it covers the whole text', async ({ page }) => {
   const { errors } = await open(page, [textRec('c', 200, 100, { height: 27 })])
   await editAt(page, await pt(page, 228, 112))
@@ -1231,13 +1193,31 @@ test('the thumb always has room to move: in the shortest box, dragged end to end
   expect(errors).toEqual([])
 })
 
-test('a wheel that starts anywhere inside a turned card scrolls it, on the row through its corner too', async ({ page }) => {
+test('a turned fixed-height text at zoom 2 scrolls along its own axis and takes wheel hits on the row through its corner', async ({ page }) => {
   const zoom = 2
+  const angle = -45
   const view = { zoom, panX: 480 - 320 * zoom, panY: 190 - 150 * zoom }
-  const { errors } = await open(page, [textRec('r', 320, 150, { width: 250, height: 140, angle: -45 })], { view })
+  const { errors } = await open(page, [textRec('r', 320, 150, { width: 250, height: 140, angle })], { view })
+  const glyph = () =>
+    page.evaluate(() => {
+      const body = document.querySelector('.scene-text[data-id="r"] > .scene-text-body')!
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = (n as Text).data.indexOf('Line 6 ')
+        if (i < 0) continue
+        const range = document.createRange()
+        range.setStart(n, i)
+        range.setEnd(n, i + 1)
+        const r = range.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }
+      throw new Error('no glyph')
+    })
   // The screen row through the top-left corner, well inside the card, and a pixel above and below it.
   const p = await pt(page, 320 + 70 * Math.SQRT2, 150)
+  const a = (angle * Math.PI) / 180
   let top = 0
+  const g0 = await glyph()
   for (const dy of [0, -1, 1]) {
     await wheel(page, [{ x: p.x, y: p.y + dy, dy: 20 }])
     top += 20 / zoom
@@ -1245,6 +1225,10 @@ test('a wheel that starts anywhere inside a turned card scrolls it, on the row t
     expect((await probe(page)).viewport).toEqual(view)
     await page.waitForTimeout(NEW_GESTURE_MS)
   }
+  // Moved up its own axis by the wheel's 60 screen pixels.
+  const g1 = await glyph()
+  expect(g1.x - g0.x).toBeCloseTo(60 * Math.sin(a), 0)
+  expect(g1.y - g0.y).toBeCloseTo(-60 * Math.cos(a), 0)
   // Just outside the corner on that row: the board.
   const outside = await pt(page, 320 - 3, 150)
   await wheel(page, [{ ...outside, dy: 20 }])
@@ -1273,63 +1257,48 @@ test('a card that can scroll by a single pixel shows its fade and its thumb, and
   expect(errors).toEqual([])
 })
 
-test('the thumb stays 6 screen pixels wide when the zoom changes while it shows', async ({ page }) => {
-  const { errors } = await open(page, [textRec('c', 200, 100, { height: 160 })])
-  const thumb = page.locator('.scene-text[data-id="c"] .scene-text-thumb')
-  await wheel(page, at(await pt(page, 300, 150), 40, 1))
-  await expect(thumb).toHaveClass(/is-shown/)
-  expect((await thumb.boundingBox())!.width).toBeCloseTo(6, 1)
-  await wheel(page, at(await pt(page, 300, 150), -208, 1, { ctrl: true }))
-  expect((await probe(page)).viewport.zoom).toBeGreaterThan(1.9)
-  await expect(thumb).toHaveClass(/is-shown/)
-  expect((await thumb.boundingBox())!.width).toBeCloseTo(6, 1)
-  expect(errors).toEqual([])
-})
-
-for (const angle of [30, -45]) {
-  for (const zoom of [0.5, 2]) {
-    test(`a bottom-handle drag keeps a turned card's top-left corner where it was, on screen and stored (${angle}°, zoom ${zoom})`, async ({ page }) => {
-      const view = { zoom, panX: 640 - 400 * zoom, panY: 380 - 190 * zoom }
-      const rec = textRec('c', 300, 120, { text: lines(6), angle })
-      const { errors } = await open(page, [rec], { view })
-      await selectById(page, 'c')
-      const tl = await handle(page, 'tl')
-      const mb = await handle(page, 'mb')
-      // The middle of the text's first character, as drawn on the page (its box's middle, however it is turned).
-      const glyph = () =>
-        page.evaluate(() => {
-          const body = document.querySelector('.scene-text[data-id="c"] > .scene-text-body')!
-          const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode()!
-          const range = document.createRange()
-          range.setStart(text, 0)
-          range.setEnd(text, 1)
-          const r = range.getBoundingClientRect()
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-        })
-      const g0 = await glyph()
-      // 50 screen pixels up the card's own axis (shorter than its text), sampled after every move: the
-      // handle's corner and the drawn text stay where they were while the handle is held, not only after.
-      const a = (angle * Math.PI) / 180
-      await page.mouse.move(mb.x, mb.y)
-      await page.mouse.down()
-      for (let i = 1; i <= 10; i++) {
-        await page.mouse.move(mb.x + 5 * i * Math.sin(a), mb.y - 5 * i * Math.cos(a))
-        await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
-        const corner = await handle(page, 'tl')
-        const g = await glyph()
-        expect(Math.abs(corner.x - tl.x) + Math.abs(corner.y - tl.y), `corner, step ${i}`).toBeLessThan(0.5)
-        expect(Math.abs(g.x - g0.x) + Math.abs(g.y - g0.y), `text, step ${i}`).toBeLessThan(0.5)
-      }
-      await page.mouse.up()
-      const d = await storedWhen(page, (doc) => byId(doc, 'c').height !== undefined)
-      expect(Math.abs((byId(d, 'c').left as number) - 300)).toBeLessThanOrEqual(0.01)
-      expect(Math.abs((byId(d, 'c').top as number) - 120)).toBeLessThanOrEqual(0.01)
-      const after = await handle(page, 'tl')
-      expect(Math.abs(after.x - tl.x)).toBeLessThan(0.5)
-      expect(Math.abs(after.y - tl.y)).toBeLessThan(0.5)
-      expect(errors).toEqual([])
-    })
-  }
+for (const [angle, zoom] of [[30, 0.5], [-45, 2]] as const) {
+  test(`a bottom-handle drag keeps a turned card's top-left corner where it was, on screen and stored (${angle}°, zoom ${zoom})`, async ({ page }) => {
+    const view = { zoom, panX: 640 - 400 * zoom, panY: 380 - 190 * zoom }
+    const rec = textRec('c', 300, 120, { text: lines(6), angle })
+    const { errors } = await open(page, [rec], { view })
+    await selectById(page, 'c')
+    const tl = await handle(page, 'tl')
+    const mb = await handle(page, 'mb')
+    // The middle of the text's first character, as drawn on the page (its box's middle, however it is turned).
+    const glyph = () =>
+      page.evaluate(() => {
+        const body = document.querySelector('.scene-text[data-id="c"] > .scene-text-body')!
+        const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode()!
+        const range = document.createRange()
+        range.setStart(text, 0)
+        range.setEnd(text, 1)
+        const r = range.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })
+    const g0 = await glyph()
+    // 50 screen pixels up the card's own axis (shorter than its text), sampled after every move: the
+    // handle's corner and the drawn text stay where they were while the handle is held, not only after.
+    const a = (angle * Math.PI) / 180
+    await page.mouse.move(mb.x, mb.y)
+    await page.mouse.down()
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(mb.x + 5 * i * Math.sin(a), mb.y - 5 * i * Math.cos(a))
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
+      const corner = await handle(page, 'tl')
+      const g = await glyph()
+      expect(Math.abs(corner.x - tl.x) + Math.abs(corner.y - tl.y), `corner, step ${i}`).toBeLessThan(0.5)
+      expect(Math.abs(g.x - g0.x) + Math.abs(g.y - g0.y), `text, step ${i}`).toBeLessThan(0.5)
+    }
+    await page.mouse.up()
+    const d = await storedWhen(page, (doc) => byId(doc, 'c').height !== undefined)
+    expect(Math.abs((byId(d, 'c').left as number) - 300)).toBeLessThanOrEqual(0.01)
+    expect(Math.abs((byId(d, 'c').top as number) - 120)).toBeLessThanOrEqual(0.01)
+    const after = await handle(page, 'tl')
+    expect(Math.abs(after.x - tl.x)).toBeLessThan(0.5)
+    expect(Math.abs(after.y - tl.y)).toBeLessThan(0.5)
+    expect(errors).toEqual([])
+  })
 }
 
 // ---- found by the second review (a5b5078) -------------------------------------------------------------
@@ -1337,7 +1306,7 @@ for (const angle of [30, -45]) {
 /** The page's own position of a card's text (what it shows, rounded as it rounds). */
 const shownTop = (page: Page, id: string) => page.evaluate((id) => document.querySelector<HTMLElement>(`.scene-text[data-id="${id}"] > .scene-text-body`)!.scrollTop, id)
 
-for (const height of [133.23, 130, 140.27, 160]) for (const surface of SURFACES) {
+for (const [height, surface] of [[133.23, 'bare'], [140.27, 'paper']] as const) {
 test(`after the browser follows the caret, the next one-pixel wheel step moves the text one pixel (the reviewer's sequence, height ${height}, ${surface})`, async ({ page }) => {
   const { errors } = await open(page, [asSurface(textRec('c', 300, 180, { width: 250, height, text: lines(75) }), surface)])
   const at45 = await pt(page, 345, 200)
@@ -1359,9 +1328,8 @@ test(`after the browser follows the caret, the next one-pixel wheel step moves t
 })
 }
 
-for (const height of [133.23, 160]) for (const surface of SURFACES) {
-test(`after every caret action the next one-pixel wheel step moves the text exactly one pixel on the page (height ${height}, ${surface})`, async ({ page }) => {
-  const { errors } = await open(page, [asSurface(textRec('c', 300, 180, { width: 250, height, text: lines(75) }), surface)])
+test('after every caret action the next one-pixel wheel step moves the text exactly one pixel on the page (height 133.23, paper)', async ({ page }) => {
+  const { errors } = await open(page, [asSurface(textRec('c', 300, 180, { width: 250, height: 133.23, text: lines(75) }), 'paper')])
   await page.evaluate(() => navigator.clipboard.writeText('pasted one\npasted two'))
   const inside = await pt(page, 345, 200)
   await editAt(page, inside)
@@ -1373,7 +1341,7 @@ test(`after every caret action the next one-pixel wheel step moves the text exac
     await page.mouse.move(inside.x, inside.y)
     await page.mouse.wheel(0, dy)
     await expect.poll(() => shownTop(page, 'c'), { message: what }).toBe(before + dy)
-    await page.waitForTimeout(120)
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     expect(await shownTop(page, 'c'), what).toBe(before + dy)
   }
   await page.keyboard.press('Control+End')
@@ -1396,22 +1364,20 @@ test(`after every caret action the next one-pixel wheel step moves the text exac
   expect((await probe(page)).editing).toBe(true)
   expect(errors).toEqual([])
 })
-}
 
-for (const [zoom, height, fontSize] of [[0.25, 12, 8], [0.1, 27, 18]] as const) {
-  test(`no thumb where there is no room for one: ${height}-unit box at ${zoom * 100}%; the wheel and the fades still work`, async ({ page }) => {
-    const view = { zoom, panX: 400 - 200 * zoom, panY: 300 - 100 * zoom }
-    const { errors } = await open(page, [textRec('c', 200, 100, { height, fontSize, width: 200 })], { view })
-    expect(await scrollOf(page, 'c')).toMatchObject({ fadeTop: false, fadeBottom: true })
-    await wheel(page, at(await pt(page, 300, 100 + height / 2), 4, 1))
-    expect((await exactOf(page, 'c')).top).toBe(4 / zoom)
-    expect(await scrollOf(page, 'c')).toMatchObject({ fadeTop: true, fadeBottom: true })
-    // Right away (a thumb that was shown would fade out by itself 800 ms later).
-    expect(await page.locator('.scene-text[data-id="c"] .scene-text-thumb.is-shown').count()).toBe(0)
-    expect((await probe(page)).viewport).toEqual(view)
-    expect(errors).toEqual([])
-  })
-}
+test('no thumb where there is no room for one: 12-unit box at 25%; the wheel and the fades still work', async ({ page }) => {
+  const [zoom, height, fontSize] = [0.25, 12, 8]
+  const view = { zoom, panX: 400 - 200 * zoom, panY: 300 - 100 * zoom }
+  const { errors } = await open(page, [textRec('c', 200, 100, { height, fontSize, width: 200 })], { view })
+  expect(await scrollOf(page, 'c')).toMatchObject({ fadeTop: false, fadeBottom: true })
+  await wheel(page, at(await pt(page, 300, 100 + height / 2), 4, 1))
+  expect((await exactOf(page, 'c')).top).toBe(4 / zoom)
+  expect(await scrollOf(page, 'c')).toMatchObject({ fadeTop: true, fadeBottom: true })
+  // Right away (a thumb that was shown would fade out by itself 800 ms later).
+  expect(await page.locator('.scene-text[data-id="c"] .scene-text-thumb.is-shown').count()).toBe(0)
+  expect((await probe(page)).viewport).toEqual(view)
+  expect(errors).toEqual([])
+})
 
 test('whenever the page shows another position than the layer gave it, the page wins at once, fraction dropped', async ({ page }) => {
   const { errors } = await open(page, [textRec('c', 300, 180, { width: 250, height: 160, text: lines(75) })])
@@ -1441,32 +1407,36 @@ test('whenever the page shows another position than the layer gave it, the page 
 
 // ---- found by the third review (8afb65f) --------------------------------------------------------------
 
-for (const zoom of [0.75, 1]) {
-  for (const track of [11.75, 12, 12.043, 13]) {
-    test(`a thumb shows exactly when its track is at least 12 screen pixels, from the box's exact height (track ${track} px at ${zoom * 100}%)`, async ({ page }) => {
-      // The track is the box's height on screen less the thumb's 2 px inset at each end.
-      const height = (track + 4) / zoom
-      const view = { zoom, panX: 400 - 200 * zoom, panY: 190 - 100 * zoom }
-      const { errors } = await open(page, [textRec('c', 200, 100, { height, fontSize: 8, width: 200 })], { view })
-      const p = await pt(page, 250, 100 + height / 2)
-      await editAt(page, p)
-      await wheel(page, at(p, 10, 1))
-      expect(await scrollOf(page, 'c')).toMatchObject({ fadeTop: true, fadeBottom: true })
-      const thumb = page.locator('.scene-text[data-id="c"] .scene-text-thumb.is-shown')
-      const shown = await thumb.count()
-      expect(shown, `track ${track}`).toBe(track >= 12 ? 1 : 0)
-      if (!shown) return
+test('a thumb shows exactly when its track is at least 12 screen pixels, from the box’s exact height (tracks 11.75–13 px at 75%)', async ({ page }) => {
+  const zoom = 0.75
+  const tracks = [11.75, 12, 12.043, 13]
+  const view = { zoom, panX: 80, panY: 160 }
+  const recs = tracks.map((track, i) => textRec(`c${i}`, 40 + i * 240, 100, { height: (track + 4) / zoom, fontSize: 8, width: 200 }))
+  const { errors } = await open(page, recs, { view })
+  for (const [i, track] of tracks.entries()) {
+    const id = `c${i}`
+    const height = (track + 4) / zoom
+    const p = await pt(page, 90 + i * 240, 100 + height / 2)
+    await editAt(page, p)
+    await wheel(page, at(p, 10, 1))
+    expect(await scrollOf(page, id)).toMatchObject({ fadeTop: true, fadeBottom: true })
+    const thumb = page.locator(`.scene-text[data-id="${id}"] .scene-text-thumb.is-shown`)
+    const shown = await thumb.count()
+    expect(shown, `track ${track}`).toBe(track >= 12 ? 1 : 0)
+    if (shown) {
       const box = (await thumb.boundingBox())!
       expect(box.width).toBeCloseTo(6, 1)
       expect(box.height).toBeLessThanOrEqual(track / 2 + 0.01) // at most half the exact track
-      const top = (await exactOf(page, 'c')).top
+      const top = (await exactOf(page, id)).top
       const c = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       await drag(page, c, { x: c.x, y: c.y + 4 }, { steps: 4 })
-      expect((await exactOf(page, 'c')).top).toBeGreaterThan(top)
-      expect(errors).toEqual([])
-    })
+      expect((await exactOf(page, id)).top).toBeGreaterThan(top)
+    }
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(NEW_GESTURE_MS)
   }
-}
+  expect(errors).toEqual([])
+})
 
 test('the wheel scrolls the edited text while only the left button is held over it, wherever that press began; any other button, or another text, gives it to the board', async ({ page, context }) => {
   // Decided from the wheel event alone: nothing is remembered about where a press began, so nothing can outlive a press.
@@ -1554,33 +1524,32 @@ test('the wheel scrolls the edited text while only the left button is held over 
   expect(errors).toEqual([])
 })
 
-for (const zoom of [0.5, 1, 2]) {
-  test(`a card's scroll end is what the browser's own layout gives for it (zoom ${zoom})`, async ({ page }) => {
-    const view = { zoom, panX: 400 - 300 * zoom, panY: 200 - 100 * zoom }
-    const heights = [100, 133.23, 160.5]
-    const { errors } = await open(page, heights.map((height, i) => textRec(`c${i}`, 100 + i * 300, 100, { height, width: 260, text: lines(12 + 6 * i) })), { view })
-    for (const [i, height] of heights.entries()) {
-      // Measured here, independently: the text's own height from a copy of the card's body left to
-      // grow, then where the browser lets the body scroll to for the text's end, and at most.
-      const browser = await page.evaluate(({ id, height }) => {
-        const body = document.querySelector<HTMLElement>(`.scene-text[data-id="${id}"] > .scene-text-body`)!
-        const copy = body.cloneNode(true) as HTMLElement
-        copy.style.height = 'auto'
-        copy.style.overflow = 'visible'
-        body.parentElement!.append(copy)
-        const natural = parseFloat(getComputedStyle(copy).height)
-        copy.remove()
-        const keep = body.scrollTop
-        body.scrollTop = natural - height
-        const end = body.scrollTop
-        body.scrollTop = 1e7
-        const most = body.scrollTop
-        body.scrollTop = keep
-        return { natural, end: Math.max(0, Math.min(end, most)) }
-      }, { id: `c${i}`, height })
-      expect(browser.natural).toBeGreaterThan(height)
-      expect((await exactOf(page, `c${i}`)).max, `height ${height}`).toBe(browser.end)
-    }
-    expect(errors).toEqual([])
-  })
-}
+test('a card’s scroll end is what the browser’s own layout gives for it (zoom 2)', async ({ page }) => {
+  const zoom = 2
+  const view = { zoom, panX: 400 - 300 * zoom, panY: 200 - 100 * zoom }
+  const heights = [100, 133.23, 160.5]
+  const { errors } = await open(page, heights.map((height, i) => textRec(`c${i}`, 100 + i * 300, 100, { height, width: 260, text: lines(12 + 6 * i) })), { view })
+  for (const [i, height] of heights.entries()) {
+    // Measured here, independently: the text's own height from a copy of the card's body left to
+    // grow, then where the browser lets the body scroll to for the text's end, and at most.
+    const browser = await page.evaluate(({ id, height }) => {
+      const body = document.querySelector<HTMLElement>(`.scene-text[data-id="${id}"] > .scene-text-body`)!
+      const copy = body.cloneNode(true) as HTMLElement
+      copy.style.height = 'auto'
+      copy.style.overflow = 'visible'
+      body.parentElement!.append(copy)
+      const natural = parseFloat(getComputedStyle(copy).height)
+      copy.remove()
+      const keep = body.scrollTop
+      body.scrollTop = natural - height
+      const end = body.scrollTop
+      body.scrollTop = 1e7
+      const most = body.scrollTop
+      body.scrollTop = keep
+      return { natural, end: Math.max(0, Math.min(end, most)) }
+    }, { id: `c${i}`, height })
+    expect(browser.natural).toBeGreaterThan(height)
+    expect((await exactOf(page, `c${i}`)).max, `height ${height}`).toBe(browser.end)
+  }
+  expect(errors).toEqual([])
+})

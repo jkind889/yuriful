@@ -1,5 +1,7 @@
-import { expect, test } from '@playwright/test'
-import { openApp, openBlank, redoButton, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { expect, test } from './fixtures.ts'
+import { quickBoardSaves, openApp, openBlank, redoButton, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const frame = { id: 'frame', name: 'Album art', left: 120, top: 100, width: 680, height: 430 }
 const image = {

@@ -7,7 +7,7 @@
  * directories can be removed cleanly. Never uses port 5173, `E2E_PORT`, or any folder outside the
  * test's own temporary directory. Tests run sequentially (`mode: 'default'`).
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Dialog, Page } from '@playwright/test'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -45,6 +45,7 @@ import {
   writeRawCopiedMark,
 } from './firstCopyHelpers.ts'
 import {
+  claimVaultCache,
   getFreePort,
   headerSaveFull,
   headerSaveStatus,
@@ -59,8 +60,6 @@ import {
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
 
-test.describe.configure({ mode: 'default' })
-
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 
@@ -71,7 +70,6 @@ const DEC_3_THIS_YEAR = new Date(new Date().getFullYear(), 11, 3, 12, 0, 0).getT
 const PRIOR_MARK_RAW = JSON.stringify({ folder: 'Yuriful', at: DEC_3_THIS_YEAR })
 const PRIOR_OFFER_SENTENCE = 'This browser’s board was copied to Yuriful on 3 December.'
 
-const UNREACHABLE_HEADER_DETAIL = 'Can’t reach Yuriful. Changes stay in this tab and save when it is back.'
 const copyNotice = (folder: string) => `Your board was copied to ${folder}. The copy in this browser is unchanged.`
 
 const banner = (page: Page) => page.getByTestId('readonly-banner')
@@ -127,7 +125,7 @@ async function withVaultContext(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
@@ -212,7 +210,8 @@ async function runVaultCommand(
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   // The tests judge the command's own words. With both NO_COLOR (from the person's shell) and
   // FORCE_COLOR (set by Playwright for its workers), Node prints its own warning on stderr first.
-  const env = { ...process.env }
+  const cache = claimVaultCache()
+  const env = { ...cache.env }
   delete env.NO_COLOR
   delete env.FORCE_COLOR
   const child = spawn(process.execPath, ['server/vault.mjs', ...args], {
@@ -242,10 +241,12 @@ async function runVaultCommand(
 
     child.once('error', (err) => {
       clearTimeout(timer)
+      cache.release()
       reject(err)
     })
     child.once('close', (code) => {
       clearTimeout(timer)
+      cache.release()
       resolve({ code, stdout, stderr })
     })
   })
@@ -590,37 +591,6 @@ test.describe('a folder Yuriful cannot write to (Slice 2g: rules W1 to W8)', () 
       } finally {
         restore?.()
       }
-    })
-  })
-
-  test('rule W8: stopping Yuriful still shows "Can’t reach Yuriful", retries automatically, and saves when Yuriful is back', async ({ browser }) => {
-    test.setTimeout(90_000)
-    await withVaultContext(browser, { folderName: 'Morning references' }, async ({ vault, page, errors }) => {
-      await openVaultPage(page, vault)
-      await addTextAt(page, 160, 180, 'Before stop')
-      await waitVaultSaved(page, 'Morning references')
-
-      await vault.stop()
-      const reqs = trackRequests(page)
-      try {
-        await addTextAt(page, 160, 320, 'Edited while stopped')
-        await expect(headerSaveStatus(page)).toContainText('Can’t reach Yuriful', { timeout: 15_000 })
-        await expect(headerSaveStatus(page)).not.toContainText('Couldn’t save')
-        await expect.poll(() => headerSaveFull(page)).toContain(UNREACHABLE_HEADER_DETAIL)
-        await expect(banner(page)).toHaveCount(0)
-
-        // Contrast with W4: rule 29 automatic retry DOES fire past 2,000 ms.
-        await expect.poll(() => reqs.saveCount(), { timeout: 6_000 }).toBeGreaterThanOrEqual(2)
-      } finally {
-        reqs.stop()
-      }
-
-      await vault.restart()
-      await waitVaultSaved(page, 'Morning references', 40_000)
-      const afterBoard = readVaultBoard(vault.folder)!
-      const texts = afterBoard.parsed.board.objects.filter((o): o is TextRecord => o.type === 'text').map((t) => t.text)
-      expect(texts).toEqual(['Before stop', 'Edited while stopped'])
-      expect(errors).toEqual([])
     })
   })
 

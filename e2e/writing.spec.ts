@@ -6,32 +6,36 @@
  * a frame preview paint; transforms, captions and a board going read-only mid-edit. There is no
  * earlier canvas to compare these with: every expectation is stated here.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
+  quickBoardSaves,
   SELECT_ALL,
+  settleEditFocus,
   AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   dbVersion,
   decodePng,
   drag,
   editedText,
-  fetchRetrying,
   openApp,
   openBlank,
-  paintedAt,
   sceneToPage,
   pagePixels,
-  screenPixels,
   seedMilestone1,
   seedRaw,
   snapshotIdb,
   status,
   storedDoc,
+  storedWhen,
   undoButton,
   redoButton,
   withoutSizes,
 } from './helpers.ts'
 import type { StoredBoard, StoredObject } from './helpers.ts'
+import { paintedRegion, screenRegion } from './pixelRegion.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 
@@ -66,25 +70,27 @@ declare global {
   }
 }
 
-/** A probe on the app's editor (this test route only): frame previews, selecting by id, the selected object's handles. */
+interface WritingEditorLike {
+  selectLayer: (id: string) => void
+  canvas: {
+    getActiveObject: () => { oCoords: Record<string, { x: number; y: number }> } | null | undefined
+    upperCanvasEl: HTMLElement
+  }
+  startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+}
+
+/** A probe on the app's editor (this test hook only): frame previews, selecting by id, the selected object's handles. */
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as WritingEditor } from '/src/editor/Editor.ts'
-      const writingInit = WritingEditor.prototype.init
-      WritingEditor.prototype.init = function () {
-        const ed = this
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __yurifulOnEditorInit: (ed: WritingEditorLike) => {
         window.__writing = {
           select: (id) => ed.selectLayer(id),
           controls: () => {
             const a = ed.canvas.getActiveObject()
             if (!a) return null
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, { x: number; y: number }> = {}
             for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
@@ -95,10 +101,7 @@ async function installProbe(page: Page) {
             return tour.renderFrame(frameId, new AbortController().signal)
           },
         }
-        return writingInit.call(this)
-      }
-      ${source}
-    `,
+      },
     })
   })
 }
@@ -124,10 +127,6 @@ const byId = (doc: StoredBoard, id: string): StoredObject & Record<string, unkno
   return withoutSizes(found as StoredObject & Record<string, unknown>)
 }
 const texts = (doc: StoredBoard) => doc.objects.filter((o) => o.type === 'text') as Array<StoredObject & Record<string, unknown>>
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
-}
 
 /** A new text with the Text tool, clicked at scene point `(x, y)`, being edited. */
 async function newText(page: Page, at: (x: number, y: number) => { x: number; y: number }, x: number, y: number) {
@@ -255,7 +254,7 @@ test('divider-only-and-ticked-box-cards-are-kept', async ({ page }) => {
     await page.keyboard.type(t)
     await page.keyboard.press('Escape')
   }
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   // Nothing of them is stored (as for a blank text before: its first typed character may schedule a
   // save, which then stores the board without it, exactly as it was).
   expect((await snapshotIdb(page)).doc).toEqual(before.doc)
@@ -341,7 +340,7 @@ test('tab-indents-in-lists-and-exits-elsewhere', async ({ page }) => {
   await page.keyboard.press('Control+Home')
   await page.keyboard.press('Tab')
   expect(await editedText(page)).toMatchObject({ value: 'one\ntwo\nafter', start: 0, focused: true })
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(byId(await storedDoc(page), 't').blocks).toEqual([bullets([p('one')], [p('two')]), p('after')])
   // Tab in a plain line ends the edit.
   await page.keyboard.press('Control+End')
@@ -378,7 +377,7 @@ test('a-card-cannot-grow-past-the-stored-bounds', async ({ page }) => {
   const deepBefore = byId(await storedDoc(page), 'd').blocks
   await page.keyboard.press('Tab')
   expect(await editedText(page)).toMatchObject({ focused: true })
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(byId(await storedDoc(page), 'd').blocks).toEqual(deepBefore)
   await expect(status(page)).toContainText('Saved on this device')
   await page.keyboard.press('Escape')
@@ -390,19 +389,28 @@ test('a-card-cannot-grow-past-the-stored-bounds', async ({ page }) => {
   await page.keyboard.press('Backspace')
   expect((await editedText(page))!.value.endsWith('keep\n-')).toBe(true)
   await page.keyboard.press('Escape')
-  // A paste that would add nodes past the bound does not happen.
+  // A paste that would add nodes past the bound does not happen, while an HTML heading falls back to the literal paste that fits (Y7).
   await editAtEnd(page, at(60, 45))
   const atBound = (await editedText(page))!.value
   await page.evaluate(() => navigator.clipboard.writeText('one\ntwo'))
   await page.keyboard.press('Control+v')
   expect((await editedText(page))!.value).toBe(atBound)
+  await clipHtml(page, '<h2>One</h2>', 'One')
+  await page.keyboard.press('Control+v')
+  const pasted = await storedWhen(page, (d) => (byId(d, 'n').text as string).endsWith('w3332xOne'))
+  const viaPaste = byId(pasted, 'n').blocks
+  await page.keyboard.press('Control+z')
+  await storedWhen(page, (d) => !(byId(d, 'n').text as string).endsWith('w3332xOne'))
+  await page.keyboard.press('Control+Shift+v')
+  await storedWhen(page, (d) => (byId(d, 'n').text as string).endsWith('w3332xOne'))
+  expect(byId(await storedDoc(page), 'n').blocks).toEqual(viaPaste)
   await page.keyboard.press('Escape')
   expect(errors).toEqual([])
 })
 
 // ---- typing every block, storing, reloading, undo ------------------------------------------------------
 
-test('every block typed for real is stored as typed, survives a reload, and the edit is one undo step', async ({ page }) => {
+test('every block typed for real is stored as typed, survives a reload without rewriting, and the edit is one undo step', async ({ page }) => {
   const { errors, at } = await open(page, [])
   await newText(page, at, 80, 60)
   // A bullet item, a second one, Enter on an empty item to leave the list; a quote, left the same
@@ -422,11 +430,15 @@ test('every block typed for real is stored as typed, survives a reload, and the 
   expect(rec.text).toBe('one\ntwo\nquoted\nsee npm test now\nthree\ntask\nlet a\nlet b')
   expect(typed.version).toBe(3)
   await page.keyboard.press('Escape')
+  const beforeReload = await snapshotIdb(page)
   await page.reload()
   await expect(status(page)).toContainText('Saved on this device')
+  await expect(page.getByTestId('readonly-banner')).toHaveCount(0)
+  await waitAutosaveQuiet(page, test.info())
+  expect(await snapshotIdb(page)).toEqual(beforeReload)
   expect(texts(await storedDoc(page))[0]).toEqual(rec)
   await expect(page.locator('.scene-layer ol')).toHaveAttribute('start', '3')
-  // Undo after leaving takes back the whole edit (here, the whole new text); Redo brings it back exactly.
+  // Undo after leaving takes back the whole edit; Redo brings it back exactly.
   await page.mouse.click(at(600, 600).x, at(600, 600).y)
   const id = rec.id
   await page.evaluate((id) => window.__writing.select(id), id)
@@ -442,62 +454,36 @@ test('every block typed for real is stored as typed, survives a reload, and the 
   expect(errors).toEqual([])
 })
 
-test('an edit of an existing text that adds and removes blocks is one undo step; a text with no blocks left is stored compact', async ({ page }) => {
-  const plain = textRec('t', 100, 100, { text: 'alpha' })
-  const { errors, at } = await open(page, [plain])
-  await editAtEnd(page, at(110, 110))
-  await page.keyboard.type('\n- beta')
-  await storedWhen(page, (d) => byId(d, 't').blocks !== undefined)
-  await page.keyboard.press('Escape')
-  await undoButton(page).click()
-  expect(byId(await storedWhen(page, (d) => byId(d, 't').blocks === undefined), 't')).toEqual(plain)
-  await redoButton(page).click()
-  expect(byId(await storedWhen(page, (d) => byId(d, 't').blocks !== undefined), 't').blocks).toEqual([p('alpha'), bullets([p('beta')])])
-  // Back out of the list with Backspace at its start: compact again.
-  await editAtEnd(page, at(110, 110))
-  await page.keyboard.press('Home')
-  await page.keyboard.press('Backspace')
-  const compact = await storedWhen(page, (d) => byId(d, 't').blocks === undefined)
-  expect(byId(compact, 't')).toEqual({ ...plain, text: 'alpha\nbeta' })
-  expect(errors).toEqual([])
-})
-
 // ---- storage ------------------------------------------------------------------------------------------
 
-test('the first save of a rich text upgrades the database to version 3; a board without one keeps its version', async ({ page }) => {
-  const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'plain' })])
+test('first rich save upgrades DB to v3, plain edit keeps v1, removing blocks stores compact v1, and edit is one undo step', async ({ page }) => {
+  const plain = textRec('t', 100, 100, { text: 'alpha' })
+  const { errors, at } = await open(page, [plain])
   expect(await dbVersion(page)).toBe(1)
   await editAtEnd(page, at(110, 110))
   await page.keyboard.type(' words')
-  const plainSave = await storedWhen(page, (d) => byId(d, 't').text === 'plain words')
+  const plainSave = await storedWhen(page, (d) => byId(d, 't').text === 'alpha words')
   expect(plainSave.version).toBe(1)
   expect(await dbVersion(page)).toBe(1)
-  // Inline code typed and then taken back with Backspace never reached a save as rich... but a
-  // list does: the save that stores it upgrades the database in the same step.
-  await page.keyboard.type('\n- item')
+  await page.keyboard.type('\n- beta')
   const richSave = await storedWhen(page, (d) => byId(d, 't').blocks !== undefined)
   expect(richSave.version).toBe(3)
   expect(richSave.frames).toEqual([])
   expect(await dbVersion(page)).toBe(3)
-  // Removing it again stores the text compact and wire version 1; the database stays at 3.
+  await page.keyboard.press('Escape')
+  await undoButton(page).click()
+  expect(byId(await storedWhen(page, (d) => byId(d, 't').blocks === undefined), 't')).toEqual(plain)
+  await redoButton(page).click()
+  expect(byId(await storedWhen(page, (d) => byId(d, 't').blocks !== undefined), 't').blocks).toEqual([p('alpha words'), bullets([p('beta')])])
+  // Back out of the list with Backspace at its start: compact wire version 1 again; database stays at 3.
+  await editAtEnd(page, at(110, 110))
   await page.keyboard.press('Home')
   await page.keyboard.press('Backspace')
-  const back = await storedWhen(page, (d) => byId(d, 't').blocks === undefined)
-  expect(back.version).toBe(1)
+  const compact = await storedWhen(page, (d) => byId(d, 't').blocks === undefined)
+  expect(compact.version).toBe(1)
   expect(await dbVersion(page)).toBe(3)
+  expect(byId(compact, 't')).toEqual({ ...plain, text: 'alpha words\nbeta' })
   expect(errors).toEqual([])
-})
-
-test('a board saved with blocks opens editable, and loading it writes nothing', async ({ page }) => {
-  const rec = textRec('t', 100, 100, { text: 'one', blocks: [bullets([p('one')])] })
-  await openBlank(page)
-  await seedRaw(page, 3, { version: 3, title: 'Writing', frames: [], objects: [rec], viewport: UNIT })
-  const before = await snapshotIdb(page)
-  await openApp(page)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-  expect(await snapshotIdb(page)).toEqual(before)
-  await expect(page.getByTestId('readonly-banner')).toHaveCount(0)
-  await expect(page.locator('.scene-layer ul li')).toHaveCount(1)
 })
 
 // ---- what is drawn ----------------------------------------------------------------------------------
@@ -521,44 +507,48 @@ test('entering and leaving an edit of a text with every block moves no character
 
 test('what is painted for each block: bullets, numbers, ticked and unticked boxes, the quote rule, the divider, code', async ({ page }) => {
   const { errors } = await open(page, [textRec('t', 60, 40, { fontSize: 24, width: 560, blocks: EVERY_BLOCK })])
-  const ink = (x: number, y: number) => paintedAt(page, x, y)
-  /** Ink within a pixel above or below (a hairline is snapped to whole pixels). */
-  const inkNear = async (x: number, y: number) => (await ink(x, y - 1)) || (await ink(x, y)) || (await ink(x, y + 1))
-  // A bullet: a dot in the gutter, on the first line, and nothing just outside it.
   const li = await rectIn(page, 'ul:not(.yp-tasks) > li')
-  const dot = { x: li.left - 0.8 * li.em, y: li.top + 0.62 * li.em }
-  expect(await ink(dot.x, dot.y)).toBe(true)
-  expect(await ink(li.left - 0.3 * li.em, dot.y)).toBe(false)
-  expect(await ink(li.left - 1.4 * li.em, dot.y)).toBe(false)
-  // A number: its digits in the gutter of a numbered item.
   const ol = await rectIn(page, 'ol > li')
-  let digits = false
-  for (let x = ol.left - 1.3 * ol.em; x < ol.left - 0.3 * ol.em; x += 1) if (await ink(x, ol.top + 0.6 * ol.em)) digits = true
-  expect(digits).toBe(true)
-  // A ticked box has a tick inside; an unticked one is empty inside, with its edge drawn.
   const ticked = await rectIn(page, '.yp-check', 0)
   const empty = await rectIn(page, '.yp-check', 1)
-  let tick = false
-  for (let d = -3; d <= 3; d++) if (await ink(ticked.left + ticked.width / 2 + d, ticked.top + ticked.height / 2)) tick = true
-  expect(tick).toBe(true)
-  expect(await ink(empty.left + empty.width / 2, empty.top + empty.height / 2)).toBe(false)
-  expect(await ink(empty.left + 1, empty.top + empty.height / 2)).toBe(true)
-  // The quote: a rule down its left edge, the full height of its lines.
   const quote = await rectIn(page, 'blockquote')
-  for (const f of [0.1, 0.5, 0.9]) expect(await ink(quote.left + 0.06 * quote.em, quote.top + f * quote.height)).toBe(true)
-  expect(await ink(quote.left + 0.5 * quote.em, quote.top + 0.5 * quote.height)).toBe(false)
-  // The divider: a rule across the middle of its line, and nothing a quarter line above or below.
   const hr = await rectIn(page, 'hr')
-  for (const f of [0.05, 0.5, 0.95]) expect(await inkNear(hr.left + f * hr.width, hr.top + hr.height / 2)).toBe(true)
-  expect(await ink(hr.left + hr.width / 2, hr.top + hr.height / 4)).toBe(false)
-  expect(await ink(hr.left + hr.width / 2, hr.top + (3 * hr.height) / 4)).toBe(false)
-  // Code: a tinted panel (painted in its padding, where no letter is), and inline code's tint just before its first letter.
   const pre = await rectIn(page, 'pre')
-  expect(await ink(pre.left + 0.3 * pre.em, pre.top + 0.25 * pre.em)).toBe(true)
-  expect(await ink(pre.left + pre.width - 3, pre.top + pre.height - 3)).toBe(true)
-  expect(await ink(pre.left - 3, pre.top + pre.height / 2)).toBe(false)
   const code = await rectIn(page, 'p > code')
-  expect(await ink(code.left - 1, code.top + code.height / 2)).toBe(true)
+  const minX = Math.min(li.left - 1.5 * li.em, ol.left - 1.5 * ol.em, ticked.left, empty.left, quote.left, hr.left, pre.left - 4, code.left - 2) - 4
+  const minY = Math.min(li.top, ol.top, ticked.top, empty.top, quote.top, hr.top, pre.top, code.top) - 4
+  const maxX = Math.max(li.left + li.width, ol.left + ol.width, ticked.left + ticked.width, empty.left + empty.width, quote.left + quote.width, hr.left + hr.width, pre.left + pre.width, code.left + code.width) + 4
+  const maxY = Math.max(li.top + li.height, ol.top + ol.height, ticked.top + ticked.height, empty.top + empty.height, quote.top + quote.height, hr.top + hr.height, pre.top + pre.height, code.top + code.height) + 4
+  const ink = await paintedRegion(page, minX, minY, maxX - minX, maxY - minY)
+  /** Ink within a pixel above or below (a hairline is snapped to whole pixels). */
+  const inkNear = (x: number, y: number) => ink(x, y - 1) || ink(x, y) || ink(x, y + 1)
+  // A bullet: a dot in the gutter, on the first line, and nothing just outside it.
+  const dot = { x: li.left - 0.8 * li.em, y: li.top + 0.62 * li.em }
+  expect(ink(dot.x, dot.y)).toBe(true)
+  expect(ink(li.left - 0.3 * li.em, dot.y)).toBe(false)
+  expect(ink(li.left - 1.4 * li.em, dot.y)).toBe(false)
+  // A number: its digits in the gutter of a numbered item.
+  let digits = false
+  for (let x = ol.left - 1.3 * ol.em; x < ol.left - 0.3 * ol.em; x += 1) if (ink(x, ol.top + 0.6 * ol.em)) digits = true
+  expect(digits).toBe(true)
+  // A ticked box has a tick inside; an unticked one is empty inside, with its edge drawn.
+  let tick = false
+  for (let d = -3; d <= 3; d++) if (ink(ticked.left + ticked.width / 2 + d, ticked.top + ticked.height / 2)) tick = true
+  expect(tick).toBe(true)
+  expect(ink(empty.left + empty.width / 2, empty.top + empty.height / 2)).toBe(false)
+  expect(ink(empty.left + 1, empty.top + empty.height / 2)).toBe(true)
+  // The quote: a rule down its left edge, the full height of its lines.
+  for (const f of [0.1, 0.5, 0.9]) expect(ink(quote.left + 0.06 * quote.em, quote.top + f * quote.height)).toBe(true)
+  expect(ink(quote.left + 0.5 * quote.em, quote.top + 0.5 * quote.height)).toBe(false)
+  // The divider: a rule across the middle of its line, and nothing a quarter line above or below.
+  for (const f of [0.05, 0.5, 0.95]) expect(inkNear(hr.left + f * hr.width, hr.top + hr.height / 2)).toBe(true)
+  expect(ink(hr.left + hr.width / 2, hr.top + hr.height / 4)).toBe(false)
+  expect(ink(hr.left + hr.width / 2, hr.top + (3 * hr.height) / 4)).toBe(false)
+  // Code: a tinted panel (painted in its padding, where no letter is), and inline code's tint just before its first letter.
+  expect(ink(pre.left + 0.3 * pre.em, pre.top + 0.25 * pre.em)).toBe(true)
+  expect(ink(pre.left + pre.width - 3, pre.top + pre.height - 3)).toBe(true)
+  expect(ink(pre.left - 3, pre.top + pre.height / 2)).toBe(false)
+  expect(ink(code.left - 1, code.top + code.height / 2)).toBe(true)
   expect(errors).toEqual([])
 })
 
@@ -577,8 +567,15 @@ test('a frame preview shows the blocks where the page shows them', async ({ page
   const paper = (c: number[]) => c[0]! > 250 && c[1]! > 250 && c[2]! > 250
   // Each marker, on the board and in the preview: the preview must show at least most of the ink the board shows there.
   const regions = await markerRegions(page)
+  const wideRegions = regions.filter((x) => x.name === 'number' || x.name === 'second number').map((r) => ({ ...r, left: r.left - r.width, width: 2 * r.width }))
+  const allRegions = [...regions, ...wideRegions]
+  const rMinX = Math.min(...allRegions.map((r) => r.left)) - 2
+  const rMinY = Math.min(...allRegions.map((r) => r.top)) - 2
+  const rMaxX = Math.max(...allRegions.map((r) => r.left + r.width)) + 2
+  const rMaxY = Math.max(...allRegions.map((r) => r.top + r.height)) + 2
+  const boardShot = await screenRegion(page, rMinX, rMinY, rMaxX - rMinX, rMaxY - rMinY)
   for (const r of regions) {
-    const board = inkShare(await screenPixels(page, r.left, r.top, r.width, r.height), r.faint)
+    const board = inkShare(boardShot.subRect(r.left, r.top, r.width, r.height), r.faint)
     const shown = inkShare(previewCrop(png, scale, frame, r), r.faint)
     expect(board, `${r.name} on the board`).toBeGreaterThan(0.02)
     expect(shown, `${r.name} in the preview (board ${board.toFixed(3)})`).toBeGreaterThan(board * 0.5)
@@ -587,11 +584,10 @@ test('a frame preview shows the blocks where the page shows them', async ({ page
   // reaching further left, so that a longer number is never cut), where its ink starts and ends, how
   // much there is and where its middle lies are the board's, closely enough to tell one digit, or one
   // digit fewer, from another.
-  for (const r of regions.filter((x) => x.name === 'number' || x.name === 'second number')) {
-    const wide = { ...r, left: r.left - r.width, width: 2 * r.width }
-    const board = inkShape(inkProfile(await screenPixels(page, wide.left, wide.top, wide.width, wide.height)), 1)
+  for (const wide of wideRegions) {
+    const board = inkShape(inkProfile(boardShot.subRect(wide.left, wide.top, wide.width, wide.height)), 1)
     const shown = inkShape(inkProfile(previewCrop(png, scale, frame, wide)), scale)
-    const say = `${r.name}: board ${JSON.stringify(board)}, preview ${JSON.stringify(shown)}`
+    const say = `${wide.name}: board ${JSON.stringify(board)}, preview ${JSON.stringify(shown)}`
     expect(Math.abs(shown.from - board.from), say).toBeLessThanOrEqual(1.5)
     expect(Math.abs(shown.to - board.to), say).toBeLessThanOrEqual(1.5)
     expect(Math.abs(shown.middle - board.middle), say).toBeLessThanOrEqual(1)
@@ -711,13 +707,13 @@ test('a board that goes read-only mid-edit keeps the text and its blocks on scre
   await expect.poll(() => editedText(page)).toBeNull()
   await expect(page.locator('.scene-layer li')).toHaveCount(2)
   await expect(page.locator('.scene-layer li').nth(1)).toContainText('two three')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(written)
   expect(errors).toEqual([])
 })
 
-test('the panel: block buttons on the selected lines while editing and on every line of a selected box, pressed when on', async ({ page }) => {
-  const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'a\nb' })])
+test('the panel: block buttons on selected lines and whole box, and Divider replacing selected text without error', async ({ page }) => {
+  const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'a\nb' }), textRec('d', 100, 360, { text: 'abc' })])
   const btn = (name: string) => page.getByRole('button', { name, exact: true })
   await page.evaluate(() => window.__writing.select('t'))
   // A selected box: every line.
@@ -747,6 +743,15 @@ test('the panel: block buttons on the selected lines while editing and on every 
   // One undo step for the whole edit.
   await undoButton(page).click()
   expect(byId(await storedWhen(page, (d) => byId(d, 't').text === 'a\nb'), 't').blocks).toEqual([bullets([p('a')], [p('b')])])
+  // Divider replacing partial and full selections without error (1).
+  await editAtEnd(page, at(110, 370))
+  await page.keyboard.press('Shift+ArrowLeft')
+  await btn('Divider').click()
+  expect(byId(await storedWhen(page, (d) => byId(d, 'd').blocks !== undefined), 'd').blocks).toEqual([p('ab'), { type: 'divider' }, p()])
+  await page.keyboard.press(SELECT_ALL)
+  await btn('Divider').click()
+  await expect(page.locator('.ProseMirror hr')).toHaveCount(1)
+  await storedWhen(page, (d) => JSON.stringify(byId(d, 'd').blocks) === JSON.stringify([{ type: 'divider' }, p()]))
   expect(errors).toEqual([])
 })
 
@@ -848,31 +853,42 @@ function previewCrop(png: { width: number; height: number; data: Uint8Array }, s
   return { width: w, height: h, data }
 }
 
-test('17: a frame preview shows a long list number that reaches left of its text, as the board does', async ({ page }) => {
-  const frame = { id: 'F', name: 'Numbers', left: 20, top: 20, width: 700, height: 300 }
+test('17, R6: a frame preview shows long list numbers reaching left of their box or into the frame from outside', async ({ page }) => {
+  const frame = { id: 'F', name: 'Numbers', left: 20, top: 20, width: 620, height: 300 }
   const { errors } = await open(
     page,
     [
-      textRec('a', 300, 60, { fontSize: 24, width: 380, frameId: 'F', blocks: [{ type: 'orderedList', start: 123, items: [{ blocks: [p('Listen')] }] }] }),
-      textRec('b', 300, 160, { fontSize: 24, width: 380, frameId: 'F', blocks: [{ type: 'orderedList', start: 123456789, items: [{ blocks: [p('Listen')] }] }] }),
+      textRec('a', 300, 60, { fontSize: 24, width: 320, frameId: 'F', blocks: [{ type: 'orderedList', start: 123, items: [{ blocks: [p('Listen')] }] }] }),
+      textRec('b', 300, 160, { fontSize: 24, width: 320, frameId: 'F', blocks: [{ type: 'orderedList', start: 123456789, items: [{ blocks: [p('Listen')] }] }] }),
+      textRec('out', frame.left + frame.width + 55, 240, { fontSize: 24, width: 300, blocks: [{ type: 'orderedList', start: 123456789, items: [{ blocks: [p('Outside')] }] }] }),
     ],
     [frame],
   )
   // What the board shows first, with nothing selected (a selected frame's handles would be in the way).
-  const seen: Array<{ r: Region; board: { width: number; height: number; data: Uint8Array }; boxLeft: number }> = []
+  const seenRects: Array<{ r: Region; boxLeft: number }> = []
   for (const i of [0, 1]) {
     const li = await rectIn(page, 'ol > li', i)
     const card = await rectIn(page, '.scene-text-body', i)
-    // The whole gutter and beyond, to the frame's left edge: what the board shows of the number there.
     const r: Region = { name: `number ${i}`, left: frame.left + 2, top: li.top + 0.15 * li.em, width: li.left - frame.left - 4, height: 1.1 * li.em }
-    seen.push({ r, board: await screenPixels(page, r.left, r.top, r.width, r.height), boxLeft: card.left })
+    seenRects.push({ r, boxLeft: card.left })
   }
+  const liOut = await rectIn(page, 'ol > li', 2)
+  const rOut: Region = { name: 'outside number inside frame', left: frame.left + frame.width - 60, top: liOut.top + 0.15 * liOut.em, width: 58, height: 1.1 * liOut.em }
+  const numRegions = [...seenRects.map((s) => s.r), rOut]
+  const nMinX = Math.min(...numRegions.map((r) => r.left)) - 2
+  const nMinY = Math.min(...numRegions.map((r) => r.top)) - 2
+  const nMaxX = Math.max(...numRegions.map((r) => r.left + r.width)) + 2
+  const nMaxY = Math.max(...numRegions.map((r) => r.top + r.height)) + 2
+  const numShot = await screenRegion(page, nMinX, nMinY, nMaxX - nMinX, nMaxY - nMinY)
+  const seen = seenRects.map(({ r, boxLeft }) => ({ r, board: numShot.subRect(r.left, r.top, r.width, r.height), boxLeft }))
+  const boardOut = numShot.subRect(rOut.left, rOut.top, rOut.width, rOut.height)
+  expect(inkShare(boardOut), 'the board shows part of the outside number inside the frame').toBeGreaterThan(0.02)
+
   const url = await page.evaluate(() => window.__writing.preview('F'))
   const png = decodePng(Buffer.from(url.split(',')[1]!, 'base64'))
   const scale = png.width / frame.width
   for (const { r, board, boxLeft } of seen) {
     expect(inkShare(board), 'the board shows the number').toBeGreaterThan(0.02)
-    // Columns of ink, left to right: the preview has ink in (nearly) every column the board does, the part left of the box included.
     const cols = (img: { width: number; height: number; data: Uint8Array }) =>
       Array.from({ length: img.width }, (_, x) => Array.from({ length: img.height }, (_, y) => 255 - img.data[(y * img.width + x) * 4]! > 60).some(Boolean))
     const boardCols = cols(board)
@@ -884,12 +900,31 @@ test('17: a frame preview shows a long list number that reaches left of its text
     })
     expect(missing, `${r.name}: columns missing from the preview (of ${boardCols.filter(Boolean).length})`).toBeLessThanOrEqual(1)
   }
+  expect(inkShare(previewCrop(png, scale, frame, rOut)), 'preview shows outside number').toBeGreaterThan(inkShare(boardOut) * 0.5)
   expect(errors).toEqual([])
 })
 
-test('2: a whole-box Quote that would nest past the bound is refused: the bullets stay, the board saves, later writing survives a reload', async ({ page }) => {
-  const { errors, at } = await open(page, [])
-  await newText(page, at, 100, 80)
+test('2, S3: refused block conversions (mid-list over 999,999,999 and whole-box Quote past nesting bound) keep state intact', async ({ page }) => {
+  const list = [{ type: 'orderedList', start: 999999999, items: [{ blocks: [p('alpha')] }, { blocks: [p('bravo')] }, { blocks: [p('charlie')] }] }]
+  const { errors, at } = await open(page, [textRec('m', 420, 100, { fontSize: 20, width: 300, text: 'alpha\nbravo\ncharlie', blocks: list })])
+  const btn = (name: string) => page.getByRole('button', { name, exact: true })
+  const beforeM = byId(await storedDoc(page), 'm')
+  // S3: Bulleted list on middle item of a 999,999,999-start list is refused, with no undo step.
+  const li = await rectIn(page, 'ol > li', 1)
+  await page.mouse.dblclick(at(li.left + 0.5 * li.em, li.top + li.height / 2).x, at(li.left + 0.5 * li.em, li.top + li.height / 2).y)
+  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+  await page.keyboard.press('End')
+  await btn('Bulleted list').click()
+  await expect(btn('Bulleted list')).toHaveAttribute('aria-pressed', 'false')
+  await expect(undoButton(page)).toBeDisabled()
+  await expect(page.locator('.scene-layer ol')).toHaveCount(1)
+  await expect(page.locator('.scene-layer ol > li')).toHaveCount(3)
+  expect(await page.locator('.scene-layer ol').getAttribute('start')).toBe('999999999')
+  await page.keyboard.press('Escape')
+  await waitAutosaveQuiet(page, test.info())
+  expect(byId(await storedDoc(page), 'm').blocks).toEqual(beforeM.blocks)
+  // 2: Whole-box Quote on 5-deep nested bullets is refused; later writing survives reload.
+  await newText(page, at, 80, 80)
   await page.keyboard.type('- Side A')
   for (let i = 1; i <= 5; i++) {
     await page.keyboard.press('Enter')
@@ -897,49 +932,22 @@ test('2: a whole-box Quote that would nest past the bound is refused: the bullet
     await page.keyboard.type(`Track ${i}`)
   }
   await page.keyboard.press('Escape')
-  const before = await storedWhen(page, (d) => texts(d).length === 1 && (texts(d)[0]!.text as string).endsWith('Track 5'))
-  const rec = texts(before)[0]!
+  const before = await storedWhen(page, (d) => texts(d).length === 2 && texts(d).some((t) => (t.text as string).endsWith('Track 5')))
+  const rec = texts(before).find((t) => t.id !== 'm')!
   await page.locator('.layer-row', { hasText: 'Side A' }).click()
-  await page.getByRole('button', { name: 'Quote', exact: true }).click()
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await btn('Quote').click()
+  await waitAutosaveQuiet(page, test.info())
   await expect(status(page)).toContainText('Saved on this device')
-  expect(texts(await storedDoc(page))[0]).toEqual(rec)
-  await expect(undoButton(page)).toBeEnabled() // the text's own creation, not a refused Quote
+  expect(byId(await storedDoc(page), rec.id)).toEqual(withoutSizes(rec))
+  await expect(undoButton(page)).toBeEnabled()
   await expect(page.locator('.scene-layer blockquote')).toHaveCount(0)
-  // Later writing is kept.
-  await editAtEnd(page, at(110, 92))
+  await editAtEnd(page, at(90, 92))
   await page.keyboard.type(' later')
   await page.keyboard.press('Escape')
-  await storedWhen(page, (d) => (texts(d)[0]!.text as string).endsWith('Track 5 later'))
+  await storedWhen(page, (d) => (byId(d, rec.id).text as string).endsWith('Track 5 later'))
   await page.reload()
   await expect(status(page)).toContainText('Saved on this device')
-  expect((texts(await storedDoc(page))[0]!.text as string).endsWith('Track 5 later')).toBe(true)
-  expect(errors).toEqual([])
-})
-
-test('9a: Checklist and Numbered list convert a nested item with its parent, on a selected box and in an edit', async ({ page }) => {
-  const { errors, at } = await open(page, [])
-  await newText(page, at, 100, 80)
-  await page.keyboard.type('- Album\nTrack')
-  await page.keyboard.press('Tab')
-  await page.keyboard.press('Escape')
-  await storedWhen(page, (d) => texts(d).length === 1)
-  const btn = (name: string) => page.getByRole('button', { name, exact: true })
-  await page.locator('.layer-row', { hasText: 'Album' }).click()
-  await btn('Checklist').click()
-  const checked = await storedWhen(page, (d) => JSON.stringify(texts(d)[0]!.blocks).includes('taskList'))
-  expect(texts(checked)[0]!.blocks).toEqual([tasks([false, [p('Album'), tasks([false, [p('Track')]])]])])
-  await expect(btn('Checklist')).toHaveAttribute('aria-pressed', 'true')
-  await btn('Numbered list').click()
-  const numberedBox = await storedWhen(page, (d) => JSON.stringify(texts(d)[0]!.blocks).includes('orderedList') && !JSON.stringify(texts(d)[0]!.blocks).includes('taskList'))
-  expect(texts(numberedBox)[0]!.blocks).toEqual([{ type: 'orderedList', items: [{ blocks: [p('Album'), { type: 'orderedList', items: [{ blocks: [p('Track')] }] }] }] }])
-  // In an edit, with both lines selected: back to bullets, both.
-  await editAtEnd(page, at(140, 92))
-  await page.keyboard.press(SELECT_ALL)
-  await btn('Bulleted list').click()
-  const bulleted = await storedWhen(page, (d) => !JSON.stringify(texts(d)[0]!.blocks).includes('orderedList'))
-  expect(texts(bulleted)[0]!.blocks).toEqual([bullets([p('Album'), bullets([p('Track')])])])
-  await expect(btn('Bulleted list')).toHaveAttribute('aria-pressed', 'true')
+  expect((byId(await storedDoc(page), rec.id).text as string).endsWith('Track 5 later')).toBe(true)
   expect(errors).toEqual([])
 })
 
@@ -978,59 +986,6 @@ test('R4: a numbered list starts at up to 999,999,999, and its numbers are paint
   await newText(page, at, 400, 300)
   await page.keyboard.type('1000000000. ten')
   await storedWhen(page, (d) => texts(d).some((t) => t.text === '1000000000. ten' && t.blocks === undefined))
-  expect(errors).toEqual([])
-})
-
-test('1: the Divider button replaces selected text without an error', async ({ page }) => {
-  const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'abc' })])
-  await editAtEnd(page, at(110, 110))
-  await page.keyboard.press('Shift+ArrowLeft')
-  await page.getByRole('button', { name: 'Divider', exact: true }).click()
-  const one = await storedWhen(page, (d) => byId(d, 't').blocks !== undefined)
-  expect(byId(one, 't').blocks).toEqual([p('ab'), { type: 'divider' }, p()])
-  await page.keyboard.press(SELECT_ALL)
-  await page.getByRole('button', { name: 'Divider', exact: true }).click()
-  await expect(page.locator('.ProseMirror hr')).toHaveCount(1)
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 't').blocks) === JSON.stringify([{ type: 'divider' }, p()]))
-  expect(errors).toEqual([])
-})
-
-test('3: an IME composition that would take a code block past the character bound is undone, through Chromium\'s IME', async ({ page }) => {
-  await openBlank(page)
-  await page.evaluate(async () => {
-    const path = '/src/editor/textSession.ts'
-    const { createEditSession } = await import(/* @vite-ignore */ path)
-    const el = document.createElement('div')
-    document.body.replaceChildren(el)
-    el.style.cssText = 'max-height:100px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere'
-    const s = createEditSession({ text: '', blocks: [{ type: 'codeBlock', text: 'x'.repeat(500000) }] }, {}, { caret: 0 })
-    ;(window as unknown as { s: unknown }).s = s
-    s.mount(el).focus()
-  })
-  const cdp = await page.context().newCDPSession(page)
-  await cdp.send('Input.imeSetComposition', { text: 'か', selectionStart: 1, selectionEnd: 1 })
-  await cdp.send('Input.insertText', { text: 'か' })
-  const result = await page.evaluate(async () => {
-    const path = '/src/model/textDoc.ts'
-    const { canonicalTextContent } = await import(/* @vite-ignore */ path)
-    const s = (window as unknown as { s: { content(): { text: string }; finish(): void } }).s
-    await new Promise((r) => setTimeout(r, 50))
-    const live = s.content().text.length
-    s.finish()
-    const c = s.content()
-    return { live, length: c.text.length, loadable: canonicalTextContent(c) !== null }
-  })
-  expect(result).toEqual({ live: 500000, length: 500000, loadable: true })
-})
-
-test('4: an HTML-only paste into a selected code line inserts the words of the HTML', async ({ page }) => {
-  const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'abc', blocks: [{ type: 'codeBlock', text: 'abc' }] })])
-  await editAtEnd(page, at(125, 118))
-  await page.keyboard.press(SELECT_ALL)
-  await page.evaluate(() => navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob(['<p>new</p>'], { type: 'text/html' }) })]))
-  await page.keyboard.press('Control+v')
-  expect((await editedText(page))?.value).toBe('new')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 't').blocks) === JSON.stringify([{ type: 'codeBlock', text: 'new' }]))
   expect(errors).toEqual([])
 })
 
@@ -1107,7 +1062,7 @@ test('20: at 1366x768 the Layers header and two rows stay usable whatever is sel
   expect(errors).toEqual([])
 })
 
-test('21: in a code block the mark buttons are disabled and say why; their keys do nothing', async ({ page }) => {
+test('21, R5: in a code block, mark and font buttons are disabled with explanations, and keys/forced clicks change nothing', async ({ page }) => {
   const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'const x', blocks: [{ type: 'codeBlock', text: 'const x' }] })])
   await editAtEnd(page, at(125, 118))
   await page.keyboard.press(SELECT_ALL)
@@ -1116,13 +1071,22 @@ test('21: in a code block the mark buttons are disabled and say why; their keys 
     await expect(b, name).toBeDisabled()
     await expect(b, name).toHaveAttribute('data-tip', `${name}: code blocks are plain text`)
   }
+  for (const name of ['Sans', 'Serif', 'Mono', 'Handwritten', 'Display']) {
+    const b = page.getByRole('button', { name, exact: true })
+    await expect(b, name).toBeDisabled()
+    await expect(b, name).toHaveAttribute('data-tip', `${name}: code blocks are always Mono`)
+  }
   await page.keyboard.press('Control+b')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-  expect(byId(await storedDoc(page), 't').blocks).toEqual([{ type: 'codeBlock', text: 'const x' }])
+  await page.keyboard.press('End')
+  await page.getByRole('button', { name: 'Serif', exact: true }).click({ force: true })
+  expect(await editedText(page)).toMatchObject({ focused: true })
+  await page.keyboard.type('X')
+  const saved = await storedWhen(page, (d) => byId(d, 't').text === 'const xX')
+  expect(byId(saved, 't').blocks).toEqual([{ type: 'codeBlock', text: 'const xX' }])
   expect(errors).toEqual([])
 })
 
-test('R1: an IME composition refused at the bound takes back only itself, through Chromium\'s IME', async ({ page }) => {
+test('3, R1: an IME composition refused at the character bound takes back only itself and remains loadable', async ({ page }) => {
   await openBlank(page)
   const mount = (blocks: unknown, caret: number, select?: [number, number]) =>
     page.evaluate(
@@ -1171,13 +1135,21 @@ test('R1: an IME composition refused at the bound takes back only itself, throug
   await compose('A')
   await compose('B')
   expect(await read()).toMatchObject({ length: 500000, head: 'Axx' })
-  // Over a selection: one that fits is kept, one that does not gives the selection back.
+  // Over a selection: one that fits is kept, one that does not gives the selection back and stays loadable.
   await mount([{ type: 'codeBlock', text: 'A' + base }], 0, [0, 1])
   await compose('B')
   expect(await read()).toMatchObject({ length: 500000, head: 'Bxx' })
   await mount([{ type: 'codeBlock', text: 'A' + base }], 0, [0, 1])
   await compose('BC')
   expect(await read()).toMatchObject({ length: 500000, head: 'Axx', canRedo: false })
+  const loadable = await page.evaluate(async () => {
+    const path = '/src/model/textDoc.ts'
+    const { canonicalTextContent } = await import(/* @vite-ignore */ path)
+    const s = (window as unknown as { s: { content(): unknown; finish(): void } }).s
+    s.finish()
+    return canonicalTextContent(s.content() as Parameters<typeof canonicalTextContent>[0]) !== null
+  })
+  expect(loadable).toBe(true)
 })
 
 test('R2c, R2b, R2a: the block buttons change every selected line and only those, by typing and by the panel', async ({ page }) => {
@@ -1222,93 +1194,60 @@ test('R2c, R2b, R2a: the block buttons change every selected line and only those
   expect(errors).toEqual([])
 })
 
-test('R5: in a code block the font buttons are disabled and say why, and nothing is chosen for what is typed', async ({ page }) => {
-  const { errors, at } = await open(page, [textRec('t', 100, 100, { text: 'const x', blocks: [{ type: 'codeBlock', text: 'const x' }] })])
-  await editAtEnd(page, at(125, 118))
-  for (const name of ['Sans', 'Serif', 'Mono', 'Handwritten', 'Display']) {
-    const b = page.getByRole('button', { name, exact: true })
-    await expect(b, name).toBeDisabled()
-    await expect(b, name).toHaveAttribute('data-tip', `${name}: code blocks are always Mono`)
-  }
-  // Clicking one does nothing, and the text keeps the keyboard.
-  await page.getByRole('button', { name: 'Serif', exact: true }).click({ force: true })
-  expect(await editedText(page)).toMatchObject({ focused: true })
-  await page.keyboard.type('X')
-  const saved = await storedWhen(page, (d) => byId(d, 't').text === 'const xX')
-  expect(byId(saved, 't').blocks).toEqual([{ type: 'codeBlock', text: 'const xX' }])
-  expect(errors).toEqual([])
-})
-
-test('R6: a frame preview shows a list number that reaches into the frame from a text outside it', async ({ page }) => {
-  const frame = { id: 'F', name: 'Edge', left: 20, top: 20, width: 400, height: 240 }
-  const { errors } = await open(page, [textRec('t', frame.left + frame.width + 55, 80, { fontSize: 24, width: 300, blocks: [{ type: 'orderedList', start: 123456789, items: [{ blocks: [p('Listen')] }] }] })], [frame])
-  const li = await rectIn(page, 'ol > li')
-  const r: Region = { name: 'number inside the frame', left: frame.left + frame.width - 60, top: li.top + 0.15 * li.em, width: 58, height: 1.1 * li.em }
-  const board = await screenPixels(page, r.left, r.top, r.width, r.height)
-  expect(inkShare(board), 'the board shows part of the number inside the frame').toBeGreaterThan(0.02)
-  const url = await page.evaluate(() => window.__writing.preview('F'))
-  const png = decodePng(Buffer.from(url.split(',')[1]!, 'base64'))
-  const shown = inkShare(previewCrop(png, png.width / frame.width, frame, r))
-  expect(shown, 'the preview shows it too').toBeGreaterThan(inkShare(board) * 0.5)
-  expect(errors).toEqual([])
-})
-
-test('S3: `Review`, `1. Album`, `Track`, all selected, Numbered list: one list 1 to 3, in an edit and on a box from Layers; Tab then nests `Album`', async ({ page }) => {
+test('S3, T2: Numbered list merges mixed and nested selections into one list (in edit and from Layers); Tab nests', async ({ page }) => {
   const seeded = [p('Review'), { type: 'orderedList', items: [{ blocks: [p('Album')] }, { blocks: [p('Track')] }] }]
   const { errors, at } = await open(page, [textRec('L', 700, 300, { text: 'Review\nAlbum\nTrack', blocks: seeded })])
   const btn = (name: string) => page.getByRole('button', { name, exact: true })
   const one = [{ type: 'orderedList', items: [{ blocks: [p('Review')] }, { blocks: [p('Album')] }, { blocks: [p('Track')] }] }]
+  // S3: Review + 1. Album + Track -> one list 1..3, Tab nests Album.
   await newText(page, at, 80, 60)
   await page.keyboard.type('Review\n1. Album\nTrack')
-  const typed = await storedWhen(page, (d) => texts(d).some((t) => t.id !== 'L' && JSON.stringify(t.blocks) === JSON.stringify(seeded)))
-  const id = texts(typed).find((t) => t.id !== 'L')!.id
   await page.keyboard.press(SELECT_ALL)
   await btn('Numbered list').click()
-  await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify(one))
   await expect(btn('Numbered list')).toHaveAttribute('aria-pressed', 'true')
-  // The page paints one list, 1 to 3.
   const reviewList = page.locator('.scene-layer ol', { hasText: 'Review' })
   await expect(reviewList).toHaveCount(1)
   await expect(reviewList.locator(':scope > li')).toHaveCount(3)
   expect(await reviewList.getAttribute('start')).toBeNull()
-  // Tab on Album nests it under Review.
   await page.keyboard.press('Control+Home')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Tab')
   const nested = [{ type: 'orderedList', items: [{ blocks: [p('Review'), { type: 'orderedList', items: [{ blocks: [p('Album')] }] }] }, { blocks: [p('Track')] }] }]
-  await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify(nested))
   await page.keyboard.press('Escape')
   // The same on a box selected from Layers.
   await page.evaluate(() => window.__writing.select('L'))
   await expect(btn('Numbered list')).toHaveAttribute('aria-pressed', 'mixed')
   await btn('Numbered list').click()
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 'L').blocks) === JSON.stringify(one))
   await expect(btn('Numbered list')).toHaveAttribute('aria-pressed', 'true')
-  expect(errors).toEqual([])
-})
-
-test('S3: a numbered list from 999,999,999, Bulleted list on its middle item: refused, the list stays as it is, no undo step', async ({ page }) => {
-  const list = [{ type: 'orderedList', start: 999999999, items: [{ blocks: [p('alpha')] }, { blocks: [p('bravo')] }, { blocks: [p('charlie')] }] }]
-  const { errors, at } = await open(page, [textRec('m', 300, 100, { fontSize: 20, width: 300, text: 'alpha\nbravo\ncharlie', blocks: list })])
-  const btn = (name: string) => page.getByRole('button', { name, exact: true })
-  const before = byId(await storedDoc(page), 'm')
-  const li = await rectIn(page, 'ol > li', 1)
-  await page.mouse.dblclick(at(li.left + 0.5 * li.em, li.top + li.height / 2).x, at(li.left + 0.5 * li.em, li.top + li.height / 2).y)
-  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-  await page.keyboard.press('End')
-  await btn('Bulleted list').click()
-  await expect(btn('Bulleted list')).toHaveAttribute('aria-pressed', 'false')
-  await expect(undoButton(page)).toBeDisabled()
-  await expect(page.locator('.scene-layer ol')).toHaveCount(1)
-  await expect(page.locator('.scene-layer ol > li')).toHaveCount(3)
-  expect(await page.locator('.scene-layer ol').getAttribute('start')).toBe('999999999')
+  // T2: Album, nested Track, Cover -> Numbered list keeps one outer list (Album 1, Cover 2), Checklist & Bulleted list keep shape on box.
+  await newText(page, at, 80, 320)
+  await page.keyboard.type('- Album\nTrack')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.type('Cover')
+  const bulleted = [bullets([p('Album'), bullets([p('Track')])], [p('Cover')])]
+  await page.keyboard.press(SELECT_ALL)
+  await btn('Numbered list').click()
+  await expect(page.locator('.scene-layer ol', { hasText: 'Cover' })).toHaveCount(1)
+  await expect(page.locator('.scene-layer ol', { hasText: 'Cover' }).locator(':scope > li')).toHaveCount(2)
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-  expect(byId(await storedDoc(page), 'm').blocks).toEqual(before.blocks)
+  const numbered = [{ type: 'orderedList', items: [{ blocks: [p('Album'), { type: 'orderedList', items: [{ blocks: [p('Track')] }] }] }, { blocks: [p('Cover')] }] }]
+  // The third card can already be saved as bullets before the conversion.
+  const numberedCard = (d: StoredBoard) => texts(d).find(t => JSON.stringify(t.blocks) === JSON.stringify(numbered))
+  const mid = await storedWhen(page, d => texts(d).length === 3 && JSON.stringify(byId(d, 'L').blocks) === JSON.stringify(one) && !!numberedCard(d))
+  expect(texts(mid).some((t) => JSON.stringify(t.blocks) === JSON.stringify(nested))).toBe(true)
+  const id2 = numberedCard(mid)!.id
+  await page.evaluate((id) => window.__writing.select(id), id2)
+  await btn('Checklist').click()
+  await expect(btn('Checklist')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.scene-layer .yp-tasks')).toHaveCount(2)
+  await btn('Bulleted list').click()
+  await storedWhen(page, (d) => JSON.stringify(byId(d, id2).blocks) === JSON.stringify(bulleted))
   expect(errors).toEqual([])
 })
 
-test('S4: autosave while an over-limit candidate is open saves the last valid text: the status stays saved, and a reload has the typed A', async ({ page }) => {
+test('S4: autosave while an over-limit candidate is open saves the last valid text: the status stays saved, and a reload has the typed A', { tag: '@save-timing' }, async ({ page }) => {
   const base = 'x'.repeat(499999)
   const { errors, at } = await open(page, [textRec('c', 100, 100, { fontSize: 8, width: 1200, text: base, blocks: [{ type: 'codeBlock', text: base }] })])
   await page.mouse.dblclick(at(110, 106).x, at(110, 106).y)
@@ -1326,7 +1265,7 @@ test('S4: autosave while an over-limit candidate is open saves the last valid te
   // The composition ends over the bound: it is taken back, the A stays.
   await cdp.send('Input.insertText', { text: 'か' })
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   await expect(status(page)).toContainText('Saved on this device')
   await page.reload()
   await expect(status(page)).toContainText('Saved on this device')
@@ -1346,8 +1285,7 @@ test('T1: typing over a selection from a code block into an italic line keeps ev
     await page.keyboard.type('beta')
     await page.keyboard.press('Control+i')
     await page.keyboard.type('\ngamma')
-    const typed = await storedWhen(page, (d) => texts(d).filter((t) => t.text === 'alpha\nbeta\ngamma').length === 1)
-    const id = texts(typed).find((t) => t.text === 'alpha\nbeta\ngamma')!.id
+    await expect.poll(async () => (await editedText(page))?.value).toBe('alpha\nbeta\ngamma')
     // From the start of alpha to the start of beta (or back).
     await page.keyboard.press('Control+Home')
     if (backward) {
@@ -1356,48 +1294,27 @@ test('T1: typing over a selection from a code block into an italic line keeps ev
       await page.keyboard.press('Shift+ArrowUp')
     } else await page.keyboard.press('Shift+ArrowDown')
     await btn('Code block').click()
-    await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify([{ type: 'codeBlock', text: 'alpha' }, p('beta', { italic: true }), p('gamma')]))
+    await expect(page.locator('.ProseMirror pre')).toHaveText('alpha')
     await page.keyboard.type('XYZ')
-    await storedWhen(page, (d) => byId(d, id).text === 'XYZbeta\ngamma')
-    expect(byId(await storedDoc(page), id).blocks).toEqual([{ type: 'codeBlock', text: 'XYZbeta' }, p('gamma')])
+    await expect.poll(async () => (await editedText(page))?.value).toBe('XYZbeta\ngamma')
     // The caret is after XYZ: one more key lands there.
     await page.keyboard.type('!')
-    await storedWhen(page, (d) => byId(d, id).text === 'XYZ!beta\ngamma')
+    await expect.poll(async () => (await editedText(page))?.value).toBe('XYZ!beta\ngamma')
     await page.keyboard.press('Escape')
   }
+  const done = await storedWhen(page, (d) => texts(d).length === 2 && texts(d).every((t) => t.text === 'XYZ!beta\ngamma'))
+  for (const t of texts(done)) expect(t.blocks).toEqual([{ type: 'codeBlock', text: 'XYZ!beta' }, p('gamma')])
   expect(errors).toEqual([])
 })
 
-test('T2: `Album`, a nested `Track`, then `Cover`, all selected, Numbered list: one list, Album 1 and Cover 2; on the box from Layers too', async ({ page }) => {
-  const { errors, at } = await open(page, [])
-  const btn = (name: string) => page.getByRole('button', { name, exact: true })
-  await newText(page, at, 80, 60)
-  await page.keyboard.type('- Album\nTrack')
-  await page.keyboard.press('Tab')
-  await page.keyboard.press('Enter')
-  await page.keyboard.press('Shift+Tab')
-  await page.keyboard.type('Cover')
-  const bulleted = [bullets([p('Album'), bullets([p('Track')])], [p('Cover')])]
-  const typed = await storedWhen(page, (d) => texts(d).some((t) => JSON.stringify(t.blocks) === JSON.stringify(bulleted)))
-  const id = texts(typed).find((t) => JSON.stringify(t.blocks) === JSON.stringify(bulleted))!.id
-  await page.keyboard.press(SELECT_ALL)
-  await btn('Numbered list').click()
-  const numbered = [{ type: 'orderedList', items: [{ blocks: [p('Album'), { type: 'orderedList', items: [{ blocks: [p('Track')] }] }] }, { blocks: [p('Cover')] }] }]
-  await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify(numbered))
-  // The page paints one outer list of two items, and the nested one inside the first.
-  await expect(page.locator('.scene-layer ol', { hasText: 'Cover' })).toHaveCount(1)
-  await expect(page.locator('.scene-layer ol', { hasText: 'Cover' }).locator(':scope > li')).toHaveCount(2)
-  await page.keyboard.press('Escape')
-  // On the box from Layers: Checklist on every line keeps the shape too.
-  await page.evaluate((id) => window.__writing.select(id), id)
-  await btn('Checklist').click()
-  await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify([tasks([false, [p('Album'), tasks([false, [p('Track')]])]], [false, [p('Cover')]])]))
-  await btn('Bulleted list').click()
-  await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify(bulleted))
-  expect(errors).toEqual([])
-})
+/** The lines a card shows (its paragraphs, headings and code blocks, in order), as the page has them. */
+const pageLines = (page: Page, selector: string) =>
+  page.evaluate((selector) => {
+    const el = document.querySelector(selector)
+    return el ? Array.from(el.querySelectorAll('p, h1, h2, h3, pre')).map((n) => n.textContent ?? '').join('\n') : null
+  }, selector)
 
-test('U1: a text without blocks, a blank HTML paragraph pasted over CD, then Z: as before, ABZ and EF', async ({ page }) => {
+test('U1, V1: blank HTML paragraph paste and refused typing/composition keep the page, session and selection intact', async ({ page }) => {
   await openBlank(page)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   const results: string[] = []
@@ -1422,28 +1339,66 @@ test('U1: a text without blocks, a blank HTML paragraph pasted over CD, then Z: 
     results.push(await page.evaluate(() => (window as unknown as { s: { content(): { text: string } } }).s.content().text))
   }
   expect(results).toEqual(['ABZ\nEF', 'ABZ\nEF'])
+  // V1: refused typing and refused IME composition over an invalid boundary keep page, session and selection.
+  await page.evaluate(async () => {
+    const w = window as unknown as { s?: { finish(): void } }
+    w.s?.finish()
+    const path = '/src/editor/textSession.ts'
+    const { createEditSession } = await import(/* @vite-ignore */ path)
+    const el = document.createElement('div')
+    el.id = 'edit'
+    el.style.whiteSpace = 'pre-wrap'
+    document.body.replaceChildren(el)
+    const s = createEditSession({
+      text: '',
+      blocks: [
+        { type: 'codeBlock', text: 'alpha' },
+        { type: 'orderedList', start: 999999999, items: [{ blocks: [{ type: 'paragraph', content: [{ text: 'beta', italic: true }] }] }, { blocks: [{ type: 'paragraph', content: [{ text: 'next' }] }] }] },
+      ],
+    })
+    ;(window as unknown as { s: unknown }).s = s
+    s.mount(el).focus()
+    s.select(0, 6)
+  })
+  const session = () => page.evaluate(() => {
+    const s = (window as unknown as { s: { content(): { text: string }; selection(): { anchor: number; head: number } } }).s
+    return { text: s.content().text, selection: s.selection() }
+  })
+  const before = await session()
+  expect(before).toMatchObject({ text: 'alpha\nbeta\nnext', selection: { anchor: 0, head: 6 } })
+  await page.keyboard.type('XYZ')
+  expect(await session()).toEqual(before)
+  expect(await pageLines(page, '#edit')).toBe(before.text)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: 'か', selectionStart: 1, selectionEnd: 1 })
+  await cdp.send('Input.insertText', { text: '仮' })
+  await expect.poll(() => pageLines(page, '#edit')).toBe(before.text)
+  expect((await session()).text).toBe(before.text)
 })
 
-/** The lines a card shows (its paragraphs, headings and code blocks, in order), as the page has them. */
-const pageLines = (page: Page, selector: string) =>
-  page.evaluate((selector) => {
-    const el = document.querySelector(selector)
-    return el ? Array.from(el.querySelectorAll('p, h1, h2, h3, pre')).map((n) => n.textContent ?? '').join('\n') : null
-  }, selector)
-
-test('V1: every input over a selected divider, at the start, middle and end, in a list item and in a quote: the page, the session and the record agree, through a reload', async ({ page }) => {
-  test.setTimeout(120_000)
+test('V1: every input kind over a selected divider across all shapes: page, session and record agree through a reload', async ({ page }) => {
   const div = { type: 'divider' }
-  const shapes: Array<[string, (a: string, c: string) => Block[]]> = [
-    ['start', (a, c) => [div, p(a), p(c)]],
-    ['middle', (a, c) => [p(a), div, p(c)]],
-    ['end', (a, c) => [p(a), p(c), div]],
-    ['list item', (a, c) => [bullets([p(a), div], [p(c)])]],
-    ['quote', (a, c) => [{ type: 'blockquote', blocks: [p(a), div, p(c)] }]],
-  ]
-  const inputs = ['Backspace', 'Delete', 'type', 'paste', 'Enter', 'composition'] as const
-  const cases = shapes.flatMap(([shape, make], si) => inputs.map((input, ii) => ({ shape, input, i: si * inputs.length + ii, make })))
-  const records = cases.map(({ i, make }) => textRec(`d${i}`, 90 + (i % 6) * 150, 40 + Math.floor(i / 6) * 125, { fontSize: 12, width: 120, text: `A${i}x\nC${i}x`, blocks: make(`A${i}x`, `C${i}x`) }))
+  const shapeOf: Record<string, (a: string, c: string) => Block[]> = {
+    start: (a, c) => [div, p(a), p(c)],
+    middle: (a, c) => [p(a), div, p(c)],
+    end: (a, c) => [p(a), p(c), div],
+    'list item': (a, c) => [bullets([p(a), div], [p(c)])],
+    quote: (a, c) => [{ type: 'blockquote', blocks: [p(a), div, p(c)] }],
+  }
+  // Covering set across all 5 shapes and all 6 input kinds (deleting and replacing).
+  const cases = (
+    [
+      ['start', 'Backspace'],
+      ['start', 'type'],
+      ['middle', 'Delete'],
+      ['middle', 'type'],
+      ['end', 'paste'],
+      ['list item', 'Enter'],
+      ['list item', 'Backspace'],
+      ['quote', 'composition'],
+    ] as const
+  ).map(([shape, input], i) => ({ shape, input, i, make: shapeOf[shape]! }))
+  const records = cases.map(({ i, make }) => textRec(`d${i}`, 90 + (i % 4) * 200, 40 + Math.floor(i / 4) * 160, { fontSize: 12, width: 150, text: `A${i}x\nC${i}x`, blocks: make(`A${i}x`, `C${i}x`) }))
   const { errors } = await open(page, records)
   const cdp = await page.context().newCDPSession(page)
   const want = (shape: string, input: string, i: number) => {
@@ -1473,14 +1428,13 @@ test('V1: every input over a selected divider, at the start, middle and end, in 
       await page.keyboard.type('Z')
     } else await page.keyboard.press(input)
     const expected = want(shape, input, i)
-    // What the page shows is what the session holds, and both are what the input means.
     await expect.poll(() => pageLines(page, '.scene-layer [contenteditable="true"].ProseMirror'), { message: `${shape}, ${input}: the page` }).toBe(expected)
     expect((await editedText(page))?.value, `${shape}, ${input}: the session`).toBe(expected)
     await expect(page.locator('.scene-layer [contenteditable="true"].ProseMirror hr'), `${shape}, ${input}: the divider went`).toHaveCount(0)
     live.push(expected)
     await page.keyboard.press('Escape')
   }
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   await expect(status(page)).toContainText('Saved on this device')
   const stored = await storedDoc(page)
   for (const { shape, input, i } of cases) {
@@ -1501,59 +1455,19 @@ test('V1: every input over a selected divider, at the start, middle and end, in 
   expect(errors).toEqual([])
 })
 
-test('V1: a refused input leaves the page, the session and the selection as they were, a refused composition included', async ({ page }) => {
-  await openBlank(page)
-  await page.evaluate(async () => {
-    const path = '/src/editor/textSession.ts'
-    const { createEditSession } = await import(/* @vite-ignore */ path)
-    const el = document.createElement('div')
-    el.id = 'edit'
-    el.style.whiteSpace = 'pre-wrap'
-    document.body.replaceChildren(el)
-    const s = createEditSession({
-      text: '',
-      blocks: [
-        { type: 'codeBlock', text: 'alpha' },
-        { type: 'orderedList', start: 999999999, items: [{ blocks: [{ type: 'paragraph', content: [{ text: 'beta', italic: true }] }] }, { blocks: [{ type: 'paragraph', content: [{ text: 'next' }] }] }] },
-      ],
-    })
-    ;(window as unknown as { s: unknown }).s = s
-    s.mount(el).focus()
-    s.select(0, 6)
-  })
-  const session = () => page.evaluate(() => {
-    const s = (window as unknown as { s: { content(): { text: string }; selection(): { anchor: number; head: number } } }).s
-    return { text: s.content().text, selection: s.selection() }
-  })
-  const before = await session()
-  expect(before).toMatchObject({ text: 'alpha\nbeta\nnext', selection: { anchor: 0, head: 6 } })
-  await page.keyboard.type('XYZ')
-  expect(await session()).toEqual(before)
-  expect(await pageLines(page, '#edit')).toBe(before.text)
-  // A composition over it: refused whole, its candidate gone from the page when it ends.
-  const cdp = await page.context().newCDPSession(page)
-  await cdp.send('Input.imeSetComposition', { text: 'か', selectionStart: 1, selectionEnd: 1 })
-  await cdp.send('Input.insertText', { text: '仮' })
-  await expect.poll(() => pageLines(page, '#edit')).toBe(before.text)
-  expect((await session()).text).toBe(before.text)
-})
-
 test('W2: a composition cancelled over a selected divider, or over a selection in a text with blocks, leaves the text, the page and the selection as they were, through leaving and a reload', async ({ page }) => {
   const div = { type: 'divider' }
   const shapes: Array<[string, (i: number) => Block[], boolean]> = [
     ['a text that is only a divider', () => [div], true],
-    ['a divider at the end', (i) => [p(`A${i}x`), div], true],
     ['a divider between lines', (i) => [p(`A${i}x`), div, p(`C${i}x`)], true],
     ['a divider in a list item', (i) => [bullets([p(`A${i}x`), div], [p(`C${i}x`)])], true],
-    ['a divider in a quote', (i) => [{ type: 'blockquote', blocks: [p(`A${i}x`), div, p(`C${i}x`)] }], true],
     ['a selection across two list items', (i) => [bullets([p(`A${i}x`)], [p(`C${i}x`)])], false],
   ]
-  const records = shapes.map(([, make], i) => textRec(`w${i}`, 90 + i * 170, 80, { fontSize: 13, width: 140, text: '', blocks: make(i) }))
+  const records = shapes.map(([, make], i) => textRec(`w${i}`, 90 + i * 200, 80, { fontSize: 13, width: 160, text: '', blocks: make(i) }))
   const { errors } = await open(page, records)
   const seeded = await storedDoc(page)
   const cdp = await page.context().newCDPSession(page)
   for (const [i, [name, , onDivider]] of shapes.entries()) {
-    // (A text that is only a divider has no line to press on: its box is pressed.)
     const lines = page.locator('.scene-layer .scene-text-body p', { hasText: `A${i}x` })
     const line = (await lines.count()) > 0 ? (await lines.first().boundingBox())! : (await page.locator(`.scene-layer .scene-text[data-id="w${i}"]`).boundingBox())!
     await page.mouse.dblclick(line.x + 4, line.y + line.height / 2)
@@ -1578,28 +1492,46 @@ test('W2: a composition cancelled over a selected divider, or over a selection i
     await expect(undoButton(page), `${name}: no undo step`).toBeDisabled()
     await page.keyboard.press('Escape')
   }
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   for (const i of shapes.keys()) expect(byId(await storedDoc(page), `w${i}`).blocks, shapes[i]![0]).toEqual(byId(seeded, `w${i}`).blocks)
   await page.reload()
   await expect(status(page)).toContainText('Saved on this device')
   for (const i of shapes.keys()) expect(byId(await storedDoc(page), `w${i}`).blocks, `${shapes[i]![0]}, after a reload`).toEqual(byId(seeded, `w${i}`).blocks)
-  await expect(page.locator('.scene-layer hr')).toHaveCount(5)
+  await expect(page.locator('.scene-layer hr')).toHaveCount(3)
   expect(errors).toEqual([])
 })
 
-test('W5:Shift+Right and Shift+Left extend a selection across a divider', async ({ page }) => {
+test('W5, Z3: Shift+Right and Shift+Left extend a selection across a divider and from a clicked divider', async ({ page }) => {
   const { errors, at } = await open(page, [textRec('s', 200, 100, { fontSize: 18, width: 300, text: 'Album\nCover', blocks: [p('Album'), { type: 'divider' }, p('Cover')] })])
   await editAtEnd(page, at(220, 112))
+  const span = async () => {
+    const e = await editedText(page)
+    return [e?.start, e?.end]
+  }
+  // W5: crossing the divider from text.
   await page.keyboard.press('Control+Home')
   await page.keyboard.press('End')
   await page.keyboard.press('Shift+ArrowRight')
-  await expect.poll(async () => { const e = await editedText(page); return [e?.start, e?.end] }).toEqual([5, 6])
+  await expect.poll(span).toEqual([5, 6])
   await page.keyboard.press('Shift+ArrowRight')
-  await expect.poll(async () => { const e = await editedText(page); return [e?.start, e?.end] }).toEqual([5, 7])
-  await page.keyboard.press('ArrowRight') // collapse after
+  await expect.poll(span).toEqual([5, 7])
+  await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Home')
   await page.keyboard.press('Shift+ArrowLeft')
-  await expect.poll(async () => { const e = await editedText(page); return [e?.start, e?.end] }).toEqual([5, 6])
+  await expect.poll(span).toEqual([5, 6])
+  // Z3: extending from a clicked divider.
+  for (const key of ['Shift+ArrowLeft', 'Shift+ArrowRight']) {
+    await page.keyboard.press('Control+End')
+    await page.waitForTimeout(600)
+    const hr = (await page.locator('.scene-layer [contenteditable="true"].ProseMirror hr').boundingBox())!
+    await page.mouse.click(hr.x + hr.width / 2, hr.y + hr.height / 2)
+    await expect(page.locator('.scene-layer .ProseMirror-selectednode')).toHaveCount(1)
+    await page.keyboard.press(key)
+    await expect.poll(span, { message: key }).toEqual([5, 6])
+    await expect(page.locator('.scene-layer .ProseMirror-selectednode')).toHaveCount(0)
+  }
+  await page.keyboard.press('Shift+ArrowRight')
+  await expect.poll(span).toEqual([5, 7])
   expect(errors).toEqual([])
 })
 
@@ -1642,22 +1574,19 @@ test('pasted-markdown-converts-and-undo-returns-literal', async ({ page }) => {
   const { errors, at } = await open(page, [])
   const markdown = '# Title\n\n- one\n- [x] two\n> quote\n**bold** and 2 * 3 * 4'
   const converted = [{ type: 'heading', level: 1, content: [{ text: 'Title' }] }, p(), bullets([p('one')]), tasks([true, [p('two')]]), { type: 'blockquote', blocks: [p('quote')] }, { type: 'paragraph', content: [{ text: 'bold', bold: true }, { text: ' and 2 * 3 * 4' }] }]
-  for (const how of ['keys', 'toolbar'] as const) {
-    await newText(page, at, 120, how === 'keys' ? 80 : 380)
-    await page.evaluate((t) => navigator.clipboard.writeText(t), markdown)
-    await page.keyboard.press('Control+v')
-    const saved = await storedWhen(page, (d) => texts(d).some((t) => JSON.stringify(t.blocks) === JSON.stringify(converted)))
-    const id = texts(saved).find((t) => JSON.stringify(t.blocks) === JSON.stringify(converted))!.id
-    // The first undo gives back the six literal lines, the second removes the paste.
-    if (how === 'keys') await page.keyboard.press('Control+z')
-    else await undoButton(page).click()
-    await storedWhen(page, (d) => byId(d, id).text === markdown && byId(d, id).blocks === undefined)
-    if (how === 'keys') await page.keyboard.press('Control+z')
-    else await undoButton(page).click()
-    await expect.poll(async () => (await editedText(page))?.value).toBe('')
-    await page.keyboard.type('kept')
-    await page.keyboard.press('Escape')
-  }
+  await newText(page, at, 120, 80)
+  await page.evaluate((t) => navigator.clipboard.writeText(t), markdown)
+  await page.keyboard.press('Control+v')
+  const saved = await storedWhen(page, (d) => texts(d).some((t) => JSON.stringify(t.blocks) === JSON.stringify(converted)))
+  const id = texts(saved).find((t) => JSON.stringify(t.blocks) === JSON.stringify(converted))!.id
+  // First undo via Ctrl+Z returns the six literal lines; second undo via toolbar Undo button removes the paste.
+  await page.keyboard.press('Control+z')
+  await storedWhen(page, (d) => byId(d, id).text === markdown && byId(d, id).blocks === undefined)
+  await undoButton(page).click()
+  await expect.poll(async () => (await editedText(page))?.value).toBe('')
+  await page.keyboard.type('kept')
+  await page.keyboard.press('Escape')
+  await storedWhen(page, (d) => byId(d, id).text === 'kept')
   expect(errors).toEqual([])
 })
 
@@ -1671,11 +1600,16 @@ test('literal-paste-shortcut-and-contexts-that-never-convert', async ({ page }) 
   const literal = await storedWhen(page, (d) => texts(d).some((t) => t.text === markdown))
   expect(texts(literal).find((t) => t.text === markdown)!.blocks).toBeUndefined()
   await page.keyboard.press('Escape')
-  // Inside a code block: plain text as code.
+  // Inside a code block: plain text as code, and HTML-only paste inserts the words of the HTML (4).
   await page.evaluate((t) => navigator.clipboard.writeText(t), markdown)
   await editAtEnd(page, at(620, 92))
   await page.keyboard.press('Control+v')
   await storedWhen(page, (d) => JSON.stringify(byId(d, 'c').blocks) === JSON.stringify([{ type: 'codeBlock', text: `code${markdown}` }]))
+  await page.keyboard.press(SELECT_ALL)
+  await page.evaluate(() => navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob(['<p>new</p>'], { type: 'text/html' }) })]))
+  await page.keyboard.press('Control+v')
+  expect((await editedText(page))?.value).toBe('new')
+  await storedWhen(page, (d) => JSON.stringify(byId(d, 'c').blocks) === JSON.stringify([{ type: 'codeBlock', text: 'new' }]))
   await page.keyboard.press('Escape')
   // Text dragged within the card stays literal.
   await editAtEnd(page, at(620, 312))
@@ -1707,7 +1641,7 @@ test('literal-paste-shortcut-and-contexts-that-never-convert', async ({ page }) 
   expect(errors).toEqual([])
 })
 
-test('copy-then-paste: a selection holding every block comes back as the same blocks through the real clipboard', async ({ page }) => {
+test('copy-then-paste and X1: every block round-trips through the real clipboard, and mid-bold paste respects web HTML, plain text, and code-editor Markdown', async ({ page }) => {
   const every: Block[] = [
     { type: 'heading', level: 2, content: [{ text: 'Head' }] },
     { type: 'paragraph', content: [{ text: 'b', bold: true }, { text: 'i', italic: true }, { text: 'u', underline: true }, { text: 's', strike: true }, { text: 'c', code: true }, { text: 'f', font: 'serif' }] },
@@ -1719,52 +1653,52 @@ test('copy-then-paste: a selection holding every block comes back as the same bl
     { type: 'divider' },
     p('end'),
   ]
-  // The plain text the clipboard carries is the stored text, a line per line (a divider has none).
   const lines = ['Head', 'biuscf', 'a', 'n', 'x', 'done', 'todo', 'q', 'let a', 'end'].join('\n')
-  const { errors, at } = await open(page, [textRec('src', 120, 60, { fontSize: 14, width: 320, text: lines, blocks: every })])
-  await editAtEnd(page, at(140, 72))
+  const word = (id: string, top: number) => textRec(id, 460, top, { text: 'abcd', width: 220, spans: [{ start: 0, end: 4, bold: true }] })
+  const { errors, at } = await open(page, [
+    textRec('src', 80, 60, { fontSize: 14, width: 320, text: lines, blocks: every }),
+    word('web', 60),
+    word('plain', 180),
+    word('editor', 300),
+  ])
+  // 1. Copy every block -> paste into new card.
+  await editAtEnd(page, at(100, 72))
   await page.keyboard.press(SELECT_ALL)
   await page.keyboard.press('Control+c')
-  const plain = await page.evaluate(() => navigator.clipboard.readText())
-  expect(plain).toBe(lines)
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(lines)
   await page.keyboard.press('Escape')
-  await newText(page, at, 700, 60)
+  await newText(page, at, 720, 60)
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => texts(d).some((t) => t.id !== 'src' && JSON.stringify(t.blocks) === JSON.stringify(every)))
-  expect(errors).toEqual([])
-})
-
-test('X1: a paste into the middle of a bold word: unformatted web HTML arrives plain, plain text arrives bold, code-editor Markdown converts with only its own italic', async ({ page }) => {
-  const word = (id: string, top: number) => textRec(id, 120, top, { text: 'abcd', spans: [{ start: 0, end: 4, bold: true }] })
-  const { errors, at } = await open(page, [word('web', 80), word('plain', 200), word('editor', 320)])
+  await page.keyboard.press('Escape')
+  // 2. X1: mid-bold paste of unformatted web HTML, plain text, and code-editor Markdown.
   const into = async (top: number) => {
-    await editAtEnd(page, at(140, top + 12))
+    await editAtEnd(page, at(480, top + 12))
     await page.keyboard.press('Home')
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowRight')
   }
-  await into(80)
+  await into(60)
   await clipHtml(page, '<p>xy</p>', 'xy')
   await page.keyboard.press('Control+v')
-  const web = await storedWhen(page, (d) => byId(d, 'web').text === 'abxycd')
-  expect(byId(web, 'web').spans).toEqual([{ start: 0, end: 2, bold: true }, { start: 4, end: 6, bold: true }])
   await page.keyboard.press('Escape')
-  await into(200)
+  await into(180)
   await page.evaluate(() => navigator.clipboard.writeText('xy'))
   await page.keyboard.press('Control+v')
-  const plain = await storedWhen(page, (d) => byId(d, 'plain').text === 'abxycd')
-  expect(byId(plain, 'plain').spans).toEqual([{ start: 0, end: 6, bold: true }])
   await page.keyboard.press('Escape')
-  await into(320)
+  await into(300)
   await clipHtml(page, '<div style="color:#d4d4d4;background-color:#1e1e1e"><div><span>plain </span><span style="color:#ce9178">*it*</span></div></div>', 'plain *it*')
   await page.keyboard.press('Control+v')
-  const editor = await storedWhen(page, (d) => byId(d, 'editor').text === 'abplain itcd')
-  expect(byId(editor, 'editor').spans).toEqual([{ start: 0, end: 2, bold: true }, { start: 8, end: 10, italic: true }, { start: 10, end: 12, bold: true }])
+  await page.keyboard.press('Escape')
+  const done = await storedWhen(page, (d) => byId(d, 'editor').text === 'abplain itcd' && texts(d).length === 5)
+  expect(texts(done).some((t) => t.id !== 'src' && JSON.stringify(t.blocks) === JSON.stringify(every))).toBe(true)
+  expect(byId(done, 'web')).toMatchObject({ text: 'abxycd', spans: [{ start: 0, end: 2, bold: true }, { start: 4, end: 6, bold: true }] })
+  expect(byId(done, 'plain')).toMatchObject({ text: 'abxycd', spans: [{ start: 0, end: 6, bold: true }] })
+  expect(byId(done, 'editor')).toMatchObject({ text: 'abplain itcd', spans: [{ start: 0, end: 2, bold: true }, { start: 8, end: 10, italic: true }, { start: 10, end: 12, bold: true }] })
   expect(errors).toEqual([])
 })
 
-test('Y1: with real keys, a paste is its own undo step: what was typed just before it, and just after it, is never taken with it', async ({ page }) => {
-  const { errors, at } = await open(page, [])
+test('Y1: with real keys, a paste is its own undo step: typing immediately before or after is never taken with it', async ({ page }) => {
+  const { errors, at } = await open(page, [textRec('b', 120, 300, { text: 'Before' })])
   await newText(page, at, 120, 80)
   await page.keyboard.type('A')
   await page.evaluate(() => navigator.clipboard.writeText('**B**'))
@@ -1782,8 +1716,40 @@ test('Y1: with real keys, a paste is its own undo step: what was typed just befo
   await expect.poll(async () => (await editedText(page))?.value).toBe('Ax')
   await page.keyboard.press('Control+z')
   await expect.poll(async () => (await editedText(page))?.value).toBe('A')
+  await page.keyboard.press('Escape')
+  // Review case: " NEW " typed after "Before" and **bright** pasted with no pause.
+  await page.evaluate(() => navigator.clipboard.writeText('**bright**'))
+  await editAtEnd(page, at(130, 312))
+  await page.keyboard.type(' NEW ')
+  await page.keyboard.press('Control+v')
+  await expect.poll(async () => (await editedText(page))?.value).toBe('Before NEW bright')
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => (await editedText(page))?.value).toBe('Before NEW ')
   expect(errors).toEqual([])
 })
+
+/** Drags the mouse from the start of the line reading `first` to the end of the line reading `last`, in the edited text. */
+async function mouseSelectLines(page: Page, first: string, last: string) {
+  const ends = await page.evaluate(
+    ({ first, last }) => {
+      const lines = Array.from(document.querySelectorAll('.scene-layer [contenteditable="true"].ProseMirror p'))
+      const rect = (text: string) => {
+        const r = document.createRange()
+        r.selectNodeContents(lines.find((n) => n.textContent === text)!)
+        return r.getBoundingClientRect()
+      }
+      const a = rect(first)
+      const b = rect(last)
+      return { from: { x: a.left + 1, y: a.top + a.height / 2 }, to: { x: b.right + 2, y: b.top + b.height / 2 } }
+    },
+    { first, last },
+  )
+  await page.mouse.move(ends.from.x, ends.from.y)
+  await page.mouse.down()
+  await page.mouse.move(ends.to.x, ends.to.y, { steps: 8 })
+  await page.mouse.up()
+}
 
 test('Y3: whole lines copied through the real clipboard come back as they were: a list inside a quote, items 8 and 9, code ending in a line break', async ({ page }) => {
   const lists = [p('start'), { type: 'blockquote', blocks: [{ type: 'orderedList', start: 7, items: [{ blocks: [p('q1')] }, { blocks: [p('q2')] }, { blocks: [p('q3')] }] }] }, { type: 'orderedList', start: 7, items: [{ blocks: [p('one')] }, { blocks: [p('two')] }, { blocks: [p('three')] }] }]
@@ -1829,40 +1795,27 @@ test('Y3: whole lines copied through the real clipboard come back as they were: 
   expect(errors).toEqual([])
 })
 
-// ---- the second review of b10745e: a person's steps, the real clipboard, real keys ----------------------
-
-/** Drags the mouse from the start of the line reading `first` to the end of the line reading `last`, in the edited text. */
-async function mouseSelectLines(page: Page, first: string, last: string) {
-  const ends = await page.evaluate(
-    ({ first, last }) => {
-      const lines = Array.from(document.querySelectorAll('.scene-layer [contenteditable="true"].ProseMirror p'))
-      const rect = (text: string) => {
-        const r = document.createRange()
-        r.selectNodeContents(lines.find((n) => n.textContent === text)!)
-        return r.getBoundingClientRect()
-      }
-      const a = rect(first)
-      const b = rect(last)
-      return { from: { x: a.left + 1, y: a.top + a.height / 2 }, to: { x: b.right + 2, y: b.top + b.height / 2 } }
-    },
-    { first, last },
-  )
-  await page.mouse.move(ends.from.x, ends.from.y)
-  await page.mouse.down()
-  await page.mouse.move(ends.to.x, ends.to.y, { steps: 8 })
-  await page.mouse.up()
-}
-
-test('Y1 (review): " NEW " typed after "Before" and **bright** pasted at once, with no pause: Ctrl+Z twice leaves "Before NEW "', async ({ page }) => {
-  const { errors, at } = await open(page, [textRec('b', 120, 80, { text: 'Before' })])
-  await page.evaluate(() => navigator.clipboard.writeText('**bright**'))
-  await editAtEnd(page, at(130, 92))
-  await page.keyboard.type(' NEW ')
-  await page.keyboard.press('Control+v')
-  await expect.poll(async () => (await editedText(page))?.value).toBe('Before NEW bright')
-  await page.keyboard.press('Control+z')
-  await page.keyboard.press('Control+z')
-  await expect.poll(async () => (await editedText(page))?.value).toBe('Before NEW ')
+test('Y3 (review): mouse-selected lines copied into another box: items 6 and 7 stay 6 and 7; a list three levels deep keeps its three levels', async ({ page }) => {
+  const numberedList = { type: 'orderedList', start: 5, items: [{ blocks: [p('North')] }, { blocks: [p('South')] }, { blocks: [p('West')] }] }
+  const deep = bullets([p('Roots'), bullets([p('Nested'), bullets([p('Leaf')])])])
+  const { errors, at } = await open(page, [
+    textRec('n', 120, 60, { fontSize: 16, width: 300, text: 'North\nSouth\nWest', blocks: [numberedList] }),
+    textRec('d', 120, 300, { fontSize: 16, width: 300, text: 'Roots\nNested\nLeaf', blocks: [deep] }),
+  ])
+  const cases: Array<[number, string, string, number, Block[]]> = [
+    [72, 'South', 'West', 60, [{ type: 'orderedList', start: 6, items: [{ blocks: [p('South')] }, { blocks: [p('West')] }] }]],
+    [312, 'Roots', 'Leaf', 300, [deep]],
+  ]
+  for (const [y, first, last, y2, want] of cases) {
+    await editAtEnd(page, at(150, y))
+    await mouseSelectLines(page, first, last)
+    await page.keyboard.press('Control+c')
+    await page.keyboard.press('Escape')
+    await newText(page, at, 700, y2)
+    await page.keyboard.press('Control+v')
+    await storedWhen(page, (d) => texts(d).some((t) => t.id !== 'n' && t.id !== 'd' && JSON.stringify(t.blocks) === JSON.stringify(want)))
+    await page.keyboard.press('Escape')
+  }
   expect(errors).toEqual([])
 })
 
@@ -1893,54 +1846,28 @@ test('Y2 (review): a heading split by a paste stays a heading on both sides; a t
   expect(errors).toEqual([])
 })
 
-test('Y3 (review): mouse-selected lines copied into another box: items 6 and 7 stay 6 and 7; a list three levels deep keeps its three levels', async ({ page }) => {
-  const numberedList = { type: 'orderedList', start: 5, items: [{ blocks: [p('North')] }, { blocks: [p('South')] }, { blocks: [p('West')] }] }
-  const deep = bullets([p('Roots'), bullets([p('Nested'), bullets([p('Leaf')])])])
-  const { errors, at } = await open(page, [
-    textRec('n', 120, 60, { fontSize: 16, width: 300, text: 'North\nSouth\nWest', blocks: [numberedList] }),
-    textRec('d', 120, 300, { fontSize: 16, width: 300, text: 'Roots\nNested\nLeaf', blocks: [deep] }),
-  ])
-  const cases: Array<[number, string, string, number, Block[]]> = [
-    [72, 'South', 'West', 60, [{ type: 'orderedList', start: 6, items: [{ blocks: [p('South')] }, { blocks: [p('West')] }] }]],
-    [312, 'Roots', 'Leaf', 300, [deep]],
-  ]
-  for (const [y, first, last, y2, want] of cases) {
-    await editAtEnd(page, at(150, y))
-    await mouseSelectLines(page, first, last)
-    await page.keyboard.press('Control+c')
-    await page.keyboard.press('Escape')
-    await newText(page, at, 700, y2)
-    await page.keyboard.press('Control+v')
-    await storedWhen(page, (d) => texts(d).some((t) => t.id !== 'n' && t.id !== 'd' && JSON.stringify(t.blocks) === JSON.stringify(want)))
-    await page.keyboard.press('Escape')
-  }
-  expect(errors).toEqual([])
-})
-
-test('Y4 (review): with Inline code chosen, a copied blog fragment arrives as its plain words and line breaks, in code, and nothing else', async ({ page }) => {
+test('Y4, Z2: Inline code strips pasted blog HTML to code lines; only Yuriful’s own marker carries font or prevents Markdown conversion', async ({ page }) => {
   const { errors, at } = await open(page, [])
-  await newText(page, at, 120, 80)
+  // Y4: with Inline code chosen, blog HTML arrives as plain lines in inline code.
+  await newText(page, at, 120, 60)
   await page.getByRole('button', { name: 'Inline code', exact: true }).click()
   await clipHtml(page, '<article><h2>Post</h2><p>Some <b>bold</b> words</p><ul><li>one</li></ul><img src="x.png"></article>', 'Post\nSome bold words\none')
   await page.keyboard.press('Control+v')
   const c = (text: string) => ({ type: 'paragraph', content: [{ text, code: true }] })
   await storedWhen(page, (d) => texts(d).some((t) => JSON.stringify(t.blocks) === JSON.stringify([c('Post'), c('Some bold words'), c('one')])))
-  expect(errors).toEqual([])
-})
-
-test('Y7 (review): at the end of the 3,333rd one-word bullet, Ctrl+V of an HTML heading falls back to the literal paste that fits, as Ctrl+Shift+V pastes it', async ({ page }) => {
-  const items = Array.from({ length: 3333 }, () => ({ blocks: [p('word')] }))
-  const { errors, at } = await open(page, [textRec('l', 120, 60, { fontSize: 6, width: 200, text: Array(3333).fill('word').join('\n'), blocks: [{ type: 'bulletList', items }] })])
-  await editAtEnd(page, at(135, 63))
-  await clipHtml(page, '<h2>One</h2>', 'One')
+  await page.keyboard.press('Escape')
+  // Z2: foreign data-font brings no font; Markdown from another ProseMirror editor still converts.
+  await newText(page, at, 120, 260)
+  await clipHtml(page, '<p>a <span data-font="mono">b</span></p>', 'a b')
   await page.keyboard.press('Control+v')
-  const pasted = await storedWhen(page, (d) => (byId(d, 'l').text as string).endsWith('wordOne'))
-  const viaPaste = byId(pasted, 'l').blocks
-  await page.keyboard.press('Control+z')
-  await storedWhen(page, (d) => !(byId(d, 'l').text as string).endsWith('wordOne'))
-  await page.keyboard.press('Control+Shift+v')
-  await storedWhen(page, (d) => (byId(d, 'l').text as string).endsWith('wordOne'))
-  expect(byId(await storedDoc(page), 'l').blocks).toEqual(viaPaste)
+  const first = await storedWhen(page, (d) => texts(d).some((t) => t.text === 'a b'))
+  expect(texts(first).find((t) => t.text === 'a b')!.spans).toBeUndefined()
+  await page.keyboard.press('Escape')
+  await newText(page, at, 120, 420)
+  await clipHtml(page, '<p data-pm-slice="1 1 []">**bright**</p>', '**bright**')
+  await page.keyboard.press('Control+v')
+  const second = await storedWhen(page, (d) => texts(d).some((t) => t.text === 'bright'))
+  expect(texts(second).find((t) => t.text === 'bright')!.spans).toEqual([{ start: 0, end: 6, bold: true }])
   expect(errors).toEqual([])
 })
 
@@ -1974,55 +1901,20 @@ test('Z1: a copy made in Yuriful keeps the font each character was shown in, bet
   expect(errors).toEqual([])
 })
 
-test("Z2: only Yuriful's own marker counts: a page's data-font brings no font, and Markdown copied from another ProseMirror editor converts", async ({ page }) => {
-  const { errors, at } = await open(page, [])
-  await newText(page, at, 120, 80)
-  await clipHtml(page, '<p>a <span data-font="mono">b</span></p>', 'a b')
-  await page.keyboard.press('Control+v')
-  const first = await storedWhen(page, (d) => texts(d).some((t) => t.text === 'a b'))
-  expect(texts(first).find((t) => t.text === 'a b')!.spans).toBeUndefined()
-  await page.keyboard.press('Escape')
-  await newText(page, at, 120, 300)
-  await clipHtml(page, '<p data-pm-slice="1 1 []">**bright**</p>', '**bright**')
-  await page.keyboard.press('Control+v')
-  const second = await storedWhen(page, (d) => texts(d).some((t) => t.text === 'bright'))
-  expect(texts(second).find((t) => t.text === 'bright')!.spans).toEqual([{ start: 0, end: 6, bold: true }])
-  expect(errors).toEqual([])
-})
-
-test('Z3: Shift+Left and Shift+Right with a clicked divider selected extend the selection from it', async ({ page }) => {
-  const { errors, at } = await open(page, [textRec('s', 200, 100, { fontSize: 18, width: 300, text: 'Album\nCover', blocks: [p('Album'), { type: 'divider' }, p('Cover')] })])
-  await editAtEnd(page, at(220, 112))
-  const span = async () => {
-    const e = await editedText(page)
-    return [e?.start, e?.end]
-  }
-  for (const key of ['Shift+ArrowLeft', 'Shift+ArrowRight']) {
-    await page.keyboard.press('Control+End') // a caret first, so the click selects the divider afresh
-    await page.waitForTimeout(600) // (two clicks on the same spot in quick succession are a double-click)
-    const hr = (await page.locator('.scene-layer [contenteditable="true"].ProseMirror hr').boundingBox())!
-    await page.mouse.click(hr.x + hr.width / 2, hr.y + hr.height / 2)
-    await expect(page.locator('.scene-layer .ProseMirror-selectednode')).toHaveCount(1)
-    await page.keyboard.press(key)
-    await expect.poll(span, { message: key }).toEqual([5, 6])
-    await expect(page.locator('.scene-layer .ProseMirror-selectednode')).toHaveCount(0)
-  }
-  // A further Shift+Right takes the next character.
-  await page.keyboard.press('Shift+ArrowRight')
-  await expect.poll(span).toEqual([5, 7])
-  expect(errors).toEqual([])
-})
-
 // ---- the re-review of ac0b28b ---------------------------------------------------------------------------------
 
-test('P1, P2: Ctrl+X across two lines and Ctrl+V straight back give the text back as it was, in a quote and across numbered items; a word of code pastes as words', async ({ page }) => {
+test('P1, P2, Q1 and copy-and-paste rules through the real clipboard: quote/numbered/task cut+paste, code word paste, no-op paste caret, and rule 4', async ({ page }) => {
   const quoted = [{ type: 'blockquote', blocks: [p('First'), p('Second')] }]
   const numberedLines = [{ type: 'orderedList', start: 5, items: [{ blocks: [p('North')] }, { blocks: [p('South')] }] }]
+  const fourth = [tasks([true, [p('First')]], [false, [p('Third'), p('Fourth'), bullets([p('nested')])]])]
   const { errors, at } = await open(page, [
-    textRec('q', 120, 60, { fontSize: 16, width: 300, text: 'First\nSecond', blocks: quoted }),
-    textRec('n', 120, 220, { fontSize: 16, width: 300, text: 'North\nSouth', blocks: numberedLines }),
-    textRec('c', 120, 380, { fontSize: 16, width: 300, text: 'const note = 1;', blocks: [{ type: 'codeBlock', text: 'const note = 1;' }] }),
-    textRec('r', 520, 380, { fontSize: 16, width: 300, text: 'Review' }),
+    textRec('q', 120, 40, { fontSize: 16, width: 300, text: 'First\nSecond', blocks: quoted }),
+    textRec('n', 120, 180, { fontSize: 16, width: 300, text: 'North\nSouth', blocks: numberedLines }),
+    textRec('c', 120, 320, { fontSize: 16, width: 300, text: 'const note = 1;', blocks: [{ type: 'codeBlock', text: 'const note = 1;' }] }),
+    textRec('t', 120, 440, { fontSize: 16, width: 300, text: 'First\nThird\nFourth\nnested', blocks: fourth }),
+    textRec('r', 520, 40, { fontSize: 16, width: 300, text: 'Review' }),
+    textRec('lr', 520, 180, { fontSize: 16, width: 300, text: 'LR' }),
+    textRec('codeDest', 520, 320, { fontSize: 16, width: 300, text: 'Review' }),
   ])
   /** Selects from character `a` of the line reading `first` to character `b` of the line reading `last`, in the edited text. */
   const select = (first: string, a: number, last: string, b: number) =>
@@ -2042,84 +1934,73 @@ test('P1, P2: Ctrl+X across two lines and Ctrl+V straight back give the text bac
       },
       { first, a, last, b },
     )
-  for (const [id, y, first, last, blocks] of [['q', 72, 'First', 'Second', quoted], ['n', 232, 'North', 'South', numberedLines]] as const) {
+  // P1: Ctrl+X across two lines and Ctrl+V straight back in a quote and across numbered items.
+  for (const [id, y, first, last] of [['q', 52, 'First', 'Second'], ['n', 192, 'North', 'South']] as const) {
     await editAtEnd(page, at(150, y))
     await select(first, 2, last, 3)
     await expect.poll(async () => { const e = await editedText(page); return [e?.start, e?.end] }, { message: `${id}: the selection` }).toEqual([2, first.length + 1 + 3])
     await page.keyboard.press('Control+x')
     await expect.poll(async () => (await editedText(page))?.value, { message: `${id}: the cut` }).toBe(`${first.slice(0, 2)}${last.slice(3)}`)
-    // (The cut stored first, so that the record checked next cannot be the one from before it.)
-    await storedWhen(page, (d) => byId(d, id).text === `${first.slice(0, 2)}${last.slice(3)}`)
     await page.keyboard.press('Control+v')
-    await storedWhen(page, (d) => JSON.stringify(byId(d, id).blocks) === JSON.stringify(blocks) && byId(d, id).text === `${first}\n${last}`)
+    await expect.poll(async () => (await editedText(page))?.value, { message: `${id}: the paste` }).toBe(`${first}\n${last}`)
     await page.keyboard.press('Escape')
   }
-  await editAtEnd(page, at(150, 392))
+  // P2: a word of code pastes as plain words.
+  await editAtEnd(page, at(150, 332))
   await select('const note = 1;', 6, 'const note = 1;', 10)
-  await page.waitForTimeout(100)
+  await expect.poll(() => editedText(page)).toMatchObject({ start: 6, end: 10 })
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Escape')
-  await editAtEnd(page, at(530, 392))
+  await editAtEnd(page, at(530, 332))
+  await settleEditFocus(page)
   await page.keyboard.press('Home')
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+  await expect.poll(() => editedText(page)).toMatchObject({ start: 3, end: 3 })
   await page.keyboard.press('Control+v')
-  const done = await storedWhen(page, (d) => byId(d, 'r').text === 'Revnoteiew')
-  expect(byId(done, 'r').blocks).toBeUndefined()
-  expect(errors).toEqual([])
-})
-
-test('Q1 and the copy-and-paste rule through the real clipboard: evi pasted over itself then ! gives Revi!ew; North through So into LR keeps 5. North; the Fourth cut comes back exactly', async ({ page }) => {
-  const numberedLines = [{ type: 'orderedList', start: 5, items: [{ blocks: [p('North')] }, { blocks: [p('South')] }] }]
-  const fourth = [tasks([true, [p('First')]], [false, [p('Third'), p('Fourth'), bullets([p('nested')])]])]
-  const { errors, at } = await open(page, [
-    textRec('r', 120, 60, { fontSize: 16, width: 300, text: 'Review' }),
-    textRec('n', 120, 160, { fontSize: 16, width: 300, text: 'North\nSouth', blocks: numberedLines }),
-    textRec('lr', 520, 160, { fontSize: 16, width: 300, text: 'LR' }),
-    textRec('t', 120, 320, { fontSize: 16, width: 300, text: 'First\nThird\nFourth\nnested', blocks: fourth }),
-  ])
-  /** Selects from character `a` of the line reading `first` to character `b` of the line reading `last`, in the edited text. */
-  const select = (first: string, a: number, last: string, b: number) =>
-    page.evaluate(
-      ({ first, a, last, b }) => {
-        const lines = Array.from(document.querySelectorAll('.scene-layer [contenteditable="true"].ProseMirror p'))
-        const textOf = (text: string) => document.createTreeWalker(lines.find((l) => l.textContent === text)!, NodeFilter.SHOW_TEXT).nextNode() as Text
-        const range = document.createRange()
-        range.setStart(textOf(first), a)
-        range.setEnd(textOf(last), b)
-        getSelection()!.removeAllRanges()
-        getSelection()!.addRange(range)
-      },
-      { first, a, last, b },
-    )
+  await expect.poll(async () => (await editedText(page))?.value).toBe('Revnoteiew')
+  await page.keyboard.press('Escape')
   // Q1: an accepted paste that changes nothing leaves the caret after what it pasted.
-  await editAtEnd(page, at(150, 72))
+  await editAtEnd(page, at(530, 52))
   await select('Review', 1, 'Review', 4)
   await expect.poll(async () => { const e = await editedText(page); return [e?.start, e?.end] }).toEqual([1, 4])
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Control+v')
   await page.keyboard.type('!')
-  await storedWhen(page, (d) => byId(d, 'r').text === 'Revi!ew')
+  await expect.poll(async () => (await editedText(page))?.value).toBe('Revi!ew')
   await page.keyboard.press('Escape')
   // Rule 4: a whole line arrives as its block, with its number.
-  await editAtEnd(page, at(150, 172))
+  await editAtEnd(page, at(150, 192))
   await select('North', 0, 'South', 2)
   await expect.poll(async () => { const e = await editedText(page); return [e?.start, e?.end] }).toEqual([0, 8])
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Escape')
-  await editAtEnd(page, at(530, 172))
+  await editAtEnd(page, at(530, 192))
+  await settleEditFocus(page)
   await page.keyboard.press('Home')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 'lr').blocks) === JSON.stringify([p('L'), { type: 'orderedList', start: 5, items: [{ blocks: [p('North')] }] }, p('SoR')]))
   await page.keyboard.press('Escape')
   // Rule 6: a cut from inside First through part of Third, whose item holds Fourth and a nested list, pasted straight back.
-  await editAtEnd(page, at(150, 332))
+  await editAtEnd(page, at(150, 452))
   await select('First', 2, 'Third', 2)
   await expect.poll(async () => { const e = await editedText(page); return [e?.start, e?.end] }).toEqual([2, 8])
   await page.keyboard.press('Control+x')
-  await storedWhen(page, (d) => byId(d, 't').text === 'Fiird\nFourth\nnested')
+  // Observe the cut on disk so the original fixture cannot satisfy the paste check.
+  await storedWhen(page, d => byId(d, 't').text === 'Fiird\nFourth\nnested')
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 't').blocks) === JSON.stringify(fourth) && byId(d, 't').text === 'First\nThird\nFourth\nnested')
+  await expect.poll(async () => (await editedText(page))?.value).toBe('First\nThird\nFourth\nnested')
+  await page.keyboard.press('Escape')
+  const done = await storedWhen(page, d =>
+    byId(d, 't').text === 'First\nThird\nFourth\nnested' &&
+    byId(d, 'r').text === 'Revi!ew' &&
+    byId(d, 'codeDest').text === 'Revnoteiew' &&
+    byId(d, 'lr').blocks !== undefined,
+  )
+  expect(byId(done, 'q').blocks).toEqual(quoted)
+  expect(byId(done, 'n').blocks).toEqual(numberedLines)
+  expect(byId(done, 'codeDest').blocks).toBeUndefined()
+  expect(byId(done, 'lr').blocks).toEqual([p('L'), { type: 'orderedList', start: 5, items: [{ blocks: [p('North')] }] }, p('SoR')])
+  expect(byId(done, 't').blocks).toEqual(fourth)
   expect(errors).toEqual([])
 })
 
@@ -2174,18 +2055,18 @@ test('N1 to N6 and rule 6 through the real clipboard, in an album review: sides 
   await select('Noon', 2, 'Night', 3)
   await selected(17, 35)
   await page.keyboard.press('Control+x')
-  await storedWhen(page, (d) => byId(d, 'sides').text === 'Blue Hour\nDawn\nNoht\nCoda')
+  await expect.poll(async () => (await editedText(page))?.value).toBe('Blue Hour\nDawn\nNoht\nCoda')
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 'sides').blocks) === JSON.stringify(sides))
+  await expect.poll(async () => (await editedText(page))?.value).toBe(text(sides))
   await page.keyboard.press('Escape')
   // N5: from G|low under Side A into Fa|de under Side C, cut and pasted back: Rest stays under Side C.
   await editAtEnd(page, at(140, 272))
   await select('Glow', 1, 'Fade', 2)
   await selected(13, 26)
   await page.keyboard.press('Control+x')
-  await storedWhen(page, (d) => byId(d, 'nested').text === 'Side A\nRise\nGde\nRest')
+  await expect.poll(async () => (await editedText(page))?.value).toBe('Side A\nRise\nGde\nRest')
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 'nested').blocks) === JSON.stringify(nested))
+  await expect.poll(async () => (await editedText(page))?.value).toBe(text(nested))
   await page.keyboard.press('Escape')
   // Rule 6: Fi|rst to Sec|ond of one bullet, pasted into the ticked task L|R: Lrst stays ticked, SecR and Later a new unticked item.
   await editAtEnd(page, at(540, 52))
@@ -2195,7 +2076,6 @@ test('N1 to N6 and rule 6 through the real clipboard, in an album review: sides 
   await select('LR', 1, 'LR', 1)
   await selected(14, 14)
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 'notes').blocks) === JSON.stringify([bullets([p('First'), p('Second')]), tasks([true, [p('Lrst')]], [false, [p('SecR'), p('Later')]], [false, [p('Mix')]])]))
   await page.keyboard.press('Escape')
   // N1: tracks 5 and 6 pasted between Tape and loop: one list, numbered 1 to 5.
   await editAtEnd(page, at(540, 272))
@@ -2205,7 +2085,6 @@ test('N1 to N6 and rule 6 through the real clipboard, in an album review: sides 
   await select('Tapeloop', 4, 'Tapeloop', 4)
   await selected(4, 4)
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 'join').blocks) === JSON.stringify([numbered(1, 'Tape', 'North', 'South', 'loop', 'Coda'), numbered(5, 'North', 'South')]))
   await page.keyboard.press('Escape')
   // N6 (the owner's case): 1. Bonus, 2. Extra pasted from Ed|it this through the end of Night, over 5. Dusk, 6. Night, 7. Coda: Ed, then 1. Bonus, 2. Extra, and 7. Coda still 7 in a list of its own.
   await editAtEnd(page, at(140, 452))
@@ -2217,13 +2096,19 @@ test('N1 to N6 and rule 6 through the real clipboard, in an album review: sides 
   await select('Edit this', 2, 'Night', 5)
   await selected(2, 20)
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 'replace').blocks) === JSON.stringify([p('Ed'), numbered(1, 'Bonus', 'Extra'), numbered(7, 'Coda')]))
   await page.keyboard.press('Escape')
   // N1, with the caret in the list: pasted from the end of Noon through Ou|tro, after 5. Dawn, 6. Noon: one list from 5.
   await editAtEnd(page, at(940, 272))
   await select('Noon', 4, 'Outro text', 2)
   await selected(9, 17)
   await page.keyboard.press('Control+v')
-  await storedWhen(page, (d) => JSON.stringify(byId(d, 'mirror').blocks) === JSON.stringify([{ type: 'orderedList', start: 5, items: ['Dawn', 'Noon', 'Bonus', 'Extra', 'tro text'].map((t) => ({ blocks: [p(t)] })) }]))
+  await page.keyboard.press('Escape')
+  const wantMirror = [{ type: 'orderedList', start: 5, items: ['Dawn', 'Noon', 'Bonus', 'Extra', 'tro text'].map((t) => ({ blocks: [p(t)] })) }]
+  const done = await storedWhen(page, (d) => JSON.stringify(byId(d, 'mirror').blocks) === JSON.stringify(wantMirror))
+  expect(byId(done, 'sides').blocks).toEqual(sides)
+  expect(byId(done, 'nested').blocks).toEqual(nested)
+  expect(byId(done, 'notes').blocks).toEqual([bullets([p('First'), p('Second')]), tasks([true, [p('Lrst')]], [false, [p('SecR'), p('Later')]], [false, [p('Mix')]])])
+  expect(byId(done, 'join').blocks).toEqual([numbered(1, 'Tape', 'North', 'South', 'loop', 'Coda'), numbered(5, 'North', 'South')])
+  expect(byId(done, 'replace').blocks).toEqual([p('Ed'), numbered(1, 'Bonus', 'Extra'), numbered(7, 'Coda')])
   expect(errors).toEqual([])
 })

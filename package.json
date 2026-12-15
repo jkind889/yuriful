@@ -12,7 +12,9 @@
     "lint": "eslint .",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
+    "test:all": "node e2e/test-all.mjs",
     "test:watch": "vitest",
+    "test:smoke": "playwright test --project=chromium --grep @smoke --workers=6",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium"
   },

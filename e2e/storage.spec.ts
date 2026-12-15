@@ -3,7 +3,7 @@
  * opening a board saved by milestone 1, the one-way upgrade on the first framed save,
  * two tabs on one board, and bytes that another tab pruned.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
   SELECT_ALL, APP_READY_MS,
@@ -18,11 +18,12 @@ import {
   snapshotIdb,
   status,
   storedDoc,
+  storedWhen,
   tamperIdb,
   undoButton,
   waitSaved,
 } from './helpers.ts'
-import type { StoredBoard, View } from './helpers.ts'
+import type { View } from './helpers.ts'
 import { withoutSizes } from './helpers.ts'
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
@@ -53,10 +54,6 @@ function rawRow(page: Page): Promise<{ keys: string[]; version: number; rev: unk
   )
 }
 
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
-}
 const errorsOf = (page: Page) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -366,6 +363,9 @@ test.describe('storage that refuses or stalls', () => {
 
     const page = await context.newPage()
     const errors = errorsOf(page)
+    await page.addInitScript(() => {
+      ;(window as unknown as { __idbDeadlines?: { deadlineMs?: number } }).__idbDeadlines = { deadlineMs: 400 }
+    })
     await openApp(page)
     const at = await sceneToPage(page, UNIT)
     await page.keyboard.press('f')

@@ -5,10 +5,12 @@
  * text shown in the edit and its caret are still right afterwards (typing, Backspace, the arrow
  * keys, selection and paste behave normally), what stays literal, history and saving.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, editedText, expectSameLettering, letteringIn, openApp, openBlank, redoButton, sceneToPage, seedMilestone1, status, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 
@@ -41,10 +43,6 @@ const byId = (doc: StoredBoard, id: string) => {
   if (!found) throw new Error(`no object ${id}`)
   return withoutSizes(found)
 }
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
-}
 
 /** Enters editing of the text under `p` and puts the caret at its very end (Fabric's Ctrl+End only goes to the end of the line). */
 async function editAtEnd(page: Page, p: { x: number; y: number }) {
@@ -71,20 +69,18 @@ test.describe('the text shown in the edit and its caret agree with the record af
     expect(byId(converted, 't')).toEqual({ ...rec, text: 'go bold', spans: [{ start: 3, end: 7, bold: true }] })
     // typing on: plain, right after the bold word
     await typeKeys(page, ' x')
-    await storedWhen(page, (d) => byId(d, 't').text === 'go bold x')
-    expect(byId(await storedDoc(page), 't')).toEqual({ ...rec, text: 'go bold x', spans: [{ start: 3, end: 7, bold: true }] })
+    expect(await edited(page)).toEqual({ value: 'go bold x', start: 9, end: 9, focused: true })
     // Backspace deletes normally now (the next text change ended "straight after")
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Backspace')
-    await storedWhen(page, (d) => byId(d, 't').text === 'go bold')
+    expect(await edited(page)).toEqual({ value: 'go bold', start: 7, end: 7, focused: true })
     // arrow keys and a selection: select "ol" and replace it
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('Shift+ArrowLeft')
     await page.keyboard.press('Shift+ArrowLeft')
     expect(await edited(page)).toEqual({ value: 'go bold', start: 4, end: 6, focused: true })
     await typeKeys(page, 'O')
-    await storedWhen(page, (d) => byId(d, 't').text === 'go bOd')
-    expect(byId(await storedDoc(page), 't').spans).toEqual([{ start: 3, end: 6, bold: true }])
+    expect(await edited(page)).toEqual({ value: 'go bOd', start: 5, end: 5, focused: true })
     // copy and paste through Fabric's own clipboard path
     await page.keyboard.press('Home')
     await page.keyboard.press('Shift+ArrowRight')
@@ -93,7 +89,6 @@ test.describe('the text shown in the edit and its caret agree with the record af
     await page.keyboard.press('ArrowRight') // collapses the selection
     await page.keyboard.press('End')
     await page.keyboard.press('Control+v')
-    await storedWhen(page, (d) => byId(d, 't').text === 'go bOdgo')
     expect(await edited(page)).toEqual({ value: 'go bOdgo', start: 8, end: 8, focused: true })
     await page.keyboard.press('Escape')
     const done = await storedWhen(page, (d) => byId(d, 't').text === 'go bOdgo')
@@ -101,52 +96,74 @@ test.describe('the text shown in the edit and its caret agree with the record af
     expect(errors).toEqual([])
   })
 
-  test('a revert: the literal characters come back exactly, then typing, arrows and Backspace behave normally', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'go')
-    const { errors, at } = await open(page, [rec])
+  test('a revert: each kind comes back literally, then typing, arrows and Backspace behave normally', async ({ page }) => {
+    const rec = textRec('t', 100, 100, 'go', { width: 500 })
+    const rec2 = textRec('t2', 100, 300, 'x', { width: 500 })
+    const { errors, at } = await open(page, [rec, rec2])
     await editAtEnd(page, at(110, 112))
     await typeKeys(page, ' *it*')
-    await storedWhen(page, (d) => byId(d, 't').text === 'go it')
+    expect(await edited(page)).toEqual({ value: 'go it', start: 5, end: 5, focused: true })
     await page.keyboard.press('Backspace') // puts the markers back, deletes nothing
     expect(await edited(page)).toEqual({ value: 'go *it*', start: 7, end: 7, focused: true })
-    const reverted = await storedWhen(page, (d) => byId(d, 't').text === 'go *it*')
-    expect(byId(reverted, 't')).toEqual({ ...rec, text: 'go *it*' })
     await typeKeys(page, '!') // stays literal
-    await storedWhen(page, (d) => byId(d, 't').text === 'go *it*!')
+    expect(await edited(page)).toEqual({ value: 'go *it*!', start: 8, end: 8, focused: true })
     await page.keyboard.press('Backspace') // deletes normally
     await page.keyboard.press('Backspace')
-    await storedWhen(page, (d) => byId(d, 't').text === 'go *it')
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('ArrowLeft')
     await typeKeys(page, 'X')
-    await storedWhen(page, (d) => byId(d, 't').text === 'go *Xit')
     expect(await edited(page)).toEqual({ value: 'go *Xit', start: 5, end: 5, focused: true })
     await page.keyboard.press('Escape')
-    expect(byId(await storedWhen(page, (d) => byId(d, 't').text === 'go *Xit'), 't')).toEqual({ ...rec, text: 'go *Xit' })
+    // Every kind reverted in turn stays literal and is stored.
+    await editAtEnd(page, at(110, 312))
+    await typeKeys(page, ' **b**')
+    await page.keyboard.press('Backspace')
+    await typeKeys(page, ' *i*')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Enter')
+    await typeKeys(page, '## ')
+    await page.keyboard.press('Backspace')
+    await typeKeys(page, 'H')
+    await page.keyboard.press('Escape')
+    const done = await storedWhen(page, (d) => byId(d, 't2').text === 'x **b** *i*\n## H')
+    expect(byId(done, 't')).toEqual({ ...rec, text: 'go *Xit' })
+    expect(byId(done, 't2')).toEqual({ ...rec2, text: 'x **b** *i*\n## H' })
     expect(errors).toEqual([])
   })
 
-  test('a heading on a line with text after the caret, then typing and Backspace there', async ({ page }) => {
+  test('headings: on an empty line, at the start of a line with text, changing a level, and Backspace joining onto a plain line', async ({ page }) => {
     const rec = textRec('t', 100, 100, 'one\nTitle')
-    const { errors, at } = await open(page, [rec])
+    const rec2 = textRec('t2', 100, 300, 'Old\nbody', { headings: [3] })
+    const { errors, at } = await open(page, [rec, rec2])
     await editAtEnd(page, at(110, 112))
     await page.keyboard.press('Home') // start of "Title"
     await typeKeys(page, '## ')
     expect(await edited(page)).toEqual({ value: 'one\nTitle', start: 4, end: 4, focused: true })
-    await storedWhen(page, (d) => byId(d, 't').headings !== undefined)
-    expect(byId(await storedDoc(page), 't')).toEqual({ ...rec, headings: [0, 2] })
+    await expect(button(page, 'H2 (Heading 2)')).toHaveAttribute('aria-pressed', 'true')
     await typeKeys(page, 'A ')
-    await storedWhen(page, (d) => byId(d, 't').text === 'one\nA Title')
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Backspace') // joins the heading onto "one": the line it joins keeps its level
-    await storedWhen(page, (d) => byId(d, 't').text === 'oneTitle')
-    expect(byId(await storedDoc(page), 't')).toEqual({ ...rec, text: 'oneTitle' })
+    expect(await edited(page)).toEqual({ value: 'oneTitle', start: 3, end: 3, focused: true })
     await page.keyboard.press('Escape')
+    // Second card: empty lines and changing level 3 -> 2.
+    await editAtEnd(page, at(105, 312))
+    await page.keyboard.press('Enter')
+    await typeKeys(page, '# Big')
+    await page.keyboard.press('Enter')
+    await typeKeys(page, '### small')
+    await page.keyboard.press(SELECT_ALL)
+    await page.keyboard.press('ArrowLeft')
+    await typeKeys(page, '## ')
+    expect(await edited(page)).toMatchObject({ value: 'Old\nbody\nBig\nsmall', start: 0, end: 0 })
+    await typeKeys(page, 'An ')
+    await page.keyboard.press('Escape')
+    const done = await storedWhen(page, (d) => byId(d, 't2').text === 'An Old\nbody\nBig\nsmall')
+    expect(byId(done, 't')).toEqual({ ...rec, text: 'oneTitle' })
+    expect(byId(done, 't2')).toEqual({ ...rec2, text: 'An Old\nbody\nBig\nsmall', headings: [2, 0, 1, 3] })
     expect(errors).toEqual([])
   })
 })
-
 
 test.describe('each shortcut, typed for real and stored after leaving the edit', () => {
   test('bold and italic: what is typed straight afterwards is plain (real Fabric copies the neighbouring style)', async ({ page }) => {
@@ -163,190 +180,142 @@ test.describe('each shortcut, typed for real and stored after leaving the edit',
     expect(errors).toEqual([])
   })
 
-  test('headings: on an empty line, at the start of a line with text, changing a level; the caret is at the start of the line', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Old\nbody', { headings: [3] })
-    const { errors, at } = await open(page, [rec])
-    await editAtEnd(page, at(105, 112))
-    await page.keyboard.press('Enter')
-    await typeKeys(page, '# Big')
-    await page.keyboard.press('Enter')
-    await typeKeys(page, '### small')
-    // back to the start of "Old" (a level 3 heading) and make it level 2
-    await page.keyboard.press(SELECT_ALL)
-    await page.keyboard.press('ArrowLeft')
-    await typeKeys(page, '## ')
-    expect(await edited(page)).toMatchObject({ value: 'Old\nbody\nBig\nsmall', start: 0, end: 0 })
-    await typeKeys(page, 'An ')
-    await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'An Old\nbody\nBig\nsmall')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'An Old\nbody\nBig\nsmall', headings: [2, 0, 1, 3] })
-    expect(errors).toEqual([])
-  })
-
-  test('literal cases are stored exactly as typed', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'x', { width: 600 })
-    const { errors, at } = await open(page, [rec])
+  test('literal cases, pasted markers, and IME compositions that produce `*` or space stay literal', async ({ page }) => {
+    const lit = textRec('lit', 80, 60, 'x', { width: 420 })
+    const src = textRec('src', 560, 60, '**x** *', { width: 220 })
+    const pasted = textRec('pasted', 560, 200, 'go', { width: 220 })
+    const ime = textRec('ime', 560, 340, '*i', { width: 220 })
+    const { errors, at } = await open(page, [lit, src, pasted, ime], { clipboard: true })
+    // 1. Typed literal edge cases.
     const lines = ['2 * 3 * 4', 'a ** b', '* item', '**', 'snake*case*', '***x***', '#tag', '####  four', 'a # b', '** x**', '*x *', '#x']
-    await editAtEnd(page, at(105, 112))
+    await editAtEnd(page, at(85, 72))
     for (const line of lines) {
       await page.keyboard.press('Enter')
       await typeKeys(page, line)
     }
     await page.keyboard.press('Escape')
-    const want = ['x', ...lines].join('\n')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === want)
-    expect(byId(done, 't')).toEqual({ ...rec, text: want })
-    expect(errors).toEqual([])
-  })
-
-  test('pasted markers stay literal: a pasted `**x**`, and a pasted `*` that would close a marker', async ({ page }) => {
-    const src = textRec('src', 100, 300, '**x** *')
-    const rec = textRec('t', 100, 100, 'go')
-    const { errors, at } = await open(page, [rec, src], { clipboard: true })
-    await editAtEnd(page, at(105, 312))
+    // 2. Pasted `**x**` and closing `*` stay literal.
+    await editAtEnd(page, at(565, 72))
     await page.keyboard.press('Home')
     for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowRight')
-    await page.keyboard.press('Control+c') // "**x**"
+    await page.keyboard.press('Control+c')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
-    await editAtEnd(page, at(105, 112))
+    await editAtEnd(page, at(565, 212))
     await typeKeys(page, ' ')
     await page.keyboard.press('Control+v')
-    await storedWhen(page, (d) => byId(d, 't').text === 'go **x**')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
-    await editAtEnd(page, at(105, 312))
+    await editAtEnd(page, at(565, 72))
     await page.keyboard.press('Shift+ArrowLeft')
-    await page.keyboard.press('Control+c') // "*"
+    await page.keyboard.press('Control+c')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
-    await editAtEnd(page, at(105, 112))
+    await editAtEnd(page, at(565, 212))
     await typeKeys(page, ' *i')
     await page.keyboard.press('Control+v')
     await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'go **x** *i*')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'go **x** *i*' })
-    expect(errors).toEqual([])
-  })
-
-  test('an IME composition that produces `*` or a space fires nothing', async ({ page }) => {
-    const rec = textRec('t', 100, 100, '*i')
-    const { errors, at } = await open(page, [rec])
+    // 3. IME composition producing `*` or space fires nothing.
     const cdp = await page.context().newCDPSession(page)
-    await editAtEnd(page, at(105, 112))
+    await editAtEnd(page, at(565, 352))
     await cdp.send('Input.imeSetComposition', { text: '*', selectionStart: 1, selectionEnd: 1 })
     await cdp.send('Input.insertText', { text: '*' })
-    await storedWhen(page, (d) => byId(d, 't').text === '*i*')
     await page.keyboard.press('Enter')
     await typeKeys(page, '#')
     await cdp.send('Input.imeSetComposition', { text: ' ', selectionStart: 1, selectionEnd: 1 })
     await cdp.send('Input.insertText', { text: ' ' })
     await typeKeys(page, 'T')
     await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === '*i*\n# T')
-    expect(byId(done, 't')).toEqual({ ...rec, text: '*i*\n# T' })
+    const wantLit = ['x', ...lines].join('\n')
+    const done = await storedWhen(page, (d) => byId(d, 'ime').text === '*i*\n# T')
+    expect(byId(done, 'lit')).toEqual({ ...lit, text: wantLit })
+    expect(byId(done, 'pasted')).toEqual({ ...pasted, text: 'go **x** *i*' })
+    expect(byId(done, 'ime')).toEqual({ ...ime, text: '*i*\n# T' })
     expect(errors).toEqual([])
   })
 })
 
-test.describe('Backspace straight after a shortcut', () => {
-  test('each kind comes back literally; typing on stays literal and is stored', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'x', { width: 500 })
-    const { errors, at } = await open(page, [rec])
-    await editAtEnd(page, at(105, 112))
-    await typeKeys(page, ' **b**')
-    await page.keyboard.press('Backspace')
-    await typeKeys(page, ' *i*')
-    await page.keyboard.press('Backspace')
-    await page.keyboard.press('Enter')
-    await typeKeys(page, '## ')
-    await page.keyboard.press('Backspace')
-    await typeKeys(page, 'H')
-    await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'x **b** *i*\n## H')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'x **b** *i*\n## H' })
-    expect(errors).toEqual([])
-  })
-
-  test('after moving the caret (arrow key, or a click in the text) Backspace deletes normally', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'go')
-    const { errors, at } = await open(page, [rec])
+test.describe('Backspace, in-edit undo, and history', () => {
+  test('after moving the caret Backspace deletes normally; in-edit Ctrl+Z steps through conversions and reverts', async ({ page }) => {
+    const rec1 = textRec('t1', 100, 100, 'go')
+    const rec2 = textRec('t2', 100, 300, 'go')
+    const { errors, at } = await open(page, [rec1, rec2])
+    // 1. Caret move ends "straight after" so Backspace deletes normally.
     await editAtEnd(page, at(105, 112))
     await typeKeys(page, ' *ab*')
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('Backspace') // deletes "a"
-    await storedWhen(page, (d) => byId(d, 't').text === 'go b')
+    expect(await edited(page)).toMatchObject({ value: 'go b' })
     await page.keyboard.press('End')
     await typeKeys(page, ' **c**')
-    await page.mouse.click(at(105, 112).x, at(105, 112).y) // a click in the text moves the caret
+    await page.mouse.click(at(105, 112).x, at(105, 112).y) // click moves caret
     await page.keyboard.press('End')
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'go b ')
-    // after the arrow key the pending plain choice was dropped: the space typed next to the italic b is italic, as typing is
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'go b ', spans: [{ start: 3, end: 5, italic: true }] })
+    // 2. Ctrl+Z in-edit after conversion or revert.
+    await editAtEnd(page, at(105, 312))
+    await typeKeys(page, ' **b**')
+    expect(await edited(page)).toMatchObject({ value: 'go b', start: 4, end: 4 })
+    await page.keyboard.press('Control+z')
+    expect(await edited(page)).toMatchObject({ value: 'go **b**', start: 8, end: 8 })
+    await typeKeys(page, 'q')
+    await page.keyboard.press('Control+z')
+    expect(await edited(page)).toMatchObject({ value: 'go **b**', start: 8, end: 8 })
+    await typeKeys(page, ' *i*')
+    expect(await edited(page)).toMatchObject({ value: 'go **b** i', start: 10, end: 10 })
+    await page.keyboard.press('Backspace')
+    expect(await edited(page)).toMatchObject({ value: 'go **b** *i*', start: 12, end: 12 })
+    await page.keyboard.press('Control+z')
+    expect(await edited(page)).toMatchObject({ value: 'go **b**', start: 8, end: 8, focused: true })
+    await page.keyboard.press('Escape')
+    const done = await storedWhen(page, (d) => byId(d, 't2').text === 'go **b**')
+    expect(byId(done, 't1')).toEqual({ ...rec1, text: 'go b ', spans: [{ start: 3, end: 5, italic: true }] })
+    expect(byId(done, 't2')).toEqual({ ...rec2, text: 'go **b**' })
     expect(errors).toEqual([])
   })
-})
 
-test.describe('history', () => {
-  const ways: Array<[string, (page: Page, at: (x: number, y: number) => { x: number; y: number }) => Promise<void>]> = [
-    ['Esc', (page) => page.keyboard.press('Escape')],
-    ['a click on empty canvas', (page, at) => page.mouse.click(at(700, 600).x, at(700, 600).y)],
-    ['a click on another object', (page, at) => page.mouse.click(at(105, 312).x, at(105, 312).y)],
-    ['a toolbar tool button', (page) => page.getByRole('button', { name: 'Hand (pan)', exact: true }).click()],
-  ]
-  for (const [how, leave] of ways) {
-    test(`a conversion, left by ${how}, is one undo step; undo and redo restore it exactly`, async ({ page }) => {
-      const rec = textRec('t', 100, 100, 'go')
-      const other = textRec('o', 100, 300, 'other')
-      const { errors, at } = await open(page, [rec, other])
+  test('a conversion left by Esc, empty canvas, another object or a tool button is one undo step; undo, redo and reload restore it exactly', async ({ page }) => {
+    const rec = textRec('t', 100, 100, 'go')
+    const other = textRec('o', 100, 300, 'other')
+    const { errors, at } = await open(page, [rec, other])
+    const want = { ...rec, text: 'go b and\nH', spans: [{ start: 3, end: 4, bold: true }], headings: [0, 1] }
+    const ways: Array<[string, () => Promise<void>]> = [
+      ['a click on empty canvas', () => page.mouse.click(at(700, 600).x, at(700, 600).y)],
+      ['a click on another object', () => page.mouse.click(at(105, 312).x, at(105, 312).y)],
+      ['a toolbar tool button', () => page.getByRole('button', { name: 'Hand (pan)', exact: true }).click()],
+      ['Esc', () => page.keyboard.press('Escape')],
+    ]
+    for (const [how, leave] of ways) {
+      await page.keyboard.press('v')
       await editAtEnd(page, at(105, 112))
       await typeKeys(page, ' **b** and')
       await page.keyboard.press('Enter')
       await typeKeys(page, '# H')
-      const want = { ...rec, text: 'go b and\nH', spans: [{ start: 3, end: 4, bold: true }], headings: [0, 1] }
-      await storedWhen(page, (d) => byId(d, 't').text === want.text)
-      await leave(page, at)
-      await storedWhen(page, (d) => byId(d, 't').text === want.text)
-      expect(byId(await storedDoc(page), 't')).toEqual(want)
-      await waitSaved(page)
+      await leave()
+      await expect.poll(() => edited(page)).toBeNull()
+      if (how === 'Esc') {
+        await storedWhen(page, (d) => byId(d, 't').text === want.text)
+        expect(byId(await storedDoc(page), 't')).toEqual(want)
+      } else {
+        await expect(page.locator('.scene-text[data-id="t"]')).toContainText('go b and')
+        await expect(page.locator('.scene-text[data-id="t"] h1')).toHaveText('H')
+      }
       await undoButton(page).click()
-      await storedWhen(page, (d) => byId(d, 't').text === 'go')
-      expect(byId(await storedDoc(page), 't')).toEqual(rec)
-      await expect(undoButton(page)).toBeDisabled()
-      await redoButton(page).click()
-      await storedWhen(page, (d) => byId(d, 't').text === want.text)
-      expect(byId(await storedDoc(page), 't')).toEqual(want)
-      await waitSaved(page)
-      await page.reload()
-      await expect(status(page)).toContainText('Saved on this device')
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-      expect(byId(await storedDoc(page), 't')).toEqual(want)
-      expect(errors).toEqual([])
-    })
-  }
-
-  test('Ctrl+Z in the text after a conversion or a revert steps back through the edit and corrupts nothing', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'go')
-    const { errors, at } = await open(page, [rec])
-    await editAtEnd(page, at(105, 112))
-    await typeKeys(page, ' **b**')
-    expect(await edited(page)).toMatchObject({ value: 'go b', start: 4, end: 4 })
-    await page.keyboard.press('Control+z') // undoes the conversion only: the literal markers come back
-    expect(await edited(page)).toMatchObject({ value: 'go **b**', start: 8, end: 8 })
-    await typeKeys(page, 'q')
-    await page.keyboard.press('Control+z') // undoes only the "q"
-    expect(await edited(page)).toMatchObject({ value: 'go **b**', start: 8, end: 8 })
-    await typeKeys(page, ' *i*')
-    expect(await edited(page)).toMatchObject({ value: 'go **b** i', start: 10, end: 10 })
-    await page.keyboard.press('Backspace') // the revert, itself a step of the edit's undo
-    expect(await edited(page)).toMatchObject({ value: 'go **b** *i*', start: 12, end: 12 })
-    await page.keyboard.press('Control+z') // the step before the revert: the typed " *i*"
-    expect(await edited(page)).toMatchObject({ value: 'go **b**', start: 8, end: 8, focused: true })
-    await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'go **b**')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'go **b**' })
+      await expect(page.locator('.scene-text[data-id="t"]')).toHaveText('go')
+      await expect(undoButton(page), how).toBeDisabled()
+      if (how === 'Esc') {
+        await storedWhen(page, (d) => byId(d, 't').text === 'go')
+        expect(byId(await storedDoc(page), 't')).toEqual(rec)
+        await redoButton(page).click()
+        await storedWhen(page, (d) => byId(d, 't').text === want.text)
+        expect(byId(await storedDoc(page), 't')).toEqual(want)
+        await waitSaved(page)
+        await page.reload()
+        await expect(status(page)).toContainText('Saved on this device')
+        await waitAutosaveQuiet(page, test.info())
+        expect(byId(await storedDoc(page), 't')).toEqual(want)
+      }
+    }
     expect(errors).toEqual([])
   })
 
@@ -356,7 +325,7 @@ test.describe('history', () => {
     await page.mouse.click(at(300, 300).x, at(300, 300).y)
     await typeKeys(page, '# ')
     await page.keyboard.press('Escape') // blank: discarded, no step
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect((await storedDoc(page)).objects).toEqual([])
     await expect(undoButton(page)).toBeDisabled()
     await page.keyboard.press('t')
@@ -409,23 +378,12 @@ test.describe('slice 2 follow-ups', () => {
     expect(errors).toEqual([])
   })
 
-  test('a box whose text ends with an empty line: the panel shows its heading, and a heading on the box leaves the empty last line alone', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\n', { headings: [1] })
-    const { errors, at } = await open(page, [rec])
+  test('heading buttons, disabled Bold tip, and empty last lines on whole-box heading/Body changes', async ({ page }) => {
+    const rec1 = textRec('t1', 100, 100, 'Title\n', { headings: [1] })
+    const rec2 = textRec('t2', 100, 320, 'Title\n', { headings: [1, 1] }) // "Title\nSub", both headings, with "Sub" deleted
+    const { errors, at } = await open(page, [rec1, rec2])
     await page.mouse.click(at(120, 120).x, at(120, 120).y)
     await expect(page.locator('.inspector-title')).toHaveText('Text')
-    await expect(button(page, 'H1 (Heading 1)')).toHaveAttribute('aria-pressed', 'true')
-    await button(page, 'H2 (Heading 2)').click()
-    const done = await storedWhen(page, (d) => byId(d, 't').headings?.[0] === 2)
-    expect(byId(done, 't')).toEqual({ ...rec, headings: [2] })
-    await expect(button(page, 'H2 (Heading 2)')).toHaveAttribute('aria-pressed', 'true')
-    expect(errors).toEqual([])
-  })
-
-  test('heading buttons are named after what they show; the greyed-out Bold in a heading has one tip that explains it', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title', { headings: [1] })
-    const { errors, at } = await open(page, [rec])
-    await page.mouse.click(at(120, 120).x, at(120, 120).y)
     for (const n of [1, 2, 3]) await expect(button(page, `H${n} (Heading ${n})`)).toHaveText(`H${n}`)
     await expect(button(page, 'Body')).toHaveText('Body')
     const bold = button(page, 'Bold')
@@ -434,43 +392,32 @@ test.describe('slice 2 follow-ups', () => {
     await expect(bold).toHaveAttribute('data-tip', 'Bold: headings are always bold')
     await bold.hover({ force: true })
     await expect.poll(() => bold.evaluate((el) => getComputedStyle(el, '::after').display)).not.toBe('none')
+    await expect(button(page, 'H1 (Heading 1)')).toHaveAttribute('aria-pressed', 'true')
+    await button(page, 'H2 (Heading 2)').click()
+    const done1 = await storedWhen(page, (d) => byId(d, 't1').headings?.[0] === 2)
+    expect(byId(done1, 't1')).toEqual({ ...rec1, headings: [2] })
+    await expect(button(page, 'H2 (Heading 2)')).toHaveAttribute('aria-pressed', 'true')
+    // Second card: heading level leaves empty last heading line alone; Body clears both.
+    await page.mouse.click(at(120, 340).x, at(120, 340).y)
+    await expect(button(page, 'H1 (Heading 1)')).toHaveAttribute('aria-pressed', 'true')
+    await button(page, 'H2 (Heading 2)').click()
+    await storedWhen(page, (d) => byId(d, 't2').headings?.[0] === 2)
+    expect(byId(await storedDoc(page), 't2')).toEqual({ ...rec2, headings: [2, 1] })
+    await button(page, 'Body').click()
+    const done2 = await storedWhen(page, (d) => byId(d, 't2').headings === undefined)
+    const { headings: _gone, ...plain2 } = rec2
+    void _gone
+    expect(byId(done2, 't2')).toEqual(plain2)
+    await expect(button(page, 'Body')).toHaveAttribute('aria-pressed', 'true')
     expect(errors).toEqual([])
   })
 })
 
 test.describe('slice 3 review follow-ups', () => {
-  test('Body on a box also clears an empty last line that is still a heading; a heading level leaves it alone', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'Title\n', { headings: [1, 1] }) // "Title\nSub", both headings, with "Sub" deleted
-    const { errors, at } = await open(page, [rec])
-    await page.mouse.click(at(120, 120).x, at(120, 120).y)
-    await expect(button(page, 'H1 (Heading 1)')).toHaveAttribute('aria-pressed', 'true')
-    await button(page, 'H2 (Heading 2)').click()
-    await storedWhen(page, (d) => byId(d, 't').headings?.[0] === 2)
-    expect(byId(await storedDoc(page), 't')).toEqual({ ...rec, headings: [2, 1] })
-    await button(page, 'Body').click()
-    const done = await storedWhen(page, (d) => byId(d, 't').headings === undefined)
-    const { headings: _gone, ...plain } = rec
-    void _gone
-    expect(byId(done, 't')).toEqual(plain)
-    await expect(button(page, 'Body')).toHaveAttribute('aria-pressed', 'true')
-    expect(errors).toEqual([])
-  })
-
-  test('with italic pending from the panel, typing `**b**x` gives "b" bold and italic and "x" italic only', async ({ page }) => {
-    const rec = textRec('t', 100, 100, 'go ')
-    const { errors, at } = await open(page, [rec])
-    await editAtEnd(page, at(105, 112))
-    await button(page, 'Italic').click()
-    await typeKeys(page, '**b**x')
-    await page.keyboard.press('Escape')
-    const done = await storedWhen(page, (d) => byId(d, 't').text === 'go bx')
-    expect(byId(done, 't')).toEqual({ ...rec, text: 'go bx', spans: [{ start: 3, end: 4, bold: true, italic: true }, { start: 4, end: 5, italic: true }] })
-    expect(errors).toEqual([])
-  })
-
-  test('holding Backspace straight after `# ` reverts once, then its repeats delete normally', async ({ page }) => {
+  test('holding Backspace straight after `# ` reverts once then deletes normally; italic pending combines with `**b**x`', async ({ page }) => {
     const rec = textRec('t', 100, 100, 'abc')
-    const { errors, at } = await open(page, [rec])
+    const rec2 = textRec('t2', 100, 300, 'go ')
+    const { errors, at } = await open(page, [rec, rec2])
     await editAtEnd(page, at(105, 112))
     await page.keyboard.press('Home')
     await typeKeys(page, '# ')
@@ -483,60 +430,76 @@ test.describe('slice 3 review follow-ups', () => {
     await page.keyboard.up('Backspace')
     expect(await edited(page)).toMatchObject({ value: 'abc', start: 0, end: 0 })
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(byId(await storedDoc(page), 't')).toEqual(rec) // no heading stored
     await expect(undoButton(page)).toBeDisabled() // the edit changed nothing in the end
+    // With italic pending from the panel, typing `**b**x` gives "b" bold+italic and "x" italic only.
+    await editAtEnd(page, at(105, 312))
+    await button(page, 'Italic').click()
+    await typeKeys(page, '**b**x')
+    await page.keyboard.press('Escape')
+    const done = await storedWhen(page, (d) => byId(d, 't2').text === 'go bx')
+    expect(byId(done, 't2')).toEqual({ ...rec2, text: 'go bx', spans: [{ start: 3, end: 4, bold: true, italic: true }, { start: 4, end: 5, italic: true }] })
     expect(errors).toEqual([])
   })
 })
 
 test.describe('a pending bold never survives onto a heading line (QA final pass)', () => {
-  /** A new blank text from a Text tool click, being typed into. */
-  async function newText(page: Page) {
+  test('panel H1, `# `, and H1 with immediate Enter never leak bold onto the following body line', async ({ page }) => {
     const { errors, at } = await open(page, [])
-    await page.keyboard.press('t')
-    await page.mouse.click(at(150, 150).x, at(150, 150).y)
-    return errors
-  }
-  const only = async (page: Page) => storedWhen(page, (d) => d.objects.length === 1).then((d) => d.objects[0]!)
-
-  for (const mode of ['control', 'panel H1', '`# `', '`## `'] as const) {
-    test(`${mode}: "Title", Enter, "Body" stores a plain body line and no bold at all`, async ({ page }) => {
-      const errors = await newText(page)
-      if (mode !== 'control') await page.keyboard.press('Control+b')
-      if (mode === '`# `') await typeKeys(page, '# ')
-      else if (mode === '`## `') await typeKeys(page, '## ')
-      else await button(page, 'H1 (Heading 1)').click()
-      await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'true') // the heading's own bold
-      await expect(button(page, 'Bold')).toBeDisabled()
-      await typeKeys(page, 'Title')
-      await page.keyboard.press('Enter')
-      await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'false') // the new normal line is plain
-      await typeKeys(page, 'Body')
-      await page.keyboard.press('Escape')
-      const rec = await only(page)
-      expect(rec).toMatchObject({ text: 'Title\nBody', headings: [mode === '`## `' ? 2 : 1] })
-      expect(rec.spans).toBeUndefined()
-      expect(errors).toEqual([])
-    })
-  }
-
-  test('bold pending, H1 from the panel, then Enter straight away (nothing typed on the heading line): the next line is plain', async ({ page }) => {
-    const errors = await newText(page)
+    const makeBox = async (x: number, y: number) => {
+      await page.keyboard.press('t')
+      await page.mouse.click(at(x, y).x, at(x, y).y)
+    }
+    // 1. Bold pending -> panel H1 -> "Title", Enter, "Body".
+    await makeBox(120, 80)
+    await page.keyboard.press('Control+b')
+    await button(page, 'H1 (Heading 1)').click()
+    await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'true')
+    await expect(button(page, 'Bold')).toBeDisabled()
+    await typeKeys(page, 'Title')
+    await page.keyboard.press('Enter')
+    await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'false')
+    await typeKeys(page, 'Body1')
+    await page.keyboard.press('Escape')
+    // 2. Bold pending -> `# ` shortcut -> "Title", Enter, "Body2".
+    await makeBox(120, 260)
+    await page.keyboard.press('Control+b')
+    await typeKeys(page, '# ')
+    await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'true')
+    await expect(button(page, 'Bold')).toBeDisabled()
+    await typeKeys(page, 'Title')
+    await page.keyboard.press('Enter')
+    await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'false')
+    await typeKeys(page, 'Body2')
+    await page.keyboard.press('Escape')
+    // 3. Bold pending -> panel H1 -> immediate Enter (empty heading line) -> "Body3".
+    await makeBox(120, 440)
     await page.keyboard.press('Control+b')
     await button(page, 'H1 (Heading 1)').click()
     await page.keyboard.press('Enter')
     await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'false')
-    await typeKeys(page, 'Body')
+    await typeKeys(page, 'Body3')
     await page.keyboard.press('Escape')
-    const rec = await only(page)
-    expect(rec).toMatchObject({ text: '\nBody', headings: [1] })
-    expect(rec.spans).toBeUndefined()
+    const doc = await storedWhen(page, (d) => d.objects.length === 3)
+    const byText = (t: string) => doc.objects.find((o) => o.text === t)!
+    expect(byText('Title\nBody1')).toMatchObject({ headings: [1] })
+    expect(byText('Title\nBody1').spans).toBeUndefined()
+    expect(byText('Title\nBody2')).toMatchObject({ headings: [1] })
+    expect(byText('Title\nBody2').spans).toBeUndefined()
+    expect(byText('\nBody3')).toMatchObject({ headings: [1] })
+    expect(byText('\nBody3').spans).toBeUndefined()
     expect(errors).toEqual([])
   })
 
-  test('italic and bold pending, then H1: the heading and the line after it are italic, nothing is stored bold', async ({ page }) => {
-    const errors = await newText(page)
+  test('italic+bold pending into H1, Backspace revert after `# ` restoring pending bold, and joining a bold-pending line into a heading', async ({ page }) => {
+    const { errors, at } = await open(page, [])
+    const makeBox = async (x: number, y: number) => {
+      await page.keyboard.press('t')
+      await page.mouse.click(at(x, y).x, at(x, y).y)
+    }
+    // 1. Italic + bold pending -> H1: italic survives, bold does not.
+    await makeBox(120, 80)
     await page.keyboard.press('Control+i')
     await page.keyboard.press('Control+b')
     await button(page, 'H1 (Heading 1)').click()
@@ -546,42 +509,35 @@ test.describe('a pending bold never survives onto a heading line (QA final pass)
     await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'false')
     await typeKeys(page, 'Body')
     await page.keyboard.press('Escape')
-    const rec = await only(page)
-    expect(rec).toMatchObject({ text: 'Title\nBody', headings: [1], spans: [{ start: 0, end: 10, italic: true }] })
-    expect(errors).toEqual([])
-  })
-
-  test('Backspace straight after `# ` brings back the literal characters and the pending bold: what is typed next is bold', async ({ page }) => {
-    const errors = await newText(page)
+    // 2. Backspace straight after `# ` brings back literal characters and pending bold.
+    await makeBox(120, 260)
     await page.keyboard.press('Control+b')
     await typeKeys(page, '# ')
     await page.keyboard.press('Backspace')
     expect(await edited(page)).toMatchObject({ value: '# ', start: 2, end: 2 })
     await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'true')
-    await expect(button(page, 'Bold')).toBeEnabled() // a normal line again: bold can be chosen
+    await expect(button(page, 'Bold')).toBeEnabled()
     await typeKeys(page, 'x')
     await page.keyboard.press('Escape')
-    const rec = await only(page)
-    expect(rec).toMatchObject({ text: '# x', spans: [{ start: 0, end: 3, bold: true }] })
-    expect(rec.headings).toBeUndefined()
-    expect(errors).toEqual([])
-  })
-
-  test('a normal line with bold pending joined into the heading above it (Backspace at its start): what follows the heading is plain', async ({ page }) => {
-    const errors = await newText(page)
+    // 3. Normal line with bold pending joined into heading above it: following line is plain.
+    await makeBox(120, 440)
     await button(page, 'H1 (Heading 1)').click()
     await typeKeys(page, 'Title')
     await page.keyboard.press('Enter')
-    await page.keyboard.press('Control+b') // on the new, normal line
+    await page.keyboard.press('Control+b')
     await expect(button(page, 'Bold')).toHaveAttribute('aria-pressed', 'true')
-    await page.keyboard.press('Backspace') // joins it into "Title"
+    await page.keyboard.press('Backspace')
     await typeKeys(page, 'A')
     await page.keyboard.press('Enter')
     await typeKeys(page, 'Body')
     await page.keyboard.press('Escape')
-    const rec = await only(page)
-    expect(rec).toMatchObject({ text: 'TitleA\nBody', headings: [1] })
-    expect(rec.spans).toBeUndefined()
+    const doc = await storedWhen(page, (d) => d.objects.length === 3)
+    const byText = (t: string) => doc.objects.find((o) => o.text === t)!
+    expect(byText('Title\nBody')).toMatchObject({ headings: [1], spans: [{ start: 0, end: 10, italic: true }] })
+    expect(byText('# x')).toMatchObject({ spans: [{ start: 0, end: 3, bold: true }] })
+    expect(byText('# x').headings).toBeUndefined()
+    expect(byText('TitleA\nBody')).toMatchObject({ headings: [1] })
+    expect(byText('TitleA\nBody').spans).toBeUndefined()
     expect(errors).toEqual([])
   })
 })

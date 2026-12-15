@@ -2,11 +2,11 @@
  * Real-browser tests for Slice 2e ("In a folder, the view is not a change to save",
  * docs/agent-canvas-slice-2-plan.md, rules V1 to V7).
  *
- * Every vault test runs against its own `npm run vault` process on a temporary folder and a free
+ * Every vault test runs against its own vault server on a temporary folder and a free
  * port (`e2e/vaultProcess.ts`), never port 5173 or the shared e2e dev server port. Only the final
  * V7 test runs against the plain e2e dev server to confirm browser-storage behaviour is unchanged.
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,8 +24,6 @@ import {
   openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 const banner = (page: Page) => page.getByTestId('readonly-banner')
@@ -72,7 +70,7 @@ async function withVaultBrowser(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
@@ -278,7 +276,7 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
     )
   })
 
-  test('rule V2: pan and zoom, reload at once and close-then-reopen at once open at the same view, with no save request and the folder unchanged byte for byte', async ({ browser }) => {
+  test('rule V2: pan and zoom, reload at once and close-then-reopen at once open at the same view, with no save request and the folder unchanged byte for byte', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(60_000)
     const seed = makeSeedBoard()
     await withVaultBrowser(
@@ -295,6 +293,8 @@ test.describe('in a folder, the view is not a change to save (Slice 2e)', () => 
         await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
         await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
         await expect(page.locator('.zoom-readout')).toHaveText('156%')
+        // The readout can lead the scene by one paint. Measure both ends of the pan at the same zoom.
+        await expect.poll(async () => (await drawnView(page)).zoom).toBe(1.5625)
         const boxZoomed = await itemBoxRelativeToCanvas(page, seed.anchorId)
         await spacePan(page, { x: 640, y: 400 }, { x: 820, y: 510 })
         const boxAfterPan1 = await itemBoxRelativeToCanvas(page, seed.anchorId)

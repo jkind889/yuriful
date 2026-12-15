@@ -3,7 +3,7 @@ import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import type { CanvasPrefs } from '../src/model/prefs.ts'
 import type { Scene, Viewport } from '../src/model/types.ts'
 import type { Rect } from '../src/model/viewport.ts'
-import { albumSpread, fetchRetrying, openApp, openBlank, pagePixels, pngBuffer, sceneToPage, seedRaw } from './helpers.ts'
+import { albumSpread, openApp, openBlank, pagePixels, pngBuffer, sceneToPage, seedRaw } from './helpers.ts'
 import type { SeedAsset, StoredBoard } from './helpers.ts'
 
 export const VIEW: Viewport = { zoom: 1, panX: 0, panY: 0 }
@@ -32,43 +32,53 @@ declare global {
   }
 }
 
-/** Observe the normal app instance. This hook lives in the browser test route only. */
+/** Observe the normal app instance via the E2E bundle's editor init hook. */
 async function installFeelProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({ response, body: `
-      import { Editor as FeelEditor } from '/src/editor/Editor.ts'
-      import { idOf as feelIdOf } from '/src/editor/objects.ts'
-      const initFeelEditor = FeelEditor.prototype.init
-      FeelEditor.prototype.init = function () {
-        const views = []
-        let lastView = this.getViewport()
-        this.subscribe(() => {
-          const view = this.getViewport()
-          if (view.panX !== lastView.panX || view.panY !== lastView.panY || view.zoom !== lastView.zoom) views.push(view)
-          lastView = view
-        })
-        window.__feel = {
-          feedback: () => this.getFeedbackSnapshot(),
-          viewport: () => this.getViewport(),
-          scene: () => this.snapshot(),
-          history: () => this.history.current,
-          controls: () => this.canvas.getActiveObject()?.oCoords,
-          bounds: (id) => {
-            const obj = this.canvas.getObjects().find((obj) => feelIdOf(obj) === id)
-            if (!obj) return null
-            const { left, top, width, height } = obj.getBoundingRect()
-            return { left, top, right: left + width, bottom: top + height }
-          },
-          viewSamples: () => views.splice(0),
-          stagedImports: () => this.stagedImports.length,
-          dispose: () => this.dispose(),
-        }
-        return initFeelEditor.call(this)
+  await page.addInitScript(() => {
+    const w = window as unknown as {
+      __feel?: FeelProbe
+      __yurifulOnEditorInit?: (
+        ed: {
+          getViewport: () => Viewport
+          subscribe: (fn: () => void) => void
+          getFeedbackSnapshot: () => FeedbackSnapshot
+          snapshot: () => Scene
+          history: { current: Scene }
+          canvas: {
+            getActiveObject: () => { oCoords?: Record<string, { x: number; y: number }> } | null
+            getObjects: () => Array<{ getBoundingRect: () => { left: number; top: number; width: number; height: number } }>
+          }
+          stagedImports: unknown[]
+          dispose: () => void
+        },
+        tools: { idOf: (obj: unknown) => string | undefined },
+      ) => void
+    }
+    w.__yurifulOnEditorInit = (ed, { idOf: feelIdOf }) => {
+      const views: Viewport[] = []
+      let lastView = ed.getViewport()
+      ed.subscribe(() => {
+        const view = ed.getViewport()
+        if (view.panX !== lastView.panX || view.panY !== lastView.panY || view.zoom !== lastView.zoom) views.push(view)
+        lastView = view
+      })
+      w.__feel = {
+        feedback: () => ed.getFeedbackSnapshot(),
+        viewport: () => ed.getViewport(),
+        scene: () => ed.snapshot(),
+        history: () => ed.history.current,
+        controls: () => ed.canvas.getActiveObject()?.oCoords,
+        bounds: (id) => {
+          const obj = ed.canvas.getObjects().find((o) => feelIdOf(o) === id)
+          if (!obj) return null
+          const { left, top, width, height } = obj.getBoundingRect()
+          return { left, top, right: left + width, bottom: top + height }
+        },
+        viewSamples: () => views.splice(0),
+        stagedImports: () => ed.stagedImports.length,
+        dispose: () => ed.dispose(),
       }
-      ${source}
-    ` })
+    }
   })
 }
 

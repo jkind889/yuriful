@@ -19,6 +19,20 @@ export interface NoteRun {
   font?: FontId
   /** Web link (`http://` or `https://`). */
   url?: string
+  /**
+   * A link to a frame of the board (its id). Only a board card's words read with `frameLink` have one
+   * (`NoteReadOptions`); a note file never does. Mutually exclusive with `url`.
+   */
+  link?: string
+}
+
+/** How `readNoteMarkdown` reads words that are not a note file's. */
+export interface NoteReadOptions {
+  /**
+   * For a board card's words: the frame a `[words](#^anchor)` link points at, or undefined when the anchor
+   * names no frame (the link is then read as a note file reads it). Absent for a note file.
+   */
+  frameLink?: (anchor: string) => string | undefined
 }
 
 export interface NoteHardBreak {

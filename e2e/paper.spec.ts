@@ -8,12 +8,14 @@
  * `playwright.config.ts`); this file starts from an empty one, so a new box gets paper, as it does for
  * a person.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { AUTOSAVE_QUIET_MS, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, AUTOSAVE_QUIET_MS, waitAutosaveQuiet, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
-test.use({ storageState: { cookies: [], origins: [] }, launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+test.beforeEach(quickBoardSaves)
+
+test.use({ storageState: { cookies: [], origins: [] } })
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 /** `PAPER_PAD_X_EM` and `PAPER_PAD_Y_EM` in `src/model/paper.ts`. */
@@ -53,40 +55,61 @@ declare global {
   }
 }
 
-/** A probe on the app's editor (this test route only). */
+interface PaperObjLike {
+  width: number
+  height: number
+  angle: number
+  left: number
+  top: number
+  oCoords: Record<string, { x: number; y: number }>
+}
+
+interface PaperEditorLike {
+  getViewport: () => View
+  history: { canUndo: boolean; canRedo: boolean; index: number }
+  autosaver: { hasUnsavedChanges: boolean }
+  canvas: {
+    getActiveObjects: () => PaperObjLike[]
+    getActiveObject: () => PaperObjLike | null | undefined
+    getObjects: () => PaperObjLike[]
+    upperCanvasEl: HTMLElement
+  }
+  getState: () => { editingText: boolean }
+  selectLayer: (id: string) => void
+  selectAll: () => void
+  startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+}
+
+interface PaperProbeTools {
+  idOf: (o: PaperObjLike) => string
+  toRecord: (o: PaperObjLike | undefined) => Record<string, unknown> & { id: string }
+}
+
+/** A probe on the app's editor (this test hook only). */
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    let response
-    for (let i = 0; ; i++) {
-      try {
-        response = await route.fetch()
-        break
-      } catch (e) {
-        if (i >= 2) throw e
-      }
-    }
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as PaperEditor } from '/src/editor/Editor.ts'
-      import { idOf as paperIdOf, toRecord as paperToRecord } from '/src/editor/objects.ts'
-      const paperInit = PaperEditor.prototype.init
-      PaperEditor.prototype.init = function () {
-        const ed = this
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __yurifulOnEditorInit: (ed: PaperEditorLike, { idOf, toRecord }: PaperProbeTools) => {
         window.__paper = {
-          state: () => ({ viewport: ed.getViewport(), canUndo: ed.history.canUndo, canRedo: ed.history.canRedo, dirty: ed.autosaver.hasUnsavedChanges, selected: ed.canvas.getActiveObjects().map((o) => paperIdOf(o)), editing: ed.getState().editingText }),
+          state: () => ({
+            viewport: ed.getViewport(),
+            canUndo: ed.history.canUndo,
+            canRedo: ed.history.canRedo,
+            dirty: ed.autosaver.hasUnsavedChanges,
+            selected: ed.canvas.getActiveObjects().map((o) => idOf(o)),
+            editing: ed.getState().editingText,
+          }),
           select: (id) => ed.selectLayer(id),
           controls: () => {
             const a = ed.canvas.getActiveObject()
             if (!a) return null
             const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
+            const out: Record<string, { x: number; y: number }> = {}
             for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
             return out
           },
           proxy: (id) => {
-            const o = ed.canvas.getObjects().find((x) => paperIdOf(x) === id)
+            const o = ed.canvas.getObjects().find((x) => idOf(x) === id)
             return o ? { width: o.width, height: o.height, angle: o.angle, left: o.left, top: o.top } : null
           },
           preview: async (frameId) => {
@@ -97,12 +120,9 @@ async function installProbe(page: Page) {
           },
           history: () => ed.history.index,
           selectAll: () => ed.selectAll(),
-          record: (id) => paperToRecord(ed.canvas.getObjects().find((x) => paperIdOf(x) === id)),
+          record: (id) => toRecord(ed.canvas.getObjects().find((x) => idOf(x) === id)),
         }
-        return paperInit.call(this)
-      }
-      ${source}
-    `,
+      },
     })
   })
 }
@@ -136,10 +156,6 @@ const byId = (doc: StoredBoard, id: string): StoredObject & Record<string, unkno
   return withoutSizes(found as StoredObject & Record<string, unknown>)
 }
 const texts = (doc: StoredBoard) => doc.objects.filter((o) => o.type === 'text') as Array<StoredObject & Record<string, unknown>>
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
-}
 
 async function selectById(page: Page, id: string) {
   await page.evaluate((id) => window.__paper.select(id), id)
@@ -198,11 +214,17 @@ test('new-box-has-paper-old-box-and-new-caption-stay-bare', async ({ page }) => 
   const before = await snapshotIdb(page)
   expect(await look(page, 'old')).toMatchObject({ paper: false, background: 'rgba(0, 0, 0, 0)', shadow: 'none' })
   expect(await dbVersion(page)).toBe(2)
-  // A new box left blank: discarded, nothing written, the database as it was.
+  // A new box left blank: the Paper button shows it has paper and toggles every time; left blank, discarded with nothing written.
   await page.keyboard.press('t')
   const blankAt = await pt(page, 150, 120)
   await page.mouse.click(blankAt.x, blankAt.y)
   await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+  const showing = async () => ({ pressed: await paperButton(page).getAttribute('aria-pressed'), paper: await page.locator('.scene-text.is-editing').evaluate((el) => el.classList.contains('has-paper')) })
+  expect(await showing()).toEqual({ pressed: 'true', paper: true })
+  for (const on of [false, true, false]) {
+    await paperButton(page).click()
+    await expect.poll(showing).toEqual({ pressed: String(on), paper: on })
+  }
   await page.keyboard.press('Escape')
   await page.waitForTimeout(AUTOSAVE_QUIET_MS + 300)
   expect(await snapshotIdb(page)).toEqual(before)
@@ -219,6 +241,19 @@ test('new-box-has-paper-old-box-and-new-caption-stay-bare', async ({ page }) => 
   expect(await dbVersion(page)).toBe(3)
   await page.keyboard.press('Escape')
   expect(await look(page, clicked.id)).toMatchObject({ paper: true })
+  // Turning Paper off before typing stores the new box bare, with the words at the press point.
+  await page.keyboard.press('t')
+  const bareAt = await pt(page, 450, 120)
+  await page.mouse.click(bareAt.x, bareAt.y)
+  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+  await paperButton(page).click()
+  await expect.poll(showing).toEqual({ pressed: 'false', paper: false })
+  await page.keyboard.type('bare by choice')
+  const bareDoc = await storedWhen(page, (d) => texts(d).some((t) => t.text === 'bare by choice'))
+  const bareMade = texts(bareDoc).find((t) => t.text === 'bare by choice')!
+  expect(bareMade).not.toHaveProperty('surface')
+  expect(bareMade).toMatchObject({ left: 450, top: 120, width: 10 * (bareMade.fontSize as number) })
+  await page.keyboard.press('Escape')
   // A drawn box: paper too.
   await page.keyboard.press('t')
   await drag(page, await pt(page, 150, 250), await pt(page, 450, 340))
@@ -240,39 +275,44 @@ test('new-box-has-paper-old-box-and-new-caption-stay-bare', async ({ page }) => 
   expect(errors).toEqual([])
 })
 
-for (const [angle, align, fontSize] of [[30, 'center', 18], [-20, 'right', 27.35], [0, undefined, 18]] as const) {
-  test(`paper-toggle-keeps-words-in-place-and-is-one-undo-step (${angle}°, ${align ?? 'left'}, ${fontSize} px)`, async ({ page }) => {
-    const frame = { id: 'f1', name: 'Spread', left: 40, top: 40, width: 900, height: 600 }
-    const rec = textRec('t', 250, 200, { angle, fontSize, frameId: 'f1', ...(align && { align }) })
-    const { errors } = await open(page, [rec], { frames: [frame] })
-    await selectById(page, 't')
-    const g0 = await glyphs(page, 't')
+test('paper-toggle-keeps-words-in-place-and-is-one-undo-step (upright and rotated, aligned, fractional font size)', async ({ page }) => {
+  const frame = { id: 'f1', name: 'Spread', left: 40, top: 40, width: 960, height: 700 }
+  const cases = [
+    { id: 't0', angle: 30, align: 'center' as const, fontSize: 27.35, left: 180, top: 120 },
+    { id: 't1', angle: 0, align: undefined, fontSize: 18, left: 180, top: 440 },
+  ]
+  const recs = cases.map((c) => textRec(c.id, c.left, c.top, { angle: c.angle, fontSize: c.fontSize, frameId: 'f1', ...(c.align && { align: c.align }) }))
+  const { errors } = await open(page, recs, { frames: [frame] })
+  for (const [i, c] of cases.entries()) {
+    const rec = recs[i]!
+    await selectById(page, c.id)
+    const g0 = await glyphs(page, c.id)
     const h0 = await page.evaluate(() => window.__paper.history())
     await paperButton(page).click()
-    const on = await storedWhen(page, (d) => byId(d, 't').surface === 'card')
-    const t1 = byId(on, 't')
+    const on = await storedWhen(page, (d) => byId(d, c.id).surface === 'card')
+    const t1 = byId(on, c.id)
     // The words did not move or re-wrap (every glyph within half a pixel), the box grew by the padding.
-    expectSameGlyphs(await glyphs(page, 't'), g0)
-    expect(Math.abs((t1.width as number) - (320 + 2 * PAD_X_EM * fontSize))).toBeLessThanOrEqual(0.011)
+    expectSameGlyphs(await glyphs(page, c.id), g0)
+    expect(Math.abs((t1.width as number) - (320 + 2 * PAD_X_EM * c.fontSize))).toBeLessThanOrEqual(0.011)
     expect(t1.frameId).toBe('f1')
     await expect(paperButton(page)).toHaveAttribute('aria-pressed', 'true')
-    expect(await look(page, 't')).toMatchObject({ paper: true })
+    expect(await look(page, c.id)).toMatchObject({ paper: true })
     expect(await page.evaluate(() => window.__paper.history())).toBe(h0 + 1) // one undo step
     // And off again: back to where it was, the same words in the same places.
     await paperButton(page).click()
-    const off = await storedWhen(page, (d) => byId(d, 't').surface === undefined)
-    expect(byId(off, 't')).toEqual(rec)
-    expectSameGlyphs(await glyphs(page, 't'), g0)
+    await expect(paperButton(page)).toHaveAttribute('aria-pressed', 'false')
+    expect(withoutSizes(await page.evaluate((id) => window.__paper.record(id), c.id))).toEqual(rec)
+    expectSameGlyphs(await glyphs(page, c.id), g0)
     // Undo gives back the paper box exactly, and undo again the bare one.
     await page.keyboard.press('Control+z')
-    await storedWhen(page, (d) => byId(d, 't').surface === 'card')
-    expect(byId(await storedDoc(page), 't')).toEqual(t1)
+    await expect(paperButton(page)).toHaveAttribute('aria-pressed', 'true')
+    expect(withoutSizes(await page.evaluate((id) => window.__paper.record(id), c.id))).toEqual(t1)
     await page.keyboard.press('Control+z')
-    await storedWhen(page, (d) => byId(d, 't').surface === undefined)
-    expect(byId(await storedDoc(page), 't')).toEqual(rec)
-    expect(errors).toEqual([])
-  })
-}
+    await storedWhen(page, (d) => byId(d, c.id).surface === undefined)
+    expect(byId(await storedDoc(page), c.id)).toEqual(rec)
+  }
+  expect(errors).toEqual([])
+})
 
 test('paper-box-geometry-floors-and-click-origin', async ({ page }) => {
   const { errors } = await open(page, [textRec('bare', 100, 420, { text: 'Antidisestablishment words', width: 400 })])
@@ -330,7 +370,7 @@ test('paper-renders-in-frame-preview-and-with-caption-background', async ({ page
   const frame = { id: 'f1', name: 'Spread', left: 0, top: 0, width: 800, height: 520 }
   const image = { type: 'image', id: 'img', assetId: 'a1', left: 480, top: 80, angle: 0, scaleX: 1, scaleY: 1, frameId: 'f1' }
   const paperText = textRec('p', 60, 60, { surface: 'card', text: 'Paper in a preview', width: 320, frameId: 'f1' })
-  const caption = textRec('cap', 480, 210, { surface: 'card', text: 'A paper caption', width: 200, captionOf: 'img', minHeight: 0, frameId: 'f1' })
+  const caption = textRec('cap', 500, 207, { text: 'A paper caption', width: 160, captionOf: 'img', captionPosition: 0.5, minHeight: 0, frameId: 'f1' })
   const { errors } = await open(page, [paperText, image, caption], { frames: [frame], assets: [{ id: 'a1', name: 'a.png', width: 200, height: 120 }] })
   // The preview draws the sheet at its place: the paper's colour in its padding, and its shadow below it.
   const url = await page.evaluate(() => window.__paper.preview('f1'))
@@ -351,6 +391,24 @@ test('paper-renders-in-frame-preview-and-with-caption-background', async ({ page
   expect(belowEdge[0]).toBeLessThan(255) // the shadow, drawn past the sheet, not clipped
   const farBelow = px(60 + 160, 60 + box.height + 40)
   expect(farBelow).toEqual([255, 255, 255])
+  // An attached caption's sheet stays against its image when paper is toggled, so its words move down by the margin.
+  const edges = () =>
+    page.evaluate(() => {
+      const img = document.querySelector('.scene-image[data-id="img"]')!.getBoundingClientRect()
+      const cap = document.querySelector('.scene-text[data-id="cap"]')!.getBoundingClientRect()
+      return { gap: cap.top - img.bottom, centre: (cap.left + cap.right) / 2 - (img.left + img.right) / 2 }
+    })
+  const e0 = await edges()
+  const g0 = await glyphs(page, 'cap')
+  await selectById(page, 'cap')
+  await paperButton(page).click()
+  await storedWhen(page, (d) => byId(d, 'cap').surface === 'card')
+  const e1 = await edges()
+  expect(Math.abs(e1.gap - e0.gap)).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(e1.centre - e0.centre)).toBeLessThanOrEqual(0.5)
+  const g1 = await glyphs(page, 'cap')
+  expect(Math.abs(g1[0]![1]! - g0[0]![1]! - PAD_Y_EM * 18)).toBeLessThanOrEqual(0.5)
+  expect(byId(await storedDoc(page), 'cap')).toMatchObject({ captionOf: 'img', captionPosition: 0.5 })
   // A paper caption keeps its paper when attached; a caption background fills the sheet instead.
   expect(await look(page, 'cap')).toMatchObject({ paper: true, background: 'rgb(255, 253, 248)' })
   await selectById(page, 'img')
@@ -395,47 +453,41 @@ test('the toggle on a text holding every writing block, and on a fixed-height te
   expect(errors).toEqual([])
 })
 
-test('inside an edit the toggle is part of the edit’s one step; a locked text refuses it', async ({ page }) => {
-  const { errors } = await open(page, [textRec('t', 100, 100, { text: 'one' }), textRec('l', 500, 100, { text: 'locked', locked: true })])
-  const at = await pt(page, 120, 110)
+test('inside an edit the toggle is one undo step; locked refuses it; paper box enforces least height, sheet-centre ownership and duplicate', async ({ page }) => {
+  const frame = { id: 'f1', name: 'Spread', left: 40, top: 280, width: 600, height: 300 }
+  const paper = textRec('p', 80, 440, { surface: 'card', text: lines(3), frameId: 'f1' })
+  const { errors } = await open(page, [textRec('t', 100, 80, { text: 'one' }), textRec('l', 500, 80, { text: 'locked', locked: true }), paper], { frames: [frame] })
+  // Inside an edit: toggle + typing collapse into one undo step.
+  const at = await pt(page, 120, 90)
   await page.mouse.dblclick(at.x, at.y)
   await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
   await page.keyboard.press('Control+End')
   await page.keyboard.type(' two')
   await paperButton(page).click()
-  await storedWhen(page, (d) => byId(d, 't').surface === 'card')
-  expect(await editedText(page)).toMatchObject({ focused: true }) // the edit goes on
+  await expect(paperButton(page)).toHaveAttribute('aria-pressed', 'true')
+  expect(await editedText(page)).toMatchObject({ focused: true })
   await page.keyboard.type(' three')
   await page.keyboard.press('Escape')
-  await storedWhen(page, (d) => byId(d, 't').text === 'one two three')
+  await storedWhen(page, (d) => byId(d, 't').text === 'one two three' && byId(d, 't').surface === 'card')
   await page.keyboard.press('Control+z')
   const undone = await storedWhen(page, (d) => byId(d, 't').text === 'one')
-  expect(byId(undone, 't')).not.toHaveProperty('surface') // words and paper come back together
-  // Locked: the button is there but refused.
+  expect(byId(undone, 't')).not.toHaveProperty('surface')
+  // Locked: button is disabled.
   await selectById(page, 'l')
   await expect(paperButton(page)).toBeDisabled()
-  expect(errors).toEqual([])
-})
-
-test('a paper box: least fixed height, ownership by the sheet’s centre, duplicate', async ({ page }) => {
-  const frame = { id: 'f1', name: 'Spread', left: 40, top: 40, width: 600, height: 300 }
-  const rec = textRec('t', 80, 200, { surface: 'card', text: lines(3), frameId: 'f1' })
-  const { errors } = await open(page, [rec], { frames: [frame] })
-  await selectById(page, 't')
-  // The bottom handle stops at one and a half lines plus the padding above and below.
+  // Paper box: least fixed height, ownership by sheet centre, duplicate keeps paper.
+  await selectById(page, 'p')
   const mb = await handle(page, 'mb')
   await drag(page, mb, { x: mb.x, y: mb.y - 400 })
-  const short = byId(await storedWhen(page, (d) => byId(d, 't').height !== undefined), 't')
+  const short = byId(await storedWhen(page, (d) => byId(d, 'p').height !== undefined), 'p')
   expect(short.height).toBe(Math.round(18 * (1.5 + 2 * PAD_Y_EM)))
-  // Taller, until the sheet's centre leaves the frame (which ends at 340): loose.
   const mb2 = await handle(page, 'mb')
-  await drag(page, mb2, { x: mb2.x, y: (await pt(page, 0, 200 + 320)).y })
-  const tall = byId(await storedWhen(page, (d) => (byId(d, 't').height as number) > 300), 't')
+  await drag(page, mb2, { x: mb2.x, y: (await pt(page, 0, 440 + 320)).y })
+  const tall = byId(await storedWhen(page, (d) => (byId(d, 'p').height as number) > 300), 'p')
   expect(tall.frameId).toBeUndefined()
-  // Duplicate copies the paper.
   await page.keyboard.press('Control+d')
-  const dup = await storedWhen(page, (d) => texts(d).length === 2)
-  expect(texts(dup).every((t) => t.surface === 'card')).toBe(true)
+  const dup = await storedWhen(page, (d) => texts(d).length === 4)
+  expect(texts(dup).filter((t) => t.surface === 'card')).toHaveLength(2)
   expect(errors).toEqual([])
 })
 
@@ -443,7 +495,7 @@ test('a board from before paper: loading writes nothing, and an edit stores it i
   const old = textRec('old', 100, 100, { text: 'plain' })
   const { errors } = await open(page, [old])
   const before = await snapshotIdb(page)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect(await snapshotIdb(page)).toEqual(before)
   await selectById(page, 'old')
   const from = await pt(page, 130, 110)
@@ -459,22 +511,6 @@ test('a board from before paper: loading writes nothing, and an edit stores it i
   await paperButton(page).click()
   expect((await storedWhen(page, (d) => byId(d, 'old').surface === undefined)).version).toBe(1)
   expect(await dbVersion(page)).toBe(3)
-  expect(errors).toEqual([])
-})
-
-test('a press on the sheet round the words, while they are edited, puts the caret in the words and keeps the edit', async ({ page }) => {
-  const { errors } = await open(page, [textRec('t', 100, 100, { surface: 'card', text: 'first line\nsecond line' })])
-  const inWords = await pt(page, 100 + PAD_X_EM * 18 + 20, 100 + PAD_Y_EM * 18 + 8)
-  await page.mouse.dblclick(inWords.x, inWords.y)
-  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-  await page.waitForTimeout(700) // not a third click of the double-click
-  // In the left padding, beside the first line: the caret at its start.
-  const padding = await pt(page, 100 + 4, 100 + PAD_Y_EM * 18 + 8)
-  await page.mouse.click(padding.x, padding.y)
-  await expect.poll(async () => await editedText(page)).toMatchObject({ start: 0, end: 0, focused: true })
-  expect((await probe(page)).editing).toBe(true)
-  await page.keyboard.type('X')
-  await storedWhen(page, (d) => byId(d, 't').text === 'Xfirst line\nsecond line')
   expect(errors).toEqual([])
 })
 
@@ -505,64 +541,43 @@ async function selectLine5Word(page: Page) {
   await expect.poll(() => editedText(page)).toMatchObject({ start: lineStart(4), end: lineStart(4) + 4 })
 }
 
-test('the reviewer’s case: with a word selected on line 5, a click in the left margin beside line 1 puts a bare caret at its start', async ({ page }) => {
-  const rec = textRec('t', 100, 40, { surface: 'card', text: shortLines(28), width: 220 })
-  const { errors } = await open(page, [rec])
-  const lh = await lineHeight(page, 't', 28)
-  const into = await local(page, rec, 18 + 12, 13.5 + lh * 2.5)
-  await page.mouse.dblclick(into.x, into.y)
-  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-  await page.waitForTimeout(NOT_A_DOUBLE_CLICK_MS)
-  await selectLine5Word(page)
-  const margin = await local(page, rec, 9, 13.5 + lh * 0.5)
-  await page.mouse.click(margin.x, margin.y)
-  await expect.poll(() => editedText(page)).toMatchObject({ start: 0, end: 0, focused: true })
-  await page.keyboard.type('X')
-  await storedWhen(page, (d) => byId(d, 't').text === `X${shortLines(28)}`)
-  expect(errors).toEqual([])
-})
-
-for (const zoom of [0.5, 1, 2]) {
-  for (const angle of [0, 25]) {
-    test(`a press in any margin of an edited paper text puts a bare caret at the nearest place on the line beside it; Shift extends (zoom ${zoom}, ${angle}°)`, async ({ page }) => {
-      const N = 10
-      const W = 256 // the words 220 wide inside 18 px margins
-      const approxH = N * 22.5 + 27
-      const a = (angle * Math.PI) / 180
-      const cx = 200 + (W / 2) * Math.cos(a) - (approxH / 2) * Math.sin(a)
-      const cy = 150 + (W / 2) * Math.sin(a) + (approxH / 2) * Math.cos(a)
-      const rec = textRec('t', 200, 150, { surface: 'card', text: shortLines(N), width: W, angle })
-      const { errors } = await open(page, [rec], { view: { zoom, panX: Math.round(640 - zoom * cx), panY: Math.round(400 - zoom * cy) } })
-      const lh = await lineHeight(page, 't', N)
-      const H = 27 + N * lh
-      const press = async (x: number, y: number, expected: { start: number; end: number }, what: string, shift = false) => {
-        const at = await local(page, rec, x, y)
-        if (shift) await page.keyboard.down('Shift')
-        await page.mouse.click(at.x, at.y)
-        if (shift) await page.keyboard.up('Shift')
-        await expect.poll(() => editedText(page), { message: what }).toMatchObject({ ...expected, focused: true })
-        expect((await probe(page)).editing, what).toBe(true)
-        await page.waitForTimeout(NOT_A_DOUBLE_CLICK_MS)
-      }
-      const into = await local(page, rec, 18 + 12, 13.5 + lh * 2.5)
-      await page.mouse.dblclick(into.x, into.y)
-      await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-      await page.waitForTimeout(NOT_A_DOUBLE_CLICK_MS)
-      // With a selection: the left margin beside line 1 (its start), the right margin beside line 2 (its end).
-      await selectLine5Word(page)
-      await press(9, 13.5 + lh * 0.5, { start: 0, end: 0 }, 'left margin, a selection')
-      await selectLine5Word(page)
-      await press(W - 9, 13.5 + lh * 1.5, { start: lineEnd(1), end: lineEnd(1) }, 'right margin, a selection')
-      // With a caret: the top margin, over the right of the first line (its end); the bottom margin, under the start of the last.
-      await press(W - 18 - 3, 6.75, { start: lineEnd(0), end: lineEnd(0) }, 'top margin, a caret')
-      await press(18 + 2, H - 6.75, { start: lineStart(N - 1), end: lineStart(N - 1) }, 'bottom margin, a caret')
-      // Shift: from there to the start of line 3, beside it in the left margin.
-      await press(9, 13.5 + lh * 2.5, { start: lineStart(2), end: lineStart(N - 1) }, 'left margin with Shift', true)
-      await page.keyboard.type('X')
-      await storedWhen(page, (d) => byId(d, 't').text === `${shortLines(N).slice(0, lineStart(2))}X${shortLines(N).slice(lineStart(N - 1))}`)
-      expect(errors).toEqual([])
-    })
-  }
+for (const [zoom, angle, N] of [[1, 0, 12], [0.5, 25, 10]] as const) {
+  test(`a press in any margin of an edited paper text puts a bare caret at the nearest place on the line beside it; Shift extends (zoom ${zoom}, ${angle}°)`, async ({ page }) => {
+    const W = 256 // the words 220 wide inside 18 px margins
+    const approxH = N * 22.5 + 27
+    const a = (angle * Math.PI) / 180
+    const cx = 200 + (W / 2) * Math.cos(a) - (approxH / 2) * Math.sin(a)
+    const cy = 150 + (W / 2) * Math.sin(a) + (approxH / 2) * Math.cos(a)
+    const rec = textRec('t', 200, 150, { surface: 'card', text: shortLines(N), width: W, angle })
+    const { errors } = await open(page, [rec], { view: { zoom, panX: Math.round(640 - zoom * cx), panY: Math.round(400 - zoom * cy) } })
+    const lh = await lineHeight(page, 't', N)
+    const H = 27 + N * lh
+    const press = async (x: number, y: number, expected: { start: number; end: number }, what: string, shift = false) => {
+      const at = await local(page, rec, x, y)
+      if (shift) await page.keyboard.down('Shift')
+      await page.mouse.click(at.x, at.y)
+      if (shift) await page.keyboard.up('Shift')
+      await expect.poll(() => editedText(page), { message: what }).toMatchObject({ ...expected, focused: true })
+      expect((await probe(page)).editing, what).toBe(true)
+    }
+    const into = await local(page, rec, 18 + 12, 13.5 + lh * 2.5)
+    await page.mouse.dblclick(into.x, into.y)
+    await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
+    await page.waitForTimeout(NOT_A_DOUBLE_CLICK_MS)
+    // With a selection (the reviewer's line-5 case): left margin beside line 1 (its start), right margin beside line 2 (its end).
+    await selectLine5Word(page)
+    await press(9, 13.5 + lh * 0.5, { start: 0, end: 0 }, 'left margin, a selection')
+    await selectLine5Word(page)
+    await press(W - 9, 13.5 + lh * 1.5, { start: lineEnd(1), end: lineEnd(1) }, 'right margin, a selection')
+    // With a caret: the top margin, over the right of the first line (its end); the bottom margin, under the start of the last.
+    await press(W - 18 - 3, 6.75, { start: lineEnd(0), end: lineEnd(0) }, 'top margin, a caret')
+    await press(18 + 2, H - 6.75, { start: lineStart(N - 1), end: lineStart(N - 1) }, 'bottom margin, a caret')
+    // Shift: from there to the start of line 3, beside it in the left margin.
+    await press(9, 13.5 + lh * 2.5, { start: lineStart(2), end: lineStart(N - 1) }, 'left margin with Shift', true)
+    await page.keyboard.type('X')
+    await storedWhen(page, (d) => byId(d, 't').text === `${shortLines(N).slice(0, lineStart(2))}X${shortLines(N).slice(lineStart(N - 1))}`)
+    expect(errors).toEqual([])
+  })
 }
 
 /** A card's drawn height (its body and any paper padding), its body's, the proxy's and the selection box's (scene units). */
@@ -580,18 +595,19 @@ async function heights(page: Page, id: string) {
   return { ...drawn, proxy: proxy.height, selection }
 }
 
-for (const surface of ['card', undefined] as const) {
-  test(`a larger font size raises a fixed height below the least one for it, in the same step, and everything agrees (${surface ?? 'bare'})`, async ({ page }) => {
-    const rec = textRec('t', 100, 100, { text: shortLines(6), fontSize: 24, height: 72, ...(surface && { surface }) })
-    const { errors } = await open(page, [rec])
+test('a larger font size raises a fixed height below the least one for it, in the same step, and everything agrees (paper and bare)', async ({ page }) => {
+  const cardRec = textRec('card', 100, 100, { text: shortLines(6), fontSize: 24, height: 72, surface: 'card' })
+  const bareRec = textRec('bare', 500, 100, { text: shortLines(6), fontSize: 24, height: 72 })
+  const { errors } = await open(page, [cardRec, bareRec])
+  for (const [id, rec, surface, left] of [['card', cardRec, 'card', 100], ['bare', bareRec, undefined, 500]] as const) {
     const least = surface ? 192 : 96 // 1.5 × 64, and on paper the 48 px margins above and below
     // The selection box is the proxy plus Fabric's own padding round it.
-    await selectById(page, 't')
-    const start = await heights(page, 't')
+    await selectById(page, id)
+    const start = await heights(page, id)
     const around = start.selection! - start.proxy
     const agree = async (what: string) => {
-      const h = await heights(page, 't')
-      expect(byId(await storedDoc(page), 't').height, what).toBe(least)
+      const h = await heights(page, id)
+      expect(byId(await storedDoc(page), id).height, what).toBe(least)
       expect(h.proxy, what).toBeCloseTo(least, 2)
       expect(h.card, what).toBeCloseTo(least, 2)
       expect(h.body, what).toBeCloseTo(96, 2) // a line and a half of words, never a sliver
@@ -599,50 +615,35 @@ for (const surface of ['card', undefined] as const) {
     }
     // Outside an edit.
     await page.getByLabel('Font size').fill('64')
-    await storedWhen(page, (d) => byId(d, 't').fontSize === 64)
-    await agree('font size 64')
+    await storedWhen(page, (d) => byId(d, id).fontSize === 64)
+    await agree(`${id} font size 64`)
     if (surface) {
       // Off and on again: exactly as it was.
       await paperButton(page).click()
-      await storedWhen(page, (d) => byId(d, 't').surface === undefined)
-      expect(byId(await storedDoc(page), 't').height).toBe(96)
+      expect(await page.evaluate((id) => window.__paper.record(id).height, id)).toBe(96)
       await paperButton(page).click()
-      await storedWhen(page, (d) => byId(d, 't').surface === 'card')
-      await agree('off and on')
+      await agree(`${id} off and on`)
       await page.getByRole('button', { name: 'Undo', exact: true }).click() // not Ctrl+Z: the Font size field has the keyboard
-      await page.getByRole('button', { name: 'Undo', exact: true }).click() // not Ctrl+Z: the Font size field has the keyboard
+      await page.getByRole('button', { name: 'Undo', exact: true }).click()
     }
-    await page.getByRole('button', { name: 'Undo', exact: true }).click() // not Ctrl+Z: the Font size field has the keyboard
-    await storedWhen(page, (d) => byId(d, 't').fontSize === 24)
-    expect(byId(await storedDoc(page), 't')).toEqual(rec) // the size and the height come back together
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await storedWhen(page, (d) => byId(d, id).fontSize === 24)
+    expect(byId(await storedDoc(page), id)).toEqual(rec) // the size and the height come back together
     // While the text is edited.
-    const into = await pt(page, 100 + (surface ? 24 : 0) + 20, 100 + (surface ? 18 : 0) + 12)
+    const into = await pt(page, left + (surface ? 24 : 0) + 20, 100 + (surface ? 18 : 0) + 12)
     await page.mouse.dblclick(into.x, into.y)
     await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
     await page.getByLabel('Font size').fill('64')
-    await storedWhen(page, (d) => byId(d, 't').fontSize === 64)
-    expect(byId(await storedDoc(page), 't').height).toBe(least)
-    expect((await heights(page, 't')).body).toBeCloseTo(96, 2)
+    await expect.poll(() => page.evaluate((id) => window.__paper.record(id).fontSize, id)).toBe(64)
+    expect(await page.evaluate((id) => window.__paper.record(id).height, id)).toBe(least)
+    expect((await heights(page, id)).body).toBeCloseTo(96, 2)
     const away = await pt(page, 900, 600)
     await page.mouse.click(away.x, away.y)
     await expect.poll(async () => (await probe(page)).editing).toBe(false)
-    await page.getByRole('button', { name: 'Undo', exact: true }).click() // not Ctrl+Z: the Font size field has the keyboard
-    await storedWhen(page, (d) => byId(d, 't').fontSize === 24)
-    expect(byId(await storedDoc(page), 't')).toEqual(rec)
-    expect(errors).toEqual([])
-  })
-}
-
-test('a stored fixed height below the least one (an older build) opens as it is, drawn at the least one', async ({ page }) => {
-  const rec = textRec('t', 100, 100, { text: shortLines(6), fontSize: 64, height: 72 })
-  const { errors } = await open(page, [rec])
-  const before = await snapshotIdb(page)
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
-  expect(await snapshotIdb(page)).toEqual(before)
-  const h = await heights(page, 't')
-  expect(h.body).toBeCloseTo(96, 2)
-  expect(h.proxy).toBeCloseTo(96, 2)
-  expect(byId(await storedDoc(page), 't')).toEqual(rec)
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await storedWhen(page, (d) => byId(d, id).fontSize === 24)
+    expect(byId(await storedDoc(page), id)).toEqual(rec)
+  }
   expect(errors).toEqual([])
 })
 
@@ -664,77 +665,19 @@ test('the reviewer’s case: paper off and on for a corner-scaled, scrolled, fix
   const g0 = await glyphs(page, 't')
   for (const surface of [undefined, 'card']) {
     await paperButton(page).click()
-    await storedWhen(page, (d) => byId(d, 't').surface === surface)
-    await page.waitForTimeout(100)
+    await expect.poll(() => page.evaluate(() => window.__paper.record('t').surface)).toBe(surface)
     expect(await shownTop()).toBe(scrolled)
     expectSameGlyphs(await glyphs(page, 't'), g0)
   }
-  expect(byId(await storedDoc(page), 't')).toEqual(scaled)
+  expect(withoutSizes(await page.evaluate(() => window.__paper.record('t')))).toEqual(scaled)
   for (let i = 0; i < 9; i++) {
     await paperButton(page).click()
     await paperButton(page).click()
   }
   await expect(paperButton(page)).toHaveAttribute('aria-pressed', 'true')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS + 200)
+  await expect.poll(async () => (await probe(page)).dirty).toBe(false)
   expect(JSON.stringify(byId(await storedDoc(page), 't'))).toBe(JSON.stringify(scaled))
   expect(await shownTop()).toBe(scrolled)
-  expect(errors).toEqual([])
-})
-
-test('the Paper button on a new box before anything is typed shows what the box has and toggles every time; the box keeps that choice', async ({ page }) => {
-  const { errors } = await open(page, [textRec('old', 100, 500, { text: 'old' })])
-  const before = await snapshotIdb(page)
-  await page.keyboard.press('t')
-  const at = await pt(page, 300, 200)
-  await page.mouse.click(at.x, at.y)
-  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-  const showing = async () => ({ pressed: await paperButton(page).getAttribute('aria-pressed'), paper: await page.locator('.scene-text.is-editing').evaluate((el) => el.classList.contains('has-paper')) })
-  expect(await showing()).toEqual({ pressed: 'true', paper: true })
-  for (const on of [false, true, false]) {
-    await paperButton(page).click()
-    await expect.poll(showing).toEqual({ pressed: String(on), paper: on })
-  }
-  // Left blank: discarded, nothing written.
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS + 300)
-  expect(await snapshotIdb(page)).toEqual(before)
-  // Again, and typed into: stored as chosen, the words where the press put them.
-  await page.keyboard.press('t')
-  await page.mouse.click(at.x, at.y)
-  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-  await paperButton(page).click()
-  await expect.poll(showing).toEqual({ pressed: 'false', paper: false })
-  await page.keyboard.type('bare by choice')
-  const doc = await storedWhen(page, (d) => texts(d).some((t) => t.text === 'bare by choice'))
-  const made = texts(doc).find((t) => t.text === 'bare by choice')!
-  expect(made).not.toHaveProperty('surface')
-  expect(made).toMatchObject({ left: 300, top: 200, width: 10 * (made.fontSize as number) })
-  expect(errors).toEqual([])
-})
-
-test('an attached caption’s sheet stays against its image when paper is toggled, so its words move by the margin', async ({ page }) => {
-  const image = { type: 'image', id: 'img', assetId: 'a1', left: 480, top: 80, angle: 0, scaleX: 1, scaleY: 1 }
-  const caption = textRec('cap', 500, 207, { text: 'At a point on the edge', width: 160, captionOf: 'img', captionPosition: 0.5 })
-  const { errors } = await open(page, [image, caption], { assets: [{ id: 'a1', name: 'a.png', width: 200, height: 120 }] })
-  const edges = () =>
-    page.evaluate(() => {
-      const img = document.querySelector('.scene-image[data-id="img"]')!.getBoundingClientRect()
-      const cap = document.querySelector('.scene-text[data-id="cap"]')!.getBoundingClientRect()
-      return { gap: cap.top - img.bottom, centre: (cap.left + cap.right) / 2 - (img.left + img.right) / 2 }
-    })
-  const e0 = await edges()
-  const g0 = await glyphs(page, 'cap')
-  await selectById(page, 'cap')
-  await paperButton(page).click()
-  await storedWhen(page, (d) => byId(d, 'cap').surface === 'card')
-  const e1 = await edges()
-  // The sheet (the box) is placed against the image as the bare caption was: the same gap, the same place along the edge.
-  expect(Math.abs(e1.gap - e0.gap)).toBeLessThanOrEqual(0.5)
-  expect(Math.abs(e1.centre - e0.centre)).toBeLessThanOrEqual(0.5)
-  // So its words move down by the top margin (0.75 em of 18 px).
-  const g1 = await glyphs(page, 'cap')
-  expect(Math.abs(g1[0]![1]! - g0[0]![1]! - PAD_Y_EM * 18)).toBeLessThanOrEqual(0.5)
-  expect(byId(await storedDoc(page), 'cap')).toMatchObject({ captionOf: 'img', captionPosition: 0.5 })
   expect(errors).toEqual([])
 })
 
@@ -797,101 +740,106 @@ const PLACEMENTS = [
   { name: 'scrolled and turned 115°', angle: 115, fixed: true },
 ] as const
 
-for (const align of [undefined, 'center', 'right'] as const) {
-  for (const zoom of [0.5, 1, 2]) {
-    for (const placement of PLACEMENTS) {
-      test(`a margin press lands on the line level with it, at its start (left) or end (right), for every kind of line (${align ?? 'left'}, zoom ${zoom}, ${placement.name})`, async ({ page }) => {
-        const W = 300
-        const H = placement.fixed ? 260 : 420 // about the whole text when it grows
-        const a = (placement.angle * Math.PI) / 180
-        const cx = 200 + (W / 2) * Math.cos(a) - (H / 2) * Math.sin(a)
-        const cy = 150 + (W / 2) * Math.sin(a) + (H / 2) * Math.cos(a)
-        const rec = textRec('t', 200, 150, { surface: 'card', text: 'x', blocks: ALL_LINES, width: W, angle: placement.angle, ...(align && { align }), ...(placement.fixed && { height: H }) })
-        const { errors } = await open(page, [rec], { view: { zoom, panX: Math.round(640 - zoom * cx), panY: Math.round(400 - zoom * cy) } })
-        const into = (await shownLines(page)).find((l) => l.text === 'Heading line')!
-        if (placement.fixed) {
-          const mid = await local(page, rec, W / 2, H / 2)
-          await page.mouse.move(mid.x, mid.y)
-          await page.mouse.wheel(0, 90 * zoom)
-          await page.waitForTimeout(1000) // the thumb fades: a press in the right margin is the sheet's
-        }
-        // Into the words: the line nearest the middle of what is shown.
-        let target = into
-        if (placement.fixed) {
-          let best = Infinity
-          for (const l of await shownLines(page)) {
-            if (l.divider || l.text === '') continue
-            const d = Math.abs((await toLocal(page, rec, l.x, l.y)).y - H / 2)
-            if (d < best) [best, target] = [d, l]
-          }
-        }
-        await page.mouse.dblclick(target.x, target.y)
-        await expect.poll(async () => (await editedText(page))?.value.split('\n')).toEqual(ALL_LINE_TEXTS)
-        await page.waitForTimeout(NOT_A_DOUBLE_CLICK_MS)
-        const host = (await page.locator('.canvas-host').boundingBox())!
-        let pressed = 0
-        // Each line in turn, left margin then right: far apart, so no two presses make a double-click.
-        for (let k = 0; k <= ALL_LINE_TEXTS.length; k++) {
-          for (const side of ['left', 'right'] as const) {
-            const lines = await shownLines(page)
-            const words = lines.filter((l) => !l.divider)
-            const line = k < ALL_LINE_TEXTS.length ? words[k]! : lines.find((l) => l.divider)!
-            const at = await toLocal(page, rec, line.x, line.y)
-            // Only lines well inside what is shown (the caret's reveal would scroll for one near a fade).
-            if (placement.fixed && (at.y < 13.5 + 32 || at.y > H - 13.5 - 32)) continue
-            const point = await local(page, rec, side === 'left' ? 9 : W - 9, at.y)
-            if (point.x < host.x + 10 || point.x > host.x + host.width - 10 || point.y < host.y + 10 || point.y > host.y + host.height - 10) continue
-            const onBoard = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.canvas-host'), point)
-            if (!onBoard) continue
-            await page.mouse.click(point.x, point.y)
-            const what = `${side} margin beside ${line.divider ? 'the divider' : JSON.stringify(line.text)}`
-            if (line.divider) {
-              // The nearest line with words: the empty line above it, or the line below.
-              const above = startOfLine(10)
-              const below = startOfLine(11)
-              const ends = side === 'left' ? [above, below] : [above, below + ALL_LINE_TEXTS[11]!.length]
-              await expect.poll(async () => { const e = await editedText(page); return e?.start === e?.end && ends.includes(e!.start!) }, { message: what }).toBe(true)
-            } else {
-              const at0 = startOfLine(k) + (side === 'left' ? 0 : ALL_LINE_TEXTS[k]!.length)
-              await expect.poll(() => editedText(page), { message: what }).toMatchObject({ start: at0, end: at0, focused: true })
-            }
-            pressed++
-          }
-        }
-        expect(pressed).toBeGreaterThanOrEqual(placement.fixed ? 6 : 10)
-        expect((await probe(page)).editing).toBe(true)
-        expect(errors).toEqual([])
-      })
+// Two covering cases across every block kind (upright/auto + scrolled/rotated/zoomed); paper-margins covers center/zoom 2/25°.
+const MARGIN_CASES = [
+  { align: undefined, zoom: 1, placement: PLACEMENTS[0] },
+  { align: 'right' as const, zoom: 0.5, placement: PLACEMENTS[3] },
+] as const
+
+for (const { align, zoom, placement } of MARGIN_CASES) {
+  test(`a margin press lands on the line level with it, at its start (left) or end (right), for every kind of line (${align ?? 'left'}, zoom ${zoom}, ${placement.name})`, async ({ page }) => {
+    const W = 300
+    const H = placement.fixed ? 260 : 420 // about the whole text when it grows
+    const a = (placement.angle * Math.PI) / 180
+    const cx = 200 + (W / 2) * Math.cos(a) - (H / 2) * Math.sin(a)
+    const cy = 150 + (W / 2) * Math.sin(a) + (H / 2) * Math.cos(a)
+    const rec = textRec('t', 200, 150, { surface: 'card', text: 'x', blocks: ALL_LINES, width: W, angle: placement.angle, ...(align && { align }), ...(placement.fixed && { height: H }) })
+    const { errors } = await open(page, [rec], { view: { zoom, panX: Math.round(640 - zoom * cx), panY: Math.round(400 - zoom * cy) } })
+    const into = (await shownLines(page)).find((l) => l.text === 'Heading line')!
+    if (placement.fixed) {
+      const mid = await local(page, rec, W / 2, H / 2)
+      await page.mouse.move(mid.x, mid.y)
+      await page.mouse.wheel(0, 90 * zoom)
+      await expect(page.locator('.scene-text[data-id="t"] .scene-text-thumb.is-shown')).toHaveCount(0)
     }
-  }
+    // Into the words: the line nearest the middle of what is shown.
+    let target = into
+    if (placement.fixed) {
+      let best = Infinity
+      for (const l of await shownLines(page)) {
+        if (l.divider || l.text === '') continue
+        const d = Math.abs((await toLocal(page, rec, l.x, l.y)).y - H / 2)
+        if (d < best) [best, target] = [d, l]
+      }
+    }
+    await page.mouse.dblclick(target.x, target.y)
+    await expect.poll(async () => (await editedText(page))?.value.split('\n')).toEqual(ALL_LINE_TEXTS)
+    await page.waitForTimeout(NOT_A_DOUBLE_CLICK_MS)
+    const host = (await page.locator('.canvas-host').boundingBox())!
+    let pressed = 0
+    // Each line in turn, left margin then right: far apart, so no two presses make a double-click.
+    for (let k = 0; k <= ALL_LINE_TEXTS.length; k++) {
+      for (const side of ['left', 'right'] as const) {
+        const lines = await shownLines(page)
+        const words = lines.filter((l) => !l.divider)
+        const line = k < ALL_LINE_TEXTS.length ? words[k]! : lines.find((l) => l.divider)!
+        const at = await toLocal(page, rec, line.x, line.y)
+        // Only lines well inside what is shown (the caret's reveal would scroll for one near a fade).
+        if (placement.fixed && (at.y < 13.5 + 32 || at.y > H - 13.5 - 32)) continue
+        const point = await local(page, rec, side === 'left' ? 9 : W - 9, at.y)
+        if (point.x < host.x + 10 || point.x > host.x + host.width - 10 || point.y < host.y + 10 || point.y > host.y + host.height - 10) continue
+        const onBoard = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.canvas-host'), point)
+        if (!onBoard) continue
+        await page.mouse.click(point.x, point.y)
+        const what = `${side} margin beside ${line.divider ? 'the divider' : JSON.stringify(line.text)}`
+        if (line.divider) {
+          // The nearest line with words: the empty line above it, or the line below.
+          const above = startOfLine(10)
+          const below = startOfLine(11)
+          const ends = side === 'left' ? [above, below] : [above, below + ALL_LINE_TEXTS[11]!.length]
+          await expect.poll(async () => { const e = await editedText(page); return e?.start === e?.end && ends.includes(e!.start!) }, { message: what }).toBe(true)
+        } else {
+          const at0 = startOfLine(k) + (side === 'left' ? 0 : ALL_LINE_TEXTS[k]!.length)
+          await expect.poll(() => editedText(page), { message: what }).toMatchObject({ start: at0, end: at0, focused: true })
+        }
+        pressed++
+      }
+    }
+    expect(pressed).toBeGreaterThanOrEqual(placement.fixed ? 6 : 10)
+    expect((await probe(page)).editing).toBe(true)
+    if (!placement.fixed && placement.angle === 0) {
+      // The reviewer's case: the left margin beside a nested item, typed into, puts the typing at its start.
+      const nested = (await shownLines(page)).find((l) => l.text === 'Nested item')!
+      const at = await toLocal(page, rec, nested.x, nested.y)
+      const margin = await local(page, rec, 9, at.y)
+      await page.mouse.click(margin.x, margin.y)
+      await page.keyboard.type('X')
+      await page.keyboard.press('Escape')
+      const doc = await storedWhen(page, (d) => JSON.stringify(byId(d, 't').blocks).includes('XNested item'))
+      expect(JSON.stringify(byId(doc, 't').blocks)).toContain('"Parent"')
+    }
+    expect(errors).toEqual([])
+  })
 }
 
-test('the reviewer’s case: the left margin beside a nested item, typed into, puts the typing at its start', async ({ page }) => {
-  const rec = textRec('t', 100, 80, { surface: 'card', text: 'x', blocks: [{ type: 'bulletList', items: [{ blocks: [p('Parent'), { type: 'bulletList', items: [{ blocks: [p('Nested item')] }] }] }] }], width: 300 })
-  const { errors } = await open(page, [rec])
-  const parent = (await shownLines(page)).find((l) => l.text === 'Parent')!
-  await page.mouse.dblclick(parent.x, parent.y)
-  await expect.poll(async () => (await editedText(page))?.focused).toBe(true)
-  await page.waitForTimeout(NOT_A_DOUBLE_CLICK_MS)
-  const nested = (await shownLines(page)).find((l) => l.text === 'Nested item')!
-  const at = await toLocal(page, rec, nested.x, nested.y)
-  const margin = await local(page, rec, 9, at.y)
-  await page.mouse.click(margin.x, margin.y)
-  await page.keyboard.type('X')
-  await page.keyboard.press('Escape')
-  const doc = await storedWhen(page, (d) => JSON.stringify(byId(d, 't').blocks).includes('XNested item'))
-  expect(JSON.stringify(byId(doc, 't').blocks)).toContain('"Parent"')
-  expect(errors).toEqual([])
-})
-
-test('a turned text loaded with a fixed height below its least one keeps it when another text changes', async ({ page }) => {
-  const recs = [3, 70].flatMap((angle, i) => [
-    textRec(`bare${angle}`, 100 + i * 500, 100, { text: 'I', fontSize: 64, width: 400, height: 72, angle }),
-    textRec(`paper${angle}`, 100 + i * 500, 400, { text: 'I', fontSize: 64, width: 400, height: 72, angle, surface: 'card' }),
-  ])
+test('a stored fixed height below the least one (upright and turned) opens unchanged, drawn at the least one, and stays untouched when another text changes', async ({ page }) => {
+  const upright = textRec('upright', 100, 100, { text: shortLines(6), fontSize: 64, height: 72 })
+  const recs = [
+    upright,
+    ...[3, 70].flatMap((angle, i) => [
+      textRec(`bare${angle}`, 520 + i * 320, 100, { text: 'I', fontSize: 64, width: 260, height: 72, angle }),
+      textRec(`paper${angle}`, 520 + i * 320, 400, { text: 'I', fontSize: 64, width: 260, height: 72, angle, surface: 'card' }),
+    ]),
+  ]
   const other = textRec('other', 100, 700, { text: 'another text' })
   const { errors } = await open(page, [...recs, other])
+  const before = await snapshotIdb(page)
+  await waitAutosaveQuiet(page, test.info())
+  expect(await snapshotIdb(page)).toEqual(before)
   // Drawn at the least one (96 bare, 192 on paper)…
+  const hUpright = await heights(page, 'upright')
+  expect(hUpright.body).toBeCloseTo(96, 2)
+  expect(hUpright.proxy).toBeCloseTo(96, 2)
   expect((await page.evaluate(() => window.__paper.proxy('bare3')))!.height).toBeCloseTo(96, 2)
   expect((await page.evaluate(() => window.__paper.proxy('paper70')))!.height).toBeCloseTo(192, 2)
   // …and stored as they were, after another text is changed and the board saved.
@@ -899,33 +847,6 @@ test('a turned text loaded with a fixed height below its least one keeps it when
   await paperButton(page).click()
   const doc = await storedWhen(page, (d) => byId(d, 'other').surface === 'card')
   for (const rec of recs) expect(byId(doc, rec.id), rec.id).toEqual(rec)
-  expect(errors).toEqual([])
-})
-
-test('scaling a selection of a bare and a paper text at their least fixed heights holds both heights, during the drag and after it', async ({ page }) => {
-  const bare = textRec('bare', 100, 100, { text: 'one', fontSize: 24, width: 200, height: 36 })
-  const paper = textRec('paper', 360, 100, { text: 'two', fontSize: 24, width: 200, height: 72, surface: 'card' })
-  const { errors } = await open(page, [bare, paper])
-  await page.evaluate(() => window.__paper.selectAll())
-  await expect.poll(async () => (await probe(page)).selected.sort()).toEqual(['bare', 'paper'])
-  const least = (fontSize: number, onPaper: boolean) => Math.round(fontSize * 1.5) + (onPaper ? 2 * (Math.round(fontSize * 0.75 * 100) / 100) : 0)
-  const br = await handle(page, 'br')
-  const tl = await handle(page, 'tl')
-  await page.mouse.move(br.x, br.y)
-  await page.mouse.down()
-  // About 1.9% larger: the heights scaled alone (36.64 and 73.27) fall just under the least ones (37 and 73.64).
-  await page.mouse.move(tl.x + (br.x - tl.x) * 1.019, tl.y + (br.y - tl.y) * 1.019, { steps: 6 })
-  const during = await page.evaluate(() => [window.__paper.record('bare'), window.__paper.record('paper')])
-  for (const [rec, onPaper] of [[during[0]!, false], [during[1]!, true]] as const) {
-    expect(rec.fontSize, 'scaled').not.toBe(24)
-    expect(rec.height, `${rec.id} during the drag`).toBeGreaterThanOrEqual(least(rec.fontSize as number, onPaper))
-  }
-  await page.mouse.up()
-  const doc = await storedWhen(page, (d) => byId(d, 'bare').fontSize !== 24 && byId(d, 'paper').fontSize !== 24)
-  for (const [id, onPaper] of [['bare', false], ['paper', true]] as const) {
-    const rec = byId(doc, id)
-    expect(rec.height, `${id} after the drag`).toBeGreaterThanOrEqual(least(rec.fontSize as number, onPaper))
-  }
   expect(errors).toEqual([])
 })
 

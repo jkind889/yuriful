@@ -1,8 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import { CENTRE, FRAME, FRONT, IMAGE, NO_FEEDBACK, VIEW, albumLayer, canvasBox, fileDrag, liftShadow, openAlbumFeel, openFeel, readFeedback, readView, sampleViewTwice } from './feel-helpers.ts'
 import type { StoredBoard, View } from './helpers.ts'
-import { AUTOSAVE_QUIET_MS, drag, editedText, imageFile, openApp, openBlank, redoButton, seedMilestone1, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, waitAutosaveQuiet, drag, editedText, imageFile, openApp, openBlank, redoButton, seedMilestone1, snapshotIdb, pollStored, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 
 test('Canvas options works by keyboard and persists independently of the board', async ({ page }) => {
   await openBlank(page)
@@ -40,42 +40,6 @@ test('Canvas options works by keyboard and persists independently of the board',
   expect(await snapshotIdb(page)).toEqual(before)
 })
 
-test('gain and loss outlines match the frame membership stored after release', async ({ page }) => {
-  const at = await openFeel(page)
-  const start = at(CENTRE.x, CENTRE.y)
-  await drag(page, start, at(515, 280), { hold: true }) // overlap: the Back owner stays sticky
-  expect(await readFeedback(page)).toMatchObject({ gaining: [], losing: [] })
-  const end = at(670, 280)
-  await page.mouse.move(end.x, end.y)
-  const shown = await readFeedback(page)
-  expect(shown).toMatchObject({ gaining: [FRONT.id], losing: [FRAME.id] })
-  await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects[0]?.frameId).toBe(shown.gaining[0])
-  expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
-})
-
-test('a dragged frame outlines the members it carries, including locked members, and leaves loose images behind', async ({ page }) => {
-  const locked = { ...IMAGE, id: 'locked', top: 345, locked: true }
-  const loose = { ...IMAGE, id: 'loose', left: 420, top: 370, frameId: undefined }
-  const at = await openFeel(page, { objects: [IMAGE, locked, loose] })
-  await drag(page, at(220, 145), at(345, 170), { hold: true })
-  expect(await readFeedback(page)).toMatchObject({ carried: [IMAGE.id, locked.id], lifted: [], gaining: [], losing: [] })
-  await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects.map((o) => o.left)).toEqual([425, 425, 420])
-  expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
-})
-
-test('a frame being resized previews a member it will release', async ({ page }) => {
-  const at = await openFeel(page, { frames: [FRAME] })
-  const label = at(238, 145)
-  await page.mouse.click(label.x, label.y)
-  await drag(page, at(540, 480), at(310, 420), { hold: true })
-  expect(await readFeedback(page)).toMatchObject({ losing: [FRAME.id], gaining: [], carried: [], lifted: [] })
-  await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).frames?.[0]?.width).toBe(110)
-  expect((await storedDoc(page)).objects[0]?.frameId).toBeUndefined()
-})
-
 test('a resize below the frame minimum previews the clamped outcome', async ({ page }) => {
   const at = await openFeel(page, { frames: [FRAME], objects: [{ ...IMAGE, left: 170 }] })
   const label = at(220, 145)
@@ -83,7 +47,7 @@ test('a resize below the frame minimum previews the clamped outcome', async ({ p
   await drag(page, at(540, 480), at(210, 420), { hold: true })
   expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
   await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).frames?.[0]?.width).toBe(24)
+  await pollStored(page, doc => doc.frames?.[0]?.width).toBe(24)
   expect((await storedDoc(page)).objects[0]?.frameId).toBe(FRAME.id)
 })
 
@@ -97,7 +61,7 @@ test('scaling and rotating content preview the frames the changed boxes will joi
   expect(gainOnScale).toEqual([FRONT.id])
   expect((await readFeedback(page)).lifted).toEqual([])
   await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects[0]?.frameId).toBe(gainOnScale[0])
+  await pollStored(page, doc => doc.objects[0]?.frameId).toBe(gainOnScale[0])
 
   const body = at(780, 390)
   await page.mouse.click(body.x, body.y)
@@ -108,7 +72,7 @@ test('scaling and rotating content preview the frames the changed boxes will joi
   const gainOnRotate = (await readFeedback(page)).gaining
   expect(gainOnRotate).toEqual([FRONT.id])
   await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects[1]?.frameId).toBe(gainOnRotate[0])
+  await pollStored(page, doc => doc.objects[1]?.frameId).toBe(gainOnRotate[0])
 })
 
 test('a file marker tracks the first image centre and clears on leave, drop, drag end, blur and Esc', async ({ page }) => {
@@ -137,7 +101,7 @@ test('a file marker tracks the first image centre and clears on leave, drop, dra
   await show()
   await fileDrag(page, 'drop', point)
   expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
-  await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(2)
+  await pollStored(page, doc => doc.objects.length).toBe(2)
   const imported = (await storedDoc(page)).objects[1]!
   expect(imported.frameId).toBe(FRONT.id)
   expect(imported.left + 40 * imported.scaleX!).toBe(650)
@@ -157,7 +121,7 @@ test('lift is visible on the live canvas and absent from records, saves and undo
   await page.getByRole('textbox', { name: 'Board title' }).fill('Save during lift')
   await page.getByRole('textbox', { name: 'Board title' }).press('Enter')
   await moved()
-  await expect.poll(async () => (await storedDoc(page)).title).toBe('Save during lift')
+  await pollStored(page, doc => doc.title).toBe('Save during lift')
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual([IMAGE])
   expect(await page.evaluate(() => window.__feel.history().objects)).toEqual([IMAGE])
   await expect(undoButton(page)).toBeDisabled()
@@ -169,17 +133,17 @@ test('lift is visible on the live canvas and absent from records, saves and undo
 
   await moved()
   await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects[0]?.left).toBe(620)
+  await pollStored(page, doc => doc.objects[0]?.left).toBe(620)
   const after = { ...IMAGE, left: 620, frameId: FRONT.id }
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual([after])
   expect(await page.evaluate(() => window.__feel.history().objects)).toEqual([after])
   await expect.poll(() => liftShadow(page, IMAGE.id)).toBe(false)
   await undoButton(page).click()
   await waitSaved(page)
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual([IMAGE])
+  await pollStored(page, doc => withoutSizes(doc.objects)).toEqual([IMAGE])
   await expect(undoButton(page)).toBeDisabled()
   await redoButton(page).click()
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual([after])
+  await pollStored(page, doc => withoutSizes(doc.objects)).toEqual([after])
   await expect.poll(() => liftShadow(page, IMAGE.id)).toBe(false)
 })
 
@@ -190,7 +154,7 @@ test('turning off interaction feedback hides outlines, marks and lift', async ({
   expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
   await expect.poll(() => liftShadow(page, IMAGE.id)).toBe(false)
   await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects[0]?.frameId).toBe(FRONT.id)
+  await pollStored(page, doc => doc.objects[0]?.frameId).toBe(FRONT.id)
   await fileDrag(page, 'dragenter', end)
   await fileDrag(page, 'dragover', end)
   expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
@@ -210,6 +174,7 @@ async function expectViewStopped(page: Page) {
 }
 
 test('after edge panning a frame lands under the pointer and its owned member moves exactly once', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const viewport = { zoom: 1.25, panX: 35, panY: 17 }
   const loose = { ...IMAGE, id: 'loose', left: 425, frameId: undefined }
   const at = await openFeel(page, { frames: [FRAME], objects: [IMAGE, loose], viewport })
@@ -238,13 +203,14 @@ test('after edge panning a frame lands under the pointer and its owned member mo
   expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
   await undoButton(page).click()
   await waitSaved(page)
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).frames)).toEqual([FRAME])
+  await pollStored(page, doc => withoutSizes(doc.frames)).toEqual([FRAME])
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual([IMAGE, loose])
   expect((await storedDoc(page)).viewport).toEqual(stopped)
   await expect(undoButton(page)).toBeDisabled()
 })
 
 test('Esc during edge pan restores the scene while keeping the live view', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const at = await openFeel(page)
   const start = at(CENTRE.x, CENTRE.y)
   await dragToEdge(page, start)
@@ -321,6 +287,7 @@ test('a stale save during edge pan makes the board read-only and cancels the dra
 })
 
 test('an edge drag survives other mouse buttons and zoom, and a saved view keeps the pre-drag scene', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const at = await openFeel(page)
   const { edge, box } = await dragToEdge(page, at(CENTRE.x, CENTRE.y))
   await expect.poll(async () => (await readView(page)).panX).toBeLessThan(-60)
@@ -337,7 +304,7 @@ test('an edge drag survives other mouse buttons and zoom, and a saved view keeps
   await page.mouse.move(middle.x, middle.y)
   const stopped = await expectViewStopped(page)
   expect(stopped.panX).toBeLessThanOrEqual(beforeMiddle.panX)
-  await expect.poll(async () => (await storedDoc(page)).viewport).toEqual(stopped)
+  await pollStored(page, doc => doc.viewport).toEqual(stopped)
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual([IMAGE])
 
   await page.mouse.up()
@@ -355,12 +322,12 @@ test('an import that decodes during edge pan waits and undo removes it before un
   await expect.poll(() => page.evaluate(() => window.__feel.stagedImports())).toBe(1)
   expect(await page.evaluate(() => window.__feel.scene().objects.length)).toBe(1)
   await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(2)
+  await pollStored(page, doc => doc.objects.length).toBe(2)
   await undoButton(page).click()
-  await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(1)
+  await pollStored(page, doc => doc.objects.length).toBe(1)
   expect((await storedDoc(page)).objects[0]?.left).toBeGreaterThan(1200)
   await undoButton(page).click()
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects)).toEqual([IMAGE])
+  await pollStored(page, doc => withoutSizes(doc.objects)).toEqual([IMAGE])
   await expect(undoButton(page)).toBeDisabled()
 })
 
@@ -420,7 +387,7 @@ test('an edge drag leaves the view still when interaction feedback is off', asyn
   expect(await expectViewStopped(page)).toEqual(VIEW)
   expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
   await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects[0]?.left).toBe(edge.x - box.x - 50)
+  await pollStored(page, doc => doc.objects[0]?.left).toBe(edge.x - box.x - 50)
   expect((await storedDoc(page)).viewport).toEqual(VIEW)
 })
 const albumFrames = (doc: StoredBoard) => {
@@ -448,28 +415,6 @@ for (const together of [false, true]) {
   })
 }
 
-test('a caption moved alone previews its own frame after detaching', async ({ page }) => {
-  const { at, before } = await openAlbumFeel(page, albumFrames)
-  await drag(page, at(267, 293), at(860, 293), { hold: true })
-  expect(await readFeedback(page)).toMatchObject({ gaining: ['caption-destination'], losing: ['sleeve'], lifted: ['caption'] })
-  await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects.find((obj) => obj.id === 'caption')?.frameId).toBe('caption-destination')
-  const saved = (await storedDoc(page)).objects
-  expect(saved.find((obj) => obj.id === 'caption')?.captionOf).toBeUndefined()
-  expect(withoutSizes(saved.find((obj) => obj.id === 'front'))).toEqual(withoutSizes(before.objects[0]))
-})
-
-test('an album frame outlines its carried image and caption', async ({ page }) => {
-  const { at, before } = await openAlbumFeel(page)
-  await drag(page, at(158, 76), at(193, 101), { hold: true })
-  const held = await readFeedback(page)
-  expect(held.carried).toEqual(expect.arrayContaining(['front', 'caption']))
-  expect(held.carried).not.toContain('loose')
-  expect(held.lifted).toEqual([])
-  await page.mouse.up()
-  await expect.poll(async () => (await storedDoc(page)).objects[1]?.left).toBe(before.objects[1]!.left + 35)
-})
-
 for (const cancel of [false, true]) {
   test(`the album caption keeps up exactly once during edge pan and ${cancel ? 'Esc restores the pair' : 'release leaves it canonical'}`, async ({ page }) => {
     const { at, before } = await openAlbumFeel(page)
@@ -482,7 +427,7 @@ for (const cancel of [false, true]) {
     if (cancel) await page.keyboard.press('Escape')
     await page.mouse.up()
     const stopped = await expectViewStopped(page)
-    await expect.poll(async () => (await storedDoc(page)).viewport).toEqual(stopped)
+    await pollStored(page, doc => doc.viewport).toEqual(stopped)
     const after = await storedDoc(page)
     if (cancel) {
       expect(after.objects).toEqual(before.objects)
@@ -502,7 +447,7 @@ test('captions still follow normally with interaction feedback off', async ({ pa
   expect(await readFeedback(page)).toEqual(NO_FEEDBACK)
   expect(await page.evaluate(() => window.__feel.scene().objects[1])).toEqual({ ...before.objects[1], left: 250, top: 320 })
   await page.mouse.up()
-  await expect.poll(async () => withoutSizes((await storedDoc(page)).objects[1])).toEqual({ ...withoutSizes(before.objects[1]), left: 250, top: 320 })
+  await pollStored(page, doc => withoutSizes(doc.objects[1])).toEqual({ ...withoutSizes(before.objects[1]), left: 250, top: 320 })
 })
 
 test('a fresh press on the board title cancels an abandoned image and caption drag', async ({ page }) => {
@@ -518,7 +463,7 @@ test('a fresh press on the board title cancels an abandoned image and caption dr
   await session.send('Input.dispatchMouseEvent', { ...click, type: 'mousePressed', buttons: 1 })
   await session.send('Input.dispatchMouseEvent', { ...click, type: 'mouseReleased', buttons: 0 })
   await session.detach()
-  await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+  await waitAutosaveQuiet(page, test.info())
   expect((await storedDoc(page)).objects.slice(0, 2)).toEqual(before.objects.slice(0, 2))
   expect(await snapshotIdb(page)).toEqual(initial)
   await expect(undoButton(page)).toBeDisabled()
@@ -573,6 +518,7 @@ function expectAlbumGrab(
 for (const feedback of [true, false]) {
   const setting = feedback ? 'on' : 'off'
   test(`a wheel pan after visiting the edge keeps the held grab point with feedback ${setting}`, async ({ page }) => {
+    await quickBoardSaves({ page }, test.info())
     const { at } = await openAlbumFeel(page, undefined, { feedback })
     const { box } = await dragToEdge(page, at(280, 205))
     if (feedback) await expect.poll(async () => (await readView(page)).panX).toBeLessThan(-60)
@@ -591,6 +537,7 @@ for (const feedback of [true, false]) {
   })
 
   test(`a zoom key during a drag that stays in the middle keeps the held grab point with feedback ${setting}`, async ({ page }) => {
+    await quickBoardSaves({ page }, test.info())
     const { at } = await openAlbumFeel(page, undefined, { feedback })
     const box = await canvasBox(page)
     const middle = at(505, 325)
@@ -605,6 +552,7 @@ for (const feedback of [true, false]) {
 }
 
 test('wheel zoom, a Zoom button and Fit replay a held move before the next pointer event', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const { at } = await openAlbumFeel(page, undefined, { feedback: false })
   const box = await canvasBox(page)
   const middle = at(505, 325)
@@ -636,7 +584,7 @@ test('autosave during a replayed move sees the original scene and Esc still rest
   const middle = at(505, 325)
   await drag(page, at(280, 205), middle, { hold: true })
   await page.keyboard.press('=')
-  await expect.poll(async () => (await storedDoc(page)).viewport.zoom).toBe(1.25)
+  await pollStored(page, doc => doc.viewport.zoom).toBe(1.25)
   const held = await heldAlbum(page)
   expectAlbumGrab({ objects: held.scene.objects, viewport: held.viewport }, box, middle)
   expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before.objects))

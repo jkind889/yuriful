@@ -1023,6 +1023,7 @@ function fromNoteRun(r: NoteRun, inHeading: boolean, baseFont?: FontId): InlineR
   if (r.code) out.code = true
   if (r.font && r.font !== baseFont) out.font = r.font
   if (r.url && isValidWebUrl(r.url)) out.url = r.url
+  else if (r.link) out.link = r.link
   return out
 }
 

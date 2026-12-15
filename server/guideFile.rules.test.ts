@@ -7,13 +7,10 @@
  * Holds the text of "## The guide file" verbatim as a literal (never imported from app or server
  * code). Every test uses its own temporary folder and free ports chosen by the system.
  */
-import { spawn, spawnSync } from 'node:child_process'
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
-import net from 'node:net'
-import type { AddressInfo } from 'node:net'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { VITE_CACHE_DIR_ENV } from './command.ts'
+import { getFreePort, launchVault, runVaultCommandToExit } from './vaultCommand.testkit.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { deleteBoard, duplicateBoard, renameBoard, restoreBoard } from '../src/persistence/boardActions.testkit.ts'
 import { buildWholeSave, loadBoard, saveBoard, saveNewBoard, seedBoardFile } from '../src/persistence/manyBoards.testkit.ts'
@@ -63,13 +60,7 @@ const EXPECTED_GUIDE_TEXT = [
   '',
 ].join('\n')
 
-const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
-const VAULT_MJS = path.join(REPO_ROOT, 'server', 'vault.mjs')
 const T_BASE = Date.UTC(2026, 11, 7, 15, 0, 0)
-const READY_TIMEOUT_MS = 45_000
-const REFUSAL_TIMEOUT_MS = 20_000
-const STOP_TIMEOUT_MS = 10_000
-
 const openVaults: Vault[] = []
 const activeCleanups: Array<() => Promise<void>> = []
 const tempDirs: string[] = []
@@ -117,182 +108,6 @@ function expectGuideExact(folder: string, ctx: string): void {
   expect(findEntriesNamed(folder, 'agents.md'), `${ctx}: AGENTS.md must exist only at top of folder`).toEqual([
     'AGENTS.md',
   ])
-}
-
-// ---- Helpers for invoking the real `vault` command (`server/vault.mjs`) for R39 ----------------
-
-async function getFreePort(): Promise<number> {
-  const srv = net.createServer()
-  await new Promise<void>((resolve, reject) => {
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () => resolve())
-  })
-  const port = (srv.address() as AddressInfo).port
-  await new Promise<void>((resolve) => srv.close(() => resolve()))
-  return port
-}
-
-function killPidQuietly(pid: number, signal: NodeJS.Signals = 'SIGKILL'): void {
-  try {
-    process.kill(pid, signal)
-  } catch {
-    /* already exited */
-  }
-}
-
-function forceKillChild(child: ChildProcessWithoutNullStreams): void {
-  const pid = child.pid
-  if (pid === undefined) return
-  if (process.platform === 'win32') {
-    killPidQuietly(pid, 'SIGKILL')
-    try {
-      spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' })
-    } catch {
-      /* best-effort tree kill */
-    }
-  } else {
-    killPidQuietly(-pid, 'SIGKILL')
-    killPidQuietly(pid, 'SIGKILL')
-  }
-}
-
-async function runVaultCommandRefusal(
-  args: readonly string[],
-): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
-  const child = spawn(process.execPath, [VAULT_MJS, ...args], {
-    cwd: REPO_ROOT,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32',
-    windowsHide: true,
-  })
-  child.stdin.end()
-
-  let stdout = ''
-  let stderr = ''
-  child.stdout.on('data', (c: Buffer) => {
-    stdout += c.toString('utf8')
-  })
-  child.stderr.on('data', (c: Buffer) => {
-    stderr += c.toString('utf8')
-  })
-
-  const exitPromise = new Promise<{ code: number | null }>((resolve, reject) => {
-    child.once('error', reject)
-    child.once('exit', (code) => resolve({ code }))
-  })
-
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const outcome = await Promise.race([
-    exitPromise.then((r) => ({ ...r, timedOut: false })),
-    new Promise<{ code: null; timedOut: true }>((resolve) => {
-      timer = setTimeout(() => resolve({ code: null, timedOut: true }), REFUSAL_TIMEOUT_MS)
-    }),
-  ])
-  if (timer) clearTimeout(timer)
-
-  if (outcome.timedOut) {
-    forceKillChild(child)
-    await Promise.race([exitPromise, new Promise((resolve) => setTimeout(resolve, 2_000))])
-  }
-  return { ...outcome, stdout, stderr }
-}
-
-async function startVaultCommandOnce(
-  folder: string,
-  port: number,
-  extraArgs: readonly string[] = [],
-): Promise<{ readyLine: string; stop(): Promise<void> }> {
-  const child = spawn(process.execPath, [VAULT_MJS, folder, '--port', String(port), ...extraArgs], {
-    cwd: REPO_ROOT,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32',
-    windowsHide: true,
-  })
-
-  let stdoutAll = ''
-  let stderrAll = ''
-  let lineBuf = ''
-  let exited = false
-
-  const exitPromise = new Promise<void>((resolve) => {
-    child.once('exit', () => {
-      exited = true
-      resolve()
-    })
-  })
-
-  const expectedAddress = `http://127.0.0.1:${port}`
-  const ready = new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`Timed out waiting for ${expectedAddress}.\nstdout:\n${stdoutAll}\nstderr:\n${stderrAll}`))
-    }, READY_TIMEOUT_MS)
-
-    const onLine = (line: string) => {
-      if (line.includes(expectedAddress)) {
-        clearTimeout(timer)
-        resolve(line)
-      }
-    }
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8')
-      stdoutAll += text
-      lineBuf += text
-      const parts = lineBuf.split(/\r?\n/)
-      lineBuf = parts.pop() ?? ''
-      for (const line of parts) onLine(line)
-    })
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderrAll += chunk.toString('utf8')
-    })
-
-    child.once('error', (err) => {
-      clearTimeout(timer)
-      reject(err)
-    })
-
-    void exitPromise.then(() => {
-      clearTimeout(timer)
-      reject(new Error(`Vault command exited before ready.\nstdout:\n${stdoutAll}\nstderr:\n${stderrAll}`))
-    })
-  })
-
-  const stop = async (): Promise<void> => {
-    if (exited) return
-    if (process.platform === 'win32') {
-      try {
-        child.stdin.write('\x03')
-      } catch {
-        /* stdin closed */
-      }
-    } else if (child.pid !== undefined) {
-      killPidQuietly(-child.pid, 'SIGINT')
-      killPidQuietly(child.pid, 'SIGINT')
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const clean = await Promise.race([
-      exitPromise.then(() => true),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), STOP_TIMEOUT_MS)
-      }),
-    ])
-    if (timer) clearTimeout(timer)
-    if (!clean && !exited) {
-      forceKillChild(child)
-      await Promise.race([exitPromise, new Promise((resolve) => setTimeout(resolve, 2_000))])
-    }
-  }
-
-  activeCleanups.push(stop)
-
-  try {
-    const readyLine = await ready
-    return { readyLine, stop }
-  } catch (err) {
-    await stop()
-    throw err
-  }
 }
 
 // =================================================================================================
@@ -561,45 +376,65 @@ describe('R39, point 9: opening a folder of a person’s own notes with and with
   })
 
   it('R39, point 9 (vault command): without --init refuses a folder of personal notes and writes nothing (no AGENTS.md); with --init writes AGENTS.md when absent and keeps an existing one unchanged', async () => {
-    // 1. Folder of personal notes with no AGENTS.md.
-    const dirA = makeTempDir('yuriful-4c-cmd-r39-a-')
-    const notesA = path.join(dirA, 'notes.md')
-    fs.writeFileSync(notesA, 'keep me untouched\n', 'utf8')
-    setPastMtime(notesA)
-    const notesABefore = snapshotFolderWithMtimes(notesA)
-    const beforeA = snapshotFolderWithMtimes(dirA)
     const portA = await getFreePort()
+    let portB = await getFreePort()
+    while (portB === portA) portB = await getFreePort()
 
-    const refused = await runVaultCommandRefusal([dirA, '--port', String(portA)])
-    expect(refused.timedOut).toBe(false)
-    expect(refused.code).not.toBe(0)
-    expect(refused.stderr).toContain('--init')
-    expect(snapshotFolderWithMtimes(dirA)).toBe(beforeA)
-    expect(fs.existsSync(path.join(dirA, 'AGENTS.md'))).toBe(false)
+    const childEnv = () => ({
+      ...process.env,
+      [VITE_CACHE_DIR_ENV]: makeTempDir('yuriful-4c-vite-cache-'),
+    })
 
-    const procA = await startVaultCommandOnce(dirA, portA, ['--init'])
-    expect(procA.readyLine).toContain(`http://127.0.0.1:${portA}`)
-    expectGuideExact(dirA, 'vault command --init without existing AGENTS.md')
-    expect(snapshotFolderWithMtimes(notesA)).toBe(notesABefore)
-    await procA.stop()
+    await Promise.all([
+      // 1. Folder of personal notes with no AGENTS.md.
+      (async () => {
+        const dirA = makeTempDir('yuriful-4c-cmd-r39-a-')
+        const notesA = path.join(dirA, 'notes.md')
+        fs.writeFileSync(notesA, 'keep me untouched\n', 'utf8')
+        setPastMtime(notesA)
+        const notesABefore = snapshotFolderWithMtimes(notesA)
+        const beforeA = snapshotFolderWithMtimes(dirA)
 
-    // 2. Folder of personal notes with an existing AGENTS.md.
-    const dirB = makeTempDir('yuriful-4c-cmd-r39-b-')
-    const notesB = path.join(dirB, 'journal.md')
-    const guideB = path.join(dirB, 'AGENTS.md')
-    fs.writeFileSync(notesB, 'personal journal\n', 'utf8')
-    fs.writeFileSync(guideB, '# Owner guide\n\nKeep verbatim.\n', 'utf8')
-    setPastMtime(notesB)
-    setPastMtime(guideB)
-    const notesBBefore = snapshotFolderWithMtimes(notesB)
-    const guideBBefore = snapshotFolderWithMtimes(guideB)
-    const portB = await getFreePort()
+        const refused = await runVaultCommandToExit([dirA, '--port', String(portA)], { env: childEnv() })
+        expect(refused.code).not.toBe(0)
+        expect(refused.stderr).toContain('--init')
+        expect(snapshotFolderWithMtimes(dirA)).toBe(beforeA)
+        expect(fs.existsSync(path.join(dirA, 'AGENTS.md'))).toBe(false)
 
-    const procB = await startVaultCommandOnce(dirB, portB, ['--init'])
-    expect(procB.readyLine).toContain(`http://127.0.0.1:${portB}`)
-    expect(snapshotFolderWithMtimes(guideB)).toBe(guideBBefore)
-    expect(snapshotFolderWithMtimes(notesB)).toBe(notesBBefore)
-    expect(findEntriesNamed(dirB, 'agents.md')).toEqual(['AGENTS.md'])
-    await procB.stop()
+        const procA = await launchVault(dirA, portA, ['--init'], { env: childEnv() })
+        activeCleanups.push(procA.kill)
+        try {
+          expect(procA.readyLine).toContain(`http://127.0.0.1:${portA}`)
+          expectGuideExact(dirA, 'vault command --init without existing AGENTS.md')
+          expect(snapshotFolderWithMtimes(notesA)).toBe(notesABefore)
+        } finally {
+          await procA.stop()
+        }
+      })(),
+
+      // 2. Folder of personal notes with an existing AGENTS.md.
+      (async () => {
+        const dirB = makeTempDir('yuriful-4c-cmd-r39-b-')
+        const notesB = path.join(dirB, 'journal.md')
+        const guideB = path.join(dirB, 'AGENTS.md')
+        fs.writeFileSync(notesB, 'personal journal\n', 'utf8')
+        fs.writeFileSync(guideB, '# Owner guide\n\nKeep verbatim.\n', 'utf8')
+        setPastMtime(notesB)
+        setPastMtime(guideB)
+        const notesBBefore = snapshotFolderWithMtimes(notesB)
+        const guideBBefore = snapshotFolderWithMtimes(guideB)
+
+        const procB = await launchVault(dirB, portB, ['--init'], { env: childEnv() })
+        activeCleanups.push(procB.kill)
+        try {
+          expect(procB.readyLine).toContain(`http://127.0.0.1:${portB}`)
+          expect(snapshotFolderWithMtimes(guideB)).toBe(guideBBefore)
+          expect(snapshotFolderWithMtimes(notesB)).toBe(notesBBefore)
+          expect(findEntriesNamed(dirB, 'agents.md')).toEqual(['AGENTS.md'])
+        } finally {
+          await procB.stop()
+        }
+      })(),
+    ])
   }, 120_000)
 })

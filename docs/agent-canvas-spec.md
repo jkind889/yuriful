@@ -1,8 +1,8 @@
 # Agent canvas: specification
 
-**Status:** Direction agreed with the owner on 2 December 2026. Nothing is built. All ten owner decisions of section 15 were settled the same day; the options are kept there as the record of what was chosen and why. The judgement rules of section 16 still need their worked examples before each slice's brief. Spike 0 has run: its [findings](agent-canvas-spike-0-findings.md) changed rules 3, 24, 32 and 33 and opened one new decision, D11, settled the same day and written into rule 10. A second short spike, on reading and writing real Markdown, comes before Slice 5. **Base:** `origin/main` at `be1a8ee`.
+**Original status.** Direction agreed with the owner on 2 December 2026. Nothing is built. All ten owner decisions of section 15 were settled the same day; the options are kept there as the record of what was chosen and why. Section 16 lists the judgement calls and decisions. Spike 0 has run: its [findings](agent-canvas-spike-0-findings.md) changed rules 3, 24, 32 and 33 and opened one new decision, D11, settled the same day and written into rule 10. A second short spike, on reading and writing real Markdown, comes before Slice 5. **Base:** `origin/main` at `be1a8ee`.
 
-**What this document is.** The spec for the whole direction: what Yuriful becomes, the rules that hold across it, and the order of the slices. It is not a slice plan. Each slice gets its own plan before its brief goes out, with the grid, the list of new surfaces and the worked examples that [the planning checklist](planning-checklist.md) asks for. A rule here is the authority for that plan; a slice plan may add rules and may not change these without the owner.
+**What this document covers.** The direction for Yuriful, the behaviour agreed with Mars and the dependencies between slices. A slice plan can add detail. Changing an agreed rule requires Mars's approval. Follow the [project guidance](../AGENTS.md#planning-and-references) for planning and delivery. See the [short example](planning-checklist.md) if useful.
 
 ## 1. What changes for the person using Yuriful
 
@@ -194,6 +194,8 @@ my-vault/
 
 **P11. A proposal waiting on a board that is not open shows in two places:** a count on that board's row in the Boards list, and a dot on the Boards button of whichever board you are in. Not chosen: the count alone.
 
+**P12. An agent is told when a note's file is missing** (asked for by the owner on 10 December 2026, after trying Slices 5 and 6). Today a note whose file was deleted or renamed outside Yuriful is read to an agent as its last known words, with nothing to say the file is gone. Wherever a tool names such a note (`live_context`, `read_board`, `read_item`, `find` and the list under a picture), the line says it is missing and that the words are the last ones known, such as `Note: notes/Pressing notes.md (missing; last known words)`. The Markdown file beside a board is left as it is, since it is written from the board alone (T11). A missing note is read-only for you (rule 69), so by rule 45 a proposal to change its words is refused with a sentence that says the file is missing.
+
 ## 9. Agent-made boards and frames with layout
 
 **Agent-made boards**
@@ -232,6 +234,26 @@ Each of these went to the owner as drawings of every candidate, with the positio
 **F7. In masonry and grid, dragging an item's side handle makes it span two columns,** and the rest flow round it. Not chosen: no size handles at all; a resize that takes the item out of the layout.
 
 **What follows from these, for the plan to hold and report.** A text card alone in the last justified row is stretched to the frame's width, letters and all (F5 with F6). Column and justified rows have no columns to span, so there the layout sets every size and an item shows no size handles. F4 holds for a drag inside one frame as well (rule 57). The scale F6 gives a text card stays when layout is turned off, since that leaves everything where it is (rule 58).
+
+**Three sizes, settled 10 December 2026** from drawings of each candidate ([make.cjs](agent-canvas-layout-sizing-questions/make.cjs)).
+
+**F8. A masonry or grid frame has a number of columns that you set.** It starts at three. Widening the frame makes the columns, and so what is in them, wider; it never adds a column. Not chosen: as many columns as fit the width; as many as fit with a Small, Medium or Large card size.
+
+**F9. A Rows frame has a row size that you choose: Small, Medium or Large.** A wider frame gets more to a row at the same size. Not chosen: one height for every Rows frame; a height that follows the frame so that about three photos fill a row.
+
+**F10. A grid's cells are squares, and a tall note stretches its row.** A photo is fitted inside its square. A note taller than a square makes every cell of its row that tall. Not chosen: each row as tall as its tallest card; squares always, with a tall note cut to its cell and scrolling.
+
+**Two rules the reviews of the layout arithmetic raised, settled 10 December 2026** from drawings of each candidate ([make.cjs](agent-canvas-layout-drop-questions/make.cjs)).
+
+**F11. In a masonry frame every item remembers its column.** An item dropped into the frame goes into the column under the pointer, at the height pointed at, and only that column moves. Not chosen: before or after the item pointed at, dealt to the shortest column (it could land across the frame); the turn in the order that lands nearest the pointer.
+
+**F12. A frame too narrow for its columns shows fewer of them while it is narrow.** The number you set stays; widen the frame and the columns come back. Not chosen: columns at their smallest width running past the right edge; a frame that cannot be dragged narrower than its columns need.
+
+What follows for an item whose column is added or goes away was drawn and settled the same day ([make.cjs](agent-canvas-layout-columns-questions/make.cjs)).
+
+**F13. A column you add starts empty.** Every item stays in its column and gets narrower; you drag items into the new column yourself. Not chosen: dealing everything out again; an empty column with a Deal out again button.
+
+**F14. When a column goes away, everything is dealt out again,** into the shortest column in order, as when layout was first turned on. This holds when you lower the number (Undo brings your grouping back) and when the frame is too narrow to show all its columns (widening it puts every item back where it was). Not chosen: only that column's items going to the foot of the shortest column one by one; those items staying together under the last column left.
 
 ### 9.2 What the owner settled for Slice 9 (8 December 2026)
 
@@ -392,7 +414,7 @@ Both went to the owner as drawings of every candidate ([the script that draws th
 
 ## 14. Slices
 
-Each slice is a safe checkpoint: the app works and whatever it stores is valid. A slice does not start on top of one whose review findings are open; slices marked "alongside" touch no shared files or behaviour and may run in parallel. A slice that would exceed about 1,500 lines is split in its plan.
+Each slice leaves the app working and stored data valid. Resolve blocking review findings before starting dependent work. Slices marked "alongside" may run in parallel when their files and behaviour are independent.
 
 | # | Slice | What you can do afterwards | Depends on |
 | --- | --- | --- | --- |
@@ -471,7 +493,7 @@ Each option says what it adds to the work, to size the plan for whichever is cho
 - B. Everything you can do by hand, including delete, lock, crop, captions, layer order and appearance. *Adds:* about twice the grid, and pending looks for changes that have no obvious one (a layer reorder, a lock).
 - Allowing more later never breaks a stored proposal; allowing less might.
 
-**D9. Which layouts** (needed before Slice 8). **Settled 2 December 2026: C,** an option added in discussion: column, grid, masonry and justified rows. Beyond B it adds the row-breaking rule and a rule for a text card dropped into a justified frame; both join the judgement rules of section 16, item 7. Four layouts will not fit one build of about 1,500 lines, so the Slice 8 plan splits it.
+**D9. Which layouts** (needed before Slice 8). **Settled 2 December 2026: C,** an option added in discussion: column, grid, masonry and justified rows. Beyond B it adds the row-breaking rule and a rule for a text card dropped into a justified frame; both join the judgement rules of section 16, item 7. The Slice 8 plan split the four layouts across builds.
 - A. Column and grid. *Adds:* two layouts with one rule each for items of unequal size.
 - B. Column, grid and masonry. *Adds:* masonry's placement rule (which column the next item goes to) and its reorder rule, which is the one that suits reference images of mixed shapes.
 
@@ -483,9 +505,9 @@ Each option says what it adds to the work, to size the plan for whichever is cho
 - B. Extend the existing grammar until it covers the missing shapes. *Adds:* changes to paste and to the typing shortcuts, which are settled rules with pinned literal cases.
 - C. Keep the grammar; a note card offers only what it can express. *Adds:* a rule for Turn into note on text that holds a shape the grammar cannot write; files written elsewhere show their markers as characters.
 
-## 16. Judgement rules that need worked examples
+## 16. Judgement calls and owner decisions
 
-Each of these goes to the owner as about ten before-and-after examples on realistic content, before the brief of its slice.
+Use the decisions below when planning a slice. Show a before-and-after example when it helps Mars settle a consequential choice.
 
 1. How formatted text is written into a note file (Slice 5, after D2). **Settled 8 December 2026: section 10.1, T2.**
 2. Turn into note: the file name taken from the text, and what happens on a name that exists (Slice 5). **Settled 8 December 2026: section 10.1, T1.**
@@ -500,11 +522,11 @@ Each of these goes to the owner as about ten before-and-after examples on realis
 
 ## 17. When a slice is done
 
-- A slice is done when a review reports no fault a person would meet in ordinary use, and nothing that loses work, crashes or leaves a board or a note unsavable. What remains is recorded under "Known limits" in the README.
-- The first reviewer uses the product as a person would (for Slice 7: ask a real agent to tidy a real frame and accept half of it). The adversarial reviewer comes after.
-- Tests of the numbered rules are built before the feature. For Slices 1, 4 and 5 that means the round-trip properties (rules 3, 10, 66) swept over 200 seeds before any reviewer starts.
-- The full gate of [AGENTS.md](../AGENTS.md) runs on every code slice. Server code gets the same lint, typecheck and unit tests; a slice that adds a server route adds a test that drives it through the same interface the app uses.
-- At each slice boundary the owner gets a "Decisions I made for you" note.
+Follow the [review and stopping criteria](../AGENTS.md#independent-review) and [verification guidance](../AGENTS.md#verification). For example, a Slice 7 reviewer can ask an agent to tidy a frame on a disposable board, accept half the proposal and check what survives reopening.
+
+Retain these checks for the numbered rules.
+- For Slices 1, 4 and 5, check the round trips in rules 3, 10 and 66 over 200 seeds before review.
+- Test each new server route through the same interface the app uses.
 
 ## 18. Not part of this direction
 

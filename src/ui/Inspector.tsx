@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from 'react'
-import type { BlockKind, Editor, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
+import type { BlockKind, Editor, FrameLayoutInfo, RowSizeChoice, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
+import type { ArrangedLayout } from '../editor/frameArrange.ts'
 import { FONT_STACKS } from '../editor/fonts.ts'
 import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import type { Align } from '../model/layout.ts'
@@ -112,6 +113,7 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
           {itemCount(members)}
         </span>
       </div>
+      {selection.frameLayout && <FrameLayoutRows editor={editor} info={selection.frameLayout} locked={selection.locked} />}
       <button
         type="button"
         className="secondary-btn inspector-btn"
@@ -157,6 +159,81 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
       <p className="inspector-note">
         Something belongs to a frame once you move it into the frame. Moving or resizing the frame itself never picks things up.
       </p>
+    </>
+  )
+}
+
+const FRAME_LAYOUTS: ReadonlyArray<{ layout: ArrangedLayout | null; label: string }> = [
+  { layout: null, label: 'Freeform' },
+  { layout: 'column', label: 'Column' },
+  { layout: 'grid', label: 'Grid' },
+  { layout: 'masonry', label: 'Masonry' },
+  { layout: 'rows', label: 'Rows' },
+]
+
+const ROW_SIZES: ReadonlyArray<{ size: RowSizeChoice; label: string }> = [
+  { size: 'small', label: 'Small' },
+  { size: 'medium', label: 'Medium' },
+  { size: 'large', label: 'Large' },
+]
+
+/** A frame's layout (rules Y16 to Y19, E1), in masonry and grid its columns (Z3, E2), in rows its row height (R2). */
+function FrameLayoutRows({ editor, info, locked }: { editor: Editor; info: FrameLayoutInfo; locked: boolean }) {
+  const id = useId()
+  return (
+    <>
+      <div className="inspector-row">
+        <span id={`${id}-layout`}>Layout</span>
+        <div className="btn-group frame-layouts" role="group" aria-labelledby={`${id}-layout`}>
+          {FRAME_LAYOUTS.map(({ layout, label }) => (
+            <button
+              key={label}
+              type="button"
+              className="choice-btn"
+              aria-pressed={info.layout === layout}
+              disabled={locked}
+              onClick={() => editor.chooseLayout(layout)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {(info.layout === 'masonry' || info.layout === 'grid') && (
+        <div className="inspector-row">
+          <span id={`${id}-columns`}>Columns</span>
+          <div className="btn-group" role="group" aria-labelledby={`${id}-columns`}>
+            <button type="button" className="choice-btn" aria-label="Fewer columns" disabled={locked || !info.canFewer} onClick={() => editor.changeColumns(-1)}>
+              −
+            </button>
+            <span className="inspector-value" role="status" aria-label="Columns">
+              {info.columns}
+            </span>
+            <button type="button" className="choice-btn" aria-label="More columns" disabled={locked || !info.canMore} onClick={() => editor.changeColumns(1)}>
+              +
+            </button>
+          </div>
+        </div>
+      )}
+      {info.layout === 'rows' && (
+        <div className="inspector-row">
+          <span id={`${id}-row-size`}>Row height</span>
+          <div className="btn-group" role="group" aria-labelledby={`${id}-row-size`}>
+            {ROW_SIZES.map(({ size, label }) => (
+              <button
+                key={size}
+                type="button"
+                className="choice-btn"
+                aria-pressed={info.rowSize === size}
+                disabled={locked}
+                onClick={() => editor.chooseRowSize(size)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </>
   )
 }

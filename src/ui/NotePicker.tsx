@@ -14,6 +14,9 @@ function deletedWhen(at: number): string {
  * N17, T5, T10 and rule 69: the notes under `notes/`, filtered by path and first line. Pressing one
  * puts a card of it in the middle of the view (`place`, Add note…) or points the selected missing card
  * at it (`relink`, Choose file…). Under the list, Recently deleted brings binned notes back.
+ *
+ * N4: a board shows a note on one card at most. Add note… lists a note the board shows with `On this
+ * board` (pressing it selects that card); Choose file… does not offer a note another card shows.
  */
 export function NotePicker({ editor, mode }: { editor: Editor; mode: 'place' | 'relink' }) {
   const [notes, setNotes] = useState<NoteRow[] | null>(null)
@@ -80,7 +83,8 @@ export function NotePicker({ editor, mode }: { editor: Editor; mode: 'place' | '
   }, [editor])
 
   const words = filter.trim().toLowerCase()
-  const shown = (notes ?? []).filter((n) => words === '' || n.path.toLowerCase().includes(words) || n.firstLine.toLowerCase().includes(words))
+  const offered = mode === 'relink' ? (notes ?? []).filter((n) => !editor.noteOnBoard(n.path, true)) : (notes ?? [])
+  const shown = offered.filter((n) => words === '' || n.path.toLowerCase().includes(words) || n.firstLine.toLowerCase().includes(words))
 
   const pick = async (path: string) => {
     if (busy) return
@@ -128,6 +132,7 @@ export function NotePicker({ editor, mode }: { editor: Editor; mode: 'place' | '
               <button type="button" className="note-picker-row" disabled={busy} onClick={() => void pick(n.path)}>
                 <span className="note-picker-path">{n.path}</span>
                 {n.firstLine && <span className="note-picker-line">{n.firstLine}</span>}
+                {mode === 'place' && editor.noteOnBoard(n.path) && <span className="note-picker-here">On this board</span>}
               </button>
             </li>
           ))}

@@ -6,10 +6,12 @@
  * visibly if the image moves by even one pixel. Samples are what the page shows (composited
  * screenshots): the scene, the crop overlay and the selection chrome.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, QUADRANT_COLOURS, drag, openApp, openBlank, pagePixels, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 /** 240 x 160 source pixels: quadrants 120 x 80. */
@@ -68,10 +70,6 @@ const obj = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no stored object ${id}`)
   return withoutSizes(found as StoredObject & { locked?: unknown })
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 
 /**
@@ -191,7 +189,7 @@ test.describe('cropping', () => {
     await expect(cropHelp(page)).toBeHidden()
     expect(differing(await whole(), before)).toBe(0)
 
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(stored)
     await expect(undoButton(page)).toBeDisabled()
     expect(o.errors).toEqual([])
@@ -269,7 +267,7 @@ test.describe('what is saved while cropping', () => {
   const CROP = { x: 20, y: 10, width: 200, height: 140 }
   const cropped = () => image('P', 200, 150, { crop: CROP })
 
-  test('a save during crop mode stores the board from before it; Enter in the title field does not apply; applying stores the crop', async ({ page }) => {
+  test('a save during crop mode stores the board from before it; Enter in the title field does not apply; applying stores the crop', { tag: '@save-timing' }, async ({ page }) => {
     const o = await openSeeded(page, [], [cropped()])
     await select(page, o.at(300, 220))
     await openCrop(page) // the whole original lies at (180, 140); the box spans x 200..400, y 150..290
@@ -344,7 +342,7 @@ test.describe('ending crop mode and moving around in it', () => {
     await expect(cropHelp(page)).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(cropHelp(page)).toBeHidden()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
   })
@@ -453,7 +451,7 @@ test.describe('frames and locks', () => {
     await page.mouse.dblclick(o.at(260, 210).x, o.at(260, 210).y)
     await page.waitForTimeout(300)
     await expect(cropHelp(page)).toHaveCount(0)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
   })
 })
@@ -483,7 +481,7 @@ test.describe('a multi-selection with a cropped image', () => {
 
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     const again = await resaveFromCanvas(page, 'Re-saved') // re-serialized from the reloaded canvas, not the untouched row
     expect(obj(again, 'P')).toEqual(p)
     expect(obj(again, 'Q')).toEqual(q)
@@ -567,7 +565,7 @@ test.describe('final review fixes', () => {
     await expect(redoButton(page)).toBeEnabled()
     await expect(undoButton(page)).toBeDisabled()
     expect(differing(await region(page, o.at(180, 130), 280, 200), before)).toBe(0)
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(obj(await storedDoc(page), 'P')).toEqual(image('P', 200, 150))
     expect(o.errors).toEqual([])
   })

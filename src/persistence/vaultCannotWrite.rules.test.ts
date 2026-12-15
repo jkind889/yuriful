@@ -97,7 +97,7 @@ const HELD_CODES = ['EBUSY', 'EPERM', 'EACCES'] as const
 async function withNamedVault(
   folderName: string,
   run: (harness: VaultHarness) => Promise<void>,
-  opts?: { device?: string },
+  opts?: { device?: string; busyWaitMs?: number },
 ): Promise<void> {
   const parent = createTempVaultDir('yuriful-2g-')
   const folder = path.join(parent, folderName)
@@ -1127,25 +1127,29 @@ describe('rule W3: a refused move over the board file still answers busy with th
     it(
       `W3 (${code}): HttpBoardStore.save rejects with StorageBusyError and the rule 17 sentence`,
       async () => {
-        await withNamedVault('Morning references', async (harness) => {
-          const store = harness.store()
-          const t1 = await store.save(plainDoc('Moodboard'), ABSENT, none)
-          const boardPath = firstBoardFilePath(harness.folder)!
-          const beforeBytes = fs.readFileSync(boardPath)
-          const historyBefore = await harness.history()
+        await withNamedVault(
+          'Morning references',
+          async (harness) => {
+            const store = harness.store()
+            const t1 = await store.save(plainDoc('Moodboard'), ABSENT, none)
+            const boardPath = firstBoardFilePath(harness.folder)!
+            const beforeBytes = fs.readFileSync(boardPath)
+            const historyBefore = await harness.history()
 
-          const release = code === 'EBUSY' ? fakeHoldByRefusingRename(boardPath) : refuseRenameWithCode(boardPath, code)
-          try {
-            const err = await store.save(plainDoc('Held edit'), t1, none).catch((e: unknown) => e)
-            expect(err).toBeInstanceOf(StorageBusyError)
-            expect((err as Error).message).toBe('Moodboard.board.jsonl is open in another program. Close it there, then Retry.')
-            expect(fs.readFileSync(boardPath).equals(beforeBytes)).toBe(true)
-            expect(listTempFiles(path.join(harness.folder, 'boards'))).toEqual([])
-            expect(await harness.history()).toEqual(historyBefore)
-          } finally {
-            await release()
-          }
-        })
+            const release = code === 'EBUSY' ? fakeHoldByRefusingRename(boardPath) : refuseRenameWithCode(boardPath, code)
+            try {
+              const err = await store.save(plainDoc('Held edit'), t1, none).catch((e: unknown) => e)
+              expect(err).toBeInstanceOf(StorageBusyError)
+              expect((err as Error).message).toBe('Moodboard.board.jsonl is open in another program. Close it there, then Retry.')
+              expect(fs.readFileSync(boardPath).equals(beforeBytes)).toBe(true)
+              expect(listTempFiles(path.join(harness.folder, 'boards'))).toEqual([])
+              expect(await harness.history()).toEqual(historyBefore)
+            } finally {
+              await release()
+            }
+          },
+          { busyWaitMs: 120 },
+        )
       },
       15_000,
     )

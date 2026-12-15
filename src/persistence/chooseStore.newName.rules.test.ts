@@ -15,8 +15,8 @@ import type { BoardRow } from './vaultApi.ts'
 import { LISTED_BOARDS, vaultStartFetch } from './vaultRules.testkit.ts'
 
 const info = { format: 1, folder: 'Studio', device: 'naky', vault: 'k' }
-const MOOD: BoardRow = { file: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', changed: 2, state: 'ok' }
-const SLEEVES: BoardRow = { file: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', changed: 1, state: 'ok' }
+const MOOD: BoardRow = { file: 'Moodboard.board.jsonl', id: 'id-mood', title: 'Moodboard', changed: 2, state: 'ok', pending: 0 }
+const SLEEVES: BoardRow = { file: 'Sleeves.board.jsonl', id: 'id-sleeves', title: 'Sleeves', changed: 1, state: 'ok', pending: 0 }
 
 const fakeVault = () => ({ load: async () => null, save: vi.fn(), pruneAssets: async () => {} }) as unknown as BoardStore
 

@@ -4,15 +4,13 @@
  * with Enter nor left brings the leave warning like any other unsaved change, reaches the vault's
  * board file when the tab is closed, and, when the person stays, is in the field and the board once.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { SELECT_ALL, APP_READY_MS, AUTOSAVE_QUIET_MS, drag, sceneToPage, storedDoc, undoButton, waitSaved } from './helpers.ts'
 import { openBoardAddress, ownBoardsOnly, readVaultBoard, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const titleField = (page: Page) => page.getByLabel('Board title')
 const frameName = (page: Page) => page.getByLabel('Name', { exact: true })
@@ -147,7 +145,7 @@ test.describe('with a vault', () => {
     await expect.poll(() => readVaultBoard(vault.folder)?.parsed.board.title, { timeout: 2_000 }).toBe('Typed, never confirmed')
   })
 
-  test('a typed title reaches the board file within two seconds of a plain close', async ({ page }) => {
+  test('a typed title reaches the board file within two seconds of a plain close', { tag: '@board-order' }, async ({ page }) => {
     await openVault(page)
     await addText(page, 'Note')
     await waitVaultSaved(page, vault.folderName)

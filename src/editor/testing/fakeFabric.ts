@@ -99,6 +99,11 @@ export class FakeObject {
       { x: this.left, y: this.top + this.height * this.scaleY },
     ]
   }
+  /** Like Fabric: the box's corners in the scene, worked out afresh (no rotation here). */
+  calcACoords() {
+    const [tl, tr, br, bl] = this.getCoords()
+    return { tl: tl!, tr: tr!, br: br!, bl: bl! }
+  }
   getCenterPoint() {
     return { x: this.left + (this.width * this.scaleX) / 2, y: this.top + (this.height * this.scaleY) / 2 }
   }

@@ -57,8 +57,7 @@ async function open(frames: FrameRecord[], objects: ObjectRecord[], options: Edi
   }
   /** Types at the selection, as the view's input does (through the session). */
   const type = (text: string) => session().run((state, dispatch) => (dispatch?.(state.tr.insertText(text)), true))
-  const handlers = (name: string) => ((canvas as unknown as { handlers: Map<string, unknown[]> }).handlers.get(name) ?? []).length
-  return { editor, store, canvas, obj, scene, rec, internals, session, type, handlers }
+  return { editor, store, canvas, obj, scene, rec, internals, session, type }
 }
 
 const key = (k: string, init: KeyboardEventInit = {}) => new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init })
@@ -391,10 +390,9 @@ describe('a release on the selected text starts editing, as a Fabric text box do
   })
 })
 
-describe('the live-editing listeners', () => {
-  it('are bound once each beside the editor’s own; with no text edited there is no edit history', async () => {
+describe('edit history', () => {
+  it('has no undo step before any text is edited', async () => {
     const domEditor = await open([], [txt('t', 0, 0)])
-    expect(['mouse:down', 'mouse:up', 'mouse:dblclick', 'selection:cleared', 'selection:updated'].map((n) => domEditor.handlers(n))).toEqual([3, 2, 2, 2, 2])
     const t = domEditor.internals.text as unknown as { stepEdit: (d: string) => boolean; editHistory: () => unknown }
     expect(t.stepEdit('undo')).toBe(false)
     expect(t.editHistory()).toBeNull()

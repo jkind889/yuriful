@@ -53,6 +53,7 @@ import type { BoardState, Op } from '../src/model/ops.ts'
 import { compactOps, expandOps } from '../src/model/opsCompact.ts'
 import type { CompactOp } from '../src/model/opsCompact.ts'
 import { DEFAULT_TITLE } from '../src/model/types.ts'
+import type { BoardDoc } from '../src/model/types.ts'
 import { boardFileName, findImageFile, findImageFiles, foldCase, idPartOf, imageFileName, isNamedAfter, reducedId } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
 import type {
@@ -66,6 +67,11 @@ import type {
   ImageUpload,
   LoadAnswer,
   PreviewAnswer,
+  ProposalDraftAnswer,
+  ProposalDraftRequest,
+  ProposalListAnswer,
+  ProposalOutcomesAnswer,
+  ProposalRefusal,
   SaveAnswer,
   SaveRequest,
   VaultInfo,
@@ -97,7 +103,9 @@ import { NoteWatcher } from './noteWatcher.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
 import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
 import type { PreviewEntry, PreviewType } from './previews.ts'
+import { draftProposal, ProposalStore } from './proposals.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
+import { docOf } from './readingFolder.ts'
 
 /** The steps of a save, in order (the grid "A save cut short"). */
 export type SaveStep = 'image' | 'temp' | 'move' | 'history' | 'answer'
@@ -420,6 +428,8 @@ export class Vault {
   private noteWatcher: NoteWatcher | null = null
   private readonly noteListeners = new Set<(event: NoteWatchEvent) => void>()
   private closed = false
+  /** The proposals of the folder's boards (Slice 7, A1, A28). */
+  private readonly proposalStore: ProposalStore
 
   private constructor(
     readonly folder: string,
@@ -441,6 +451,7 @@ export class Vault {
       // Yuriful's own note writes are not told back to the tabs as changes made outside (N14).
       onOwnWrite: (relPath, sha) => this.noteWatcher?.recordOwnWrite(relPath, sha),
     })
+    this.proposalStore = new ProposalStore({ folder, device, waitMs: opts.busyWaitMs ?? 2000, now: () => this.now() })
   }
 
   /** The server's clock (`VaultOptions.now`). */
@@ -808,6 +819,73 @@ export class Vault {
     return { ok: false, error: 'cannot-write', reason: e.reason, place, code: e.code }
   }
 
+  // ----- proposals (Slice 7, Step 7b: A3, A28, B1 to B8) --------------------------------------------
+
+  /**
+   * The board in the file `file` as a proposal is checked against it: read straight from the file,
+   * outside the board's waiting line and without its history, so that nothing a proposal does reaches
+   * the board, its revision, its history or its pictures (A3). Proposals belong to the board's id (B8).
+   */
+  private async proposalBoard(file: string): Promise<{ id: string; rev: string; doc: BoardDoc } | ProposalRefusal> {
+    const notFound: ProposalRefusal = { ok: false, error: 'not-found', detail: `No board is stored as ${file}.` }
+    if (!this.isListed(file)) return notFound
+    let bytes: Buffer | null | 'busy'
+    try {
+      bytes = await readWaiting(path.join(this.boards, file), this.waitMs)
+    } catch {
+      return { ok: false, error: 'unreadable', detail: `${file} cannot be read as a board.` }
+    }
+    if (bytes === null) return notFound
+    if (bytes === 'busy') return { ok: false, error: 'busy', detail: `${file} is held by another program. Try again in a moment.` }
+    const text = bytes.toString('utf8')
+    const read = readBoardFile(text)
+    if (!read.ok) return read.reason === 'newer' ? { ok: false, error: 'newer', detail: `${file} was written by a newer Yuriful than this one.` } : { ok: false, error: 'unreadable', detail: `${file} cannot be read as a board.` }
+    return { id: read.meta.id, rev: sha256(text), doc: docOf(read.board) }
+  }
+
+  /**
+   * B5: the proposals of the board in `file`, oldest first; `pending` keeps those with an item still to decide.
+   * T39: `images` names the file in `assets/` of every image an `add-image` row of those proposals adds, or null
+   * when it is gone, as a board's load answer does. Writes nothing.
+   */
+  async proposals(file: string, state: 'pending' | 'all'): Promise<ProposalListAnswer> {
+    const board = await this.proposalBoard(file)
+    if ('ok' in board) return board
+    const proposals = this.proposalStore.list(board.id, state)
+    const ids = new Set<string>()
+    for (const p of proposals) for (const item of p.items) if (item.kind === 'add-image') ids.add(item.asset)
+    const images = ids.size === 0 ? [] : [...findImageFiles(ids, listNames(this.assets))]
+    return { ok: true, proposals, images }
+  }
+
+  /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
+  async propose(file: string, draft: ProposalDraftRequest, agent: string): Promise<ProposalDraftAnswer> {
+    const board = await this.proposalBoard(file)
+    if ('ok' in board) return board
+    const drafted = draftProposal(this.folder, board, draft, agent, this.now())
+    if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
+    try {
+      const stored = await this.proposalStore.create(drafted.proposal)
+      return stored.ok ? { ok: true, proposal: stored.value } : stored
+    } catch (e) {
+      if (e instanceof CannotWriteError) return this.cannotWrite(e)
+      throw e
+    }
+  }
+
+  /** B6: the outcomes `entries` recorded on the proposal `id` of the board in `file`, all or nothing. */
+  async decideProposal(file: string, id: string, entries: readonly unknown[]): Promise<ProposalOutcomesAnswer> {
+    const board = await this.proposalBoard(file)
+    if ('ok' in board) return board
+    try {
+      const decided = await this.proposalStore.decide(board.id, id, entries)
+      return decided.ok ? { ok: true, proposal: decided.value } : decided
+    } catch (e) {
+      if (e instanceof CannotWriteError) return this.cannotWrite(e)
+      throw e
+    }
+  }
+
   // ----- answers ----------------------------------------------------------------------------------
 
   /** What this vault is. It names no board: the list does (B40). */
@@ -839,12 +917,13 @@ export class Vault {
         bytes = readOrNull(full)
       } catch (e) {
         if (!isHeld(e)) throw e
-        rows.push({ file, id: null, title: null, changed, state: 'busy' })
+        rows.push({ file, id: null, title: null, changed, state: 'busy', pending: 0 })
         continue
       }
       if (!bytes) continue
       const read = readBoardFile(bytes.toString('utf8'))
-      rows.push(read.ok ? { file, id: read.meta.id, title: read.board.title, changed, state: 'ok' } : { file, id: null, title: null, changed, state: read.reason })
+      // P11: how many of the board's proposals still wait on a decision.
+      rows.push(read.ok ? { file, id: read.meta.id, title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id) } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
     }
     rows.sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
     const deleted: DeletedRow[] = this.binEntries().map(({ entry, at, file }) => {

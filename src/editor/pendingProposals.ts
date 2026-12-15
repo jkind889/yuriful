@@ -1,0 +1,480 @@
+/**
+ * The open tab's proposals (agent canvas Slice 7, Step 7c: A20 to A27, A36 to A38, T3, T12, T29 to T44).
+ * Knows nothing of Fabric: the editor owns one, hands it the board as the tab has it and does what it
+ * asks (`PendingHost`), as `frameArrange.ts` holds the arranging.
+ *
+ * - It asks Yuriful for the board's proposals when told (T30); when answers arrive out of order the last
+ *   asked wins, and an ask that fails keeps what the tab had.
+ * - It fetches each proposed image it does not have (T39) and reads each note a proposal names that the
+ *   tab has not read (T42).
+ * - It works out each undecided row's state on the board as the tab has it, and what the layer draws for
+ *   the rows still pending, each proposal on its own (T31, T40), with the model's rules (`statusOf`,
+ *   `resolveItems`, `acceptRows`); it holds no rule of its own.
+ * - It shows nothing new while the board is in the middle of something (T32): the editor says when.
+ * - It keeps each decision of the tab until Yuriful has taken it, sends it again at each ask, and drops it
+ *   when Yuriful says the row was decided already (T35).
+ */
+import { writeBoardFile } from '../model/boardFile.ts'
+import type { BoardState } from '../model/ops.ts'
+import { acceptRows, resolveItems, statusOf } from '../model/proposals/index.ts'
+import type { AcceptResult, ItemStatus, Proposal, ProposalItem, ResolvedItem, Sizer } from '../model/proposals/index.ts'
+import type { StoredAsset } from '../model/types.ts'
+import type { NoteApi } from '../persistence/noteApi.ts'
+import type { ProposalsApi } from '../persistence/proposalsClient.ts'
+import type { ProposalOutcomeEntry, ProposalOutcomesAnswer } from '../persistence/vaultApi.ts'
+
+/** One undecided row of a proposal, as the tab sees it now (T31); `resolved` when the layer has something to draw (T40). */
+export interface PendingRow {
+  n: number
+  status: ItemStatus
+  resolved?: ResolvedItem
+}
+
+/** A proposal with at least one undecided row (oldest first), and those rows. */
+export interface PendingProposal {
+  proposal: Proposal
+  rows: PendingRow[]
+}
+
+/** What an Accept or a Reject did: the rows it applied (or rejected), and each asked for that it did not, with why. */
+export interface Decided {
+  applied: number[]
+  notApplied: Array<{ n: number; why: string }>
+}
+
+export const NOTHING_DECIDED: Decided = Object.freeze({ applied: [], notApplied: [] }) as Decided
+export const NO_PROPOSALS: readonly PendingProposal[] = Object.freeze([])
+
+/** Accept's sentence for a proposed picture whose file is gone or could not be fetched (T39). */
+export const IMAGE_GONE = 'The image’s file is gone.'
+/** Accept's sentence for rows whose result the loader would refuse (T12). */
+export const UNSTORABLE = 'This change cannot be stored on the board.'
+const alreadyDecided = (n: number) => `Change ${n} was already decided.`
+
+/** What accepting would do (T33): the model's result when something can be applied, the rows that cannot with why, and whether a row deletes. */
+export interface AcceptPlan {
+  result: AcceptResult | null
+  notApplied: Decided['notApplied']
+  deleting: boolean
+}
+
+/** What the editor gives the proposals of its board. */
+export interface PendingHost {
+  api: ProposalsApi
+  /** The note routes, to read a note a proposal names that the board does not show (T42). */
+  notes: NoteApi | null
+  boardFile(): string | null
+  /** The board has loaded. */
+  ready(): boolean
+  /** Nothing is in the middle of happening: no gesture, text edit or crop (T32). */
+  quiet(): boolean
+  /** The board as the tab has it now, unsaved changes and each text's drawn height included (T19, T31); `key` changes when it does. */
+  board(): { key: unknown; board: BoardState }
+  sizer: Sizer
+  /** A note's words as the tab has them: a string, null when missing, undefined when not known yet. */
+  noteWords(file: string): string | null | undefined
+  /** An image's file name by its id, to name a picture without a caption (T2). */
+  imageFiles(): ReadonlyMap<string, string | null>
+  /** An image the tab can draw (decoded). */
+  hasImage(id: string): boolean
+  /** Decodes and keeps a fetched image (T39). */
+  takeImage(asset: StoredAsset): Promise<unknown>
+  /** What is shown changed: tell listeners and draw the layer again. */
+  changed(): void
+  /** Only the drawing changed (an image the layer draws has arrived): draw the layer again. */
+  redraw(): void
+}
+
+/** A decision the tab made and Yuriful has not taken yet (T35). */
+interface Kept {
+  entry: ProposalOutcomeEntry
+  /** Sent and not answered yet. */
+  sending: boolean
+  /** Yuriful refused it for good: no longer sent, and dropped at the next answer of a list. */
+  dropped: boolean
+}
+
+/** A note a proposal's row needs for its words or its size. */
+function notesOf(item: ProposalItem, board: BoardState): string[] {
+  if (item.kind === 'add-text' && item.note !== undefined) return [item.note]
+  if (item.kind === 'words' || item.kind === 'delete') {
+    const rec = board.objects.find((o) => o.id === item.item)
+    if (rec?.type === 'text' && rec.noteFile !== undefined) return [rec.noteFile]
+  }
+  return []
+}
+
+export class PendingProposals {
+  /** The proposals of the last answer applied, oldest first. */
+  private served: Proposal[] = []
+  /** Where each proposed image is kept in `assets/`, from the last answer (T39). */
+  private files = new Map<string, string | null>()
+  private asked = 0
+  private answered = 0
+  /** Per proposal id, by row number: what the tab decided and Yuriful has not taken (T35). */
+  private readonly kept = new Map<string, Map<number, Kept>>()
+  /** Images being fetched, and notes being read, so Accept can wait for them (T39, T42). */
+  private readonly fetching = new Map<string, Promise<void>>()
+  private readonly reading = new Map<string, Promise<void>>()
+  /** Words of notes read here: null for one that could not be read (T42). */
+  private readonly read = new Map<string, string | null>()
+  /** Changes to anything but the board: a list answered, a decision, an image or a note in. */
+  private version = 0
+  private shownKey: unknown[] | null = null
+  private shown: readonly PendingProposal[] = NO_PROPOSALS
+  private shownJson = '[]'
+  private disposed = false
+
+  constructor(private readonly host: PendingHost) {}
+
+  /** The proposals shown: the same array until something changes. */
+  proposals(): readonly PendingProposal[] {
+    return this.shown
+  }
+
+  dispose() {
+    this.disposed = true
+  }
+
+  /** T30: the live link said a board's proposals changed; asks when it is this board's. */
+  changedFor(boardFile: string) {
+    if (boardFile === this.host.boardFile()) this.ask()
+  }
+
+  /** T30: asks for the board's proposals; the last asked wins, and a failure keeps what the tab had. */
+  ask() {
+    const file = this.host.boardFile()
+    if (this.disposed || file === null || !this.host.ready()) return
+    const seq = ++this.asked
+    let answer: ReturnType<ProposalsApi['list']>
+    try {
+      answer = this.host.api.list(file)
+    } catch {
+      return
+    }
+    answer.then(
+      (a) => {
+        if (this.disposed || seq <= this.answered || file !== this.host.boardFile() || !a.ok || !Array.isArray(a.proposals)) return
+        this.answered = seq
+        this.served = a.proposals
+        this.files = new Map(Array.isArray(a.images) ? a.images : [])
+        this.forgetTaken()
+        this.version++
+        this.fetchImages()
+        this.readNotes()
+        this.refresh()
+        this.resend(file)
+      },
+      () => {
+        /* T30: an ask that fails keeps what the tab had */
+      },
+    )
+  }
+
+  /**
+   * Shows the rows as they are now, unless the board is in the middle of something (T32): then what was
+   * shown stays until the editor calls again when it ends. Called by the editor whenever the board may have
+   * changed.
+   */
+  refresh() {
+    if (this.disposed || !this.host.ready() || !this.host.quiet()) return
+    const { key: boardKey, board } = this.host.board()
+    const proposals = this.served.map((p) => this.effective(p)).filter((p) => p.items.some((i) => !i.outcome))
+    const needed = [...new Set(proposals.flatMap((p) => p.items.filter((i) => !i.outcome).flatMap((i) => notesOf(i, board))))].sort()
+    const words = needed.map((f) => this.wordsOf(f))
+    const key = [boardKey, this.version, ...words]
+    if (this.shownKey && key.length === this.shownKey.length && key.every((k, i) => k === this.shownKey![i])) return
+    this.shownKey = key
+    const next: PendingProposal[] = []
+    for (const p of proposals) {
+      // T42: a proposal is drawn once the words of every note its rows need are there.
+      if (p.items.some((i) => !i.outcome && notesOf(i, board).some((f) => this.wordsOf(f) === undefined))) continue
+      next.push(this.rowsOf(p, board))
+    }
+    this.show(next)
+  }
+
+  /**
+   * T38: rows the tab has just decided leave at once, and the rows left of that proposal are worked out again
+   * at once on the board as it is now (their states, fall-back sentences and drawing), even in the middle of
+   * something (T32: "your own Accept and Reject are shown at once"). Other proposals wait for the moment to end.
+   * A proposal still waiting for a note's words only loses the decided rows.
+   */
+  private reworkShown(id: string, ns: readonly number[]) {
+    const served = this.served.find((x) => x.id === id)
+    if (!served || !this.host.ready() || !this.shown.some((x) => x.proposal.id === id)) return this.dropShown(id, ns)
+    const p = this.effective(served)
+    const { board } = this.host.board()
+    const undecided = p.items.filter((i) => !i.outcome)
+    if (undecided.some((i) => notesOf(i, board).some((f) => this.wordsOf(f) === undefined))) return this.dropShown(id, ns)
+    const rows = undecided.length === 0 ? null : this.rowsOf(p, board)
+    this.show(this.shown.flatMap((x) => (x.proposal.id !== id ? [x] : rows ? [rows] : [])))
+  }
+
+  /** Takes the rows `ns` of `id` out of what is shown, and nothing else. */
+  private dropShown(id: string, ns: readonly number[]) {
+    const gone = new Set(ns)
+    const next = this.shown.flatMap((p) => {
+      if (p.proposal.id !== id) return [p]
+      const rows = p.rows.filter((r) => !gone.has(r.n))
+      return rows.length === 0 ? [] : [{ ...p, rows }]
+    })
+    this.show(next)
+  }
+
+  private show(next: PendingProposal[]) {
+    const json = JSON.stringify(next)
+    if (json === this.shownJson) return
+    this.shownJson = json
+    this.shown = next.length === 0 ? NO_PROPOSALS : next
+    this.host.changed()
+  }
+
+  /** A proposal with the outcomes the tab keeps laid on it (T35), so a `#name` accepted here is seen as accepted. */
+  private effective(p: Proposal): Proposal {
+    const kept = this.kept.get(p.id)
+    if (!kept || kept.size === 0) return p
+    return {
+      ...p,
+      items: p.items.map((item) => {
+        const k = kept.get(item.n)
+        if (!k || item.outcome) return item
+        return { ...item, outcome: { state: k.entry.state, at: 0, ...(k.entry.made !== undefined && { made: k.entry.made }) } }
+      }),
+    }
+  }
+
+  private wordsOf(file: string): string | null | undefined {
+    const known = this.host.noteWords(file)
+    if (known !== undefined) return known
+    return this.read.has(file) ? this.read.get(file)! : undefined
+  }
+
+  private noteWords = (file: string): string | null => this.wordsOf(file) ?? null
+
+  /** T31, T40: each undecided row's state; what the pending ones draw, resolved together on the real board. */
+  private rowsOf(p: Proposal, board: BoardState): PendingProposal {
+    const imageFiles = this.host.imageFiles()
+    const undecided = p.items.filter((i) => !i.outcome)
+    const statuses = new Map(undecided.map((i) => [i.n, statusOf(i, p, board, this.noteWords, imageFiles)]))
+    const pending = undecided.filter((i) => statuses.get(i.n)!.state === 'pending')
+    let k = 0
+    const resolved = new Map<number, ResolvedItem>()
+    try {
+      for (const r of resolveItems(pending, p, board, this.host.sizer, () => `pending-${p.id}-${++k}`, this.noteWords)) resolved.set(r.n, r)
+    } catch (e) {
+      console.error('Yuriful could not draw a proposal:', e)
+    }
+    const rows: PendingRow[] = undecided.map((i) => {
+      const r = statuses.get(i.n)!.state === 'pending' ? resolved.get(i.n) : undefined
+      return { n: i.n, status: statuses.get(i.n)!, ...(r && { resolved: r }) }
+    })
+    return { proposal: p, rows }
+  }
+
+  // ---- images and notes the proposals need -------------------------------------------------------
+
+  /** T39: fetches each proposed image the tab does not have yet. */
+  private fetchImages() {
+    for (const [id, file] of this.files) {
+      if (file === null || this.host.hasImage(id) || this.fetching.has(id)) continue
+      let took = false
+      const job = (async () => {
+        try {
+          const asset = await this.host.api.image(id, file)
+          if (asset && !this.disposed) {
+            await this.host.takeImage(asset)
+            took = true
+          }
+        } catch {
+          /* drawn as an empty outline; Accept answers it as not applied */
+        }
+      })().then(() => {
+        this.fetching.delete(id)
+        if (this.disposed) return
+        this.version++
+        this.refresh()
+        // T39: the rows do not change when a picture arrives, but its faded picture is drawn now.
+        if (took) this.host.redraw()
+      })
+      this.fetching.set(id, job)
+    }
+  }
+
+  /** T42: reads each note a proposal names that the tab has not read. */
+  private readNotes() {
+    const api = this.host.notes
+    if (!api) return
+    const { board } = this.host.board()
+    for (const p of this.served) {
+      for (const item of p.items) {
+        if (item.outcome) continue
+        for (const file of notesOf(item, board)) {
+          if (this.host.noteWords(file) !== undefined || this.read.has(file) || this.reading.has(file)) continue
+          const job = (async () => {
+            let words: string | null
+            try {
+              const answer = await api.read(file)
+              words = answer.ok ? answer.content : null
+            } catch {
+              words = null
+            }
+            this.read.set(file, words)
+          })().then(() => {
+            this.reading.delete(file)
+            if (this.disposed) return
+            this.version++
+            this.refresh()
+          })
+          this.reading.set(file, job)
+        }
+      }
+    }
+  }
+
+  /** T39, T42: waits for the images and notes the proposal `id` needs. */
+  async settled(id: string): Promise<void> {
+    const p = this.served.find((x) => x.id === id)
+    if (!p) return
+    this.readNotes()
+    const { board } = this.host.board()
+    const jobs: Array<Promise<void>> = []
+    for (const item of p.items) {
+      if (item.outcome) continue
+      if (item.kind === 'add-image') {
+        const job = this.fetching.get(item.asset)
+        if (job) jobs.push(job)
+      }
+      for (const file of notesOf(item, board)) {
+        const job = this.reading.get(file)
+        if (job) jobs.push(job)
+      }
+    }
+    if (jobs.length > 0) await Promise.all(jobs)
+  }
+
+  // ---- deciding ----------------------------------------------------------------------------------
+
+  /** The rows of `id` asked for (all undecided when none are named) that can be decided, and those that cannot. */
+  private asked_(p: Proposal, rows: readonly number[] | undefined): { open: ProposalItem[]; notApplied: Decided['notApplied'] } {
+    const notApplied: Decided['notApplied'] = []
+    const open: ProposalItem[] = []
+    const ns = rows ?? p.items.filter((i) => !i.outcome).map((i) => i.n)
+    for (const n of [...new Set(ns)].sort((a, b) => a - b)) {
+      const item = p.items.find((i) => i.n === n)
+      if (!item) notApplied.push({ n, why: `The proposal has no change ${n}.` })
+      else if (item.outcome) notApplied.push({ n, why: alreadyDecided(n) })
+      else open.push(item)
+    }
+    return { open, notApplied }
+  }
+
+  /**
+   * T33, T12, T39: what accepting `rows` of `id` (all undecided when none are named) gives on `board`: the rows
+   * still pending go to `acceptRows`; the others are answered as not applied with their sentence. Null `result`
+   * when nothing can be applied.
+   */
+  planAccept(id: string, rows: readonly number[] | undefined, board: BoardState, newId: () => string): AcceptPlan {
+    const served = this.served.find((x) => x.id === id)
+    if (!served) return { result: null, notApplied: [], deleting: false }
+    const p = this.effective(served)
+    const { open, notApplied } = this.asked_(p, rows)
+    const imageFiles = this.host.imageFiles()
+    const wanted: number[] = []
+    const gone = new Set<number>()
+    for (const item of p.items) if (!item.outcome && item.kind === 'add-image' && !this.host.hasImage(item.asset)) gone.add(item.n)
+    for (const item of open) {
+      const status = statusOf(item, p, board, this.noteWords, imageFiles)
+      if (status.state === 'out-of-date') notApplied.push({ n: item.n, why: status.why })
+      else if (status.state !== 'pending') notApplied.push({ n: item.n, why: alreadyDecided(item.n) })
+      else if (gone.has(item.n)) notApplied.push({ n: item.n, why: IMAGE_GONE })
+      else wanted.push(item.n)
+    }
+    if (wanted.length === 0) return { result: null, notApplied: sorted(notApplied), deleting: false }
+    // A picture that cannot be put on the board is treated as one not added, so what depends on it falls back (A9, A26).
+    const usable: Proposal = gone.size === 0 ? p : { ...p, items: p.items.map((i) => (gone.has(i.n) ? { ...i, outcome: { state: 'rejected' as const, at: 0 } } : i)) }
+    const result = acceptRows(board, usable, wanted, this.host.sizer, newId, this.noteWords)
+    if (result.applied.length > 0 && writeBoardFile(result.board, { id: 'check', savedBy: '' }) === null) {
+      // T12: a result the loader would refuse is reported and not committed.
+      return { result: null, notApplied: sorted([...notApplied, ...result.notApplied, ...result.applied.map((n) => ({ n, why: UNSTORABLE }))]), deleting: false }
+    }
+    const deleting = result.applied.some((n) => p.items.find((i) => i.n === n)?.kind === 'delete')
+    return { result: result.applied.length > 0 ? result : null, notApplied: sorted([...notApplied, ...result.notApplied]), deleting }
+  }
+
+  /** T34: the rows of `id` asked for that can be rejected (out of date or not), and those that cannot. */
+  planReject(id: string, rows: readonly number[] | undefined): Decided {
+    const served = this.served.find((x) => x.id === id)
+    if (!served) return NOTHING_DECIDED
+    const { open, notApplied } = this.asked_(this.effective(served), rows)
+    return { applied: open.map((i) => i.n), notApplied }
+  }
+
+  /** T33, T34, T35: the tab decided `entries` of `id`: they leave at once, are kept until Yuriful takes them, and are sent. */
+  decided(id: string, entries: readonly ProposalOutcomeEntry[]) {
+    if (entries.length === 0) return
+    let kept = this.kept.get(id)
+    if (!kept) this.kept.set(id, (kept = new Map()))
+    for (const entry of entries) kept.set(entry.n, { entry: { ...entry }, sending: false, dropped: false })
+    this.version++
+    this.reworkShown(id, entries.map((e) => e.n))
+    this.refresh()
+    const file = this.host.boardFile()
+    if (file !== null) this.send(file, id)
+  }
+
+  /** Sends what is kept of `id` and not on its way already. */
+  private send(file: string, id: string) {
+    const kept = this.kept.get(id)
+    if (!kept) return
+    const batch = [...kept.values()].filter((k) => !k.sending && !k.dropped).sort((a, b) => a.entry.n - b.entry.n)
+    if (batch.length === 0) return
+    for (const k of batch) k.sending = true
+    let answer: Promise<ProposalOutcomesAnswer>
+    try {
+      answer = this.host.api.decide(file, id, batch.map((k) => ({ ...k.entry })))
+    } catch (e) {
+      answer = Promise.reject(e)
+    }
+    answer.then(
+      (a) => {
+        for (const k of batch) k.sending = false
+        if (this.disposed) return
+        if (a.ok) {
+          for (const k of batch) if (kept.get(k.entry.n) === k) kept.delete(k.entry.n)
+          this.ask() // T30: after each decision of its own is answered
+        } else if (a.error === 'busy' || a.error === 'cannot-write') {
+          /* T35: kept, and sent again at the next ask */
+        } else {
+          // T35: Yuriful will not take these (decided elsewhere, or the proposal is gone): what it lists shows.
+          for (const k of batch) k.dropped = true
+          this.ask()
+        }
+      },
+      () => {
+        for (const k of batch) k.sending = false
+        /* T35: Yuriful could not be reached: kept, and sent again at the next ask */
+      },
+    )
+  }
+
+  /** At each answer of a list: forgets kept decisions Yuriful shows taken, and those it refused (T35). */
+  private forgetTaken() {
+    for (const [id, kept] of this.kept) {
+      const p = this.served.find((x) => x.id === id)
+      for (const [n, k] of kept) {
+        if (k.sending) continue
+        const item = p?.items.find((i) => i.n === n)
+        if (k.dropped || !p || !item || item.outcome) kept.delete(n)
+      }
+      if (kept.size === 0) this.kept.delete(id)
+    }
+  }
+
+  /** T35: what is kept is sent again each time the tab asks. */
+  private resend(file: string) {
+    for (const id of [...this.kept.keys()]) this.send(file, id)
+  }
+}
+
+const sorted = (list: Decided['notApplied']) => [...list].sort((a, b) => a.n - b.n)

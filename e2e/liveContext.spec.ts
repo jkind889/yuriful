@@ -4,11 +4,11 @@
  * pulse, `live_context` and `read_picture` against a real tab, and the saved picture once the tab has
  * closed.
  *
- * Every test starts its own `npm run vault` process on its own temporary folder and free port
+ * Every test starts its own vault server on its own temporary folder and free port
  * (`e2e/vaultProcess.ts`), drives a real Chromium tab on it, calls the agent tools in this process
  * as an agent's client would, and cleans up in `finally`.
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,11 +18,9 @@ import type { BoardState } from '../src/model/ops.ts'
 import { findRunningVault } from '../server/local.ts'
 import { pictureInfo } from '../server/previews.ts'
 import { CONTENT_NOTICE, callTool } from '../server/readingTools.ts'
-import { APP_READY_MS, drag, sceneToPage } from './helpers.ts'
+import { APP_READY_MS, drag, quickBoardSaves, sceneToPage } from './helpers.ts'
 import { openBoardAddress, readVaultBoard, snapshotVaultHistory, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 const UNIT = { zoom: 1, panX: 0, panY: 0 }
 const FILE = 'Live board.board.jsonl'
@@ -41,11 +39,12 @@ async function withLiveVault(browser: Browser, run: (env: { vault: VaultProcess;
   const seed = writeBoardFile(BOARD, { id: 'b-live', savedBy: 'test' })
   if (seed === null) throw new Error('the seed board would not load')
   const vault = await startVaultProcess({ seedBoardFile: { fileName: FILE, text: seed } })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   try {
+    await quickBoardSaves({ page }, test.info())
     await openBoardAddress(page, vault)
     await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
     await expect(page.locator('.scene-layer [data-id="t-loose"]')).toBeVisible()
@@ -189,7 +188,7 @@ test('V1, L9: the header names connected agents, pulses when one reads, and clea
   })
 })
 
-test('L11, spec rule 31: live_context gives exactly the selection and what is in view', async ({ browser }) => {
+test('L11, spec rule 31: live_context gives exactly the selection and what is in view', { tag: '@vault-process' }, async ({ browser }) => {
   await withLiveVault(browser, async ({ vault, page }) => {
     const note = await boxOf(page, 't-note')
     const loose = await boxOf(page, 't-loose')
@@ -231,7 +230,7 @@ test('L11, spec rule 31: live_context gives exactly the selection and what is in
   })
 })
 
-test('L11, spec rules 32 and 33: read_picture draws a frame, the selection and the view live with labels, then the saved picture once the tab has closed', async ({ browser }) => {
+test('L11, spec rules 32 and 33: read_picture draws a frame, the selection and the view live with labels, then the saved picture once the tab has closed', { tag: '@vault-process' }, async ({ browser }) => {
   await withLiveVault(browser, async ({ vault, page, close }) => {
     await contextWhen(vault, () => true)
     const webpOf = (data: string) => pictureInfo(Buffer.from(data, 'base64'))
@@ -308,6 +307,7 @@ test('L11, spec rules 32 and 33: read_picture draws a frame, the selection and t
 })
 
 test('L8: a board kept in this browser opens no live link', async ({ page }) => {
+  await quickBoardSaves({ page }, test.info())
   const links: string[] = []
   page.on('websocket', (ws) => links.push(ws.url()))
   await page.goto('/')

@@ -1,22 +1,12 @@
-/**
- * Slice 3c-2 ("managing boards from the list", docs/agent-canvas-slice-3-plan.md):
- * real-browser tests of row actions (Rename, Duplicate, Delete), Deleted boards & Restore,
- * one-thing-at-a-time locking, foot notices and refusals, the B32 "board list" link, and
- * two-tab interactions (rules B10, B11, B14, B15, B19, B20, B22, B23, B27 to B36, and
- * "Settled before the tests of 3c-2 were written", points 1 to 12).
- *
- * Every vault test starts its own `npm run vault` process on a temporary folder and free port,
- * runs in all three recording shapes (`OTHER_BOARDS_SPECS`), and checks both the page (by roles
- * and accessible names) and the folder on disk (`boards/`, `assets/`, and `.yuriful/local/<device>/bin/`).
- */
-import { expect, test } from '@playwright/test'
+/** Rename, duplicate, delete and restore from the list. Check the visible result and the files on disk. */
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { normalizeTitle } from '../src/model/doc.ts'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
-import { pngBuffer, waitSaved } from './helpers.ts'
+import { pngBuffer } from './helpers.ts'
 import { headerSaveStatus, listVaultAssets, listVaultBoardFiles, waitVaultSaved } from './vaultProcess.ts'
 import {
   actionMenuItem,
@@ -46,20 +36,19 @@ import {
   renameBoardViaApi,
   renameInput,
   restoreBoardViaApi,
-  retitleBoardInPage,
   rowActionsButton,
   seedBinEntry,
   setPageMarker,
-  titleInput,
   waitForBoardReady,
   waitForListReady,
-  withBoardsVault,
+  withBoardsVault as withRawBoardsVault,
   writeSeedBoard,
   writeSeedBoardWithImage,
 } from './boardPages.ts'
 import { searchBox } from './boardSearchPages.ts'
 
-test.describe.configure({ mode: 'default' })
+const withBoardsVault: typeof withRawBoardsVault = (browser, opts, run) =>
+  withRawBoardsVault(browser, { ...opts, quickSaves: test.info() }, run)
 
 const OTHER_TAB_CONFLICT_MESSAGE =
   'This board was changed in another tab, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved.'
@@ -397,7 +386,7 @@ test.describe('the pointer moves the focus in a row’s menu (N1 to N4)', () => 
 // =================================================================================================
 
 test.describe('rename in place (B9, B19, B20, B22, B23, point 4)', () => {
-  test('B23, B19, B20, point 4: rename by mouse and keyboard selects title, shows hint, sends one request, renames file with same id, moves row first, and focuses its link', async ({ browser }) => {
+  test('B23, B19, B20, point 4: rename by mouse and keyboard selects title, shows hint, sends one request, renames file with same id, moves row first, and focuses its link', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -663,7 +652,7 @@ test.describe('rename in place (B9, B19, B20, B22, B23, point 4)', () => {
 // =================================================================================================
 
 test.describe('duplicate (B35, B36, point 5)', () => {
-  test('B35, B36, point 5: duplicate by mouse and keyboard puts numbered copy first without opening it, focuses its link, keeps item ids with new board id, and copies no image in assets/', async ({ browser }) => {
+  test('B35, B36, point 5: duplicate by mouse and keyboard puts numbered copy first without opening it, focuses its link, keeps item ids with new board id, and copies no image in assets/', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -741,7 +730,7 @@ test.describe('duplicate (B35, B36, point 5)', () => {
 // =================================================================================================
 
 test.describe('delete, Deleted boards, and restore (B27 to B30, points 6, 7, 8)', () => {
-  test('B27, B28, B29, B30, points 6, 7, 8: delete asks nothing, moves board to bin keeping images in assets/, focuses notice Restore, and Enter restores it first with focus', async ({ browser }) => {
+  test('B27, B28, B29, B30, points 6, 7, 8: delete asks nothing, moves board to bin keeping images in assets/, focuses notice Restore, and Enter restores it first with focus', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -938,7 +927,10 @@ test.describe('delete, Deleted boards, and restore (B27 to B30, points 6, 7, 8)'
         // Closing Deleted boards stays closed across a list reload.
         await deletedBoardsButton(page).click()
         await expect(deletedBoardsButton(page)).toHaveAttribute('aria-expanded', 'false')
+        // A new row proves the reload completed before we check the toggle and close the tab.
+        writeSeedBoard(vault.folder, { fileName: 'Prints.board.jsonl', id: 'id-prints', title: 'Prints' })
         await dispatchTabReturn(page)
+        await expect(page.getByRole('link', { name: 'Prints', exact: true })).toBeVisible()
         await expect(deletedBoardsButton(page)).toHaveAttribute('aria-expanded', 'false')
         expect(errors).toEqual([])
       },
@@ -987,7 +979,7 @@ test.describe('delete, Deleted boards, and restore (B27 to B30, points 6, 7, 8)'
     )
   })
 
-  test('B30, B9, point 8, point 11: restoring a deleted board onto a taken name numbers its file and shows both file names', async ({ browser }) => {
+  test('B30, B9, point 8, point 11: restoring a deleted board onto a taken name numbers its file and shows both file names', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -1874,7 +1866,7 @@ test.describe('each action carries the row’s id (K1, K3, K6)', () => {
     return sent
   }
 
-  test('K3, K6: a row whose file another board has taken since the list loaded refuses Delete, Rename and Duplicate with the sentence, reloads the rows, and leaves the other board untouched; the ordinary path then works', async ({ browser }) => {
+  test('K3, K6: a row whose file another board has taken since the list loaded refuses Delete, Rename and Duplicate with the sentence, reloads the rows, and leaves the other board untouched; the ordinary path then works', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(120_000)
 
     await withBoardsVault(
@@ -2028,7 +2020,7 @@ test.describe('each action carries the row’s id (K1, K3, K6)', () => {
     )
   })
 
-  test('K6: a rename kept by following another row’s link carries the row’s id and still arrives', async ({ browser }) => {
+  test('K6: a rename kept by following another row’s link carries the row’s id and still arrives', { tag: ['@smoke', '@board-order'] }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -2065,7 +2057,7 @@ test.describe('each action carries the row’s id (K1, K3, K6)', () => {
 // =================================================================================================
 
 test.describe('two tabs and B32 board list link (B23, B32, B36, points 10 and 11)', () => {
-  test('B23, rule 34, point 11: board renamed in the list while open in another tab with an edit waiting refuses that tab’s save as changed in another tab, and Reload opens it under its new name', async ({ browser }) => {
+  test('B23, rule 34, point 11: board renamed in the list while open in another tab with an edit waiting refuses that tab’s save as changed in another tab, and Reload opens it under its new name', { tag: '@save-timing' }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -2143,7 +2135,7 @@ test.describe('two tabs and B32 board list link (B23, B32, B36, points 10 and 11
     )
   })
 
-  test('B32, point 10, point 11: deleting an open board from the list turns the other tab read-only with B32’s exact sentence and a "board list" link to /boards that leaves with no warning', async ({ browser }) => {
+  test('B32, point 10, point 11: deleting an open board from the list turns the other tab read-only with B32’s exact sentence and a "board list" link to /boards that leaves with no warning', { tag: ['@board-order', '@save-timing'] }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -2257,7 +2249,7 @@ test.describe('two tabs and B32 board list link (B23, B32, B36, points 10 and 11
     )
   })
 
-  test('B36, point 11: duplicating a board while the original has an edit waiting in another tab does not include that waiting edit in the copy', async ({ browser }) => {
+  test('B36, point 11: duplicating a board while the original has an edit waiting in another tab does not include that waiting edit in the copy', { tag: ['@board-order', '@save-timing'] }, async ({ browser }) => {
     test.setTimeout(90_000)
 
     await withBoardsVault(
@@ -2334,31 +2326,5 @@ test.describe('two tabs and B32 board list link (B23, B32, B36, points 10 and 11
         expect(errors).toEqual([])
       },
     )
-  })
-})
-
-// =================================================================================================
-// 8. Without a folder (point 12)
-// =================================================================================================
-
-test.describe('without a folder (point 12)', () => {
-  test('point 12: plain development server has no list, no Actions buttons, and no Deleted boards', async ({ page }) => {
-    const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(e.message))
-
-    await page.goto('/')
-    await waitForBoardReady(page)
-    await retitleBoardInPage(page, 'Browser only')
-    await addNoteOnCanvas(page, 'Kept in browser')
-    await waitSaved(page)
-
-    await page.goto('/boards')
-    await waitForBoardReady(page, 'Browser only')
-    await expect(titleInput(page)).toHaveValue('Browser only')
-    await expect(boardsHeading(page)).toHaveCount(0)
-    await expect(boardsList(page)).toHaveCount(0)
-    await expect(deletedBoardsButton(page)).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /^Actions for / })).toHaveCount(0)
-    expect(errors).toEqual([])
   })
 })

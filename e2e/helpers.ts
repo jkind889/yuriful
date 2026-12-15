@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import type { APIResponse, BrowserContext, Page, Route } from '@playwright/test'
+import type { APIResponse, BrowserContext, Page, Route, TestInfo } from '@playwright/test'
 import zlib from 'node:zlib'
 
 /**
@@ -22,8 +22,39 @@ export async function fetchRetrying(route: Route, tries = 4): Promise<APIRespons
   }
 }
 
-/** The autosave debounce is 500ms; "nothing was written" checks wait well past it. */
-export const AUTOSAVE_QUIET_MS = 1500
+/** Opt in only for interaction specs. Keep timing-sensitive and real-vault-process cases on the usual delay. */
+export async function quickBoardSaves({ page }: { page: Page }, info: TestInfo) {
+  if (
+    info.tags.includes('@save-timing') ||
+    info.tags.includes('@vault-process') ||
+    process.env.YURIFUL_REAL_SAVE_DELAY === '1' ||
+    process.env.YURIFUL_E2E_VAULT_MODE === 'process'
+  ) return
+  await page.addInitScript(() => { Object.assign(window, { __quickBoardSave: true }) })
+}
+
+/** Allow the real 500 ms debounce and another full interval for the write. */
+export const AUTOSAVE_QUIET_MS = 1000
+
+/**
+ * Wait long enough for an autosave that should not happen to prove it stayed quiet.
+ * Uses 180 ms only when the E2E-aliased quick board save is actually active on `page`
+ * (and not `@save-timing`, `@vault-process`, `YURIFUL_REAL_SAVE_DELAY=1`, or
+ * `YURIFUL_E2E_VAULT_MODE=process`), otherwise `AUTOSAVE_QUIET_MS` (1000 ms).
+ */
+export async function waitAutosaveQuiet(page: Page, info: TestInfo): Promise<void> {
+  const realDelay =
+    info.tags.includes('@save-timing') ||
+    info.tags.includes('@vault-process') ||
+    process.env.YURIFUL_REAL_SAVE_DELAY === '1' ||
+    process.env.YURIFUL_E2E_VAULT_MODE === 'process'
+  const quick =
+    !realDelay &&
+    (await page
+      .evaluate(() => '__quickBoardSave' in window && ('__quickBoardSaveActive' in window || '__yurifulE2eBundle' in window))
+      .catch(() => false))
+  await page.waitForTimeout(quick ? 180 : AUTOSAVE_QUIET_MS)
+}
 
 /**
  * How long a test waits for the app to appear after a page is opened or reloaded. Several browser
@@ -79,22 +110,37 @@ function quadrantPixel(x: number, y: number, width: number, height: number): rea
   return dark ? q.map((c) => Math.round(c * 0.55)) : q
 }
 
+const pngCache = new Map<string, Buffer>()
+
 /** A valid RGB PNG with a diagonal gradient, so different sizes/seeds differ byte-for-byte; or `quadrantsPng`'s pattern. */
 export function pngBuffer(width: number, height: number, seed = 0, pattern: 'gradient' | 'quadrants' = 'gradient'): Buffer {
-  const raw = Buffer.alloc((width * 3 + 1) * height)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = y * (width * 3 + 1) + 1 + x * 3
-      if (pattern === 'quadrants') {
+  const key = `${width}x${height}:${seed}:${pattern}`
+  const cached = pngCache.get(key)
+  if (cached) return Buffer.from(cached)
+  const stride = width * 3 + 1
+  const raw = Buffer.alloc(stride * height)
+  if (pattern === 'gradient') {
+    // PNG Sub stores each channel relative to its left neighbour. Only the
+    // first pixel's blue channel varies between rows of this gradient.
+    const row = Buffer.alloc(stride)
+    row[0] = 1
+    row[2] = (120 + seed * 40) % 256
+    for (let x = 1; x < width; x++) {
+      row[1 + 3 * x] = Math.floor((x / width) * 255) - Math.floor(((x - 1) / width) * 255)
+    }
+    for (let y = 0; y < height; y++) {
+      row[3] = Math.floor((y / height) * 255)
+      row.copy(raw, y * stride)
+    }
+  } else {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * stride + 1 + x * 3
         const [r, g, b] = quadrantPixel(x, y, width, height)
         raw[i] = r!
         raw[i + 1] = g!
         raw[i + 2] = b!
-        continue
       }
-      raw[i] = Math.floor((x / width) * 255)
-      raw[i + 1] = (120 + seed * 40) % 256
-      raw[i + 2] = Math.floor((y / height) * 255)
     }
   }
   const ihdr = Buffer.alloc(13)
@@ -102,12 +148,14 @@ export function pngBuffer(width: number, height: number, seed = 0, pattern: 'gra
   ihdr.writeUInt32BE(height, 4)
   ihdr[8] = 8 // bit depth
   ihdr[9] = 2 // truecolor
-  return Buffer.concat([
+  const png = Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk('IHDR', ihdr),
     chunk('IDAT', zlib.deflateSync(raw)),
     chunk('IEND', Buffer.alloc(0)),
   ])
+  pngCache.set(key, png)
+  return Buffer.from(png)
 }
 
 export const imageFile = (name: string, width: number, height: number, seed = 0) => ({
@@ -191,7 +239,17 @@ export function tamperIdb(page: Page, fn: 'corrupt-second-asset' | 'add-orphan' 
 export const status = (page: Page) => page.locator('.save-status')
 
 export async function waitSaved(page: Page) {
-  await expect(status(page)).toContainText('Saved on this device')
+  await waitForSaveLabel(page, 'Saved on this device', 5000)
+}
+
+/** Watch the same header text without sleeping past the actual save. */
+export async function waitForSaveLabel(page: Page, label: string, timeout: number) {
+  await page.waitForFunction(
+    text => document.querySelector('.save-status')?.textContent?.includes(text),
+    label,
+    { polling: 25, timeout },
+  )
+  await expect(status(page)).toContainText(label, { timeout })
 }
 
 /**
@@ -280,8 +338,7 @@ export interface SeedAsset {
 
 /** An app-origin page that does not run the app, so storage can be prepared before the app loads. */
 export async function openBlank(page: Page) {
-  await page.route('**/__blank', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>blank</title>' }))
-  await page.goto('/__blank')
+  await page.goto('/__blank', { waitUntil: 'commit' })
 }
 
 const assetPayload = (assets: readonly SeedAsset[]) =>
@@ -429,7 +486,39 @@ export function albumSpread(): { doc: StoredBoard; assets: SeedAsset[] } {
 
 /** The stored document, parsed. */
 export async function storedDoc(page: Page): Promise<StoredBoard> {
-  return JSON.parse((await snapshotIdb(page)).doc) as StoredBoard
+  // Asset checks use snapshotIdb. Reading text or geometry needs just the current row.
+  return page.evaluate(() => new Promise<StoredBoard>((resolve, reject) => {
+    const open = indexedDB.open('yuriful')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('boards', 'readonly')
+      const board = tx.objectStore('boards').get('current')
+      tx.oncomplete = () => resolve(board.result?.doc ?? null)
+      tx.onabort = () => reject(tx.error)
+      db.close()
+    }
+  }))
+}
+
+/** Read IndexedDB after either the short interaction delay or the usual 500 ms. */
+export function pollStored<T>(page: Page, select: (doc: StoredBoard) => T) {
+  return pollForSave(async () => select(await storedDoc(page)))
+}
+
+/** Check just after the short and normal save delays, then allow for a slow write. */
+export function pollForSave<T>(read: () => T | Promise<T>, timeout = 5000) {
+  return expect.poll(read, { intervals: [65, 65, 100, 150, 200], timeout })
+}
+
+/** Return the exact snapshot that passed. */
+export async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
+  let doc!: StoredBoard
+  await pollStored(page, stored => {
+    doc = stored
+    return check(doc)
+  }).toBe(true)
+  return doc
 }
 
 const SIZE_KEYS = ['drawnHeight', 'sourceWidth', 'sourceHeight']
@@ -488,7 +577,7 @@ export async function sceneToPage(page: Page, view: View) {
 export async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, opts: { hold?: boolean; steps?: number } = {}) {
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
-  await page.mouse.move(to.x, to.y, { steps: opts.steps ?? 8 })
+  await page.mouse.move(to.x, to.y, { steps: opts.steps ?? 4 })
   if (!opts.hold) await page.mouse.up()
 }
 
@@ -544,6 +633,15 @@ export function editedText(page: Page): Promise<EditedText | null> {
 
 /** The text being edited has the keyboard (see `editedText`). */
 export const editHasFocus = async (page: Page) => (await editedText(page))?.focused === true
+
+/**
+ * After focus, ProseMirror can restore its selection 20 ms later if Home has
+ * put the caret back where focus started. Queue behind that callback on the
+ * same page before positioning the caret. A render frame can run too early.
+ */
+export async function settleEditFocus(page: Page) {
+  await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 25)))
+}
 
 // ---- what the page shows -----------------------------------------------------------------------
 
@@ -690,6 +788,36 @@ export async function paintedAt(page: Page, x: number, y: number): Promise<boole
   const [a, b] = [(await at(BOARD_BACKDROP)).data, (await at(OTHER_BACKDROP)).data]
   const same = (d: Uint8Array, c: readonly number[]) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2]
   return !(same(a, BOARD_BACKDROP) && same(b, OTHER_BACKDROP))
+}
+
+/**
+ * Samples whether anything is painted across a canvas-host-relative rectangle using two
+ * `pagePixels` captures (`BOARD_BACKDROP` and `OTHER_BACKDROP`), returning a synchronous
+ * `(x, y) => boolean` sampler matching `paintedAt(page, x, y)` bit-for-bit.
+ */
+export async function paintedRegion(
+  page: Page,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): Promise<(x: number, y: number) => boolean> {
+  const box = await page.locator('.canvas-host').boundingBox()
+  if (!box) throw new Error('canvas host not found')
+  const left0 = Math.round(left)
+  const top0 = Math.round(top)
+  const a = await pagePixels(page, box.x + left0, box.y + top0, width, height, { backdrop: BOARD_BACKDROP })
+  const b = await pagePixels(page, box.x + left0, box.y + top0, width, height, { backdrop: OTHER_BACKDROP })
+  const sameAt = (d: Uint8Array, i: number, c: readonly number[]) => d[i] === c[0] && d[i + 1] === c[1] && d[i + 2] === c[2]
+  return (x: number, y: number) => {
+    const px = Math.round(x) - left0
+    const py = Math.round(y) - top0
+    if (px < 0 || px >= a.width || py < 0 || py >= a.height) {
+      throw new RangeError(`paintedRegion: point (${x}, ${y}) is outside [${left0}, ${left0 + a.width}) × [${top0}, ${top0 + a.height})`)
+    }
+    const i = (py * a.width + px) * 4
+    return !(sameAt(a.data, i, BOARD_BACKDROP) && sameAt(b.data, i, OTHER_BACKDROP))
+  }
 }
 
 // ---- the lettering the page paints ---------------------------------------------------------------

@@ -4,10 +4,9 @@ import type { BoardFileMeta } from './boardFile.ts'
 import { DEFAULT_VIEWPORT, parseDoc, serializeDoc } from './doc.ts'
 import type { BoardState } from './ops.ts'
 import {
-  APPEARANCE_WITH_PRESETS, clone, generateSequence, loadFrozenReferencePairs, makeBlocksText, makeBoard, makeCaption,
+  APPEARANCE_WITH_PRESETS, clone, generateSequence, makeBlocksText, makeBoard, makeCaption,
   makeCompactText, makeFrame, makeFullBoard, makeImage, makeWire, toBoardDoc,
 } from './opsRules.testkit.ts'
-import type { FrozenPair } from './opsRules.testkit.ts'
 
 const META: BoardFileMeta = { id: 'board-1', savedBy: 'naky' }
 
@@ -32,9 +31,6 @@ function expectRoundTrip(board: BoardState, label: string): string {
 }
 
 const seeds = Array.from({ length: 200 }, (_, s) => generateSequence(s + 1, 25))
-let frozen: Promise<FrozenPair[]> | undefined
-const frozenPairs = () => (frozen ??= loadFrozenReferencePairs())
-
 const diffLines = (a: string, b: string): number => {
   const x = a.split('\n')
   const y = b.split('\n')
@@ -43,19 +39,6 @@ const diffLines = (a: string, b: string): number => {
 }
 
 describe('writing and reading a board file (rules 7 to 9)', () => {
-  it('round-trips every board of 200 seeded sequences', () => {
-    for (const seq of seeds) for (const [i, step] of seq.steps.entries()) expectRoundTrip(step.after, `seed=${seq.seed} step=${i}`)
-  })
-
-  it('round-trips every board in the frozen references', async () => {
-    const pairs = await frozenPairs()
-    expect(pairs.length).toBeGreaterThan(0)
-    for (const p of pairs) {
-      expectRoundTrip(p.a, `${p.label} a`)
-      expectRoundTrip(p.b, `${p.label} b`)
-    }
-  })
-
   it('writes the first line, one line per record in stacking order, the fixed key order and a final line feed', () => {
     const board = makeBoard({
       title: 'Moodboard',

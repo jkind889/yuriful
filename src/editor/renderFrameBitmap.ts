@@ -1,10 +1,12 @@
 import { clampCrop } from '../model/crop.ts'
+import { textScaleOf } from '../model/doc.ts'
 import { isBlankTextDoc } from '../model/textDoc.ts'
 import type { BlockNode, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord } from '../model/types.ts'
 import { DEFAULT_BOARD_STYLE } from '../model/appearance.ts'
 import type { Rect, Size } from '../model/viewport.ts'
 import { FRAME_FILL } from './objects.ts'
-import { DomCardMeasurer, effectiveCardWidth, paperWidth, renderCardBody } from './sceneLayer.ts'
+import { DomCardMeasurer, effectiveCardWidth, inArrangedFrame, paperWidth, renderCardBody } from './sceneLayer.ts'
+import { arrangedLayout } from './frameArrange.ts'
 import { innerText, paperPad } from '../model/paper.ts'
 import type { PaperPad } from '../model/paper.ts'
 import type { CardMeasurer } from './sceneLayer.ts'
@@ -797,8 +799,11 @@ async function renderRegion(
   doc.body.append(host)
   const pending: Array<Promise<[string, DecodedCard] | null>> = []
   const images = new Map<string, Point2[]>()
+  // Rule L5: a card of a frame that keeps it arranged wraps as a drawn box, as on the canvas.
+  const arranged = new Set(scene.frames.filter((f) => arrangedLayout(f.layout) !== undefined).map((f) => f.id))
   try {
-    for (const rec of scene.objects) {
+    for (const stored of scene.objects) {
+      const rec = stored.type === 'text' ? inArrangedFrame(stored, arranged) : stored
       if (rec.type === 'image') {
         const src = opts.getImage(rec.assetId)
         if (!src) continue
@@ -807,9 +812,11 @@ async function renderRegion(
         continue
       }
       if (isBlank(rec)) continue
+      // Rule R5: a tile of a Rows frame is laid out at its own size and drawn `scale` times larger, letters and all.
+      const s = textScaleOf(rec)
       const known = opts.cardSize?.(rec)
       const sheetBleed = rec.surface === 'card' ? PAPER_BLEED : 0
-      if (known && !overlapsFrame(boxCorners(rec, known, Math.max(cardBleed(rec), numberReach(rec), sheetBleed)), area)) continue
+      if (known && !overlapsFrame(boxCorners(rec, scaledSize(known, s), s * Math.max(cardBleed(rec), numberReach(rec), sheetBleed)), area)) continue
       try {
         const body = doc.createElement('div')
         body.className = 'scene-text-body'
@@ -823,11 +830,11 @@ async function renderRegion(
         renderCardBody(body, inner)
         const size = { width: cardWidth, height: measurer.measureHeight(body, inner) + 2 * pad.y }
         const bleed = Math.max(cardBleed(rec), Math.ceil(body.scrollWidth - innerWidth) + 2, Math.ceil(numberOverhang(body)) + 2, sheetBleed)
-        if (!overlapsFrame(boxCorners(rec, size, bleed), area)) {
+        if (!overlapsFrame(boxCorners(rec, scaledSize(size, s), s * bleed), area)) {
           body.remove()
           continue
         }
-        const svg = cardSvg(body, size, bleed, Math.max(scaleX, scaleY), paperLook(rec, doc))
+        const svg = cardSvg(body, size, bleed, s * Math.max(scaleX, scaleY), paperLook(rec, doc))
         pending.push(decodeSvg(svg, doc).then((img): [string, DecodedCard] => [rec.id, { img, bleed, size }], () => null))
       } catch {
         // This card alone is left out.
@@ -857,18 +864,25 @@ async function renderRegion(
   }
   for (const rec of scene.objects) {
     const card = rec.type === 'text' ? cards.get(rec.id) : undefined
-    const corners = rec.type === 'image' ? images.get(rec.id) : card && boxCorners(rec, card.size)
+    const s = rec.type === 'text' ? textScaleOf(rec) : 1
+    const corners = rec.type === 'image' ? images.get(rec.id) : card && boxCorners(rec, scaledSize(card.size, s))
     if (!corners) continue
     ctx.save()
     ctx.translate(rec.left, rec.top)
     if (rec.angle) ctx.rotate((rec.angle * Math.PI) / 180)
     if (rec.type === 'image') drawPicture(ctx, rec, opts.getImage(rec.assetId))
-    else if (card) ctx.drawImage(card.img, -card.bleed, -card.bleed, card.size.width + 2 * card.bleed, card.size.height + 2 * card.bleed)
+    else if (card) {
+      if (s !== 1) ctx.scale(s, s)
+      ctx.drawImage(card.img, -card.bleed, -card.bleed, card.size.width + 2 * card.bleed, card.size.height + 2 * card.bleed)
+    }
     ctx.restore()
     boxes.push({ id: rec.id, ...(rec.code !== undefined && { code: rec.code }), kind: rec.type, rect: pictureBox(corners, area, scale) })
   }
   return { canvas, boxes }
 }
+
+/** A size `s` times larger. */
+const scaledSize = (size: Size, s: number): Size => (s === 1 ? size : { width: size.width * s, height: size.height * s })
 
 /** A frame's thin edge in a region picture, where frames sit on the board's colour. */
 const FRAME_EDGE = '#d4d8e2'

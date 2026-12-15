@@ -1,0 +1,62 @@
+/**
+ * The tab's side of the proposal routes (Slice 7 plan, A28, T22, T30, T33 to T35, T39, T44): typed calls
+ * to `/api/boards/<file>/proposals…` and to the image files those proposals add, made through the board
+ * store's own request as the note calls are (`noteApi.ts`), so each carries the folder's key and the token
+ * cookie. Only a board kept in a folder has one; the browser's own storage never asks for a proposal (T29).
+ */
+import type { StoredAsset } from '../model/types.ts'
+import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
+import type { ProposalListAnswer, ProposalOutcomeEntry, ProposalOutcomesAnswer } from './vaultApi.ts'
+
+export type { ProposalListAnswer, ProposalOutcomeEntry, ProposalOutcomesAnswer } from './vaultApi.ts'
+
+export interface ProposalsApi {
+  /** `GET /api/boards/<file>/proposals`: the board's proposals, oldest first, and where their images are (T39). */
+  list(boardFile: string, state?: 'pending' | 'all'): Promise<ProposalListAnswer>
+  /** `POST /api/boards/<file>/proposals/<id>/outcomes`: the tab's decisions, all or nothing. */
+  decide(boardFile: string, id: string, outcomes: readonly ProposalOutcomeEntry[]): Promise<ProposalOutcomesAnswer>
+  /** `GET /api/assets/<file>`: a proposed image's bytes, kept under its id (T39); null when the file is gone. */
+  image(id: string, file: string): Promise<StoredAsset | null>
+}
+
+/** Thrown when the server answered something that is not a proposal answer (it is not Yuriful, or it failed). */
+export class ProposalRequestError extends Error {
+  constructor(status: number) {
+    super(`Yuriful could not answer (${status}).`)
+    this.name = 'ProposalRequestError'
+  }
+}
+
+const boardPath = (file: string) => `/api/boards/${encodeURIComponent(file)}/proposals`
+
+/**
+ * The proposal calls over `request`, which throws `VaultUnreachableError` when Yuriful cannot be reached (the
+ * board store's own). An answer in JSON is given whatever its status: a refusal is an answer. `held` is told
+ * the id of every image fetched, so the store that made the calls knows that file is already in `assets/` and
+ * never uploads it a second time (T39).
+ */
+export function createProposalsApi(request: (path: string, init?: RequestInit) => Promise<Response>, opts: { held?(id: string): void } = {}): ProposalsApi {
+  const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
+    const res = await request(path, init)
+    const answer: unknown = await res.json().catch(() => null)
+    if (typeof answer !== 'object' || answer === null || Array.isArray(answer) || typeof (answer as { ok?: unknown }).ok !== 'boolean') throw new ProposalRequestError(res.status)
+    return answer as T
+  }
+  return {
+    list: (boardFile, state) => call<ProposalListAnswer>(`${boardPath(boardFile)}${state === undefined ? '' : `?state=${state}`}`),
+    decide: (boardFile, id, outcomes) =>
+      call<ProposalOutcomesAnswer>(`${boardPath(boardFile)}/${encodeURIComponent(id)}/outcomes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ outcomes }),
+      }),
+    image: async (id, file) => {
+      const res = await request(`/api/assets/${encodeURIComponent(file)}`)
+      if (res.status === 404) return null
+      if (!res.ok) throw new ProposalRequestError(res.status)
+      const asset: StoredAsset = { id, name: imageNameOfFile(file), type: imageTypeOfFileName(file), bytes: await res.arrayBuffer() }
+      opts.held?.(id)
+      return asset
+    },
+  }
+}

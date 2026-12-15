@@ -666,7 +666,8 @@ describe('T11, N11: read_board and read_item give a note’s words read now; the
     writeNoteFile(dir, 'Big.md', `Hugeword ${'x'.repeat(300 * 1024)}\n`)
     const missing = await callTool(dir, 'read_item', { board: 'Pressing plan', item: 'n1' })
     expect(missing.isError).toBe(false)
-    expect(missing.text).toContain('Note: notes/Pressing notes.md\n\nStalequill old words\n^n1')
+    // P12: a note whose words cannot be read now says so, then gives the card's last known words.
+    expect(missing.text).toContain('Note: notes/Pressing notes.md (missing; last known words)\n\nStalequill old words\n^n1')
     const linked = await callTool(dir, 'read_board', { board: 'Linked' })
     expect(linked.text).toContain('Card words kept')
     expect(linked.text).toContain('Big card words')

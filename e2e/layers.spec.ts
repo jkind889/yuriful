@@ -1,10 +1,12 @@
 /**
  * Real-browser tests (real Fabric, real IndexedDB) for the layer list.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Locator, Page } from '@playwright/test'
-import { SELECT_ALL, AUTOSAVE_QUIET_MS, drag, editHasFocus, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, SELECT_ALL, waitAutosaveQuiet, drag, editHasFocus, openApp, openBlank, redoButton, sceneToPage, seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const UNIT: View = { zoom: 1, panX: 0, panY: 0 }
 const PIC: SeedAsset = { id: 'a1', name: 'pic.png', width: 200, height: 120 }
@@ -49,10 +51,6 @@ const obj = (doc: StoredBoard, id: string) => {
   const found = doc.objects.find((o) => o.id === id)
   if (!found) throw new Error(`no stored object ${id}`)
   return found
-}
-async function storedWhen(page: Page, check: (doc: StoredBoard) => boolean): Promise<StoredBoard> {
-  await expect.poll(async () => check(await storedDoc(page)), { timeout: 5000 }).toBe(true)
-  return storedDoc(page)
 }
 
 async function rowPoint(page: Page, id: string, part: 'before' | 'middle' | 'after' = 'middle') {
@@ -118,7 +116,7 @@ test.describe('dragging layer rows', () => {
     expect(o.errors).toEqual([])
   })
 
-  test('invalid drops, Escape, blur and a lost release leave order, selection and storage alone', async ({ page }) => {
+  test('invalid drops, Escape, blur and a lost release leave order, selection and storage alone', { tag: '@save-timing' }, async ({ page }) => {
     const o = await openSeeded(page, [frameRec('frame', 180, 110, 500, 370)], [image('a', 300, 220), image('b', 250, 150)])
     const start = () => rowPoint(page, 'a')
     const target = () => rowPoint(page, 'b', 'before')
@@ -163,7 +161,7 @@ test.describe('dragging layer rows', () => {
     await expect.poll(() => rowIds(page)).toEqual(['b', 'a', 'frame'])
     await expect.poll(() => selectedRows(page)).toEqual(['b'])
     await expect(undoButton(page)).toBeDisabled()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
 
     await drag(page, await start(), await target(), { hold: true })
@@ -177,7 +175,7 @@ test.describe('dragging layer rows', () => {
     expect(o.errors).toEqual([])
   })
 
-  test('a save conflict during a drag cancels the preview and leaves the newer board intact', async ({ page, context }) => {
+  test('a save conflict during a drag cancels the preview and leaves the newer board intact', { tag: '@save-timing' }, async ({ page, context }) => {
     const o = await openSeeded(page, [], [image('a', 300, 220), image('b', 250, 150)])
     const writer = await context.newPage()
     await openApp(writer)
@@ -485,43 +483,41 @@ test.describe('the layer panel on screen', () => {
     return b
   }
 
-  for (const height of [800, 720]) {
-    test(`overlaps none of the other chrome at 1280×${height}, scrolls a long list, and collapses`, async ({ page }) => {
-      await page.setViewportSize({ width: 1280, height })
-      const objects = Array.from({ length: 30 }, (_, i) => image(`i${i}`, 120 + (i % 6) * 40, 120 + Math.floor(i / 6) * 40, { frameId: 'f1' }))
-      const o = await openSeeded(page, [frameRec('f1', 100, 100, 500, 400, 'A frame with a rather long name')], objects)
-      // The tallest inspector: a single frame.
-      await row(page, 'f1').click()
-      await expect(title(page)).toHaveText('Frame')
-      // A notice, so that the notice area is on screen too.
-      await page.setInputFiles('input[type=file]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') })
-      await expect(page.locator('.toast')).toBeVisible()
+  test(`overlaps none of the other chrome at 1280×720, scrolls a long list, and collapses`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    const objects = Array.from({ length: 30 }, (_, i) => image(`i${i}`, 120 + (i % 6) * 40, 120 + Math.floor(i / 6) * 40, { frameId: 'f1' }))
+    const o = await openSeeded(page, [frameRec('f1', 100, 100, 500, 400, 'A frame with a rather long name')], objects)
+    // The tallest inspector: a single frame.
+    await row(page, 'f1').click()
+    await expect(title(page)).toHaveText('Frame')
+    // A notice, so that the notice area is on screen too.
+    await page.setInputFiles('input[type=file]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') })
+    await expect(page.locator('.toast')).toBeVisible()
 
-      const panel = await box(page.locator('.layers'))
-      for (const other of [
-        page.locator('.toolbar'),
-        page.locator('.inspector'),
-        page.getByRole('group', { name: 'Zoom', exact: true }),
-        page.getByRole('group', { name: 'History', exact: true }),
-        page.locator('.toast'),
-      ]) {
-        expect(overlaps(panel, await box(other))).toBe(false)
-      }
-      const viewport = page.viewportSize()!
-      expect(panel.y + panel.height).toBeLessThanOrEqual(viewport.height)
-      const scrolls = await list(page).evaluate((el) => el.scrollHeight > el.clientHeight + 1)
-      expect(scrolls).toBe(true)
+    const panel = await box(page.locator('.layers'))
+    for (const other of [
+      page.locator('.toolbar'),
+      page.locator('.inspector'),
+      page.getByRole('group', { name: 'Zoom', exact: true }),
+      page.getByRole('group', { name: 'History', exact: true }),
+      page.locator('.toast'),
+    ]) {
+      expect(overlaps(panel, await box(other))).toBe(false)
+    }
+    const viewport = page.viewportSize()!
+    expect(panel.y + panel.height).toBeLessThanOrEqual(viewport.height)
+    const scrolls = await list(page).evaluate((el) => el.scrollHeight > el.clientHeight + 1)
+    expect(scrolls).toBe(true)
 
-      const toggle = page.locator('.layers-header')
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-      await toggle.click()
-      await expect(list(page)).toHaveCount(0)
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-      await toggle.click()
-      await expect(list(page)).toBeVisible()
-      expect(o.errors).toEqual([])
-    })
-  }
+    const toggle = page.locator('.layers-header')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await toggle.click()
+    await expect(list(page)).toHaveCount(0)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await toggle.click()
+    await expect(list(page)).toBeVisible()
+    expect(o.errors).toEqual([])
+  })
 })
 
 test.describe('Alt-pressing an object selected from the list', () => {

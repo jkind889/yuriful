@@ -1,4 +1,5 @@
 import type { BoardAppearance } from './appearance.ts'
+import type { FrameLayout, RowSize } from './frameLayout.ts'
 
 /** In-memory document version. The wire format may be older; see `StoredDoc`. */
 export const DOC_VERSION = 3
@@ -28,6 +29,16 @@ export interface RecordBase {
    * (from the layer list or the inspector). Only ever `true`; absent means unlocked.
    */
   locked?: true
+  /**
+   * Two columns wide in a masonry frame (rule Y2 of the Slice 8 plan). Only ever `2`; absent means
+   * one column. Kept when layout is turned off; removed when the item stops belonging to a frame (Y44).
+   */
+  span?: 2
+  /**
+   * The masonry column the item remembers (rule M3), a whole number from 0. Only masonry reads it.
+   * Removed when layout is turned off or when the item stops belonging to a frame.
+   */
+  column?: number
 }
 
 /** A rectangle of an original image, in its source pixels ((0, 0) is its top-left). */
@@ -190,6 +201,12 @@ export interface TextRecord extends RecordBase {
   captionBackground?: string
   /** Forward-slash relative path of the linked `.md` file under `notes/` (note card). */
   noteFile?: string
+  /**
+   * How many times larger a tile of a Rows frame is drawn than its own size (rule R5 of the Slice 8
+   * plan): a positive, finite number, absent meaning 1. Only on a text that belongs to a Rows frame or
+   * is the caption of a picture that does; everything else stored for the text is its own, unscaled.
+   */
+  scale?: number
 }
 
 export type ObjectRecord = ImageRecord | TextRecord
@@ -206,6 +223,12 @@ export interface FrameRecord {
   height: number
   /** As on content: only ever `true`; absent means unlocked. */
   locked?: true
+  /** How the frame keeps its contents arranged (rule Y1 of the Slice 8 plan). Absent means freeform. */
+  layout?: FrameLayout
+  /** Masonry columns, a whole number from 1 to 8 (rule Z1); absent means 3. Kept when the layout changes. */
+  columns?: number
+  /** The row size of a Rows frame (rules Z1, R2); absent means Medium. Kept when the layout changes. */
+  rowSize?: RowSize
 }
 
 /** Which edge of a frame a visual wire attaches to. */

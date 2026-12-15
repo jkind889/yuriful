@@ -1,5 +1,5 @@
-import { ActiveSelection, Point as FabricPoint } from 'fabric'
-import type { FabricObject, Transform } from 'fabric'
+import { ActiveSelection, Point as FabricPoint, controlsUtils } from 'fabric'
+import type { FabricObject, TPointerEvent, Transform, TransformActionHandler } from 'fabric'
 import { boardAppearance, boardStyle, DEFAULT_BOARD_STYLE, normalizePresetName, sameBoardStyle } from '../model/appearance.ts'
 import type { BoardAppearance, BoardStyle } from '../model/appearance.ts'
 import { captionImageBounds, captionPlacement, followsDrag } from '../model/captions.ts'
@@ -30,6 +30,12 @@ import {
   rectFromDrag,
 } from '../model/frames.ts'
 import type { Box } from '../model/frames.ts'
+import { LAYOUT_GAP, LAYOUT_PAD, columnWidth, dropAt, shownColumns, spanFromWidth } from '../model/frameLayout.ts'
+import type { Dragged, FrameLayout } from '../model/frameLayout.ts'
+import { dropMovesNothing, orderAfterDrop } from '../model/frameLayoutDrop.ts'
+import { readingOrderOf } from '../model/reading/order.ts'
+import { DEFAULT_COLUMNS, FrameArranger, MAX_COLUMNS, MIN_COLUMNS, arrangedLayout, arrangedLayoutOf, layoutFrameOf, showsAllColumns, takesSpan } from './frameArrange.ts'
+import type { ArrangedLayout, LayoutPreview, Standing } from './frameArrange.ts'
 import { FRAME_EDGES, draftWireCurve, edgeAnchor, hitFramePort, hitWire, nearestEdge, portPosition, pruneWires, sameWireEndpoints, wireCurve } from '../model/wires.ts'
 import { collectFrameDestinations } from '../model/frameDestinations.ts'
 import type { FrameDestination } from '../model/frameDestinations.ts'
@@ -60,7 +66,7 @@ import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
 import type { LayerDropSide, LayerOp } from '../model/layers.ts'
 import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
-import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
+import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
 import { stampItemCodes } from '../model/itemCodes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
@@ -86,7 +92,7 @@ import { PreviewCapture } from './previewCapture.ts'
 import { canvasToWebpBlob, decodeRegionImages, drawItemLabels, frameBitmapSize, regionBitmapSize, renderFrameToCanvas, renderSceneRegionToCanvas } from './renderFrameBitmap.ts'
 import { LabelOverlay, boxOf, sceneCorners } from './labelOverlay.ts'
 import { pictureRegion } from '../persistence/liveClient.ts'
-import type { LivePicture, LiveView } from '../persistence/liveClient.ts'
+import type { LivePicture, LiveView, RegionItem } from '../persistence/liveClient.ts'
 import { CANVAS_OWNER, WheelLatch, boxHolds, pickWheelOwner } from './wheelGesture.ts'
 import type { WheelOwner } from './wheelGesture.ts'
 import { FeedbackLayer } from './feedbackLayer.ts'
@@ -105,37 +111,55 @@ import {
   centerOf,
   createFrameProxy,
   createProxy,
+  frameColumnsOf,
+  frameLayoutOf,
   frameNameOf,
+  frameRowSizeOf,
   hasResidualScale,
   idOf,
   imageSizeOf,
   isFrame,
   isImage,
   isLocked,
+  isTile,
+  itemColumnOf,
+  layoutHandlesOf,
   newId,
   ownerOf,
   setCaption,
+  setFrameColumns,
+  setFrameLayout,
   setFrameName,
+  setFrameRowSize,
+  setItemLayout,
+  setLayoutHandles,
   setImageCrop,
   setImageElement,
   setLocked,
   setOwner,
   shownCropOf,
   setTextData,
+  setTile,
+  textDataFrom,
+  spanOf,
   textDataOf,
   toFrameRecord,
   toRecord,
 } from './objects.ts'
-import type { CardMeasurer } from './sceneLayer.ts'
+import type { CardMeasurer, LayoutWrap } from './sceneLayer.ts'
 import { DomTextAdapter } from './textAdapter.ts'
 import type { TextAdapter, TextHost } from './textAdapter.ts'
 import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName, noteNameRefusal, noteRefusalSentence, noteStem, withBlocks } from './noteSync.ts'
 import type { NoteCard } from './noteSync.ts'
 import { NoteBadgeOverlay } from './noteBadges.ts'
-import { noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
+import { extraNoteCards, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
 import { foldCase } from '../model/vaultNames.ts'
 import type { BoardState } from '../model/ops.ts'
 import type { LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
+import { NOTHING_DECIDED, NO_PROPOSALS, PendingProposals } from './pendingProposals.ts'
+import type { Decided, PendingProposal } from './pendingProposals.ts'
+import { framesAfter, PendingLayer, rowBox } from './pendingLayer.ts'
+export type { Decided, PendingProposal, PendingRow } from './pendingProposals.ts'
 
 export type Tool = 'select' | 'hand' | 'text' | 'frame' | 'wire'
 export type { LayerItem } from './layerList.ts'
@@ -205,9 +229,28 @@ export interface SelectionInfo {
   wire: WireInfo | null
   /** Only for a single selected frame: visual wires attached to it. */
   frameWires: readonly FrameWireSummary[] | null
+  /** Only for a single selected frame: its layout control and Columns stepper (rules Y19, Z3, L3, Y41). */
+  frameLayout: FrameLayoutInfo | null
   /** Slice 5: the note of the one selected text, on a board kept in a folder; null otherwise. */
   note: NoteSelectionInfo | null
 }
+
+/** What the layout control of the one selected frame shows. */
+export interface FrameLayoutInfo {
+  /** The stored layout; null for a freeform frame. */
+  layout: FrameLayout | null
+  /** The number of columns set (Y41: the number set, not the number showing). */
+  columns: number
+  /** The − can lower it (M6). */
+  canFewer: boolean
+  /** The + can raise it: below the most, and one more column would show (L3). */
+  canMore: boolean
+  /** A Rows frame only: the row size set (R2), Medium when the frame stores none. */
+  rowSize?: RowSizeChoice
+}
+
+/** The Small, Medium and Large choice of a Rows frame (rule R2). */
+export type RowSizeChoice = 'small' | 'medium' | 'large'
 
 /** What the selection panel shows of notes for the one selected text (N16, N19, N20). */
 export interface NoteSelectionInfo {
@@ -284,6 +327,8 @@ export interface EditorState {
   editingText: boolean
   /** Crop mode is open on the selected image (see `startCrop`). */
   cropping: boolean
+  /** A pointer gesture on the canvas is held or being settled: commands and decisions wait (A22, A39). */
+  gesturing: boolean
   selection: SelectionInfo | null
   viewport: Viewport
   canvasSize: Size
@@ -316,6 +361,12 @@ export interface EditorState {
 export const boardLocked = (state: EditorState): boolean => state.readOnly !== null || state.copyOffer?.copying === true
 
 /**
+ * A22, A39: a proposal can be decided: the board has loaded, can be changed, and no gesture or crop is open. The
+ * proposals panel's Accept and Reject buttons are off otherwise; `Editor.acceptProposal` and `rejectProposal` hold the same guard.
+ */
+export const canDecideIn = (state: EditorState): boolean => state.ready && !boardLocked(state) && !state.gesturing && !state.cropping
+
+/**
  * One pointer gesture on the canvas, from press to settlement. While it exists the
  * board is "busy": saves see `base` (the scene before the gesture), commands and
  * shortcuts are inert, and Esc or a window blur restores `base`.
@@ -331,6 +382,17 @@ interface Gesture {
   captionSnap?: CaptionSnapPreview
   /** A drag: the unselected members and captions that follow it. */
   carry?: Carry
+  /** A transform: every layout frame as it stood when it began (rule L1). */
+  standing?: Map<string, Standing>
+  /** A transform's release, in scene coordinates: where a drop lands (rules Y23, Y26). */
+  release?: Point
+  /** A side handle held on a card of a Masonry or Grid frame (rules H1 to H7). */
+  span?: SpanPull
+  /**
+   * A layout preview drawn during this gesture (rules H3, D2, D6): what it shows (`key`, empty when the
+   * frames are drawn as they stood), the frames it changed and the cards it holds (never moved by it).
+   */
+  preview?: { key: string; frames: ReadonlySet<string>; held: ReadonlySet<string> }
   /**
    * The Frame tool, or the Text tool (`tool: 'text'`): the rectangle being drawn, in scene
    * coordinates.
@@ -346,6 +408,37 @@ interface Gesture {
     target: { frameId: string; edge: FrameEdge } | null
     end: () => void
   }
+}
+
+/**
+ * A side handle held on one card of a Masonry or Grid frame showing two columns or more (rules H1 to H7).
+ * The handle only reports the pointer; the frame is drawn as letting go would leave it (H3).
+ */
+interface SpanPull {
+  card: FabricObject
+  id: string
+  frameId: string
+  corner: 'ml' | 'mr'
+  /** The left and right edges of the card's place when the pull began (rule H2). */
+  left: number
+  right: number
+  /** The frame's column width (rule Y15). */
+  columnWidth: number
+  /** The span the card has. */
+  span: 1 | 2
+  /** In masonry showing all its columns: how many, and the left one the card takes (rule H4). Null in a grid and in masonry too narrow (H5). */
+  columns: { count: number; left: number } | null
+  /** What letting go now would change (the span, and in masonry the column), as last drawn; null for nothing (rules H3, H6). */
+  change: { span?: 2; column?: number } | null
+}
+
+/** No ids. */
+const NO_IDS: ReadonlySet<string> = new Set()
+
+/** What a layout preview shows, as a string: two previews that draw the same thing are equal. */
+function previewKey(p: LayoutPreview): string {
+  const byKey = <T>(entries: Iterable<[string, T]>) => [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return JSON.stringify([[...p.frames].sort(), byKey(p.cards ?? []), [...(p.held ?? [])].sort(), [...(p.detached ?? [])].sort(), byKey(p.order ?? [])])
 }
 
 /**
@@ -487,10 +580,16 @@ const isPrimary = (e: Event): boolean => {
 
 const suppressesSnap = (e: Event) => e instanceof MouseEvent && (e.ctrlKey || e.metaKey)
 
+/** Each layout frame's reach as it stood, by id (rule Y13), for the live ownership highlight. */
+const reachesOf = (standing: ReadonlyMap<string, Standing> | undefined): ReadonlyMap<string, Box> =>
+  new Map([...(standing ?? new Map<string, Standing>()).values()].map((s) => [s.frameId, s.reach]))
+
 interface StagedImport {
   records: ImageRecord[]
   fromPaste: boolean
   selectionEpoch: number
+  /** Where the files arrived, in scene coordinates, when they arrived at a point (rule Y43). */
+  point?: Point
 }
 
 /**
@@ -525,7 +624,16 @@ export class Editor {
   private noticeSeq = 0
   /** The copy the strip offers (2f), until it is made, closed, or the board is first edited. */
   private offer: CopyOffer | null = null
-  private gesture: Gesture | null = null
+  private gestureNow: Gesture | null = null
+  /** The pointer gesture in progress; its start and end are told in the state (`gesturing`, A39). */
+  private get gesture(): Gesture | null {
+    return this.gestureNow
+  }
+  private set gesture(g: Gesture | null) {
+    const was = this.gestureNow !== null
+    this.gestureNow = g
+    if (was !== (g !== null)) this.setState({ gesturing: g !== null })
+  }
   private gestureSeq = 0
   /** Image batches that finished decoding while a gesture (or, for paste, a newer edit or crop) was in progress. */
   private stagedImports: StagedImport[] = []
@@ -575,6 +683,10 @@ export class Editor {
   private deleting = false
   /** What draws the board: the scene layer under the canvas, kept in step with the canvas's proxies. */
   private readonly scene: DomScene
+  /** Keeps layout frames arranged (rule Y20). */
+  private readonly arranger: FrameArranger
+  /** Rule Y47: a new text that joins a layout frame when its first edit ends with words in it, and the point it was pressed at. */
+  private joining: { obj: FabricObject; frameId: string; point?: Point } | null = null
   /** Visual curved wires connecting frame edges (source of truth for snapshot/history/drawing). */
   private wires: FrameWireRecord[] = []
   /**
@@ -593,6 +705,11 @@ export class Editor {
   private hoveredPort: { frameId: string; edge: FrameEdge } | null = null
   /** A primary press on empty canvas over a wire: selects it on release if it did not become a drag/marquee. */
   private wireClickCandidate: { wireId: string; x: number; y: number } | null = null
+  /** Slice 7: the board's proposals and the layer that draws them, on a board kept in a folder; null on the browser's own storage (T29). */
+  private readonly pending: PendingProposals | null
+  private readonly pendingLayer: PendingLayer | null
+  /** T38: the layer is shown (A39's switch); forgotten when the tab closes. */
+  private pendingOn = true
 
   constructor(
     private readonly host: HTMLElement,
@@ -629,7 +746,14 @@ export class Editor {
     })
     // The scene layer listens to the canvas before anything else does, so it follows each change
     // before the editor reacts.
-    this.scene = new DomScene(this.canvas, host, this.assets, { measurer: options.measurer, gestureActive: () => this.gesture !== null })
+    this.scene = new DomScene(this.canvas, host, this.assets, {
+      measurer: options.measurer,
+      gestureActive: () => this.gesture !== null,
+      // Rule Y31: cards laid out again (a late font load) arrange the layout frames again, after the layer has finished.
+      cardsLaidOut: () => queueMicrotask(() => this.rearrangeLaidOut()),
+      // Rule L5: a card of a frame that keeps it arranged wraps as a drawn box (never stored).
+      inLayout: (obj) => this.inArrangedFrame(obj),
+    })
     const textHost: TextHost = {
       canvas: this.canvas,
       editable: () => this.editable,
@@ -653,6 +777,7 @@ export class Editor {
         return file === undefined || !this.notes ? [] : this.notes.marked(file)
       },
       editEnded: (obj) => {
+        if (this.joining?.obj === obj) this.joining = null
         const file = textDataOf(obj)?.noteFile
         if (file !== undefined) this.notes?.editEnded(file)
       },
@@ -662,8 +787,28 @@ export class Editor {
       shownHistory: () => ({ canUndo: this.state.canUndo, canRedo: this.state.canRedo }),
       openLinkPicker: () => this.openLinkPicker(),
       followsLinkClick: (opt) => this.followsLinkClick(opt),
+      joinsFrame: (obj) => this.joinNewText(obj),
+      ownerFrames: () => this.ownerFrames(),
+      cardResized: (obj) => this.layoutCardResized(obj),
     }
     this.text = new DomTextAdapter(textHost, this.scene)
+    this.arranger = new FrameArranger({
+      objects: () => this.canvas.getObjects(),
+      captionFor: (image) => this.captionFor(image),
+      setWrapWidth: (text, width) => this.text.setWrapWidth(text, width),
+      syncCard: (text) => this.scene.syncCard(text),
+      placeCaption: (caption, image) => {
+        const rec = toRecord(caption)
+        const parent = toRecord(image)
+        if (rec?.type === 'text' && parent?.type === 'image') this.positionCaption(caption, image, rec, parent)
+      },
+      isBlank: (obj) => this.text.isBlank(obj),
+      isEdited: (obj) => this.text.editedTarget() === obj,
+      measureText: (td) => {
+        const rec: TextRecord & LayoutWrap = { id: '', type: 'text', left: 0, top: 0, angle: 0, ...td, inLayout: true }
+        return this.scene.measureRecord(rec)
+      },
+    })
 
     this.feedback = new FeedbackLayer(new EdgePan(this.canvas, host, (dx, dy) => {
       const vp = this.getViewport()
@@ -677,6 +822,7 @@ export class Editor {
       handActive: false,
       editingText: false,
       cropping: false,
+      gesturing: false,
       selection: null,
       viewport: { ...DEFAULT_VIEWPORT },
       canvasSize,
@@ -723,6 +869,8 @@ export class Editor {
     this.labels = new LabelOverlay(host)
     this.noteBadges = new NoteBadgeOverlay(host, (id, kind) => this.pickNoteBadge(id, kind))
     this.notes = store.notes ? this.createNoteSync(store.notes) : null
+    this.pending = store.proposals ? this.createPending(store.proposals) : null
+    this.pendingLayer = store.proposals ? new PendingLayer(host) : null
     this.labelsShown = this.getPrefs().showLabels
     this.canvas.drawWires = (ctx) => this.renderWires(ctx)
     this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
@@ -830,6 +978,8 @@ export class Editor {
         this.enterReadOnly(outcome.message) // surfaced by a persistent banner
         break
     }
+    // Rule Y31, decision 3: layout frames are arranged on screen as the board opens; nothing is written or marked changed.
+    this.arrangeLayouts()
     this.history.reset(this.snapshot())
     // Rule O3: the strip, over the new empty board the folder's own load gave. Not over one that
     // opened read-only, nor (O10) over a board the load brought back: another tab copied first.
@@ -837,7 +987,9 @@ export class Editor {
     this.setState({ ready: true, copyOffer: this.offer ? { message: this.offer.message, copying: false } : null })
     this.applyToolState()
     this.syncState()
+    this.splitNoteCards()
     this.notes?.opened()
+    this.pending?.ask() // T30: once the board has loaded
     if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
   }
 
@@ -948,6 +1100,8 @@ export class Editor {
     this.listeners.clear()
     this.labels.dispose()
     this.notes?.dispose()
+    this.pending?.dispose()
+    this.pendingLayer?.dispose()
     this.noteBadges.dispose()
     this.scene.dispose()
     this.assets.dispose()
@@ -1028,14 +1182,572 @@ export class Editor {
    */
   private commit(coalesceKey?: string) {
     if (this.applying || !this.editable || this.gesture || this.crop) return
+    // Rule Y47.9: nothing done during the first edit of a new text started in a layout frame makes an undo
+    // step of its own (a font size changed while it is typed into, the one command that records a step during
+    // an edit, or anything else). The change is saved, as typing is, and is part of the one step that ends the
+    // edit, in which the text joins the frame (Y47 point 3).
+    if (this.joining && this.text.editedTarget() === this.joining.obj) {
+      // As `history.push` would: nothing is marked when the board is the step on screen (a blank text is not in it).
+      if (!sceneEqual(this.snapshot(), this.history.current)) this.autosaver.markDirty()
+      this.syncState()
+      return
+    }
     this.syncCaptions()
-    if (this.history.push(this.snapshot(), coalesceKey)) {
+    this.dropLooseLayoutFields()
+    // Rule Y20: every step is recorded already arranged. No command or gesture arranges by itself.
+    this.arrangeLayouts()
+    const recorded = this.history.push(this.snapshot(), coalesceKey)
+    if (recorded) {
       this.autosaver.markDirty()
       // T7: a line offering Undo offers it for the last step only.
       if (this.state.notice?.undo) this.setState({ notice: null })
     }
     this.notes?.cardsChanged(this.deleting ? 'delete' : 'edit')
     this.syncState()
+  }
+
+  // ---- frames with layout (docs/agent-canvas-slice-8-plan.md, Step 8b) ------------------------
+
+  /**
+   * Rule Y20: puts the cards of every layout frame in their places (Y21: texts wrapped to their slot,
+   * images scaled to it, captions placed again), and stores the column each masonry place reports (M4).
+   * Arranging an arranged board changes nothing (Y14). A multi-selection holding a card that moves is
+   * formed again around it. True when anything moved.
+   */
+  private arrangeLayouts(): boolean {
+    // Rule R6: a text that stopped being a tile of a Rows frame takes the size it was drawn at as its own,
+    // before anything is measured, so another layout fits it from there.
+    const folded = this.foldLeftTiles()
+    // Rule L5: a card that joined or left an arranged frame (or whose frame turned layout on or off) is
+    // drawn by its new wrapping rule before anything is measured.
+    this.scene.syncLayoutWrap()
+    const plans = this.arranger.plan()
+    const moving = plans.filter((plan) => this.arranger.changes(plan))
+    if (moving.length === 0) return folded
+    const active = this.canvas.getActiveObject()
+    const regroup = active instanceof ActiveSelection && plans.some((plan) => active.getObjects().includes(plan.obj) || (plan.caption !== undefined && active.getObjects().includes(plan.caption)))
+    const members = regroup ? active.getObjects().slice() : []
+    const epoch = this.selectionEpoch
+    if (regroup) this.canvas.discardActiveObject() // members take their absolute places
+    this.arranger.apply(plans)
+    if (regroup) {
+      this.selectByIds(members)
+      this.selectionEpoch = epoch
+    }
+    this.canvas.requestRenderAll()
+    return true
+  }
+
+  /**
+   * Rule R6: every text drawn at a tile's scale that is no longer a tile of a Rows frame (dragged out, pasted
+   * or duplicated elsewhere, its frame deleted, the layout changed or turned off, its picture gone out) has
+   * the scale folded into its letter size, wrap width and heights, as a corner drag is folded, and is an
+   * ordinary text at the size it was drawn. True when any was.
+   */
+  private foldLeftTiles(): boolean {
+    const objects = this.canvas.getObjects()
+    const rows = new Set(objects.flatMap((o) => (isFrame(o) && arrangedLayoutOf(o) === 'rows' ? [idOf(o)] : [])))
+    const images = new Map(objects.flatMap((o) => (isImage(o) ? [[idOf(o), o] as const] : [])))
+    const left = objects.filter((o) => {
+      if (!isTile(o)) return false
+      const picture = captionOf(o) !== undefined ? images.get(captionOf(o)) : undefined
+      const owner = picture ? ownerOf(picture) : ownerOf(o)
+      return owner === undefined || !rows.has(owner)
+    })
+    if (left.length === 0) return false
+    const active = this.canvas.getActiveObject()
+    const regroup = active instanceof ActiveSelection && left.some((o) => active.getObjects().includes(o)) ? active.getObjects().slice() : null
+    const epoch = this.selectionEpoch
+    if (regroup) this.canvas.discardActiveObject() // the texts take their absolute places first
+    for (const o of left) {
+      setTile(o, false)
+      this.text.normalizeScale(o)
+    }
+    if (regroup) {
+      this.selectByIds(regroup)
+      this.selectionEpoch = epoch
+    }
+    this.canvas.requestRenderAll()
+    return true
+  }
+
+  /**
+   * Rule L5: whether an item belongs to a frame that keeps it arranged. Asked whenever a card is drawn, so it
+   * stops at once for a loose item and looks among the frames only (they come first in the stacking order).
+   */
+  private inArrangedFrame(obj: FabricObject): boolean {
+    const owner = ownerOf(obj)
+    if (owner === undefined || isFrame(obj)) return false
+    const frame = this.canvas.getObjects().find((o) => isFrame(o) && idOf(o) === owner)
+    return frame !== undefined && arrangedLayoutOf(frame) !== undefined
+  }
+
+  /** Rule Y44: an item that belongs to no frame carries neither `span` nor `column`. Removed in the step in which it left. */
+  private dropLooseLayoutFields() {
+    for (const o of this.canvas.getObjects()) {
+      if (isFrame(o) || ownerOf(o) !== undefined) continue
+      if (spanOf(o) !== undefined || itemColumnOf(o) !== undefined) setItemLayout(o, { span: undefined, column: undefined })
+    }
+  }
+
+  /**
+   * Layout frames arranged again with no history step, as when the board opens (rule Y31, decision 3): the
+   * step on screen becomes what was arranged, and the steps that can be redone stay. After cards were laid
+   * out again (a late font load, Y31), a note's words arriving from its file (Y20), Undo and Redo, and a
+   * cancelled gesture (Y48). Under the same conditions as any arranging (no gesture). While a text is typed
+   * into, only the places change; the step that ends the edit holds them. True when the step on screen
+   * changed, so what is saved differs from it until the next save.
+   */
+  private rearrangeLaidOut(): boolean {
+    if (this.disposed || !this.live || this.gesture || this.applying || this.crop) return false
+    const typing = this.text.editedTarget()
+    if (!this.arrangeLayouts() || typing) return false
+    const next = this.snapshot()
+    const current = this.history.current
+    if (sceneEqual(next, current)) return false
+    this.history.map((scene) => (scene === current ? next : scene))
+    return true
+  }
+
+  /**
+   * Rule Y47, points 3 and 5: the first edit of a new text started in a layout frame ended with words in
+   * it. It joins that frame at the place `dropAt` gives for the point pressed (in masonry, the column it
+   * names), judged against the frame as it stands without it, whatever its box has grown to; the step
+   * that ends the edit then gives it the frame's size and makes room (Y20), as one undo step. Without a
+   * point (Add text) it goes after the rest (M9). False when the text is not such a one, or that frame is
+   * no longer a layout frame on the board: it is then owned as any new text is.
+   */
+  private joinNewText(obj: FabricObject): boolean {
+    const j = this.joining
+    if (!j || j.obj !== obj) return false
+    this.joining = null
+    const frame = this.arranger.layoutFrames().find((f) => idOf(f) === j.frameId)
+    const standing = frame ? this.arranger.standing(frame) : null
+    if (!standing) return false
+    setOwner(obj, j.frameId)
+    this.placeArrivals(j.frameId, [obj], standing, j.point)
+    return true
+  }
+
+  /** Rule Y22: a card typed into grows, and the cards after it move, with no history step. */
+  private layoutCardResized(obj: FabricObject) {
+    if (!this.editable || this.busy || this.crop || this.applying) return
+    if (!this.arranger.layoutFrameOfItem(obj)) return
+    this.arrangeLayouts()
+  }
+
+  /**
+   * Rules Y29, H1: a card of a frame that keeps it arranged shows no size handle, except that a card of a
+   * Masonry or Grid frame showing two columns or more shows its left and right side handles, which set how
+   * many columns it takes. A caption shows none. The turn handle stays. Given whenever the state is synced,
+   * so a change of selection, layout, frame width or number of columns changes them at once.
+   */
+  private applyLayoutHandles() {
+    const sides = new Map(this.arranger.layoutFrames().map((f) => [idOf(f), takesSpan(f)]))
+    for (const o of this.canvas.getObjects()) {
+      if (isFrame(o)) continue
+      const owner = sides.get(ownerOf(o))
+      setLayoutHandles(o, owner === undefined ? 'free' : owner && !captionOf(o) ? 'sides' : 'turn')
+    }
+  }
+
+  /**
+   * Rules H1, H2, H4, H5: a press on `corner` of `target` that pulls its side handle in a Masonry or Grid
+   * frame (it shows its side handles), with the card's place as it stands; null for any other press.
+   */
+  private spanPullOf(target: FabricObject, corner: string, standing: ReadonlyMap<string, Standing>): SpanPull | null {
+    if ((corner !== 'ml' && corner !== 'mr') || target instanceof ActiveSelection || isLocked(target) || layoutHandlesOf(target) !== 'sides') return null
+    const id = idOf(target)
+    const frameId = ownerOf(target)
+    const s = frameId !== undefined ? standing.get(frameId) : undefined
+    const place = s?.placed.find((p) => p.id === id)
+    if (!s || !place || id === undefined) return null
+    const width = columnWidth(s.frame.width, s.settings.columns)
+    const span = spanOf(target) === 2 ? 2 : 1
+    const count = s.settings.columns
+    // Rule H4: the column the card's place starts in (the left of two), as it is drawn.
+    const left = Math.max(0, Math.min(count - span, Math.round((place.left - s.frame.left - LAYOUT_PAD) / (width + LAYOUT_GAP))))
+    const columns = showsAllColumns(s.frame, s.settings) && count >= 2 ? { count, left } : null
+    return { card: target, id, frameId: s.frameId, corner, left: place.left, right: place.left + place.width, columnWidth: width, span, columns, change: null }
+  }
+
+  /**
+   * Rules H4, H5: what the card would store at `span`, or null when that is the span it has. In masonry
+   * with all its columns showing a card grows toward the handle pulled (by its right handle, its column and
+   * the next; by its left, the one before and its own), or to the other side where there is no column, and
+   * remembers the left of the two; brought back to one column it keeps the left of its two by its right
+   * handle, the right by its left. Elsewhere only the span changes.
+   */
+  private spanChange(p: SpanPull, span: 1 | 2): { span?: 2; column?: number } | null {
+    if (span === p.span) return null
+    if (!p.columns) return span === 2 ? { span: 2 } : {}
+    const { count, left } = p.columns
+    if (span === 2) return { span: 2, column: p.corner === 'mr' ? Math.min(left, count - 2) : Math.max(left - 1, 0) }
+    return { column: p.corner === 'mr' ? left : Math.min(left + 1, count - 1) }
+  }
+
+  /**
+   * Rules H2, H3: the side handle moved to the pointer of `e`. The dragged width is measured across the board
+   * from the edge of the card's place opposite the handle (Y15), and the frame is drawn as letting go there
+   * would leave it: the card one column wide or two, never in between, the other cards round it.
+   */
+  private pullSpan(g: Gesture, p: SpanPull, e: TPointerEvent) {
+    const at = this.canvas.getScenePoint(e)
+    const dragged = p.corner === 'mr' ? at.x - p.left : p.right - at.x
+    p.change = this.spanChange(p, spanFromWidth(p.columnWidth, dragged))
+    this.showLayoutPreview(g, p.change ? { frames: new Set([p.frameId]), cards: new Map([[p.id, p.change]]) } : null)
+  }
+
+  /**
+   * Rule H6: a side handle let go. The frame is put back as it stood and the card takes the span (and in
+   * masonry the column) last drawn; the step that ends the gesture arranges it (Y20), so the frame is drawn
+   * as it was while the handle was held, in one undo step, and with none when nothing changed.
+   */
+  private settleSpan(g: Gesture, p: SpanPull) {
+    this.showLayoutPreview(g, null)
+    if (p.change) setItemLayout(p.card, { span: p.change.span, ...(p.change.column !== undefined && { column: p.change.column }) })
+  }
+
+  /**
+   * Draws layout frames as letting go would leave them, during the gesture `g` (rules H3, D2): the frames the
+   * last preview drew are put back as they stood when the gesture began (`g.base`), then the frames of
+   * `preview` are arranged by it. Null puts the frames back alone. Drawn again only when what it shows
+   * changes. Nothing is stored: while the gesture lasts a save, the history, the reading form and the
+   * frames' stored previews are given `g.base` (`getDoc`); the live view and an agent's pictures show what
+   * is drawn, as for any gesture (D6); Esc and the other cancels put every card back (`cancelGesture`,
+   * Y32). A held card (`preview.held`, the cards being dragged) is neither put back nor moved. No other
+   * card of these frames may be in a multi-selection.
+   */
+  private showLayoutPreview(g: Gesture, preview: LayoutPreview | null) {
+    const key = preview ? previewKey(preview) : ''
+    if ((g.preview?.key ?? '') === key) return
+    const held = preview?.held ?? g.preview?.held ?? NO_IDS
+    if (g.preview) this.putBackCards(g.base, g.preview.frames, held)
+    if (preview) this.arranger.apply(this.arranger.plan(preview), false)
+    g.preview = { key, frames: preview?.frames ?? NO_IDS, held }
+    this.canvas.requestRenderAll()
+  }
+
+  /**
+   * Rules D1 to D3, D9: what letting go of the drag `g` at `point` would do to the layout frames, as a
+   * preview, or null when it would change none. Worked out as the release works it out (`applyOwnership`,
+   * `dropIntoLayouts`): each dragged card's owner against the reaches as they stood (Y13, L1), its place
+   * by `dropAt` on the arrangement as it stood, and a drop that moves nothing drawn as the frame stood
+   * (Y26). A selection that holds a frame makes no room (D9).
+   */
+  private dragRoom(g: Gesture, target: FabricObject, point: Point): LayoutPreview | null {
+    const standing = g.standing
+    if (!standing || standing.size === 0) return null
+    const members = target instanceof ActiveSelection ? target.getObjects().slice() : [target]
+    if (members.some((m) => isFrame(m))) return null
+    const idOrEmpty = (o: FabricObject) => idOf(o) ?? ''
+    const before = new Map(g.base.objects.map((rec) => [rec.id, rec]))
+    // A caption dragged without its picture comes off it at release (`detachTransformedCaptions`) and is then a card.
+    const transformed = new Set(members.map(idOrEmpty))
+    const detached = new Set<string>()
+    for (const m of members) {
+      if (!captionOf(m)) continue
+      const rec = toRecord(m)
+      const was = before.get(idOrEmpty(m))
+      if (rec?.type === 'text' && was?.type === 'text' && captionWillDetach(was, rec, transformed)) detached.add(rec.id)
+    }
+    const cards = members.filter((m) => !captionOf(m) || detached.has(idOrEmpty(m)))
+    const frames = this.framesByReach(g.base.frames, standing)
+    const owners = new Map(cards.map((m) => [m, ownerAfterManipulation(ownerOf(m), centerOf(m), frames, NO_FRAMES)]))
+    const touched = new Set<string>()
+    for (const m of cards) {
+      for (const frameId of [ownerOf(m), owners.get(m)]) if (frameId !== undefined && standing.has(frameId)) touched.add(frameId)
+      const image = detached.has(idOrEmpty(m)) ? this.canvas.getObjects().find((o) => idOf(o) === captionOf(m)) : undefined
+      const imageFrame = image && ownerOf(image)
+      if (imageFrame !== undefined && standing.has(imageFrame)) touched.add(imageFrame)
+    }
+    const held = new Set([...members, ...(g.carry?.followers ?? []).map((f) => f.obj)].map(idOrEmpty))
+    const ownerAfter = (o: FabricObject) => (owners.has(o) ? owners.get(o) : ownerOf(o))
+    const isCard = (o: FabricObject) => !isFrame(o) && (!captionOf(o) || detached.has(idOrEmpty(o))) && (this.text.editedTarget() === o || !this.text.isBlank(o))
+    const remembered = new Map(g.base.objects.map((rec) => [rec.id, rec.column]))
+    const shown = new Set<string>()
+    const order = new Map<string, readonly string[]>()
+    const changes = new Map<string, { span?: 2; column?: number | null }>()
+    for (const frameId of touched) {
+      const s = standing.get(frameId)!
+      const all = this.canvas.getObjects().filter((o) => isCard(o) && ownerAfter(o) === frameId)
+      const allIds = all.map(idOrEmpty)
+      const stood = new Set(s.placed.map((p) => p.id))
+      const loses = s.placed.some((p) => !allIds.includes(p.id)) || detached.size > 0
+      const dropped = all.filter((o) => owners.has(o))
+      const ids = dropped.map(idOrEmpty)
+      // Rule Y44: a card that changes frame loses its span and its column.
+      for (const o of dropped) if (ownerOf(o) !== frameId) changes.set(idOrEmpty(o), { column: null })
+      if (dropped.length === 0) {
+        shown.add(frameId)
+        order.set(frameId, allIds)
+        continue
+      }
+      const single = dropped.length === 1 ? dropped[0]! : undefined
+      const wide = single !== undefined && spanOf(single) === 2 && stood.has(idOrEmpty(single))
+      const dragged: Dragged = { ids: ids.filter((id) => stood.has(id)), ...(wide && { span: 2 as const, middle: centerOf(single).x }) }
+      const drop = dropAt(s.frame, s.settings, s.placed, point, dragged)
+      const others = all.filter((o) => !dropped.includes(o)).map(idOrEmpty)
+      const next = orderAfterDrop(others, ids, drop)
+      const columns = new Map(all.map((o) => [idOrEmpty(o), itemColumnOf(o)]))
+      if (drop.column !== undefined) for (const id of ids) columns.set(id, drop.column)
+      const pieces = new Map(all.map((o) => [idOrEmpty(o), this.arranger.pieceOf(o, frameId)]))
+      if (ids.every((id) => stood.has(id)) && dropMovesNothing(s.frame, s.settings, s.placed, next, pieces, columns, remembered)) {
+        // Rules Y26, D3: over its own place the frame stands as it stood, unless it loses a card.
+        if (!loses) continue
+        shown.add(frameId)
+        order.set(frameId, allIds)
+        continue
+      }
+      shown.add(frameId)
+      order.set(frameId, next)
+      if (drop.column !== undefined) {
+        for (const o of dropped) {
+          const id = idOrEmpty(o)
+          changes.set(id, { ...(ownerOf(o) === frameId && spanOf(o) === 2 && { span: 2 as const }), column: drop.column })
+        }
+      }
+    }
+    if (shown.size === 0) return null
+    return { frames: shown, cards: changes, held, detached, order }
+  }
+
+  /**
+   * Rules D2, D10: the drag of `g` moved to the pointer of `e`. Every layout frame is drawn as letting go
+   * would leave it, except while the dashed caption outline shows: then every frame stays as it was last
+   * drawn.
+   */
+  private makeRoom(g: Gesture, transform: Transform, e: TPointerEvent) {
+    if (this.feedback.captionSnap) return
+    const at = this.canvas.getScenePoint(e)
+    this.showLayoutPreview(g, this.dragRoom(g, transform.target, { x: at.x, y: at.y }))
+  }
+
+  /** Re-evaluate snapping and the gap together, even when only Ctrl or Cmd changed. */
+  private previewDrag(g: Gesture, transform: Transform, e: MouseEvent) {
+    if (this.getPrefs().captionSnap) {
+      this.feedback.captionSnap = this.state.tool === 'select' && !suppressesSnap(e)
+        ? this.text.findCaptionSnap(transform.target, this.canvas.getObjects(), this.canvas.getZoom(), this.feedback.captionSnap)
+        : null
+    }
+    this.makeRoom(g, transform, e)
+  }
+
+  private updateSnapModifier(e: KeyboardEvent) {
+    const g = this.gesture
+    if (g?.kind !== 'transform' || g.transform?.action !== 'drag' || !this.getPrefs().captionSnap) return
+    const pointer = this.feedback.edgePan.updateModifiers(e)
+    if (!pointer) return
+    this.previewDrag(g, g.transform, pointer)
+    this.canvas.requestRenderAll()
+  }
+
+  /**
+   * Puts the cards of `frames` (and the captions of their pictures) back as `base` holds them: place, size,
+   * angle and, for a text, its wrap width and letter size. Cards in `except` stay as they are.
+   */
+  private putBackCards(base: Scene, frames: ReadonlySet<string>, except: ReadonlySet<string>) {
+    if (frames.size === 0) return
+    const records = new Map(base.objects.map((rec) => [rec.id, rec]))
+    const members = new Set(base.objects.flatMap((rec) => (rec.frameId !== undefined && frames.has(rec.frameId) && !except.has(rec.id) ? [rec.id] : [])))
+    for (const o of this.canvas.getObjects()) {
+      const rec = isFrame(o) ? undefined : records.get(idOf(o) ?? '')
+      if (!rec || except.has(rec.id)) continue
+      if (!members.has(rec.id) && !(rec.type === 'text' && rec.captionOf !== undefined && members.has(rec.captionOf))) continue
+      this.restoreCard(o, rec)
+    }
+  }
+
+  /**
+   * Puts a card back as `rec` holds it: place, angle and size; for a text its card data and, for a tile of a
+   * Rows frame, the scale it is drawn at (rule R5). Not inside a multi-selection.
+   */
+  private restoreCard(o: FabricObject, rec: ObjectRecord) {
+    if (rec.type === 'text') {
+      setTextData(o, textDataFrom(rec))
+      const s = rec.scale ?? 1
+      setTile(o, rec.scale !== undefined)
+      o.set({ scaleX: s, scaleY: s, angle: rec.angle, left: rec.left, top: rec.top })
+      this.scene.syncCard(o)
+    } else {
+      o.set({ scaleX: rec.scaleX, scaleY: rec.scaleY, angle: rec.angle, left: rec.left, top: rec.top })
+    }
+    o.setCoords()
+  }
+
+  /**
+   * Puts `order` (things on the canvas) into that order within the stack places they already hold, as
+   * Y16 does. Everything else stays in its place.
+   */
+  private restackWithin(order: readonly FabricObject[]) {
+    const all = this.canvas.getObjects()
+    const slots = order.map((o) => all.indexOf(o)).sort((a, b) => a - b)
+    if (slots.some((i) => i < 0) || order.every((o, k) => all[slots[k]!] === o)) return
+    const next = all.slice()
+    slots.forEach((slot, k) => {
+      next[slot] = order[k]!
+    })
+    const active = this.canvas.getActiveObject()
+    const regroup = active instanceof ActiveSelection ? active.getObjects().slice() : null
+    const epoch = this.selectionEpoch
+    if (regroup) this.canvas.discardActiveObject()
+    next.forEach((o, index) => {
+      if (this.canvas.getObjects()[index] !== o) this.canvas.moveObjectTo(o, index)
+    })
+    if (regroup) {
+      this.selectByIds(regroup)
+      this.selectionEpoch = epoch
+    }
+  }
+
+  /**
+   * The frames as ownership judges them (rules Y13, Y23, Y25, L1): a layout frame by its reach as it
+   * stood (`standing`), unless it is transformed itself; any other frame by its rectangle.
+   */
+  private framesByReach(frames: readonly FrameRecord[], standing: ReadonlyMap<string, Standing>, transformed: ReadonlySet<string> = NO_FRAMES): FrameRecord[] {
+    return frames.map((f) => {
+      const s = standing.get(f.id)
+      return s && !transformed.has(f.id) ? { ...f, left: s.reach.left, top: s.reach.top, width: s.reach.width, height: s.reach.height } : f
+    })
+  }
+
+  /**
+   * Rules Y23, Y24, Y43, M8: things that arrived in a layout frame at `point` go in at the place `dropAt`
+   * gives (in masonry, remembering the column it names). Without a point they stay where the stack puts
+   * them, after the rest, and are dealt (M9). `arrived`: in their stacking order.
+   */
+  private placeArrivals(frameId: string, arrived: readonly FabricObject[], standing: Standing, point: Point | undefined) {
+    if (!point || arrived.length === 0) return
+    const drop = dropAt(standing.frame, standing.settings, standing.placed, point, { ids: [] })
+    // What arrived is restacked with the rest.
+    const members = this.arranger.members(frameId)
+    const byId = new Map([...members, ...arrived].map((o) => [idOf(o) ?? '', o]))
+    const others = members.filter((o) => !arrived.includes(o)).map((o) => idOf(o) ?? '')
+    const order = orderAfterDrop(others, arrived.map((o) => idOf(o) ?? ''), drop)
+    for (const o of arrived) setItemLayout(o, { column: drop.column })
+    this.restackWithin(order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])))
+  }
+
+  /**
+   * Rules Y23, Y26, L1, L2, L4: cards dragged and let go at `point` in a layout frame they belong to now
+   * take the place `dropAt` gives against the frame as it stood when the drag began. A drop after which
+   * every card stands where it stood, remembering the column it remembered, changes nothing (Y26).
+   */
+  private dropIntoLayouts(base: Scene, members: readonly FabricObject[], standing: ReadonlyMap<string, Standing>, point: Point, transformed: ReadonlySet<string>) {
+    const cards = members.filter((m) => !isFrame(m) && !captionOf(m))
+    const frames = new Set<string>()
+    for (const m of cards) {
+      const owner = ownerOf(m)
+      if (owner !== undefined && standing.has(owner) && !transformed.has(owner)) frames.add(owner)
+    }
+    const remembered = new Map(base.objects.map((rec) => [rec.id, rec.column]))
+    for (const frameId of frames) {
+      const s = standing.get(frameId)!
+      const all = this.arranger.members(frameId)
+      const byId = new Map(all.map((o) => [idOf(o) ?? '', o]))
+      const dropped = all.filter((o) => cards.includes(o))
+      const ids = dropped.map((o) => idOf(o) ?? '')
+      const stood = new Set(s.placed.map((p) => p.id))
+      const single = dropped.length === 1 ? dropped[0]! : undefined
+      const wide = single !== undefined && spanOf(single) === 2 && stood.has(idOf(single) ?? '')
+      const dragged: Dragged = { ids: ids.filter((id) => stood.has(id)), ...(wide && { span: 2 as const, middle: centerOf(single).x }) }
+      const drop = dropAt(s.frame, s.settings, s.placed, point, dragged)
+      const others = all.filter((o) => !dropped.includes(o)).map((o) => idOf(o) ?? '')
+      const order = orderAfterDrop(others, ids, drop)
+      const columns = new Map(all.map((o) => [idOf(o) ?? '', itemColumnOf(o)]))
+      if (drop.column !== undefined) for (const id of ids) columns.set(id, drop.column)
+      // The pieces as the arrangement takes them (rule E5: a text card `flows`); each is measured as it stood.
+      const pieces = new Map(all.map((o) => [idOf(o) ?? '', this.arranger.pieceOf(o, frameId)]))
+      if (ids.every((id) => stood.has(id)) && dropMovesNothing(s.frame, s.settings, s.placed, order, pieces, columns, remembered)) continue
+      if (drop.column !== undefined) for (const o of dropped) setItemLayout(o, { column: drop.column })
+      this.restackWithin(order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])))
+    }
+  }
+
+  /** The one selected frame, when a layout command may change it (rule Y19); null otherwise. */
+  private layoutTarget(): FabricObject | null {
+    if (!this.editable || this.busy || this.crop) return null
+    const active = this.canvas.getActiveObject()
+    return active && !(active instanceof ActiveSelection) && isFrame(active) && !isLocked(active) ? active : null
+  }
+
+  /**
+   * The layout control (rules Y16 to Y19, M3, M7): `null` is Freeform. Turning layout on from Freeform
+   * puts the frame's cards in reading order within the stack places they hold, with no remembered
+   * column; switching from another layout keeps the order and the columns; turning it off removes the
+   * field and every remembered column and moves nothing. One undo step. Nothing before the board has
+   * loaded, on a read-only board, on a locked frame, mid-gesture or mid-crop; a text edit is finished
+   * first.
+   */
+  chooseLayout(layout: ArrangedLayout | null) {
+    if (!this.layoutTarget()) return
+    this.finishEditing()
+    const frame = this.layoutTarget()
+    const frameId = frame ? idOf(frame) : undefined
+    if (!frame || frameId === undefined) return
+    const current = frameLayoutOf(frame)
+    if ((current ?? null) === layout) return
+    const members = this.arranger.members(frameId)
+    if (layout === null) {
+      setFrameLayout(frame, undefined)
+      for (const o of this.canvas.getObjects()) if (ownerOf(o) === frameId) setItemLayout(o, { column: undefined })
+    } else {
+      if (current === undefined) {
+        const order = readingOrderOf(this.getDoc())(members.map((o) => idOf(o) ?? ''))
+        const byId = new Map(members.map((o) => [idOf(o) ?? '', o]))
+        for (const o of members) setItemLayout(o, { column: undefined })
+        this.restackWithin(order.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])))
+      }
+      setFrameLayout(frame, layout)
+    }
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  /**
+   * The Columns stepper of a masonry or grid frame (rules Z3, M6, L3, E2). In masonry: raised, nothing
+   * changes column and the new column is empty; lowered, every card forgets its column and all are dealt
+   * again. In a grid the number alone changes: no card's remembered masonry column is touched (M3). The +
+   * stops at 8 and while one more column would not show. One undo step, under the guards of the layout
+   * control.
+   */
+  changeColumns(delta: 1 | -1) {
+    if (!this.layoutTarget()) return
+    this.finishEditing()
+    const frame = this.layoutTarget()
+    const frameId = frame ? idOf(frame) : undefined
+    const layout = frame ? arrangedLayoutOf(frame) : undefined
+    if (!frame || frameId === undefined || (layout !== 'masonry' && layout !== 'grid')) return
+    const info = this.frameLayoutInfo(frame)
+    if (!(delta > 0 ? info.canMore : info.canFewer)) return
+    if (delta < 0 && layout === 'masonry') for (const o of this.canvas.getObjects()) if (ownerOf(o) === frameId) setItemLayout(o, { column: undefined })
+    setFrameColumns(frame, info.columns + delta)
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  /**
+   * The Small, Medium and Large choice of a Rows frame (rules R2, Z3): rows 120, 180 or 240 tall. Medium is
+   * stored as nothing. The frame arranges in the same step, one undo step; choosing the size it has does
+   * nothing. Only for a Rows frame, under the guards of the layout control.
+   */
+  chooseRowSize(size: RowSizeChoice) {
+    if (!this.layoutTarget()) return
+    this.finishEditing()
+    const frame = this.layoutTarget()
+    if (!frame || arrangedLayoutOf(frame) !== 'rows') return
+    const stored = size === 'medium' ? undefined : size
+    if (frameRowSizeOf(frame) === stored) return
+    setFrameRowSize(frame, stored)
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  private frameLayoutInfo(frame: FabricObject): FrameLayoutInfo {
+    const columns = frameColumnsOf(frame) ?? DEFAULT_COLUMNS
+    const rect = layoutFrameOf(frame)
+    const fits = rect !== null && shownColumns(rect.width, columns + 1) === columns + 1
+    return { layout: frameLayoutOf(frame) ?? null, columns, canFewer: columns > MIN_COLUMNS, canMore: columns < MAX_COLUMNS && fits, ...(arrangedLayoutOf(frame) === 'rows' && { rowSize: frameRowSizeOf(frame) ?? 'medium' }) }
   }
 
   /** The first caption in back-to-front order is the one that claims the image. */
@@ -1051,6 +1763,10 @@ export class Editor {
     if (captions.length === 0) return
     const images = new Map(objects.filter(isImage).map((image) => [idOf(image), image]))
     const recorded = editedCaption ? undefined : new Map(this.history.current.objects.map((record) => [record.id, record]))
+    // Rule Y49, point 4: whether a picture was in a layout frame in the step recorded; a caption whose
+    // picture went in or out (layout turned on or off changes no record of the pair) is placed again.
+    const recordedFrames = editedCaption ? undefined : new Map(this.history.current.frames.map((f) => [f.id, f]))
+    const wasArranged = (rec: Scene['objects'][number] | undefined) => rec?.frameId !== undefined && arrangedLayout(recordedFrames?.get(rec.frameId)?.layout) !== undefined
     const groups = new Set<ActiveSelection>()
     let changed = false
     for (const caption of captions) {
@@ -1067,7 +1783,7 @@ export class Editor {
       const parent = toRecord(image)
       if (rec?.type !== 'text' || parent?.type !== 'image') continue
       // A newly attached caption differs by its attachment fields, or has no prior record.
-      if (recorded && valuesEqual(rec, recorded.get(rec.id)) && valuesEqual(parent, recorded.get(parent.id))) continue
+      if (recorded && valuesEqual(rec, recorded.get(rec.id)) && valuesEqual(parent, recorded.get(parent.id)) && wasArranged(recorded.get(parent.id)) === this.inArrangedFrame(image)) continue
       if (this.positionCaption(caption, image, rec, parent)) {
         changed = true
         if (caption.group instanceof ActiveSelection) groups.add(caption.group)
@@ -1081,15 +1797,28 @@ export class Editor {
     const bounds = captionImageBounds(parent, imageSizeOf(image))
     const side = captionSideOf(caption)
     const scale = caption.getObjectScaling()
-    const box = { width: rec.width, height: caption.height * scale.y, fontSize: rec.fontSize }
-    let placement = captionPlacement(bounds, side, box, rec.captionPosition)
+    // Rule R4: a caption that is a tile of a Rows frame is drawn `scale` times its own size, its gap too; the
+    // frame gives it its wrap width (`FrameArranger.rowsTile`), so it is only placed here.
+    const tile = rec.scale
+    const box = { width: rec.width * (tile ?? 1), height: caption.height * scale.y, fontSize: rec.fontSize, ...(tile !== undefined && { scale: tile }) }
+    // Rule Y49: while its picture is in a layout frame a caption sits square to it, as one with no snapped
+    // place does; the snapped place stays stored and is used again once the picture leaves the frame.
+    const position = this.inArrangedFrame(image) ? undefined : rec.captionPosition
+    let placement = captionPlacement(bounds, side, box, position)
+    if (tile !== undefined) {
+      if (rec.angle === 0 && rec.left === placement.left && rec.top === placement.top) return false
+      if (rec.angle !== 0) caption.set({ angle: -(caption.group?.getTotalAngle() ?? 0) })
+      caption.setXY(new FabricPoint(placement.left, placement.top))
+      caption.setCoords()
+      return true
+    }
     // A single grapheme may require more room than the image. The text box has already
     // measured it using the actual styles. Rewrap before placing a caption above an image.
     const width = Math.max(placement.width / scale.x, this.text.minWidthOf(caption))
     const resized = roundPositive(width * scale.x) !== rec.width
     if (resized) {
       this.text.setWrapWidth(caption, width)
-      placement = captionPlacement(bounds, side, { ...box, width: caption.width * scale.x, height: caption.height * scale.y }, rec.captionPosition)
+      placement = captionPlacement(bounds, side, { ...box, width: caption.width * scale.x, height: caption.height * scale.y }, position)
     }
     if (!resized && rec.angle === 0 && rec.left === placement.left && rec.top === placement.top) return false
     if (rec.angle !== 0) caption.set({ angle: -(caption.group?.getTotalAngle() ?? 0) })
@@ -1168,9 +1897,42 @@ export class Editor {
     return out
   }
 
-  /** Rule O4: content that has just been created belongs to the front-most frame its centre is inside. */
-  private ownerForNew(obj: FabricObject): string | undefined {
-    return ownerAfterManipulation(undefined, centerOf(obj), this.frameRecords(), NO_FRAMES)
+  /**
+   * Rule O4: content that has just been created belongs to the front-most frame its centre is inside,
+   * a layout frame judged by its reach (rule Y13) as it stands (`standing`, taken before the content was added).
+   */
+  private ownerForNew(obj: FabricObject, standing: ReadonlyMap<string, Standing> = this.arranger.standingAll()): string | undefined {
+    return ownerAfterManipulation(undefined, centerOf(obj), this.framesByReach(this.frameRecords(), standing), NO_FRAMES)
+  }
+
+  /**
+   * The front-most frame at a point, when it is a layout frame (judged by its reach as it stands);
+   * undefined when that frame is any other or there is none.
+   */
+  private layoutFrameAt(point: Point, standing: ReadonlyMap<string, Standing>): string | undefined {
+    const frames = this.framesByReach(this.frameRecords(), standing)
+    const front = ownerAfterManipulation(undefined, point, frames, NO_FRAMES)
+    return front !== undefined && standing.has(front) ? front : undefined
+  }
+
+  /**
+   * The owner after a change that is not a drag (a crop, Fit image): a card of a layout frame keeps it,
+   * since only a drag takes a card out (rules Y13, Y25, decision 2); anything else by rule O1 on its
+   * centre, a layout frame judged by its reach.
+   */
+  private ownerAfterEdit(obj: FabricObject): string | undefined {
+    if (this.arranger.layoutFrameOfItem(obj)) return ownerOf(obj)
+    return ownerAfterManipulation(ownerOf(obj), centerOf(obj), this.framesByReach(this.frameRecords(), this.arranger.standingAll()), NO_FRAMES)
+  }
+
+  /** Every frame as ownership judges it now: a layout frame by its reach as it stands (rule Y13). */
+  private ownerFrames(): FrameRecord[] {
+    return this.framesByReach(this.frameRecords(), this.arranger.standingAll())
+  }
+
+  /** Decision 5: whether a selection holds a card of a frame that keeps it arranged. */
+  private holdsLayoutCard(objs: readonly FabricObject[]): boolean {
+    return objs.some((o) => this.arranger.layoutFrameOfItem(o) !== undefined)
   }
 
   /** Canvas ids split into the two z-bands, each back to front. */
@@ -1216,6 +1978,7 @@ export class Editor {
         textBlocks: null,
         textLinks: null,
         note: null,
+        frameLayout: null,
         wire: {
           id: wire.id,
           fromFrameId: wire.fromFrameId,
@@ -1270,7 +2033,8 @@ export class Editor {
         backward: !locked && canReorderLayered(order, ids, 'backward'),
         back: !locked && canReorderLayered(order, ids, 'back'),
       },
-      layout: layoutItems.length < 2 ? null : { spaceX: layoutOffsets(bounds, 'space-x') !== null, spaceY: layoutOffsets(bounds, 'space-y') !== null },
+      // Decision 5: align and distribute are off for a selection that holds a card of a layout frame.
+      layout: layoutItems.length < 2 || this.holdsLayoutCard(objs) ? null : { spaceX: layoutOffsets(bounds, 'space-x') !== null, spaceY: layoutOffsets(bounds, 'space-y') !== null },
       image: isImage(single) ? this.imageInfo(single, locked) : null,
       caption: {
         edit: isImage(single) ? (attached ? 'edit' : 'add') : null,
@@ -1289,6 +2053,7 @@ export class Editor {
       textLinks: this.text.isText(single) && textDataOf(single)?.noteFile === undefined ? this.text.linkInfo(single) : null,
       wire: null,
       frameWires,
+      frameLayout: frame ? this.frameLayoutInfo(frame) : null,
       note: this.noteSelection(single, locked),
     }
   }
@@ -1326,6 +2091,7 @@ export class Editor {
   }
 
   private syncState() {
+    this.applyLayoutHandles()
     const active = this.canvas.getActiveObject()
     const wasEditing = this.state.editingText
     const wasCropping = this.state.cropping
@@ -1351,6 +2117,8 @@ export class Editor {
     if (((wasEditing && !editingText) || (wasCropping && !cropping)) && this.stagedImports.length > 0 && !this.gesture && !this.isPasteEditBlocked()) {
       this.queueIdle()
     }
+    // T31, T32: the rows follow the board, once nothing is in the middle of happening.
+    this.pending?.refresh()
   }
 
   // ---- canvas events -----------------------------------------------------------
@@ -1370,7 +2138,7 @@ export class Editor {
       return
     }
     const rect = this.host.getBoundingClientRect()
-    this.feedback.showDrop(screenToScene(this.getViewport(), { x: at.clientX - rect.left, y: at.clientY - rect.top }), this.frameRecords())
+    this.feedback.showDrop(screenToScene(this.getViewport(), { x: at.clientX - rect.left, y: at.clientY - rect.top }), this.ownerFrames())
     this.canvas.requestRenderAll()
   }
 
@@ -1442,8 +2210,20 @@ export class Editor {
       // Caret and text-selection presses inside an editing textbox stay on the text path.
       if (this.text.isEditing(target)) return
       this.clearFeedback()
-      const g: Gesture = { id: ++this.gestureSeq, kind: 'transform', base: this.snapshot(), transform }
+      // Rule L1: every layout frame as it stands now, against which a drop and its reach are judged.
+      const g: Gesture = { id: ++this.gestureSeq, kind: 'transform', base: this.snapshot(), transform, standing: this.arranger.standingAll() }
       if (transform.action === 'drag') g.carry = this.collectFollowers(target)
+      else {
+        // Rules H1 to H3: a card's side handle in a Masonry or Grid frame only reports the pointer. Fabric
+        // neither scales nor re-wraps the card; it fires the event its own handle would, and the frame is
+        // drawn as letting go would leave it.
+        const span = this.spanPullOf(target, transform.corner, g.standing!)
+        if (span) {
+          g.span = span
+          const report: TransformActionHandler = () => true
+          transform.actionHandler = controlsUtils.wrapWithFireEvent(isImage(target) ? 'scaling' : 'resizing', report)
+        }
+      }
       this.gesture = g
       if (transform.action === 'drag') this.feedback.edgePan.start(transform)
     })
@@ -1451,16 +2231,18 @@ export class Editor {
     let lastSnapMove: Event | undefined
     const previewTransform = ({ e, transform }: { e: Event; transform: Transform }) => {
       const g = this.gesture
-      if (g?.kind !== 'transform' || g.transform !== transform || !(e instanceof MouseEvent)) return
-      const prefs = this.getPrefs()
-      if (prefs.captionSnap && transform.action === 'drag') {
-        lastSnapMove = e
-        const { target } = transform
-        this.feedback.captionSnap = this.state.tool === 'select' && !suppressesSnap(e)
-          ? this.text.findCaptionSnap(target, c.getObjects(), c.getZoom(), this.feedback.captionSnap)
-          : null
+      if (g?.kind !== 'transform' || g.transform !== transform) return
+      if (g.span) {
+        this.pullSpan(g, g.span, e as TPointerEvent)
+        return
       }
-      if (prefs.feedback) this.feedback.updateTransform(g.base, transform, c.getObjects(), g.carry?.followers ?? [], () => sceneEqual(this.snapshot(), g.base))
+      if (!(e instanceof MouseEvent)) return
+      const prefs = this.getPrefs()
+      if (transform.action === 'drag') {
+        lastSnapMove = e
+        this.previewDrag(g, transform, e)
+      }
+      if (prefs.feedback) this.feedback.updateTransform(g.base, transform, c.getObjects(), g.carry?.followers ?? [], () => sceneEqual(this.snapshot(), g.base), reachesOf(g.standing))
     }
     // Unselected frame members and captions follow by the same delta.
     c.on('object:moving', (event) => {
@@ -1471,7 +2253,7 @@ export class Editor {
     })
     const previewResize = (event: { e: Event; transform: Transform }) => {
       const image = event.transform.target
-      if (this.gesture?.transform === event.transform && isImage(image)) {
+      if (this.gesture?.transform === event.transform && isImage(image) && !this.gesture.span) {
         const caption = this.captionFor(image)
         const record = caption && toRecord(caption)
         const parent = toRecord(image)
@@ -1543,6 +2325,10 @@ export class Editor {
         if (transform !== undefined && transform === g.transform && g.kind === 'transform') {
           const snap = this.feedback.captionSnap
           if (snap && this.getPrefs().captionSnap && e && !suppressesSnap(e)) g.captionSnap = snap
+          if (e && typeof (e as MouseEvent).clientX === 'number') {
+            const at = this.canvas.getScenePoint(e)
+            g.release = { x: at.x, y: at.y }
+          }
           g.kind = 'settling'
           const id = g.id
           queueMicrotask(() => this.settle(id))
@@ -1593,6 +2379,7 @@ export class Editor {
       if (ctx !== c.getContext()) return
       this.renderLabels()
       this.renderNoteBadges()
+      this.renderPending() // T38: the marks follow pan and zoom in the same frame
       this.feedback.draw(ctx, c.getObjects(), c.viewportTransform)
       const s = this.crop
       if (!s) return
@@ -1787,15 +2574,42 @@ export class Editor {
 
   /** A performed transform: followers, the scale limit with folding and baking, then ownership. */
   private settleTransform(g: Gesture, transform: Transform) {
+    if (g.span) return this.settleSpan(g, g.span) // rule H6: a side handle sets a span, and nothing else
+    // Rules D2, D5: the frames go back as they stood and the release arranges them where the preview drew them.
+    this.showLayoutPreview(g, null)
     const target = transform.target
     // Taken before anything is dissolved: these objects are "the transformed set".
     const members = target instanceof ActiveSelection ? target.getObjects().slice() : [target]
     if (g.carry) this.placeFollowers(g.carry, target)
     this.settleScale(g.base, transform, members)
+    if (isScaleAction(transform)) this.keepLayoutCards(g, members)
     if (g.captionSnap && this.getPrefs().captionSnap && this.text.isText(target)) {
       members[0] = this.attachSnappedCaption(target, g.captionSnap)
     } else this.detachTransformedCaptions(g.base, members)
-    this.applyOwnership(g.base, members)
+    this.applyOwnership(g.base, members, g.standing, transform.action === 'drag' ? (g.release ?? centerOf(target)) : undefined)
+  }
+
+  /**
+   * Rules Y30, Y21: a scaled selection leaves the cards of layout frames in it (and their captions) as
+   * they were: letter size, fixed height, crop, shape and place. The frame then puts them where they go;
+   * loose things in the selection keep their new size.
+   */
+  private keepLayoutCards(g: Gesture, members: readonly FabricObject[]) {
+    const before = new Map(g.base.objects.map((rec) => [rec.id, rec]))
+    const kept = members.filter((m) => {
+      const rec = isFrame(m) ? undefined : before.get(idOf(m) ?? '')
+      return rec?.frameId !== undefined && g.standing?.has(rec.frameId) === true
+    })
+    if (kept.length === 0) return
+    const active = this.canvas.getActiveObject()
+    const regroup = active instanceof ActiveSelection ? active.getObjects().slice() : null
+    const epoch = this.selectionEpoch
+    if (regroup) this.canvas.discardActiveObject() // members take their absolute places first
+    for (const m of kept) this.restoreCard(m, before.get(idOf(m) ?? '')!)
+    if (regroup) {
+      this.selectByIds(regroup)
+      this.selectionEpoch = epoch
+    }
   }
 
   private attachSnappedCaption(text: FabricObject, snap: CaptionSnapPreview): FabricObject {
@@ -1874,18 +2688,28 @@ export class Editor {
    *    (and that were not transformed with it) become loose. They are never transferred.
    * A frame never gains a member by being moved, resized or drawn. Followers and
    * everything stationary keep their owner.
+   *
+   * A layout frame (Slice 8) is judged by its reach as it stood when the gesture began (`standing`,
+   * rules Y13, L1), never releases a member a resize leaves outside it (Y27), and a drag let go at
+   * `drop` puts what it dragged in at its place there (Y23, Y26). An item that changes frame loses its
+   * `span` and `column` (Y44).
    */
-  private applyOwnership(base: Scene, members: readonly FabricObject[]) {
+  private applyOwnership(base: Scene, members: readonly FabricObject[], standing: ReadonlyMap<string, Standing> = this.arranger.standingAll(), drop?: Point) {
     const now = this.snapshot()
     if (sceneEqual(now, base)) return
     const transformed = new Set(members)
     const coTransformed = new Set<string>()
     for (const m of members) if (isFrame(m)) coTransformed.add(idOf(m) ?? '')
 
+    const frames = this.framesByReach(now.frames, standing, coTransformed)
+    const owners = new Map(base.objects.map((rec) => [rec.id, rec.frameId]))
     for (const m of members) {
-      if (!isFrame(m) && !captionOf(m)) setOwner(m, ownerAfterManipulation(ownerOf(m), centerOf(m), now.frames, coTransformed))
+      if (isFrame(m) || captionOf(m)) continue
+      setOwner(m, ownerAfterManipulation(ownerOf(m), centerOf(m), frames, coTransformed))
+      if (ownerOf(m) !== owners.get(idOf(m) ?? '')) setItemLayout(m, { span: undefined, column: undefined })
     }
     for (const id of coTransformed) {
+      if (standing.has(id)) continue // Y27: a layout frame keeps every member, whatever a resize leaves outside it
       const before = base.frames.find((f) => f.id === id)
       const after = now.frames.find((f) => f.id === id)
       if (!before || !after || (before.width === after.width && before.height === after.height)) continue
@@ -1893,6 +2717,7 @@ export class Editor {
       const released = new Set(membersToRelease(after, rest.map((o) => ({ id: idOf(o) ?? '', centre: centerOf(o) }))))
       for (const o of rest) if (released.has(idOf(o) ?? '')) setOwner(o, undefined)
     }
+    if (drop) this.dropIntoLayouts(base, members, standing, drop, coTransformed)
   }
 
   /**
@@ -2008,6 +2833,8 @@ export class Editor {
     }
     this.applyRecords(g.base)
     this.gesture = null // also invalidates a queued settlement
+    // Rule Y48, point 5: then layout frames are arranged, as after Undo (a note that grew meanwhile pushes the cards under it).
+    if (this.rearrangeLaidOut()) this.autosaver.markDirty()
     this.syncState()
     return true
   }
@@ -2038,10 +2865,10 @@ export class Editor {
     }
     this.stagedImports = waiting
     for (const batch of ready) {
-      this.applyImport(
-        batch.records,
-        batch.fromPaste ? { fromPaste: true, preserveSelection: batch.selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() } : undefined,
-      )
+      this.applyImport(batch.records, {
+        ...(batch.fromPaste && { fromPaste: true, preserveSelection: batch.selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() }),
+        ...(batch.point && { point: batch.point }),
+      })
     }
     // In the order they were requested, so the latest request for an image is the one left showing.
     for (const job of this.stagedReplacements.splice(0).sort((a, b) => a.seq - b.seq)) this.applyReplace(job)
@@ -2308,8 +3135,12 @@ export class Editor {
     ro.observe(this.host)
     this.cleanups.push(() => ro.disconnect())
 
-    const onKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e)
+    const onKeyDown = (e: KeyboardEvent) => {
+      this.updateSnapModifier(e)
+      this.handleKeyDown(e)
+    }
     const onKeyUp = (e: KeyboardEvent) => {
+      this.updateSnapModifier(e)
       this.text.onKeyUp() // what the key typed has arrived by now, if it typed anything
       if (e.code === 'Space' && this.spaceHeld) {
         this.spaceHeld = false
@@ -2441,12 +3272,35 @@ export class Editor {
     e.preventDefault()
     e.stopPropagation()
     const left = this.text.editedTarget()
+    // Rule Y47.8: ending the first edit of a new text started in a layout frame can join it there, which moves
+    // cards. What was under the pointer is found before anything moves, and the press goes to that.
+    const point = this.canvas.getScenePoint(e)
+    const joins = left !== null && this.joining?.obj === left
+    const pressed = joins ? this.pressTargetAt(point) : undefined
     this.finishEditing()
     if (this.text.editedTarget()) return // the edit could not end: nothing else happens
     // Fabric hides an edited text's handles for the whole edit, the press that ends it included:
     // that press never grabs a handle of the text it leaves (they come back once Fabric has taken it).
     const controls = left?.hasControls === true
     if (left && controls) left.hasControls = false
+    // Rule Y47.8: what was pressed has moved from under the pointer: it is selected, and nothing is dragged.
+    if (joins && pressed && this.canvas.searchPossibleTargets([pressed], point).target !== pressed) {
+      if (left && controls) left.hasControls = true
+      this.canvas.discardActiveObject()
+      if (pressed.selectable && this.editable) this.selectByIds([pressed])
+      this.canvas.requestRenderAll()
+      this.syncSelection()
+      return
+    }
+    // Rule Y47.8: whatever joining put in front of what was pressed (or under a press on nothing) takes no
+    // part in this press, so the canvas is given it as it would have been before the join.
+    const passed: FabricObject[] = []
+    if (joins) {
+      for (let found = this.pressTargetAt(point); found && found !== pressed && passed.length < 64; found = this.pressTargetAt(point)) {
+        passed.push(found)
+        found.evented = false
+      }
+    }
     const { clientX, clientY, screenX, screenY, button, buttons, shiftKey, ctrlKey, altKey, metaKey, detail } = e
     try {
       this.canvas.upperCanvasEl.dispatchEvent(
@@ -2454,7 +3308,13 @@ export class Editor {
       )
     } finally {
       if (left && controls) left.hasControls = true
+      for (const o of passed) o.evented = true
     }
+  }
+
+  /** What a press at a scene point lands on among the board's objects (a frame by its label or outline), the selection given no priority. */
+  private pressTargetAt(point: FabricPoint): FabricObject | undefined {
+    return this.canvas.searchPossibleTargets(this.canvas.getObjects(), point).target
   }
 
   /**
@@ -2777,7 +3637,7 @@ export class Editor {
       img.set({ left: at.left, top: at.top })
       img.setCoords()
       // A crop changes the image's box, so it counts as resizing it.
-      setOwner(img, ownerAfterManipulation(ownerOf(img), centerOf(img), this.frameRecords(), NO_FRAMES))
+      setOwner(img, this.ownerAfterEdit(img))
     }
     this.applyToolState()
     // The element keeps the last resize or move cursor until Fabric next sets one (on a mouse move): reset it now.
@@ -2876,7 +3736,7 @@ export class Editor {
     setImageCrop(img, out.crop)
     img.set({ left: out.left, top: out.top, scaleX: out.scaleX, scaleY: out.scaleY })
     img.setCoords()
-    if (decidesOwner) setOwner(img, ownerAfterManipulation(ownerOf(img), centerOf(img), this.frameRecords(), NO_FRAMES))
+    if (decidesOwner) setOwner(img, this.ownerAfterEdit(img))
     this.canvas.requestRenderAll()
     this.commit()
   }
@@ -3126,10 +3986,18 @@ export class Editor {
     }
     const obj = this.build(rec, () => undefined)
     if (!this.text.isText(obj)) return
+    // Slice 8: layout frames as they stand before the text arrives (rules Y24, Y42).
+    const standing = this.arranger.standingAll()
     this.canvas.add(obj)
     // Owner first, in the same step that adds it: typing is saved as it happens, so no
     // save may ever see this text without its owner. (Touches no history.)
-    setOwner(obj, this.ownerForNew(obj))
+    // Rule Y47: a text placed by the Text tool inside a layout frame (judged at the press, Y42), or one
+    // whose box lands in a layout frame, belongs to no frame while its first edit is open: it is drawn
+    // over the cards as on the open canvas, and joins that frame when the edit ends with words in it.
+    const pressed = anchor === 'top-left' ? this.layoutFrameAt(drag ? { x: drag.left, y: drag.top } : at, standing) : undefined
+    const owner = pressed ?? this.ownerForNew(obj, standing)
+    if (owner !== undefined && standing.has(owner)) this.joining = { obj, frameId: owner, ...(anchor === 'top-left' && { point: at }) }
+    else setOwner(obj, owner)
     this.canvas.setActiveObject(obj)
     this.text.startEditing(obj)
     this.canvas.requestRenderAll()
@@ -3189,7 +4057,7 @@ export class Editor {
     if (this.disposed) return
 
     if (prepared.length > 0) {
-      const batch: StagedImport = { records: prepared, fromPaste, selectionEpoch }
+      const batch: StagedImport = { records: prepared, fromPaste, selectionEpoch, ...(at && { point: center }) }
       if (!this.editable) {
         // The board became read-only while the files were being read.
         this.stagedImports.push(batch)
@@ -3197,10 +4065,10 @@ export class Editor {
       } else if (this.busy || (fromPaste && this.isPasteEditBlocked())) {
         this.stagedImports.push(batch) // applied by idle() once the gesture, edit or crop has settled
       } else {
-        this.applyImport(
-          batch.records,
-          fromPaste ? { fromPaste: true, preserveSelection: selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() } : undefined,
-        )
+        this.applyImport(batch.records, {
+          ...(fromPaste && { fromPaste: true, preserveSelection: selectionEpoch !== this.selectionEpoch || this.hasEditableFocus() }),
+          ...(batch.point && { point: batch.point }),
+        })
       }
     }
     const problems: string[] = []
@@ -3236,7 +4104,7 @@ export class Editor {
   }
 
   /** Adds one imported batch as its own history step. Never called from a Fabric callback. */
-  private applyImport(records: readonly ImageRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean } = {}) {
+  private applyImport(records: readonly ImageRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean; point?: Point } = {}) {
     if (!this.editable || this.busy) return
     if (opts.fromPaste) {
       if (this.isPasteEditBlocked()) return
@@ -3244,16 +4112,22 @@ export class Editor {
       this.finishEditing() // first, so that text being typed is committed as its own step
     }
     const added: FabricObject[] = []
+    // Slice 8: layout frames as they stand before the images arrive (rules Y24, Y43).
+    const standing = this.arranger.standingAll()
+    const arrivals = new Map<string, FabricObject[]>()
     for (const rec of records) {
       const obj = this.build(rec, (id) => this.assets.get(id))
       if (!obj) continue
       this.canvas.add(obj)
-      const owner = this.ownerForNew(obj)
+      const owner = this.ownerForNew(obj, standing)
       setOwner(obj, owner) // same synchronous step as the add and the commit
       this.namePastedImage(rec.assetId, owner)
       added.push(obj)
+      if (owner !== undefined && standing.has(owner)) arrivals.set(owner, [...(arrivals.get(owner) ?? []), obj])
     }
     if (added.length === 0) return
+    // Y43: dropped or pasted at a point, they go in at the place there; otherwise after the rest (M9).
+    for (const [frameId, arrived] of arrivals) this.placeArrivals(frameId, arrived, standing.get(frameId)!, opts.point)
     if (!opts.preserveSelection) {
       const epoch = this.selectionEpoch
       this.canvas.discardActiveObject()
@@ -4011,7 +4885,18 @@ export class Editor {
       if (hit.length === 0) break
       box.left = Math.max(...hit.map((f) => f.left + f.width)) + EMPTY_COPY_GAP
     }
-    const obj = this.buildFrame({ id: newId(), name: copyName(source.name), left: round(box.left), top: round(box.top), width: source.width, height: source.height })
+    // Rule Y45: an empty copy keeps the layout and its columns.
+    const obj = this.buildFrame({
+      id: newId(),
+      name: copyName(source.name),
+      left: round(box.left),
+      top: round(box.top),
+      width: source.width,
+      height: source.height,
+      ...(source.layout !== undefined && { layout: source.layout }),
+      ...(source.columns !== undefined && { columns: source.columns }),
+      ...(source.rowSize !== undefined && { rowSize: source.rowSize }),
+    })
     this.canvas.insertAt(frames.length, obj)
     this.canvas.discardActiveObject()
     this.canvas.setActiveObject(obj)
@@ -4037,14 +4922,15 @@ export class Editor {
 
   /**
    * The part of the canvas a person can see: between the panels that float over its sides (the
-   * toolbar at the left, the inspector and the layer list at the right), the canvas's whole height.
+   * toolbar at the left, the inspector, the layer list and the proposals panel at the right), the
+   * canvas's whole height.
    */
   private clearPart(): ClearPart {
     const height = this.canvas.getHeight()
     const host = this.host.getBoundingClientRect()
     let left = 0
     let right = this.canvas.getWidth()
-    for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers')) {
+    for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers, .floating.proposals')) {
       const r = panel.getBoundingClientRect()
       if (r.width === 0 || r.height === 0) continue
       if (r.left + r.width / 2 < host.left + host.width / 2) left = Math.max(left, r.right - host.left)
@@ -4071,16 +4957,30 @@ export class Editor {
     const obj = find()
     if (!obj) return false
     this.scene.syncAllCards({ keepWidth: true }) // text proxies are their cards' current size; changes no record
-    const frame = toFrameRecord(obj)
-    let box: Rect
-    if (frame) box = { left: frame.left, top: frame.top, right: frame.left + frame.width, bottom: frame.top + frame.height }
-    else {
-      const xs = obj.getCoords().map((p) => p.x)
-      const ys = obj.getCoords().map((p) => p.y)
-      box = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
-    }
-    this.setViewport(revealViewport(box, this.getViewport(), this.clearPart()))
+    this.setViewport(revealViewport(this.boxOfItem(obj), this.getViewport(), this.clearPart()))
     return true
+  }
+
+  /** A frame's box, or the upright box round an item as it is drawn, in scene units. */
+  private boxOfItem(obj: FabricObject): Rect {
+    const frame = toFrameRecord(obj)
+    if (frame) return { left: frame.left, top: frame.top, right: frame.left + frame.width, bottom: frame.top + frame.height }
+    const xs = obj.getCoords().map((p) => p.x)
+    const ys = obj.getCoords().map((p) => p.y)
+    return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
+  }
+
+  /**
+   * When `box` (scene units) is not wholly inside the part of the canvas a person can see, moves the view where
+   * a board opened at an item's address puts it (`revealViewport`), a move of the view remembered as a pan is.
+   */
+  private revealBox(box: Rect) {
+    const vp = this.getViewport()
+    const clear = this.clearPart()
+    const [left, top] = [box.left * vp.zoom + vp.panX, box.top * vp.zoom + vp.panY]
+    const [right, bottom] = [box.right * vp.zoom + vp.panX, box.bottom * vp.zoom + vp.panY]
+    const inView = left >= clear.left && top >= 0 && right <= clear.right && bottom <= clear.height
+    if (!inView) this.setViewport(revealViewport(box, vp, clear))
   }
 
   /** Duplicates selected objects and the contents of selected frames as one undo step. */
@@ -4120,10 +5020,12 @@ export class Editor {
    * the board before (Duplicate: from its source's owner; a paste: as newly created). False when
    * nothing was added.
    */
-  private addCopies(source: { scene: Scene; selected: ReadonlySet<string> }, place: { dx: number; dy: number } | { at: Point }): boolean {
+  private addCopies(source: { scene: Scene; selected: ReadonlySet<string> }, place: { dx: number; dy: number } | { at: Point; pointed?: boolean }): boolean {
     const { scene, selected } = source
     const board = this.snapshot()
     const pasting = 'at' in place
+    // Slice 8: layout frames as they stand, before anything is added (rules Y24, Y43, M9).
+    const standing = this.arranger.standingAll()
     const copiedOwners = new Map<string, string>()
     // A copy is named "… copy", except a pasted frame whose name no frame on the board has: cut then
     // paste is a move, and the frame keeps its name.
@@ -4180,10 +5082,30 @@ export class Editor {
       if (content.length) this.canvas.add(...content)
       const { dx, dy } = pasting ? this.pasteOffset(added, place.at, board) : place
       for (const obj of added) this.placeObject(obj, round(obj.left + dx), round(obj.top + dy))
+      const byReach = this.framesByReach(board.frames, standing)
+      const arrivals = new Map<string, FabricObject[]>()
       for (const { obj, source: rec, copiedOwner } of owners) {
         if (captionOf(obj)) continue // a caption takes its image's owner
-        setOwner(obj, copiedOwner ?? ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), board.frames, NO_FRAMES))
+        if (copiedOwner !== undefined) {
+          setOwner(obj, copiedOwner)
+          continue
+        }
+        // M9: a duplicate of a card of a layout frame stays in it, straight after its source, keeping its column.
+        if (!pasting && rec.frameId !== undefined && standing.has(rec.frameId)) {
+          setOwner(obj, rec.frameId)
+          const original = this.canvas.getObjects().find((o) => idOf(o) === rec.id)
+          if (original) this.canvas.moveObjectTo(obj, this.canvas.getObjects().indexOf(original) + 1)
+          continue
+        }
+        setOwner(obj, ownerAfterManipulation(pasting ? undefined : rec.frameId, centerOf(obj), byReach, NO_FRAMES))
+        // Y44: a copy that does not stay where its source was takes no span or column with it.
+        const owner = ownerOf(obj)
+        if (owner !== rec.frameId || pasting) setItemLayout(obj, { span: undefined, column: undefined })
+        if (owner !== undefined && standing.has(owner)) arrivals.set(owner, [...(arrivals.get(owner) ?? []), obj])
       }
+      // Y43: a paste at the pointer lands at that point; anything else that arrives in a layout frame is dealt (M9).
+      const pointed = pasting && place.pointed === true ? place.at : undefined
+      for (const [frameId, arrived] of arrivals) this.placeArrivals(frameId, this.canvas.getObjects().filter((o) => arrived.includes(o)), standing.get(frameId)!, pointed)
       if (scene.wires?.length) {
         for (const w of scene.wires) {
           const fromFrameId = copiedOwners.get(w.fromFrameId)
@@ -4246,12 +5168,25 @@ export class Editor {
    * when the event comes from a field or from a panel that keeps its own clipboard (the Frame tour,
    * an open Jump or Board map panel: `data-clipboard="own"`), before the board has loaded, on a
    * read-only board, while a gesture is unsettled or while cropping: then the board does nothing,
-   * reads nothing and prevents nothing.
+   * reads nothing and prevents nothing. A panel marked `data-clipboard="selection"` (the Proposals panel,
+   * T66) keeps a copy or a cut only while the page's selection holds words and lies inside it; a paste
+   * there is always the board's.
    */
   private ownsClipboardEvent(e: ClipboardEvent): boolean {
     if (!this.editable || this.busy || this.crop || this.state.editingText || this.text.editedTarget()) return false
     if (isEditableTarget(e.target)) return false
-    return !(e.target instanceof Element && e.target.closest('[data-clipboard="own"]'))
+    if (!(e.target instanceof Element)) return true
+    if (e.target.closest('[data-clipboard="own"]')) return false
+    const panel = e.type === 'paste' ? null : e.target.closest('[data-clipboard="selection"]')
+    return !(panel && this.wordsSelectedIn(panel))
+  }
+
+  /** The page's selection holds words, all inside `el`. */
+  private wordsSelectedIn(el: Element): boolean {
+    const sel = this.host.ownerDocument.getSelection()
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || sel.toString() === '') return false
+    for (let i = 0; i < sel.rangeCount; i++) if (!el.contains(sel.getRangeAt(i).commonAncestorContainer)) return false
+    return true
   }
 
   /**
@@ -4325,7 +5260,7 @@ export class Editor {
       this.notify('error', 'Text was not pasted: it could not be added to the board.')
       return false
     }
-    const added = this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at })
+    const added = this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at, pointed: this.pointer !== null })
     if (!added) this.notify('error', 'Text was not pasted: it could not be added to the board.')
     return added
   }
@@ -4349,7 +5284,7 @@ export class Editor {
       if (this.keyRepeating) return
       const read = decodeBoardClipboard(raw)
       if (!read) return
-      this.copyingNotes(() => this.addCopies(read, { at: this.pasteTargetPoint() }))
+      this.copyingNotes(() => this.addCopies(read, { at: this.pasteTargetPoint(), pointed: this.pointer !== null }))
       return
     }
     const images = clipboardImageFiles(data)
@@ -4390,7 +5325,9 @@ export class Editor {
   /** Translates each selected object independently, leaving its shape and stacking alone. */
   layoutSelection(op: Layout) {
     if (!this.editable || this.busy || this.selectionLocked() || this.canvas.getActiveObjects().length < 2) return
+    if (this.holdsLayoutCard(this.canvas.getActiveObjects())) return // decision 5
     this.finishEditing()
+    const standing = this.arranger.standingAll()
     const selected = new Set(this.canvas.getActiveObjects())
     const all = this.canvas.getObjects()
     const members = this.layoutItems(all.filter((o) => selected.has(o))) // stable distribution order for tied bounds
@@ -4416,7 +5353,7 @@ export class Editor {
     }
     const moved = [...moves.keys()]
     this.detachTransformedCaptions(base, moved)
-    this.applyOwnership(base, moved)
+    this.applyOwnership(base, moved, standing)
     this.selectByIds([...selected])
     this.canvas.requestRenderAll()
     this.commit()
@@ -4550,6 +5487,10 @@ export class Editor {
 
   private restoreHistory(scene: Scene) {
     this.applyRecords(scene)
+    // Rule Y48: layout frames are arranged again, with no step of their own. Every step is recorded
+    // arranged (Y20) and arranging twice changes nothing (Y14), so this moves something only when what
+    // is not in the history changed since: a note's words (N1) or a font loaded since.
+    this.rearrangeLaidOut()
     this.autosaver.markDirty()
     if (this.state.notice?.undo) this.setState({ notice: null })
     this.notes?.cardsChanged('history')
@@ -4784,8 +5725,8 @@ export class Editor {
     return { left: a.x, top: a.y, right: b.x, bottom: b.y }
   }
 
-  /** Every frame and card on the canvas with its upright box in the scene, back to front. */
-  private liveItems() {
+  /** Every frame and card on the canvas with its upright box in the scene, back to front, as drawn (rule D6). */
+  private liveItems(): RegionItem[] {
     return this.canvas.getObjects().flatMap((obj) => {
       const id = idOf(obj)
       if (id === undefined || this.text.isBlank(obj)) return []
@@ -4856,6 +5797,8 @@ export class Editor {
         const obj = this.objectById(id)
         const td = obj && textDataOf(obj)
         if (obj && td) this.text.showContent(obj, contentOfBlocks(blocks, td))
+        // Rules Y20, Y21: the cards after it follow, on screen and in what is saved, with no step of their own.
+        if (obj && this.arranger.layoutFrameOfItem(obj)) queueMicrotask(() => this.rearrangeLaidOut())
       },
       mergeIntoEdit: (id, blocks) => {
         const obj = this.objectById(id)
@@ -4879,6 +5822,185 @@ export class Editor {
     })
   }
 
+  // ---- proposals (agent canvas Slice 7, Step 7c: A20 to A27, A36 to A38, T29 to T45) ----------------
+
+  /** The proposals of this board with at least one undecided row, oldest first: the same array until something changes. */
+  pendingProposals(): readonly PendingProposal[] {
+    return this.pending?.proposals() ?? NO_PROPOSALS
+  }
+
+  /** T30: what the live link's `onProposals` is handed; asks again when `boardFile` is this board's. */
+  proposalsChanged(boardFile: string) {
+    this.pending?.changedFor(boardFile)
+  }
+
+  /** A22, T33, T34: a decision can be made: the board has loaded, can be edited, and no gesture or crop is open. */
+  private canDecide(): boolean {
+    return this.editable && !this.busy && this.crop === null
+  }
+
+  /**
+   * T33: accepts the rows `rows` of the proposal `id` (all still undecided when none are named) as one undo step.
+   * A text edit is finished first; the rows still pending are applied by the model in one `commit`, words on a
+   * note card are saved as an edit of them by hand is (A23), the selection stays as it was less what a delete
+   * removed, and the outcomes are told to Yuriful. Resolves once the board is changed, not when Yuriful answers.
+   */
+  async acceptProposal(id: string, rows?: readonly number[]): Promise<Decided> {
+    const pending = this.pending
+    if (!pending || !this.canDecide()) return NOTHING_DECIDED
+    await pending.settled(id) // T39, T42: the pictures and notes it needs
+    if (this.disposed || !this.canDecide()) return NOTHING_DECIDED
+    this.finishEditing()
+    if (!this.canDecide()) return NOTHING_DECIDED
+    const plan = pending.planAccept(id, rows, this.proposalBoard().board, newId)
+    const result = plan.result
+    if (!result) return { applied: [], notApplied: plan.notApplied }
+    const { frames, objects, wires } = result.board
+    this.applyRecords({ frames, objects, ...(wires && { wires }) })
+    this.deleting = plan.deleting // A24: a note whose last card goes is binned with the Undo line (T7)
+    try {
+      this.commit()
+    } finally {
+      this.deleting = false
+    }
+    const made = new Map(result.made.map((m) => [m.n, m.id]))
+    pending.decided(id, result.applied.map((n) => ({ n, state: 'accepted' as const, ...(made.has(n) && { made: made.get(n)! }) })))
+    return { applied: result.applied, notApplied: plan.notApplied }
+  }
+
+  /** T34: rejects the rows `rows` of the proposal `id` (all still undecided when none are named). Changes nothing on the board and leaves a text edit open. */
+  async rejectProposal(id: string, rows?: readonly number[]): Promise<Decided> {
+    const pending = this.pending
+    if (!pending || !this.canDecide()) return NOTHING_DECIDED
+    const plan = pending.planReject(id, rows)
+    pending.decided(id, plan.applied.map((n) => ({ n, state: 'rejected' as const })))
+    return plan
+  }
+
+  /** T38: whether the layer is shown. */
+  pendingShown(): boolean {
+    return this.pendingOn
+  }
+
+  /** T38: hides or shows the layer's marks; nothing else changes. */
+  setPendingShown(shown: boolean) {
+    if (this.pendingOn === shown) return
+    this.pendingOn = shown
+    this.renderPending()
+    for (const l of this.listeners) l()
+  }
+
+  /**
+   * T57: brings what row `n` of the proposal `id` would change into view and highlights its mark, selecting
+   * nothing. The box is the one the layer puts the row's mark on (`rowBox`): when it is wholly inside the part
+   * of the canvas a person can see nothing moves, otherwise the view goes where a board opened at an item's
+   * address puts it (`revealViewport`), a move of the view remembered as a pan is. A row with no mark (T38)
+   * moves nothing and leaves no mark highlighted. Writes no history and saves nothing.
+   */
+  revealPendingRow(id: string, n: number) {
+    if (!this.pendingLayer || !this.live) return
+    const p = this.pendingProposals().find((x) => x.proposal.id === id)
+    const row = p?.rows.find((r) => r.n === n)
+    const item = p?.proposal.items.find((i) => i.n === n)
+    const box = p && row && item ? rowBox(item, row, { boxOf: this.pendingBoxOf(), vpt: this.canvas.viewportTransform }, framesAfter(p)) : null
+    this.pendingLayer.highlight(box ? { id, n } : null)
+    if (box) this.revealBox(box)
+    this.renderPending()
+  }
+
+  /** T57: no mark highlighted (the proposals panel closed). */
+  clearPendingHighlight() {
+    if (!this.pendingLayer) return
+    this.pendingLayer.highlight(null)
+    this.renderPending()
+  }
+
+  /** Each item's upright box on the canvas now, in scene units, as the proposals layer reads it. */
+  private pendingBoxOf(): (id: string) => Rect | null {
+    const byId = new Map<string, FabricObject>()
+    for (const obj of this.canvas.getObjects()) if (!this.text.isBlank(obj)) byId.set(idOf(obj) ?? '', obj)
+    return (id) => {
+      const obj = byId.get(id)
+      return obj ? boxOf(sceneCorners(obj)) : null
+    }
+  }
+
+  /**
+   * The board as the tab has it, with label codes, each text's drawn height (T19, T31) and each image's
+   * original size as the canvas draws it (as a save stores them, rules Z1 to Z7), worked out again when it changes.
+   */
+  private proposalBoardCache: { scene: Scene; codes: number; title: string; sizes: string; board: BoardState } | null = null
+  private proposalBoard(): { key: unknown; board: BoardState } {
+    const scene = this.history.current
+    const sources = new Map<string, Size>()
+    for (const o of scene.objects) {
+      const obj = o.type === 'image' ? this.objectById(o.id) : undefined
+      if (obj) sources.set(o.id, imageSizeOf(obj))
+    }
+    const sizes = [...sources].map(([id, s]) => `${id}:${s.width}x${s.height}`).join(',')
+    const c = this.proposalBoardCache
+    if (c && c.scene === scene && c.codes === this.codes.size && c.title === this.state.title && c.sizes === sizes) return { key: c, board: c.board }
+    const stamped = stampItemCodes({ frames: scene.frames, objects: scene.objects }, this.codes)
+    const objects = stamped.objects.map((o) => {
+      if (o.type === 'image') {
+        const s = sources.get(o.id)
+        return s && s.width > 0 && s.height > 0 ? { ...o, sourceWidth: s.width, sourceHeight: s.height } : o
+      }
+      if (o.type !== 'text' || o.height !== undefined) return o
+      const h = this.scene.drawnHeightOf(o) ?? this.scene.measureRecord(o).height
+      return Number.isFinite(h) && h > 0 ? { ...o, drawnHeight: h } : o
+    })
+    const board: BoardState = { title: this.state.title, frames: stamped.frames, objects, ...(scene.wires && { wires: scene.wires }) }
+    const next = { scene, codes: this.codes.size, title: this.state.title, sizes, board }
+    this.proposalBoardCache = next
+    return { key: next, board }
+  }
+
+  private createPending(api: NonNullable<BoardStore['proposals']>): PendingProposals {
+    return new PendingProposals({
+      api,
+      notes: this.store.notes ?? null,
+      boardFile: () => this.store.boardFile?.() ?? null,
+      ready: () => this.live,
+      // T32: a gesture unsettled, a text being edited or a crop open; panning and zooming are not such a moment.
+      quiet: () => this.gesture === null && this.crop === null && this.text.editedTarget() === null,
+      board: () => this.proposalBoard(),
+      sizer: {
+        textHeight: (rec) => this.scene.measureRecord(rec).height,
+        looseWidth: (rec) => this.scene.measureRecord(rec).width,
+      },
+      noteWords: (file) => {
+        if (!this.notes) return undefined
+        if (this.notes.badge(file) === 'missing') return null
+        return this.notes.content(file) ?? undefined
+      },
+      imageFiles: () => {
+        const files = new Map<string, string | null>()
+        for (const o of this.history.current.objects) if (o.type === 'image') files.set(o.assetId, this.assets.bytes(o.assetId)?.name ?? null)
+        return files
+      },
+      hasImage: (id) => this.assets.get(id) !== undefined,
+      takeImage: (asset) => this.assets.load(asset),
+      changed: () => {
+        this.renderPending()
+        for (const l of this.listeners) l()
+      },
+      redraw: () => this.renderPending(),
+    })
+  }
+
+  /** A36, T38: draws the layer from what is shown, at the canvas's viewport. */
+  private renderPending() {
+    if (!this.pendingLayer || this.disposed) return
+    const on = this.pendingOn && this.live
+    this.pendingLayer.render(on, {
+      proposals: this.pendingProposals(),
+      boxOf: on ? this.pendingBoxOf() : () => null,
+      imageSrc: (assetId) => this.assets.get(assetId)?.src || null,
+      vpt: this.canvas.viewportTransform,
+    })
+  }
+
   private objectById(id: string): FabricObject | undefined {
     return this.canvas.getObjects().find((o) => idOf(o) === id)
   }
@@ -4895,8 +6017,14 @@ export class Editor {
     return out
   }
 
+  /**
+   * A change made outside the history that every kept scene must take (a note's words changed outside,
+   * a note renamed): every history step, and the scene an open gesture or crop was begun from, which
+   * saves store while it is open and cancelling puts back. Cancelling then undoes the gesture alone:
+   * places and sizes go back, a note card's words and name stay its file's (N1).
+   */
   private mapHistoryTexts(pick: (rec: TextRecord) => boolean, fn: (rec: TextRecord) => TextRecord) {
-    this.history.map((scene) => {
+    const map = (scene: Scene): Scene => {
       let changed = false
       const objects = scene.objects.map((o) => {
         if (o.type !== 'text' || !pick(o)) return o
@@ -4905,7 +6033,10 @@ export class Editor {
         return next
       })
       return changed ? { ...scene, objects } : scene
-    })
+    }
+    this.history.map(map)
+    if (this.gesture) this.gesture.base = map(this.gesture.base)
+    if (this.crop) this.crop.base = map(this.crop.base)
   }
 
   /** T9: the cards naming `from` (only `ids` when given) name `to`, in every history step too. True when any card on the canvas changed. */
@@ -4949,7 +6080,8 @@ export class Editor {
     const info = this.notes.info({ id, noteFile: td.noteFile })
     // The before/after view stays open only on the card it was opened on, while its change is there.
     if (this.noteDiffFor !== null && (this.noteDiffFor !== id || !info.outside)) this.noteDiffFor = null
-    return { path: info.path, missing: info.missing, pending: info.pending, outside: info.outside, canTurnInto: false, canChange, diffOpen: this.noteDiffFor === id }
+    // N5: until its file is first read, the panel treats the card as a waiting copy (`noteCardOf` still counts it).
+    return { path: info.path, missing: info.missing, pending: info.pending || info.reading, outside: info.outside, canTurnInto: false, canChange, diffOpen: this.noteDiffFor === id }
   }
 
   /** The card whose before/after view is open (rule 67), or null. */
@@ -4982,6 +6114,57 @@ export class Editor {
         })
       : []
     this.noteBadges.render(items, this.canvas.viewportTransform, this.state.canvasSize)
+  }
+
+  /**
+   * N4: the card of the board that shows the note `path` (compared as file names are), leaving out `except`
+   * and a copy still waiting for a file of its own (S9), which is not the note's card.
+   */
+  private noteCardOf(path: string, except?: FabricObject): FabricObject | undefined {
+    const key = foldCase(path)
+    return this.canvas.getObjects().find((obj) => {
+      const td = obj !== except && this.text.isText(obj) ? textDataOf(obj) : undefined
+      return td?.noteFile !== undefined && foldCase(td.noteFile) === key && !this.notes?.info({ id: idOf(obj) ?? '', noteFile: td.noteFile }).pending
+    })
+  }
+
+  /**
+   * N4.2, N4.3: a card of the board shows the note `path`; `besidesSelected` leaves out the selected card (the
+   * one Choose file… points at another note).
+   */
+  noteOnBoard(path: string, besidesSelected = false): boolean {
+    return this.noteCardOf(path, besidesSelected ? this.selectedNoteCard()?.obj : undefined) !== undefined
+  }
+
+  /**
+   * N4.2: selects the card of the note `path`, as a click on its row in the layer list does, and brings it into
+   * view when it is not wholly in view (`revealBox`). Records nothing and saves nothing. False when the board
+   * shows no card of it.
+   */
+  private async showNoteCard(path: string): Promise<boolean> {
+    const obj = this.noteCardOf(path)
+    const id = obj && idOf(obj)
+    if (!obj || id === undefined) return false
+    this.selectLayer(id)
+    // The inspector the selection brings narrows the part a person can see: wait until it is drawn.
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    if (this.disposed || !this.canvas.getObjects().includes(obj)) return true
+    this.scene.syncAllCards({ keepWidth: true }) // text proxies are their cards' current size; changes no record
+    this.revealBox(this.boxOfItem(obj))
+    return true
+  }
+
+  /**
+   * N4.6: a board that shows a note on several cards (one from before rule N4, or written by hand) keeps the
+   * note on the first of them in stored order; each of the others gets a file of its own holding the words
+   * it shows, named as a duplicate's is (T6), with no undo step, and the board is then saved. The one place
+   * this is done: as a board opens, which is the only way a board comes in. Nothing is done on a board that
+   * cannot be changed, and a board with one card per note writes nothing.
+   */
+  private splitNoteCards() {
+    if (!this.notes || !this.editable) return
+    const extra = extraNoteCards(this.history.current.objects).map((rec) => rec.id)
+    if (extra.length > 0) void this.notes.fork(extra)
   }
 
   /** Runs a Duplicate or a paste; each note card it adds gets a file of its own (T6). */
@@ -5075,10 +6258,15 @@ export class Editor {
     return this.store.notes ? this.store.notes.list() : Promise.resolve({ ok: true, notes: [], deleted: [] })
   }
 
-  /** N17, T5: a card of the note `path` in the middle of the view (staggered off one already there), selected, as one undo step. Gives a sentence when it could not be read. */
+  /**
+   * N17, T5: a card of the note `path` in the middle of the view (staggered off one already there), selected, as
+   * one undo step. Gives a sentence when it could not be read. N4.2: a note the board already shows is not
+   * placed again: its card is selected and brought into view instead, adding nothing and saving nothing.
+   */
   async placeNote(path: string): Promise<string | null> {
     const notes = this.notes
     if (!notes || !this.editable) return null
+    if (await this.showNoteCard(path)) return null
     let answer
     try {
       answer = await this.store.notes!.read(path)
@@ -5087,6 +6275,7 @@ export class Editor {
     }
     if (!answer.ok) return noteRefusalSentence(answer, noteStem(noteBaseName(path)))
     if (!this.editable || this.busy) return null
+    if (await this.showNoteCard(answer.path)) return null // placed meanwhile (an accepted proposal)
     this.finishEditing()
     const fontSize = this.newTextFontSize()
     const surface = newTextSurface()
@@ -5099,11 +6288,14 @@ export class Editor {
     return null
   }
 
-  /** Rule 69: the selected missing note card shows the note `path` and can be edited again, as one undo step. */
+  /**
+   * Rule 69: the selected missing note card shows the note `path` and can be edited again, as one undo step.
+   * N4.3: not a note another card of the board shows (Choose file… does not offer one).
+   */
   async relinkNote(path: string): Promise<string | null> {
     const notes = this.notes
     const card = this.selectedNoteCard()
-    if (!notes || !card || !this.editable) return null
+    if (!notes || !card || !this.editable || this.noteCardOf(path, card.obj)) return null
     let answer
     try {
       answer = await this.store.notes!.read(path)
@@ -5112,7 +6304,7 @@ export class Editor {
     }
     if (!answer.ok) return noteRefusalSentence(answer, noteStem(noteBaseName(path)))
     const td = textDataOf(card.obj)
-    if (!td || !this.editable || this.busy || !this.canvas.getObjects().includes(card.obj)) return null
+    if (!td || !this.editable || this.busy || !this.canvas.getObjects().includes(card.obj) || this.noteCardOf(answer.path, card.obj)) return null
     notes.adopt(answer.path, answer.content, answer.revision)
     setTextData(card.obj, { ...td, noteFile: answer.path })
     this.text.showContent(card.obj, contentOfBlocks(noteDocToBlocks(readNoteMarkdown(answer.content), td.font), td))
@@ -5159,11 +6351,8 @@ export class Editor {
     this.finishEditing()
     // The file gets the words before back byte for byte (its line endings included).
     notes.restoring(card.path)
-    const doc = readNoteMarkdown(before)
-    for (const obj of this.canvas.getObjects()) {
-      const td = this.text.isText(obj) ? textDataOf(obj) : undefined
-      if (td?.noteFile === card.path) this.text.showContent(obj, contentOfBlocks(noteDocToBlocks(doc, td.font), td))
-    }
+    const td = textDataOf(card.obj)
+    if (td) this.text.showContent(card.obj, contentOfBlocks(noteDocToBlocks(readNoteMarkdown(before), td.font), td))
     notes.dismissOutside(card.path)
     this.commit()
   }

@@ -4,11 +4,12 @@
  * imports that finish mid-gesture, and the single scale factor of a multi-selection.
  * Frames have their own spec; everything here must also hold for milestone 1 content.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
 import {
+  quickBoardSaves,
   SELECT_ALL,
-  AUTOSAVE_QUIET_MS,
+  waitAutosaveQuiet,
   drag,
   imageFile,
   openApp,
@@ -18,12 +19,15 @@ import {
   seedMilestone1,
   snapshotIdb,
   status,
+  pollStored,
   storedDoc,
   undoButton,
   waitSaved,
   withoutSizes,
 } from './helpers.ts'
 import type { StoredObject, View } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const VIEW: View = { zoom: 1, panX: 0, panY: 0 }
 const IMAGE = { type: 'image', id: 'img', left: 300, top: 200, angle: 0, assetId: 'a1', scaleX: 1, scaleY: 1 }
@@ -49,13 +53,13 @@ const byId = (objects: StoredObject[], id: string) => {
 }
 
 test.describe('durable scene', () => {
-  test('a save during a held drag stores the new title and the pre-drag geometry; release stores the final geometry', async ({ page }) => {
+  test('a save during a held drag stores the new title and the pre-drag geometry; release stores the final geometry', { tag: '@save-timing' }, async ({ page }) => {
     const { errors, at } = await open(page)
     const title = page.locator('input[aria-label="Board title"]')
     await title.fill('Renamed while dragging')
     await title.press('Enter')
     await drag(page, at(CENTRE.x, CENTRE.y), at(CENTRE.x + 150, CENTRE.y + 80), { hold: true })
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
 
     const during = await storedDoc(page)
     expect(during.title).toBe('Renamed while dragging')
@@ -63,7 +67,7 @@ test.describe('durable scene', () => {
 
     await page.mouse.up()
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(450)
+    await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(450)
     expect(byId((await storedDoc(page)).objects, 'img')).toMatchObject({ left: 450, top: 280 })
     expect(errors).toEqual([])
   })
@@ -75,7 +79,7 @@ test.describe('durable scene', () => {
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
   })
 })
@@ -88,14 +92,14 @@ test.describe('cancelling', () => {
     await page.keyboard.press('Escape')
     await page.mouse.move(at(CENTRE.x + 260, CENTRE.y + 130).x, at(CENTRE.x + 260, CENTRE.y + 130).y, { steps: 4 }) // still held: must move nothing
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before) // not even a rewrite of the same document
     await expect(undoButton(page)).toBeDisabled()
 
     // The image is back where it was, so it is grabbed at its original place.
     await drag(page, at(CENTRE.x, CENTRE.y), at(CENTRE.x + 50, CENTRE.y))
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(350)
+    await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(350)
     await expect(undoButton(page)).toBeEnabled()
     await undoButton(page).click()
     await expect(undoButton(page)).toBeDisabled()
@@ -109,11 +113,11 @@ test.describe('cancelling', () => {
     await page.evaluate(() => window.dispatchEvent(new Event('blur'))) // the window lost focus (e.g. alt-tab)
     await page.mouse.move(at(CENTRE.x + 240, CENTRE.y + 120).x, at(CENTRE.x + 240, CENTRE.y + 120).y, { steps: 3 })
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
     await drag(page, at(CENTRE.x, CENTRE.y), at(CENTRE.x + 30, CENTRE.y)) // it is back where it was, and still draggable
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(330)
+    await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(330)
     expect(errors).toEqual([])
   })
 
@@ -127,7 +131,7 @@ test.describe('cancelling', () => {
     await drag(page, handle, { x: handle.x + 150, y: handle.y + 100 }, { hold: true, steps: 10 })
     await page.keyboard.press('Escape')
     await page.mouse.up()
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
     await expect(page.locator('.inspector-title')).toHaveText('2 objects') // the selection is re-formed
@@ -139,9 +143,9 @@ test.describe('cancelling', () => {
     const before = (await storedDoc(page)).objects
     for (let i = 0; i < 5; i++) {
       await drag(page, at(CENTRE.x, CENTRE.y), at(CENTRE.x + 137, CENTRE.y - 53))
-      await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(437)
+      await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(437)
       await drag(page, at(CENTRE.x + 137, CENTRE.y - 53), at(CENTRE.x, CENTRE.y))
-      await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(300)
+      await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(300)
     }
     expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before)) // no drift after ten gestures
     for (let i = 0; i < 10; i++) {
@@ -157,7 +161,7 @@ test.describe('cancelling', () => {
     const before = await snapshotIdb(page)
     await page.mouse.click(at(CENTRE.x, CENTRE.y).x, at(CENTRE.x, CENTRE.y).y)
     await expect(page.locator('.inspector-title')).toHaveText('Image')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
   })
@@ -174,10 +178,10 @@ test.describe('a text that ends blank', () => {
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Escape')
     await waitSaved(page)
-    await expect.poll(async () => (await storedDoc(page)).objects.map((o) => o.id)).toEqual(['img'])
+    await pollStored(page, doc => doc.objects.map((o) => o.id)).toEqual(['img'])
     expect(errors).toEqual([])
     await undoButton(page).click()
-    await expect.poll(async () => (await storedDoc(page)).objects.map((o) => o.id)).toEqual(['img', 'note'])
+    await pollStored(page, doc => doc.objects.map((o) => o.id)).toEqual(['img', 'note'])
     await expect(undoButton(page)).toBeDisabled()
     expect(errors).toEqual([])
   })
@@ -190,7 +194,7 @@ test.describe('a text that ends blank', () => {
     await page.keyboard.press('Backspace')
     await page.mouse.click(at(CENTRE.x, CENTRE.y).x, at(CENTRE.x, CENTRE.y).y) // the image
     await expect(page.locator('.inspector-title')).toHaveText('Image') // not swallowed by an error
-    await expect.poll(async () => (await storedDoc(page)).objects.map((o) => o.id)).toEqual(['img'])
+    await pollStored(page, doc => doc.objects.map((o) => o.id)).toEqual(['img'])
     expect(errors).toEqual([])
   })
 
@@ -204,7 +208,7 @@ test.describe('a text that ends blank', () => {
     await page.mouse.click(at(CENTRE.x, CENTRE.y).x, at(CENTRE.x, CENTRE.y).y)
     await page.keyboard.up('Shift')
     await expect(page.locator('.inspector-title')).toHaveText('Image') // not "2 objects" with a ghost
-    await expect.poll(async () => (await storedDoc(page)).objects.map((o) => o.id)).toEqual(['img'])
+    await pollStored(page, doc => doc.objects.map((o) => o.id)).toEqual(['img'])
     expect(errors).toEqual([])
   })
 
@@ -215,7 +219,7 @@ test.describe('a text that ends blank', () => {
     await page.mouse.click(at(800, 450).x, at(800, 450).y)
     await page.keyboard.type('   ')
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(JSON.parse((await snapshotIdb(page)).doc).objects).toEqual(JSON.parse(before.doc).objects)
     await expect(undoButton(page)).toBeDisabled()
     expect(errors).toEqual([])
@@ -238,7 +242,7 @@ test.describe('pointer buttons', () => {
       await page.mouse.move(start.x + 180, start.y + 60, { steps: 4 })
       await page.mouse.up()
       await waitSaved(page)
-      await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(480)
+      await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(480)
       const after = await storedDoc(page)
       // Visiting the header may edge-pan vertically. The second button must never pan.
       expect(after.viewport).toMatchObject({ zoom: 1, panX: 0 })
@@ -248,7 +252,7 @@ test.describe('pointer buttons', () => {
       // After the primary release the pointer moves nothing.
       const settled = await snapshotIdb(page)
       await page.mouse.move(start.x + 300, start.y + 200, { steps: 4 })
-      await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+      await waitAutosaveQuiet(page, test.info())
       expect(await snapshotIdb(page)).toEqual(settled)
 
       // Exactly one undo step for the whole drag.
@@ -268,14 +272,14 @@ test.describe('pointer buttons', () => {
     await page.mouse.down({ button: 'right' })
     await page.mouse.move(start.x + 100, start.y + 50, { steps: 4 })
     await page.mouse.up({ button: 'right' })
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(page.locator('.inspector')).toHaveCount(0)
     await expect(undoButton(page)).toBeDisabled()
     // A primary drag afterwards still works.
     await drag(page, start, { x: start.x + 40, y: start.y })
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(340)
+    await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(340)
     expect(errors).toEqual([])
   })
 })
@@ -291,22 +295,22 @@ test.describe('imports that finish during a gesture', () => {
     await page.waitForTimeout(400) // decoding finishes while the drag is still held
     await page.mouse.up()
     await waitSaved(page)
-    await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(2)
+    await pollStored(page, doc => doc.objects.length).toBe(2)
     expect(byId((await storedDoc(page)).objects, 'img').left).toBe(400)
 
     await undoButton(page).click() // first undo: only the import
     await waitSaved(page)
-    await expect.poll(async () => (await storedDoc(page)).objects.length).toBe(1)
+    await pollStored(page, doc => doc.objects.length).toBe(1)
     expect(byId((await storedDoc(page)).objects, 'img').left).toBe(400)
     await undoButton(page).click() // second undo: the drag
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(300)
+    await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(300)
     await expect(undoButton(page)).toBeDisabled()
 
     // A following drag works normally.
     await drag(page, start, { x: start.x - 50, y: start.y })
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').left).toBe(250)
+    await pollStored(page, doc => byId(doc.objects, 'img').left).toBe(250)
     expect(errors).toEqual([])
   })
 })
@@ -320,7 +324,7 @@ test.describe('scaling', () => {
     await drag(page, corner, { x: corner.x + 160, y: corner.y + 10 })
     await page.keyboard.up('Shift')
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'img').scaleX).toBeGreaterThan(1.2)
+    await pollStored(page, doc => byId(doc.objects, 'img').scaleX).toBeGreaterThan(1.2)
     const img = byId((await storedDoc(page)).objects, 'img')
     expect(img.scaleX).toBe(img.scaleY)
     expect(img.angle).toBe(0)
@@ -339,7 +343,7 @@ test.describe('scaling', () => {
     const handle = at(300, 200)
     await drag(page, handle, { x: handle.x - 420, y: handle.y - 300 }, { steps: 12 })
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'txt').fontSize).toBe(400)
+    await pollStored(page, doc => byId(doc.objects, 'txt').fontSize).toBe(400)
 
     const k = 400 / 300
     const check = (objects: StoredObject[]) => {
@@ -359,7 +363,7 @@ test.describe('scaling', () => {
 
     // Deselecting must not change anything (the text scale was folded into its font size).
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect((await storedDoc(page)).objects).toEqual(after)
 
     // The canvas object itself carries the folded size, not a leftover scale: selected on its
@@ -373,19 +377,19 @@ test.describe('scaling', () => {
 
     await undoButton(page).click()
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'txt').fontSize).toBe(300)
+    await pollStored(page, doc => byId(doc.objects, 'txt').fontSize).toBe(300)
     expect(withoutSizes((await storedDoc(page)).objects)).toEqual(withoutSizes(before)) // exact pre-gesture records
     await expect(undoButton(page)).toBeDisabled()
 
     await redoButton(page).click()
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'txt').fontSize).toBe(400)
+    await pollStored(page, doc => byId(doc.objects, 'txt').fontSize).toBe(400)
     expect((await storedDoc(page)).objects).toEqual(after)
 
     await page.reload()
     await expect(page.locator('.toolbar')).toBeVisible()
     await expect(status(page)).toContainText('Saved on this device')
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect((await storedDoc(page)).objects).toEqual(after) // no drift from loading
     expect(errors).toEqual([])
   })
@@ -400,14 +404,14 @@ test.describe('scaling', () => {
     await page.keyboard.press(SELECT_ALL)
     const handle = at(300, 200)
     await drag(page, handle, { x: handle.x - 200, y: handle.y - 150 }, { steps: 10 })
-    await page.waitForTimeout(AUTOSAVE_QUIET_MS)
+    await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
 
     // Shrink: allowed, and every member shrinks by the same factor.
     await drag(page, handle, { x: handle.x + 60, y: handle.y + 40 }, { steps: 10 })
     await waitSaved(page)
-    await expect.poll(async () => byId((await storedDoc(page)).objects, 'txt').fontSize ?? 500).toBeLessThan(500)
+    await pollStored(page, doc => byId(doc.objects, 'txt').fontSize ?? 500).toBeLessThan(500)
     const objects = (await storedDoc(page)).objects
     const k = (byId(objects, 'txt').fontSize ?? 0) / 500
     expect(k).toBeGreaterThan(0.5)

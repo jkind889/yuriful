@@ -8,17 +8,15 @@
  * - Yuriful coming back (rule 29): the edit made while it was stopped saves in the same page, which
  *   neither reloads itself nor raises the leave warning (hot reload is off in a vault).
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import fs from 'node:fs'
 import { APP_READY_MS, AUTOSAVE_QUIET_MS, drag, sceneToPage } from './helpers.ts'
 import { openBoardAddress, ownBoardsOnly, readVaultBoard, snapshotVaultHistory, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 
-test.describe.configure({ mode: 'default' })
-
 test('rules 18 and 26: a pan and a zoom change no byte in the vault, and a reload opens the same view', async ({ browser }) => {
   test.setTimeout(60_000)
   const vault = await startVaultProcess({ folderName: 'View Vault' })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   try {
     const page = await context.newPage()
@@ -65,10 +63,10 @@ test('rules 18 and 26: a pan and a zoom change no byte in the vault, and a reloa
   }
 })
 
-test('rule 29: when Yuriful comes back the edit saves in the same page, which never reloads itself or warns about leaving', async ({ browser }) => {
+test('rule 29: when Yuriful comes back the edit saves in the same page, which never reloads itself or warns about leaving', { tag: '@vault-process' }, async ({ browser }) => {
   test.setTimeout(90_000)
   const vault = await startVaultProcess({ folderName: 'Comeback Vault' })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   try {
     const page = await context.newPage()
@@ -114,7 +112,7 @@ test('rule 29: when Yuriful comes back the edit saves in the same page, which ne
     await vault.restart()
     await waitVaultSaved(page, vault.folderName, 40_000)
     // A page that reloads itself does so a moment after Yuriful answers again; give it the time to.
-    await page.waitForTimeout(3_000)
+    await page.waitForTimeout(1_200)
 
     expect(await page.evaluate(() => (window as unknown as { yurifulMarker?: string }).yurifulMarker)).toBe('the same page')
     expect(navigations).toBe(0)

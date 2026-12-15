@@ -25,6 +25,7 @@ import path from 'node:path'
 import { docOf, markdownOf } from '../../../server/readingFolder.ts'
 import { readBoardFile, writeBoardFile } from '../../model/boardFile.ts'
 import type { BoardState } from '../../model/ops.ts'
+import type { BoardDoc } from '../../model/types.ts'
 import { boardFileName, imageFileName } from '../../model/vaultNames.ts'
 import { OTHER_BOARDS_ENV } from './otherBoardsShape.ts'
 import type { OtherBoardsPlace } from './otherBoardsShape.ts'
@@ -60,12 +61,33 @@ export interface OtherBoardFile {
   bytes: Buffer
 }
 
-/**
- * The two board files and the image one of them names, built by the code the app writes boards with.
- * Without the photo (`photo: false`, for the tests that list assets/), board A is the same board with
- * its photo taken off it: it names no image, and no image file comes with it.
- */
-export function otherBoardFiles(place: OtherBoardsPlace, { photo = true }: { photo?: boolean } = {}): OtherBoardFile[] {
+interface CachedOtherBoardFile {
+  readonly rel: string
+  readonly bytes: Buffer
+  readonly reading?: {
+    readonly file: string
+    readonly rel: string
+    readonly doc: BoardDoc
+  }
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Buffer.isBuffer(value) && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      deepFreeze((value as Record<string, unknown>)[key])
+    }
+  }
+  return value
+}
+
+const OTHER_BOARD_FILES_CACHE = new Map<string, readonly CachedOtherBoardFile[]>()
+
+function cachedOtherBoardFiles(place: OtherBoardsPlace, photo: boolean): readonly CachedOtherBoardFile[] {
+  const key = `${place}:${photo ? '1' : '0'}`
+  const existing = OTHER_BOARD_FILES_CACHE.get(key)
+  if (existing !== undefined) return existing
+
   const [titleA, titleB] = TITLES[place]
   const a: BoardState = {
     title: titleA,
@@ -83,25 +105,48 @@ export function otherBoardFiles(place: OtherBoardsPlace, { photo = true }: { pho
       { type: 'text', id: 'other-b-note-2', left: 10, top: 80, angle: 5, text: 'Left alone, byte for byte', fontSize: 24, width: 300 },
     ],
   }
-  const out: OtherBoardFile[] = []
+  const out: CachedOtherBoardFile[] = []
   const taken = new Set<string>()
   for (const [board, id] of [
     [a, OTHER_BOARD_IDS[0]],
     [b, OTHER_BOARD_IDS[1]],
   ] as const) {
     const text = writeBoardFile(board, { id, savedBy: 'elsewhere' })
-    if (text === null || !readBoardFile(text).ok) throw new Error(`The other board "${board.title}" would not load.`)
+    const read = text === null ? null : readBoardFile(text)
+    if (text === null || read === null || !read.ok) throw new Error(`The other board "${board.title}" would not load.`)
     const file = boardFileName(board.title, taken)
     taken.add(file)
-    out.push({ rel: `boards/${file}`, bytes: Buffer.from(text, 'utf8') })
+    out.push(
+      Object.freeze({
+        rel: `boards/${file}`,
+        bytes: Buffer.from(text, 'utf8'),
+        reading: Object.freeze({
+          file,
+          rel: `boards/${file.slice(0, -BOARD_EXT.length)}.md`,
+          doc: deepFreeze(docOf(read.board)),
+        }),
+      }),
+    )
   }
-  if (photo) out.push({ rel: `assets/${imageFileName(IMAGE)}`, bytes: PNG })
-  return out
+  if (photo) out.push(Object.freeze({ rel: `assets/${imageFileName(IMAGE)}`, bytes: PNG }))
+  const frozen = Object.freeze(out)
+  OTHER_BOARD_FILES_CACHE.set(key, frozen)
+  return frozen
+}
+
+/**
+ * The two board files and the image one of them names, built by the code the app writes boards with.
+ * Without the photo (`photo: false`, for the tests that list assets/), board A is the same board with
+ * its photo taken off it: it names no image, and no image file comes with it.
+ * Memoized across the 4 immutable combinations; returns cloned buffers so callers cannot mutate the cache.
+ */
+export function otherBoardFiles(place: OtherBoardsPlace, { photo = true }: { photo?: boolean } = {}): OtherBoardFile[] {
+  return cachedOtherBoardFiles(place, photo).map((f) => ({ rel: f.rel, bytes: Buffer.from(f.bytes) }))
 }
 
 /** The file names the two other boards have, in either place. */
 export const OTHER_BOARD_FILE_NAMES: ReadonlySet<string> = new Set(
-  (['after', 'before'] as const).flatMap((p) => otherBoardFiles(p, { photo: false }).map((f) => path.posix.basename(f.rel))),
+  (['after', 'before'] as const).flatMap((p) => cachedOtherBoardFiles(p, false).map((f) => path.posix.basename(f.rel))),
 )
 
 /** Whether a board file is one of the two other boards (in either place). */
@@ -130,7 +175,7 @@ export function withoutPhotoInThisTest(): void {
 }
 
 interface Seeded {
-  files: OtherBoardFile[]
+  files: readonly CachedOtherBoardFile[]
   /** File names of the two boards without `.board.jsonl`: a history or copy of either carries one. */
   stems: string[]
   /** When each file was last written, by `rel`: a file written again with the same bytes is noticed too. */
@@ -198,7 +243,7 @@ export function seedAfterWrite(file: string, place: OtherBoardsPlace | null = ot
 }
 
 function seedNow(root: string, entry: { seeded: Seeded | null }, place: OtherBoardsPlace, photo: boolean, always: boolean): boolean {
-  const files = otherBoardFiles(place, { photo })
+  const files = cachedOtherBoardFiles(place, photo)
   const theirs = new Set(files.map((f) => path.posix.basename(f.rel)))
   let names: string[]
   try {
@@ -264,11 +309,9 @@ export function otherBoardsProblems(folder: string): string[] {
   // Step 4c: each board's reading file, by its path, with what that board gives.
   const readings = new Map<string, () => string>()
   for (const f of seeded.files) {
-    if (!f.rel.startsWith('boards/')) continue
-    const file = path.posix.basename(f.rel)
-    const read = readBoardFile(f.bytes.toString('utf8'))
-    if (!read.ok) continue
-    readings.set(`boards/${file.slice(0, -BOARD_EXT.length)}.md`, () => markdownOf(file, docOf(read.board), listOrNone(path.join(root, 'assets'))))
+    const reading = f.reading
+    if (!reading) continue
+    readings.set(reading.rel, () => markdownOf(reading.file, reading.doc, listOrNone(path.join(root, 'assets'))))
   }
   const all: Array<{ rel: string; dir: boolean }> = []
   walk(root, '', all)

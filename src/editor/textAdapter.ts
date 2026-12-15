@@ -13,7 +13,7 @@ import type { CaptionSnapPreview } from './captionSnapLayer.ts'
 import type { CardSync, DomScene, WidthAnchor } from './domScene.ts'
 import type { TextBlockInfo, TextFormatInfo } from './Editor.ts'
 import type { FrameCanvas } from './FrameCanvas.ts'
-import { ProxyRect, captionOf, captionSideOf, centerOf, createProxy, idOf, isLocked, ownerOf, setOwner, setTextData, textDataOf, toRecord } from './objects.ts'
+import { ProxyRect, captionOf, captionSideOf, centerOf, createProxy, idOf, isLocked, isTile, ownerOf, setOwner, setTextData, textDataOf, toRecord } from './objects.ts'
 import type { TextData } from './objects.ts'
 import { BLOCK_KINDS, boxBlocks, boxCommandContent, boxFormat, clearRangeFonts, rangeLinks, setBoxLevel, setRangeLink, toggleBlockKind, toggleBoxMark } from './textRules.ts'
 import type { BlockKind, LinkReadout } from './textRules.ts'
@@ -64,6 +64,12 @@ export interface TextHost {
   markedLines?(obj: FabricObject): readonly string[]
   /** The edit of this text has ended and been recorded. */
   editEnded?(obj: FabricObject): void
+  /** The first edit of a new text ended with words in it: it joins the layout frame it was started in, if any (rule Y47). True when it did, and its owner is decided. */
+  joinsFrame?(obj: FabricObject): boolean
+  /** Every frame as ownership judges it now: a layout frame by its reach (rule Y13). Absent: their rectangles. */
+  ownerFrames?(): FrameRecord[]
+  /** The edited text's card was sized again while it is typed into (flush point 3; rule Y22). */
+  cardResized?(obj: FabricObject): void
 }
 
 /** A point on the page (a mouse event's `clientX` and `clientY`); `extend`: a Shift-press, which selects from the caret the text kept. */
@@ -396,11 +402,12 @@ export class DomTextAdapter implements TextAdapter {
   /**
    * Folds a residual scale into the card exactly once, as `normalizeTextScale` does for a text
    * box: font size and wrap width (and a drawn minimum height and a fixed height) times the scale,
-   * the scale back to 1, and the proxy sized from the card again. No limit of its own.
+   * the scale back to 1, and the proxy sized from the card again. No limit of its own. A tile of a Rows
+   * frame keeps its scale (rule R5): it is folded only once it stops being a tile (`Editor.foldLeftTiles`).
    */
   normalizeScale(obj: FabricObject): boolean {
     const td = textDataOf(obj)
-    if (!td) return false
+    if (!td || isTile(obj)) return false
     const sx = Math.abs(obj.scaleX)
     const sy = Math.abs(obj.scaleY)
     if (Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001) return false
@@ -491,14 +498,14 @@ export class DomTextAdapter implements TextAdapter {
     if (edit && this.redecorateIfStale(edit, obj)) this.scene.syncCard(obj)
   }
 
-  /** What the live card's decorations depend on beyond its document: the record fields `noWrapRanges` reads that the document does not hold. */
-  private decorationBasis(td: TextData | undefined): string {
-    return td ? JSON.stringify([td.width, td.fontSize, td.minHeight, td.font]) : ''
+  /** What the live card's decorations depend on beyond its document: the record fields `noWrapRanges` reads that the document does not hold, and whether it is drawn in an arranged frame (rule L5). */
+  private decorationBasis(obj: FabricObject, td: TextData | undefined): string {
+    return td ? JSON.stringify([td.width, td.fontSize, td.minHeight, td.font, this.scene.inLayout(obj)]) : ''
   }
 
   /** Works the live card's decorations out again when what they depend on changed since they were; true when it did. */
   private redecorateIfStale(edit: LiveEdit, obj: FabricObject): boolean {
-    if (this.decorationBasis(textDataOf(obj)) === this.decorated) return false
+    if (this.decorationBasis(obj, textDataOf(obj)) === this.decorated) return false
     edit.session.redecorate()
     return true
   }
@@ -625,6 +632,8 @@ export class DomTextAdapter implements TextAdapter {
     this.edit = { session, target: obj, id, body, covering, saved: { hasControls: obj.hasControls, hasBorders: obj.hasBorders }, isNew: this.host.isNew(obj) }
     this.endedByKey = null
     this.scene.layer.setEditing(id)
+    // A note or caption in a Rows frame grows over the row below while typed, drawn in front of it (R8).
+    if (isTile(obj)) this.scene.layer.elementOf(id)?.classList.add('is-raised')
     const view = session.mount(body)
     // A text with a fixed height stays where it was scrolled: the caret goes on the word pressed.
     this.scene.layer.restoreScroll(id)
@@ -686,6 +695,7 @@ export class DomTextAdapter implements TextAdapter {
     obj.set(e.saved)
     for (const el of e.covering) el.classList.remove('is-covering')
     c.wrapperEl.style.pointerEvents = ''
+    this.scene.layer.elementOf(e.id)?.classList.remove('is-raised')
     this.scene.layer.setEditing(null)
     this.syncCard(obj, { widen: alignAnchor(td?.align) })
     c.requestRenderAll()
@@ -701,9 +711,9 @@ export class DomTextAdapter implements TextAdapter {
           c.requestRenderAll()
           this.host.syncState()
         })
-      } else if (!captionOf(obj) && e.isNew) {
+      } else if (!captionOf(obj) && e.isNew && !this.host.joinsFrame?.(obj)) {
         // A NEW text: its owner is decided once more from where it ended up (its box grew while it was typed).
-        setOwner(obj, ownerAfterManipulation(ownerOf(obj), centerOf(obj), this.host.frameRecords(), NO_FRAMES))
+        setOwner(obj, ownerAfterManipulation(ownerOf(obj), centerOf(obj), this.host.ownerFrames?.() ?? this.host.frameRecords(), NO_FRAMES))
       }
       this.host.commit()
     }
@@ -942,7 +952,9 @@ export class DomTextAdapter implements TextAdapter {
     if (this.finishing) return
     this.syncCard(obj, { widen: alignAnchor(td.align) })
     if (!this.host.applying() && this.host.editable()) {
-      if (!this.host.busy() && !this.host.cropping() && captionOf(obj)) this.host.syncCaptions(obj)
+      if (!this.host.busy() && !this.host.cropping()) this.host.cardResized?.(obj)
+      // In Rows the top of the edited caption stays put until the edit ends, even above a photo (R8).
+      if (!this.host.busy() && !this.host.cropping() && captionOf(obj) && !isTile(obj)) this.host.syncCaptions(obj)
       if (!this.commanding || !isBlankTextDoc(content)) this.host.markDirty()
     }
     this.host.canvas.requestRenderAll()
@@ -977,10 +989,10 @@ export class DomTextAdapter implements TextAdapter {
   private decorations(obj: FabricObject, doc: PMNode): DecorationSet {
     const td = textDataOf(obj)
     if (!td) return DecorationSet.empty
-    this.decorated = this.decorationBasis(td)
+    this.decorated = this.decorationBasis(obj, td)
     const content = contentFromDoc(doc, boxOf(td))
     // Worked out for the words' own box: inside the paper's padding, as the static card's.
-    const ranges = noWrapRanges(innerText({ ...td, text: content.text, spans: content.spans, headings: content.headings, blocks: content.blocks }), this.scene.layer.root.ownerDocument)
+    const ranges = noWrapRanges(innerText({ ...td, text: content.text, spans: content.spans, headings: content.headings, blocks: content.blocks, ...(this.scene.inLayout(obj) && { inLayout: true }) }), this.scene.layer.root.ownerDocument)
     const out: Decoration[] = []
     // T3: a line a note's live merge marked, matched by its words as the card shows them (bold or a link included), until it is typed into.
     const marked = new Set((this.host.markedLines?.(obj) ?? []).map((l) => l.trim()).filter((l) => l !== ''))

@@ -187,7 +187,7 @@ describe('M3: a browser that refuses a store works without it', () => {
     })
   })
 
-  it('the keys are the ones point 4 names', () => {
+  it('the keys are the ones point 4 names', { tags: ['base-only'] }, () => {
     expect(lastBoardKey('k')).toBe('yuriful.last.v1.k')
     expect(tabBoardKey('k')).toBe('yuriful.tab.v1.k')
   })

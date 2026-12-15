@@ -1,6 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { editHasFocus, editedText, openApp, openBlank, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved } from './helpers.ts'
+import { quickBoardSaves, editHasFocus, editedText, openApp, openBlank, seedRaw, snapshotIdb, storedDoc, undoButton, waitSaved } from './helpers.ts'
+
+test.beforeEach(quickBoardSaves)
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const board = (page: Page) => page.locator('.workspace')
@@ -59,7 +61,7 @@ test('edit appearance, reuse a saved preset, reset, and keep appearance through 
   await expect.poll(() => appearance(page)).toBeUndefined()
 })
 
-test('appearance uses the same conflict guard and preserves the newer board', async ({ page, context }) => {
+test('appearance uses the same conflict guard and preserves the newer board', { tag: '@save-timing' }, async ({ page, context }) => {
   await openBlank(page)
   await seedRaw(page, 1, { version: 1, title: 'Two tabs', objects: [], viewport: { zoom: 1, panX: 0, panY: 0 } })
   await openApp(page)

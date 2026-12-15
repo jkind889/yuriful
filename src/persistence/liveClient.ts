@@ -152,6 +152,11 @@ export interface LiveTab {
   subscribe(listener: () => void): () => void
   /** A note changed, went or was renamed (Slice 5, N14, T9): told as it is heard. */
   onNote?(message: LiveNoteMessage): void
+  /**
+   * A board's proposals changed (Slice 7, A29, T30): told for `{ type: 'proposals', boardFile }` whatever
+   * board it names, and once each time the link comes back after a break, with the open board's file.
+   */
+  onProposals?(boardFile: string): void
 }
 
 /** The page the link lives on; the browser's own by default. */
@@ -220,6 +225,8 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
   /** What was last sent, without its time, and its selection. */
   let sent = ''
   let sentSelection = ''
+  /** The link failed or closed since it was last open: its next open is a coming back (T30, T43). */
+  let broken = false
 
   const send = (message: LiveTabMessage) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
@@ -271,10 +278,13 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     } catch {
       return
     }
+    // T43: a message that is not an object is ignored and never stops the link.
+    if (typeof m !== 'object' || m === null || Array.isArray(m)) return
     if (m.type === 'agents' && Array.isArray(m.agents)) agents.set({ agents: m.agents.filter((a) => typeof a?.name === 'string' && typeof a.id === 'string') })
     else if (m.type === 'pulse') agents.pulse()
     else if (m.type === 'render-request' && typeof m.requestId === 'string') void draw(m)
     else if (m.type === 'note-changed' || m.type === 'note-deleted' || m.type === 'note-renamed') opts.tab.onNote?.(m)
+    else if (m.type === 'proposals' && typeof m.boardFile === 'string' && m.boardFile !== '') opts.tab.onProposals?.(m.boardFile)
   }
 
   const connect = () => {
@@ -295,6 +305,13 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
       sent = ''
       sentSelection = ''
       report(false)
+      // T30, T43: back after a break (also when the very first try never opened). Anything announced
+      // while the link was down was missed, so the tab asks for its board's proposals again.
+      if (broken) {
+        broken = false
+        const file = opts.tab.board()?.file
+        if (file !== undefined) opts.tab.onProposals?.(file)
+      }
     }
     ws.onmessage = (event) => onMessage(event.data)
     ws.onclose = () => {
@@ -309,6 +326,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
   }
 
   const again = () => {
+    broken = true
     if (closed || retry) return
     retry = setTimeout(connect, wait)
     wait = Math.min(wait * 2, RETRY_MS.most)

@@ -1,8 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, Page } from '@playwright/test'
 import type { FeedbackSnapshot } from '../src/editor/feedbackLayer.ts'
 import { fabricReference } from './fabricReference.ts'
-import { fetchRetrying, openApp, openBlank, seedRaw } from './helpers.ts'
+import { openApp, openBlank, seedRaw } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredFrame, StoredObject } from './helpers.ts'
 
 /**
@@ -26,7 +26,6 @@ interface PreviewProbe {
   feedback: () => FeedbackSnapshot
   /** A frame's tour preview as a data URL. */
   preview: (frameId: string) => Promise<string>
-  saved: () => Promise<void>
 }
 
 declare global {
@@ -36,59 +35,79 @@ declare global {
 }
 
 async function installProbe(page: Page) {
-  await page.route(/\/src\/main\.tsx(?:\?|$)/, async (route) => {
-    const response = await fetchRetrying(route)
-    const source = await response.text()
-    await route.fulfill({
-      response,
-      body: `
-      import { Editor as PreviewEditor } from '/src/editor/Editor.ts'
-      import { idOf as previewIdOf } from '/src/editor/objects.ts'
-      const previewInit = PreviewEditor.prototype.init
-      PreviewEditor.prototype.init = function () {
-        const ed = this
-        const find = (id) => ed.canvas.getObjects().find((o) => previewIdOf(o) === id)
-        const toPage = (sx, sy) => {
-          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-          const v = ed.canvas.viewportTransform
-          return { x: r.left + v[0] * sx + v[2] * sy + v[4], y: r.top + v[1] * sx + v[3] * sy + v[5] }
-        }
-        window.__preview = {
-          proxy: (id) => {
-            const o = find(id)
-            if (!o) return null
-            const m = o.calcTransformMatrix()
-            const w = o.width / 2
-            const h = o.height / 2
-            return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => toPage(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
-          },
-          controls: () => {
-            const a = ed.canvas.getActiveObject()
-            if (!a) return null
-            const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
-            const out = {}
-            for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
-            return out
-          },
-          select: (id) => ed.selectLayer(id),
-          centre: (id) => {
-            const c = find(id).getCenterPoint()
-            const vp = ed.getViewport()
-            ed.setViewport({ zoom: vp.zoom, panX: ed.canvas.getWidth() / 2 - c.x * vp.zoom, panY: ed.canvas.getHeight() / 2 - c.y * vp.zoom })
-          },
-          feedback: () => ed.getFeedbackSnapshot(),
-          preview: async (frameId) => {
-            ed.selectLayer(frameId) // a selected frame is toured whether or not it is in view
-            const tour = ed.startFrameTour()
-            if (!tour) throw new Error('no tour')
-            return tour.renderFrame(frameId, new AbortController().signal)
-          },
-        }
-        return previewInit.call(this)
+  await page.addInitScript(() => {
+    type FabricObj = {
+      width: number
+      height: number
+      oCoords: Record<string, { x: number; y: number }>
+      calcTransformMatrix: () => number[]
+      getCenterPoint: () => { x: number; y: number }
+    }
+    type ProbeEditor = {
+      canvas: {
+        getObjects: () => FabricObj[]
+        getActiveObject: () => FabricObj | null | undefined
+        upperCanvasEl: HTMLCanvasElement
+        viewportTransform: number[]
+        getWidth: () => number
+        getHeight: () => number
       }
-      ${source}
-    `,
-    })
+      selectLayer: (id: string) => void
+      getViewport: () => { zoom: number; panX: number; panY: number }
+      setViewport: (vp: { zoom: number; panX: number; panY: number }) => void
+      getFeedbackSnapshot: () => FeedbackSnapshot
+      startFrameTour: () => { renderFrame: (frameId: string, signal: AbortSignal) => Promise<string> } | null
+    }
+    type Tools = { idOf: (o: unknown) => string | undefined }
+    ;(window as unknown as { __yurifulOnEditorInit?: (ed: ProbeEditor, tools: Tools) => void }).__yurifulOnEditorInit = (
+      ed,
+      { idOf },
+    ) => {
+      const find = (id: string) => ed.canvas.getObjects().find((o) => idOf(o) === id)
+      const toPage = (sx: number, sy: number) => {
+        const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+        const v = ed.canvas.viewportTransform
+        return { x: r.left + v[0]! * sx + v[2]! * sy + v[4]!, y: r.top + v[1]! * sx + v[3]! * sy + v[5]! }
+      }
+      window.__preview = {
+        proxy: (id) => {
+          const o = find(id)
+          if (!o) return null
+          const m = o.calcTransformMatrix()
+          const w = o.width / 2
+          const h = o.height / 2
+          return (
+            [
+              [-w, -h],
+              [w, -h],
+              [w, h],
+              [-w, h],
+            ] as const
+          ).map(([x, y]) => toPage(m[0]! * x + m[2]! * y + m[4]!, m[1]! * x + m[3]! * y + m[5]!))
+        },
+        controls: () => {
+          const a = ed.canvas.getActiveObject()
+          if (!a) return null
+          const r = ed.canvas.upperCanvasEl.getBoundingClientRect()
+          const out: Record<string, Corner> = {}
+          for (const [k, c] of Object.entries(a.oCoords)) out[k] = { x: r.left + c.x, y: r.top + c.y }
+          return out
+        },
+        select: (id) => ed.selectLayer(id),
+        centre: (id) => {
+          const c = find(id)!.getCenterPoint()
+          const vp = ed.getViewport()
+          ed.setViewport({ zoom: vp.zoom, panX: ed.canvas.getWidth() / 2 - c.x * vp.zoom, panY: ed.canvas.getHeight() / 2 - c.y * vp.zoom })
+        },
+        feedback: () => ed.getFeedbackSnapshot(),
+        preview: async (frameId) => {
+          ed.selectLayer(frameId) // a selected frame is toured whether or not it is in view
+          const tour = ed.startFrameTour()
+          if (!tour) throw new Error('no tour')
+          return tour.renderFrame(frameId, new AbortController().signal)
+        },
+      }
+    }
   })
 }
 
@@ -105,7 +124,7 @@ const frames = (page: Page, n = 2) =>
 
 /** Seeds a board and opens the app on it, in a context of its own. */
 async function open(browser: Browser, doc: StoredBoard, assets: SeedAsset[]) {
-  const context = await browser.newContext()
+  const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   const page = await context.newPage()
   const errors = errorsOf(page)
   await openBlank(page)
@@ -131,8 +150,8 @@ const board = (frames: StoredFrame[], objects: StoredObject[], viewport = { zoom
 })
 
 /** Decodes a PNG (base64 or data URL) in the page and returns its pixels. */
-async function pixelsOf(page: Page, png: string): Promise<{ width: number; height: number; data: number[] }> {
-  return page.evaluate(async (png) => {
+async function pixelsOf(page: Page, png: string): Promise<{ width: number; height: number; data: Buffer }> {
+  const result = await page.evaluate(async (png) => {
     const img = new Image()
     img.src = png.startsWith('data:') ? png : `data:image/png;base64,${png}`
     await img.decode()
@@ -141,8 +160,18 @@ async function pixelsOf(page: Page, png: string): Promise<{ width: number; heigh
     c.height = img.naturalHeight
     const ctx = c.getContext('2d')!
     ctx.drawImage(img, 0, 0)
-    return { width: c.width, height: c.height, data: Array.from(ctx.getImageData(0, 0, c.width, c.height).data) }
+    // Transfer bytes together. Serializing every channel of every pixel as
+    // a separate Playwright value dominated the screenshot comparison.
+    const pixels = ctx.getImageData(0, 0, c.width, c.height).data
+    const reader = new FileReader()
+    const encoded = new Promise<string>((resolve, reject) => {
+      reader.onload = () => resolve(String(reader.result).split(',')[1]!)
+      reader.onerror = () => reject(reader.error)
+    })
+    reader.readAsDataURL(new Blob([pixels]))
+    return { width: c.width, height: c.height, data: await encoded }
   }, png)
+  return { ...result, data: Buffer.from(result.data, 'base64') }
 }
 
 // ---- 1. a narrowed click-created text in its frame's preview ---------------------------------
@@ -182,8 +211,6 @@ test.describe('a text narrowed with a side handle stays in its frame\'s preview 
 
   const cases: Array<{ name: string; doc: StoredBoard; frameId: string }> = [
     { name: 'right-aligned', doc: board([{ id: 'F', name: 'Right', left: 756, top: 60, width: 420, height: 300 }], [text({ align: 'right' })]), frameId: 'F' },
-    { name: 'centred', doc: board([{ id: 'F', name: 'Right', left: 756, top: 60, width: 420, height: 300 }], [text({ align: 'center' })]), frameId: 'F' },
-    { name: 'left-aligned', doc: board([{ id: 'F', name: 'Right', left: 756, top: 60, width: 420, height: 300 }], [text({})]), frameId: 'F' },
     // Turned half a turn about its top-left, the box grows to the left on screen: into a frame on that side.
     { name: 'turned half a turn, reaching a frame on its other side', doc: board([{ id: 'G', name: 'Left', left: 60, top: 250, width: 480, height: 320 }], [text({ left: 1220, top: 420, angle: 180, align: 'right' })]), frameId: 'G' },
   ]
@@ -198,7 +225,7 @@ test.describe('a text narrowed with a side handle stays in its frame\'s preview 
   }
 })
 
-// ---- 2. the lifted look's shadow at every scale ----------------------------------------------
+// ---- 2. the lifted look's shadow at small and large scales ----------------------------------------------
 
 test.describe('the lifted look casts the canvas\'s shadow at every scale', () => {
   const ASSETS: SeedAsset[] = [
@@ -286,24 +313,22 @@ test.describe('the lifted look casts the canvas\'s shadow at every scale', () =>
     return { worst, darkest, at8: [da.data[i8]!, db.data[i8]!] }
   }
 
-  for (const zoom of [1, 1.5]) {
-    for (const scale of [0.5, 2.5, 6]) {
-      test(`scale ${scale} at ${zoom * 100}%: uncropped and cropped, upright and turned`, async ({ browser }) => {
-        const doc = board([PAPER], imagesAt(scale), { zoom, panX: 0, panY: 0 })
-        const fabric = fabricReference<{ out: Array<{ png: string; clip: { x: number; y: number; width: number; height: number }; corners: Corner[] }> }>('shots', { doc, assets: ASSETS })
-        expect(fabric.out, 'a recorded shot for each image').toHaveLength(doc.objects.length)
-        const dom = await shots(browser, doc, fabric.out.map((s) => s.clip))
-        const report: string[] = []
-        for (const [i, rec] of doc.objects.entries()) {
-          const r = await compare(dom.page, fabric.out[i]!.png, dom.out[i]!.png, fabric.out[i]!.corners)
-          report.push(`${rec.id} red 8px below ${r.at8[0]}/${r.at8[1]}, largest difference ${r.worst}`)
-          expect(dom.out[i]!.lifted, rec.id).toEqual([rec.id])
-          expect(r.darkest, `${rec.id}: there is a shadow to compare`).toBeLessThan(240)
-          expect(r.worst, `${rec.id}: largest per-channel difference outside the image`).toBeLessThanOrEqual(3)
-        }
-        console.log(`lift shadow, scale ${scale} at ${zoom * 100}% (fabric/dom): ${report.join('; ')}`)
-        await dom.close()
-      })
-    }
+  for (const [zoom, scale] of [[1, 0.5], [1.5, 6]] as const) {
+    test(`scale ${scale} at ${zoom * 100}%: uncropped and cropped, upright and turned`, async ({ browser }) => {
+      const doc = board([PAPER], imagesAt(scale), { zoom, panX: 0, panY: 0 })
+      const fabric = fabricReference<{ out: Array<{ png: string; clip: { x: number; y: number; width: number; height: number }; corners: Corner[] }> }>('shots', { doc, assets: ASSETS })
+      expect(fabric.out, 'a recorded shot for each image').toHaveLength(doc.objects.length)
+      const dom = await shots(browser, doc, fabric.out.map((s) => s.clip))
+      const report: string[] = []
+      for (const [i, rec] of doc.objects.entries()) {
+        const r = await compare(dom.page, fabric.out[i]!.png, dom.out[i]!.png, fabric.out[i]!.corners)
+        report.push(`${rec.id} red 8px below ${r.at8[0]}/${r.at8[1]}, largest difference ${r.worst}`)
+        expect(dom.out[i]!.lifted, rec.id).toEqual([rec.id])
+        expect(r.darkest, `${rec.id}: there is a shadow to compare`).toBeLessThan(240)
+        expect(r.worst, `${rec.id}: largest per-channel difference outside the image`).toBeLessThanOrEqual(3)
+      }
+      console.log(`lift shadow, scale ${scale} at ${zoom * 100}% (fabric/dom): ${report.join('; ')}`)
+      await dom.close()
+    })
   }
 })

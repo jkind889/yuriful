@@ -6,7 +6,7 @@
  * Every test uses its own temporary vault folder, free port (never 5173 or `E2E_PORT`), and
  * isolated browser context. Tests in this file run one after another (`mode: 'default'`).
  */
-import { expect, test } from '@playwright/test'
+import { acquireWarmedContext, expect, test } from './fixtures.ts'
 import type { Browser, BrowserContext, Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -53,7 +53,6 @@ import {
 } from './firstCopyHelpers.ts'
 import type { PlainDevServer } from './firstCopyHelpers.ts'
 import {
-  getFreePort,
   headerSaveFull,
   headerSaveStatus,
   listVaultAssets,
@@ -65,8 +64,6 @@ import {
   openBoardAddress,
 } from './vaultProcess.ts'
 import type { VaultProcess, VaultProcessOptions } from './vaultProcess.ts'
-
-test.describe.configure({ mode: 'default' })
 
 // Exact strings from `src/persistence/hydrate.ts` (today's browser-storage read-only reasons).
 const UNREADABLE_MSG = 'The saved board could not be read. It is shown read-only so it cannot be overwritten.'
@@ -96,7 +93,7 @@ async function withVaultContext(
   run: (env: { vault: VaultProcess; context: BrowserContext; page: Page; errors: string[] }) => Promise<void>,
 ): Promise<void> {
   const vault = await startVaultProcess(opts)
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
   await ownBoardsOnly(context)
   const page = await context.newPage()
   const errors: string[] = []
@@ -540,6 +537,9 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
 
         release = await holdIdb(holder)
 
+        await page.addInitScript(() => {
+          ;(window as unknown as { __idbDeadlines?: { openDeadlineMs?: number } }).__idbDeadlines = { openDeadlineMs: 800 }
+        })
         const toasts = await watchToasts(page)
         await page.goto(vault.url)
         // IndexedDbBoardStore waits `openDeadlineMs` (15s by default) before reporting StorageBusyError.
@@ -606,7 +606,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     )
   })
 
-  test('vault already has a board, browser holds a complete different board (rule 33, point 1): shows vault board, copies nothing, leaves browser storage untouched, shows no notice or mark', async ({ browser }) => {
+  test('vault already has a board, browser holds a complete different board (rule 33, point 1): shows vault board, copies nothing, leaves browser storage untouched, shows no notice or mark', { tag: '@board-order' }, async ({ browser }) => {
     test.setTimeout(60_000)
     const fixture = seedVaultFixture('Vault Original')
     await withVaultContext(
@@ -787,7 +787,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
   test('two tabs open the empty vault at once (point 7): one copies, both show the editable board, vault holds one board, one history line and each image once, and only one tab shows the notice', async ({ browser }) => {
     test.setTimeout(90_000)
     const vault = await startVaultProcess({ folderName: 'Concurrent Copy Vault' })
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
     await ownBoardsOnly(context)
     const { doc, assets, assetBuffers } = completeBoard('Two Tabs Board')
     const expectedBoard = boardStateOf(doc)
@@ -883,10 +883,10 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     }
   })
 
-  test('rule 33a (point 8): after a copy, stopping Yuriful and starting the plain dev server on the same port opens the browser copy read-only without changing or pruning browser storage', async ({ browser }) => {
+  test('rule 33a (point 8): after a copy, stopping Yuriful and starting the plain dev server on the same port opens the browser copy read-only without changing or pruning browser storage', { tag: '@vault-process' }, async ({ browser }) => {
     test.setTimeout(120_000)
     const vault = await startVaultProcess({ folderName: 'Studio Vault' })
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
     await ownBoardsOnly(context)
     let devServer: PlainDevServer | null = null
     try {
@@ -951,18 +951,17 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     }
   })
 
-  test('rule 33a (point 8): without a copied mark, the plain dev server works as today (editable)', async ({ browser }) => {
+  // These cases start on a plain board. Only the switch above needs the previous vault port.
+  test('rule 33a (point 8): without a copied mark, the plain app stays editable', async ({ browser, baseURL }) => {
     test.setTimeout(90_000)
-    const port = await getFreePort()
-    const devServer = await startPlainDevServer(port)
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
     await ownBoardsOnly(context)
     try {
       const page = await context.newPage()
       const errors: string[] = []
       page.on('pageerror', (e) => errors.push(e.message))
 
-      await openBlankAt(page, devServer.url)
+      await openBlankAt(page, baseURL!)
       await seedRaw(page, 1, {
         version: 1,
         title: 'Plain Dev Board',
@@ -970,7 +969,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
         viewport: UNIT,
       })
 
-      await page.goto(`${devServer.url}/`)
+      await page.goto(`${baseURL}/`)
       await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
       await waitSaved(page)
       await expect(banner(page)).toHaveCount(0)
@@ -982,53 +981,43 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       await expect.poll(async () => (await storedDoc(page)).title).toBe('Plain Dev Edited')
       expect(errors).toEqual([])
     } finally {
-      try {
-        await context.close()
-      } finally {
-        await devServer.stop()
-      }
+      await context.close()
     }
   })
 
-  test('rule 33a (point 8): with an unreadable mark (not JSON, or JSON without a folder name), the plain dev server works as today (editable)', async ({ browser }) => {
+  test('rule 33a (point 8): with an unreadable mark (not JSON, or JSON without a folder name), the plain app stays editable', async ({ browser, baseURL }) => {
     test.setTimeout(90_000)
-    const port = await getFreePort()
-    const devServer = await startPlainDevServer(port)
-    try {
-      for (const badMark of ['not json', JSON.stringify({ at: 1_700_000_000_000 })]) {
-        const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
-        await ownBoardsOnly(context)
-        try {
-          const page = await context.newPage()
-          const errors: string[] = []
-          page.on('pageerror', (e) => errors.push(e.message))
+    for (const badMark of ['not json', JSON.stringify({ at: 1_700_000_000_000 })]) {
+      const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
+      await ownBoardsOnly(context)
+      try {
+        const page = await context.newPage()
+        const errors: string[] = []
+        page.on('pageerror', (e) => errors.push(e.message))
 
-          await openBlankAt(page, devServer.url)
-          await seedRaw(page, 1, {
-            version: 1,
-            title: 'Bad Mark Board',
-            objects: [{ type: 'text', id: 'b-1', left: 120, top: 140, angle: 0, text: 'Still editable', fontSize: 20, width: 220 }],
-            viewport: UNIT,
-          })
-          await writeRawCopiedMark(page, badMark)
+        await openBlankAt(page, baseURL!)
+        await seedRaw(page, 1, {
+          version: 1,
+          title: 'Bad Mark Board',
+          objects: [{ type: 'text', id: 'b-1', left: 120, top: 140, angle: 0, text: 'Still editable', fontSize: 20, width: 220 }],
+          viewport: UNIT,
+        })
+        await writeRawCopiedMark(page, badMark)
 
-          await page.goto(`${devServer.url}/`)
-          await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
-          await waitSaved(page)
-          await expect(banner(page)).toHaveCount(0)
-          await expect(titleInput(page)).toBeEnabled()
+        await page.goto(`${baseURL}/`)
+        await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+        await waitSaved(page)
+        await expect(banner(page)).toHaveCount(0)
+        await expect(titleInput(page)).toBeEnabled()
 
-          await titleInput(page).fill('Bad Mark Edited')
-          await titleInput(page).press('Enter')
-          await waitSaved(page)
-          await expect.poll(async () => (await storedDoc(page)).title).toBe('Bad Mark Edited')
-          expect(errors).toEqual([])
-        } finally {
-          await context.close()
-        }
+        await titleInput(page).fill('Bad Mark Edited')
+        await titleInput(page).press('Enter')
+        await waitSaved(page)
+        await expect.poll(async () => (await storedDoc(page)).title).toBe('Bad Mark Edited')
+        expect(errors).toEqual([])
+      } finally {
+        await context.close()
       }
-    } finally {
-      await devServer.stop()
     }
   })
 })
