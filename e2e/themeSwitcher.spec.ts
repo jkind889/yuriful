@@ -1,5 +1,5 @@
 import { acquireWarmedContext, expect, test } from './fixtures.ts'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import WebSocket from 'ws'
 import { findRunningVault } from '../server/local.ts'
 import { writeBoardFile } from '../src/model/boardFile.ts'
@@ -42,7 +42,16 @@ const INK_BOARD = {
 }
 const inkOf = (page: Page, id: string) => page.locator(`.scene-layer [data-id="${id}"] > .scene-text-body`)
 const DEFAULT_INK = 'rgb(29, 34, 48)'
-const CHALK = 'rgb(236, 239, 244)'
+
+/** The sRGB relative luminance of a computed colour (`rgb(…)` or `rgba(…)`), as `isDarkHexColor` measures it. */
+const luminanceOf = (locator: Locator, property: 'color' | 'background-color') =>
+  locator.evaluate((el, prop) => {
+    const [r, g, b] = (getComputedStyle(el).getPropertyValue(prop).match(/[\d.]+/g) ?? []).map(Number)
+    const ch = (v = 0) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+  }, property)
+/** Light ink or chrome: well clear of the dark threshold (0.28). */
+const LIGHT = 0.5
 
 test('switch through all studio themes live without dirtying the board, persist across reload, and support keyboard nav', async ({ page }) => {
   await page.goto('/')
@@ -57,10 +66,11 @@ test('switch through all studio themes live without dirtying the board, persist 
   await expect(button(page, 'Current')).toHaveAttribute('aria-pressed', 'true')
 
   const expected = [
-    { name: 'Light Table', id: 'light-table', bg: 'rgb(234, 236, 239)', pattern: 'dots' },
-    { name: 'Darkroom', id: 'darkroom', bg: 'rgb(23, 26, 30)', pattern: 'dots' },
-    { name: 'Drafting', id: 'drafting', bg: 'rgb(231, 236, 232)', pattern: 'grid' },
-    { name: 'Folio', id: 'folio', bg: 'rgb(236, 234, 229)', pattern: 'dots' },
+    { name: 'Darkroom Pro', id: 'darkroom', bg: 'rgb(20, 23, 27)', pattern: 'dots' },
+    { name: 'Nocturne', id: 'nocturne', bg: 'rgb(19, 22, 26)', pattern: 'dots' },
+    { name: 'Studio Dock', id: 'studio-dock', bg: 'rgb(236, 238, 242)', pattern: 'dots' },
+    { name: 'Drafting', id: 'drafting', bg: 'rgb(228, 235, 230)', pattern: 'grid' },
+    { name: 'Folio', id: 'folio', bg: 'rgb(234, 231, 224)', pattern: 'dots' },
   ] as const
 
   for (const item of expected) {
@@ -80,7 +90,7 @@ test('switch through all studio themes live without dirtying the board, persist 
   await expect(undoButton(page)).toBeDisabled()
   expect(await snapshotIdb(page)).toEqual({ doc: 'null', updatedAt: null, assets: {} })
 
-  // Step buttons cycle cleanly (Folio -> Current -> Light Table).
+  // Step buttons cycle cleanly (Folio -> Current -> Folio -> Drafting).
   await button(page, 'Next theme').click()
   await expect.poll(() => themeAttr(page)).toBeNull()
   await button(page, 'Previous theme').click()
@@ -103,7 +113,7 @@ test('switch through all studio themes live without dirtying the board, persist 
   // Persists across reload, and Escape closes the popover even after mouse-only clicks.
   await page.reload()
   await expect.poll(() => themeAttr(page)).toBe('drafting')
-  await expect(workspace(page)).toHaveCSS('background-color', 'rgb(231, 236, 232)')
+  await expect(workspace(page)).toHaveCSS('background-color', 'rgb(228, 235, 230)')
   await expect(workspace(page)).toHaveAttribute('data-board-pattern', 'grid')
   await trigger.click()
   await expect(panel).toBeVisible()
@@ -125,12 +135,17 @@ test('studio theme preserves a saved board appearance and does not interrupt an 
   await page.keyboard.type('Still typing')
 
   await button(page, 'Theme').click()
-  await button(page, 'Darkroom').click()
+  await button(page, 'Darkroom Pro').click()
   await expect.poll(() => themeAttr(page)).toBe('darkroom')
   await expect.poll(() => editHasFocus(page)).toBe(true)
   await expect(workspace(page)).toHaveCSS('background-color', 'rgb(243, 233, 214)')
   await expect(workspace(page)).toHaveAttribute('data-board-pattern', 'none')
-  await expect(page.locator('.header')).toHaveCSS('background-color', 'rgb(32, 36, 42)')
+  await expect.poll(() => luminanceOf(page.locator('.header'), 'background-color')).toBeLessThan(0.28)
+  await button(page, 'Nocturne').click()
+  await expect.poll(() => themeAttr(page)).toBe('nocturne')
+  await expect.poll(() => editHasFocus(page)).toBe(true)
+  await expect(workspace(page)).toHaveCSS('background-color', 'rgb(243, 233, 214)')
+  await expect.poll(() => luminanceOf(page.locator('.header'), 'background-color')).toBeLessThan(0.28)
 })
 
 test('Theme switcher is available on the Boards list and updates /boards live', async ({ browser }, testInfo) => {
@@ -145,33 +160,35 @@ test('Theme switcher is available on the Boards list and updates /boards live', 
       await trigger.click()
       await button(page, 'Folio').click()
       await expect.poll(() => themeAttr(page)).toBe('folio')
-      await expect(page.locator('.header')).toHaveCSS('background-color', 'rgb(250, 249, 247)')
-      await button(page, 'Darkroom').click()
-      await expect.poll(() => themeAttr(page)).toBe('darkroom')
-      await expect(page.locator('.header')).toHaveCSS('background-color', 'rgb(32, 36, 42)')
+      await expect.poll(() => luminanceOf(page.locator('.header'), 'background-color')).toBeGreaterThan(LIGHT)
+      for (const [name, id] of [['Darkroom Pro', 'darkroom'], ['Nocturne', 'nocturne']] as const) {
+        await button(page, name).click()
+        await expect.poll(() => themeAttr(page)).toBe(id)
+        await expect.poll(() => luminanceOf(page.locator('.header'), 'background-color')).toBeLessThan(0.28)
+      }
       expect(errors).toEqual([])
     },
   )
 })
 
-test('Appearance starts from the backdrop on screen: Darkroom keeps its charcoal, Drafting its grid', async ({ page }) => {
+test('Appearance starts from the backdrop on screen: Darkroom Pro keeps its charcoal, Drafting its grid', async ({ page }) => {
   await page.goto('/')
-  await chooseTheme(page, 'Darkroom')
+  await chooseTheme(page, 'Darkroom Pro')
   await button(page, 'Appearance').click()
   const panel = page.getByRole('region', { name: 'Board appearance' })
-  await expect(panel.getByLabel('Background')).toHaveValue('#171a1e')
+  await expect(panel.getByLabel('Background')).toHaveValue('#14171b')
   await expect(button(page, 'Default dots')).toHaveAttribute('aria-pressed', 'false')
 
   // Only the pattern changes: the charcoal stays, and that is what is saved.
   await panel.getByRole('combobox', { name: 'Pattern', exact: true }).selectOption('none')
-  await expect.poll(() => storedAppearance(page)).toEqual({ style: { background: '#171a1e', pattern: 'none', patternColor: '#2d333c' } })
-  await expect(workspace(page)).toHaveCSS('background-color', 'rgb(23, 26, 30)')
+  await expect.poll(() => storedAppearance(page)).toEqual({ style: { background: '#14171b', pattern: 'none', patternColor: '#2a3038' } })
+  await expect(workspace(page)).toHaveCSS('background-color', 'rgb(20, 23, 27)')
   await expect(workspace(page)).toHaveAttribute('data-board-pattern', 'none')
 
   // Reset gives the board back to the theme.
   await button(page, 'Reset appearance').click()
   await expect.poll(() => storedAppearance(page)).toBeUndefined()
-  await expect(workspace(page)).toHaveCSS('background-color', 'rgb(23, 26, 30)')
+  await expect(workspace(page)).toHaveCSS('background-color', 'rgb(20, 23, 27)')
   await expect(workspace(page)).toHaveAttribute('data-board-pattern', 'dots')
   await page.keyboard.press('Escape')
 
@@ -183,7 +200,7 @@ test('Appearance starts from the backdrop on screen: Darkroom keeps its charcoal
   await button(page, 'Save preset').click()
   // The preset is what is on screen; the board itself still follows the theme.
   await expect.poll(() => storedAppearance(page)).toEqual({
-    presets: [{ name: 'Drafting grid', style: { background: '#e7ece8', pattern: 'grid', patternColor: '#d1dbd4' } }],
+    presets: [{ name: 'Drafting grid', style: { background: '#e4ebe6', pattern: 'grid', patternColor: '#cdd9d1' } }],
   })
   await expect(button(page, 'Drafting grid')).toHaveAttribute('aria-pressed', 'true')
 })
@@ -201,7 +218,7 @@ test('an open Theme switcher takes the keys from a selected card, and a closed o
   await button(page, 'Theme').click()
   await expect(button(page, 'Current')).toBeFocused()
   await page.keyboard.press('ArrowDown')
-  await expect(button(page, 'Light Table')).toBeFocused()
+  await expect(button(page, 'Darkroom Pro')).toBeFocused()
   await page.keyboard.press('Delete')
   await page.keyboard.press('Backspace')
   await expect(themePanel(page)).toBeVisible()
@@ -239,23 +256,34 @@ test('Escape closes the Theme switcher during a crop, and the next Escape ends t
   await expect(undoButton(page)).toBeDisabled()
 })
 
-test('Darkroom draws default ink straight on its dark table in chalk, and nothing else', async ({ page }) => {
+test('Darkroom Pro and Nocturne draw default ink straight on their dark table in chalk, and nothing else', async ({ page }) => {
   await openBlank(page)
   await seedRaw(page, 3, INK_BOARD)
   await openApp(page)
   for (const id of ['loose', 'inside', 'paper']) await expect(inkOf(page, id)).toHaveCSS('color', DEFAULT_INK)
 
-  await chooseTheme(page, 'Darkroom')
-  await expect(workspace(page)).toHaveAttribute('data-canvas-dark', 'true')
-  await expect(inkOf(page, 'loose')).toHaveCSS('color', CHALK)
-  await expect(inkOf(page, 'inside')).toHaveCSS('color', DEFAULT_INK)
-  await expect(inkOf(page, 'paper')).toHaveCSS('color', DEFAULT_INK)
-  await expect(inkOf(page, 'red')).toHaveCSS('color', 'rgb(217, 45, 32)')
+  for (const name of ['Darkroom Pro', 'Nocturne']) {
+    await chooseTheme(page, name)
+    await expect(workspace(page)).toHaveAttribute('data-canvas-dark', 'true')
+    await expect.poll(() => luminanceOf(inkOf(page, 'loose'), 'color'), `loose default ink in ${name}`).toBeGreaterThan(LIGHT)
+    await expect(inkOf(page, 'inside')).toHaveCSS('color', DEFAULT_INK)
+    await expect(inkOf(page, 'paper')).toHaveCSS('color', DEFAULT_INK)
+    await expect(inkOf(page, 'red')).toHaveCSS('color', 'rgb(217, 45, 32)')
+  }
 
-  // A board's own light backdrop keeps dark ink.
+  // A light theme draws the stored ink again.
+  await chooseTheme(page, 'Studio Dock')
+  await expect(workspace(page)).not.toHaveAttribute('data-canvas-dark', /.*/)
+  await expect(inkOf(page, 'loose')).toHaveCSS('color', DEFAULT_INK)
+
+  // A board's own light backdrop keeps dark ink under either dark theme.
+  await chooseTheme(page, 'Nocturne')
   await button(page, 'Appearance').click()
   await button(page, 'Warm paper').click()
   await page.keyboard.press('Escape')
+  await expect(workspace(page)).not.toHaveAttribute('data-canvas-dark', /.*/)
+  await expect(inkOf(page, 'loose')).toHaveCSS('color', DEFAULT_INK)
+  await chooseTheme(page, 'Darkroom Pro')
   await expect(workspace(page)).not.toHaveAttribute('data-canvas-dark', /.*/)
   await expect(inkOf(page, 'loose')).toHaveCSS('color', DEFAULT_INK)
 
@@ -315,7 +343,7 @@ test('a folder board’s header keeps every control and the save status in the w
       ['the agent status', page.locator('.agent-status')],
       ['the save status', page.locator('.save-status')],
     ] as const
-    for (const theme of ['Current', 'Light Table', 'Darkroom', 'Drafting', 'Folio']) {
+    for (const theme of ['Current', 'Darkroom Pro', 'Nocturne', 'Studio Dock', 'Drafting', 'Folio']) {
       await chooseTheme(page, theme)
       for (const width of [1121, 1025]) {
         await page.setViewportSize({ width, height: 800 })

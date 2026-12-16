@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_BOARD_STYLE } from './appearance.ts'
-import { DEFAULT_STUDIO_THEME_ID, frameColorsFor, isDarkHexColor, nextStudioThemeId, parseStudioThemeId, STUDIO_THEMES, studioThemeById } from './studioThemes.ts'
+import { DEFAULT_STUDIO_THEME_ID, frameColorsFor, isDarkHexColor, isDarkStudioTheme, nextStudioThemeId, parseStudioThemeId, STUDIO_THEMES, studioThemeById } from './studioThemes.ts'
 import type { StudioThemeId } from './studioThemes.ts'
 
 const HEX = /^#[0-9a-f]{6}$/
 const ids = STUDIO_THEMES.map((theme) => theme.id)
 
 describe('STUDIO_THEMES', () => {
-  it('lists the five themes in order, each once', () => {
-    expect(ids).toEqual(['default', 'light-table', 'darkroom', 'drafting', 'folio'])
+  it('lists the six themes in order, each once', () => {
+    expect(ids).toEqual(['default', 'darkroom', 'nocturne', 'studio-dock', 'drafting', 'folio'])
     expect(new Set(ids).size).toBe(ids.length)
-    expect(STUDIO_THEMES.map((theme) => theme.name)).toEqual(['Current', 'Light Table', 'Darkroom', 'Drafting', 'Folio'])
+    expect(STUDIO_THEMES.map((theme) => theme.name)).toEqual(['Current', 'Darkroom Pro', 'Nocturne', 'Studio Dock', 'Drafting', 'Folio'])
   })
 
   it('keeps the default theme identical to the app without themes', () => {
@@ -38,6 +38,18 @@ describe('STUDIO_THEMES', () => {
     }
   })
 
+  it('gives each theme its own canvas, chrome surface and accent', () => {
+    const looks = Object.fromEntries(STUDIO_THEMES.map((theme) => [theme.id, { canvas: theme.canvas, swatches: theme.swatches, accent: theme.accent }]))
+    expect(looks).toEqual({
+      default: { canvas: DEFAULT_BOARD_STYLE, swatches: ['#f1f3f8', '#ffffff', '#6c7bf2'], accent: '#6c7bf2' },
+      darkroom: { canvas: { background: '#14171b', pattern: 'dots', patternColor: '#2a3038' }, swatches: ['#14171b', '#1e2228', '#d9a441'], accent: '#d9a441' },
+      nocturne: { canvas: { background: '#13161a', pattern: 'dots', patternColor: '#262c35' }, swatches: ['#13161a', '#232830', '#e2b055'], accent: '#e2b055' },
+      'studio-dock': { canvas: { background: '#eceef2', pattern: 'dots', patternColor: '#cfd5df' }, swatches: ['#eceef2', '#ffffff', '#1e4db7'], accent: '#1e4db7' },
+      drafting: { canvas: { background: '#e4ebe6', pattern: 'grid', patternColor: '#cdd9d1' }, swatches: ['#e4ebe6', '#f5f8f6', '#145244'], accent: '#145244' },
+      folio: { canvas: { background: '#eae7e0', pattern: 'dots', patternColor: '#ccc6ba' }, swatches: ['#eae7e0', '#faf9f6', '#8a2846'], accent: '#8a2846' },
+    })
+  })
+
   it('cannot be changed at run time', () => {
     expect(Object.isFrozen(STUDIO_THEMES)).toBe(true)
     for (const theme of STUDIO_THEMES) {
@@ -53,7 +65,7 @@ describe('parseStudioThemeId', () => {
     for (const id of ids) expect(parseStudioThemeId(id)).toBe(id)
   })
 
-  it.each([null, undefined, '', 'Darkroom', 'dark-room', ' folio', 'folio ', 'constructor', '__proto__', 3, true, {}, ['folio']])(
+  it.each([null, undefined, '', 'Darkroom', 'Darkroom Pro', 'dark-room', 'light-table', 'studio dock', ' folio', 'folio ', 'constructor', '__proto__', 3, true, {}, ['folio']])(
     'reads %j as the default theme',
     (raw) => {
       expect(parseStudioThemeId(raw)).toBe('default')
@@ -73,8 +85,10 @@ describe('studioThemeById', () => {
 
 describe('nextStudioThemeId', () => {
   it('steps forward through the list and wraps to the first', () => {
-    expect(nextStudioThemeId('default')).toBe('light-table')
-    expect(nextStudioThemeId('light-table', 1)).toBe('darkroom')
+    expect(nextStudioThemeId('default')).toBe('darkroom')
+    expect(nextStudioThemeId('darkroom', 1)).toBe('nocturne')
+    expect(nextStudioThemeId('nocturne', 1)).toBe('studio-dock')
+    expect(nextStudioThemeId('studio-dock', 1)).toBe('drafting')
     expect(nextStudioThemeId('drafting', 1)).toBe('folio')
     expect(nextStudioThemeId('folio', 1)).toBe('default')
   })
@@ -82,7 +96,8 @@ describe('nextStudioThemeId', () => {
   it('steps backward and wraps to the last', () => {
     expect(nextStudioThemeId('default', -1)).toBe('folio')
     expect(nextStudioThemeId('folio', -1)).toBe('drafting')
-    expect(nextStudioThemeId('light-table', -1)).toBe('default')
+    expect(nextStudioThemeId('darkroom', -1)).toBe('default')
+    expect(nextStudioThemeId('drafting', -1)).toBe('studio-dock')
   })
 
   it('visits every theme once in a full cycle either way', () => {
@@ -99,23 +114,26 @@ describe('nextStudioThemeId', () => {
   })
 
   it('steps from the default theme for an id that is not known', () => {
-    expect(nextStudioThemeId('gone' as StudioThemeId)).toBe('light-table')
+    expect(nextStudioThemeId('gone' as StudioThemeId)).toBe('darkroom')
   })
 })
 
 describe('isDarkHexColor', () => {
-  it('calls Darkroom and other dark backdrops dark', () => {
-    expect(isDarkHexColor('#171a1e')).toBe(true)
+  it('calls Darkroom Pro, Nocturne and other dark backdrops dark', () => {
+    expect(isDarkHexColor('#14171b')).toBe(true)
+    expect(isDarkHexColor('#13161a')).toBe(true)
     expect(isDarkHexColor('#000000')).toBe(true)
     expect(isDarkHexColor('#20242A')).toBe(true)
   })
 
   it('calls the light backdrops light', () => {
-    for (const hex of ['#f1f3f8', '#f3e9d6', '#e9f2fa', '#eaecef', '#e7ece8', '#eceae5', '#ffffff']) expect(isDarkHexColor(hex)).toBe(false)
+    for (const hex of ['#f1f3f8', '#f3e9d6', '#e9f2fa', '#eceef2', '#e4ebe6', '#eae7e0', '#ffffff']) expect(isDarkHexColor(hex)).toBe(false)
   })
 
   it('calls every theme canvas by what it looks like', () => {
-    for (const theme of STUDIO_THEMES) expect(isDarkHexColor(theme.canvas.background)).toBe(theme.id === 'darkroom')
+    const dark = STUDIO_THEMES.filter((theme) => isDarkHexColor(theme.canvas.background)).map((theme) => theme.id)
+    expect(dark).toEqual(['darkroom', 'nocturne'])
+    for (const theme of STUDIO_THEMES) expect(isDarkStudioTheme(theme)).toBe(dark.includes(theme.id))
   })
 
   it('treats anything that is not #rrggbb as light', () => {
@@ -125,20 +143,30 @@ describe('isDarkHexColor', () => {
 
 describe('frameColorsFor', () => {
   const theme = (id: StudioThemeId) => studioThemeById(id)
+  const own = (id: StudioThemeId) => ({ outline: theme(id).frameOutline, label: theme(id).frameLabel })
+  const LIGHT = ['default', 'studio-dock', 'drafting', 'folio'] as const
+  const DARK = ['darkroom', 'nocturne'] as const
 
   it('keeps each light theme its own frame colours over a light backdrop', () => {
     expect(frameColorsFor(theme('default'), false)).toEqual({ outline: '#c2c8d6', label: '#667086' })
-    for (const id of ['light-table', 'drafting', 'folio'] as const) {
-      expect(frameColorsFor(theme(id), false)).toEqual({ outline: theme(id).frameOutline, label: theme(id).frameLabel })
-    }
+    for (const id of LIGHT) expect(frameColorsFor(theme(id), false)).toEqual(own(id))
   })
 
-  it('draws frames for a dark backdrop over any dark backdrop, Darkroom’s own included', () => {
-    for (const t of STUDIO_THEMES) expect(frameColorsFor(t, true)).toEqual({ outline: '#3c434f', label: '#b4becd' })
-    expect(frameColorsFor(theme('darkroom'), true)).toEqual({ outline: theme('darkroom').frameOutline, label: theme('darkroom').frameLabel })
+  it('draws a light theme’s frames for a dark backdrop over a board’s own dark backdrop', () => {
+    for (const id of LIGHT) expect(frameColorsFor(theme(id), true)).toEqual({ outline: '#3c434f', label: '#b4becd' })
   })
 
-  it('gives Darkroom readable frames over a board’s own light backdrop', () => {
-    expect(frameColorsFor(theme('darkroom'), false)).toEqual({ outline: '#b8c0cf', label: '#555f70' })
+  it('keeps each dark theme its own frame colours over a dark backdrop', () => {
+    for (const id of DARK) expect(frameColorsFor(theme(id), true)).toEqual(own(id))
+    expect(own('darkroom')).toEqual({ outline: '#3c434f', label: '#b4becd' })
+    expect(own('nocturne')).toEqual({ outline: '#3a414d', label: '#b8c2d0' })
+  })
+
+  it('gives Darkroom Pro and Nocturne readable dark frames over a board’s own light backdrop', () => {
+    for (const id of DARK) expect(frameColorsFor(theme(id), false)).toEqual({ outline: '#b8c0cf', label: '#555f70' })
+  })
+
+  it('covers every theme in one of the two groups', () => {
+    expect([...LIGHT, ...DARK].sort()).toEqual([...ids].sort())
   })
 })

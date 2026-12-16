@@ -1,77 +1,100 @@
-/* Folio: an art-book publisher's quiet studio table. Dove-stone board, alabaster trays like thick
-   cotton-rag folio cards, print-black ink and one oxblood print ink. A serif speaks only at the
-   editorial moments (the wordmark, the board list's title and board names, the empty board); every
-   control stays in a crisp humanist sans. Soft folio geometry: 14 px trays and dialogs, pill header
-   controls, 8 to 10 px rows and fields inside them.
+/* Folio: a fine-press print room and art-book studio. Dove-stone board, alabaster sheets like
+   cotton-rag folio stock, print-black ink and one oxblood print ink; an agent's proposals in their
+   own plum. A book serif speaks at the editorial moments (the masthead wordmark, the board's name,
+   the section titles of the inspector and layers, the empty board, and the board list's catalogue);
+   every control stays in a crisp humanist sans.
 
-   Every rule here is scoped under :root[data-studio-theme='folio']. The theme overrides colour,
-   type, radius and shadow only; it never changes .yuriful-prose geometry or the paper padding
-   (PAPER_PAD_X_EM / PAPER_PAD_Y_EM). Rules that re-declare a base rule's state (pressed, on, hover)
-   do so because a scoped rule out-ranks the base one. */
+   Shape follows hierarchy: a borderless masthead whose buttons are quiet text links until they are
+   open (then a solid oxblood pill), a full-pill tool capsule with circular tools floating at the
+   middle of the left edge, 18 px folio sheets for the inspector and layers, 10 px fields inside them.
+
+   Every rule here is scoped under :root[data-studio-theme='folio']. The theme never changes
+   .yuriful-prose geometry or the paper padding (PAPER_PAD_X_EM / PAPER_PAD_Y_EM). Rules that
+   re-declare a base rule's state (pressed, on, hover) do so because a scoped rule out-ranks the base
+   one. No persistent panel takes a transform or filter: that would make it a stacking context and
+   trap its hover tips under the panel beside it (the toolbar's tips over the inbox tray). */
 
 /* ---- tokens ---- */
 :root[data-studio-theme='folio'] {
-  --bg: #eceae5;
-  --surface: #faf9f7;
-  --text: #1f1d1a;
-  --muted: #6b655d;
-  --border: #dcd8d0;
-  --border-strong: #c5bfb4;
+  --bg: #eae7e0;
+  --surface: #faf9f6;
+  --text: #1d1b18;
+  --muted: #69625a;
+  --border: #ddd8ce;
+  --border-strong: #c4bdb1;
   --accent: #8a2846;
   --accent-strong: #6e1d36;
-  --accent-soft: #f5e5ea;
+  --accent-soft: #f4e4e9;
   --danger: #b2322b;
   --ok: #2f7a58;
   --warn: #a66917;
   --radius: 14px;
-  --shadow: 0 1px 2px rgba(31, 29, 26, 0.04), 0 10px 26px -8px rgba(31, 29, 26, 0.12);
-  --header-h: 54px;
+  --shadow: 0 1px 2px rgba(29, 27, 24, 0.04), 0 12px 32px -12px rgba(29, 27, 24, 0.16);
+  --header-h: 58px;
   --font: 'Segoe UI Variable', 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
   --font-display: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
 
-  /* Paper: a sheet of archival stock on the folio board. Shadow stays within 16 px of the sheet. */
+  /* Paper: a sheet of archival stock on the folio board. The shadow reaches 14 px past the sheet
+     (at most 16), and is never none. */
   --paper-fill: #fdfbf7;
   --paper-fill-dark: #292524;
-  --paper-edge: 0 0 0 1px rgb(31 29 26 / 0.09);
-  --paper-shadow: 0 1px 2px rgb(31 29 26 / 0.06), 0 7px 15px -8px rgb(31 29 26 / 0.22);
+  --paper-edge: 0 0 0 1px rgb(29 27 24 / 0.09);
+  --paper-shadow: 0 1px 2px rgb(29 27 24 / 0.06), 0 7px 15px -8px rgb(29 27 24 / 0.22);
   --paper-radius: 4px;
 
   /* Folio-only helpers */
-  --folio-hover: #f1efe9;
-  --folio-hairline: rgba(31, 29, 26, 0.1);
-  --folio-ink-soft: #3d3832; /* secondary ink, between text and muted */
-  --folio-ink-icon: #4a443d;
-  --folio-disabled: #b3ada3;
-  --folio-warn-ink: #8a5612; /* --warn as small text: AA on alabaster */
+  --folio-hover: #f0ede6;
+  --folio-rule: #dfd9cf; /* the masthead's rule */
+  --folio-hairline: rgba(29, 27, 24, 0.08);
+  --folio-sheet-edge: rgba(29, 27, 24, 0.07);
+  --folio-sheet-shadow: 0 1px 2px rgba(29, 27, 24, 0.04), 0 16px 40px -16px rgba(29, 27, 24, 0.2);
+  --folio-capsule-shadow: 0 2px 6px rgba(29, 27, 24, 0.04), 0 14px 36px -10px rgba(29, 27, 24, 0.14);
+  --folio-masthead-ink: #2f1f23;
+  --folio-link-ink: #3c3732; /* the masthead's quiet text links */
+  --folio-ink-soft: #3c3732; /* secondary ink, between text and muted */
+  --folio-ink-icon: #49423b;
+  --folio-on-ink: #faf9f6; /* alabaster on oxblood, plum or print-black */
+  --folio-disabled: #b1aba1;
+  --folio-warn-ink: #8a5612; /* --warn as small text: AA on alabaster and dove stone */
   --folio-proposal: #74306b; /* plum print ink: an agent's proposal, kin to the accent but its own */
   --folio-proposal-ink: #5e2657;
   --folio-stale: #79736a;
-  --folio-tip: #1f1d1a;
+  --folio-tip: #1d1b18;
+  --folio-catalog-rule: #d8d2c7;
+  --folio-search-rule: #c9c2b6;
 
-  scrollbar-color: #c5bfb4 transparent;
+  scrollbar-color: #c4bdb1 transparent;
 }
 :root[data-studio-theme='folio'] ::selection {
-  background: #f0d3dc;
+  background: #efd2db;
 }
 
-/* ---- header ---- */
+/* ---- masthead ---- */
 :root[data-studio-theme='folio'] .header {
+  padding-inline: 20px;
   background: var(--surface);
-  border-bottom-color: var(--border);
+  border-bottom: 1px solid var(--folio-rule);
 }
 :root[data-studio-theme='folio'] .wordmark {
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 22px;
   font-style: italic;
   font-weight: 500;
-  letter-spacing: 0;
-  color: #3b2a2c;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: var(--folio-masthead-ink);
 }
+/* The board's name reads as the folio's title */
 :root[data-studio-theme='folio'] .title-input {
-  border-radius: 10px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--text);
+  border-radius: 999px;
 }
 :root[data-studio-theme='folio'] .title-input:hover:not(:disabled) {
-  border-color: var(--border);
+  border-color: transparent;
   background: var(--folio-hover);
 }
 :root[data-studio-theme='folio'] .title-input:focus {
@@ -80,27 +103,31 @@
   background: var(--surface);
 }
 :root[data-studio-theme='folio'] .board-menu-button {
-  border-color: var(--border);
+  border-color: transparent;
   border-radius: 999px;
+  background: transparent;
   color: var(--folio-ink-icon);
 }
 :root[data-studio-theme='folio'] .board-menu-button:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: transparent;
   background: var(--folio-hover);
+  color: var(--text);
 }
 :root[data-studio-theme='folio'] .board-menu-button.on {
-  background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent-strong);
+  background: var(--accent);
+  color: var(--folio-on-ink);
 }
 :root[data-studio-theme='folio'] .board-menu-list {
   border-color: var(--folio-hairline);
-  border-radius: var(--radius);
+  border-radius: 16px;
+  box-shadow: var(--folio-sheet-shadow);
 }
 :root[data-studio-theme='folio'] .board-menu-list [role='menuitem'] {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .board-menu-dot {
+  border-color: var(--surface);
   background: var(--folio-proposal);
 }
 :root[data-studio-theme='folio'] .board-waiting {
@@ -114,36 +141,79 @@
   color: var(--folio-ink-soft);
 }
 
-/* Header buttons: quiet pills. Hover warms, on and pressed take the oxblood tint. */
+/* Every text button is a pill; inside panels and dialogs it keeps a hairline */
 :root[data-studio-theme='folio'] .text-btn {
-  border-radius: 8px;
-}
-:root[data-studio-theme='folio'] .header .text-btn {
-  height: 28px;
-  padding: 0 12px;
-  border-color: var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text);
-}
-:root[data-studio-theme='folio'] .header .text-btn:hover:not(:disabled) {
   border-color: var(--border-strong);
+  border-radius: 999px;
+}
+:root[data-studio-theme='folio'] .text-btn:hover:not(:disabled) {
   background: var(--folio-hover);
 }
-:root[data-studio-theme='folio'] .header :is(.inbox-toggle, .proposals-button).on,
-:root[data-studio-theme='folio'] .header .appearance-panel [aria-pressed='true'] {
-  background: var(--accent-soft);
+
+/* The masthead's own buttons: quiet borderless text links at rest, a warm wash on hover, a solid
+   oxblood pill while open or on. Buttons inside the masthead's panels and dialogs are not these. */
+:root[data-studio-theme='folio'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, dialog) *) {
+  height: 28px;
+  padding: 0 10px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--folio-link-ink);
+  font-weight: 550;
+}
+:root[data-studio-theme='folio'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, dialog) *):hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--folio-hover);
+  color: var(--text);
+}
+:root[data-studio-theme='folio'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, dialog) *):disabled {
+  color: var(--folio-disabled);
+}
+:root[data-studio-theme='folio'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, dialog) *):is(.on, [aria-expanded='true']),
+:root[data-studio-theme='folio'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, dialog) *):is(.on, [aria-expanded='true']):hover:not(:disabled) {
   border-color: var(--accent);
-  color: var(--accent-strong);
+  background: var(--accent);
+  color: var(--folio-on-ink);
+}
+:root[data-studio-theme='folio'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, dialog) *):is(.on, [aria-expanded='true']):hover:not(:disabled) {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+}
+/* A failed save's Retry stays a link, in the danger ink of the status beside it */
+:root[data-studio-theme='folio'] .save-area > .save-status + .text-btn {
+  color: var(--danger);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* Room for the J after Jump to, so it never clips */
+:root[data-studio-theme='folio'] .frame-nav > .text-btn {
+  padding-right: 14px;
+}
+:root[data-studio-theme='folio'] .frame-nav kbd {
+  font-family: var(--font);
+}
+/* The plum count turns to an alabaster chip on the open oxblood pill */
+:root[data-studio-theme='folio'] .proposals-count {
+  background: var(--folio-proposal);
+  color: var(--folio-on-ink);
+}
+:root[data-studio-theme='folio'] .proposals-button.on .proposals-count {
+  background: var(--folio-on-ink);
+  color: var(--folio-proposal-ink);
 }
 :root[data-studio-theme='folio'] .inbox-toggle.on,
 :root[data-studio-theme='folio'] .proposals-button.on {
-  background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent-strong);
+  background: var(--accent);
+  color: var(--folio-on-ink);
 }
-:root[data-studio-theme='folio'] .proposals-count {
-  background: var(--folio-proposal);
+
+/* Save and agent status: small sans in muted ink */
+:root[data-studio-theme='folio'] :is(.save-status, .agent-status) {
+  color: var(--muted);
+}
+:root[data-studio-theme='folio'] .save-status.tone-bad {
+  color: var(--danger);
 }
 
 /* Agent pulse, in oxblood */
@@ -155,59 +225,68 @@
   100% { box-shadow: 0 0 0 9px rgba(138, 40, 70, 0); transform: scale(1); }
 }
 
-/* Appearance panel */
+/* Appearance and canvas options */
 :root[data-studio-theme='folio'] .appearance-panel {
   border-color: var(--folio-hairline);
-  border-radius: var(--radius);
+  border-radius: 16px;
+  box-shadow: var(--folio-sheet-shadow);
 }
-:root[data-studio-theme='folio'] .appearance-panel [aria-pressed='true'] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-strong);
-}
-:root[data-studio-theme='folio'] .appearance-field :is(input, select) {
-  border-radius: 8px;
-}
-
-/* ---- theme switcher ---- */
-:root[data-studio-theme='folio'] .theme-switcher-btn {
-  border: 1px solid var(--border);
-  border-radius: 999px;
+:root[data-studio-theme='folio'] .appearance-panel .text-btn {
+  border-color: var(--border);
   background: var(--surface);
   color: var(--text);
-  font-family: var(--font);
 }
-:root[data-studio-theme='folio'] .theme-switcher-btn:hover:not(:disabled) {
+:root[data-studio-theme='folio'] .appearance-panel .text-btn:hover:not(:disabled) {
   border-color: var(--border-strong);
   background: var(--folio-hover);
 }
-:root[data-studio-theme='folio'] .theme-switcher-btn[aria-expanded='true'] {
-  background: var(--accent-soft);
+:root[data-studio-theme='folio'] .appearance-panel [aria-pressed='true'],
+:root[data-studio-theme='folio'] .appearance-panel .text-btn[aria-pressed='true']:hover:not(:disabled) {
   border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .appearance-field :is(input, select) {
+  border-color: var(--border-strong);
+  border-radius: 10px;
+}
+
+/* ---- theme switcher ---- */
+/* The button itself is a masthead text link (above); its swatches keep their edge on oxblood */
+:root[data-studio-theme='folio'] .theme-switcher-btn {
+  font-family: var(--font);
+}
+:root[data-studio-theme='folio'] .theme-switcher-btn[aria-expanded='true'] .theme-swatch {
+  border-color: rgba(250, 249, 246, 0.6);
 }
 :root[data-studio-theme='folio'] .theme-switcher-panel {
   border: 1px solid var(--folio-hairline);
-  border-radius: var(--radius);
+  border-radius: 16px;
   background: var(--surface);
   color: var(--text);
-  box-shadow: var(--shadow);
+  box-shadow: var(--folio-sheet-shadow);
 }
 :root[data-studio-theme='folio'] .theme-panel-head {
   color: var(--text);
   border-bottom-color: var(--border);
 }
+:root[data-studio-theme='folio'] .theme-panel-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 500;
+}
 :root[data-studio-theme='folio'] .theme-step-btn {
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--surface);
+  background: transparent;
   color: var(--folio-ink-icon);
 }
 :root[data-studio-theme='folio'] .theme-step-btn:hover:not(:disabled) {
+  border-color: transparent;
   background: var(--folio-hover);
-  border-color: var(--border-strong);
   color: var(--text);
 }
+/* Clean borderless rows; the chosen one takes the oxblood tint */
 :root[data-studio-theme='folio'] .theme-option {
   border: 1px solid transparent;
   border-radius: 10px;
@@ -215,29 +294,96 @@
   color: var(--text);
 }
 :root[data-studio-theme='folio'] .theme-option:hover:not(:disabled) {
-  background: var(--folio-hover);
   border-color: transparent;
+  background: var(--folio-hover);
 }
-:root[data-studio-theme='folio'] .theme-option[aria-pressed='true'] {
+:root[data-studio-theme='folio'] .theme-switcher-panel .theme-option[aria-pressed='true'] {
+  border-color: transparent;
   background: var(--accent-soft);
-  border-color: var(--accent);
   color: var(--accent-strong);
-  box-shadow: inset 0 0 0 0.5px var(--accent);
 }
 :root[data-studio-theme='folio'] .theme-swatch {
-  border: 1px solid rgba(31, 29, 26, 0.18);
+  border: 1px solid rgba(29, 27, 24, 0.18);
   border-radius: 50%;
 }
 
-/* ---- canvas tools ---- */
+/* ---- floating sheets on the board ---- */
 :root[data-studio-theme='folio'] .floating {
   border-color: var(--folio-hairline);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
-/* Concentric with the 14 px tray and its 4 px padding */
+
+/* The tool capsule: a full pill at the middle of the left edge. Centred by auto margins between
+   inset edges, not a transform, so it stays out of its own stacking context (see the head). */
+:root[data-studio-theme='folio'] .toolbar {
+  left: 20px;
+  top: 0;
+  bottom: 0;
+  height: fit-content;
+  margin-block: auto;
+  gap: 6px;
+  padding: 8px 6px;
+  border: 1px solid var(--folio-hairline);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--folio-capsule-shadow);
+}
+:root[data-studio-theme='folio'] .toolbar .icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--folio-ink-icon);
+}
+:root[data-studio-theme='folio'] .toolbar .icon-btn:hover:not(:disabled) {
+  background: var(--folio-hover);
+  color: var(--text);
+}
+/* The tool in hand: a deep oxblood print-ink circle */
+:root[data-studio-theme='folio'] .toolbar .icon-btn[aria-pressed='true'],
+:root[data-studio-theme='folio'] .toolbar .icon-btn[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--folio-on-ink);
+}
+:root[data-studio-theme='folio'] .toolbar .icon-btn[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .toolbar .icon-btn[aria-pressed='true']:disabled {
+  background: var(--bg);
+  color: var(--muted);
+}
+
+/* History and zoom: matching capsules, 20 px from the edges */
+:root[data-studio-theme='folio'] .controls {
+  bottom: 20px;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--folio-capsule-shadow);
+}
+:root[data-studio-theme='folio'] .controls-left {
+  left: 20px;
+}
+:root[data-studio-theme='folio'] .controls-right {
+  right: 20px;
+}
+:root[data-studio-theme='folio'] .controls .icon-btn {
+  border-radius: 50%;
+  color: var(--folio-ink-icon);
+}
+:root[data-studio-theme='folio'] .divider {
+  background: var(--border);
+}
+
+/* Icon buttons elsewhere (inspector, dialogs): soft 10 px, oxblood tint when on */
 :root[data-studio-theme='folio'] .icon-btn,
 :root[data-studio-theme='folio'] .zoom-readout {
   border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .controls .zoom-readout {
+  border-radius: 999px;
+  color: var(--text);
 }
 :root[data-studio-theme='folio'] .icon-btn:hover:not(:disabled),
 :root[data-studio-theme='folio'] .zoom-readout:hover {
@@ -259,31 +405,105 @@
 :root[data-studio-theme='folio'] [data-tip]::after {
   border-radius: 8px;
   background: var(--folio-tip);
-  color: #faf9f7;
+  color: var(--folio-on-ink);
   font-family: var(--font);
 }
 
-/* ---- inspector ---- */
+/* Panels that sit beside the capsule move with it */
+:root[data-studio-theme='folio'] .note-picker {
+  left: 82px;
+  top: 20px;
+  border-radius: 16px;
+}
+:root[data-studio-theme='folio'] .board-map {
+  left: 20px;
+  bottom: 74px;
+}
+
+/* ---- the folio sheets: inspector and layers ---- */
+:root[data-studio-theme='folio'] .overlays > .side-stack {
+  top: 20px;
+  right: 20px;
+  bottom: 76px;
+  width: 244px;
+  gap: 14px;
+}
+:root[data-studio-theme='folio'] .inspector,
+:root[data-studio-theme='folio'] .layers {
+  border: 1px solid var(--folio-sheet-edge);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--folio-sheet-shadow);
+}
+:root[data-studio-theme='folio'] .inspector {
+  width: 244px;
+  padding: 16px;
+  gap: 14px;
+}
+/* Editorial section titles, set off by a warm hairline */
+:root[data-studio-theme='folio'] .inspector-title {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--text);
+}
+:root[data-studio-theme='folio'] .inspector-note {
+  color: var(--muted);
+}
 :root[data-studio-theme='folio'] .number-input,
 :root[data-studio-theme='folio'] .text-input {
-  border-radius: 8px;
+  border-color: var(--border-strong);
+  border-radius: 10px;
+  background: #fff;
+}
+:root[data-studio-theme='folio'] .number-input:focus,
+:root[data-studio-theme='folio'] .text-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+:root[data-studio-theme='folio'] .text-input:disabled {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .inspector-btn {
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .choice-btn {
-  border-radius: 8px;
+  border-radius: 10px;
+}
+/* A frame's layouts read as chips: room around each word, still two lines beside the label */
+:root[data-studio-theme='folio'] .btn-group.frame-layouts {
+  gap: 2px;
+}
+:root[data-studio-theme='folio'] .btn-group .choice-btn {
+  padding: 0 5px;
+  border-radius: 999px;
 }
 :root[data-studio-theme='folio'] .choice-btn:hover:not(:disabled) {
   background: var(--folio-hover);
 }
-:root[data-studio-theme='folio'] .choice-btn[aria-pressed='true'] {
+/* The chosen option: a solid oxblood pill, like the tool in hand */
+:root[data-studio-theme='folio'] .choice-btn[aria-pressed='true'],
+:root[data-studio-theme='folio'] .choice-btn[aria-pressed='true']:hover:not(:disabled) {
   border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  background: var(--accent);
+  color: var(--folio-on-ink);
+}
+:root[data-studio-theme='folio'] .choice-btn[aria-pressed='true']:disabled {
+  border-color: var(--border);
+  background: var(--bg);
+  color: var(--muted);
 }
 :root[data-studio-theme='folio'] .swatch {
-  border-color: rgba(31, 29, 26, 0.22);
+  border-color: rgba(29, 27, 24, 0.22);
+}
+:root[data-studio-theme='folio'] .swatch[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent);
 }
 :root[data-studio-theme='folio'] .danger-btn {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .danger-btn:hover:not(:disabled) {
   background: #fbeeec;
@@ -291,11 +511,33 @@
 }
 
 /* ---- layers ---- */
+/* Header and two complete rows (one when it has one), with the taller header */
+:root[data-studio-theme='folio'] .side-stack > .layers:has(.layer-row) {
+  min-height: 82px;
+}
+:root[data-studio-theme='folio'] .side-stack > .layers:has(.layer-row + .layer-row) {
+  min-height: 110px;
+}
+:root[data-studio-theme='folio'] .layers-header {
+  height: 40px;
+  padding: 0 12px 0 16px;
+  border-radius: 17px;
+}
 :root[data-studio-theme='folio'] .layers-header:hover {
   background: var(--folio-hover);
 }
+:root[data-studio-theme='folio'] .layers-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+:root[data-studio-theme='folio'] .layers-list {
+  padding: 2px 6px 6px;
+  border-top-color: var(--border);
+}
 :root[data-studio-theme='folio'] .layer-row {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .layer-row:hover {
   background: var(--folio-hover);
@@ -307,19 +549,29 @@
 :root[data-studio-theme='folio'] .layer-row[aria-disabled='true']:hover {
   background: transparent;
 }
-:root[data-studio-theme='folio'] .layer-lock {
-  border-radius: 6px;
-}
+:root[data-studio-theme='folio'] .layer-lock,
 :root[data-studio-theme='folio'] .layer-frame {
-  border-radius: 6px;
+  border-radius: 999px;
 }
 
-/* ---- empty state, buttons ---- */
+/* ---- other sheets' titles share the serif ---- */
+:root[data-studio-theme='folio'] :is(.proposals-title, .image-details-title, .wiki-choice-title) {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+
+/* ---- empty board, buttons ---- */
 :root[data-studio-theme='folio'] .empty-state h1 {
   font-family: var(--font-display);
-  font-size: 24px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+:root[data-studio-theme='folio'] .empty-state p {
+  color: var(--muted);
 }
 :root[data-studio-theme='folio'] .primary-btn,
 :root[data-studio-theme='folio'] .secondary-btn {
@@ -328,23 +580,28 @@
 :root[data-studio-theme='folio'] .primary-btn {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--folio-on-ink);
 }
 :root[data-studio-theme='folio'] .primary-btn:hover:not(:disabled) {
   border-color: var(--accent-strong);
   background: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .secondary-btn {
+  border-color: var(--border-strong);
 }
 :root[data-studio-theme='folio'] .secondary-btn:hover:not(:disabled) {
   background: var(--folio-hover);
 }
 /* Multi-line choices are cards, not pills */
 :root[data-studio-theme='folio'] .pin-choices .secondary-btn {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 /* ---- toast, banners ---- */
 :root[data-studio-theme='folio'] .toast {
   border-color: var(--folio-hairline);
+  border-radius: 16px;
+  box-shadow: var(--folio-sheet-shadow);
 }
 :root[data-studio-theme='folio'] .toast-error {
   border-color: #e3b4ae;
@@ -392,6 +649,7 @@
 }
 :root[data-studio-theme='folio'] .pending-mark {
   background: var(--folio-proposal);
+  color: var(--folio-on-ink);
   font-family: var(--font);
 }
 :root[data-studio-theme='folio'] .pending-mark[data-state='out-of-date'] {
@@ -401,17 +659,17 @@
   box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--folio-proposal);
 }
 :root[data-studio-theme='folio'] .label-pill {
-  border-color: rgba(250, 249, 247, 0.35);
-  border-radius: 6px;
+  border-color: rgba(250, 249, 246, 0.35);
+  border-radius: 999px;
   background: var(--text);
-  color: #faf9f7;
+  color: var(--folio-on-ink);
   font-family: var(--font);
 }
 
-/* ---- DOM scene: frames are white folio boards with an archival lift ---- */
+/* ---- DOM scene: frames are white folio pages with an archival lift ---- */
 :root[data-studio-theme='folio'] .scene-frame {
   background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(31, 29, 26, 0.07), 0 4px 16px -6px rgba(31, 29, 26, 0.09);
+  box-shadow: 0 0 0 1px rgba(29, 27, 24, 0.06), 0 6px 18px -8px rgba(29, 27, 24, 0.12);
 }
 
 /* Link underlines in the accent (colour only; prose geometry untouched) */
@@ -429,49 +687,117 @@
   text-decoration-color: color-mix(in srgb, #8a2846 55%, transparent);
 }
 
-/* ---- board list: a publisher's folio catalogue ---- */
+/* ---- /boards: an editorial monograph catalogue ---- */
+:root[data-studio-theme='folio'] .board-list {
+  max-width: 820px;
+  padding: 52px 32px 56px;
+}
+:root[data-studio-theme='folio'] .board-list-top {
+  align-items: last baseline;
+  gap: 24px;
+  margin-bottom: 28px;
+}
 :root[data-studio-theme='folio'] .board-list-top h1 {
   font-family: var(--font-display);
-  font-size: 30px;
-  font-weight: 500;
-  letter-spacing: -0.02em;
+  font-size: 42px;
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+  color: var(--text);
 }
 :root[data-studio-theme='folio'] .board-list-new {
+  flex: none;
+  padding: 9px 20px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--folio-on-ink);
+  font-weight: 600;
 }
 :root[data-studio-theme='folio'] .board-list-new:hover {
   background: var(--accent-strong);
 }
 :root[data-studio-theme='folio'] .board-list-said {
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 12px 12px 0;
 }
-:root[data-studio-theme='folio'] .board-list-empty,
+:root[data-studio-theme='folio'] .board-list-empty {
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: var(--folio-ink-soft);
+}
 :root[data-studio-theme='folio'] .board-bin-toggle,
 :root[data-studio-theme='folio'] .board-bin-title {
   color: var(--folio-ink-soft);
 }
+:root[data-studio-theme='folio'] .board-bin-rows li {
+  border-top-color: var(--folio-catalog-rule);
+}
+
+/* Search: an underline only, oxblood while typing. The height is fixed, so the thicker rule on
+   focus moves nothing. */
+:root[data-studio-theme='folio'] .board-search-field {
+  height: 40px;
+  margin-bottom: 24px;
+  padding-inline: 2px;
+  border: 0;
+  border-bottom: 1.5px solid var(--folio-search-rule);
+  border-radius: 0;
+  background: transparent;
+  font-size: 15px;
+}
+:root[data-studio-theme='folio'] .board-search-field:focus {
+  outline: none;
+  border-bottom: 2px solid var(--accent);
+  box-shadow: none;
+}
+
+/* Catalogue rows: generous, ruled, titled in the serif */
+:root[data-studio-theme='folio'] .board-rows {
+  border-top-color: var(--border-strong);
+}
+:root[data-studio-theme='folio'] .board-row {
+  border-bottom-color: var(--folio-catalog-rule);
+}
+:root[data-studio-theme='folio'] .board-row-name {
+  padding-block: 16px;
+}
 :root[data-studio-theme='folio'] .board-row:hover,
 :root[data-studio-theme='folio'] .board-search-hits > li:hover {
-  background: rgba(138, 40, 70, 0.045);
+  background: rgba(250, 249, 246, 0.72);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 :root[data-studio-theme='folio'] .board-row.renaming:hover {
   background: none;
+  box-shadow: none;
 }
 :root[data-studio-theme='folio'] .board-row-open {
   font-family: var(--font-display);
-  font-size: 18px;
+  font-size: 21px;
   font-weight: 500;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.01em;
 }
-/* Renaming swaps the title for this field: same face, so the words do not jump */
+:root[data-studio-theme='folio'] .board-row-file {
+  font-family: var(--font);
+}
+:root[data-studio-theme='folio'] .board-row-unread {
+  color: var(--accent);
+}
+:root[data-studio-theme='folio'] .board-row-when {
+  font-size: 12.5px;
+}
+/* Renaming swaps the title for this field: same face and size, so the words do not jump */
 :root[data-studio-theme='folio'] .board-row-field {
+  height: 40px;
   font-family: var(--font-display);
-  font-size: 18px;
+  font-size: 21px;
   font-weight: 500;
-  letter-spacing: -0.005em;
-  border-radius: 8px;
+  letter-spacing: -0.01em;
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .board-row.renaming .board-row-name {
+  padding-block: 9px;
+}
+:root[data-studio-theme='folio'] .board-row.renaming .board-row-when {
+  margin-top: 20px;
 }
 :root[data-studio-theme='folio'] .board-row-more {
   border-radius: 999px;
@@ -483,13 +809,36 @@
 }
 :root[data-studio-theme='folio'] .board-row-menu {
   border-color: var(--folio-hairline);
+  border-radius: 16px;
+  box-shadow: var(--folio-sheet-shadow);
 }
 :root[data-studio-theme='folio'] .board-row-menu [role='menuitem'] {
-  border-radius: 8px;
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .board-search-board h2 {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 500;
+}
+:root[data-studio-theme='folio'] .board-search-board h2 .board-row-file {
+  font-family: var(--font);
+}
+:root[data-studio-theme='folio'] .board-search-hits {
+  border-top-color: var(--folio-catalog-rule);
+}
+:root[data-studio-theme='folio'] .board-search-hits > li {
+  border-bottom-color: var(--folio-catalog-rule);
+}
+:root[data-studio-theme='folio'] .board-search-line mark {
+  background: #f3e0a9;
+}
+:root[data-studio-theme='folio'] .board-list-link-btn {
+  color: var(--accent-strong);
 }
 :root[data-studio-theme='folio'] .board-list-foot {
+  border-radius: 14px;
   background: var(--text);
-  color: #faf9f7;
+  color: var(--folio-on-ink);
 }
 :root[data-studio-theme='folio'] .board-list-foot .board-list-link-btn {
   color: #f2c6d3;
@@ -498,12 +847,8 @@
   background: var(--surface);
   color: var(--text);
 }
-:root[data-studio-theme='folio'] .board-search-field {
-  border-radius: 999px;
-  padding: 0 16px;
-}
-:root[data-studio-theme='folio'] .board-search-line mark {
-  background: #f3e0a9;
+:root[data-studio-theme='folio'] .board-list-foot.refused .board-list-link-btn {
+  color: var(--accent-strong);
 }
 
 /* ---- notes as files ---- */
@@ -521,7 +866,7 @@
   color: var(--accent-strong);
 }
 :root[data-studio-theme='folio'] .note-diff {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .note-diff-removed {
   background: #f8e2df;
@@ -531,7 +876,7 @@
   background: #e2f0e7;
 }
 :root[data-studio-theme='folio'] .note-picker-row {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .yp-changed-outside {
   box-shadow: inset 3px 0 0 var(--accent);
@@ -539,30 +884,47 @@
 }
 
 /* ---- proposals ---- */
+:root[data-studio-theme='folio'] .overlays > .proposals {
+  top: 20px;
+  right: 278px; /* clear of the folio sheets */
+  bottom: 76px;
+  max-width: calc(100% - 360px);
+  border: 1px solid var(--folio-sheet-edge);
+  border-radius: 18px;
+  box-shadow: var(--folio-sheet-shadow);
+}
+:root[data-studio-theme='folio'] .proposals-head {
+  border-bottom-color: var(--border);
+}
 :root[data-studio-theme='folio'] .proposal-row {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 :root[data-studio-theme='folio'] .proposal-row-n {
   background: var(--folio-proposal);
+  color: var(--folio-on-ink);
 }
 :root[data-studio-theme='folio'] .proposal-row.is-stale .proposal-row-n {
   background: var(--folio-stale);
 }
 :root[data-studio-theme='folio'] .proposal-words-text {
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 /* ---- links across the vault ---- */
 :root[data-studio-theme='folio'] .linked-entry,
 :root[data-studio-theme='folio'] .linked-boards a,
 :root[data-studio-theme='folio'] .wiki-choice-board {
-  border-radius: 8px;
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .wiki-choice {
+  border-radius: 16px;
+  box-shadow: var(--folio-sheet-shadow);
 }
 
 /* ---- annotations (src/ui/annotations.css) ---- */
 :root[data-studio-theme='folio'] .pin-marker {
   background: var(--accent);
-  box-shadow: 0 1px 5px rgba(31, 29, 26, 0.4);
+  box-shadow: 0 1px 5px rgba(29, 27, 24, 0.4);
 }
 :root[data-studio-theme='folio'] .pin-marker[data-outside='true'] {
   background: var(--muted);
@@ -573,24 +935,32 @@
 }
 :root[data-studio-theme='folio'] .pin-picker > div,
 :root[data-studio-theme='folio'] .annotation-error {
+  border-radius: 12px;
   background: var(--text);
-  color: #faf9f7;
+  color: var(--folio-on-ink);
 }
 :root[data-studio-theme='folio'] .pin-picker button,
 :root[data-studio-theme='folio'] .annotation-error .text-btn {
-  color: #faf9f7;
+  color: var(--folio-on-ink);
+}
+:root[data-studio-theme='folio'] .annotation-error .text-btn {
+  border-color: rgba(250, 249, 246, 0.4);
+  background: transparent;
+}
+:root[data-studio-theme='folio'] .annotation-error .text-btn:hover:not(:disabled) {
+  background: rgba(250, 249, 246, 0.12);
 }
 :root[data-studio-theme='folio'] .pin-region polygon {
   fill: rgba(138, 40, 70, 0.2);
-  filter: drop-shadow(0 0 2px rgba(31, 29, 26, 0.5));
+  filter: drop-shadow(0 0 2px rgba(29, 27, 24, 0.5));
 }
 :root[data-studio-theme='folio'] .annotation-editor {
   border-color: var(--folio-hairline);
-  border-radius: var(--radius);
-  box-shadow: 0 1px 2px rgba(31, 29, 26, 0.05), 0 18px 44px -12px rgba(31, 29, 26, 0.24);
+  border-radius: 18px;
+  box-shadow: 0 1px 2px rgba(29, 27, 24, 0.05), 0 18px 44px -12px rgba(29, 27, 24, 0.24);
 }
 :root[data-studio-theme='folio'] .annotation-editor::backdrop {
-  background: rgba(31, 29, 26, 0.16);
+  background: rgba(29, 27, 24, 0.16);
 }
 :root[data-studio-theme='folio'] .annotation-editor textarea {
   border-radius: 10px;
@@ -598,7 +968,7 @@
 }
 :root[data-studio-theme='folio'] .request-card {
   border-color: #dcb3c0;
-  border-radius: var(--radius);
+  border-radius: 16px;
 }
 :root[data-studio-theme='folio'] .request-grip {
   color: var(--accent-strong);
@@ -612,20 +982,17 @@
 }
 
 /* ---- frame navigation, board map, frame tour (src/ui/frameNavigation.css) ---- */
-:root[data-studio-theme='folio'] .frame-nav > .text-btn {
-  padding-right: 14px;
-}
 :root[data-studio-theme='folio'] .frame-nav-panel,
 :root[data-studio-theme='folio'] .board-map-panel {
+  border-color: var(--folio-hairline);
+  border-radius: 16px;
   background: var(--surface);
   color: var(--text);
-  border-color: var(--folio-hairline);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  box-shadow: var(--folio-sheet-shadow);
 }
 :root[data-studio-theme='folio'] .frame-nav-input {
   border-color: var(--border-strong);
-  border-radius: 8px;
+  border-radius: 10px;
   background: #fff;
   color: var(--text);
 }
@@ -635,21 +1002,33 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 :root[data-studio-theme='folio'] .frame-nav-result {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .frame-nav-result[aria-selected='true'],
 :root[data-studio-theme='folio'] .frame-nav-result:hover {
   background: var(--accent-soft);
 }
-:root[data-studio-theme='folio'] .frame-nav-result small {
+:root[data-studio-theme='folio'] .frame-nav-result small,
+:root[data-studio-theme='folio'] .frame-nav-empty,
+:root[data-studio-theme='folio'] .board-map-panel p {
   color: var(--muted);
 }
 :root[data-studio-theme='folio'] .board-map > button {
-  background: var(--surface);
   border-color: var(--folio-hairline);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--folio-capsule-shadow);
+}
+:root[data-studio-theme='folio'] .board-map > button:hover:not(:disabled) {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .board-map > button[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--folio-on-ink);
 }
 :root[data-studio-theme='folio'] .board-map-surface {
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--bg);
 }
 :root[data-studio-theme='folio'] .board-map-frames span {
@@ -666,65 +1045,79 @@
 }
 :root[data-studio-theme='folio'] .frame-tour-dialog {
   border-color: var(--folio-hairline);
-  border-radius: var(--radius);
+  border-radius: 18px;
   color: var(--text);
   background: var(--surface);
 }
 :root[data-studio-theme='folio'] .frame-tour-dialog::backdrop {
-  background: rgba(31, 29, 26, 0.72);
+  background: rgba(29, 27, 24, 0.72);
+}
+:root[data-studio-theme='folio'] .frame-tour-dialog h2 {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 500;
 }
 :root[data-studio-theme='folio'] .frame-tour-stage {
   background: var(--bg);
 }
 :root[data-studio-theme='folio'] .frame-tour-stage img {
-  box-shadow: 0 0 0 1px rgba(31, 29, 26, 0.07), 0 4px 16px -6px rgba(31, 29, 26, 0.2);
+  box-shadow: 0 0 0 1px rgba(29, 27, 24, 0.07), 0 4px 16px -6px rgba(29, 27, 24, 0.2);
 }
 
 /* ---- image details (src/ui/imageDetails.css) ---- */
 :root[data-studio-theme='folio'] .image-details-colours {
   border-radius: 6px;
-  box-shadow: inset 0 0 0 1px rgb(31 29 26 / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(29 27 24 / 0.08);
 }
 :root[data-studio-theme='folio'] .image-details-owner textarea {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .similar-match {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .similar-match:hover {
   background: var(--folio-hover);
 }
 :root[data-studio-theme='folio'] .details-btn[aria-expanded='true'] {
-  background: var(--accent-soft);
   border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent-strong);
 }
 
 /* ---- inbox (src/ui/inbox.css) ---- */
 :root[data-studio-theme='folio'] .inbox {
-  border-color: var(--folio-hairline);
+  border-color: var(--folio-sheet-edge);
+}
+/* The tray sits just right of the capsule and clear of the board map under it */
+:root[data-studio-theme='folio'] .inbox-tray {
+  left: 82px;
+  top: 20px;
+  bottom: 110px;
+  max-width: calc(100% - 360px);
+  border-radius: 18px;
+  box-shadow: var(--folio-sheet-shadow);
 }
 :root[data-studio-theme='folio'] .inbox-board {
   border-radius: 0;
 }
 :root[data-studio-theme='folio'] .inbox-capture {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 :root[data-studio-theme='folio'] .inbox-group.is-frame {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 :root[data-studio-theme='folio'] .inbox-card {
   border-radius: 6px;
 }
 :root[data-studio-theme='folio'] .inbox-card:hover,
 :root[data-studio-theme='folio'] .inbox-card:focus-within {
-  box-shadow: 0 0 0 1px var(--border-strong), 0 3px 10px -4px rgb(31 29 26 / 0.25);
+  box-shadow: 0 0 0 1px var(--border-strong), 0 3px 10px -4px rgb(29 27 24 / 0.25);
 }
 :root[data-studio-theme='folio'] .inbox-card.is-words {
   box-shadow: var(--paper-edge), var(--paper-shadow);
 }
 :root[data-studio-theme='folio'] .inbox-picture {
-  background: #e6e2da;
+  background: #e5e1d9;
 }
 :root[data-studio-theme='folio'] .inbox-add:disabled {
   background: var(--surface);
@@ -733,17 +1126,17 @@
   border-radius: 999px;
 }
 :root[data-studio-theme='folio'] .inbox-recovery {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 /* ---- versions (src/ui/versions.css) ---- */
 :root[data-studio-theme='folio'] .versions {
   border-color: var(--folio-hairline);
-  border-radius: var(--radius);
-  box-shadow: 0 1px 2px rgba(31, 29, 26, 0.05), 0 24px 56px -16px rgba(31, 29, 26, 0.28);
+  border-radius: 18px;
+  box-shadow: 0 1px 2px rgba(29, 27, 24, 0.05), 0 24px 56px -16px rgba(29, 27, 24, 0.28);
 }
 :root[data-studio-theme='folio'] .versions::backdrop {
-  background: rgb(31 29 26 / 0.45);
+  background: rgb(29 27 24 / 0.45);
 }
 :root[data-studio-theme='folio'] .versions-switch {
   border-radius: 999px;
@@ -752,47 +1145,83 @@
   border-radius: 999px;
 }
 :root[data-studio-theme='folio'] .versions-switch button[aria-pressed='true'] {
-  box-shadow: 0 1px 3px rgba(31, 29, 26, 0.14);
+  box-shadow: 0 1px 3px rgba(29, 27, 24, 0.14);
 }
 :root[data-studio-theme='folio'] .versions select {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 :root[data-studio-theme='folio'] .versions-zoom button {
-  border-radius: 8px;
+  border-radius: 999px;
 }
 :root[data-studio-theme='folio'] .versions-zoom button:enabled:hover {
   background: var(--folio-hover);
 }
 :root[data-studio-theme='folio'] .version-pane {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 :root[data-studio-theme='folio'] .version-drawing {
   border-radius: 6px;
 }
 :root[data-studio-theme='folio'] .versions-strip button {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 :root[data-studio-theme='folio'] .versions-strip .version-sheet {
   border-radius: 6px;
-  border-color: rgba(31, 29, 26, 0.08);
+  border-color: rgba(29, 27, 24, 0.08);
 }
 :root[data-studio-theme='folio'] .versions-request textarea {
   border-radius: 10px;
 }
 
 /* ---- narrow windows ---- */
+/* A folder board's masthead carries the most: the links tighten first, then it takes two rows */
 @media (max-width: 1260px) {
+  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) {
+    padding-inline: 12px;
+  }
   :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .text-btn {
     padding-inline: 8px;
+  }
+  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .frame-nav > .text-btn {
+    padding-right: 10px;
+  }
+  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .theme-switcher-btn {
+    padding-inline: 7px;
   }
 }
 @media (max-width: 1120px) {
   :root[data-studio-theme='folio'] .app:has(.inbox-toggle) {
-    --header-h: 82px;
+    --header-h: 84px;
+  }
+  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) {
+    padding-inline: 10px;
+  }
+  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .text-btn {
+    padding-inline: 7px;
+  }
+  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .frame-nav > .text-btn {
+    padding-right: 9px;
+  }
+}
+/* A short window: the capsule keeps to the top so it never meets the history capsule */
+@media (max-height: 500px) {
+  :root[data-studio-theme='folio'] .toolbar {
+    top: 20px;
+    bottom: auto;
+    margin-block: 0;
   }
 }
 
-/* ---- reduced motion ---- */
+/* ---- motion ---- */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-studio-theme='folio'] .header .text-btn,
+  :root[data-studio-theme='folio'] .board-menu-button,
+  :root[data-studio-theme='folio'] .title-input,
+  :root[data-studio-theme='folio'] .toolbar .icon-btn,
+  :root[data-studio-theme='folio'] .board-search-field {
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   :root[data-studio-theme='folio'] .agent-dot.is-pulse {
     animation: none;

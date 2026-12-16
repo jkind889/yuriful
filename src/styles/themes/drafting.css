@@ -1,8 +1,11 @@
 /* Studio theme: Drafting (data-studio-theme="drafting").
-   A celadon cutting mat on a drafting desk. Tool strips and panels are cotton-vellum plates with a
-   crisp edge and an offset-plate shadow; ink is sumi-pine; the accent is deep pine-teal. Corners are
-   architectural (3px panels, 2px controls), colour chips are squared, and a selected row carries a
-   left-edge registration mark. Monospace is kept to quantitative readouts and item codes.
+   An architectural drafting workbench. The tools and the selection panel are not floating cards: they
+   are flush, docked strips of cotton vellum ruled off from the celadon cutting mat by 1px structural
+   gridlines, the way a drawing sheet is ruled into a title block. A chosen tool or setting is a solid
+   deep pine-teal stamp with vellum ink; a chosen row carries a 3px registration bar. Panel heads are
+   tinted spec bands. What still floats (zoom, history, menus, panels) is a squared plate with a hard
+   offset shadow. Monospace is kept to quantitative readouts, counts, timestamps and codes. The board
+   list is a drawing register: one ruled title-block sheet on a two-scale cutting mat.
 
    Every rule here is scoped under :root[data-studio-theme='drafting']. The board's own background and
    pattern are the board's saved style (set by JS); this file never paints the workspace. Paper padding
@@ -12,41 +15,49 @@
 :root[data-studio-theme='drafting'] {
   color-scheme: light;
 
-  --bg: #ebf0ec;
-  --surface: #f6f8f6;
-  --text: #18231e;
-  --muted: #55665d;
-  --border: #cdd7d0;
-  --border-strong: #aebfb4;
-  --accent: #1d6b5a;
-  --accent-strong: #145244;
-  --accent-soft: #ddf0ea;
-  --danger: #b53a2e;
+  --bg: #e4ebe6;
+  --surface: #f5f8f6;
+  --text: #15201b;
+  --muted: #51635a;
+  --border: #b8c9be;
+  --border-strong: #93ab9d;
+  --accent: #145244;
+  --accent-strong: #0e3d33;
+  --accent-soft: #d7ede5;
+  --danger: #b03a2e;
   --ok: #1f7a56;
   --warn: #9f6a16;
-  --radius: 3px;
-  --shadow: 0 2px 0 rgba(24, 35, 30, 0.08), 0 4px 10px -2px rgba(24, 35, 30, 0.07);
-  --header-h: 46px;
-  --font: 'Segoe UI Variable', 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --radius: 2px;
+  --shadow: 2px 2px 0 rgba(21, 32, 27, 0.14);
+  --header-h: 44px;
+  --font: 'Segoe UI Variable Text', 'Segoe UI Variable', 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
 
   --paper-fill: #fafbf8;
-  --paper-fill-dark: #212b26;
-  --paper-edge: 0 0 0 1px rgb(24 35 30 / 0.14);
-  --paper-shadow: 0 2px 0 rgb(24 35 30 / 0.07), 0 6px 12px -8px rgb(24 35 30 / 0.18);
+  --paper-fill-dark: #1f2a25;
+  --paper-edge: 0 0 0 1px rgb(21 32 27 / 0.15);
+  --paper-shadow: 1px 1px 0 rgb(21 32 27 / 0.08), 0 4px 10px -6px rgb(21 32 27 / 0.22);
   --paper-radius: 1px;
 
   /* Drafting's own values, used only in this file. */
-  --drafting-mat: #e7ece8;
-  --drafting-mat-line: #d1dbd4;
-  --drafting-plate-edge: #b8c7be;
-  --drafting-rule: #bccac1;
-  --drafting-ctl-radius: 2px;
-  --drafting-ink-soft: #2e3d35;
-  --drafting-disabled: #9aa89f;
-  --drafting-warn-ink: #87590f;
-  --drafting-hover-wash: rgba(29, 107, 90, 0.06);
-  --drafting-shadow-pop: 0 2px 0 rgba(24, 35, 30, 0.09), 0 14px 30px -12px rgba(24, 35, 30, 0.26);
-  --drafting-shadow-sheet: 0 3px 0 rgba(24, 35, 30, 0.1), 0 24px 60px -20px rgba(24, 35, 30, 0.34);
+  --drafting-mat: #e4ebe6;
+  --drafting-mat-minor: #d3ddd6;
+  --drafting-mat-major: #bccbc1;
+  --drafting-rule: #aebfb4; /* structural gridlines: dock edges, sheet rules */
+  --drafting-hairline: #d2ddd6; /* ledger and tool-strip rules */
+  --drafting-band: #ebf1ed; /* spec header bands */
+  --drafting-band-rule: #cdd8d1;
+  --drafting-hover: #e9f0eb;
+  --drafting-recess: #edf2ee; /* inset numeric and search fields */
+  --drafting-stamp: #145244;
+  --drafting-stamp-deep: #0e3d33;
+  --drafting-stamp-ink: #f5f8f6;
+  --drafting-ink-soft: #2c3b33;
+  --drafting-disabled: #97a69d;
+  --drafting-warn-ink: #7f540e;
+  --drafting-plate: 2px 2px 0 rgba(21, 32, 27, 0.14);
+  --drafting-sheet: 4px 4px 0 rgba(21, 32, 27, 0.16);
+  --drafting-dock: 44px; /* tool column */
+  --drafting-side: 248px; /* spec column */
   --drafting-mono: 'Cascadia Code', 'JetBrains Mono', 'Consolas', ui-monospace, monospace;
   /* Proposed changes (an agent's markup): a violet pencil, kept apart from the owner's teal. */
   --drafting-markup: #6a4c93;
@@ -60,22 +71,73 @@
   background: var(--drafting-mat);
 }
 
-/* ---- header: a slim precision strip ---- */
+/* ======================================================================================
+   Title-block header
+   ====================================================================================== */
 @media (max-width: 1120px) {
   :root[data-studio-theme='drafting'] .app:has(.inbox-toggle) {
-    --header-h: 76px;
+    --header-h: 74px;
   }
 }
 :root[data-studio-theme='drafting'] .header {
+  background: var(--surface);
   border-bottom: 1px solid var(--drafting-rule);
 }
 :root[data-studio-theme='drafting'] .wordmark {
-  font-weight: 650;
-  letter-spacing: -0.005em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+:root[data-studio-theme='drafting'] .header .text-btn {
+  border-color: var(--drafting-rule);
+  color: var(--text);
+}
+:root[data-studio-theme='drafting'] .header .text-btn:hover:not(:disabled) {
+  background: var(--drafting-hover);
+  border-color: var(--border-strong);
+}
+:root[data-studio-theme='drafting'] .header .text-btn:disabled {
+  color: var(--drafting-disabled);
+}
+/* An open or switched-on header control: a solid stamp. */
+:root[data-studio-theme='drafting'] .header .text-btn:is(.on, [aria-expanded='true']),
+:root[data-studio-theme='drafting'] .header .text-btn:is(.on, [aria-expanded='true']):hover:not(:disabled),
+:root[data-studio-theme='drafting'] .board-menu-button.on,
+:root[data-studio-theme='drafting'] .board-menu-button.on:hover:not(:disabled) {
+  background: var(--drafting-stamp);
+  border-color: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] .header .text-btn:is(.on, [aria-expanded='true']):hover:not(:disabled),
+:root[data-studio-theme='drafting'] .board-menu-button.on:hover:not(:disabled) {
+  background: var(--drafting-stamp-deep);
+  border-color: var(--drafting-stamp-deep);
+}
+:root[data-studio-theme='drafting'] .header .proposals-button.on .proposals-count {
+  box-shadow: 0 0 0 1px var(--drafting-stamp-ink);
+}
+/* Jump to's key: a small monospace keycap. */
+:root[data-studio-theme='drafting'] .frame-nav kbd {
+  margin-left: 4px;
+  padding: 0 2px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--drafting-recess);
+  color: var(--muted);
+  font-family: var(--drafting-mono);
+  font-size: 10px;
+  line-height: 14px;
+  font-variant-ligatures: none;
+  opacity: 1;
+}
+:root[data-studio-theme='drafting'] .frame-nav .text-btn[aria-expanded='true'] kbd {
+  border-color: rgba(245, 248, 246, 0.4);
+  background: rgba(245, 248, 246, 0.12);
+  color: var(--accent-soft);
 }
 :root[data-studio-theme='drafting'] .title-input {
-  height: 30px;
-  border-radius: var(--drafting-ctl-radius);
+  height: 28px;
+  border-radius: 0;
 }
 :root[data-studio-theme='drafting'] .title-input:hover:not(:disabled) {
   border-color: transparent transparent var(--border-strong);
@@ -86,40 +148,41 @@
   background: #fbfcfb;
 }
 :root[data-studio-theme='drafting'] .board-menu-button {
-  border-radius: var(--drafting-ctl-radius);
-  color: #33443b;
-}
-:root[data-studio-theme='drafting'] .board-menu-button.on {
-  color: var(--accent-strong);
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
+  color: var(--drafting-ink-soft);
 }
 :root[data-studio-theme='drafting'] .board-menu-dot {
   border-radius: 1px;
   background: var(--drafting-markup);
 }
 
-/* ---- popover plates: menus, panels, toasts ---- */
-:root[data-studio-theme='drafting'] :is(
-    .board-menu-list,
-    .appearance-panel,
-    .board-row-menu,
-    .toast,
-    .floating
-  ) {
-  border-color: var(--drafting-plate-edge);
-}
-:root[data-studio-theme='drafting'] :is(.board-menu-list, .board-row-menu, .appearance-panel) {
-  box-shadow: var(--drafting-shadow-pop);
+/* ======================================================================================
+   Popover plates: menus, panels, toasts
+   ====================================================================================== */
+:root[data-studio-theme='drafting'] :is(.board-menu-list, .appearance-panel, .board-row-menu, .toast, .floating) {
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
+  box-shadow: var(--drafting-plate);
 }
 :root[data-studio-theme='drafting'] :is(.board-menu-list, .board-row-menu) [role='menuitem'] {
-  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+  border-radius: 0;
 }
 :root[data-studio-theme='drafting'] :is(.board-menu-list, .board-row-menu) [role='menuitem']:focus {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent-strong);
+  color: var(--accent-strong);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
-/* The board you are on: a registration mark, no fill. */
+:root[data-studio-theme='drafting'] .board-row-menu [role='menuitem'].danger:focus {
+  color: var(--danger);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+/* The board you are on: a registration bar, no fill. */
 :root[data-studio-theme='drafting'] .board-menu-list .board-menu-board.here {
-  box-shadow: inset 2px 0 0 var(--accent-strong);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-studio-theme='drafting'] .board-menu-line {
+  border-top-color: var(--drafting-hairline);
 }
 :root[data-studio-theme='drafting'] .board-menu-said {
   color: var(--drafting-ink-soft);
@@ -129,11 +192,30 @@
   color: var(--drafting-warn-ink);
 }
 :root[data-studio-theme='drafting'] .board-waiting {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
   background: var(--drafting-markup);
 }
+/* Built-in and saved appearance presets: the one in use is stamped. */
+:root[data-studio-theme='drafting'] .appearance-panel [aria-pressed='true'],
+:root[data-studio-theme='drafting'] .appearance-panel [aria-pressed='true']:hover:not(:disabled) {
+  background: var(--drafting-stamp);
+  border-color: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] :is(.appearance-field input, .appearance-field select) {
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
+  background: var(--drafting-recess);
+}
+:root[data-studio-theme='drafting'] .appearance-field input {
+  font-family: var(--drafting-mono);
+  font-size: 12px;
+  font-variant-ligatures: none;
+}
 
-/* ---- controls: squared 2px ---- */
+/* ======================================================================================
+   Controls: squared 2px, hairline edges, solid stamps
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] :is(
     .text-btn,
     .icon-btn,
@@ -151,20 +233,55 @@
     .board-row-field,
     .board-list-new
   ) {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
 }
-:root[data-studio-theme='drafting'] :is(.appearance-field input, .appearance-field select) {
-  border-radius: var(--drafting-ctl-radius);
+:root[data-studio-theme='drafting'] :is(.text-btn, .secondary-btn, .danger-btn) {
+  border-color: var(--drafting-rule);
 }
-:root[data-studio-theme='drafting'] .primary-btn:hover {
-  background: #0f4337;
-  border-color: #0f4337;
+:root[data-studio-theme='drafting'] :is(.text-btn, .secondary-btn):hover:not(:disabled) {
+  background: var(--drafting-hover);
+  border-color: var(--border-strong);
+}
+:root[data-studio-theme='drafting'] :is(.icon-btn, .choice-btn, .zoom-readout, .toast-close):hover:not(:disabled) {
+  background: var(--drafting-hover);
+}
+:root[data-studio-theme='drafting'] .primary-btn {
+  background: var(--drafting-stamp);
+  border-color: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] .primary-btn:hover:not(:disabled) {
+  background: var(--drafting-stamp-deep);
+  border-color: var(--drafting-stamp-deep);
+}
+/* A tool, mark or setting that is on: solid pine-teal, vellum ink. */
+:root[data-studio-theme='drafting'] .icon-btn[aria-pressed='true'],
+:root[data-studio-theme='drafting'] .icon-btn[aria-pressed='true']:hover:not(:disabled),
+:root[data-studio-theme='drafting'] .choice-btn[aria-pressed='true'],
+:root[data-studio-theme='drafting'] .choice-btn[aria-pressed='true']:hover:not(:disabled),
+:root[data-studio-theme='drafting'] .details-btn[aria-expanded='true'],
+:root[data-studio-theme='drafting'] .details-btn[aria-expanded='true']:hover:not(:disabled) {
+  background: var(--drafting-stamp);
+  border-color: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] .icon-btn[aria-pressed='true']:hover:not(:disabled),
+:root[data-studio-theme='drafting'] .choice-btn[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--drafting-stamp-deep);
+}
+:root[data-studio-theme='drafting'] .icon-btn[aria-pressed='mixed'] {
+  background: linear-gradient(135deg, var(--accent-soft) 50%, transparent 50%);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent-strong);
 }
 :root[data-studio-theme='drafting'] :is(.icon-btn, .choice-btn):disabled,
 :root[data-studio-theme='drafting'] .inbox-add:disabled {
   color: var(--drafting-disabled);
 }
-:root[data-studio-theme='drafting'] .icon-btn[aria-pressed='true']:disabled {
+:root[data-studio-theme='drafting'] .icon-btn[aria-pressed='true']:disabled,
+:root[data-studio-theme='drafting'] .choice-btn[aria-pressed='true']:disabled {
+  background: var(--drafting-mat);
+  border-color: var(--drafting-mat);
   color: var(--muted);
 }
 :root[data-studio-theme='drafting'] .danger-btn:hover:not(:disabled) {
@@ -174,17 +291,34 @@
 :root[data-studio-theme='drafting'] .toast-error {
   border-color: #e2b3ad;
 }
+/* Recessed fields: a pressed-in well on the vellum. */
+:root[data-studio-theme='drafting'] :is(.number-input, .text-input) {
+  border-color: var(--drafting-rule);
+  background: var(--drafting-recess);
+  box-shadow: inset 0 1px 0 rgba(21, 32, 27, 0.07);
+}
 :root[data-studio-theme='drafting'] :is(.number-input, .text-input):focus {
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border-color: var(--accent);
+  background: #fbfcfb;
+  box-shadow: inset 0 1px 0 rgba(21, 32, 27, 0.07), 0 0 0 2px var(--accent-soft);
 }
 
-/* ---- quantitative readouts and item codes: monospace ---- */
+/* ---- quantitative readouts, counts, timestamps and codes: monospace ---- */
 :root[data-studio-theme='drafting'] :is(
     .zoom-readout,
     .number-input,
+    .inspector-value,
     .layers-count,
     .board-row-when,
-    .proposals-count
+    .board-waiting,
+    .proposals-count,
+    .proposal-row-n,
+    .proposal-time,
+    .inbox-count,
+    .inbox-when,
+    .owner-count,
+    .versions-switch span,
+    .version-history > div
   ) {
   font-family: var(--drafting-mono);
   font-variant-ligatures: none;
@@ -195,74 +329,267 @@
 :root[data-studio-theme='drafting'] .number-input {
   font-size: 12px;
 }
-:root[data-studio-theme='drafting'] .layers-count {
+:root[data-studio-theme='drafting'] :is(.layers-count, .inspector-value) {
   font-size: 11px;
 }
-:root[data-studio-theme='drafting'] .board-row-when {
-  font-size: 12px;
+:root[data-studio-theme='drafting'] :is(.board-row-when, .proposal-time) {
+  font-size: 11.5px;
 }
 
 /* ---- tooltips ---- */
 :root[data-studio-theme='drafting'] [data-tip]::after {
-  border-radius: var(--drafting-ctl-radius);
-  background: #18231e;
-  color: #f6f8f6;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--drafting-stamp-ink);
 }
 
 /* ---- agent status ---- */
 :root[data-studio-theme='drafting'] .agent-dot {
+  border-radius: 1px;
   background: var(--accent);
 }
 @keyframes yuriful-drafting-agent-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(29, 107, 90, 0.55); transform: scale(1.5); }
-  100% { box-shadow: 0 0 0 9px rgba(29, 107, 90, 0); transform: scale(1); }
+  0% { box-shadow: 0 0 0 0 rgba(20, 82, 68, 0.55); transform: scale(1.5); }
+  100% { box-shadow: 0 0 0 9px rgba(20, 82, 68, 0); transform: scale(1); }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-studio-theme='drafting'] .agent-dot.is-pulse {
     animation-name: yuriful-drafting-agent-pulse;
   }
 }
+:root[data-studio-theme='drafting'] .save-dot {
+  border-radius: 1px;
+}
 
-/* ---- inspector: squared colour chips ---- */
-:root[data-studio-theme='drafting'] .swatch {
-  border-radius: 3px;
-  border-color: rgba(24, 35, 30, 0.24);
+/* ======================================================================================
+   The docked workbench: tool column on the left, spec column on the right
+   ====================================================================================== */
+
+/* Tool column: flush to the left edge, full height, each tool a ruled cell. Below the tools the
+   column shows a drafting scale: a fine tick every 8px, a long one every 40px. */
+:root[data-studio-theme='drafting'] .overlays > .toolbar {
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--drafting-dock);
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-right: 1px solid var(--drafting-rule);
+  border-radius: 0;
+  background:
+    repeating-linear-gradient(to bottom, #a9bbb0 0 1px, transparent 1px 40px) right top / 12px 100% no-repeat,
+    repeating-linear-gradient(to bottom, #cbd7cf 0 1px, transparent 1px 8px) right top / 6px 100% no-repeat,
+    var(--surface);
+  box-shadow: none;
+}
+:root[data-studio-theme='drafting'] .toolbar .icon-btn {
+  flex: none;
+  width: 43px;
+  height: 42px;
+  border: 0;
+  border-bottom: 1px solid var(--drafting-hairline);
+  border-radius: 0;
+  background: var(--surface);
+}
+:root[data-studio-theme='drafting'] .toolbar .icon-btn:hover:not(:disabled) {
+  background: var(--drafting-hover);
+}
+:root[data-studio-theme='drafting'] .toolbar .icon-btn[aria-pressed='true'] {
+  background: var(--drafting-stamp);
+  border-bottom-color: var(--drafting-stamp-deep);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] .toolbar .icon-btn[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--drafting-stamp-deep);
+}
+:root[data-studio-theme='drafting'] .toolbar .icon-btn[aria-pressed='true']:disabled {
+  background: var(--drafting-mat);
+  color: var(--muted);
+}
+:root[data-studio-theme='drafting'] .toolbar .icon-btn:focus-visible {
+  outline-offset: -4px;
+}
+:root[data-studio-theme='drafting'] .toolbar .icon-btn[aria-pressed='true']:focus-visible {
+  outline-color: var(--drafting-stamp-ink);
+}
+
+/* Spec column: flush to the right edge, full height; gone when nothing is in it. */
+:root[data-studio-theme='drafting'] .overlays > .side-stack {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--drafting-side);
+  gap: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--drafting-rule);
+  pointer-events: auto;
+}
+:root[data-studio-theme='drafting'] .overlays > .side-stack:empty {
+  display: none;
+}
+:root[data-studio-theme='drafting'] .side-stack > :is(.inspector, .layers) {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+:root[data-studio-theme='drafting'] .side-stack > .inspector {
+  padding-top: 0;
+}
+:root[data-studio-theme='drafting'] .side-stack > .layers {
+  border-top: 1px solid var(--drafting-rule);
+}
+/* Spec header bands: the panel's name on a tinted strip, ruled off underneath. */
+:root[data-studio-theme='drafting'] .side-stack > .inspector > .inspector-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 -12px;
+  padding: 0 12px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  background: var(--drafting-band);
+  border-bottom: 1px solid var(--drafting-band-rule);
+}
+:root[data-studio-theme='drafting'] .inspector-title,
+:root[data-studio-theme='drafting'] .layers-title {
+  font-weight: 650;
+  color: var(--text);
+}
+:root[data-studio-theme='drafting'] .layers-header {
+  border-radius: 0;
+  background: var(--drafting-band);
+  border-bottom: 1px solid var(--drafting-band-rule);
+}
+:root[data-studio-theme='drafting'] .layers-header:hover {
+  background: #e3ebe5;
+}
+:root[data-studio-theme='drafting'] .layers-header:focus-visible {
+  outline-offset: -3px;
+}
+:root[data-studio-theme='drafting'] .layers-list {
+  padding: 2px 0 4px;
+  border-top: 0;
+}
+
+/* Clearance: every floating plate keeps off the docked columns. */
+:root[data-studio-theme='drafting'] .overlays > .controls {
+  bottom: 12px;
+  padding: 3px;
+}
+:root[data-studio-theme='drafting'] .overlays > .controls-left {
+  left: 56px;
+}
+:root[data-studio-theme='drafting'] .overlays > .controls-right {
+  right: 12px;
+}
+:root[data-studio-theme='drafting'] .overlays:has(> .side-stack > *) > .controls-right {
+  right: 260px;
+}
+:root[data-studio-theme='drafting'] .overlays > .board-map {
+  left: 56px;
+  bottom: 56px;
+}
+:root[data-studio-theme='drafting'] .overlays > .proposals {
+  right: 260px;
+}
+:root[data-studio-theme='drafting'] .overlays > .note-picker {
+  left: 56px;
+  top: 12px;
+}
+:root[data-studio-theme='drafting'] .overlays > .image-details.beside-proposals {
+  max-width: calc(100% - 628px);
+}
+@media (max-width: 900px) {
+  :root[data-studio-theme='drafting'] .overlays > .image-details,
+  :root[data-studio-theme='drafting'] .overlays > .image-details.beside-proposals {
+    max-width: calc(100% - 316px);
+  }
+}
+:root[data-studio-theme='drafting'] .overlays:has(> .side-stack > *) > :is(.readonly-banner, .toast) {
+  max-width: min(560px, calc(100% - 528px));
+}
+:root[data-studio-theme='drafting'] .inbox-tray {
+  left: var(--drafting-dock);
+  top: 0;
+  border-top: 0;
+  border-left: 0;
+  border-radius: 0 0 var(--radius) 0;
 }
 :root[data-studio-theme='drafting'] .divider {
   background: var(--drafting-rule);
 }
 
-/* ---- layers: registration mark on the selected row ---- */
-:root[data-studio-theme='drafting'] .layers-list {
-  border-top-color: var(--drafting-rule);
+/* ---- inspector contents ---- */
+:root[data-studio-theme='drafting'] .swatch {
+  border-radius: 2px;
+  border-color: rgba(21, 32, 27, 0.26);
 }
+:root[data-studio-theme='drafting'] .swatch[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+:root[data-studio-theme='drafting'] .paper-btn {
+  border-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .inspector-note {
+  color: var(--muted);
+}
+
+/* ---- layers: registration bar on the selected row ---- */
 :root[data-studio-theme='drafting'] .layer-row {
-  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+  border-radius: 0;
+  padding: 0 8px 0 12px;
 }
-:root[data-studio-theme='drafting'] .layer-row.is-selected {
-  box-shadow: inset 2px 0 0 var(--accent-strong);
+:root[data-studio-theme='drafting'] .layer-row:hover {
+  background: var(--drafting-hover);
+}
+:root[data-studio-theme='drafting'] .layer-row.is-selected,
+:root[data-studio-theme='drafting'] .layer-row.is-selected:hover {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-studio-theme='drafting'] .layer-row[aria-disabled='true']:hover {
+  background: transparent;
 }
 :root[data-studio-theme='drafting'] .layer-row[data-insert]::after {
+  inset-inline: 0;
   border-radius: 0;
 }
 :root[data-studio-theme='drafting'] .layer-frame {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
+  background: var(--drafting-mat);
+  font-family: var(--drafting-mono);
+  font-size: 10.5px;
+  font-variant-ligatures: none;
 }
 
 /* ---- read-only and offer banners ---- */
 :root[data-studio-theme='drafting'] .readonly-banner {
   border-color: #dcc690;
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius);
   background: #fbf8ec;
+  box-shadow: var(--drafting-plate);
 }
 :root[data-studio-theme='drafting'] .readonly-banner strong {
-  color: #7c5410;
+  color: #74500e;
 }
 :root[data-studio-theme='drafting'] .offer-banner {
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
+  border-left-color: var(--accent);
   background: var(--surface);
 }
+:root[data-studio-theme='drafting'] .offer-banner .offer-copy {
+  border-color: var(--accent);
+}
 
-/* ---- canvas overlays: pending proposals, labels ---- */
+/* ======================================================================================
+   Canvas overlays and frames
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] :is(.pending-line, .pending-wire) {
   stroke: var(--drafting-markup);
 }
@@ -271,11 +598,11 @@
 }
 :root[data-studio-theme='drafting'] .pending-ghost {
   border-color: var(--drafting-markup);
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
 }
 :root[data-studio-theme='drafting'] .pending-card {
   background: rgba(250, 251, 248, 0.86);
-  color: #18231e;
+  color: var(--text);
 }
 :root[data-studio-theme='drafting'] .pending-outline {
   background: var(--drafting-markup-wash);
@@ -286,9 +613,10 @@
   font-family: var(--font);
 }
 :root[data-studio-theme='drafting'] .pending-mark {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
   background: var(--drafting-markup);
-  font-family: var(--font);
+  font-family: var(--drafting-mono);
+  font-variant-ligatures: none;
 }
 :root[data-studio-theme='drafting'] .pending-mark[data-state='out-of-date'] {
   background: var(--drafting-stale);
@@ -297,94 +625,208 @@
   box-shadow: 0 0 0 3px #fafbf8, 0 0 0 5px var(--drafting-markup);
 }
 :root[data-studio-theme='drafting'] .label-pill {
-  border-color: rgba(246, 248, 246, 0.3);
-  border-radius: var(--drafting-ctl-radius);
-  background: #18231e;
-  color: #f6f8f6;
+  border-color: rgba(245, 248, 246, 0.3);
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--drafting-stamp-ink);
   font-family: var(--drafting-mono);
   font-variant-ligatures: none;
 }
-
-/* ---- canvas frames and links in text ---- */
+/* A frame on the board: a sheet of drafting vellum with a ruled edge and an offset plate shadow. */
 :root[data-studio-theme='drafting'] .scene-frame {
   background: #fcfdfc;
-  box-shadow: 0 0 0 1px #c2cec6, 0 2px 0 rgba(24, 35, 30, 0.06);
+  box-shadow: 0 0 0 1px var(--drafting-rule), 2px 2px 0 rgba(21, 32, 27, 0.07);
 }
 :root[data-studio-theme='drafting'] .yuriful-prose .yp-link {
-  text-decoration-color: #2f8a74;
+  text-decoration-color: #2a7f6a;
 }
 :root[data-studio-theme='drafting'] .yuriful-prose .yp-weblink {
-  text-decoration-color: color-mix(in srgb, #2f8a74 75%, currentColor);
+  text-decoration-color: color-mix(in srgb, #2a7f6a 75%, currentColor);
 }
 :root[data-studio-theme='drafting'] ::highlight(yp-wiki) {
-  text-decoration-color: #2f8a74;
+  text-decoration-color: #2a7f6a;
 }
 :root[data-studio-theme='drafting'] ::highlight(yp-wiki-missing) {
-  color: color-mix(in srgb, #7d8a83 80%, #1d6b5a);
-  text-decoration-color: color-mix(in srgb, #2f8a74 55%, transparent);
+  color: color-mix(in srgb, #7d8a83 80%, #145244);
+  text-decoration-color: color-mix(in srgb, #2a7f6a 55%, transparent);
 }
 
-/* ---- the board list: a vellum sheet on the cutting mat ---- */
+/* ======================================================================================
+   The board list: a drawing register on a two-scale cutting mat
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] .board-list-page {
   background-color: var(--drafting-mat);
   background-image:
-    linear-gradient(90deg, var(--drafting-mat-line) 1px, transparent 1px),
-    linear-gradient(var(--drafting-mat-line) 1px, transparent 1px);
-  background-size: 24px 24px;
+    linear-gradient(90deg, var(--drafting-mat-major) 1px, transparent 1px),
+    linear-gradient(var(--drafting-mat-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--drafting-mat-minor) 1px, transparent 1px),
+    linear-gradient(var(--drafting-mat-minor) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
   background-attachment: local;
 }
 :root[data-studio-theme='drafting'] .board-list {
-  margin: 24px auto;
+  max-width: 780px;
+  margin: 28px auto;
+  padding: 0;
   background: var(--surface);
-  border: 1px solid var(--drafting-plate-edge);
+  border: 1px solid #9db2a5;
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  box-shadow: 4px 4px 0 rgba(21, 32, 27, 0.09);
+}
+/* The title block: the sheet's name and its one action on a ruled band. */
+:root[data-studio-theme='drafting'] .board-list-top {
+  align-items: center;
+  margin-bottom: 0;
+  padding: 20px 24px 16px;
+  background: var(--drafting-band);
+  border-bottom: 1px solid #b5c5bb;
+}
+:root[data-studio-theme='drafting'] .board-list-top h1 {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+:root[data-studio-theme='drafting'] .board-list-new {
+  padding: 7px 14px;
+  border: 1px solid var(--drafting-stamp);
+  background: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] .board-list-new:hover {
+  background: var(--drafting-stamp-deep);
+  border-color: var(--drafting-stamp-deep);
+}
+:root[data-studio-theme='drafting'] .board-list-said {
+  margin: 16px 24px;
+  background: var(--drafting-mat);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+:root[data-studio-theme='drafting'] .board-search-field {
+  width: calc(100% - 48px);
+  height: 34px;
+  margin: 16px 24px;
+  border-color: var(--drafting-rule);
+  background: var(--drafting-recess);
+  box-shadow: inset 0 1px 0 rgba(21, 32, 27, 0.07);
+}
+:root[data-studio-theme='drafting'] .board-search-field:focus {
+  border-color: var(--accent);
+  background: #fbfcfb;
+  outline: 2px solid var(--accent-soft);
+}
+:root[data-studio-theme='drafting'] .board-list > .board-list-empty {
+  margin: 18px 24px 0;
+}
+:root[data-studio-theme='drafting'] .board-search-results {
+  padding: 0 24px;
+}
+/* The ledger: full-width rules, a registration bar on the row under the pointer. */
+:root[data-studio-theme='drafting'] .board-rows {
+  border-top: 1px solid var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .board-row {
+  padding: 0 20px 0 24px;
+  border-bottom-color: var(--drafting-hairline);
+}
+:root[data-studio-theme='drafting'] :is(.board-row, .board-search-hits > li):hover {
+  background: var(--drafting-hover);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-studio-theme='drafting'] .board-row:focus-within {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-studio-theme='drafting'] .board-row.renaming:hover {
+  background: none;
+  box-shadow: none;
+}
+:root[data-studio-theme='drafting'] .board-row-when {
+  color: var(--muted);
+}
+:root[data-studio-theme='drafting'] .board-row-unread {
+  color: var(--accent);
+}
+:root[data-studio-theme='drafting'] :is(.board-row-more:hover:not(:disabled), .board-row-more.on) {
+  background: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] .board-search-hits {
+  border-top-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .board-search-hits > li {
+  border-bottom-color: var(--drafting-hairline);
+}
+:root[data-studio-theme='drafting'] :is(.board-list-empty, .board-bin-toggle, .board-bin-title) {
+  color: var(--drafting-ink-soft);
+}
+:root[data-studio-theme='drafting'] .board-row-field {
+  border-color: var(--accent);
+  outline-color: var(--accent-soft);
+}
+:root[data-studio-theme='drafting'] .board-search-line mark {
+  border-radius: 1px;
+  background: #f1e3a0;
+}
+:root[data-studio-theme='drafting'] .board-bin {
+  margin: 22px 24px 0;
+}
+:root[data-studio-theme='drafting'] .board-bin-rows li {
+  border-top-color: var(--drafting-hairline);
+}
+:root[data-studio-theme='drafting'] .board-list-foot {
+  margin: 22px 24px 0;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] .board-list-foot .board-list-link-btn {
+  color: #a8dccb;
+}
+:root[data-studio-theme='drafting'] .board-list-foot.refused {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .board-list > :last-child {
+  margin-bottom: 24px;
 }
 @media (max-width: 680px) {
   :root[data-studio-theme='drafting'] .board-list {
     margin: 0 auto;
     border-width: 0 0 1px;
     border-radius: 0;
+    box-shadow: none;
+  }
+  :root[data-studio-theme='drafting'] .board-list-top {
+    padding: 16px 16px 14px;
+  }
+  :root[data-studio-theme='drafting'] .board-row {
+    padding: 0 12px 0 16px;
+  }
+  :root[data-studio-theme='drafting'] .board-search-field {
+    width: calc(100% - 32px);
+    margin-inline: 16px;
+  }
+  :root[data-studio-theme='drafting'] :is(.board-list-said, .board-bin, .board-list-foot) {
+    margin-inline: 16px;
+  }
+  :root[data-studio-theme='drafting'] .board-list > .board-list-empty {
+    margin-inline: 16px;
+  }
+  :root[data-studio-theme='drafting'] .board-search-results {
+    padding: 0 16px;
   }
 }
-:root[data-studio-theme='drafting'] :is(.board-row, .board-search-hits > li):hover {
-  background: var(--drafting-hover-wash);
-}
-:root[data-studio-theme='drafting'] .board-row.renaming:hover {
-  background: none;
-}
-:root[data-studio-theme='drafting'] .board-list-said {
-  background: var(--bg);
-  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
-}
-:root[data-studio-theme='drafting'] :is(.board-list-empty, .board-bin-toggle, .board-bin-title) {
-  color: var(--drafting-ink-soft);
-}
-:root[data-studio-theme='drafting'] .board-row-field {
-  outline-color: var(--accent-soft);
-}
-:root[data-studio-theme='drafting'] .board-search-field:focus {
-  outline: 2px solid var(--accent-soft);
-}
-:root[data-studio-theme='drafting'] .board-search-line mark {
-  border-radius: 1px;
-  background: #f3e7a6;
-}
-:root[data-studio-theme='drafting'] .board-list-foot {
-  border-radius: var(--radius);
-  color: #f6f8f6;
-}
-:root[data-studio-theme='drafting'] .board-list-foot .board-list-link-btn {
-  color: #a8dccb;
-}
-:root[data-studio-theme='drafting'] .board-list-foot.refused {
-  color: var(--text);
-}
 
-/* ---- notes as files ---- */
+/* ======================================================================================
+   Notes as files
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] :is(.note-badge, .note-pill) {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
   color: var(--drafting-ink-soft);
+}
+:root[data-studio-theme='drafting'] .note-badge {
+  box-shadow: var(--drafting-plate);
 }
 :root[data-studio-theme='drafting'] :is(.note-badge, .note-pill)[data-kind='missing'] {
   border-color: #dcc690;
@@ -392,12 +834,14 @@
   color: #6e4c0e;
 }
 :root[data-studio-theme='drafting'] :is(.note-badge, .note-pill)[data-kind='outside'] {
-  border-color: #a9d2c5;
+  border-color: #a3cbbd;
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
 :root[data-studio-theme='drafting'] .note-diff {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
+  background: var(--drafting-mat);
 }
 :root[data-studio-theme='drafting'] .note-diff-lines {
   font-family: var(--drafting-mono);
@@ -405,39 +849,57 @@
 }
 :root[data-studio-theme='drafting'] .note-diff-removed {
   background: #f6e0dc;
-  text-decoration-color: rgba(181, 58, 46, 0.5);
+  text-decoration-color: rgba(176, 58, 46, 0.5);
 }
 :root[data-studio-theme='drafting'] .note-diff-added {
-  background: #dcefe5;
+  background: #d9eee3;
 }
 :root[data-studio-theme='drafting'] .note-picker-row {
-  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+  border-radius: 0;
 }
 :root[data-studio-theme='drafting'] .note-picker-row:is(:hover:not(:disabled), :focus-visible) {
-  box-shadow: inset 2px 0 0 var(--accent-strong);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 :root[data-studio-theme='drafting'] .note-picker-here {
-  color: var(--accent-strong);
+  color: var(--accent);
+}
+:root[data-studio-theme='drafting'] .note-picker-deleted {
+  border-top-color: var(--drafting-hairline);
 }
 :root[data-studio-theme='drafting'] .yp-changed-outside {
-  box-shadow: inset 2px 0 0 var(--accent-strong);
-  background: rgba(29, 107, 90, 0.08);
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: rgba(20, 82, 68, 0.08);
 }
 
-/* ---- proposals ---- */
+/* ======================================================================================
+   Proposals: a violet pencil, with the same spec band as the docked panels
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] .proposals-count {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
   background: var(--drafting-markup);
   font-size: 10.5px;
 }
-:root[data-studio-theme='drafting'] .proposals-head {
-  border-bottom-color: var(--drafting-rule);
+:root[data-studio-theme='drafting'] :is(.proposals-head, .image-details-head) {
+  background: var(--drafting-band);
+  border-bottom-color: var(--drafting-band-rule);
+}
+:root[data-studio-theme='drafting'] :is(.proposals-title, .image-details-title) {
+  font-weight: 650;
+}
+:root[data-studio-theme='drafting'] .proposal {
+  border-bottom-color: var(--drafting-hairline);
 }
 :root[data-studio-theme='drafting'] .proposal-row {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-hairline);
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='drafting'] .proposal-row:hover {
+  border-color: var(--drafting-rule);
+  box-shadow: inset 3px 0 0 var(--drafting-markup);
 }
 :root[data-studio-theme='drafting'] .proposal-row-n {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
   background: var(--drafting-markup);
 }
 :root[data-studio-theme='drafting'] .proposal-row.is-stale .proposal-row-n {
@@ -445,175 +907,275 @@
 }
 :root[data-studio-theme='drafting'] .proposal-words-text {
   border-radius: 1px;
+  background: var(--drafting-recess);
+}
+:root[data-studio-theme='drafting'] .proposal-btn[aria-disabled='true']:hover {
+  background: var(--surface);
 }
 
 /* ---- links across the vault ---- */
 :root[data-studio-theme='drafting'] :is(.linked-entry, .linked-boards a, .wiki-choice-board) {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: 0;
+}
+:root[data-studio-theme='drafting'] :is(a.linked-entry, button.linked-entry, .linked-boards a, .wiki-choice-board):hover {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 :root[data-studio-theme='drafting'] .linked-boards {
   border-left-color: var(--drafting-rule);
 }
 
-/* ---- annotations (src/ui/annotations.css) ---- */
+/* ======================================================================================
+   Annotations (src/ui/annotations.css)
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] .pin-marker {
   border-color: #fafbf8;
-  border-radius: 3px;
+  border-radius: var(--radius);
+  background: var(--drafting-stamp);
   color: #fafbf8;
-  box-shadow: 0 2px 0 rgba(24, 35, 30, 0.18), 0 2px 6px rgba(24, 35, 30, 0.3);
+  font-family: var(--drafting-mono);
+  font-variant-ligatures: none;
+  box-shadow: 2px 2px 0 rgba(21, 32, 27, 0.22);
+}
+:root[data-studio-theme='drafting'] .pin-marker[data-outside='true'] {
+  background: var(--muted);
 }
 :root[data-studio-theme='drafting'] :is(.pin-picker > div, .annotation-error) {
-  color: #f6f8f6;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--drafting-stamp-ink);
+  box-shadow: var(--drafting-plate);
 }
 :root[data-studio-theme='drafting'] :is(.pin-picker button, .annotation-error .text-btn) {
-  color: #f6f8f6;
+  color: var(--drafting-stamp-ink);
 }
 :root[data-studio-theme='drafting'] .pin-region polygon {
-  fill: rgba(29, 107, 90, 0.21);
+  fill: rgba(20, 82, 68, 0.2);
   stroke: #fafbf8;
-  filter: drop-shadow(0 0 2px rgba(24, 35, 30, 0.53));
+  filter: drop-shadow(0 0 2px rgba(21, 32, 27, 0.53));
 }
 :root[data-studio-theme='drafting'] .annotation-editor {
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
   border-radius: var(--radius);
-  box-shadow: var(--drafting-shadow-sheet);
+  box-shadow: var(--drafting-sheet);
 }
 :root[data-studio-theme='drafting'] .annotation-editor::backdrop {
-  background: rgba(24, 35, 30, 0.16);
+  background: rgba(21, 32, 27, 0.18);
 }
 :root[data-studio-theme='drafting'] .annotation-editor textarea {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
   background: #fbfcfb;
 }
 :root[data-studio-theme='drafting'] .request-card {
-  border-color: #9fc9bb;
+  border-color: #9cc4b6;
   border-radius: var(--radius);
+  box-shadow: var(--drafting-plate);
 }
 :root[data-studio-theme='drafting'] .request-top {
-  border-bottom: 1px solid #c4e3d8;
+  border-bottom: 1px solid #c1ded3;
 }
 :root[data-studio-theme='drafting'] .request-grip {
   color: var(--accent-strong);
 }
+:root[data-studio-theme='drafting'] .request-body .request-response {
+  border-top-color: var(--drafting-hairline);
+}
 :root[data-studio-theme='drafting'] .request-options button {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
 }
 
-/* ---- frame navigation and board map (src/ui/frameNavigation.css) ---- */
+/* ======================================================================================
+   Frame navigation and board map (src/ui/frameNavigation.css)
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] :is(.frame-nav-panel, .board-map-panel) {
   background: var(--surface);
   color: var(--text);
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
   border-radius: var(--radius);
-  box-shadow: var(--drafting-shadow-pop);
+  box-shadow: var(--drafting-plate);
 }
 :root[data-studio-theme='drafting'] .frame-nav-input {
-  border-color: var(--border-strong);
-  border-radius: var(--drafting-ctl-radius);
-  background: #fbfcfb;
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
+  background: var(--drafting-recess);
   color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(21, 32, 27, 0.07);
+}
+:root[data-studio-theme='drafting'] .frame-nav-input:focus {
+  background: #fbfcfb;
 }
 :root[data-studio-theme='drafting'] .frame-nav-result {
-  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+  border-radius: 0;
 }
 :root[data-studio-theme='drafting'] .frame-nav-result:hover {
-  background: var(--bg);
+  background: var(--drafting-hover);
 }
 :root[data-studio-theme='drafting'] .frame-nav-result[aria-selected='true'] {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent-strong);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
-:root[data-studio-theme='drafting'] .frame-nav-result small {
+:root[data-studio-theme='drafting'] :is(.frame-nav-result small, .frame-nav-empty, .board-map-panel p) {
   color: var(--muted);
 }
 :root[data-studio-theme='drafting'] .board-map > button {
   background: var(--surface);
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
+  box-shadow: var(--drafting-plate);
 }
+:root[data-studio-theme='drafting'] .board-map > button:hover:not(:disabled) {
+  background: var(--drafting-hover);
+}
+:root[data-studio-theme='drafting'] .board-map > button[aria-expanded='true'],
+:root[data-studio-theme='drafting'] .board-map > button[aria-expanded='true']:hover:not(:disabled) {
+  background: var(--drafting-stamp);
+  border-color: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+}
+/* The map is a piece of the mat, with its fine grid. */
 :root[data-studio-theme='drafting'] .board-map-surface {
-  border-radius: var(--drafting-ctl-radius);
-  background: var(--drafting-mat);
+  border-radius: 0;
+  background-color: var(--drafting-mat);
+  background-image:
+    linear-gradient(90deg, var(--drafting-mat-minor) 1px, transparent 1px),
+    linear-gradient(var(--drafting-mat-minor) 1px, transparent 1px);
+  background-size: 12px 12px;
+  box-shadow: inset 0 0 0 1px var(--drafting-band-rule);
 }
 :root[data-studio-theme='drafting'] .board-map-frames span {
-  border-color: #7f9488;
+  border-color: #7a9083;
   background: #fcfdfc;
 }
 :root[data-studio-theme='drafting'] .board-map-frames button:is(:hover, :focus-visible) span {
-  background: #bfe3d7;
+  background: #bde2d5;
 }
 :root[data-studio-theme='drafting'] .board-map-viewport {
   border-color: var(--accent);
-  background: rgba(29, 107, 90, 0.14);
+  background: rgba(20, 82, 68, 0.14);
 }
 :root[data-studio-theme='drafting'] .frame-tour-dialog {
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
   border-radius: var(--radius);
   color: var(--text);
   background: var(--surface);
-  box-shadow: var(--drafting-shadow-sheet);
+  box-shadow: var(--drafting-sheet);
+}
+:root[data-studio-theme='drafting'] .frame-tour-dialog header {
+  background: var(--drafting-band);
+  border-bottom: 1px solid var(--drafting-band-rule);
+}
+:root[data-studio-theme='drafting'] .frame-tour-dialog footer {
+  border-top: 1px solid var(--drafting-band-rule);
+}
+:root[data-studio-theme='drafting'] .frame-tour-dialog footer p {
+  font-family: var(--drafting-mono);
+  font-variant-ligatures: none;
 }
 :root[data-studio-theme='drafting'] .frame-tour-dialog::backdrop {
-  background: rgba(16, 26, 21, 0.72);
+  background: rgba(14, 24, 19, 0.72);
 }
 :root[data-studio-theme='drafting'] .frame-tour-stage {
   background: var(--drafting-mat);
 }
 :root[data-studio-theme='drafting'] .frame-tour-stage img {
-  box-shadow: 0 0 0 1px rgba(24, 35, 30, 0.12), 0 3px 0 rgba(24, 35, 30, 0.1);
+  box-shadow: 0 0 0 1px rgba(21, 32, 27, 0.14), 3px 3px 0 rgba(21, 32, 27, 0.1);
 }
 
-/* ---- image details (src/ui/imageDetails.css) ---- */
-:root[data-studio-theme='drafting'] .image-details-head {
-  border-bottom-color: var(--drafting-rule);
-}
+/* ======================================================================================
+   Image details (src/ui/imageDetails.css)
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] .image-details-colours {
-  border-radius: var(--drafting-ctl-radius);
-  box-shadow: inset 0 0 0 1px rgb(24 35 30 / 0.1);
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1px rgb(21 32 27 / 0.12);
 }
 :root[data-studio-theme='drafting'] .image-details-owner textarea {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='drafting'] .image-details-owner textarea:disabled {
+  background: var(--drafting-mat);
+}
+:root[data-studio-theme='drafting'] .image-details-similar {
+  border-top-color: var(--drafting-hairline);
 }
 :root[data-studio-theme='drafting'] .similar-bar,
 :root[data-studio-theme='drafting'] .similar-bar span {
   border-radius: 0;
 }
 :root[data-studio-theme='drafting'] .similar-match {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: 0;
+}
+:root[data-studio-theme='drafting'] .similar-match:hover {
+  background: var(--drafting-hover);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 :root[data-studio-theme='drafting'] .similar-match img {
   border-radius: 1px;
 }
 
-/* ---- inbox (src/ui/inbox.css) ---- */
+/* ======================================================================================
+   Inbox (src/ui/inbox.css)
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] .inbox {
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .inbox-head {
+  background: var(--drafting-band);
+  border-bottom: 1px solid var(--drafting-band-rule);
+  margin-bottom: 8px;
 }
 :root[data-studio-theme='drafting'] .inbox.is-file-over {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--drafting-plate);
 }
-/* The inbox board is a view of the mat, so it gets the mat's grid. */
+/* The inbox board is a view of the mat, so it gets the mat's two-scale grid. */
 :root[data-studio-theme='drafting'] .inbox-board {
   background-color: var(--drafting-mat);
   background-image:
-    linear-gradient(90deg, var(--drafting-mat-line) 1px, transparent 1px),
-    linear-gradient(var(--drafting-mat-line) 1px, transparent 1px);
-  background-size: 24px 24px;
+    linear-gradient(90deg, var(--drafting-mat-major) 1px, transparent 1px),
+    linear-gradient(var(--drafting-mat-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--drafting-mat-minor) 1px, transparent 1px),
+    linear-gradient(var(--drafting-mat-minor) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+}
+:root[data-studio-theme='drafting'] .inbox-board .inbox-head {
+  border-bottom-color: var(--drafting-rule);
+  margin-bottom: 14px;
+}
+:root[data-studio-theme='drafting'] .inbox-body {
+  border-top-color: var(--drafting-rule);
 }
 :root[data-studio-theme='drafting'] :is(.inbox-capture, .inbox-recovery) {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='drafting'] .inbox-capture {
+  background: var(--drafting-recess);
+  box-shadow: inset 0 1px 0 rgba(21, 32, 27, 0.07);
+}
+:root[data-studio-theme='drafting'] .inbox-capture:focus-within {
+  border-color: var(--accent);
+  background: #fbfcfb;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+:root[data-studio-theme='drafting'] .inbox-add:disabled {
+  background: transparent;
 }
 :root[data-studio-theme='drafting'] .inbox-group.is-frame {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-hairline);
+  border-radius: var(--radius);
 }
 :root[data-studio-theme='drafting'] .inbox-board .inbox-group.is-frame {
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
+  box-shadow: var(--drafting-plate);
 }
 :root[data-studio-theme='drafting'] .inbox-card {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--drafting-hairline);
 }
 :root[data-studio-theme='drafting'] .inbox-card:is(:hover, :focus-within) {
-  box-shadow: 0 0 0 1px var(--border-strong), 0 2px 0 rgba(24, 35, 30, 0.08);
+  box-shadow: 0 0 0 1px var(--border-strong), 2px 2px 0 rgba(21, 32, 27, 0.1);
 }
 :root[data-studio-theme='drafting'] .inbox-card.is-words {
   box-shadow: var(--paper-edge), var(--paper-shadow);
@@ -622,89 +1184,144 @@
   box-shadow: 0 0 0 1px var(--border-strong), var(--paper-shadow);
 }
 :root[data-studio-theme='drafting'] .inbox-picture {
-  background: #e2e8e3;
+  background: #dfe7e1;
 }
-/* ---- versions (src/ui/versions.css) ---- */
+:root[data-studio-theme='drafting'] .inbox-place {
+  box-shadow: var(--drafting-plate);
+}
+
+/* ======================================================================================
+   Versions (src/ui/versions.css)
+   ====================================================================================== */
 :root[data-studio-theme='drafting'] .versions {
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
   border-radius: var(--radius);
-  box-shadow: var(--drafting-shadow-sheet);
+  box-shadow: var(--drafting-sheet);
 }
 :root[data-studio-theme='drafting'] .versions::backdrop {
-  background: rgba(16, 26, 21, 0.45);
+  background: rgba(14, 24, 19, 0.45);
+}
+:root[data-studio-theme='drafting'] .versions-bar {
+  background: var(--drafting-band);
+  border-bottom-color: var(--drafting-band-rule);
+}
+:root[data-studio-theme='drafting'] .versions-heading span {
+  border-left-color: var(--drafting-rule);
 }
 :root[data-studio-theme='drafting'] .versions-switch {
   border-radius: var(--radius);
   background: var(--drafting-mat);
+  box-shadow: inset 0 0 0 1px var(--drafting-band-rule);
 }
 :root[data-studio-theme='drafting'] .versions-switch button {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: 1px;
 }
 :root[data-studio-theme='drafting'] .versions-switch button[aria-pressed='true'] {
-  box-shadow: 0 0 0 1px var(--border), 0 1px 0 rgba(24, 35, 30, 0.1);
+  background: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+  box-shadow: none;
+}
+:root[data-studio-theme='drafting'] .versions-switch button[aria-pressed='true'] span {
+  color: var(--accent-soft);
 }
 :root[data-studio-theme='drafting'] :is(.versions select, .versions-zoom button, .versions-request textarea) {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='drafting'] :is(.versions select, .versions-request textarea) {
+  border-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .versions-zoom button:enabled:hover {
+  background: var(--drafting-hover);
+}
+:root[data-studio-theme='drafting'] .versions-zoom button:nth-child(2) {
+  font-family: var(--drafting-mono);
+  font-size: 11.5px;
+  font-variant-ligatures: none;
 }
 :root[data-studio-theme='drafting'] .version-pane {
-  border-radius: var(--drafting-ctl-radius);
+  border-color: var(--drafting-rule);
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='drafting'] .version-pane header {
+  background: var(--drafting-band);
+  border-bottom-color: var(--drafting-band-rule);
 }
 :root[data-studio-theme='drafting'] :is(.version-sheet, .versions-empty) {
   background: var(--drafting-mat);
 }
 :root[data-studio-theme='drafting'] .version-drawing {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
 }
 :root[data-studio-theme='drafting'] .versions-strip button {
-  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+  border-color: var(--drafting-hairline);
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='drafting'] .versions-strip button:hover {
+  border-color: var(--accent);
 }
 :root[data-studio-theme='drafting'] .versions-strip button[aria-pressed='true'] {
-  box-shadow: inset 2px 0 0 var(--accent-strong);
-}
-:root[data-studio-theme='drafting'] .versions-strip .version-sheet {
-  border-color: rgba(24, 35, 30, 0.08);
-  border-radius: 1px;
-}
-
-/* ---- theme switcher ---- */
-:root[data-studio-theme='drafting'] .theme-switcher-btn {
-  border-radius: var(--drafting-ctl-radius);
-}
-:root[data-studio-theme='drafting'] .theme-switcher-btn:is([aria-expanded='true'], .on) {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent-strong);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-studio-theme='drafting'] .versions-strip .version-sheet {
+  border-color: rgba(21, 32, 27, 0.1);
+  border-radius: 1px;
+}
+:root[data-studio-theme='drafting'] :is(.versions-footer, .version-history) {
+  border-top-color: var(--drafting-band-rule);
+}
+
+/* ======================================================================================
+   Theme switcher (src/styles/themes/switcher.css)
+   ====================================================================================== */
+:root[data-studio-theme='drafting'] .theme-switcher-btn {
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='drafting'] .theme-switcher-btn:is([aria-expanded='true'], .on),
+:root[data-studio-theme='drafting'] .theme-switcher-btn:is([aria-expanded='true'], .on):hover:not(:disabled) {
+  background: var(--drafting-stamp);
+  border-color: var(--drafting-stamp);
+  color: var(--drafting-stamp-ink);
+}
+:root[data-studio-theme='drafting'] .theme-switcher-btn:is([aria-expanded='true'], .on) .theme-swatch {
+  border-color: rgba(245, 248, 246, 0.55);
 }
 :root[data-studio-theme='drafting'] .theme-switcher-panel {
   background: var(--surface);
   color: var(--text);
-  border-color: var(--drafting-plate-edge);
+  border-color: var(--drafting-rule);
   border-radius: var(--radius);
-  box-shadow: var(--drafting-shadow-pop);
+  box-shadow: var(--drafting-plate);
 }
 :root[data-studio-theme='drafting'] .theme-panel-head {
-  border-bottom-color: var(--drafting-rule);
+  margin: -10px -10px 0;
+  padding: 6px 6px 6px 14px;
+  background: var(--drafting-band);
+  border-bottom: 1px solid var(--drafting-band-rule);
 }
 :root[data-studio-theme='drafting'] .theme-step-btn {
-  border-radius: var(--drafting-ctl-radius);
+  border-radius: var(--radius);
   color: var(--text);
 }
 :root[data-studio-theme='drafting'] .theme-step-btn:hover:not(:disabled) {
-  background: var(--bg);
+  background: var(--drafting-hover);
+  border-color: var(--drafting-rule);
 }
 :root[data-studio-theme='drafting'] .theme-option {
-  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+  border-radius: 0;
   color: var(--text);
 }
 :root[data-studio-theme='drafting'] .theme-option:hover {
-  background: var(--bg);
+  background: var(--drafting-hover);
 }
 :root[data-studio-theme='drafting'] .theme-option[aria-pressed='true'] {
   background: var(--accent-soft);
+  border-color: transparent;
   color: var(--accent-strong);
-  box-shadow: inset 2px 0 0 var(--accent-strong);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 :root[data-studio-theme='drafting'] .theme-swatch {
-  border-radius: var(--drafting-ctl-radius);
-  box-shadow: inset 0 0 0 1px rgba(24, 35, 30, 0.16);
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px rgba(21, 32, 27, 0.16);
 }
