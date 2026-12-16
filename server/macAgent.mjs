@@ -65,7 +65,9 @@ function prepare(message) {
     if (images.length >= 100) throw new ClientError('Send at most 100 pictures per call.')
     const bytes = readPicture(file, remaining)
     remaining -= bytes.length
-    images.push({ name: basename(file), base64: bytes.toString('base64') })
+    // Mac filenames can contain punctuation that the Windows host cannot store.
+    const name = basename(file).replace(/[\\/:<>"|?*\p{Cc}]/gu, '_')
+    images.push({ name, base64: bytes.toString('base64') })
     const ref = 'mac-' + images.length
     files.set(file, ref)
     return ref
