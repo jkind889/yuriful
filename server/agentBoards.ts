@@ -49,6 +49,9 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
       if (c.kind === 'image' && !sources.get(c.source)) sources.set(c.source, c.description)
     }
     const images: Record<string, DraftImage> = Object.create(null)
+    if (who.remote && [...sources.keys()].some(source => !/^https?:\/\//i.test(source))) {
+      throw new Error('Remote outlines can use only public HTTP or HTTPS image addresses.')
+    }
     const ready = []
     for (const source of sources.keys()) {
       let image

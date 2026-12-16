@@ -590,6 +590,14 @@ Open the printed **/boards** link on that Mac. The editor uses private Tailscale
 
 Changes save to the same boards, notes and history on the main computer. Keep it awake and connected. Finish saving on one computer before editing the same board on another. If the connection drops, leave the tab open until saving resumes. There is no offline copy on the Mac.
 
+#### Use an agent on the Mac
+
+The Mac editor leaves agent access off by default. To enable it, create a private key on the Mac using 32 random bytes encoded as 64 lowercase hex characters. Keep it in the client's secret store. Set `YURIFUL_MCP_TOKEN_SHA256` for the `macs` process to the SHA-256 hex digest of those 64 characters without a newline. Restart that command. The client connects to the printed **/mcp** address over Streamable HTTP with an `Authorization` header containing `Bearer ` followed by the key. Each request needs both an allowed Mac and the key. Clear the variable and restart the command to turn it off.
+
+For a client that launches local commands, [macAgent.mjs](server/macAgent.mjs) works with Node 22 or later. Save the key privately at `~/Library/Application Support/Yuriful/agent.key` with permissions `0600`. Run `node /path/to/macAgent.mjs computer.tailnet.ts.net` using the host name from the editor link. No copy of the boards is needed. Reconnect after 30 minutes of inactivity. If a call is interrupted, check the result before sending it again.
+
+An agent can see the active tab's selection, read boards, make proposals and use the usual writing tools, including creating boards and updating untouched agent items on closed boards. Only enable this for agents you trust. For pictures, use public web addresses or upload local files through the editor. Remote tools cannot import a file by its path on either computer.
+
 ### Find pictures by description or resemblance
 
 On a saved folder board, select a picture and choose **Image details**. You can see its source and main colours and write what caught your eye. Your words save automatically and stay separate from the agent's description. If you leave the page while a save is pending, the browser can warn you, even if you just put the original words back. If you reuse the same picture on another board, both boards share the details. Board Undo leaves them alone.

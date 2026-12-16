@@ -85,12 +85,18 @@ export interface ToolResult {
 
 /** Who calls a tool: the agent's client, named so that open tabs' headers can say so (V1), and the run of its session (Slice 7, A33). */
 export interface CallContext {
+  remote?: boolean
   agent?: string
   /** The id of the agent's session, which every proposal it makes carries; each call is a run of its own when absent. */
   run?: string
 }
 
 /** What each argument is, in the words its refusal and its schema use. */
+const localImage = '{ "kind": "add-image", "file": a path to an image on this computer, "caption"?: Markdown };'
+const localOutline = 'a file on this computer (a full path, or one relative to the folder the command was started in) or a public web address'
+const localProposal = 'An image is given as a file on this computer, which is read and added to the folder’s images first.'
+const localClaim = 'Each comes with its board and item, its asset, and the path of its file on this computer to open with a local image viewer.'
+
 const ARGUMENTS = {
   board: { type: 'string', what: 'a board’s file name or its title', schema: 'The board’s file name, with or without .board.jsonl, or its title, whatever the case.' },
   item: {
@@ -132,7 +138,7 @@ const ARGUMENTS = {
     schema: [
       `The changes, at most ${MAX_PROPOSAL_ITEMS}, each an object with a "kind". Things are named as read_item names them: an id, a label code (e.g. K4) or a frame's name.`,
       '{ "kind": "add-text", "words": Markdown } or { "kind": "add-text", "note": a file under notes/ };',
-      '{ "kind": "add-image", "file": a path to an image on this computer, "caption"?: Markdown };',
+      localImage,
       '{ "kind": "add-frame", "title": …, "width"?: …, "height"?: … };',
       '{ "kind": "add-wire", "from": a frame, "to": a frame, "arrow"?: true };',
       '{ "kind": "move", "items": [things], "place": … }; a frame moves with what it holds, a caption with its picture;',
@@ -202,7 +208,7 @@ const ARGUMENTS = {
       'The board as Markdown, with no positions. Each "## " heading is a frame; the frames stand in one row in the order written.',
       'A line "layout: masonry" (or column, grid, rows) under a heading sets its frame\'s layout; without one, a frame of mostly pictures gets masonry and any other column.',
       'A smaller heading and the words under it make one card; the words between the "## " heading and the first smaller heading make one card; a list is one card.',
-      '![description](image) is a picture of its own, from a file on this computer (a full path, or one relative to the folder the command was started in) or a public web address. An italic line directly under it is its caption.',
+      `![description](image) is a picture of its own, from ${localOutline}. An italic line directly under it is its caption.`,
       'A line "links to: Name" under a heading wires its frame to the frame of that name.',
     ].join(' '),
   },
@@ -305,7 +311,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'propose_changes',
-    lead: 'Proposes changes to a board for the owner to accept or reject. It changes nothing on the board until the owner accepts: the proposal waits beside the board, and the open Yuriful tab shows each change with its number. Give one line saying why, and the changes as a list. An image is given as a file on this computer, which is read and added to the folder’s images first. Needs Yuriful running on the folder. Answers the proposal’s id and each change’s number, or every reason a change cannot be proposed, in which case nothing is kept.',
+    lead: `Proposes changes to a board for the owner to accept or reject. It changes nothing on the board until the owner accepts: the proposal waits beside the board, and the open Yuriful tab shows each change with its number. Give one line saying why, and the changes as a list. ${localProposal} Needs Yuriful running on the folder. Answers the proposal’s id and each change’s number, or every reason a change cannot be proposed, in which case nothing is kept.`,
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -330,7 +336,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'create_board',
-    lead: 'Makes a new board from a Markdown outline. It changes no other board: the new board shows in the owner’s board list as made by you, with your one-line request, unread until the owner opens it. Give its title, the request that led to it, and the outline; give no positions, since Yuriful lays it out. Each “## ” heading is a frame, and the frames stand in one row in the order written. A line “layout: masonry” (or column, grid, rows) under a heading sets that frame’s layout; without one, a frame of mostly pictures gets masonry and any other column. A smaller heading and the words under it make one card, the words between a “## ” heading and its first smaller heading make one card, and a list is one card. ![description](image) is a picture of its own, from a file on this computer (a full path, or one relative to the folder the command was started in) or a public web address; an italic line directly under it is its caption. A line “links to: Name” under a heading wires its frame to the frame of that name. Needs Yuriful running on the folder. Returns the name of the saved board or explains the failure.',
+    lead: `Makes a new board from a Markdown outline. It changes no other board: the new board shows in the owner’s board list as made by you, with your one-line request, unread until the owner opens it. Give its title, the request that led to it, and the outline; give no positions, since Yuriful lays it out. Each “## ” heading is a frame, and the frames stand in one row in the order written. A line “layout: masonry” (or column, grid, rows) under a heading sets that frame’s layout; without one, a frame of mostly pictures gets masonry and any other column. A smaller heading and the words under it make one card, the words between a “## ” heading and its first smaller heading make one card, and a list is one card. ![description](image) is a picture of its own, from ${localOutline}; an italic line directly under it is its caption. A line “links to: Name” under a heading wires its frame to the frame of that name. Needs Yuriful running on the folder. Returns the name of the saved board or explains the failure.`,
     args: ['title', 'request', 'outline'],
     readOnly: false,
     openWorld: true,
@@ -395,7 +401,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'claim_images',
-    lead: `Claims a batch of images waiting for a description for 15 minutes, so that other agents leave them to you: ${IMAGE_CLAIM.default} unless limit says otherwise, at most ${IMAGE_CLAIM.max}. Each comes with its board and item, its asset, and the path of its file on this computer to open with a local image viewer. Describe each with describe_image. The saved boards stay unchanged. Needs Yuriful running on the folder.`,
+    lead: `Claims a batch of images waiting for a description for 15 minutes, so that other agents leave them to you: ${IMAGE_CLAIM.default} unless limit says otherwise, at most ${IMAGE_CLAIM.max}. ${localClaim} Describe each with describe_image. The saved boards stay unchanged. Needs Yuriful running on the folder.`,
     args: [],
     optional: ['limit'],
     readOnly: false,
@@ -476,6 +482,31 @@ export const TOOLS: readonly Tool[] = SPECS.map((spec) => ({
   },
   annotations: { readOnlyHint: spec.readOnly, openWorldHint: spec.openWorld },
 }))
+
+/** A remote client cannot supply paths on the host. Enforced at the file readers too. */
+export function remoteTools(): Tool[] {
+  const tools = structuredClone([...TOOLS])
+  for (const tool of tools) {
+    const fields = tool.inputSchema.properties
+    if (fields.changes) {
+      fields.changes.description = fields.changes.description.replace(localImage, '')
+      tool.description = tool.description.replace(localProposal, 'For new pictures use capture with a public URL, then propose_capture.')
+    }
+    if (fields.outline) {
+      fields.outline.description = fields.outline.description.replace(localOutline, 'a public web address')
+      tool.description = tool.description.replace(localOutline, 'a public web address')
+    }
+    if (tool.name === 'claim_images') {
+      tool.description = tool.description.replace(localClaim, 'Each comes with its board, item and asset. Use read_picture with the board open.')
+    }
+    if (tool.name === 'capture') {
+      delete fields.image
+      tool.description = 'Save words or a public web address to the inbox. Give exactly one of text or url. ' + CONTENT_IN_DESCRIPTION
+      for (const field of Object.values(fields)) field.description = field.description.replace('text, url or image', 'text or url')
+    }
+  }
+  return tools
+}
 
 const TOOL_NAMES = `${SPECS.slice(0, -1).map((s) => s.name).join(', ')} and ${SPECS[SPECS.length - 1]!.name}`
 

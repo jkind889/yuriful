@@ -1,0 +1,75 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import type { AddressInfo } from 'node:net'
+import { expect, it } from 'vitest'
+import { macEditor } from './macEditor.ts'
+import { createRemoteMcp } from './remoteMcp.ts'
+import { sendHttp, startProposalServer } from './proposals.testkit.ts'
+import { TOOLS } from './readingTools.ts'
+
+const host = 'studio.example.ts.net'
+const login = 'owner@example.org'
+const ip = '100.64.1.2'
+const access = { host, login, allows: async (addr: string) => addr === ip }
+const identity = { Host: host, 'tailscale-user-login': login, 'x-forwarded-for': ip, 'x-forwarded-proto': 'https' }
+
+it('leaves MCP disabled for an ordinary Mac editor', async () => {
+  expect(() => createRemoteMcp('missing', 'invalid')).toThrow('SHA-256')
+  const server = macEditor('missing', access, new Map())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    expect((await sendHttp((server.address() as AddressInfo).port, 'GET', '/mcp', identity)).status).toBe(404)
+  } finally {
+    server.close()
+  }
+})
+
+it('requires both the Mac and agent credential for the whole session and refuses host file paths', async () => {
+  const token = randomBytes(32).toString('hex')
+  const vault = await startProposalServer()
+  const mcp = createRemoteMcp(vault.dir, createHash('sha256').update(token).digest('hex'))
+  const server = macEditor(vault.dir, access, new Map(), mcp)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const port = (server.address() as AddressInfo).port
+  const headers: Record<string, string> = {
+    ...identity, authorization: 'Bearer ' + token, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+  }
+  let id = 0
+  const rpc = (method: string, params = {}, extra = {}) => sendHttp(port, 'POST', '/mcp', { ...headers, ...extra },
+    JSON.stringify({ jsonrpc: '2.0', ...(method.startsWith('notifications/') ? {} : { id: ++id }), method, params }))
+  try {
+    const init = { clientInfo: { name: 'Studio', version: '1' }, capabilities: {}, protocolVersion: '2025-06-18' }
+    for (const change of [{ 'x-forwarded-for': '100.64.1.3' }, { 'tailscale-user-login': 'other' }, { origin: 'https://' + host }, { 'sec-fetch-site': 'same-origin' }]) {
+      expect((await rpc('initialize', init, change)).status).toBe(403)
+    }
+    expect((await rpc('initialize', init, { authorization: '' })).status).toBe(401)
+    const opened = await rpc('initialize', init)
+    expect(opened.status).toBe(200)
+    expect(opened.headers['mcp-session-id']).toBeTruthy()
+    headers['mcp-session-id'] = String(opened.headers['mcp-session-id'])
+    expect((await rpc('notifications/initialized')).status).toBe(202)
+    expect((await rpc('tools/list', {}, { authorization: 'Bearer ' + vault.vault.token })).status).toBe(401)
+    expect((await rpc('tools/list', {}, { 'x-forwarded-for': '100.64.1.3' })).status).toBe(403)
+    const tools = await rpc('tools/list')
+    expect(tools.json?.result).toMatchObject({ tools: TOOLS.map(({ name }) => ({ name })) })
+    expect(tools.text).not.toMatch(/add-image|file on this computer|text, url or image/)
+    expect(JSON.stringify(TOOLS)).toContain('add-image')
+    const call = (name: string, args = {}) => rpc('tools/call', { name, arguments: args })
+    const board = vault.boardFile
+    expect((await call('list_boards')).text).toContain(board)
+    const request = { board, reason: 'A study', changes: [{ kind: 'add-image', file: 'local.png' }] }
+    for (const name of ['propose_changes', 'follow_up']) expect((await call(name, request)).text).toContain('Remote proposals')
+    expect((await call('capture', { image: 'local.png' })).text).toContain('Remote capture')
+    expect((await call('create_board', { title: 'New', request: 'A study', outline: '## One\n\n![pic](local.png)' })).text).toContain('Remote outlines')
+    const result = await call('propose_changes', { ...request, changes: [{ kind: 'add-text', words: 'New idea' }] })
+    expect(result.json?.result).toMatchObject({ isError: false })
+    expect((await sendHttp(port, 'DELETE', '/mcp', headers)).status).toBe(200)
+    expect((await rpc('tools/list')).status).toBe(404)
+  } finally {
+    await mcp.close()
+    server.close()
+    await vault.close()
+  }
+})

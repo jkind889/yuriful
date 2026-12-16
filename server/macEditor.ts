@@ -2,6 +2,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { LIVE_PATH, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import { findRunningVault } from './local.ts'
+import type { RemoteMcp } from './remoteMcp.ts'
 
 // Serve replaces X-Forwarded-For with the peer's tailnet IP. Only accept one
 // exact address from the owner's current peer list. A login alone includes
@@ -44,11 +45,16 @@ export type EditorFiles = Map<string, { type: string; body: string | Uint8Array 
 
 const editorPage = (path: string) => /^\/(|index\.html|boards|new|b\/[^/]+)$/.test(path)
 
-async function authorized(req: IncomingMessage, access: EditorAccess, page = false): Promise<boolean> {
+async function trustedMac(req: IncomingMessage, access: EditorAccess): Promise<boolean> {
   const h = req.headers
   const ip = h['x-forwarded-for']
   if (h.host !== access.host || h['x-forwarded-proto'] !== 'https' || h['tailscale-user-login'] !== access.login ||
       typeof ip !== 'string' || !ip || ip.includes(',')) return false
+  return access.allows(ip)
+}
+
+async function authorized(req: IncomingMessage, access: EditorAccess, page = false): Promise<boolean> {
+  const h = req.headers
   const origin = 'https://' + access.host
   if (h.origin !== undefined && h.origin !== origin) return false
   if ((req.method !== 'GET' || h.upgrade) && h.origin !== origin) return false
@@ -56,7 +62,7 @@ async function authorized(req: IncomingMessage, access: EditorAccess, page = fal
   // origin may then fetch data, write, or attach its live socket.
   const openPage = page && req.method === 'GET' && h['sec-fetch-mode'] === 'navigate' && h['sec-fetch-dest'] === 'document'
   if (!openPage && h['sec-fetch-site'] && !['same-origin', 'none'].includes(h['sec-fetch-site'])) return false
-  return access.allows(ip)
+  return trustedMac(req, access)
 }
 
 // Restrict the loopback service to the operations used by a tab. In
@@ -142,7 +148,7 @@ function live(req: IncomingMessage, socket: Duplex, head: Buffer, running: Runni
 
 // Dedicated loopback target for Tailscale Serve. No Vite development server,
 // source files, arbitrary filesystem lookup or second writer on the folder.
-export function macEditor(folder: string, access: EditorAccess, files: EditorFiles) {
+export function macEditor(folder: string, access: EditorAccess, files: EditorFiles, mcp?: RemoteMcp) {
   const server = http.createServer(async (req, res) => {
     req.on('error', () => res.destroy())
     res.setHeader('Cache-Control', 'no-store')
@@ -154,6 +160,11 @@ export function macEditor(folder: string, access: EditorAccess, files: EditorFil
       const url = targetOf(req, access.host)
       if (!url) return refuse(req, res, 400)
       const path = url.pathname
+      if (mcp && req.url === '/mcp') {
+        if (!await trustedMac(req, access)) return refuse(req, res, 403)
+        await mcp.handle(req, res)
+        return
+      }
       const page = editorPage(path)
       if (!await authorized(req, access, page)) return refuse(req, res, 403)
       if (path.startsWith('/api/')) {

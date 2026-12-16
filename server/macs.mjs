@@ -68,7 +68,9 @@ async function main([dir, ...names]) {
   const devices = names.map(name => name + suffix)
   const select = macAccess(state.Self.UserID, devices, Object.values(state.Peer ?? {}))
   const allows = peersFor(state, select)
-  const server = macEditor(folder, { host, login, allows }, await editorFiles())
+  const digest = process.env.YURIFUL_MCP_TOKEN_SHA256
+  const mcp = digest ? (await load('./remoteMcp.ts')).createRemoteMcp(folder, digest) : undefined
+  const server = macEditor(folder, { host, login, allows }, await editorFiles(), mcp)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const target = 'http://127.0.0.1:' + server.address().port
@@ -78,11 +80,13 @@ async function main([dir, ...names]) {
   process.once('SIGTERM', stop)
   try {
     console.log('Editor for ' + names.join(', ') + ' on your Tailscale account at https://' + host + '/boards')
+    if (mcp) console.log('Private agent tools at https://' + host + '/mcp')
     const [code, signal] = await once(serve, 'exit')
     if (code && !signal) throw Error('Tailscale Serve stopped. Check the Tailscale app.')
   } finally {
     server.close()
     server.closeAllConnections()
+    await mcp?.close()
   }
 }
 

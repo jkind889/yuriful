@@ -162,6 +162,9 @@ function answerText(input: InboxInput, json: Record<string, unknown>): string {
  */
 export async function agentInbox(folder: string, input: InboxInput, context: Proposer = {}): Promise<LiveAnswer> {
   try {
+    if (context.remote && input.action === 'capture' && 'image' in input) {
+      throw new InboxRefusal('Remote capture accepts words or a public web address. Upload local pictures through the editor.')
+    }
     const root = checkFolder(folder)
     const body = bodyOf(input)
     const running = await findRunningVault(root)

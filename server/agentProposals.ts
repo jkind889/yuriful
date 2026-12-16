@@ -41,6 +41,7 @@ import { Refusal, checkFolder, chooseBoard, readableBoards } from './readingFold
 export interface Proposer {
   agent?: string
   run?: string
+  remote?: boolean
 }
 
 const notRunning = (folder: string) => new Refusal(`Yuriful is not running on ${path.basename(folder)}. Start it to propose changes.`)
@@ -166,6 +167,9 @@ async function propose(folder: string, given: { board: string; reason: string; c
   if (!running) throw notRunning(folder)
 
   // T23: every image is read and judged first, and the whole draft checked, before anything is uploaded.
+  if (who.remote && given.changes.some(c => isObj(c) && c.kind === 'add-image')) {
+    throw new Refusal('Remote proposals cannot open image files. Capture a public image URL and use propose_capture.')
+  }
   const { good, refused } = readImages(given.changes)
   const standIns = (over: ReadonlyMap<string, string> = new Map()) =>
     new Map<string, DraftImage>([
