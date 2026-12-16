@@ -191,7 +191,7 @@ async function propose(folder: string, given: { board: string; reason: string; c
   for (const image of order) {
     const id = ids.get(image.file)!
     const body = uploadBody(image, id)
-    const answer = await ask(running, 'PUT', `/api/assets/${encodeURIComponent(id)}?board=${NEW_BOARD}`, body, 'application/octet-stream', who.agent)
+    const answer = await ask(running, 'PUT', `/api/assets/${encodeURIComponent(id)}?board=${NEW_BOARD}&proposal=1`, body, 'application/octet-stream', who.agent)
     if (answer === null) throw notRunning(folder)
     if (answer.status === 413) {
       const limit = typeof answer.json.limit === 'number' ? answer.json.limit : body.length - 1

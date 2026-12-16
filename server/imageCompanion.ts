@@ -229,6 +229,14 @@ const revisionOf = (owner: string): string => (owner ? createHash('sha256').upda
 
 const withRevision = (d: Omit<ImageDetails, 'revision'>): ImageDetails => ({ ...d, colours: [...d.colours], revision: revisionOf(d.owner) })
 
+/** Exact bytes expected for a newly generated proposal companion, without any personal edits. */
+export function proposalCompanion(file: string, source: string, colours: string[]): string {
+  const p = fresh()
+  p.details.source = oneLine(source)
+  p.details.colours = colours
+  return render(file, p)
+}
+
 const fresh = (): Parsed => ({ extraMeta: [], preamble: '', hasOwner: false, hasAgent: false, agentFirst: false, details: { owner: '', agent: '', source: '', colours: [] } })
 
 // ---------------------------------------------------------------------------------------------

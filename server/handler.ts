@@ -514,6 +514,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       }
       const mine = Array.isArray(head.mine) ? head.mine.filter((m) => typeof m === 'string') : []
       sendAnswer(res, await vault.putImage({ id: name, name: head.name, type: head.type, source: typeof head.source === 'string' ? head.source : undefined,
+        proposalUpload: board === NEW_BOARD && url.searchParams.get('proposal') === '1' && sameToken(/^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '')?.[1] ?? '', vault.token),
         agentDescription: req.headers.authorization && typeof head.agentDescription === 'string' ? head.agentDescription : undefined, bytes: body.subarray(cut + 1) }, { base: head.base, mine, ids: head.ids, id: head.id }, board!))
     }
   } else {
