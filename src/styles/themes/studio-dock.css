@@ -328,7 +328,7 @@
   outline-offset: 1px;
 }
 /* The dock's tips rise above it instead of opening to the right */
-:root[data-studio-theme='studio-dock'] .toolbar [data-tip-side='right']::after {
+:root[data-studio-theme='studio-dock'] .toolbar:not([data-orientation='vertical']) [data-tip-side='right']::after {
   left: 50%;
   top: auto;
   bottom: calc(100% + 10px);

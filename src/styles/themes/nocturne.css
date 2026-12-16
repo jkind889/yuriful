@@ -384,7 +384,7 @@
   box-shadow: none;
 }
 /* The tools' tips rise above the dock instead of covering the next key. */
-:root[data-studio-theme='nocturne'] .toolbar [data-tip-side='right']::after {
+:root[data-studio-theme='nocturne'] .toolbar:not([data-orientation='vertical']) [data-tip-side='right']::after {
   left: 50%;
   top: auto;
   bottom: calc(100% + 10px);

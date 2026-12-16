@@ -42,6 +42,24 @@ const kindHeading = (s: SelectionInfo) =>
   s.kind === 'multiple' ? `${s.count} objects` : s.kind === 'text' ? (s.note?.path != null ? 'Note' : 'Text') : s.kind === 'frame' ? 'Frame' : s.kind === 'wire' ? 'Wire' : 'Image'
 const heading = (s: SelectionInfo) => (s.locked ? `${kindHeading(s)} · Locked` : kindHeading(s))
 
+/** The grip and dock button that move the panel, when it can be moved. */
+interface PanelChrome {
+  dragHandle?: ReactNode
+  dockAction?: ReactNode
+}
+
+/** The panel's title, between its grip and its dock button. */
+function InspectorHead({ title, dragHandle, dockAction }: { title: ReactNode } & PanelChrome) {
+  if (!dragHandle && !dockAction) return <div className="inspector-title">{title}</div>
+  return (
+    <div className="inspector-head">
+      {dragHandle}
+      <div className="inspector-title">{title}</div>
+      {dockAction}
+    </div>
+  )
+}
+
 const itemCount = (n: number) => (n === 0 ? 'Nothing yet' : n === 1 ? '1 item' : `${n} items`)
 
 /** Name, contents and "Select with contents" for a single selected frame. */
@@ -239,7 +257,7 @@ function FrameLayoutRows({ editor, info, locked }: { editor: Editor; info: Frame
 }
 
 /** Selected visual wire between two frames. */
-function WirePanel({ editor, wire }: { editor: Editor; wire: NonNullable<SelectionInfo['wire']> }) {
+function WirePanel({ editor, wire, dragHandle, dockAction }: { editor: Editor; wire: NonNullable<SelectionInfo['wire']> } & PanelChrome) {
   const arrowId = useId()
   return (
     <aside
@@ -249,7 +267,7 @@ function WirePanel({ editor, wire }: { editor: Editor; wire: NonNullable<Selecti
         if (!(e.target as HTMLElement).closest('input, label, select, textarea')) e.preventDefault()
       }}
     >
-      <div className="inspector-title">Wire</div>
+      <InspectorHead title="Wire" dragHandle={dragHandle} dockAction={dockAction} />
       <div className="inspector-row">
         <span>From</span>
         <span className="inspector-value wire-endpoint" title={wire.fromFrameName}>{wire.fromFrameName}</span>
@@ -350,10 +368,10 @@ function DetailsButton({ open, onDetails }: { open: boolean; onDetails: () => vo
 }
 
 /** While cropping, the inspector shows only how to finish the crop. */
-function CropPanel({ editor }: { editor: Editor }) {
+function CropPanel({ editor, dragHandle, dockAction }: { editor: Editor } & PanelChrome) {
   return (
     <aside className="floating inspector" aria-label="Selection">
-      <div className="inspector-title">Crop image</div>
+      <InspectorHead title="Crop image" dragHandle={dragHandle} dockAction={dockAction} />
       <p className="inspector-note crop-help" data-testid="crop-help">
         Drag the handles or the box. Enter applies, Esc cancels.
       </p>
@@ -628,7 +646,7 @@ function LayoutPanel({ editor, layout }: { editor: Editor; layout: NonNullable<S
   )
 }
 
-export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false, linkedFrom = null }: {
+export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false, linkedFrom = null, dragHandle, dockAction }: {
   editor: Editor
   selection: SelectionInfo
   cropping: boolean
@@ -643,6 +661,10 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
   detailsOpen?: boolean
   /** Slice 14 (X5): what links to the one selected card, on a saved folder board (see `useVaultLinks`). */
   linkedFrom?: ReactNode
+  /** The grip that moves the panel (see `usePanelDrag`). */
+  dragHandle?: ReactNode
+  /** The button that docks or floats the sidebar. */
+  dockAction?: ReactNode
 }) {
   const sizeId = useId()
   const isFrame = selection.kind === 'frame'
@@ -660,8 +682,8 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
     for (const child of Array.from(el.children)) watch.observe(child)
     return () => watch.disconnect()
   })
-  if (cropping) return <CropPanel editor={editor} />
-  if (selection.kind === 'wire' && selection.wire) return <WirePanel editor={editor} wire={selection.wire} />
+  if (cropping) return <CropPanel editor={editor} dragHandle={dragHandle} dockAction={dockAction} />
+  if (selection.kind === 'wire' && selection.wire) return <WirePanel editor={editor} wire={selection.wire} dragHandle={dragHandle} dockAction={dockAction} />
   return (
     <aside
       ref={panel}
@@ -673,7 +695,7 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
         if (!(e.target as HTMLElement).closest('input, label, select, textarea')) e.preventDefault()
       }}
     >
-      <div className="inspector-title">{heading(selection)}</div>
+      <InspectorHead title={heading(selection)} dragHandle={dragHandle} dockAction={dockAction} />
 
       {annotate && (canAsk || (selection.kind === 'image' && !selection.locked)) && (
         <div className="annotation-actions">

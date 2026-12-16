@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { isDarkStudioTheme, resolveStudioThemeId, STUDIO_THEME_CHOICES, studioThemeById } from '../model/studioThemes.ts'
 import type { StudioColorMode, StudioTheme } from '../model/studioThemes.ts'
+import { isDefaultWorkspaceLayout, isRightSidebarDocked } from '../model/workspaceLayout.ts'
+import { workspaceLayout } from '../persistence/layoutStore.ts'
 import { studioTheme } from '../persistence/themeStore.ts'
 
 function Swatches({ theme }: { theme: StudioTheme }) {
@@ -92,6 +94,51 @@ function ModeToggle({ dark }: { dark: boolean }) {
     >
       {dark ? <SunIcon /> : <MoonIcon />}
     </button>
+  )
+}
+
+/** Left and Right move along a row of segmented choices. */
+function moveAlongGroup(e: ReactKeyboardEvent<HTMLDivElement>) {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+  const choices = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button')]
+  const at = choices.indexOf(document.activeElement as HTMLButtonElement)
+  if (at < 0) return
+  e.preventDefault()
+  choices[(at + (e.key === 'ArrowRight' ? 1 : choices.length - 1)) % choices.length]?.focus()
+}
+
+/** The inspector and layer list docked as a sidebar or floating over the board, and every panel back in place. */
+function LayoutChoices() {
+  const layout = useSyncExternalStore(workspaceLayout.subscribe, workspaceLayout.get)
+  const docked = isRightSidebarDocked(layout)
+  const group = useRef<HTMLDivElement>(null)
+  return (
+    <div className="theme-layout">
+      <div className="theme-layout-head">
+        <span className="theme-panel-title">Layout</span>
+        {!isDefaultWorkspaceLayout(layout) && (
+          <button
+            type="button"
+            className="text-btn theme-layout-reset"
+            onClick={() => {
+              workspaceLayout.reset()
+              // The button goes with the custom layout: the focus stays in the panel.
+              group.current?.querySelector<HTMLButtonElement>('button')?.focus() // Floating, the default
+            }}
+          >
+            Reset layout
+          </button>
+        )}
+      </div>
+      <div ref={group} className="theme-layout-group" role="group" aria-label="Sidebar layout" onKeyDown={moveAlongGroup}>
+        <button type="button" className="theme-mode-choice theme-layout-choice" aria-pressed={!docked} onClick={() => workspaceLayout.setSidebarDocked(false)}>
+          Floating
+        </button>
+        <button type="button" className="theme-mode-choice theme-layout-choice" aria-pressed={docked} onClick={() => workspaceLayout.setSidebarDocked(true)}>
+          Docked
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -214,6 +261,8 @@ export function ThemeSwitcher() {
                 ),
               )}
             </div>
+            <hr className="theme-divider" />
+            <LayoutChoices />
           </div>
         )}
       </div>

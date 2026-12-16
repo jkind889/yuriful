@@ -5792,6 +5792,32 @@ export class Editor {
     this.commit()
   }
 
+  /**
+   * A decoded picture as a URL an <img> can show: the cached element's own object URL, so a
+   * thumbnail costs no extra decoding or memory. Undefined until the picture has decoded.
+   */
+  assetPreviewSrc(assetId: string): string | undefined {
+    return this.assets.get(assetId)?.src || undefined
+  }
+
+  /**
+   * The picture each image row of the layer list shows, by layer id. Read once per change of the
+   * list (not per row), so it walks the board once. Texts and frames are skipped before their
+   * record is built.
+   */
+  layerPreviewSources(): ReadonlyMap<string, string> {
+    const out = new Map<string, string>()
+    if (this.disposed) return out
+    for (const o of this.canvas.getObjects()) {
+      if (isFrame(o) || textDataOf(o)) continue
+      const rec = toRecord(o)
+      if (rec?.type !== 'image') continue
+      const src = this.assetPreviewSrc(rec.assetId)
+      if (src) out.set(rec.id, src)
+    }
+    return out
+  }
+
   undo() {
     if (!this.editable || this.busy) return
     if (this.text.stepEdit('undo')) return // a step of the text being edited; the edit stays open

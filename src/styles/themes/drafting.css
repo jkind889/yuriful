@@ -442,7 +442,7 @@
   border-top: 1px solid var(--drafting-rule);
 }
 /* Spec header bands: the panel's name on a tinted strip, ruled off underneath. */
-:root[data-studio-theme='drafting'] .side-stack > .inspector > .inspector-title {
+:root[data-studio-theme='drafting'] .side-stack > .inspector > :is(.inspector-title, .inspector-head) {
   position: sticky;
   top: 0;
   z-index: 1;

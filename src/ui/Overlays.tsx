@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
 import { boardLocked, Editor } from '../editor/Editor.ts'
 import { Annotations } from './Annotations.tsx'
 import type { AnnotationHandle, RequestBoard } from './Annotations.tsx'
@@ -10,8 +11,13 @@ import { Inspector } from './Inspector.tsx'
 import { LayerPanel } from './LayerPanel.tsx'
 import { NotePicker } from './NotePicker.tsx'
 import { ProposalPanel } from './ProposalPanel.tsx'
-import { Toolbar } from './Toolbar.tsx'
+import { Toolbar, toolbarOrientation } from './Toolbar.tsx'
+import { isRightSidebarDocked } from '../model/workspaceLayout.ts'
+import type { PanelPlacement, WorkspacePanelId } from '../model/workspaceLayout.ts'
 import { BOARD_DELETED_MESSAGE } from '../persistence/boardStore.ts'
+import { workspaceLayout } from '../persistence/layoutStore.ts'
+import { studioTheme } from '../persistence/themeStore.ts'
+import { DockToggleButton, FloatPanel, usePanelDrag, useWorkspaceSize } from './workspaceDock.tsx'
 import { useEditorState } from './useEditorState.ts'
 import { useVaultLinks } from './VaultLinks.tsx'
 
@@ -41,6 +47,11 @@ function DeletedSentence() {
   )
 }
 
+/** The container an inspector or layer list sits in, by its placement. `stack` is the theme's own right-hand column. */
+type SideSlot = 'dock-right' | 'dock-left' | 'stack' | 'stack-left' | 'float'
+const sideSlot = (p: PanelPlacement): SideSlot =>
+  p.zone === 'dock-right' ? 'dock-right' : p.zone === 'dock-left' ? 'dock-left' : p.zone === 'float-left' ? 'stack-left' : p.zone === 'float' ? 'float' : 'stack'
+
 /**
  * Everything floating over the canvas, plus the file input and drop target. `proposals`: the proposals panel
  * when it is open (T54), with its id and what closes it.
@@ -60,6 +71,26 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
   const [detailsFor, setDetailsFor] = useState<string | null>(null)
   // Slice 14: links across the vault, on a saved folder board only.
   const links = useVaultLinks(editor, state, requests)
+  // Where the panels sit (kept on this device), and moving them by their grips.
+  const layout = useSyncExternalStore(workspaceLayout.subscribe, workspaceLayout.get)
+  const { resolved } = useSyncExternalStore(studioTheme.subscribe, studioTheme.get)
+  const workspace = useWorkspaceSize(root)
+  const drag = usePanelDrag(root)
+  const toolsOverride = layout.tools.zone === 'float' ? layout.tools.orientation : undefined
+  const toolsAcross = toolbarOrientation(layout.tools.zone, toolsOverride, resolved) === 'horizontal'
+  const { handle } = drag
+  const handles = useMemo(
+    () => ({
+      tools: handle('tools', 'Tools', toolsAcross ? 'tall' : 'wide'),
+      inspector: handle('inspector', 'Inspector', 'tall'),
+      layers: handle('layers', 'Layers', 'tall'),
+      history: handle('history', 'History', 'tall'),
+      zoom: handle('zoom', 'Zoom', 'tall'),
+    }),
+    [handle, toolsAcross],
+  )
+  const docked = isRightSidebarDocked(layout)
+  const dockButton = useMemo(() => <DockToggleButton docked={docked} />, [docked])
 
   useEffect(() => {
     editor.setImagePicker(() => {
@@ -168,10 +199,66 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
   if (detailsGone) setDetailsFor(null)
   const toggleDetails = selectedImage !== null && requests ? () => setDetailsFor((open) => (open === selectedImage ? null : selectedImage)) : undefined
 
+  /** A panel let go away from every zone sits in a float wrapper of its own; elsewhere it stays as it is. */
+  const floatable = (panel: WorkspacePanelId, node: ReactNode, key?: string) => {
+    const at = layout[panel]
+    if (at.zone !== 'float') return node
+    return (
+      <FloatPanel key={key} panel={panel} x={at.x} y={at.y} workspace={workspace}>
+        {node}
+      </FloatPanel>
+    )
+  }
+  const inspectorSlot = sideSlot(layout.inspector)
+  const layersSlot = sideSlot(layout.layers)
+  const showInspector = !!state?.ready && !!state.selection
+  const showLayers = !!state?.ready && state.layers.length > 0
+  // One dock button per column: on the inspector, and on the layer list unless the inspector sits above it.
+  const layersDock = showInspector && inspectorSlot === layersSlot && inspectorSlot !== 'float' ? undefined : dockButton
+  const inspectorEl =
+    state?.ready && state.selection ? (
+      <Inspector
+        key="inspector"
+        editor={editor}
+        selection={state.selection}
+        cropping={state.cropping}
+        onReplace={openReplace}
+        annotate={(mode) => annotations.current?.begin(mode)}
+        canAsk={!!requests && !locked && !state.gesturing}
+        frames={state.frameDestinations}
+        onDetails={toggleDetails}
+        detailsOpen={detailsFor !== null && detailsFor === selectedImage}
+        linkedFrom={links.linkedFrom}
+        dragHandle={handles.inspector}
+        dockAction={dockButton}
+      />
+    ) : null
+  const layersEl =
+    state?.ready && showLayers ? (
+      <LayerPanel key="layers" editor={editor} layers={state.layers} readOnly={locked} open={layersOpen} onToggleOpen={toggleLayers} dragHandle={handles.layers} dockAction={layersDock} />
+    ) : null
+  const side = { right: [] as ReactNode[], left: [] as ReactNode[], stack: [] as ReactNode[], stackLeft: [] as ReactNode[], float: [] as ReactNode[] }
+  const into = (slot: SideSlot, panel: 'inspector' | 'layers', el: ReactNode) => {
+    if (!el) return
+    if (slot === 'dock-right') side.right.push(el)
+    else if (slot === 'dock-left') side.left.push(el)
+    else if (slot === 'stack-left') side.stackLeft.push(el)
+    else if (slot === 'float') side.float.push(floatable(panel, el, `float-${panel}`))
+    else side.stack.push(el)
+  }
+  into(inspectorSlot, 'inspector', inspectorEl)
+  into(layersSlot, 'layers', layersEl)
+  const hasDockRight = side.right.length > 0
+  const hasDockLeft = side.left.length > 0
+
   return (
     <div
       className="overlays"
       ref={root}
+      data-dock-right={hasDockRight ? 'true' : undefined}
+      data-dock-left={hasDockLeft ? 'true' : undefined}
+      data-tools-zone={layout.tools.zone}
+      data-dragging-panel={drag.active?.panel}
       // Mouse clicks on buttons must not steal focus, otherwise Space (hold to pan)
       // and the letter shortcuts would act on the last-clicked button. Keyboard
       // users still reach every button with Tab.
@@ -227,20 +314,20 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
         </div>
       )}
 
-      {state?.ready && <Toolbar editor={editor} state={state} onAddImage={openPicker} />}
+      {state?.ready && floatable('tools', <Toolbar editor={editor} state={state} onAddImage={openPicker} dragHandle={handles.tools} zone={layout.tools.zone} orientationOverride={toolsOverride} />)}
       {state?.ready && state.notePicker && !locked && <NotePicker key={state.notePicker} editor={editor} mode={state.notePicker} />}
-      {state?.ready && <HistoryControls editor={editor} state={state} />}
+      {state?.ready && floatable('history', <HistoryControls editor={editor} state={state} dragHandle={handles.history} cornerZone={layout.history.zone} />)}
       {state?.ready && <BoardMap editor={editor} state={state} />}
-      {state?.ready && <ZoomControls editor={editor} state={state} />}
+      {state?.ready && floatable('zoom', <ZoomControls editor={editor} state={state} dragHandle={handles.zoom} cornerZone={layout.zoom.zone} />)}
+      {state?.ready && side.left.length > 0 && <div className="dock-column dock-left">{side.left}</div>}
+      {state?.ready && side.right.length > 0 && <div className="dock-column dock-right">{side.right}</div>}
       {state?.ready && (
         // The inspector on top and the layer list anchored at the bottom share one column, so they never overlap.
-        <div className="side-stack">
-          {state.selection && <Inspector editor={editor} selection={state.selection} cropping={state.cropping} onReplace={openReplace} annotate={mode => annotations.current?.begin(mode)} canAsk={!!requests && !locked && !state.gesturing} frames={state.frameDestinations} onDetails={toggleDetails} detailsOpen={detailsFor !== null && detailsFor === selectedImage} linkedFrom={links.linkedFrom} />}
-          {state.layers.length > 0 && (
-            <LayerPanel editor={editor} layers={state.layers} readOnly={locked} open={layersOpen} onToggleOpen={toggleLayers} />
-          )}
-        </div>
+        <div className="side-stack">{side.stack}</div>
       )}
+      {state?.ready && side.stackLeft.length > 0 && <div className="side-stack side-stack-left">{side.stackLeft}</div>}
+      {state?.ready && side.float}
+      {drag.preview}
 
       {state?.ready && requests && detailsTarget && (
         <ImageDetailsPanel
