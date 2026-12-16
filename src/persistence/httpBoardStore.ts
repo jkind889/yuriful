@@ -113,7 +113,7 @@ const stateOf = (doc: BoardDoc): BoardState => ({
 })
 
 /** A failure the server answered knowing nothing of the board was written: the board file held (rule 17), or a write the folder refused (rule W1). */
-const isRefusedUnwritten = (status: number, answer: SaveAnswer): boolean =>
+const isRefusedUnwritten = (status: number, answer: SaveAnswer | ImageAnswer): boolean =>
   !answer.ok && ((status === 503 && answer.error === 'busy') || (status === 507 && answer.error === 'cannot-write'))
 
 function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error {
@@ -545,6 +545,9 @@ export class HttpBoardStore implements BoardStore {
     } catch {
       throw new VaultUnreachableError()
     }
+    // The private editor can still answer while the vault is restarting.
+    // Retry uploads just like saves, preserving specific filesystem errors.
+    if (res.status >= 500 && !isRefusedUnwritten(res.status, answer)) throw new VaultUnreachableError()
     if (!answer.ok) throw errorOf(answer)
     this.held.add(id)
   }

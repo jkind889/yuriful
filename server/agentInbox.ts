@@ -71,7 +71,7 @@ function webAddress(url: string): boolean {
 }
 
 /** The JSON body for `POST /api/inbox`, checked first; a refusal names what is wrong. */
-function bodyOf(input: InboxInput): Record<string, unknown> {
+function bodyOf(input: InboxInput, context: Proposer): Record<string, unknown> {
   switch (input.action) {
     case 'list':
       return { action: 'list' }
@@ -85,6 +85,11 @@ function bodyOf(input: InboxInput): Record<string, unknown> {
       if ('url' in input) {
         if (!webAddress(input.url)) throw new InboxRefusal('Give a web address that starts with http:// or https://.')
         return { action: 'capture', url: input.url.trim() }
+      }
+      if (context.remote) {
+        const upload = context.uploads?.get(input.image)
+        if (!upload) throw new InboxRefusal('Remote capture requires an attached image. Use the Mac client to import a file.')
+        return { action: 'capture', image: { name: upload.name, base64: upload.bytes.toString('base64') } }
       }
       return { action: 'capture', image: readCaptureImage(input.image) }
     }
@@ -163,7 +168,7 @@ function answerText(input: InboxInput, json: Record<string, unknown>): string {
 export async function agentInbox(folder: string, input: InboxInput, context: Proposer = {}): Promise<LiveAnswer> {
   try {
     const root = checkFolder(folder)
-    const body = bodyOf(input)
+    const body = bodyOf(input, context)
     const running = await findRunningVault(root)
     if (!running) throw new InboxRefusal('Start Yuriful on this folder to use the inbox.')
     const response = await ask(running, 'POST', '/api/inbox', JSON.stringify(body), 'application/json', context.agent ?? 'Agent')

@@ -6,7 +6,7 @@
  *   boards/<name>.board.jsonl          the boards, each its own file (rule 7, B1)
  *   boards/<name>.md                   each board's reading file (Slice 4, R31 to R37; see `readingFile.ts`)
  *   AGENTS.md                          the guide file, written at start when nothing has that name (R38)
- *   assets/<name>-<id>.<ext>           the images of every board, never changed or removed (rules 12 and 13)
+ *   assets/<name>-<id>.<ext>           the images of every board, kept after board edits (rules 12 and 13)
  *   .yuriful/local/.gitignore          rule 6a
  *   .yuriful/local/<device>/           this computer's own (rule 22b; see `local.ts`), and, by board id (B24):
  *     histories.json                   which board file each history below last followed
@@ -57,7 +57,9 @@ import { DEFAULT_TITLE } from '../src/model/types.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { followWikiLinks, frameRenames, noteRename } from '../src/model/wikiIndex.ts'
 import type { WikiRename } from '../src/model/wikiLinks.ts'
-import { ensureCompanion } from './imageCompanion.ts'
+import { companionPath, ensureCompanion, proposalCompanion } from './imageCompanion.ts'
+import type { Proposal } from '../src/model/proposals/index.ts'
+import { rememberUpload, settleUploads } from './rejectedImages.ts'
 import { imageInfo } from './imageInfo.ts'
 import { boardFileName, findImageFile, findImageFiles, foldCase, idPartOf, imageFileName, isNamedAfter, reducedId } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
@@ -75,6 +77,7 @@ import type {
   ProposalDraftAnswer,
   ProposalDraftRequest,
   ProposalListAnswer,
+  ProposalOutcomeEntry,
   ProposalOutcomesAnswer,
   ProposalRefusal,
   SaveAnswer,
@@ -441,6 +444,7 @@ export class Vault {
   private closed = false
   /** The proposals of the folder's boards (Slice 7, A1, A28). */
   private readonly proposalStore: ProposalStore
+  private readonly drafting = new Set<Proposal>()
 
   private constructor(
     readonly folder: string,
@@ -934,12 +938,15 @@ export class Vault {
     if ('ok' in board) return board
     const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox)
     if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
+    this.drafting.add(drafted.proposal)
     try {
       const stored = await this.proposalStore.create(drafted.proposal)
       return stored.ok ? { ok: true, proposal: stored.value } : stored
     } catch (e) {
       if (e instanceof CannotWriteError) return this.cannotWrite(e)
       throw e
+    } finally {
+      this.drafting.delete(drafted.proposal)
     }
   }
 
@@ -949,7 +956,20 @@ export class Vault {
     if ('ok' in board) return board
     try {
       const decided = await this.proposalStore.decide(board.id, id, entries)
-      return decided.ok ? { ok: true, proposal: decided.value } : decided
+      if (!decided.ok) return decided
+      const proposal = decided.value
+      // decide validated every entry. Only this decision can trigger removal, never a later unrelated edit.
+      const rows = (entries as readonly ProposalOutcomeEntry[]).map(({ n }) => proposal.items[n - 1]!)
+      if (!proposal.inbox && rows.some(row => row.kind === 'add-image')) {
+        try {
+          await this.serialAllBoards(async () => {
+            settleUploads(this.folder, this.local, rows, this.drafting, file => replay(file).lines)
+          })
+        } catch {
+          // The outcome is already saved. A busy or unreadable vault must never make Reject fail.
+        }
+      }
+      return { ok: true, proposal }
     } catch (e) {
       if (e instanceof CannotWriteError) return this.cannotWrite(e)
       throw e
@@ -1371,7 +1391,7 @@ export class Vault {
    * nothing is written: an id with no letter or digit, an id with the letters and digits of another
    * image of the board being saved, an id two files already hold, or a name the file system will not take.
    */
-  putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array; source?: string; agentDescription?: string }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
+  putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array; source?: string; agentDescription?: string; proposalUpload?: boolean }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
     if (board === NEW_BOARD) {
       if (upload.base !== null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'An image for a new board expects no board (base: null).' })
       return this.serialNew(async () => this.writeImage(asset, upload))
@@ -1462,7 +1482,7 @@ export class Vault {
     return this.serial(there, () => work(there))
   }
 
-  private async writeImage(asset: { id: string; name: string; type: string; bytes: Uint8Array; source?: string; agentDescription?: string }, upload: Pick<ImageUpload, 'ids'>): Promise<ImageAnswer> {
+  private async writeImage(asset: { id: string; name: string; type: string; bytes: Uint8Array; source?: string; agentDescription?: string; proposalUpload?: boolean }, upload: Pick<ImageUpload, 'ids'>): Promise<ImageAnswer> {
     const unstorable = (detail: string): ImageAnswer => ({ ok: false, error: 'unstorable', detail })
     const reduced = reducedId(asset.id)
     if (reduced === '') return unstorable(`The image ${asset.name} has an id with no letter or digit, so it cannot have a file name.`)
@@ -1499,7 +1519,10 @@ export class Vault {
     flushDir(this.assets)
     // An unavailable companion must never block saving the original.
     if (imageInfo(asset.bytes)) {
-      await ensureCompanion(this.folder, file, asset.source || path.basename(asset.name), asset.agentDescription).catch(() => {})
+      const source = asset.source || path.basename(asset.name)
+      const fresh = asset.proposalUpload && !fs.existsSync(companionPath(this.folder, file))
+      const details = await ensureCompanion(this.folder, file, source, asset.agentDescription).catch(() => null)
+      if (fresh && details) rememberUpload(this.folder, this.local, asset.id, file, asset.bytes, proposalCompanion(file, source, details.colours))
     }
     await this.step('image')
     return { ok: true, file }

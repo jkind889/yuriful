@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f1f4fc">
+  <meta name="session" content="SESSION_KEY">
+  <title>Capture · yuriful</title>
+  <link rel="stylesheet" href="/phone.css">
+  <script src="/phone.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><span aria-hidden="true"></span>yuriful</header>
+    <section>
+      <div class="heading">
+        <h1>Save a <br>reference</h1>
+        <svg viewBox="0 0 130 110" width="120" aria-hidden="true">
+          <g transform="rotate(-14 50 65)">
+            <rect x="14" y="13" width="74" height="87" rx="5" fill="#ff9779"/>
+            <circle cx="57" cy="45" r="21" fill="#ff4720"/>
+            <path d="M14 69L40 48 58 66 88 55V94Q88 100 82 100H20Q14 100 14 94Z" fill="#263352"/>
+          </g>
+          <g transform="rotate(12 85 56)">
+            <rect x="46" y="15" width="72" height="84" rx="5" fill="#fff"/>
+            <rect x="51" y="20" width="62" height="61" rx="2" fill="#5253d6"/>
+            <circle cx="94" cy="37" r="10" fill="#f9eecc"/>
+            <path d="M51 63L67 51 79 59 92 50 113 67V81H51Z" fill="#182356"/>
+            <path d="M51 79L113 61V81H51Z" fill="#929aff"/>
+          </g>
+        </svg>
+      </div>
+      <form>
+        <textarea aria-label="Words or a link" placeholder="Paste a link or jot down a thought…" rows="5"></textarea>
+        <img hidden alt="Selected photo">
+        <div class="tools">
+          <input hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif">
+          <button type="button" id="choose">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="18" rx="4"/><circle cx="8" cy="9" r="1.5"/>
+              <path d="m3 18 5-4 3 2 5-6 6 7"/>
+            </svg>
+            Choose photo
+          </button>
+          <button type="button" hidden id="remove">Remove photo</button>
+        </div>
+        <button id="save" disabled>Save to Inbox</button>
+      </form>
+      <p role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

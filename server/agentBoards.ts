@@ -49,6 +49,9 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
       if (c.kind === 'image' && !sources.get(c.source)) sources.set(c.source, c.description)
     }
     const images: Record<string, DraftImage> = Object.create(null)
+    if (who.remote && [...sources.keys()].some(source => !/^https?:\/\//i.test(source) && !who.uploads?.has(source))) {
+      throw new Error('Remote outlines require attached pictures or public HTTP or HTTPS image addresses.')
+    }
     const ready = []
     for (const source of sources.keys()) {
       let image
@@ -59,7 +62,7 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
         image = { file: name, bytes, info }
       } else {
         if (/^[a-z][\w+.-]*:/i.test(source) && !/^[a-z]:[\\/]/i.test(source)) throw new Error('Use a local picture file or an HTTP or HTTPS address.')
-        const { good, refused } = readImages([{ kind: 'add-image', file: source }])
+        const { good, refused } = readImages([{ kind: 'add-image', file: source }], who)
         if (!good[0]) throw new Error(refused.get(source) ?? 'Give the picture a file name.')
         image = good[0]
       }

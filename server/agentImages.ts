@@ -39,7 +39,7 @@ export async function agentImages(folder:string,input:ImageInput,context:Propose
       text = 'Images awaiting descriptions: ' + result.waiting + '. Available to claim: ' + result.available + '.'
     } else if (action === 'claim') {
       const batch = result.batch as {file:string;item:string;asset:string;name:string}[]
-      text = batch.map(r => [r.file + ' ^' + r.item, 'Asset: ' + r.asset, path.join(root,'assets',r.name)].join('\n')).join('\n\n') || 'No images available to claim.'
+      text = batch.map(r => [r.file + ' ^' + r.item, 'Asset: ' + r.asset, ...(context.remote ? [] : [path.join(root,'assets',r.name)])].join('\n')).join('\n\n') || 'No images available to claim.'
     } else if (action === 'similar') {
       text = (result.matches as ImageMatch[]).map(r => r.file + ' ^' + r.item + ' · ' + r.score.toFixed(3) + ' · ' + r.description).join('\n') || 'No other pictures found.'
       if (result.skipped) text += '\nPictures skipped: ' + result.skipped

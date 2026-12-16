@@ -37,6 +37,7 @@ export const OTHER_BOARDS_FILES: readonly string[] = [
   'src/persistence/vaultTwoComputers.rules.test.ts',
   'server/agentBoards.test.ts',
   'server/requests.test.ts',
+  'server/rejectedImages.test.ts',
   'server/boardGone.test.ts',
   'server/vault.test.ts',
   'server/vaultLoadTogether.test.ts',

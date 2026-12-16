@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
+import { findImageFile } from '../src/model/vaultNames.ts'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { InboxItem } from '../src/model/inbox.ts'
 import { acceptRows, parseProposal } from '../src/model/proposals/index.ts'
@@ -44,6 +45,11 @@ it('keeps originals, picks up each file once, and makes a proposal without placi
     const accepted = acceptRows(parsed.board, proposal!, [1], {textHeight:()=>40}, ()=>'fresh')
     expect(accepted.made).toEqual([{n:1,id:'inbox-' + image.id}])
     expect(acceptRows(accepted.board, proposal!, [1], {textHeight:()=>40}, ()=>'fresh').applied).toEqual([])
+    const rejected = await s.vault.decideProposal(s.boardFile, proposal!.id, [{n:1,state:'rejected'}])
+    expect(rejected.ok).toBe(true)
+    expect(await list()).toEqual(expect.arrayContaining([expect.objectContaining({ id:image.id })]))
+    const assets = path.join(s.dir, 'assets')
+    expect(fs.readFileSync(path.join(assets, findImageFile(image.image!.asset, fs.readdirSync(assets))!))).toEqual(picture)
     fs.writeFileSync(path.join(dir,'Partial.png'),picture)
     const fixed = await apiRequest(s,'GET','/api/inbox')
     expect(fixed.json?.items).toHaveLength(3)

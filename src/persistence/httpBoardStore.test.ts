@@ -107,6 +107,21 @@ describe('HttpBoardStore: what it sends', () => {
     })
   })
 
+  it('retries an image when the editor answers but the vault is temporarily unavailable', async () => {
+    await withVault('yuriful-http-image-retry-', undefined, async (harness) => {
+      const store = harness.store()
+      const image = makeAsset('imageone1', 'photo.jpg', 'image/jpeg', 3)
+      const board = plainDoc('Study', [image.id])
+      const base = await store.save(plainDoc('Study'), ABSENT, none)
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ ok: false, error: 'unavailable' }, { status: 503 }))
+      await expect(store.save(board, base, having(image))).rejects.toBeInstanceOf(VaultUnreachableError)
+      vi.restoreAllMocks()
+      const requests = watchRequests()
+      await store.save(board, base, having(image))
+      expect(requests.map(r => r.method)).toEqual(['PUT', 'POST'])
+    })
+  })
+
   it('rule 17: a held board file fails as busy, naming the file, after the image went first (rule 15)', async () => {
     await withVault('yuriful-http-busy-', { busyWaitMs: 150 }, async (harness) => {
       const store = harness.store()
