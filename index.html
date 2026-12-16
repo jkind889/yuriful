@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>yuriful</title>
+    <script>
+      // The studio theme kept on this device, before the first paint (see src/persistence/themeStore.ts).
+      try {
+        const t = localStorage.getItem('yuriful.studioTheme.v1')
+        if (t === 'light-table' || t === 'darkroom' || t === 'drafting' || t === 'folio') document.documentElement.dataset.studioTheme = t
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

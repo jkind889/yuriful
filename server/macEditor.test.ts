@@ -2,7 +2,8 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { WebSocket } from 'ws'
 import { expect, it } from 'vitest'
-import { macAccess, macEditor } from './macEditor.ts'
+import { createHash } from 'node:crypto'
+import { inlineScriptSources, macAccess, macEditor } from './macEditor.ts'
 import { sendHttp, startProposalServer } from './proposals.testkit.ts'
 import { wholeSave } from './testing.ts'
 
@@ -29,8 +30,8 @@ it('pins each named Mac to its device ID at startup', () => {
   expect(select([second])).toEqual(new Set(second.TailscaleIPs))
 })
 
-async function start(folder: string) {
-  const server = macEditor(folder, { host, login, allows: async addr => addr === ip }, files)
+async function start(folder: string, served = files) {
+  const server = macEditor(folder, { host, login, allows: async addr => addr === ip }, served)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const port = (server.address() as AddressInfo).port
@@ -95,5 +96,26 @@ it('saves through the existing vault, keeps stale-write checks and only connects
   } finally {
     editor.close()
     await vault.close()
+  }
+})
+
+it('allows the page’s own inline scripts by their hashes and no other inline script', async () => {
+  const boot = "\n  document.documentElement.dataset.studioTheme = 'darkroom'\n"
+  const hash = "'sha256-" + createHash('sha256').update(boot).digest('base64') + "'"
+  expect(inlineScriptSources('<head><script type="module" src="/a.js"></script></head>')).toBe('')
+  expect(inlineScriptSources(`<head><script>${boot}</script></head>`)).toBe(' ' + hash)
+
+  const page = new Map([['/index.html', { type: 'text/html', body: `<head><script>${boot}</script></head>` }]])
+  const withBoot = await start('missing', page)
+  const plain = await start('missing')
+  try {
+    const csp = async (port: number) => String((await sendHttp(port, 'GET', '/boards', identity)).headers['content-security-policy'])
+    const policy = await csp(withBoot.port)
+    expect(policy).toContain("; script-src 'self' " + hash + ';')
+    expect(policy.match(/script-src [^;]*/)?.[0]).not.toContain('unsafe-inline')
+    expect(await csp(plain.port)).not.toContain('script-src')
+  } finally {
+    withBoot.close()
+    plain.close()
   }
 })

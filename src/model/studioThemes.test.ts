@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_BOARD_STYLE } from './appearance.ts'
-import { DEFAULT_STUDIO_THEME_ID, nextStudioThemeId, parseStudioThemeId, STUDIO_THEMES, studioThemeById } from './studioThemes.ts'
+import { DEFAULT_STUDIO_THEME_ID, frameColorsFor, isDarkHexColor, nextStudioThemeId, parseStudioThemeId, STUDIO_THEMES, studioThemeById } from './studioThemes.ts'
 import type { StudioThemeId } from './studioThemes.ts'
 
 const HEX = /^#[0-9a-f]{6}$/
@@ -100,5 +100,45 @@ describe('nextStudioThemeId', () => {
 
   it('steps from the default theme for an id that is not known', () => {
     expect(nextStudioThemeId('gone' as StudioThemeId)).toBe('light-table')
+  })
+})
+
+describe('isDarkHexColor', () => {
+  it('calls Darkroom and other dark backdrops dark', () => {
+    expect(isDarkHexColor('#171a1e')).toBe(true)
+    expect(isDarkHexColor('#000000')).toBe(true)
+    expect(isDarkHexColor('#20242A')).toBe(true)
+  })
+
+  it('calls the light backdrops light', () => {
+    for (const hex of ['#f1f3f8', '#f3e9d6', '#e9f2fa', '#eaecef', '#e7ece8', '#eceae5', '#ffffff']) expect(isDarkHexColor(hex)).toBe(false)
+  })
+
+  it('calls every theme canvas by what it looks like', () => {
+    for (const theme of STUDIO_THEMES) expect(isDarkHexColor(theme.canvas.background)).toBe(theme.id === 'darkroom')
+  })
+
+  it('treats anything that is not #rrggbb as light', () => {
+    for (const raw of ['', '#000', '000000', '#12345g', 'black', '#0000000', 'rgb(0, 0, 0)']) expect(isDarkHexColor(raw)).toBe(false)
+  })
+})
+
+describe('frameColorsFor', () => {
+  const theme = (id: StudioThemeId) => studioThemeById(id)
+
+  it('keeps each light theme its own frame colours over a light backdrop', () => {
+    expect(frameColorsFor(theme('default'), false)).toEqual({ outline: '#c2c8d6', label: '#667086' })
+    for (const id of ['light-table', 'drafting', 'folio'] as const) {
+      expect(frameColorsFor(theme(id), false)).toEqual({ outline: theme(id).frameOutline, label: theme(id).frameLabel })
+    }
+  })
+
+  it('draws frames for a dark backdrop over any dark backdrop, Darkroom’s own included', () => {
+    for (const t of STUDIO_THEMES) expect(frameColorsFor(t, true)).toEqual({ outline: '#3c434f', label: '#b4becd' })
+    expect(frameColorsFor(theme('darkroom'), true)).toEqual({ outline: theme('darkroom').frameOutline, label: theme('darkroom').frameLabel })
+  })
+
+  it('gives Darkroom readable frames over a board’s own light backdrop', () => {
+    expect(frameColorsFor(theme('darkroom'), false)).toEqual({ outline: '#b8c0cf', label: '#555f70' })
   })
 })

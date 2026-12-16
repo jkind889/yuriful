@@ -101,9 +101,41 @@
   white-space: nowrap;
 }
 
-@media (max-width: 1120px) {
+/* A folder board's header carries the most: below 1260px the switcher shows its swatches alone
+   (its name stays "Theme" for assistive tech and in its tooltip), and below 1120px the header takes
+   the two rows the base sheet otherwise gives it only below 1024px. */
+@media (max-width: 1260px) {
+  .header:has(.inbox-toggle) {
+    gap: 10px;
+  }
+  .header:has(.inbox-toggle) .save-area {
+    gap: 6px;
+  }
+  .header:has(.inbox-toggle) .theme-switcher-label {
+    display: none;
+  }
   .header:has(.inbox-toggle) .theme-switcher-btn {
-    gap: 4px;
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 1120px) {
+  .app:has(.inbox-toggle) {
+    --header-h: 80px;
+  }
+  .header:has(.inbox-toggle) {
+    grid-template-columns: max-content 1fr;
+    row-gap: 0;
+    padding-block: 4px;
+  }
+  .header:has(.inbox-toggle) .save-area {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+  .header:has(.inbox-toggle) .save-status {
+    margin-left: auto;
+  }
+  .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
+    max-width: 144px;
   }
 }
 

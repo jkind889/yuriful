@@ -260,7 +260,11 @@ A paste too large to store as blocks arrives as its plain text, as `Ctrl/Cmd+Shi
 
 ## Board appearance
 
-Open **Appearance** in the header to choose a background color and dots, grid, or no pattern. Try a built-in preset or name your combination and click **Save preset** to use it again. Custom presets stay with this local board after reload. **Reset appearance** brings back the default dots and keeps your saved presets. Background changes save automatically and sit outside object undo and redo.
+Open **Appearance** in the header to choose a background color and dots, grid, or no pattern. Try a built-in preset or name your combination and click **Save preset** to use it again. Custom presets stay with this local board after reload. **Reset appearance** brings back the theme's backdrop (the default dots under **Current**) and keeps your saved presets. Background changes save automatically and sit outside object undo and redo.
+
+## Studio theme
+
+**Theme** in the header changes how Yuriful looks: **Current**, **Light Table**, **Darkroom**, **Drafting** or **Folio**. The choice is kept in this browser and never changes a board file. A board without an appearance of its own shows the theme's backdrop. **Appearance** starts from the backdrop on screen, so changing one setting or saving a preset keeps the rest of what you see. In **Darkroom**, text in the default ink that sits straight on the dark backdrop, outside frames and paper, is drawn light. Its stored colour stays the same.
 
 ## Align and distribute
 

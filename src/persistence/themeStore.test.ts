@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
+import { STUDIO_THEMES } from '../model/studioThemes.ts'
 import { applyStudioThemeToDom, createThemeStore, STUDIO_THEME_KEY } from './themeStore.ts'
 
 /** A page root: only its data attributes matter here. */
@@ -175,5 +178,44 @@ describe('createThemeStore', () => {
     stop()
     store.set('folio')
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('the theme set before the first paint (index.html)', () => {
+  const html = readFileSync(fileURLToPath(new URL('../../index.html', import.meta.url)), 'utf8')
+  const source = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? ''
+
+  /** Runs the page's inline script against a stored value (or a storage that throws). */
+  function boot(stored: string | null | Error) {
+    const root = fakeRoot()
+    const localStorage = {
+      getItem: (key: string) => {
+        if (stored instanceof Error) throw stored
+        return key === STUDIO_THEME_KEY ? stored : null
+      },
+    }
+    new Function('localStorage', 'document', source)(localStorage, { documentElement: root })
+    return root.dataset.studioTheme
+  }
+
+  it('sits in the head, ahead of the app', () => {
+    expect(source).not.toBe('')
+    expect(html.indexOf(source)).toBeLessThan(html.indexOf('</head>'))
+    expect(html.indexOf(source)).toBeLessThan(html.indexOf('src="/src/main.tsx"'))
+  })
+
+  it('marks the page exactly as the store does for every theme', () => {
+    for (const { id } of STUDIO_THEMES) {
+      const root = fakeRoot()
+      applyStudioThemeToDom(id, root)
+      expect(boot(id)).toBe(root.dataset.studioTheme)
+    }
+  })
+
+  it('leaves the page unmarked for no theme, an unknown one, or storage that cannot be read', () => {
+    expect(boot(null)).toBeUndefined()
+    expect(boot('default')).toBeUndefined()
+    expect(boot('sepia')).toBeUndefined()
+    expect(boot(new Error('blocked'))).toBeUndefined()
   })
 })

@@ -64,7 +64,7 @@ const THEMES: StudioTheme[] = [
     wireHalo: 'rgba(217, 164, 65, 0.24)',
     portStroke: '#636d7c',
     frameOutline: '#3c434f',
-    frameLabel: '#a6b0bf',
+    frameLabel: '#b4becd',
   },
   {
     id: 'drafting',
@@ -116,4 +116,29 @@ export function nextStudioThemeId(id: StudioThemeId, step: 1 | -1 = 1): StudioTh
   const at = STUDIO_THEMES.findIndex((theme) => theme.id === parseStudioThemeId(id))
   const n = STUDIO_THEMES.length
   return STUDIO_THEMES[(at + step + n) % n]?.id ?? DEFAULT_STUDIO_THEME_ID
+}
+
+const channel = (byte: number) => {
+  const c = byte / 255
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+}
+
+/** A `#rrggbb` colour dark enough that light ink and lines read best on it. Anything else is light. */
+export function isDarkHexColor(hex: string): boolean {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex)
+  if (!m) return false
+  const [r, g, b] = [m[1], m[2], m[3]].map((part) => channel(parseInt(part!, 16)))
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.28
+}
+
+/** Frame outlines and names on a dark backdrop, whichever theme shows it. */
+const FRAME_ON_DARK = { outline: '#3c434f', label: '#b4becd' } as const
+/** Darkroom's frames over a board that keeps a light backdrop of its own. */
+const DARKROOM_FRAME_ON_LIGHT = { outline: '#b8c0cf', label: '#555f70' } as const
+
+/** The colours frame outlines and names are drawn in over the backdrop actually on screen. */
+export function frameColorsFor(theme: StudioTheme, canvasDark: boolean): { outline: string; label: string } {
+  if (canvasDark) return FRAME_ON_DARK
+  if (theme.id === 'darkroom') return DARKROOM_FRAME_ON_LIGHT
+  return { outline: theme.frameOutline, label: theme.frameLabel }
 }

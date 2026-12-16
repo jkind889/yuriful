@@ -104,6 +104,7 @@ import { FrameCanvas } from './FrameCanvas.ts'
 import { frameOverlay, hitsFrameOverlay } from './frameLayer.ts'
 import { DEFAULT_WIRE_PALETTE, drawFrameWires, drawWireControls } from './wireLayer.ts'
 import type { DrawnDraftWire, DrawnPortFrame, DrawnWire, WirePalette } from './wireLayer.ts'
+import { frameColorsFor, isDarkHexColor } from '../model/studioThemes.ts'
 import type { StudioTheme } from '../model/studioThemes.ts'
 import type { AssetSource } from './assets.ts'
 import { EMPTY_LAYERS, computeLayers } from './layerList.ts'
@@ -750,6 +751,8 @@ export class Editor {
   /** The studio theme's accent, which selection boxes and handles are drawn in. Never part of the board. */
   private accent = ACCENT
   private wirePalette: WirePalette = DEFAULT_WIRE_PALETTE
+  /** The backdrop the studio theme shows for a board without an appearance of its own. */
+  private studioCanvasStyle: Readonly<BoardStyle> = DEFAULT_BOARD_STYLE
 
   constructor(
     private readonly host: HTMLElement,
@@ -1126,15 +1129,17 @@ export class Editor {
 
   /**
    * Draws selection, wires and previews in the studio theme's colours. Only how the canvas looks
-   * changes: nothing on the board, in its history or in its save state.
+   * changes: nothing on the board, in its history or in its save state. `canvasDark` says whether
+   * the backdrop on screen (the board's own, or the theme's) is dark.
    */
-  setStudioTheme(theme: StudioTheme) {
+  setStudioTheme(theme: StudioTheme, canvasDark = isDarkHexColor(theme.canvas.background)) {
     if (this.disposed) return
+    this.studioCanvasStyle = theme.canvas
     this.accent = theme.accent
     this.wirePalette = { accent: theme.accent, wire: theme.wireColor, wireHover: theme.wireHoverColor, halo: theme.wireHalo, portStroke: theme.portStroke }
     this.feedback.setAccent(theme.accent)
     const c = this.canvas
-    c.framePalette = { accent: theme.accent, outline: theme.frameOutline, label: theme.frameLabel }
+    c.framePalette = { accent: theme.accent, ...frameColorsFor(theme, canvasDark) }
     c.selectionColor = theme.selectionFill
     c.selectionBorderColor = theme.accent
     for (const obj of c.getObjects()) this.paintSelectionStyle(obj)
@@ -5837,7 +5842,7 @@ export class Editor {
     const current = this.state.appearance
     const presets = current.presets ?? []
     if (!name || presets.some((p) => p.name.toLowerCase() === name.toLowerCase())) return false
-    this.saveAppearance(boardAppearance({ ...current, presets: [...presets, { name, style: current.style ?? DEFAULT_BOARD_STYLE }] }))
+    this.saveAppearance(boardAppearance({ ...current, presets: [...presets, { name, style: current.style ?? { ...this.studioCanvasStyle } }] }))
     return true
   }
 

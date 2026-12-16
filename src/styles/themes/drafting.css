@@ -61,7 +61,7 @@
 }
 
 /* ---- header: a slim precision strip ---- */
-@media (max-width: 1024px) {
+@media (max-width: 1120px) {
   :root[data-studio-theme='drafting'] .app:has(.inbox-toggle) {
     --header-h: 76px;
   }

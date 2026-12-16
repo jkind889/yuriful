@@ -781,12 +781,12 @@
 }
 
 /* ---- narrow windows ---- */
-@media (max-width: 1120px) {
+@media (max-width: 1260px) {
   :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .text-btn {
     padding-inline: 8px;
   }
 }
-@media (max-width: 1024px) {
+@media (max-width: 1120px) {
   :root[data-studio-theme='folio'] .app:has(.inbox-toggle) {
     --header-h: 82px;
   }

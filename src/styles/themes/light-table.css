@@ -62,7 +62,7 @@
   border-bottom: 1px solid var(--border);
   box-shadow: none;
 }
-@media (max-width: 1024px) {
+@media (max-width: 1120px) {
   :root[data-studio-theme='light-table'] .app:has(.inbox-toggle) {
     --header-h: 78px;
   }

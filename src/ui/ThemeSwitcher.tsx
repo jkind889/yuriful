@@ -36,6 +36,9 @@ function moveAmongOptions(e: ReactKeyboardEvent<HTMLDivElement>) {
   options[to]?.focus()
 }
 
+/** A text on the canvas is being typed into: the switcher must leave the focus with it. */
+const editingText = () => document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable
+
 /** The studio theme: how the app around a board looks, kept on this device. Never changes a board. */
 export function ThemeSwitcher() {
   const [open, setOpen] = useState(false)
@@ -46,21 +49,34 @@ export function ThemeSwitcher() {
 
   useEffect(() => {
     if (!open) return
+    // Unless a text is being typed into, the keys go to the options from the moment the panel opens.
+    if (!editingText()) wrapper.current?.querySelector<HTMLButtonElement>('.theme-option[aria-pressed="true"]')?.focus()
     const outside = (e: PointerEvent) => {
       if (e.target instanceof Node && !wrapper.current?.contains(e.target)) setOpen(false)
     }
+    // The focus moving on to another field or panel closes the switcher, so the two never share Escape.
+    const focusElsewhere = (e: FocusEvent) => {
+      const to = e.target
+      if (!(to instanceof HTMLElement) || to === document.body || to.isContentEditable || wrapper.current?.contains(to)) return
+      setOpen(false)
+    }
     const onEscape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      const inside = document.activeElement instanceof Node && !!wrapper.current?.contains(document.activeElement)
+      const active = document.activeElement
+      const inside = active instanceof Node && !!wrapper.current?.contains(active)
+      // Another field or panel holding the focus keeps its own Escape.
+      if (!inside && active instanceof HTMLElement && active !== document.body && !active.isContentEditable) return
       e.preventDefault()
       e.stopPropagation()
       setOpen(false)
       if (inside) trigger.current?.focus()
     }
     document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', focusElsewhere, true)
     document.addEventListener('keydown', onEscape, true)
     return () => {
       document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', focusElsewhere, true)
       document.removeEventListener('keydown', onEscape, true)
     }
   }, [open])
@@ -69,26 +85,28 @@ export function ThemeSwitcher() {
     <div
       className="appearance-menu theme-switcher"
       ref={wrapper}
-      // A press here leaves the focus where it was, so a text being edited on the canvas stays open.
-      onMouseDown={(e) => e.preventDefault()}
+      // A press leaves a text being typed into on the canvas with the focus, and the focus never
+      // falls from the panel to the page (where Delete would reach a selected card).
+      onMouseDown={(e) => {
+        if (editingText() || !(e.target instanceof Element && e.target.closest('button'))) e.preventDefault()
+      }}
       onKeyDown={(e) => {
-        e.stopPropagation() // Space and the arrows act on the focused control, not on the canvas
-        if (!open || e.key !== 'Escape') return
-        e.preventDefault()
-        setOpen(false)
-        trigger.current?.focus()
+        // Open, every key belongs to the switcher; closed, Space presses the trigger and starts no hand tool.
+        if (open || e.key === ' ') e.stopPropagation()
       }}
     >
       <button
         ref={trigger}
         type="button"
         className="text-btn theme-switcher-btn"
+        aria-label="Theme"
+        title="Theme"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen(!open)}
       >
         <Swatches theme={studioThemeById(current)} />
-        Theme
+        <span className="theme-switcher-label">Theme</span>
       </button>
       {open && (
         <div className="appearance-panel theme-switcher-panel" id={panelId} role="region" aria-label="Theme">

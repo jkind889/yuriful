@@ -215,6 +215,20 @@
   background: #f5f6f8;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 10px 30px -6px rgba(0, 0, 0, 0.55);
 }
+/* Default ink on the canvas (inside bright frames or on saved light backdrops) stays dark ink
+   instead of inheriting Darkroom's chalk UI text from :root. */
+:root[data-studio-theme='darkroom'] .scene-text > .scene-text-body {
+  color: #1d2230;
+}
+/* Default ink straight on the dark table (no paper, no frame, no fill) reads as chalk. Only the
+   drawing changes: the text keeps its stored colour, and a saved light backdrop keeps dark ink. */
+:root[data-studio-theme='darkroom'] .workspace[data-canvas-dark='true'] .scene-text.is-canvas-default-ink > .scene-text-body {
+  color: #eceff4 !important;
+  caret-color: #eceff4;
+}
+:root[data-studio-theme='darkroom'] .workspace[data-canvas-dark='true'] .scene-text.is-canvas-default-ink > .scene-text-thumb {
+  color: #eceff4;
+}
 :root[data-studio-theme='darkroom'] .label-pill {
   border-color: rgba(236, 239, 244, 0.24);
   background: #0f1114;
@@ -618,5 +632,5 @@
     background: var(--accent-strong);
   }
 }
-/* Compact headers (max-width 1120px / 1024px) only reflow in the base sheet; this theme sets no
-   header geometry, so those layouts apply unchanged. */
+/* Compact folder headers (switcher.css, below 1260px and 1120px) reflow in shared rules; this theme
+   sets no header geometry, so those layouts apply unchanged. */

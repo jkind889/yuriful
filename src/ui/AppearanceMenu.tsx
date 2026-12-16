@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { Editor } from '../editor/Editor.ts'
 import { BUILTIN_APPEARANCES, DEFAULT_BOARD_STYLE, normalizePresetName, sameBoardStyle } from '../model/appearance.ts'
 import type { BoardAppearance, BoardPattern } from '../model/appearance.ts'
+import { studioThemeById } from '../model/studioThemes.ts'
+import { studioTheme } from '../persistence/themeStore.ts'
 import { CloseIcon } from './icons.tsx'
 
 const PATTERNS: ReadonlyArray<{ value: BoardPattern; label: string }> = [
@@ -16,7 +18,9 @@ export function AppearanceMenu({ editor, appearance, disabled }: { editor: Edito
   const wrapper = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
-  const style = appearance.style ?? DEFAULT_BOARD_STYLE
+  const themeCanvas = studioThemeById(useSyncExternalStore(studioTheme.subscribe, studioTheme.get)).canvas
+  // The fields start from the backdrop on screen: the board's own, or the theme's.
+  const style = appearance.style ?? themeCanvas
   const presets = appearance.presets ?? []
   const key = normalizePresetName(name).toLowerCase()
   const canSave = Boolean(key) && !presets.some((p) => p.name.toLowerCase() === key)

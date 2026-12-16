@@ -9,7 +9,7 @@ import { SceneLayer, effectiveCardWidth, isDrawn, liveCardWidth, minCardWidth, p
 import { innerText, paperPad } from '../model/paper.ts'
 import type { CardMeasurer, LayoutWrap } from './sceneLayer.ts'
 import { canAnimate, stillFrame } from './stillImage.ts'
-import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, isTile, setTextData, textDataOf, toRecord } from './objects.ts'
+import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, isTile, ownerOf, setTextData, textDataOf, toRecord } from './objects.ts'
 import type { TextData } from './objects.ts'
 
 /** Which point of a text's box stays where it is when its width changes: its alignment edge. */
@@ -109,6 +109,8 @@ export class DomScene {
   private readonly plainWords = new Map<string, number>()
   /** Per text id, whether its proxy was last sized from a card drawn in an arranged frame (rule L5; see `syncLayoutWrap`). */
   private readonly sizedInLayout = new Map<string, boolean>()
+  /** Per text id, whether it belonged to a frame when last synced (keeps dark-table default ink in sync on drag). */
+  private readonly framed = new Map<string, boolean>()
 
   constructor(
     private readonly canvas: FrameCanvas,
@@ -399,7 +401,12 @@ export class DomScene {
       }
       this.layer.setRecords(scene)
       this.shown.clear()
-      for (const o of objs) this.shown.set(idOf(o) ?? '', this.shownKey(o))
+      this.framed.clear()
+      for (const o of objs) {
+        const id = idOf(o) ?? ''
+        this.shown.set(id, this.shownKey(o))
+        if (textDataOf(o)) this.framed.set(id, ownerOf(o) !== undefined)
+      }
       this.placed.clear()
       return true
     }
@@ -407,11 +414,13 @@ export class DomScene {
     for (const o of objs) {
       const id = idOf(o)
       const key = this.shownKey(o)
-      if (!id || this.shown.get(id) === key) continue
+      const inFrame = textDataOf(o) ? ownerOf(o) !== undefined : undefined
+      if (!id || (this.shown.get(id) === key && (inFrame === undefined || this.framed.get(id) === inFrame))) continue
       const rec = this.layerRecord(o)
       if (!rec) continue
       this.layer.updateItem(rec)
       this.shown.set(id, key)
+      if (inFrame !== undefined) this.framed.set(id, inFrame)
       this.placed.delete(id)
       changed = true
     }
@@ -441,9 +450,19 @@ export class DomScene {
     return image
   }
 
-  /** The record the layer draws a text from: its data, marked when it is in an arranged frame (rule L5). */
+  /** The record the layer draws a text from: its data, marked when it is in an arranged frame (rule L5) or any frame. */
   private textRecord(obj: FabricObject, id: string, td: TextData): TextRecord & LayoutWrap {
-    return { id, type: 'text', left: 0, top: 0, angle: 0, ...td, ...(this.inLayout(obj) && { inLayout: true }) }
+    const frameId = ownerOf(obj)
+    return {
+      id,
+      type: 'text',
+      left: 0,
+      top: 0,
+      angle: 0,
+      ...td,
+      ...(frameId !== undefined && { frameId }),
+      ...(this.inLayout(obj) && { inLayout: true }),
+    }
   }
 
   /**
