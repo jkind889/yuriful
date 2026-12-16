@@ -1,0 +1,801 @@
+/* Folio: an art-book publisher's quiet studio table. Dove-stone board, alabaster trays like thick
+   cotton-rag folio cards, print-black ink and one oxblood print ink. A serif speaks only at the
+   editorial moments (the wordmark, the board list's title and board names, the empty board); every
+   control stays in a crisp humanist sans. Soft folio geometry: 14 px trays and dialogs, pill header
+   controls, 8 to 10 px rows and fields inside them.
+
+   Every rule here is scoped under :root[data-studio-theme='folio']. The theme overrides colour,
+   type, radius and shadow only; it never changes .yuriful-prose geometry or the paper padding
+   (PAPER_PAD_X_EM / PAPER_PAD_Y_EM). Rules that re-declare a base rule's state (pressed, on, hover)
+   do so because a scoped rule out-ranks the base one. */
+
+/* ---- tokens ---- */
+:root[data-studio-theme='folio'] {
+  --bg: #eceae5;
+  --surface: #faf9f7;
+  --text: #1f1d1a;
+  --muted: #6b655d;
+  --border: #dcd8d0;
+  --border-strong: #c5bfb4;
+  --accent: #8a2846;
+  --accent-strong: #6e1d36;
+  --accent-soft: #f5e5ea;
+  --danger: #b2322b;
+  --ok: #2f7a58;
+  --warn: #a66917;
+  --radius: 14px;
+  --shadow: 0 1px 2px rgba(31, 29, 26, 0.04), 0 10px 26px -8px rgba(31, 29, 26, 0.12);
+  --header-h: 54px;
+  --font: 'Segoe UI Variable', 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+
+  /* Paper: a sheet of archival stock on the folio board. Shadow stays within 16 px of the sheet. */
+  --paper-fill: #fdfbf7;
+  --paper-fill-dark: #292524;
+  --paper-edge: 0 0 0 1px rgb(31 29 26 / 0.09);
+  --paper-shadow: 0 1px 2px rgb(31 29 26 / 0.06), 0 7px 15px -8px rgb(31 29 26 / 0.22);
+  --paper-radius: 4px;
+
+  /* Folio-only helpers */
+  --folio-hover: #f1efe9;
+  --folio-hairline: rgba(31, 29, 26, 0.1);
+  --folio-ink-soft: #3d3832; /* secondary ink, between text and muted */
+  --folio-ink-icon: #4a443d;
+  --folio-disabled: #b3ada3;
+  --folio-warn-ink: #8a5612; /* --warn as small text: AA on alabaster */
+  --folio-proposal: #74306b; /* plum print ink: an agent's proposal, kin to the accent but its own */
+  --folio-proposal-ink: #5e2657;
+  --folio-stale: #79736a;
+  --folio-tip: #1f1d1a;
+
+  scrollbar-color: #c5bfb4 transparent;
+}
+:root[data-studio-theme='folio'] ::selection {
+  background: #f0d3dc;
+}
+
+/* ---- header ---- */
+:root[data-studio-theme='folio'] .header {
+  background: var(--surface);
+  border-bottom-color: var(--border);
+}
+:root[data-studio-theme='folio'] .wordmark {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-style: italic;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: #3b2a2c;
+}
+:root[data-studio-theme='folio'] .title-input {
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .title-input:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .title-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--surface);
+}
+:root[data-studio-theme='folio'] .board-menu-button {
+  border-color: var(--border);
+  border-radius: 999px;
+  color: var(--folio-ink-icon);
+}
+:root[data-studio-theme='folio'] .board-menu-button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .board-menu-button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .board-menu-list {
+  border-color: var(--folio-hairline);
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='folio'] .board-menu-list [role='menuitem'] {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .board-menu-dot {
+  background: var(--folio-proposal);
+}
+:root[data-studio-theme='folio'] .board-waiting {
+  background: var(--folio-proposal);
+}
+:root[data-studio-theme='folio'] .board-menu-why,
+:root[data-studio-theme='folio'] .board-row-why {
+  color: var(--folio-warn-ink);
+}
+:root[data-studio-theme='folio'] .board-menu-said {
+  color: var(--folio-ink-soft);
+}
+
+/* Header buttons: quiet pills. Hover warms, on and pressed take the oxblood tint. */
+:root[data-studio-theme='folio'] .text-btn {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .header .text-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-color: var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+}
+:root[data-studio-theme='folio'] .header .text-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .header :is(.inbox-toggle, .proposals-button).on,
+:root[data-studio-theme='folio'] .header .appearance-panel [aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .inbox-toggle.on,
+:root[data-studio-theme='folio'] .proposals-button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .proposals-count {
+  background: var(--folio-proposal);
+}
+
+/* Agent pulse, in oxblood */
+:root[data-studio-theme='folio'] .agent-dot.is-pulse {
+  animation-name: folio-agent-pulse;
+}
+@keyframes folio-agent-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(138, 40, 70, 0.5); transform: scale(1.5); }
+  100% { box-shadow: 0 0 0 9px rgba(138, 40, 70, 0); transform: scale(1); }
+}
+
+/* Appearance panel */
+:root[data-studio-theme='folio'] .appearance-panel {
+  border-color: var(--folio-hairline);
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='folio'] .appearance-panel [aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .appearance-field :is(input, select) {
+  border-radius: 8px;
+}
+
+/* ---- theme switcher ---- */
+:root[data-studio-theme='folio'] .theme-switcher-btn {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
+}
+:root[data-studio-theme='folio'] .theme-switcher-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .theme-switcher-btn[aria-expanded='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .theme-switcher-panel {
+  border: 1px solid var(--folio-hairline);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+:root[data-studio-theme='folio'] .theme-panel-head {
+  color: var(--text);
+  border-bottom-color: var(--border);
+}
+:root[data-studio-theme='folio'] .theme-step-btn {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--folio-ink-icon);
+}
+:root[data-studio-theme='folio'] .theme-step-btn:hover:not(:disabled) {
+  background: var(--folio-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+:root[data-studio-theme='folio'] .theme-option {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+}
+:root[data-studio-theme='folio'] .theme-option:hover:not(:disabled) {
+  background: var(--folio-hover);
+  border-color: transparent;
+}
+:root[data-studio-theme='folio'] .theme-option[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  box-shadow: inset 0 0 0 0.5px var(--accent);
+}
+:root[data-studio-theme='folio'] .theme-swatch {
+  border: 1px solid rgba(31, 29, 26, 0.18);
+  border-radius: 50%;
+}
+
+/* ---- canvas tools ---- */
+:root[data-studio-theme='folio'] .floating {
+  border-color: var(--folio-hairline);
+  border-radius: var(--radius);
+}
+/* Concentric with the 14 px tray and its 4 px padding */
+:root[data-studio-theme='folio'] .icon-btn,
+:root[data-studio-theme='folio'] .zoom-readout {
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .icon-btn:hover:not(:disabled),
+:root[data-studio-theme='folio'] .zoom-readout:hover {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .icon-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .icon-btn[aria-pressed='true']:disabled {
+  background: var(--bg);
+  color: var(--muted);
+}
+:root[data-studio-theme='folio'] .icon-btn:disabled,
+:root[data-studio-theme='folio'] .choice-btn:disabled,
+:root[data-studio-theme='folio'] .inbox-add:disabled {
+  color: var(--folio-disabled);
+}
+:root[data-studio-theme='folio'] [data-tip]::after {
+  border-radius: 8px;
+  background: var(--folio-tip);
+  color: #faf9f7;
+  font-family: var(--font);
+}
+
+/* ---- inspector ---- */
+:root[data-studio-theme='folio'] .number-input,
+:root[data-studio-theme='folio'] .text-input {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .choice-btn {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .choice-btn:hover:not(:disabled) {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .choice-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .swatch {
+  border-color: rgba(31, 29, 26, 0.22);
+}
+:root[data-studio-theme='folio'] .danger-btn {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .danger-btn:hover:not(:disabled) {
+  background: #fbeeec;
+  border-color: #e3b4ae;
+}
+
+/* ---- layers ---- */
+:root[data-studio-theme='folio'] .layers-header:hover {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .layer-row {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .layer-row:hover {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .layer-row.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .layer-row[aria-disabled='true']:hover {
+  background: transparent;
+}
+:root[data-studio-theme='folio'] .layer-lock {
+  border-radius: 6px;
+}
+:root[data-studio-theme='folio'] .layer-frame {
+  border-radius: 6px;
+}
+
+/* ---- empty state, buttons ---- */
+:root[data-studio-theme='folio'] .empty-state h1 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+:root[data-studio-theme='folio'] .primary-btn,
+:root[data-studio-theme='folio'] .secondary-btn {
+  border-radius: 999px;
+}
+:root[data-studio-theme='folio'] .primary-btn {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+:root[data-studio-theme='folio'] .primary-btn:hover:not(:disabled) {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .secondary-btn:hover:not(:disabled) {
+  background: var(--folio-hover);
+}
+/* Multi-line choices are cards, not pills */
+:root[data-studio-theme='folio'] .pin-choices .secondary-btn {
+  border-radius: 10px;
+}
+
+/* ---- toast, banners ---- */
+:root[data-studio-theme='folio'] .toast {
+  border-color: var(--folio-hairline);
+}
+:root[data-studio-theme='folio'] .toast-error {
+  border-color: #e3b4ae;
+}
+:root[data-studio-theme='folio'] .toast-close {
+  border-radius: 999px;
+}
+:root[data-studio-theme='folio'] .toast-close:hover {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .readonly-banner {
+  border-color: #e2cc9c;
+  background: #fbf6ea;
+}
+:root[data-studio-theme='folio'] .readonly-banner strong {
+  color: #7c5000;
+}
+:root[data-studio-theme='folio'] .offer-banner {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+/* ---- canvas overlays ---- */
+:root[data-studio-theme='folio'] .pending-line,
+:root[data-studio-theme='folio'] .pending-wire {
+  stroke: var(--folio-proposal);
+}
+:root[data-studio-theme='folio'] .pending-cross {
+  stroke: var(--danger);
+}
+:root[data-studio-theme='folio'] .pending-ghost {
+  border-color: var(--folio-proposal);
+}
+:root[data-studio-theme='folio'] .pending-card {
+  background: rgba(253, 251, 247, 0.86);
+  color: var(--text);
+}
+:root[data-studio-theme='folio'] .pending-outline {
+  background: rgba(116, 48, 107, 0.06);
+}
+:root[data-studio-theme='folio'] .pending-frame {
+  background: rgba(116, 48, 107, 0.04);
+  color: var(--folio-proposal-ink);
+  font-family: var(--font);
+}
+:root[data-studio-theme='folio'] .pending-mark {
+  background: var(--folio-proposal);
+  font-family: var(--font);
+}
+:root[data-studio-theme='folio'] .pending-mark[data-state='out-of-date'] {
+  background: var(--folio-stale);
+}
+:root[data-studio-theme='folio'] .pending-mark[data-highlight] {
+  box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--folio-proposal);
+}
+:root[data-studio-theme='folio'] .label-pill {
+  border-color: rgba(250, 249, 247, 0.35);
+  border-radius: 6px;
+  background: var(--text);
+  color: #faf9f7;
+  font-family: var(--font);
+}
+
+/* ---- DOM scene: frames are white folio boards with an archival lift ---- */
+:root[data-studio-theme='folio'] .scene-frame {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(31, 29, 26, 0.07), 0 4px 16px -6px rgba(31, 29, 26, 0.09);
+}
+
+/* Link underlines in the accent (colour only; prose geometry untouched) */
+:root[data-studio-theme='folio'] .yuriful-prose .yp-link {
+  text-decoration-color: var(--accent);
+}
+:root[data-studio-theme='folio'] .yuriful-prose .yp-weblink {
+  text-decoration-color: color-mix(in srgb, var(--accent) 75%, currentColor);
+}
+:root[data-studio-theme='folio'] ::highlight(yp-wiki) {
+  text-decoration-color: #8a2846;
+}
+:root[data-studio-theme='folio'] ::highlight(yp-wiki-missing) {
+  color: color-mix(in srgb, #8f887e 80%, #8a2846);
+  text-decoration-color: color-mix(in srgb, #8a2846 55%, transparent);
+}
+
+/* ---- board list: a publisher's folio catalogue ---- */
+:root[data-studio-theme='folio'] .board-list-top h1 {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+:root[data-studio-theme='folio'] .board-list-new {
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+}
+:root[data-studio-theme='folio'] .board-list-new:hover {
+  background: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .board-list-said {
+  border-radius: 0 10px 10px 0;
+}
+:root[data-studio-theme='folio'] .board-list-empty,
+:root[data-studio-theme='folio'] .board-bin-toggle,
+:root[data-studio-theme='folio'] .board-bin-title {
+  color: var(--folio-ink-soft);
+}
+:root[data-studio-theme='folio'] .board-row:hover,
+:root[data-studio-theme='folio'] .board-search-hits > li:hover {
+  background: rgba(138, 40, 70, 0.045);
+}
+:root[data-studio-theme='folio'] .board-row.renaming:hover {
+  background: none;
+}
+:root[data-studio-theme='folio'] .board-row-open {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+/* Renaming swaps the title for this field: same face, so the words do not jump */
+:root[data-studio-theme='folio'] .board-row-field {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .board-row-more {
+  border-radius: 999px;
+}
+:root[data-studio-theme='folio'] .board-row-more:hover:not(:disabled),
+:root[data-studio-theme='folio'] .board-row-more.on {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .board-row-menu {
+  border-color: var(--folio-hairline);
+}
+:root[data-studio-theme='folio'] .board-row-menu [role='menuitem'] {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .board-list-foot {
+  background: var(--text);
+  color: #faf9f7;
+}
+:root[data-studio-theme='folio'] .board-list-foot .board-list-link-btn {
+  color: #f2c6d3;
+}
+:root[data-studio-theme='folio'] .board-list-foot.refused {
+  background: var(--surface);
+  color: var(--text);
+}
+:root[data-studio-theme='folio'] .board-search-field {
+  border-radius: 999px;
+  padding: 0 16px;
+}
+:root[data-studio-theme='folio'] .board-search-line mark {
+  background: #f3e0a9;
+}
+
+/* ---- notes as files ---- */
+:root[data-studio-theme='folio'] :is(.note-badge, .note-pill) {
+  color: var(--folio-ink-soft);
+}
+:root[data-studio-theme='folio'] :is(.note-badge, .note-pill)[data-kind='missing'] {
+  border-color: #e2c48c;
+  background: #fbf4e6;
+  color: #6f4a0c;
+}
+:root[data-studio-theme='folio'] :is(.note-badge, .note-pill)[data-kind='outside'] {
+  border-color: #e2bfcb;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .note-diff {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .note-diff-removed {
+  background: #f8e2df;
+  text-decoration-color: rgba(178, 50, 43, 0.5);
+}
+:root[data-studio-theme='folio'] .note-diff-added {
+  background: #e2f0e7;
+}
+:root[data-studio-theme='folio'] .note-picker-row {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .yp-changed-outside {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: rgba(138, 40, 70, 0.06);
+}
+
+/* ---- proposals ---- */
+:root[data-studio-theme='folio'] .proposal-row {
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .proposal-row-n {
+  background: var(--folio-proposal);
+}
+:root[data-studio-theme='folio'] .proposal-row.is-stale .proposal-row-n {
+  background: var(--folio-stale);
+}
+:root[data-studio-theme='folio'] .proposal-words-text {
+  border-radius: 6px;
+}
+
+/* ---- links across the vault ---- */
+:root[data-studio-theme='folio'] .linked-entry,
+:root[data-studio-theme='folio'] .linked-boards a,
+:root[data-studio-theme='folio'] .wiki-choice-board {
+  border-radius: 8px;
+}
+
+/* ---- annotations (src/ui/annotations.css) ---- */
+:root[data-studio-theme='folio'] .pin-marker {
+  background: var(--accent);
+  box-shadow: 0 1px 5px rgba(31, 29, 26, 0.4);
+}
+:root[data-studio-theme='folio'] .pin-marker[data-outside='true'] {
+  background: var(--muted);
+}
+:root[data-studio-theme='folio'] .pin-marker:hover,
+:root[data-studio-theme='folio'] .pin-marker:focus-visible {
+  outline-color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .pin-picker > div,
+:root[data-studio-theme='folio'] .annotation-error {
+  background: var(--text);
+  color: #faf9f7;
+}
+:root[data-studio-theme='folio'] .pin-picker button,
+:root[data-studio-theme='folio'] .annotation-error .text-btn {
+  color: #faf9f7;
+}
+:root[data-studio-theme='folio'] .pin-region polygon {
+  fill: rgba(138, 40, 70, 0.2);
+  filter: drop-shadow(0 0 2px rgba(31, 29, 26, 0.5));
+}
+:root[data-studio-theme='folio'] .annotation-editor {
+  border-color: var(--folio-hairline);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 2px rgba(31, 29, 26, 0.05), 0 18px 44px -12px rgba(31, 29, 26, 0.24);
+}
+:root[data-studio-theme='folio'] .annotation-editor::backdrop {
+  background: rgba(31, 29, 26, 0.16);
+}
+:root[data-studio-theme='folio'] .annotation-editor textarea {
+  border-radius: 10px;
+  background: #fff;
+}
+:root[data-studio-theme='folio'] .request-card {
+  border-color: #dcb3c0;
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='folio'] .request-grip {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .request-options button {
+  border-radius: 999px;
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='folio'] .request-options button:hover {
+  background: var(--accent-soft);
+}
+
+/* ---- frame navigation, board map, frame tour (src/ui/frameNavigation.css) ---- */
+:root[data-studio-theme='folio'] .frame-nav > .text-btn {
+  padding-right: 14px;
+}
+:root[data-studio-theme='folio'] .frame-nav-panel,
+:root[data-studio-theme='folio'] .board-map-panel {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--folio-hairline);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+:root[data-studio-theme='folio'] .frame-nav-input {
+  border-color: var(--border-strong);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+}
+:root[data-studio-theme='folio'] .frame-nav-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+:root[data-studio-theme='folio'] .frame-nav-result {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .frame-nav-result[aria-selected='true'],
+:root[data-studio-theme='folio'] .frame-nav-result:hover {
+  background: var(--accent-soft);
+}
+:root[data-studio-theme='folio'] .frame-nav-result small {
+  color: var(--muted);
+}
+:root[data-studio-theme='folio'] .board-map > button {
+  background: var(--surface);
+  border-color: var(--folio-hairline);
+}
+:root[data-studio-theme='folio'] .board-map-surface {
+  border-radius: 8px;
+  background: var(--bg);
+}
+:root[data-studio-theme='folio'] .board-map-frames span {
+  border-color: #9a9389;
+  background: #fff;
+}
+:root[data-studio-theme='folio'] .board-map-frames button:hover span,
+:root[data-studio-theme='folio'] .board-map-frames button:focus-visible span {
+  background: #ecc9d4;
+}
+:root[data-studio-theme='folio'] .board-map-viewport {
+  border-color: var(--accent);
+  background: rgba(138, 40, 70, 0.12);
+}
+:root[data-studio-theme='folio'] .frame-tour-dialog {
+  border-color: var(--folio-hairline);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface);
+}
+:root[data-studio-theme='folio'] .frame-tour-dialog::backdrop {
+  background: rgba(31, 29, 26, 0.72);
+}
+:root[data-studio-theme='folio'] .frame-tour-stage {
+  background: var(--bg);
+}
+:root[data-studio-theme='folio'] .frame-tour-stage img {
+  box-shadow: 0 0 0 1px rgba(31, 29, 26, 0.07), 0 4px 16px -6px rgba(31, 29, 26, 0.2);
+}
+
+/* ---- image details (src/ui/imageDetails.css) ---- */
+:root[data-studio-theme='folio'] .image-details-colours {
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgb(31 29 26 / 0.08);
+}
+:root[data-studio-theme='folio'] .image-details-owner textarea {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .similar-match {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .similar-match:hover {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .details-btn[aria-expanded='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+/* ---- inbox (src/ui/inbox.css) ---- */
+:root[data-studio-theme='folio'] .inbox {
+  border-color: var(--folio-hairline);
+}
+:root[data-studio-theme='folio'] .inbox-board {
+  border-radius: 0;
+}
+:root[data-studio-theme='folio'] .inbox-capture {
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .inbox-group.is-frame {
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .inbox-card {
+  border-radius: 6px;
+}
+:root[data-studio-theme='folio'] .inbox-card:hover,
+:root[data-studio-theme='folio'] .inbox-card:focus-within {
+  box-shadow: 0 0 0 1px var(--border-strong), 0 3px 10px -4px rgb(31 29 26 / 0.25);
+}
+:root[data-studio-theme='folio'] .inbox-card.is-words {
+  box-shadow: var(--paper-edge), var(--paper-shadow);
+}
+:root[data-studio-theme='folio'] .inbox-picture {
+  background: #e6e2da;
+}
+:root[data-studio-theme='folio'] .inbox-add:disabled {
+  background: var(--surface);
+}
+:root[data-studio-theme='folio'] .inbox-place {
+  border-radius: 999px;
+}
+:root[data-studio-theme='folio'] .inbox-recovery {
+  border-radius: 10px;
+}
+
+/* ---- versions (src/ui/versions.css) ---- */
+:root[data-studio-theme='folio'] .versions {
+  border-color: var(--folio-hairline);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 2px rgba(31, 29, 26, 0.05), 0 24px 56px -16px rgba(31, 29, 26, 0.28);
+}
+:root[data-studio-theme='folio'] .versions::backdrop {
+  background: rgb(31 29 26 / 0.45);
+}
+:root[data-studio-theme='folio'] .versions-switch {
+  border-radius: 999px;
+}
+:root[data-studio-theme='folio'] .versions-switch button {
+  border-radius: 999px;
+}
+:root[data-studio-theme='folio'] .versions-switch button[aria-pressed='true'] {
+  box-shadow: 0 1px 3px rgba(31, 29, 26, 0.14);
+}
+:root[data-studio-theme='folio'] .versions select {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .versions-zoom button {
+  border-radius: 8px;
+}
+:root[data-studio-theme='folio'] .versions-zoom button:enabled:hover {
+  background: var(--folio-hover);
+}
+:root[data-studio-theme='folio'] .version-pane {
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .version-drawing {
+  border-radius: 6px;
+}
+:root[data-studio-theme='folio'] .versions-strip button {
+  border-radius: 10px;
+}
+:root[data-studio-theme='folio'] .versions-strip .version-sheet {
+  border-radius: 6px;
+  border-color: rgba(31, 29, 26, 0.08);
+}
+:root[data-studio-theme='folio'] .versions-request textarea {
+  border-radius: 10px;
+}
+
+/* ---- narrow windows ---- */
+@media (max-width: 1120px) {
+  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .text-btn {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 1024px) {
+  :root[data-studio-theme='folio'] .app:has(.inbox-toggle) {
+    --header-h: 82px;
+  }
+}
+
+/* ---- reduced motion ---- */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-studio-theme='folio'] .agent-dot.is-pulse {
+    animation: none;
+    background: var(--accent-strong);
+  }
+}

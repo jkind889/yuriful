@@ -13,6 +13,7 @@ import { actionRefusal, sendAction } from '../persistence/listActions.ts'
 import type { Shown } from '../persistence/listActions.ts'
 import type { BoardList as BoardListAnswer, BoardRow, DeletedRow } from '../persistence/vaultApi.ts'
 import { menuKeyDown, menuPointerMove } from './menuKeys.ts'
+import { ThemeSwitcher } from './ThemeSwitcher.tsx'
 
 /** Step 3c-2, point 2: the words of each action in a row's menu. */
 const ACTION_WORDS: Record<RowAction, string> = { rename: 'Rename', duplicate: 'Duplicate', delete: 'Delete' }
@@ -224,6 +225,9 @@ export function BoardList(props: Props) {
         <div className="header-start">
           <div className="wordmark">yuriful</div>
           {!props.failed && <button type="button" className="text-btn proposals-button" aria-expanded={inbox} onClick={() => setInbox(open => !open)}>Inbox</button>}
+        </div>
+        <div className="save-area">
+          <ThemeSwitcher />
         </div>
       </header>
       {!props.failed && <Inbox open={inbox} boardOnly vault={vault} onClose={() => setInbox(false)} canPlace={false} place={async () => 'Open a board to place this.'} />}

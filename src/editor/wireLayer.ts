@@ -29,10 +29,23 @@ export interface DrawnDraftWire {
   targetAnchor: Point | null
 }
 
-const WIRE_COLOR = '#5c667a'
-const WIRE_HOVER_COLOR = '#3d475c'
-const WIRE_HALO = 'rgba(108, 123, 242, 0.18)'
-const PORT_STROKE = '#9aa3b5'
+/** The colours wires and ports are drawn in; the studio theme supplies its own. */
+export interface WirePalette {
+  readonly accent: string
+  readonly wire: string
+  readonly wireHover: string
+  readonly halo: string
+  readonly portStroke: string
+}
+
+export const DEFAULT_WIRE_PALETTE: WirePalette = Object.freeze({
+  accent: ACCENT,
+  wire: '#5c667a',
+  wireHover: '#3d475c',
+  halo: 'rgba(108, 123, 242, 0.18)',
+  portStroke: '#9aa3b5',
+})
+
 const PORT_RADIUS = 5
 
 function traceCurve(ctx: CanvasRenderingContext2D, curve: WireCurve) {
@@ -66,7 +79,7 @@ function drawDot(ctx: CanvasRenderingContext2D, p: Point, radius: number, fill: 
  * Draws all visual frame wires in viewport (CSS) pixels. Called before `drawFrameOverlays`
  * so frame outlines and labels remain crisp over wire endpoints.
  */
-export function drawFrameWires(ctx: CanvasRenderingContext2D, wires: readonly DrawnWire[]) {
+export function drawFrameWires(ctx: CanvasRenderingContext2D, wires: readonly DrawnWire[], palette: WirePalette = DEFAULT_WIRE_PALETTE) {
   if (wires.length === 0) return
   ctx.save()
   ctx.lineCap = 'round'
@@ -76,20 +89,20 @@ export function drawFrameWires(ctx: CanvasRenderingContext2D, wires: readonly Dr
   for (const wire of wires) {
     if (wire.selected) {
       traceCurve(ctx, wire.curve)
-      ctx.strokeStyle = WIRE_HALO
+      ctx.strokeStyle = palette.halo
       ctx.lineWidth = 7
       ctx.stroke()
     }
     traceCurve(ctx, wire.curve)
-    ctx.strokeStyle = wire.selected ? ACCENT : wire.hovered ? WIRE_HOVER_COLOR : WIRE_COLOR
+    ctx.strokeStyle = wire.selected ? palette.accent : wire.hovered ? palette.wireHover : palette.wire
     ctx.lineWidth = wire.selected ? 2 : wire.hovered ? 1.85 : 1.5
     ctx.stroke()
 
     if (wire.arrow) drawArrowhead(ctx, wire.curve, wire.selected ? 10 : 9)
 
     if (wire.selected) {
-      drawDot(ctx, wire.curve.p0, 3.5, '#ffffff', ACCENT, 1.75)
-      if (!wire.arrow) drawDot(ctx, wire.curve.p3, 3.5, '#ffffff', ACCENT, 1.75)
+      drawDot(ctx, wire.curve.p0, 3.5, '#ffffff', palette.accent, 1.75)
+      if (!wire.arrow) drawDot(ctx, wire.curve.p3, 3.5, '#ffffff', palette.accent, 1.75)
     }
   }
   ctx.restore()
@@ -102,6 +115,7 @@ export function drawWireControls(
   ctx: CanvasRenderingContext2D,
   portFrames: readonly DrawnPortFrame[],
   draft: DrawnDraftWire | null,
+  palette: WirePalette = DEFAULT_WIRE_PALETTE,
 ) {
   if (portFrames.length === 0 && !draft) return
   ctx.save()
@@ -120,26 +134,26 @@ export function drawWireControls(
         ctx.beginPath()
         ctx.moveTo(anchor.x, anchor.y)
         ctx.lineTo(p.x, p.y)
-        ctx.strokeStyle = ACCENT
+        ctx.strokeStyle = palette.accent
         ctx.lineWidth = 1.25
         ctx.setLineDash([])
         ctx.stroke()
       }
-      drawDot(ctx, p, active ? PORT_RADIUS + 1 : PORT_RADIUS, active ? ACCENT : '#ffffff', active ? ACCENT : PORT_STROKE, 1.5)
+      drawDot(ctx, p, active ? PORT_RADIUS + 1 : PORT_RADIUS, active ? palette.accent : '#ffffff', active ? palette.accent : palette.portStroke, 1.5)
     }
   }
 
   if (draft) {
     traceCurve(ctx, draft.curve)
-    ctx.strokeStyle = ACCENT
+    ctx.strokeStyle = palette.accent
     ctx.lineWidth = draft.snapped ? 2 : 1.5
     ctx.setLineDash(draft.snapped ? [] : [5, 4])
     ctx.stroke()
     ctx.setLineDash([])
-    drawDot(ctx, draft.sourceAnchor, 4, ACCENT)
+    drawDot(ctx, draft.sourceAnchor, 4, palette.accent)
     if (draft.targetAnchor) {
-      drawDot(ctx, draft.targetAnchor, 6.5, WIRE_HALO)
-      drawDot(ctx, draft.targetAnchor, 4, ACCENT)
+      drawDot(ctx, draft.targetAnchor, 6.5, palette.halo)
+      drawDot(ctx, draft.targetAnchor, 4, palette.accent)
     }
   }
   ctx.restore()

@@ -1,0 +1,622 @@
+/* Darkroom (Styling Iteration 2, data-studio-theme="darkroom").
+   A calibrated colourist's bench: neutral charcoal panels, chalk ink, one safelight brass accent, and
+   anything that holds a person's own work (frames, paper, pending text) kept as lit paper on the dark
+   table so saved ink colours read exactly as they were chosen.
+
+   Every rule is scoped to :root[data-studio-theme='darkroom']. The prefix adds (0,2,0), so these rules
+   win over the base sheets wherever they load; where that would also beat a base *state* rule
+   (pressed, selected, on, disabled), the state is restated in the "States" section near the end.
+   Layout, geometry and .yuriful-prose are never touched. */
+
+/* ---- tokens ---- */
+:root[data-studio-theme='darkroom'] {
+  color-scheme: dark;
+
+  --bg: #171a1e;
+  --surface: #20242a;
+  --text: #eceff4;
+  --muted: #95a0af;
+  --border: #2f3540;
+  --border-strong: #434b59;
+  --accent: #d9a441;
+  --accent-strong: #e8b85a;
+  --accent-soft: rgba(217, 164, 65, 0.16);
+  --danger: #e86d67;
+  --ok: #5ec28e;
+  --warn: #e5ad48;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px -4px rgba(0, 0, 0, 0.48);
+  --font: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Inter', 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+
+  /* Paper: a lit sheet on the dark table. A dark hairline holds it on white frame paper; a faint
+     light rim outside that holds the dark sheet on the dark board. Shadow reach stays under the
+     16 px PAPER_BLEED (2+4 and 7+14-6 = 15). */
+  --paper-fill: #f6f4ef;
+  --paper-fill-dark: #282e37;
+  --paper-edge: 0 0 0 1px rgb(23 26 30 / 0.14), 0 0 0 2px rgb(255 255 255 / 0.08);
+  --paper-shadow: 0 2px 4px rgb(0 0 0 / 0.28), 0 7px 14px -6px rgb(0 0 0 / 0.45);
+
+  /* Darkroom-only steps between bg and surface. */
+  --dr-raised: #282d35;
+  --dr-hover: #2e343e;
+  --dr-edge: #323945;
+  --dr-edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --dr-disabled: #566070;
+  --dr-ink: #171a1e;
+  --dr-tip: #323945;
+  --dr-tip-edge: #495364;
+  /* Proposals keep their own hue, apart from brass selection: a lilac that is amber's complement. */
+  --dr-proposal: #b39dff;
+  --dr-proposal-text: #cbbcff;
+  --dr-stale: #6b7383;
+
+  scrollbar-color: #434b59 transparent;
+}
+:root[data-studio-theme='darkroom'] ::selection {
+  background: rgba(217, 164, 65, 0.34);
+}
+
+/* ---- machined panels ---- */
+:root[data-studio-theme='darkroom'] :is(
+  .floating,
+  .appearance-panel,
+  .board-menu-list,
+  .board-row-menu,
+  .frame-nav-panel,
+  .board-map-panel,
+  .inbox,
+  .toast
+) {
+  background: var(--surface);
+  border: 1px solid var(--dr-edge);
+  box-shadow: var(--dr-edge-light), var(--shadow);
+}
+
+/* ---- header ---- */
+:root[data-studio-theme='darkroom'] .header {
+  background: var(--surface);
+  border-bottom-color: #2a3039;
+  box-shadow: var(--dr-edge-light), 0 1px 0 rgba(0, 0, 0, 0.35);
+}
+:root[data-studio-theme='darkroom'] .wordmark {
+  color: var(--text);
+  font-weight: 620;
+}
+:root[data-studio-theme='darkroom'] .title-input {
+  color: var(--text);
+}
+:root[data-studio-theme='darkroom'] .title-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+:root[data-studio-theme='darkroom'] .title-input:focus {
+  background: var(--bg);
+}
+:root[data-studio-theme='darkroom'] .board-menu-button {
+  background: var(--dr-raised);
+  border-color: var(--border-strong);
+  color: #b4bdca;
+}
+:root[data-studio-theme='darkroom'] .board-menu-said {
+  color: #c3cad5;
+}
+:root[data-studio-theme='darkroom'] :is(.save-status, .agent-status) {
+  letter-spacing: 0.005em;
+}
+:root[data-studio-theme='darkroom'] .agent-dot.is-pulse {
+  animation-name: darkroom-agent-pulse;
+}
+@keyframes darkroom-agent-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(217, 164, 65, 0.55); transform: scale(1.5); }
+  100% { box-shadow: 0 0 0 9px rgba(217, 164, 65, 0); transform: scale(1); }
+}
+
+/* ---- buttons ---- */
+:root[data-studio-theme='darkroom'] .text-btn,
+:root[data-studio-theme='darkroom'] .secondary-btn {
+  background: var(--dr-raised);
+  border-color: var(--border-strong);
+  box-shadow: var(--dr-edge-light);
+}
+:root[data-studio-theme='darkroom'] .text-btn {
+  letter-spacing: 0.005em;
+}
+:root[data-studio-theme='darkroom'] .text-btn:hover,
+:root[data-studio-theme='darkroom'] .secondary-btn:hover {
+  background: var(--dr-hover);
+}
+:root[data-studio-theme='darkroom'] .primary-btn {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--dr-ink);
+  font-weight: 600;
+}
+:root[data-studio-theme='darkroom'] .primary-btn:hover {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .icon-btn:hover:not(:disabled),
+:root[data-studio-theme='darkroom'] .zoom-readout:hover,
+:root[data-studio-theme='darkroom'] .choice-btn:hover:not(:disabled),
+:root[data-studio-theme='darkroom'] .layers-header:hover,
+:root[data-studio-theme='darkroom'] .toast-close:hover,
+:root[data-studio-theme='darkroom'] .similar-match:hover,
+:root[data-studio-theme='darkroom'] .versions-zoom button:enabled:hover {
+  background: var(--dr-hover);
+}
+:root[data-studio-theme='darkroom'] .icon-btn:disabled,
+:root[data-studio-theme='darkroom'] .choice-btn:disabled,
+:root[data-studio-theme='darkroom'] .inbox-add:disabled {
+  color: var(--dr-disabled);
+}
+:root[data-studio-theme='darkroom'] .danger-btn {
+  background: var(--dr-raised);
+  border-color: var(--border-strong);
+}
+:root[data-studio-theme='darkroom'] .danger-btn:hover:not(:disabled) {
+  background: rgba(232, 109, 103, 0.14);
+  border-color: rgba(232, 109, 103, 0.5);
+}
+:root[data-studio-theme='darkroom'] .swatch {
+  border-color: rgba(236, 239, 244, 0.26);
+}
+
+/* ---- fields: recessed wells in a raised panel ---- */
+:root[data-studio-theme='darkroom'] :is(
+  .number-input,
+  .text-input,
+  .appearance-field input,
+  .appearance-field select,
+  .image-details-owner textarea,
+  .versions select,
+  .versions-request textarea,
+  .annotation-editor textarea,
+  .frame-nav-input
+) {
+  background: var(--bg);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+:root[data-studio-theme='darkroom'] .frame-nav-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+:root[data-studio-theme='darkroom'] :is(.annotation-editor textarea, .versions-request textarea, .image-details-owner textarea, .frame-nav-input)::placeholder {
+  color: var(--muted);
+}
+
+/* ---- tooltips ---- */
+:root[data-studio-theme='darkroom'] [data-tip]::after {
+  background: var(--dr-tip);
+  color: var(--text);
+  letter-spacing: 0.005em;
+  box-shadow: inset 0 0 0 1px var(--dr-tip-edge), 0 4px 12px -2px rgba(0, 0, 0, 0.5);
+}
+
+/* ---- small labels: a touch of tracking so light-on-dark type stays crisp ---- */
+:root[data-studio-theme='darkroom'] :is(
+  .inspector-row,
+  .layout-group,
+  .inspector-note,
+  .layers-count,
+  .board-menu-file,
+  .proposal-time,
+  .proposal-row-note,
+  .inbox-card-foot,
+  .similar-where,
+  .image-details-body,
+  .canvas-options-panel label,
+  .appearance-field
+) {
+  letter-spacing: 0.005em;
+}
+
+/* ---- canvas: frames, paper and labels stay lit paper on the dark table ---- */
+:root[data-studio-theme='darkroom'] .scene-frame {
+  background: #f5f6f8;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 10px 30px -6px rgba(0, 0, 0, 0.55);
+}
+:root[data-studio-theme='darkroom'] .label-pill {
+  border-color: rgba(236, 239, 244, 0.24);
+  background: #0f1114;
+  color: var(--text);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+:root[data-studio-theme='darkroom'] .yp-changed-outside {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: rgba(217, 164, 65, 0.1);
+}
+
+/* ---- proposals drawn over the canvas ---- */
+:root[data-studio-theme='darkroom'] :is(.pending-line, .pending-wire) {
+  stroke: var(--dr-proposal);
+}
+:root[data-studio-theme='darkroom'] .pending-cross {
+  stroke: var(--danger);
+}
+:root[data-studio-theme='darkroom'] .pending-ghost {
+  border-color: var(--dr-proposal);
+}
+/* Proposed words keep the light card and dark ink they will have on the board. */
+:root[data-studio-theme='darkroom'] .pending-card {
+  background: rgba(246, 244, 239, 0.9);
+  color: #1d2230;
+}
+:root[data-studio-theme='darkroom'] .pending-outline {
+  background: rgba(179, 157, 255, 0.07);
+}
+:root[data-studio-theme='darkroom'] .pending-frame {
+  background: rgba(179, 157, 255, 0.06);
+  color: var(--dr-proposal-text);
+  text-shadow: 0 0 3px rgba(15, 17, 20, 0.9);
+}
+:root[data-studio-theme='darkroom'] .pending-mark {
+  background: var(--dr-proposal);
+  color: var(--dr-ink);
+}
+
+/* ---- the proposals panel and its counts ---- */
+:root[data-studio-theme='darkroom'] :is(.board-menu-dot, .board-waiting, .proposals-count, .proposal-row-n) {
+  background: var(--dr-proposal);
+  color: var(--dr-ink);
+}
+:root[data-studio-theme='darkroom'] .proposal-row {
+  background: var(--dr-raised);
+}
+:root[data-studio-theme='darkroom'] .proposal-words-text {
+  background: var(--bg);
+}
+
+/* ---- read-only banner, offer banner, toasts ---- */
+:root[data-studio-theme='darkroom'] .readonly-banner {
+  border-color: #6b5324;
+  background: #2d261a;
+  color: var(--text);
+  box-shadow: var(--dr-edge-light), var(--shadow);
+}
+:root[data-studio-theme='darkroom'] .readonly-banner strong {
+  color: #f0c46c;
+}
+:root[data-studio-theme='darkroom'] .offer-banner {
+  border-color: var(--dr-edge);
+  background: var(--surface);
+}
+:root[data-studio-theme='darkroom'] .toast-error {
+  border-color: rgba(232, 109, 103, 0.55);
+}
+
+/* ---- board list and search ---- */
+:root[data-studio-theme='darkroom'] .board-list-new {
+  background: var(--accent);
+  color: var(--dr-ink);
+}
+:root[data-studio-theme='darkroom'] .board-list-new:hover {
+  background: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] :is(.board-list-empty, .board-bin-toggle, .board-bin-title) {
+  color: #c3cad5;
+}
+:root[data-studio-theme='darkroom'] :is(.board-row:hover, .board-search-hits > li:hover) {
+  background: rgba(217, 164, 65, 0.07);
+}
+:root[data-studio-theme='darkroom'] .board-list-foot {
+  background: var(--dr-tip);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--dr-tip-edge);
+}
+:root[data-studio-theme='darkroom'] .board-list-foot .board-list-link-btn {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .board-list-foot.refused {
+  background: var(--surface);
+  box-shadow: none;
+}
+:root[data-studio-theme='darkroom'] .board-search-line mark {
+  background: rgba(217, 164, 65, 0.3);
+  color: #f6dfae;
+}
+
+/* ---- notes as files ---- */
+:root[data-studio-theme='darkroom'] :is(.note-badge, .note-pill) {
+  border-color: var(--border-strong);
+  background: var(--dr-raised);
+  color: #c3cad5;
+}
+:root[data-studio-theme='darkroom'] :is(.note-badge, .note-pill)[data-kind='missing'] {
+  border-color: #6b5324;
+  background: #2d261a;
+  color: #f0c46c;
+}
+:root[data-studio-theme='darkroom'] :is(.note-badge, .note-pill)[data-kind='outside'] {
+  border-color: rgba(217, 164, 65, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .note-diff-removed {
+  background: rgba(232, 109, 103, 0.16);
+  text-decoration-color: rgba(232, 109, 103, 0.6);
+}
+:root[data-studio-theme='darkroom'] .note-diff-added {
+  background: rgba(94, 194, 142, 0.16);
+}
+
+/* ---- frame navigation and the board map (frameNavigation.css) ---- */
+:root[data-studio-theme='darkroom'] :is(.frame-nav-panel, .board-map-panel) {
+  color: var(--text);
+}
+:root[data-studio-theme='darkroom'] :is(.frame-nav-result[aria-selected='true'], .frame-nav-result:hover) {
+  background: rgba(217, 164, 65, 0.12);
+}
+:root[data-studio-theme='darkroom'] .frame-nav-result small {
+  color: var(--muted);
+}
+:root[data-studio-theme='darkroom'] .board-map > button {
+  background: var(--surface);
+  border-color: var(--dr-edge);
+  box-shadow: var(--dr-edge-light), var(--shadow);
+}
+:root[data-studio-theme='darkroom'] .board-map-surface {
+  background: var(--bg);
+}
+:root[data-studio-theme='darkroom'] .board-map-frames span {
+  border-color: #6b7586;
+  background: #3a414d;
+}
+:root[data-studio-theme='darkroom'] :is(.board-map-frames button:hover span, .board-map-frames button:focus-visible span) {
+  border-color: var(--accent);
+  background: rgba(217, 164, 65, 0.45);
+}
+:root[data-studio-theme='darkroom'] .board-map-viewport {
+  border-color: var(--accent-strong);
+  background: rgba(217, 164, 65, 0.14);
+}
+:root[data-studio-theme='darkroom'] .frame-tour-dialog {
+  border-color: var(--dr-edge);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--dr-edge-light), 0 18px 60px -8px rgba(0, 0, 0, 0.7);
+}
+:root[data-studio-theme='darkroom'] .frame-tour-dialog::backdrop {
+  background: rgba(8, 9, 11, 0.78);
+}
+:root[data-studio-theme='darkroom'] .frame-tour-stage {
+  background: #121417;
+}
+:root[data-studio-theme='darkroom'] .frame-tour-stage img {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 6px 24px -4px rgba(0, 0, 0, 0.6);
+}
+
+/* ---- annotations and agent requests (annotations.css) ---- */
+:root[data-studio-theme='darkroom'] .pin-marker {
+  border-color: var(--text);
+  color: var(--dr-ink);
+  background: var(--accent);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+:root[data-studio-theme='darkroom'] .pin-marker[data-outside='true'] {
+  color: var(--text);
+  background: var(--dr-stale);
+}
+:root[data-studio-theme='darkroom'] :is(.pin-picker > div, .annotation-error) {
+  background: var(--dr-tip);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--dr-tip-edge), var(--shadow);
+}
+:root[data-studio-theme='darkroom'] :is(.pin-picker button, .annotation-error .text-btn) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .pin-region polygon {
+  fill: rgba(217, 164, 65, 0.2);
+  stroke: var(--text);
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6));
+}
+:root[data-studio-theme='darkroom'] .annotation-editor {
+  border-color: var(--dr-edge);
+  box-shadow: var(--dr-edge-light), 0 18px 60px -8px rgba(0, 0, 0, 0.7);
+}
+:root[data-studio-theme='darkroom'] .annotation-editor::backdrop {
+  background: rgba(8, 9, 11, 0.55);
+}
+:root[data-studio-theme='darkroom'] .request-card {
+  border-color: rgba(217, 164, 65, 0.42);
+  box-shadow: var(--dr-edge-light), var(--shadow);
+}
+:root[data-studio-theme='darkroom'] .request-grip {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .request-top .text-btn {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-studio-theme='darkroom'] .request-options button {
+  background: var(--dr-raised);
+}
+
+/* ---- image details (imageDetails.css) ---- */
+:root[data-studio-theme='darkroom'] .image-details-colours {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+:root[data-studio-theme='darkroom'] .image-details-owner textarea:disabled {
+  background: var(--bg);
+  color: var(--muted);
+}
+
+/* ---- the inbox (inbox.css) ---- */
+:root[data-studio-theme='darkroom'] .inbox-capture {
+  background: var(--bg);
+}
+:root[data-studio-theme='darkroom'] .inbox-card {
+  background: var(--dr-raised);
+  box-shadow: 0 0 0 1px var(--border);
+}
+:root[data-studio-theme='darkroom'] :is(.inbox-card:hover, .inbox-card:focus-within) {
+  box-shadow: 0 0 0 1px var(--border-strong), 0 4px 12px -4px rgba(0, 0, 0, 0.55);
+}
+/* Words are paper, as on a board: dark ink, and a foot that reads on the light sheet. */
+:root[data-studio-theme='darkroom'] .inbox-card.is-words {
+  background: var(--paper-fill);
+  box-shadow: var(--paper-edge), var(--paper-shadow);
+  color: #1d2230;
+}
+:root[data-studio-theme='darkroom'] .inbox-card.is-words .inbox-card-foot {
+  color: #5f6878;
+}
+:root[data-studio-theme='darkroom'] .inbox-picture {
+  background: var(--dr-raised);
+}
+:root[data-studio-theme='darkroom'] .inbox-add:disabled {
+  background: var(--dr-raised);
+}
+
+/* ---- versions (versions.css) ---- */
+:root[data-studio-theme='darkroom'] .versions {
+  border-color: var(--dr-edge);
+  box-shadow: var(--dr-edge-light), 0 18px 60px -8px rgba(0, 0, 0, 0.7);
+}
+:root[data-studio-theme='darkroom'] .versions::backdrop {
+  background: rgba(8, 9, 11, 0.62);
+}
+:root[data-studio-theme='darkroom'] .versions-switch button[aria-pressed='true'] {
+  background: var(--dr-hover);
+  box-shadow: var(--dr-edge-light), 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+:root[data-studio-theme='darkroom'] .versions-strip button {
+  background: var(--dr-raised);
+}
+:root[data-studio-theme='darkroom'] .versions-strip .version-sheet {
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+/* ---- theme switcher ---- */
+:root[data-studio-theme='darkroom'] .theme-switcher-btn {
+  border-color: var(--border-strong);
+  background: var(--dr-raised);
+  color: var(--text);
+  box-shadow: var(--dr-edge-light);
+}
+:root[data-studio-theme='darkroom'] .theme-switcher-btn:hover {
+  background: var(--dr-hover);
+}
+:root[data-studio-theme='darkroom'] .theme-switcher-panel {
+  border: 1px solid var(--dr-edge);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--dr-edge-light), var(--shadow);
+}
+:root[data-studio-theme='darkroom'] .theme-panel-head {
+  border-color: var(--border);
+  color: var(--muted);
+  letter-spacing: 0.005em;
+}
+:root[data-studio-theme='darkroom'] .theme-step-btn {
+  border-color: var(--border-strong);
+  background: var(--dr-raised);
+  color: var(--text);
+}
+:root[data-studio-theme='darkroom'] .theme-step-btn:hover:not(:disabled) {
+  background: var(--dr-hover);
+}
+:root[data-studio-theme='darkroom'] .theme-step-btn:disabled {
+  color: var(--dr-disabled);
+}
+:root[data-studio-theme='darkroom'] .theme-option {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+}
+:root[data-studio-theme='darkroom'] .theme-option:hover {
+  background: var(--dr-hover);
+}
+:root[data-studio-theme='darkroom'] .theme-option[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .theme-swatch {
+  border-color: rgba(236, 239, 244, 0.34);
+}
+
+/* ---- States: base state rules restated, so the overrides above never hide them ---- */
+:root[data-studio-theme='darkroom'] .icon-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .icon-btn[aria-pressed='mixed'] {
+  background: linear-gradient(135deg, var(--accent-soft) 50%, transparent 50%);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .icon-btn[aria-pressed='true']:disabled {
+  background: var(--bg);
+  color: var(--muted);
+}
+:root[data-studio-theme='darkroom'] .choice-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .layer-row:hover {
+  background: var(--dr-hover);
+}
+:root[data-studio-theme='darkroom'] .layer-row.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .layer-row[aria-disabled='true']:hover {
+  background: transparent;
+}
+:root[data-studio-theme='darkroom'] :is(
+  .board-menu-button.on,
+  .inbox-toggle.on,
+  .proposals-button.on,
+  .appearance-panel [aria-pressed='true'],
+  .details-btn[aria-expanded='true']
+) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .offer-banner .offer-copy {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='darkroom'] .offer-banner .offer-copy:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+:root[data-studio-theme='darkroom'] .proposal-btn[aria-disabled='true']:hover {
+  background: var(--dr-raised);
+}
+:root[data-studio-theme='darkroom'] .proposal-row.is-stale .proposal-row-n,
+:root[data-studio-theme='darkroom'] .pending-mark[data-state='out-of-date'] {
+  background: var(--dr-stale);
+  color: var(--text);
+}
+:root[data-studio-theme='darkroom'] .pending-mark[data-highlight] {
+  box-shadow: 0 0 0 3px var(--dr-ink), 0 0 0 5px var(--dr-proposal);
+}
+:root[data-studio-theme='darkroom'] .inbox.is-file-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
+}
+/* The inbox board covers the workspace: no panel edge, the page's own ground. */
+:root[data-studio-theme='darkroom'] .inbox-board {
+  border: 0;
+  box-shadow: none;
+  background: var(--bg);
+}
+:root[data-studio-theme='darkroom'] .inbox-board .inbox-capture,
+:root[data-studio-theme='darkroom'] .inbox-board .inbox-group.is-frame {
+  background: var(--surface);
+}
+
+/* ---- reduced motion: the base sheet's stills, kept over the overrides above ---- */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-studio-theme='darkroom'] .agent-dot.is-pulse {
+    animation: none;
+    background: var(--accent-strong);
+  }
+}
+/* Compact headers (max-width 1120px / 1024px) only reflow in the base sheet; this theme sets no
+   header geometry, so those layouts apply unchanged. */

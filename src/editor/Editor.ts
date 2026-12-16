@@ -102,8 +102,9 @@ import type { WheelOwner } from './wheelGesture.ts'
 import { FeedbackLayer } from './feedbackLayer.ts'
 import { FrameCanvas } from './FrameCanvas.ts'
 import { frameOverlay, hitsFrameOverlay } from './frameLayer.ts'
-import { drawFrameWires, drawWireControls } from './wireLayer.ts'
-import type { DrawnDraftWire, DrawnPortFrame, DrawnWire } from './wireLayer.ts'
+import { DEFAULT_WIRE_PALETTE, drawFrameWires, drawWireControls } from './wireLayer.ts'
+import type { DrawnDraftWire, DrawnPortFrame, DrawnWire, WirePalette } from './wireLayer.ts'
+import type { StudioTheme } from '../model/studioThemes.ts'
 import type { AssetSource } from './assets.ts'
 import { EMPTY_LAYERS, computeLayers } from './layerList.ts'
 import type { LayerItem } from './layerList.ts'
@@ -746,6 +747,9 @@ export class Editor {
   private readonly pendingLayer: PendingLayer | null
   /** T38: the layer is shown (A39's switch); forgotten when the tab closes. */
   private pendingOn = true
+  /** The studio theme's accent, which selection boxes and handles are drawn in. Never part of the board. */
+  private accent = ACCENT
+  private wirePalette: WirePalette = DEFAULT_WIRE_PALETTE
 
   constructor(
     private readonly host: HTMLElement,
@@ -912,6 +916,8 @@ export class Editor {
     this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
     this.bindCanvasEvents()
     this.bindDomEvents()
+    // Whatever adds an item (a load, a paste, an undo), its selection box is drawn in the theme's accent.
+    this.canvas.on('object:added', ({ target }) => this.paintSelectionStyle(target))
     this.cleanups.push(canvasPrefs.subscribe(() => {
       const prefs = this.getPrefs()
       const interactionCleared = !prefs.feedback && this.feedback.clearInteraction()
@@ -1116,6 +1122,30 @@ export class Editor {
     this.applyRecords(doc)
     this.setState({ title: doc.title, appearance: doc.appearance ?? {} })
     this.setViewport(doc.viewport, false)
+  }
+
+  /**
+   * Draws selection, wires and previews in the studio theme's colours. Only how the canvas looks
+   * changes: nothing on the board, in its history or in its save state.
+   */
+  setStudioTheme(theme: StudioTheme) {
+    if (this.disposed) return
+    this.accent = theme.accent
+    this.wirePalette = { accent: theme.accent, wire: theme.wireColor, wireHover: theme.wireHoverColor, halo: theme.wireHalo, portStroke: theme.portStroke }
+    this.feedback.setAccent(theme.accent)
+    const c = this.canvas
+    c.framePalette = { accent: theme.accent, outline: theme.frameOutline, label: theme.frameLabel }
+    c.selectionColor = theme.selectionFill
+    c.selectionBorderColor = theme.accent
+    for (const obj of c.getObjects()) this.paintSelectionStyle(obj)
+    const active = c.getActiveObject()
+    if (active) this.paintSelectionStyle(active)
+    c.requestRenderAll()
+  }
+
+  /** An item's selection box and handle outlines in the theme's accent; the handles stay white inside. */
+  private paintSelectionStyle(obj: FabricObject) {
+    obj.set({ borderColor: this.accent, cornerStrokeColor: this.accent })
   }
 
   dispose() {
@@ -2208,9 +2238,9 @@ export class Editor {
         const hasFrame = active.getObjects().some(isFrame)
         active.setControlsVisibility({ ml: false, mr: false, mt: false, mb: false, mtr: !hasFrame })
         active.set({
-          borderColor: ACCENT,
+          borderColor: this.accent,
           cornerColor: '#ffffff',
-          cornerStrokeColor: ACCENT,
+          cornerStrokeColor: this.accent,
           cornerStyle: 'rect',
           cornerSize: 9,
           transparentCorners: false,
@@ -2433,7 +2463,7 @@ export class Editor {
       this.feedback.draw(ctx, c.getObjects(), c.viewportTransform)
       const s = this.crop
       if (!s) return
-      drawCropOverlay(ctx, cropOverlay(s.full, s.size, s.rect, c.viewportTransform), c.getRetinaScaling())
+      drawCropOverlay(ctx, cropOverlay(s.full, s.size, s.rect, c.viewportTransform), c.getRetinaScaling(), this.accent)
     })
 
     c.on('mouse:up:before', ({ e }) => {
@@ -4537,7 +4567,7 @@ export class Editor {
         hovered: this.hoveredWireId === w.id,
       })
     }
-    drawFrameWires(ctx, drawn)
+    drawFrameWires(ctx, drawn, this.wirePalette)
   }
 
   private renderWireOverlay(ctx: CanvasRenderingContext2D) {
@@ -4557,7 +4587,7 @@ export class Editor {
         sourceAnchor: edgeAnchor(from.outline, g.wire.fromEdge),
         targetAnchor: target ? edgeAnchor(target.box, target.edge) : null,
       }
-      drawWireControls(ctx, portFrames, draft)
+      drawWireControls(ctx, portFrames, draft, this.wirePalette)
       return
     }
     if (this.busy) return
@@ -4587,7 +4617,7 @@ export class Editor {
         }
       }
     }
-    drawWireControls(ctx, portFrames, null)
+    drawWireControls(ctx, portFrames, null, this.wirePalette)
   }
 
   /**

@@ -2,7 +2,7 @@ import { ActiveSelection, Canvas, Point } from 'fabric'
 import type { FabricObject, TPointerEvent } from 'fabric'
 import type { Box } from '../model/frames.ts'
 import { drawFrameOverlays, frameOverlay, hitsFrameOverlay } from './frameLayer.ts'
-import type { DrawnFrame } from './frameLayer.ts'
+import type { DrawnFrame, FrameOverlayPalette } from './frameLayer.ts'
 import { isFrame, isLocked } from './objects.ts'
 
 type TargetsInfo = ReturnType<Canvas['searchPossibleTargets']>
@@ -25,6 +25,8 @@ export class FrameCanvas extends Canvas {
   drawWires: ((ctx: CanvasRenderingContext2D) => void) | null = null
   /** Optional hook to draw wire connector ports and draft wire right above frame outlines/labels. */
   drawWireOverlay: ((ctx: CanvasRenderingContext2D) => void) | null = null
+  /** Optional palette for frame outlines, labels and active/draft accent. */
+  framePalette?: FrameOverlayPalette
 
   constructor(...args: ConstructorParameters<typeof Canvas>) {
     super(...args)
@@ -41,7 +43,7 @@ export class FrameCanvas extends Canvas {
         const [zoom, , , , panX, panY] = this.viewportTransform
         const d = this.draft
         const draft = d ? { left: d.left * zoom + panX, top: d.top * zoom + panY, width: d.width * zoom, height: d.height * zoom } : null
-        drawFrameOverlays(ctx, frames, draft, this.getRetinaScaling())
+        drawFrameOverlays(ctx, frames, draft, this.getRetinaScaling(), this.framePalette)
       }
       this.drawWireOverlay?.(ctx)
     })

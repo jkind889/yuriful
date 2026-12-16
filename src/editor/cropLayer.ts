@@ -67,7 +67,7 @@ function quad(ctx: CanvasRenderingContext2D, pts: readonly Point[]) {
  * Dims the original outside the crop rectangle and draws the box and its eight handles.
  * `ctx` must be at the canvas's base transform (CSS pixels), as in `after:render`.
  */
-export function drawCropOverlay(ctx: CanvasRenderingContext2D, overlay: CropOverlay, pixelRatio = 1) {
+export function drawCropOverlay(ctx: CanvasRenderingContext2D, overlay: CropOverlay, pixelRatio = 1, accent = ACCENT) {
   const ratio = pixelRatio > 0 ? pixelRatio : 1
   const line = Math.max(1, Math.round(ratio)) / ratio
   ctx.save()
@@ -84,7 +84,7 @@ export function drawCropOverlay(ctx: CanvasRenderingContext2D, overlay: CropOver
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)'
   ctx.stroke()
   ctx.lineWidth = line * 1.5
-  ctx.strokeStyle = ACCENT
+  ctx.strokeStyle = accent
   ctx.stroke()
 
   const r = (overlay.angle * Math.PI) / 180
@@ -95,7 +95,7 @@ export function drawCropOverlay(ctx: CanvasRenderingContext2D, overlay: CropOver
     ctx.translate(h.x, h.y)
     ctx.rotate(r)
     ctx.fillStyle = '#ffffff'
-    ctx.strokeStyle = ACCENT
+    ctx.strokeStyle = accent
     ctx.fillRect(-half, -half, CROP_HANDLE_SIZE, CROP_HANDLE_SIZE)
     ctx.strokeRect(-half, -half, CROP_HANDLE_SIZE, CROP_HANDLE_SIZE)
     ctx.restore()

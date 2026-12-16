@@ -2,6 +2,15 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import './styles.css'
+import './styles/themes/switcher.css'
+import './styles/themes/light-table.css'
+import './styles/themes/darkroom.css'
+import './styles/themes/drafting.css'
+import './styles/themes/folio.css'
+import { applyStudioThemeToDom, studioTheme } from './persistence/themeStore.ts'
+
+// Before the first paint, so a chosen theme never flashes the default one.
+applyStudioThemeToDom(studioTheme.get())
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

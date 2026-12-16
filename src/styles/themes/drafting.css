@@ -1,0 +1,710 @@
+/* Studio theme: Drafting (data-studio-theme="drafting").
+   A celadon cutting mat on a drafting desk. Tool strips and panels are cotton-vellum plates with a
+   crisp edge and an offset-plate shadow; ink is sumi-pine; the accent is deep pine-teal. Corners are
+   architectural (3px panels, 2px controls), colour chips are squared, and a selected row carries a
+   left-edge registration mark. Monospace is kept to quantitative readouts and item codes.
+
+   Every rule here is scoped under :root[data-studio-theme='drafting']. The board's own background and
+   pattern are the board's saved style (set by JS); this file never paints the workspace. Paper padding
+   (PAPER_PAD_X_EM / PAPER_PAD_Y_EM) and .yuriful-prose geometry are untouched. */
+
+/* ---- tokens ---- */
+:root[data-studio-theme='drafting'] {
+  color-scheme: light;
+
+  --bg: #ebf0ec;
+  --surface: #f6f8f6;
+  --text: #18231e;
+  --muted: #55665d;
+  --border: #cdd7d0;
+  --border-strong: #aebfb4;
+  --accent: #1d6b5a;
+  --accent-strong: #145244;
+  --accent-soft: #ddf0ea;
+  --danger: #b53a2e;
+  --ok: #1f7a56;
+  --warn: #9f6a16;
+  --radius: 3px;
+  --shadow: 0 2px 0 rgba(24, 35, 30, 0.08), 0 4px 10px -2px rgba(24, 35, 30, 0.07);
+  --header-h: 46px;
+  --font: 'Segoe UI Variable', 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+
+  --paper-fill: #fafbf8;
+  --paper-fill-dark: #212b26;
+  --paper-edge: 0 0 0 1px rgb(24 35 30 / 0.14);
+  --paper-shadow: 0 2px 0 rgb(24 35 30 / 0.07), 0 6px 12px -8px rgb(24 35 30 / 0.18);
+  --paper-radius: 1px;
+
+  /* Drafting's own values, used only in this file. */
+  --drafting-mat: #e7ece8;
+  --drafting-mat-line: #d1dbd4;
+  --drafting-plate-edge: #b8c7be;
+  --drafting-rule: #bccac1;
+  --drafting-ctl-radius: 2px;
+  --drafting-ink-soft: #2e3d35;
+  --drafting-disabled: #9aa89f;
+  --drafting-warn-ink: #87590f;
+  --drafting-hover-wash: rgba(29, 107, 90, 0.06);
+  --drafting-shadow-pop: 0 2px 0 rgba(24, 35, 30, 0.09), 0 14px 30px -12px rgba(24, 35, 30, 0.26);
+  --drafting-shadow-sheet: 0 3px 0 rgba(24, 35, 30, 0.1), 0 24px 60px -20px rgba(24, 35, 30, 0.34);
+  --drafting-mono: 'Cascadia Code', 'JetBrains Mono', 'Consolas', ui-monospace, monospace;
+  /* Proposed changes (an agent's markup): a violet pencil, kept apart from the owner's teal. */
+  --drafting-markup: #6a4c93;
+  --drafting-markup-wash: rgba(106, 76, 147, 0.06);
+  --drafting-stale: #66766d;
+
+  font-family: var(--font);
+}
+
+:root[data-studio-theme='drafting'] body {
+  background: var(--drafting-mat);
+}
+
+/* ---- header: a slim precision strip ---- */
+@media (max-width: 1024px) {
+  :root[data-studio-theme='drafting'] .app:has(.inbox-toggle) {
+    --header-h: 76px;
+  }
+}
+:root[data-studio-theme='drafting'] .header {
+  border-bottom: 1px solid var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .wordmark {
+  font-weight: 650;
+  letter-spacing: -0.005em;
+}
+:root[data-studio-theme='drafting'] .title-input {
+  height: 30px;
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .title-input:hover:not(:disabled) {
+  border-color: transparent transparent var(--border-strong);
+}
+:root[data-studio-theme='drafting'] .title-input:focus {
+  border-color: transparent transparent var(--accent);
+  box-shadow: 0 1px 0 var(--accent);
+  background: #fbfcfb;
+}
+:root[data-studio-theme='drafting'] .board-menu-button {
+  border-radius: var(--drafting-ctl-radius);
+  color: #33443b;
+}
+:root[data-studio-theme='drafting'] .board-menu-button.on {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .board-menu-dot {
+  border-radius: 1px;
+  background: var(--drafting-markup);
+}
+
+/* ---- popover plates: menus, panels, toasts ---- */
+:root[data-studio-theme='drafting'] :is(
+    .board-menu-list,
+    .appearance-panel,
+    .board-row-menu,
+    .toast,
+    .floating
+  ) {
+  border-color: var(--drafting-plate-edge);
+}
+:root[data-studio-theme='drafting'] :is(.board-menu-list, .board-row-menu, .appearance-panel) {
+  box-shadow: var(--drafting-shadow-pop);
+}
+:root[data-studio-theme='drafting'] :is(.board-menu-list, .board-row-menu) [role='menuitem'] {
+  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+}
+:root[data-studio-theme='drafting'] :is(.board-menu-list, .board-row-menu) [role='menuitem']:focus {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent-strong);
+}
+/* The board you are on: a registration mark, no fill. */
+:root[data-studio-theme='drafting'] .board-menu-list .board-menu-board.here {
+  box-shadow: inset 2px 0 0 var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .board-menu-said {
+  color: var(--drafting-ink-soft);
+}
+:root[data-studio-theme='drafting'] .board-menu-why,
+:root[data-studio-theme='drafting'] .board-row-why {
+  color: var(--drafting-warn-ink);
+}
+:root[data-studio-theme='drafting'] .board-waiting {
+  border-radius: var(--drafting-ctl-radius);
+  background: var(--drafting-markup);
+}
+
+/* ---- controls: squared 2px ---- */
+:root[data-studio-theme='drafting'] :is(
+    .text-btn,
+    .icon-btn,
+    .zoom-readout,
+    .choice-btn,
+    .danger-btn,
+    .primary-btn,
+    .secondary-btn,
+    .toast-close,
+    .layer-lock,
+    .board-row-more,
+    .number-input,
+    .text-input,
+    .board-search-field,
+    .board-row-field,
+    .board-list-new
+  ) {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] :is(.appearance-field input, .appearance-field select) {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .primary-btn:hover {
+  background: #0f4337;
+  border-color: #0f4337;
+}
+:root[data-studio-theme='drafting'] :is(.icon-btn, .choice-btn):disabled,
+:root[data-studio-theme='drafting'] .inbox-add:disabled {
+  color: var(--drafting-disabled);
+}
+:root[data-studio-theme='drafting'] .icon-btn[aria-pressed='true']:disabled {
+  color: var(--muted);
+}
+:root[data-studio-theme='drafting'] .danger-btn:hover:not(:disabled) {
+  background: #fbefed;
+  border-color: #e2b3ad;
+}
+:root[data-studio-theme='drafting'] .toast-error {
+  border-color: #e2b3ad;
+}
+:root[data-studio-theme='drafting'] :is(.number-input, .text-input):focus {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* ---- quantitative readouts and item codes: monospace ---- */
+:root[data-studio-theme='drafting'] :is(
+    .zoom-readout,
+    .number-input,
+    .layers-count,
+    .board-row-when,
+    .proposals-count
+  ) {
+  font-family: var(--drafting-mono);
+  font-variant-ligatures: none;
+}
+:root[data-studio-theme='drafting'] .zoom-readout {
+  font-size: 11.5px;
+}
+:root[data-studio-theme='drafting'] .number-input {
+  font-size: 12px;
+}
+:root[data-studio-theme='drafting'] .layers-count {
+  font-size: 11px;
+}
+:root[data-studio-theme='drafting'] .board-row-when {
+  font-size: 12px;
+}
+
+/* ---- tooltips ---- */
+:root[data-studio-theme='drafting'] [data-tip]::after {
+  border-radius: var(--drafting-ctl-radius);
+  background: #18231e;
+  color: #f6f8f6;
+}
+
+/* ---- agent status ---- */
+:root[data-studio-theme='drafting'] .agent-dot {
+  background: var(--accent);
+}
+@keyframes yuriful-drafting-agent-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(29, 107, 90, 0.55); transform: scale(1.5); }
+  100% { box-shadow: 0 0 0 9px rgba(29, 107, 90, 0); transform: scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-studio-theme='drafting'] .agent-dot.is-pulse {
+    animation-name: yuriful-drafting-agent-pulse;
+  }
+}
+
+/* ---- inspector: squared colour chips ---- */
+:root[data-studio-theme='drafting'] .swatch {
+  border-radius: 3px;
+  border-color: rgba(24, 35, 30, 0.24);
+}
+:root[data-studio-theme='drafting'] .divider {
+  background: var(--drafting-rule);
+}
+
+/* ---- layers: registration mark on the selected row ---- */
+:root[data-studio-theme='drafting'] .layers-list {
+  border-top-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .layer-row {
+  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+}
+:root[data-studio-theme='drafting'] .layer-row.is-selected {
+  box-shadow: inset 2px 0 0 var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .layer-row[data-insert]::after {
+  border-radius: 0;
+}
+:root[data-studio-theme='drafting'] .layer-frame {
+  border-radius: var(--drafting-ctl-radius);
+}
+
+/* ---- read-only and offer banners ---- */
+:root[data-studio-theme='drafting'] .readonly-banner {
+  border-color: #dcc690;
+  background: #fbf8ec;
+}
+:root[data-studio-theme='drafting'] .readonly-banner strong {
+  color: #7c5410;
+}
+:root[data-studio-theme='drafting'] .offer-banner {
+  border-color: var(--drafting-plate-edge);
+  background: var(--surface);
+}
+
+/* ---- canvas overlays: pending proposals, labels ---- */
+:root[data-studio-theme='drafting'] :is(.pending-line, .pending-wire) {
+  stroke: var(--drafting-markup);
+}
+:root[data-studio-theme='drafting'] .pending-cross {
+  stroke: var(--danger);
+}
+:root[data-studio-theme='drafting'] .pending-ghost {
+  border-color: var(--drafting-markup);
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .pending-card {
+  background: rgba(250, 251, 248, 0.86);
+  color: #18231e;
+}
+:root[data-studio-theme='drafting'] .pending-outline {
+  background: var(--drafting-markup-wash);
+}
+:root[data-studio-theme='drafting'] .pending-frame {
+  background: rgba(106, 76, 147, 0.05);
+  color: #573b7d;
+  font-family: var(--font);
+}
+:root[data-studio-theme='drafting'] .pending-mark {
+  border-radius: var(--drafting-ctl-radius);
+  background: var(--drafting-markup);
+  font-family: var(--font);
+}
+:root[data-studio-theme='drafting'] .pending-mark[data-state='out-of-date'] {
+  background: var(--drafting-stale);
+}
+:root[data-studio-theme='drafting'] .pending-mark[data-highlight] {
+  box-shadow: 0 0 0 3px #fafbf8, 0 0 0 5px var(--drafting-markup);
+}
+:root[data-studio-theme='drafting'] .label-pill {
+  border-color: rgba(246, 248, 246, 0.3);
+  border-radius: var(--drafting-ctl-radius);
+  background: #18231e;
+  color: #f6f8f6;
+  font-family: var(--drafting-mono);
+  font-variant-ligatures: none;
+}
+
+/* ---- canvas frames and links in text ---- */
+:root[data-studio-theme='drafting'] .scene-frame {
+  background: #fcfdfc;
+  box-shadow: 0 0 0 1px #c2cec6, 0 2px 0 rgba(24, 35, 30, 0.06);
+}
+:root[data-studio-theme='drafting'] .yuriful-prose .yp-link {
+  text-decoration-color: #2f8a74;
+}
+:root[data-studio-theme='drafting'] .yuriful-prose .yp-weblink {
+  text-decoration-color: color-mix(in srgb, #2f8a74 75%, currentColor);
+}
+:root[data-studio-theme='drafting'] ::highlight(yp-wiki) {
+  text-decoration-color: #2f8a74;
+}
+:root[data-studio-theme='drafting'] ::highlight(yp-wiki-missing) {
+  color: color-mix(in srgb, #7d8a83 80%, #1d6b5a);
+  text-decoration-color: color-mix(in srgb, #2f8a74 55%, transparent);
+}
+
+/* ---- the board list: a vellum sheet on the cutting mat ---- */
+:root[data-studio-theme='drafting'] .board-list-page {
+  background-color: var(--drafting-mat);
+  background-image:
+    linear-gradient(90deg, var(--drafting-mat-line) 1px, transparent 1px),
+    linear-gradient(var(--drafting-mat-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-attachment: local;
+}
+:root[data-studio-theme='drafting'] .board-list {
+  margin: 24px auto;
+  background: var(--surface);
+  border: 1px solid var(--drafting-plate-edge);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+@media (max-width: 680px) {
+  :root[data-studio-theme='drafting'] .board-list {
+    margin: 0 auto;
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+}
+:root[data-studio-theme='drafting'] :is(.board-row, .board-search-hits > li):hover {
+  background: var(--drafting-hover-wash);
+}
+:root[data-studio-theme='drafting'] .board-row.renaming:hover {
+  background: none;
+}
+:root[data-studio-theme='drafting'] .board-list-said {
+  background: var(--bg);
+  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+}
+:root[data-studio-theme='drafting'] :is(.board-list-empty, .board-bin-toggle, .board-bin-title) {
+  color: var(--drafting-ink-soft);
+}
+:root[data-studio-theme='drafting'] .board-row-field {
+  outline-color: var(--accent-soft);
+}
+:root[data-studio-theme='drafting'] .board-search-field:focus {
+  outline: 2px solid var(--accent-soft);
+}
+:root[data-studio-theme='drafting'] .board-search-line mark {
+  border-radius: 1px;
+  background: #f3e7a6;
+}
+:root[data-studio-theme='drafting'] .board-list-foot {
+  border-radius: var(--radius);
+  color: #f6f8f6;
+}
+:root[data-studio-theme='drafting'] .board-list-foot .board-list-link-btn {
+  color: #a8dccb;
+}
+:root[data-studio-theme='drafting'] .board-list-foot.refused {
+  color: var(--text);
+}
+
+/* ---- notes as files ---- */
+:root[data-studio-theme='drafting'] :is(.note-badge, .note-pill) {
+  border-radius: var(--drafting-ctl-radius);
+  color: var(--drafting-ink-soft);
+}
+:root[data-studio-theme='drafting'] :is(.note-badge, .note-pill)[data-kind='missing'] {
+  border-color: #dcc690;
+  background: #fbf6e6;
+  color: #6e4c0e;
+}
+:root[data-studio-theme='drafting'] :is(.note-badge, .note-pill)[data-kind='outside'] {
+  border-color: #a9d2c5;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .note-diff {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .note-diff-lines {
+  font-family: var(--drafting-mono);
+  font-variant-ligatures: none;
+}
+:root[data-studio-theme='drafting'] .note-diff-removed {
+  background: #f6e0dc;
+  text-decoration-color: rgba(181, 58, 46, 0.5);
+}
+:root[data-studio-theme='drafting'] .note-diff-added {
+  background: #dcefe5;
+}
+:root[data-studio-theme='drafting'] .note-picker-row {
+  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+}
+:root[data-studio-theme='drafting'] .note-picker-row:is(:hover:not(:disabled), :focus-visible) {
+  box-shadow: inset 2px 0 0 var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .note-picker-here {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .yp-changed-outside {
+  box-shadow: inset 2px 0 0 var(--accent-strong);
+  background: rgba(29, 107, 90, 0.08);
+}
+
+/* ---- proposals ---- */
+:root[data-studio-theme='drafting'] .proposals-count {
+  border-radius: var(--drafting-ctl-radius);
+  background: var(--drafting-markup);
+  font-size: 10.5px;
+}
+:root[data-studio-theme='drafting'] .proposals-head {
+  border-bottom-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .proposal-row {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .proposal-row-n {
+  border-radius: var(--drafting-ctl-radius);
+  background: var(--drafting-markup);
+}
+:root[data-studio-theme='drafting'] .proposal-row.is-stale .proposal-row-n {
+  background: var(--drafting-stale);
+}
+:root[data-studio-theme='drafting'] .proposal-words-text {
+  border-radius: 1px;
+}
+
+/* ---- links across the vault ---- */
+:root[data-studio-theme='drafting'] :is(.linked-entry, .linked-boards a, .wiki-choice-board) {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .linked-boards {
+  border-left-color: var(--drafting-rule);
+}
+
+/* ---- annotations (src/ui/annotations.css) ---- */
+:root[data-studio-theme='drafting'] .pin-marker {
+  border-color: #fafbf8;
+  border-radius: 3px;
+  color: #fafbf8;
+  box-shadow: 0 2px 0 rgba(24, 35, 30, 0.18), 0 2px 6px rgba(24, 35, 30, 0.3);
+}
+:root[data-studio-theme='drafting'] :is(.pin-picker > div, .annotation-error) {
+  color: #f6f8f6;
+}
+:root[data-studio-theme='drafting'] :is(.pin-picker button, .annotation-error .text-btn) {
+  color: #f6f8f6;
+}
+:root[data-studio-theme='drafting'] .pin-region polygon {
+  fill: rgba(29, 107, 90, 0.21);
+  stroke: #fafbf8;
+  filter: drop-shadow(0 0 2px rgba(24, 35, 30, 0.53));
+}
+:root[data-studio-theme='drafting'] .annotation-editor {
+  border-color: var(--drafting-plate-edge);
+  border-radius: var(--radius);
+  box-shadow: var(--drafting-shadow-sheet);
+}
+:root[data-studio-theme='drafting'] .annotation-editor::backdrop {
+  background: rgba(24, 35, 30, 0.16);
+}
+:root[data-studio-theme='drafting'] .annotation-editor textarea {
+  border-radius: var(--drafting-ctl-radius);
+  background: #fbfcfb;
+}
+:root[data-studio-theme='drafting'] .request-card {
+  border-color: #9fc9bb;
+  border-radius: var(--radius);
+}
+:root[data-studio-theme='drafting'] .request-top {
+  border-bottom: 1px solid #c4e3d8;
+}
+:root[data-studio-theme='drafting'] .request-grip {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .request-options button {
+  border-radius: var(--drafting-ctl-radius);
+}
+
+/* ---- frame navigation and board map (src/ui/frameNavigation.css) ---- */
+:root[data-studio-theme='drafting'] :is(.frame-nav-panel, .board-map-panel) {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--drafting-plate-edge);
+  border-radius: var(--radius);
+  box-shadow: var(--drafting-shadow-pop);
+}
+:root[data-studio-theme='drafting'] .frame-nav-input {
+  border-color: var(--border-strong);
+  border-radius: var(--drafting-ctl-radius);
+  background: #fbfcfb;
+  color: var(--text);
+}
+:root[data-studio-theme='drafting'] .frame-nav-result {
+  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+}
+:root[data-studio-theme='drafting'] .frame-nav-result:hover {
+  background: var(--bg);
+}
+:root[data-studio-theme='drafting'] .frame-nav-result[aria-selected='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .frame-nav-result small {
+  color: var(--muted);
+}
+:root[data-studio-theme='drafting'] .board-map > button {
+  background: var(--surface);
+  border-color: var(--drafting-plate-edge);
+}
+:root[data-studio-theme='drafting'] .board-map-surface {
+  border-radius: var(--drafting-ctl-radius);
+  background: var(--drafting-mat);
+}
+:root[data-studio-theme='drafting'] .board-map-frames span {
+  border-color: #7f9488;
+  background: #fcfdfc;
+}
+:root[data-studio-theme='drafting'] .board-map-frames button:is(:hover, :focus-visible) span {
+  background: #bfe3d7;
+}
+:root[data-studio-theme='drafting'] .board-map-viewport {
+  border-color: var(--accent);
+  background: rgba(29, 107, 90, 0.14);
+}
+:root[data-studio-theme='drafting'] .frame-tour-dialog {
+  border-color: var(--drafting-plate-edge);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--drafting-shadow-sheet);
+}
+:root[data-studio-theme='drafting'] .frame-tour-dialog::backdrop {
+  background: rgba(16, 26, 21, 0.72);
+}
+:root[data-studio-theme='drafting'] .frame-tour-stage {
+  background: var(--drafting-mat);
+}
+:root[data-studio-theme='drafting'] .frame-tour-stage img {
+  box-shadow: 0 0 0 1px rgba(24, 35, 30, 0.12), 0 3px 0 rgba(24, 35, 30, 0.1);
+}
+
+/* ---- image details (src/ui/imageDetails.css) ---- */
+:root[data-studio-theme='drafting'] .image-details-head {
+  border-bottom-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .image-details-colours {
+  border-radius: var(--drafting-ctl-radius);
+  box-shadow: inset 0 0 0 1px rgb(24 35 30 / 0.1);
+}
+:root[data-studio-theme='drafting'] .image-details-owner textarea {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .similar-bar,
+:root[data-studio-theme='drafting'] .similar-bar span {
+  border-radius: 0;
+}
+:root[data-studio-theme='drafting'] .similar-match {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .similar-match img {
+  border-radius: 1px;
+}
+
+/* ---- inbox (src/ui/inbox.css) ---- */
+:root[data-studio-theme='drafting'] .inbox {
+  border-color: var(--drafting-plate-edge);
+}
+:root[data-studio-theme='drafting'] .inbox.is-file-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
+}
+/* The inbox board is a view of the mat, so it gets the mat's grid. */
+:root[data-studio-theme='drafting'] .inbox-board {
+  background-color: var(--drafting-mat);
+  background-image:
+    linear-gradient(90deg, var(--drafting-mat-line) 1px, transparent 1px),
+    linear-gradient(var(--drafting-mat-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+:root[data-studio-theme='drafting'] :is(.inbox-capture, .inbox-recovery) {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .inbox-group.is-frame {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .inbox-board .inbox-group.is-frame {
+  border-color: var(--drafting-plate-edge);
+}
+:root[data-studio-theme='drafting'] .inbox-card {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .inbox-card:is(:hover, :focus-within) {
+  box-shadow: 0 0 0 1px var(--border-strong), 0 2px 0 rgba(24, 35, 30, 0.08);
+}
+:root[data-studio-theme='drafting'] .inbox-card.is-words {
+  box-shadow: var(--paper-edge), var(--paper-shadow);
+}
+:root[data-studio-theme='drafting'] .inbox-card.is-words:is(:hover, :focus-within) {
+  box-shadow: 0 0 0 1px var(--border-strong), var(--paper-shadow);
+}
+:root[data-studio-theme='drafting'] .inbox-picture {
+  background: #e2e8e3;
+}
+/* ---- versions (src/ui/versions.css) ---- */
+:root[data-studio-theme='drafting'] .versions {
+  border-color: var(--drafting-plate-edge);
+  border-radius: var(--radius);
+  box-shadow: var(--drafting-shadow-sheet);
+}
+:root[data-studio-theme='drafting'] .versions::backdrop {
+  background: rgba(16, 26, 21, 0.45);
+}
+:root[data-studio-theme='drafting'] .versions-switch {
+  border-radius: var(--radius);
+  background: var(--drafting-mat);
+}
+:root[data-studio-theme='drafting'] .versions-switch button {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .versions-switch button[aria-pressed='true'] {
+  box-shadow: 0 0 0 1px var(--border), 0 1px 0 rgba(24, 35, 30, 0.1);
+}
+:root[data-studio-theme='drafting'] :is(.versions select, .versions-zoom button, .versions-request textarea) {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .version-pane {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] :is(.version-sheet, .versions-empty) {
+  background: var(--drafting-mat);
+}
+:root[data-studio-theme='drafting'] .version-drawing {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .versions-strip button {
+  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+}
+:root[data-studio-theme='drafting'] .versions-strip button[aria-pressed='true'] {
+  box-shadow: inset 2px 0 0 var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .versions-strip .version-sheet {
+  border-color: rgba(24, 35, 30, 0.08);
+  border-radius: 1px;
+}
+
+/* ---- theme switcher ---- */
+:root[data-studio-theme='drafting'] .theme-switcher-btn {
+  border-radius: var(--drafting-ctl-radius);
+}
+:root[data-studio-theme='drafting'] .theme-switcher-btn:is([aria-expanded='true'], .on) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .theme-switcher-panel {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--drafting-plate-edge);
+  border-radius: var(--radius);
+  box-shadow: var(--drafting-shadow-pop);
+}
+:root[data-studio-theme='drafting'] .theme-panel-head {
+  border-bottom-color: var(--drafting-rule);
+}
+:root[data-studio-theme='drafting'] .theme-step-btn {
+  border-radius: var(--drafting-ctl-radius);
+  color: var(--text);
+}
+:root[data-studio-theme='drafting'] .theme-step-btn:hover:not(:disabled) {
+  background: var(--bg);
+}
+:root[data-studio-theme='drafting'] .theme-option {
+  border-radius: 0 var(--drafting-ctl-radius) var(--drafting-ctl-radius) 0;
+  color: var(--text);
+}
+:root[data-studio-theme='drafting'] .theme-option:hover {
+  background: var(--bg);
+}
+:root[data-studio-theme='drafting'] .theme-option[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: inset 2px 0 0 var(--accent-strong);
+}
+:root[data-studio-theme='drafting'] .theme-swatch {
+  border-radius: var(--drafting-ctl-radius);
+  box-shadow: inset 0 0 0 1px rgba(24, 35, 30, 0.16);
+}

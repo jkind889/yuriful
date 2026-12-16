@@ -39,6 +39,8 @@ export class FeedbackLayer {
   private readonly raised = new Map<FabricObject, FabricObject['shadow']>()
   private drop: DropMarker | null = null
   captionSnap: CaptionSnapPreview | null = null
+  /** Ownership outlines and the drop marker: the studio theme's accent. */
+  private accent = ACCENT
 
   constructor(readonly edgePan: EdgePan) {}
 
@@ -121,6 +123,11 @@ export class FeedbackLayer {
     if (!same) this.outcome = outcome
   }
 
+  /** The colour previews are drawn in from the next frame on. */
+  setAccent(color: string) {
+    this.accent = color
+  }
+
   showDrop(point: Point, frames: readonly FrameRecord[]) {
     this.drop = { point, frameId: ownerAfterManipulation(undefined, point, frames, NO_FRAMES) }
   }
@@ -158,7 +165,7 @@ export class FeedbackLayer {
     const { gaining, losing } = this.outcome
     if (!gaining.length && !losing.length && !this.carried.length && !this.drop && !this.captionSnap) return
     ctx.save()
-    ctx.strokeStyle = ACCENT
+    ctx.strokeStyle = this.accent
     for (const obj of objects) {
       const id = idOf(obj)
       if (id === undefined) continue
@@ -201,10 +208,10 @@ export class FeedbackLayer {
       ctx.stroke()
       ctx.beginPath()
       ctx.arc(x, y, 2.5, 0, Math.PI * 2)
-      ctx.fillStyle = ACCENT
+      ctx.fillStyle = this.accent
       ctx.fill()
     }
-    if (this.captionSnap) drawCaptionSnap(ctx, this.captionSnap, (point) => bounds(point, viewport))
+    if (this.captionSnap) drawCaptionSnap(ctx, this.captionSnap, (point) => bounds(point, viewport), this.accent)
     ctx.restore()
   }
 }
