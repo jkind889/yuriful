@@ -28,6 +28,7 @@ import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures, type PinPicture } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
 import { agentInbox } from './agentInbox.ts'
+import type { MacImage } from './macImages.ts'
 import { agentRequest } from './agentRequests.ts'
 import { liveContext, livePicture } from './liveReading.ts'
 import type { LiveAnswer } from './liveReading.ts'
@@ -86,6 +87,7 @@ export interface ToolResult {
 /** Who calls a tool: the agent's client, named so that open tabs' headers can say so (V1), and the run of its session (Slice 7, A33). */
 export interface CallContext {
   remote?: boolean
+  uploads?: ReadonlyMap<string, MacImage>
   agent?: string
   /** The id of the agent's session, which every proposal it makes carries; each call is a run of its own when absent. */
   run?: string
@@ -484,22 +486,30 @@ export const TOOLS: readonly Tool[] = SPECS.map((spec) => ({
 }))
 
 /** A remote client cannot supply paths on the host. Enforced at the file readers too. */
-export function remoteTools(): Tool[] {
+export function remoteTools(mac = false): Tool[] {
   const tools = structuredClone([...TOOLS])
   for (const tool of tools) {
     const fields = tool.inputSchema.properties
     if (fields.changes) {
-      fields.changes.description = fields.changes.description.replace(localImage, '')
-      tool.description = tool.description.replace(localProposal, 'For new pictures use capture with a public URL, then propose_capture.')
+      fields.changes.description = fields.changes.description.replace(localImage, mac ? localImage.replace('a path to an image on this computer', 'an absolute Mac image path') : '')
+      tool.description = tool.description.replace(localProposal, mac ? 'Use absolute Mac paths for image files.' : 'For new pictures use capture with a public URL, then propose_capture.')
+      if (mac) tool.description += ' Send up to 32 MB of images per call.'
     }
     if (fields.outline) {
-      fields.outline.description = fields.outline.description.replace(localOutline, 'a public web address')
-      tool.description = tool.description.replace(localOutline, 'a public web address')
+      const source = mac ? 'a public web address or an attached Mac image (use ![description](mac-1) for the first file in images, mac-2 for the second)' : 'a public web address'
+      fields.outline.description = fields.outline.description.replace(localOutline, source)
+      tool.description = tool.description.replace(localOutline, source)
+      if (mac) fields.images = { type: 'array', items: { type: 'string' }, description: 'Absolute Mac image paths in order. Use mac-1, mac-2, etc. in the outline. Up to 32 MB total.' }
     }
     if (tool.name === 'claim_images') {
       tool.description = tool.description.replace(localClaim, 'Each comes with its board, item and asset. Use read_picture with the board open.')
     }
     if (tool.name === 'capture') {
+      if (mac) {
+        fields.image!.description = 'Absolute path to an image on this Mac, up to 32 MB. Give exactly one of text, url or image.'
+        tool.description = tool.description.replace('a picture file', 'a picture file on this Mac')
+        continue
+      }
       delete fields.image
       tool.description = 'Save words or a public web address to the inbox. Give exactly one of text or url. ' + CONTENT_IN_DESCRIPTION
       for (const field of Object.values(fields)) field.description = field.description.replace('text, url or image', 'text or url')
@@ -555,7 +565,7 @@ export async function callTool(folder: string, name: string, args?: unknown, con
   if (!spec) return wrapped(`Yuriful has no tool named “${name}”; its tools are ${TOOL_NAMES}.`, true)
   const given = argumentsOf(spec, args)
   if (typeof given === 'string') {
-    if (context.remote && name === 'capture') return wrapped('Remote capture needs one nonempty string, either “text” or “url”.', true)
+    if (context.remote && !context.uploads?.size && name === 'capture') return wrapped('Remote capture needs one nonempty string, either “text” or “url”.', true)
     return wrapped(given, true)
   }
   if (spec.live || spec.proposal) {

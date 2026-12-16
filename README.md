@@ -594,9 +594,13 @@ Changes save to the same boards, notes and history on the main computer. Keep it
 
 The Mac editor leaves agent access off by default. To enable it, create a private key on the Mac using 32 random bytes encoded as 64 lowercase hex characters. Keep it in the client's secret store. Set `YURIFUL_MCP_TOKEN_SHA256` for the `macs` process to the SHA-256 hex digest of those 64 characters without a newline. Restart that command. The client connects to the printed **/mcp** address over Streamable HTTP with an `Authorization` header containing `Bearer ` followed by the key. Each request needs both an allowed Mac and the key. Clear the variable and restart the command to turn it off.
 
-For a client that launches local commands, [macAgent.mjs](server/macAgent.mjs) works with Node 22 or later. Save the key privately at `~/Library/Application Support/Yuriful/agent.key` with permissions `0600`. Run `node /path/to/macAgent.mjs computer.tailnet.ts.net` using the host name from the editor link. No copy of the boards is needed. Reconnect after 30 minutes of inactivity. If a call is interrupted, check the result before sending it again.
+For a client that launches local commands, [macAgent.mjs](server/macAgent.mjs) works with Node 22 or later. Save the key privately at `~/Library/Application Support/Yuriful/agent.key` with permissions `0600`. Run `node /path/to/macAgent.mjs computer.tailnet.ts.net` using the host name from the editor link. No copy of the boards is needed. After 30 idle minutes or a host restart, the Mac client automatically opens a new session on the next call. If the connection drops during a write, check the result before asking again. The client never automatically repeats a write that might have gone through.
 
-An agent can see the active tab's selection, read boards, make proposals and use the usual writing tools, including creating boards and updating untouched agent items on closed boards. Only enable this for agents you trust. For pictures, use public web addresses or upload local files through the editor. Remote tools cannot import a file by its path on either computer.
+An agent can see the active tab's selection, read boards, make proposals and use the usual writing tools, including creating boards and updating untouched agent items on closed boards. Only enable this for agents you trust. The Mac client can send pictures it can read on your Mac to the host. Give it regular image files, up to 100 pictures and 32 MB total per call. It sends the names and bytes, keeping the folders private. The host checks each picture again.
+
+- Ask the agent to save a Mac image to the Inbox with `capture`. Give `image` as an absolute Mac path.
+- To place a picture on an existing board, use the same path as `file` in an `add-image` change for `propose_changes` or `follow_up`.
+- For `create_board`, give `images` as a list of absolute Mac paths. Write `![First study](mac-1)` on its own line in the outline, then `![Second study](mac-2)` for the second picture. A path written only in Markdown never triggers a Mac file read. Public image URLs still work.
 
 ### Find pictures by description or resemblance
 

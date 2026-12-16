@@ -30,6 +30,7 @@ import { AGENT_HEADER, NEW_BOARD } from '../src/persistence/vaultApi.ts'
 import { listNames } from './files.ts'
 import { imageInfo } from './imageInfo.ts'
 import type { ImageInfo } from './imageInfo.ts'
+import type { MacImage } from './macImages.ts'
 import { headerAgent } from './liveReading.ts'
 import type { LiveAnswer } from './liveReading.ts'
 import { findRunningVault } from './local.ts'
@@ -42,6 +43,7 @@ export interface Proposer {
   agent?: string
   run?: string
   remote?: boolean
+  uploads?: ReadonlyMap<string, MacImage>
 }
 
 const notRunning = (folder: string) => new Refusal(`Yuriful is not running on ${path.basename(folder)}. Start it to propose changes.`)
@@ -106,13 +108,14 @@ export function ask(running: { port: number; token: string }, method: string, ro
 
 interface LocalImage {
   file: string
+  name?: string
   bytes: Buffer
   info: ImageInfo
 }
 
 /** An image upload's body: a line of JSON saying what it is, then its bytes (`PUT /api/assets/<id>`). */
 export const uploadBody = (image: LocalImage, id: string, source?: string, agentDescription?: string): Buffer =>
-  Buffer.concat([Buffer.from(`${JSON.stringify({ name: path.basename(image.file), type: image.info.type, source, agentDescription, base: null, ids: [id] })}\n`, 'utf8'), image.bytes])
+  Buffer.concat([Buffer.from(`${JSON.stringify({ name: image.name ?? path.basename(image.file), type: image.info.type, source, agentDescription, base: null, ids: [id] })}\n`, 'utf8'), image.bytes])
 
 /** A number of bytes in words: `512 bytes`, `16 KB`, `512 MB`. */
 function bytesWords(n: number): string {
@@ -122,11 +125,17 @@ function bytesWords(n: number): string {
 }
 
 /** Every image file the changes name, read once: the ones the editor can import, and a sentence for each that cannot be added. */
-export function readImages(changes: readonly unknown[]): { good: LocalImage[]; refused: Map<string, string> } {
+export function readImages(changes: readonly unknown[], who: Proposer = {}): { good: LocalImage[]; refused: Map<string, string> } {
   const files = [...new Set(changes.flatMap((c) => (isObj(c) && c.kind === 'add-image' && typeof c.file === 'string' && c.file !== '' ? [c.file] : [])))]
   const good: LocalImage[] = []
   const refused = new Map<string, string>()
   for (const file of files) {
+    if (who.remote) {
+      const upload = who.uploads?.get(file)
+      if (!upload) throw new Refusal('Remote proposals require an attached image. Use the Mac client to import a file.')
+      good.push({ file, ...upload })
+      continue
+    }
     let bytes: Buffer
     try {
       bytes = fs.readFileSync(path.resolve(file))
@@ -167,10 +176,7 @@ async function propose(folder: string, given: { board: string; reason: string; c
   if (!running) throw notRunning(folder)
 
   // T23: every image is read and judged first, and the whole draft checked, before anything is uploaded.
-  if (who.remote && given.changes.some(c => isObj(c) && c.kind === 'add-image')) {
-    throw new Refusal('Remote proposals cannot open image files. Capture a public image URL and use propose_capture.')
-  }
-  const { good, refused } = readImages(given.changes)
+  const { good, refused } = readImages(given.changes, who)
   const standIns = (over: ReadonlyMap<string, string> = new Map()) =>
     new Map<string, DraftImage>([
       ...good.map((g): [string, DraftImage] => [g.file, over.has(g.file) ? { refusal: over.get(g.file)! } : { asset: 'not-stored-yet', width: g.info.width, height: g.info.height }]),

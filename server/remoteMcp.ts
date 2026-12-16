@@ -22,7 +22,8 @@ export function createRemoteMcp(folder: string, digest: string) {
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => id,
       enableJsonResponse: true,
-      maxRequestBodySize: 4 * 1024 * 1024,
+      // 32 MiB of pictures after base64 expansion, plus the outline and JSON.
+      maxRequestBodySize: 48 * 1024 * 1024,
     })
     const timer = setTimeout(() => void server.close(), idleMs).unref()
     transport.onclose = () => {
@@ -49,7 +50,11 @@ export function createRemoteMcp(folder: string, digest: string) {
     const id = req.headers['mcp-session-id']
     if (id !== undefined) {
       const session = typeof id === 'string' && sessions.get(id)
-      if (!session || !session.transport.sessionId) return refuse(404)
+      if (!session || !session.transport.sessionId) {
+        // Only this pre-dispatch refusal is safe for the Mac to retry, even on writes.
+        res.setHeader('X-Yuriful-Session', 'expired')
+        return refuse(404)
+      }
       session.timer.refresh()
       await session.transport.handleRequest(req, res)
       return

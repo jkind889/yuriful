@@ -11,6 +11,7 @@ import type * as StdioModule from '@modelcontextprotocol/sdk/server/stdio.js'
 import type * as TypesModule from '@modelcontextprotocol/sdk/types.js'
 import { newId } from '../src/model/id.ts'
 import { startAgentLink } from './liveReading.ts'
+import { macImages } from './macImages.ts'
 import { TOOLS, callTool, remoteTools } from './readingTools.ts'
 
 export interface Streams {
@@ -31,7 +32,6 @@ export function toolSession(folder: string, remote: boolean) {
   const { version } = require('../package.json') as { version: string }
 
   const server = new Server({ name: 'yuriful', version }, { capabilities: { tools: {} } })
-  const tools = remote ? remoteTools() : TOOLS
 
   let agent: string | undefined
   // A33: every proposal of this session carries one run.
@@ -44,9 +44,13 @@ export function toolSession(folder: string, remote: boolean) {
   server.onclose = () => link?.close()
 
   const answering = new Set<Promise<unknown>>()
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map((t) => ({ ...t, inputSchema: { ...t.inputSchema } })) }))
+  server.setRequestHandler(ListToolsRequestSchema, request => {
+    const tools = remote ? remoteTools(request.params?._meta?.['yuriful/mac'] === true) : TOOLS
+    return { tools: tools.map((t) => ({ ...t, inputSchema: { ...t.inputSchema } })) }
+  })
   server.setRequestHandler(CallToolRequestSchema, (request) => {
-    const call = callTool(folder, request.params.name, request.params.arguments, { agent: agent ?? 'Agent', run, ...(remote && { remote }) }).then(({ text, isError, image, pins }) => ({
+    const uploads = remote ? macImages(request.params._meta?.['yuriful/images']) : undefined
+    const call = callTool(folder, request.params.name, request.params.arguments, { agent: agent ?? 'Agent', run, ...(remote && { remote, uploads }) }).then(({ text, isError, image, pins }) => ({
       content: [{ type: 'text' as const, text }, ...(image ? [{ type: 'image' as const, data: image.data, mimeType: image.mimeType }] : []),
         ...(pins ?? []).flatMap(pin => [
           { type: 'text' as const, text: (pin.outside ? 'Outside crop: ' : 'Pin: ') + pin.words },
