@@ -49,7 +49,7 @@ export default function App() {
   const proposalsButton = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   const state = useEditorState(editor)
-  const activeTheme = studioThemeById(useSyncExternalStore(studioTheme.subscribe, studioTheme.get))
+  const activeTheme = studioThemeById(useSyncExternalStore(studioTheme.subscribe, studioTheme.get).resolved)
   // Whether the backdrop on screen is dark: the board's own appearance wins over the theme's canvas.
   const canvasDark = isDarkHexColor(state?.appearance.style?.background ?? activeTheme.canvas.background)
   useEffect(() => {

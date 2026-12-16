@@ -9,8 +9,8 @@ import { FrameIcon, HandIcon, ImageIcon, NoteIcon, SelectIcon, TextIcon, WireIco
 export function Toolbar({ editor, state, onAddImage }: { editor: Editor; state: EditorState; onAddImage: () => void }) {
   const hand = state.tool === 'hand'
   const locked = boardLocked(state) // read-only boards, and one being copied into, can only be panned and zoomed
-  const themeId = useSyncExternalStore(studioTheme.subscribe, studioTheme.get)
-  const orientation = isHorizontalDockTheme(themeId) ? 'horizontal' : 'vertical'
+  const { resolved } = useSyncExternalStore(studioTheme.subscribe, studioTheme.get)
+  const orientation = isHorizontalDockTheme(resolved) ? 'horizontal' : 'vertical'
   return (
     <div className="floating toolbar" role="toolbar" aria-label="Tools" aria-orientation={orientation}>
       <IconButton

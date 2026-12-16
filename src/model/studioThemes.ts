@@ -1,11 +1,16 @@
 import { DEFAULT_BOARD_STYLE } from './appearance.ts'
 import type { BoardStyle } from './appearance.ts'
 
-export type StudioThemeId = 'default' | 'darkroom' | 'nocturne' | 'studio-dock' | 'drafting' | 'folio'
+/** A choice in the Theme switcher. Studio is one choice with a light face and a dark face. */
+export type StudioThemeId = 'studio' | 'darkroom' | 'drafting' | 'folio' | 'default'
+/** How Studio picks its face: the system's preference, or always light or dark. */
+export type StudioColorMode = 'system' | 'light' | 'dark'
+/** The look actually on screen: Studio's light face (`studio-dock`) or dark face (`nocturne`), or another theme. */
+export type ResolvedStudioThemeId = 'studio-dock' | 'nocturne' | 'darkroom' | 'drafting' | 'folio' | 'default'
 
 /** The look of the app around a board: its chrome, its accent and, where a board keeps the default appearance, its canvas. */
 export interface StudioTheme {
-  readonly id: StudioThemeId
+  readonly id: ResolvedStudioThemeId
   readonly name: string
   /** Canvas background, chrome surface and accent, as shown in the switcher. */
   readonly swatches: readonly [string, string, string]
@@ -21,22 +26,37 @@ export interface StudioTheme {
   readonly frameLabel: string
 }
 
-export const DEFAULT_STUDIO_THEME_ID: StudioThemeId = 'default'
+export const DEFAULT_STUDIO_THEME_ID: StudioThemeId = 'studio'
+export const DEFAULT_STUDIO_COLOR_MODE: StudioColorMode = 'system'
 
 const THEMES: StudioTheme[] = [
   {
-    id: 'default',
-    name: 'Current',
-    swatches: ['#f1f3f8', '#ffffff', '#6c7bf2'],
-    canvas: DEFAULT_BOARD_STYLE,
-    accent: '#6c7bf2',
-    selectionFill: 'rgba(108, 123, 242, 0.08)',
-    wireColor: '#5c667a',
-    wireHoverColor: '#3d475c',
-    wireHalo: 'rgba(108, 123, 242, 0.18)',
-    portStroke: '#9aa3b5',
-    frameOutline: '#c2c8d6',
-    frameLabel: '#667086',
+    id: 'studio-dock',
+    name: 'Studio Light',
+    swatches: ['#eceef2', '#ffffff', '#1e4db7'],
+    canvas: { background: '#eceef2', pattern: 'dots', patternColor: '#cfd5df' },
+    accent: '#1e4db7',
+    selectionFill: 'rgba(30, 77, 183, 0.09)',
+    wireColor: '#5a6475',
+    wireHoverColor: '#242f40',
+    wireHalo: 'rgba(30, 77, 183, 0.18)',
+    portStroke: '#8d98a8',
+    frameOutline: '#c6cdd9',
+    frameLabel: '#596373',
+  },
+  {
+    id: 'nocturne',
+    name: 'Studio Dark',
+    swatches: ['#13161a', '#232830', '#e2b055'],
+    canvas: { background: '#13161a', pattern: 'dots', patternColor: '#262c35' },
+    accent: '#e2b055',
+    selectionFill: 'rgba(226, 176, 85, 0.15)',
+    wireColor: '#8a94a3',
+    wireHoverColor: '#dce3ee',
+    wireHalo: 'rgba(226, 176, 85, 0.24)',
+    portStroke: '#5f6978',
+    frameOutline: '#3a414d',
+    frameLabel: '#b8c2d0',
   },
   {
     id: 'darkroom',
@@ -51,34 +71,6 @@ const THEMES: StudioTheme[] = [
     portStroke: '#636d7c',
     frameOutline: '#3c434f',
     frameLabel: '#b4becd',
-  },
-  {
-    id: 'nocturne',
-    name: 'Nocturne',
-    swatches: ['#13161a', '#232830', '#e2b055'],
-    canvas: { background: '#13161a', pattern: 'dots', patternColor: '#262c35' },
-    accent: '#e2b055',
-    selectionFill: 'rgba(226, 176, 85, 0.15)',
-    wireColor: '#8a94a3',
-    wireHoverColor: '#dce3ee',
-    wireHalo: 'rgba(226, 176, 85, 0.24)',
-    portStroke: '#5f6978',
-    frameOutline: '#3a414d',
-    frameLabel: '#b8c2d0',
-  },
-  {
-    id: 'studio-dock',
-    name: 'Studio Dock',
-    swatches: ['#eceef2', '#ffffff', '#1e4db7'],
-    canvas: { background: '#eceef2', pattern: 'dots', patternColor: '#cfd5df' },
-    accent: '#1e4db7',
-    selectionFill: 'rgba(30, 77, 183, 0.09)',
-    wireColor: '#5a6475',
-    wireHoverColor: '#242f40',
-    wireHalo: 'rgba(30, 77, 183, 0.18)',
-    portStroke: '#8d98a8',
-    frameOutline: '#c6cdd9',
-    frameLabel: '#596373',
   },
   {
     id: 'drafting',
@@ -108,28 +100,72 @@ const THEMES: StudioTheme[] = [
     frameOutline: '#ccc6ba',
     frameLabel: '#69625a',
   },
+  {
+    id: 'default',
+    name: 'Current',
+    swatches: ['#f1f3f8', '#ffffff', '#6c7bf2'],
+    canvas: DEFAULT_BOARD_STYLE,
+    accent: '#6c7bf2',
+    selectionFill: 'rgba(108, 123, 242, 0.08)',
+    wireColor: '#5c667a',
+    wireHoverColor: '#3d475c',
+    wireHalo: 'rgba(108, 123, 242, 0.18)',
+    portStroke: '#9aa3b5',
+    frameOutline: '#c2c8d6',
+    frameLabel: '#667086',
+  },
 ]
 
-export const STUDIO_THEMES: readonly StudioTheme[] = Object.freeze(
+/** Every look the app can show, Studio's two faces included. */
+export const RESOLVED_STUDIO_THEMES: readonly StudioTheme[] = Object.freeze(
   THEMES.map((theme): StudioTheme => Object.freeze({ ...theme, swatches: Object.freeze(theme.swatches), canvas: Object.freeze(theme.canvas) })),
 )
 
-const byId = new Map(STUDIO_THEMES.map((theme) => [theme.id, theme]))
+/** The switcher's choices, in order. */
+export const STUDIO_THEME_CHOICES: readonly { readonly id: StudioThemeId; readonly name: string }[] = Object.freeze(
+  [
+    { id: 'studio', name: 'Studio' },
+    { id: 'darkroom', name: 'Darkroom Pro' },
+    { id: 'drafting', name: 'Drafting' },
+    { id: 'folio', name: 'Folio' },
+    { id: 'default', name: 'Current' },
+  ].map((choice) => Object.freeze(choice as { id: StudioThemeId; name: string })),
+)
 
-/** Anything that is not a known theme id is the default theme. */
+const choiceIds = new Set<unknown>(STUDIO_THEME_CHOICES.map((choice) => choice.id))
+const byResolvedId = new Map<unknown, StudioTheme>(RESOLVED_STUDIO_THEMES.map((theme) => [theme.id, theme]))
+
+/**
+ * A stored or passed theme id as a switcher choice. Studio's two faces, once separate themes, read
+ * as Studio. Anything else that is not a choice is Studio too.
+ */
 export function parseStudioThemeId(raw: unknown): StudioThemeId {
-  return typeof raw === 'string' && byId.has(raw as StudioThemeId) ? (raw as StudioThemeId) : DEFAULT_STUDIO_THEME_ID
+  return choiceIds.has(raw) ? (raw as StudioThemeId) : DEFAULT_STUDIO_THEME_ID
 }
 
-export function studioThemeById(id: StudioThemeId): StudioTheme {
-  return byId.get(parseStudioThemeId(id))!
+/** Whether `raw` is one of the two ids Studio's faces were stored under before Studio existed. */
+export const isLegacyStudioFace = (raw: unknown): raw is 'studio-dock' | 'nocturne' => raw === 'studio-dock' || raw === 'nocturne'
+
+export function parseStudioColorMode(raw: unknown): StudioColorMode {
+  return raw === 'system' || raw === 'light' || raw === 'dark' ? raw : DEFAULT_STUDIO_COLOR_MODE
 }
 
-/** The theme `step` places along the list, wrapping at both ends. */
+/** The look on screen for a choice: Studio follows its mode, and the system's preference under `system`. */
+export function resolveStudioThemeId(id: StudioThemeId, mode: StudioColorMode, systemDark: boolean): ResolvedStudioThemeId {
+  if (id !== 'studio') return id
+  return mode === 'dark' || (mode === 'system' && systemDark) ? 'nocturne' : 'studio-dock'
+}
+
+/** The look of `resolved`. An id that is not known gets Studio's light face. */
+export function studioThemeById(resolved: ResolvedStudioThemeId): StudioTheme {
+  return byResolvedId.get(resolved) ?? byResolvedId.get('studio-dock')!
+}
+
+/** The choice `step` places along the switcher's list, wrapping at both ends. */
 export function nextStudioThemeId(id: StudioThemeId, step: 1 | -1 = 1): StudioThemeId {
-  const at = STUDIO_THEMES.findIndex((theme) => theme.id === parseStudioThemeId(id))
-  const n = STUDIO_THEMES.length
-  return STUDIO_THEMES[(at + step + n) % n]?.id ?? DEFAULT_STUDIO_THEME_ID
+  const at = STUDIO_THEME_CHOICES.findIndex((choice) => choice.id === parseStudioThemeId(id))
+  const n = STUDIO_THEME_CHOICES.length
+  return STUDIO_THEME_CHOICES[(at + step + n) % n]?.id ?? DEFAULT_STUDIO_THEME_ID
 }
 
 const channel = (byte: number) => {
@@ -145,10 +181,10 @@ export function isDarkHexColor(hex: string): boolean {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.28
 }
 
-/** Whether `id` displays the tool dock horizontally along the bottom edge. */
-export const isHorizontalDockTheme = (id: StudioThemeId): boolean => id === 'nocturne' || id === 'studio-dock'
+/** Whether `resolved` displays the tool dock horizontally along the bottom edge: both faces of Studio. */
+export const isHorizontalDockTheme = (resolved: ResolvedStudioThemeId): boolean => resolved === 'studio-dock' || resolved === 'nocturne'
 
-/** A theme whose own backdrop is dark (Darkroom Pro, Nocturne). */
+/** A theme whose own backdrop is dark (Darkroom Pro, Studio's dark face). */
 export const isDarkStudioTheme = (theme: StudioTheme): boolean => isDarkHexColor(theme.canvas.background)
 
 /** Frame outlines and names on a dark backdrop under a light theme. */

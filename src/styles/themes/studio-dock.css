@@ -10,7 +10,12 @@
 
    Materials: frosted white glass for everything that floats (blur on a backing layer, so a panel
    never becomes a stacking context that traps its tips), recessed grey wells for fields and
-   segmented tracks, and one solid cobalt for the tool in hand and the main action. */
+   segmented tracks, and one solid cobalt for the tool in hand and the main action.
+
+   Studio Light and Studio Dark (nocturne.css) are one app in two lights. Every size, offset, gap,
+   radius, breakpoint and type metric below is shared with nocturne.css, so switching between them
+   moves nothing: only colour, glass and shadow change. Change a geometry value in one file and
+   change it in the other. */
 
 /* ---- tokens ---- */
 :root[data-studio-theme='studio-dock'] {
@@ -29,7 +34,8 @@
   --radius: 10px;
   --shadow: 0 2px 6px rgba(20, 24, 32, 0.04), 0 10px 28px -8px rgba(20, 24, 32, 0.12);
   --header-h: 40px;
-  --font: 'Inter', 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  /* The same stack as Studio Dark: one face in both lights, so no label changes width. */
+  --font: 'Inter', 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
 
   /* Paper: a clean gallery sheet. The shadow reaches 12px past the sheet (16px is the limit). */
   --paper-fill: #fdfdfc;
@@ -50,6 +56,7 @@
   --sd-disabled: #8a93a1;
   --sd-warn-ink: #875610;
   --sd-ring: 0 0 0 3px rgba(30, 77, 183, 0.2);
+  --sd-chip-shadow: 0 1px 3px rgba(20, 24, 32, 0.12), inset 0 0 0 1px rgba(30, 77, 183, 0.3);
   --sd-capsule-shadow: 0 2px 6px rgba(20, 24, 32, 0.04), 0 10px 28px -8px rgba(20, 24, 32, 0.12);
   --sd-dock-shadow: 0 2px 6px rgba(20, 24, 32, 0.05), 0 14px 34px -8px rgba(20, 24, 32, 0.16);
   --sd-drawer-radius: 16px;
@@ -146,60 +153,59 @@
   color: var(--text);
 }
 
-/* A folder board's header carries the most. Between 1121px and 1260px it stays on one line, so the
-   capsules tighten and the status words give way first. */
-@media (max-width: 1260px) {
-  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) {
-    gap: 6px;
-    padding-inline: 0;
-  }
-  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) > .header-start {
-    padding-left: 11px;
-    padding-right: 3px;
-  }
-  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) > .save-area {
-    gap: 2px;
-    padding-left: 3px;
-    padding-right: 11px;
-  }
-  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) .wordmark {
-    margin-right: 4px;
-  }
-  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
-    max-width: min(8.5vw, 104px);
-  }
-}
-/* At 1120px and below it takes two compact floating rows: name beside the tools, status beneath. */
-@media (max-width: 1120px) {
+/* ---- narrow windows: two floating rows (shared with Studio Dark) ----
+   A folder board's header carries the most (with the Theme and Light/Dark keys), so at 1280px and
+   below it takes two rows: the tools and the name on the first, status and view options on the
+   second. Any canvas header does the same at 960px and below. The rows keep the full 40px capsule,
+   and the panels start under them at 110px (--sd-top below). */
+@media (max-width: 1280px) {
   :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) {
     grid-template-columns: max-content minmax(0, 1fr);
     row-gap: 6px;
-    padding-block: 0;
-  }
-  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) > :is(.header-start, .title-field, .save-area) {
-    min-height: 36px;
-    padding-block: 2px;
+    column-gap: 10px;
+    padding: 0;
   }
   :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) > .title-field {
+    grid-column: 2;
+    grid-row: 1;
     justify-self: center;
     width: min(100%, 320px);
   }
   :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) > .save-area {
     grid-column: 1 / -1;
+    grid-row: 2;
     justify-self: end;
+    max-width: 100%;
   }
   :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) .save-status {
     margin-left: 0;
-  }
-  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) .title-input {
-    height: 30px;
   }
   :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
     max-width: 144px;
   }
 }
+@media (max-width: 960px) {
+  :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .header {
+    grid-template-columns: max-content minmax(0, 1fr);
+    row-gap: 6px;
+    column-gap: 10px;
+  }
+  :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .header > .title-field {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: center;
+    width: min(100%, 320px);
+  }
+  :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .header > .save-area {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: end;
+    max-width: 100%;
+  }
+}
 
-/* The board list: the capsules float over the page, which starts below them. */
+/* The board list: the capsules float over the page, which starts below them. Its header has no
+   name field and never wraps, so the page starts at 72px at every width. */
 :root[data-studio-theme='studio-dock'] .board-list-page {
   padding-top: 72px;
   background: var(--bg);
@@ -216,7 +222,7 @@
 :root[data-studio-theme='studio-dock'] .overlays > .side-stack > :is(.inspector, .layers) {
   width: auto;
 }
-:root[data-studio-theme='studio-dock'] .readonly-banner {
+:root[data-studio-theme='studio-dock'] :is(.readonly-banner, .pin-picker > div, .annotation-error) {
   top: var(--sd-top);
 }
 :root[data-studio-theme='studio-dock'] .overlays > .proposals {
@@ -244,34 +250,47 @@
 :root[data-studio-theme='studio-dock'] .inbox-tray {
   left: var(--sd-gutter);
   top: var(--sd-top);
-  bottom: 112px;
+  bottom: 108px;
 }
 /* The inbox board covers the canvas under the capsules: its head starts below them. */
 :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .inbox-board .inbox-head {
   padding-top: calc(var(--sd-top) + 8px);
 }
+/* The note picker opens from the dock's Add note key: above the dock, centred on it. Auto margins,
+   not a transform, so it never becomes a stacking context. */
 :root[data-studio-theme='studio-dock'] .note-picker {
-  left: 50%;
+  left: 0;
+  right: 0;
   top: auto;
   bottom: 76px;
-  transform: translateX(-50%);
-  max-height: calc(100% - var(--sd-top) - 84px);
+  margin-inline: auto;
+  max-height: calc(100% - var(--sd-top) - 86px);
 }
-@media (max-width: 1120px) {
+/* Under a two-row header every panel starts lower. */
+@media (max-width: 1280px) {
   :root[data-studio-theme='studio-dock'] .app:has(.inbox-toggle) {
-    --sd-top: 102px;
+    --sd-top: 110px;
+  }
+}
+@media (max-width: 960px) {
+  :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) {
+    --sd-top: 110px;
   }
 }
 
 /* ================================================================================================
    The tool dock: one horizontal row at the bottom centre
    ================================================================================================ */
+/* Centred with auto margins, not a transform: a transform would make the dock a stacking context of
+   its own and change how its glass backing samples the board. */
 :root[data-studio-theme='studio-dock'] .toolbar {
-  left: 50%;
+  left: 0;
+  right: 0;
   top: auto;
   bottom: 16px;
   z-index: 7; /* its tips rise over the image details panel */
-  transform: translateX(-50%);
+  width: max-content;
+  margin-inline: auto;
   flex-direction: row;
   align-items: center;
   gap: 4px;
@@ -315,6 +334,16 @@
   bottom: calc(100% + 10px);
   transform: translateX(-50%);
 }
+@media (max-width: 820px) {
+  :root[data-studio-theme='studio-dock'] .toolbar {
+    padding: 5px 6px;
+  }
+  :root[data-studio-theme='studio-dock'] .toolbar .icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+}
 
 /* History and zoom: matching pills in the bottom corners */
 :root[data-studio-theme='studio-dock'] .controls {
@@ -334,7 +363,7 @@
 }
 :root[data-studio-theme='studio-dock'] .board-map {
   left: var(--sd-gutter);
-  bottom: 66px;
+  bottom: 68px;
 }
 :root[data-studio-theme='studio-dock'] .toast {
   bottom: 76px;
@@ -447,38 +476,40 @@
   box-shadow: var(--sd-ring);
 }
 
-:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel) *),
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *),
 :root[data-studio-theme='studio-dock'] .header .board-menu-button {
   border-color: transparent;
   border-radius: 999px;
   background: transparent;
   color: var(--sd-ink-2);
 }
-:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel) *) {
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
   height: 28px;
   padding-inline: 10px;
 }
-@media (max-width: 1260px) {
-  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel) *) {
-    padding-inline: 7px;
-  }
+/* A folder header carries the most keys: they sit a little closer at every width. */
+:root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
+  padding-inline: 8px;
+}
+:root[data-studio-theme='studio-dock'] .appearance-panel {
+  top: calc(100% + 12px);
 }
 :root[data-studio-theme='studio-dock'] .header .board-menu-button {
   width: 28px;
   height: 28px;
 }
-:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel) *):hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):hover:not(:disabled),
 :root[data-studio-theme='studio-dock'] .header .board-menu-button:hover:not(:disabled) {
   border-color: transparent;
   background: var(--sd-well);
   color: var(--text);
 }
-:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel) *):disabled {
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):disabled {
   background: transparent;
   color: var(--sd-disabled);
 }
-:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel) *):is([aria-expanded='true'], [aria-pressed='true'], .on),
-:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel) *):is([aria-expanded='true'], [aria-pressed='true'], .on):hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):is([aria-expanded='true'], [aria-pressed='true'], .on),
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):is([aria-expanded='true'], [aria-pressed='true'], .on):hover:not(:disabled),
 :root[data-studio-theme='studio-dock'] .header .board-menu-button.on,
 :root[data-studio-theme='studio-dock'] .header .board-menu-button.on:hover:not(:disabled) {
   border-color: transparent;
@@ -645,8 +676,10 @@
   color: var(--accent-strong);
 }
 :root[data-studio-theme='studio-dock'] .board-map > button {
+  height: 30px;
+  padding-inline: 14px;
   border: 1px solid var(--sd-edge);
-  border-radius: 12px;
+  border-radius: 999px;
   background: var(--sd-dock);
   box-shadow: var(--shadow);
   -webkit-backdrop-filter: var(--sd-blur);
@@ -736,7 +769,7 @@
 :root[data-studio-theme='studio-dock'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn)[aria-pressed='true']:hover:not(:disabled) {
   border-color: transparent;
   background: var(--sd-white);
-  box-shadow: 0 1px 3px rgba(20, 24, 32, 0.12), inset 0 0 0 1px rgba(30, 77, 183, 0.3);
+  box-shadow: var(--sd-chip-shadow);
   color: var(--accent-strong);
 }
 :root[data-studio-theme='studio-dock'] .inspector :is(.choice-row, .btn-group, .block-row) .icon-btn[aria-pressed='mixed'] {
@@ -866,7 +899,10 @@
 :root[data-studio-theme='studio-dock'] .layers-header {
   height: 38px;
   padding-left: 14px;
-  border-radius: var(--sd-drawer-radius);
+  border-radius: calc(var(--sd-drawer-radius) - 1px);
+}
+:root[data-studio-theme='studio-dock'] .proposals-list {
+  border-radius: 0 0 calc(var(--sd-drawer-radius) - 1px) calc(var(--sd-drawer-radius) - 1px);
 }
 :root[data-studio-theme='studio-dock'] .layers-header:hover {
   background: rgba(238, 240, 245, 0.7);
@@ -1242,7 +1278,7 @@
 /* ---- versions ---- */
 :root[data-studio-theme='studio-dock'] .versions {
   border-color: var(--sd-edge);
-  border-radius: 18px;
+  border-radius: var(--sd-drawer-radius);
   background: var(--surface);
   box-shadow: 0 2px 6px rgba(20, 24, 32, 0.06), 0 24px 60px -12px rgba(20, 24, 32, 0.28);
 }
@@ -1332,9 +1368,11 @@
   color: var(--sd-ink-2);
 }
 :root[data-studio-theme='studio-dock'] .board-search-field {
-  margin-bottom: 18px;
   background: var(--sd-white);
   border-color: var(--border);
+}
+:root[data-studio-theme='studio-dock'] .board-list-page .board-search-field {
+  margin-bottom: 18px;
 }
 
 /* The rows become cards: title at the top, time and actions along the foot. The whole card still
@@ -1367,6 +1405,7 @@
 }
 :root[data-studio-theme='studio-dock'] .board-row-name {
   grid-column: 1 / -1;
+  grid-row: 1;
   align-self: start;
   padding: 0;
 }
@@ -1391,6 +1430,7 @@
 }
 :root[data-studio-theme='studio-dock'] .board-row-when {
   grid-column: 1;
+  grid-row: 2;
   align-self: center;
   color: var(--muted);
   font-size: 12.5px;
@@ -1398,6 +1438,7 @@
 }
 :root[data-studio-theme='studio-dock'] .board-row-actions {
   grid-column: 2;
+  grid-row: 2;
   align-self: center;
 }
 :root[data-studio-theme='studio-dock'] .board-row-more {
@@ -1519,4 +1560,102 @@
 /* ---- focus ---- */
 :root[data-studio-theme='studio-dock'] :focus-visible {
   outline-color: var(--accent);
+}
+
+/* ================================================================================================
+   Light and Dark: the mode key in the header and its track in the Theme panel
+   (Last in the file on purpose: these tie with the header pill rules above and win by order.)
+   ================================================================================================ */
+:root[data-studio-theme='studio-dock'] .theme-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+/* A 28px round key, quiet like the other capsule keys until hovered. */
+:root[data-studio-theme='studio-dock'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sd-ink-2);
+}
+:root[data-studio-theme='studio-dock'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--sd-well);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:root[data-studio-theme='studio-dock'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:disabled {
+  color: var(--sd-disabled);
+}
+
+/* Auto, Light, Dark: a recessed track with a raised white chip, like the inspector's tracks. */
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sd-ink-2);
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:is([aria-pressed='true'], [aria-checked='true']),
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:is([aria-pressed='true'], [aria-checked='true']):hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--sd-white);
+  box-shadow: var(--sd-chip-shadow);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:disabled {
+  color: var(--sd-disabled);
+}
+/* The hairline between the Studio pair and the other themes */
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-divider {
+  flex: none;
+  height: 1px;
+  margin: 4px 4px;
+  border: 0;
+  background: var(--border);
+}
+
+/* A very narrow window: the board list keeps a gutter */
+@media (max-width: 640px) {
+  :root[data-studio-theme='studio-dock'] .board-list {
+    padding: 28px 16px 40px;
+  }
 }

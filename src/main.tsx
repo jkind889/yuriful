@@ -10,8 +10,8 @@ import './styles/themes/drafting.css'
 import './styles/themes/folio.css'
 import { applyStudioThemeToDom, studioTheme } from './persistence/themeStore.ts'
 
-// Before the first paint, so a chosen theme never flashes the default one.
-applyStudioThemeToDom(studioTheme.get())
+// Before the first paint, so a chosen theme never flashes another one.
+applyStudioThemeToDom(studioTheme.get().resolved)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

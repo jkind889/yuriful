@@ -18,7 +18,7 @@ export function AppearanceMenu({ editor, appearance, disabled }: { editor: Edito
   const wrapper = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
-  const themeCanvas = studioThemeById(useSyncExternalStore(studioTheme.subscribe, studioTheme.get)).canvas
+  const themeCanvas = studioThemeById(useSyncExternalStore(studioTheme.subscribe, studioTheme.get).resolved).canvas
   // The fields start from the backdrop on screen: the board's own, or the theme's.
   const style = appearance.style ?? themeCanvas
   const presets = appearance.presets ?? []

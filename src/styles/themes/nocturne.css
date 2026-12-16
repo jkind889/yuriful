@@ -18,7 +18,12 @@
    themselves. The dock is centred with auto margins, not a transform, for the same reason.
 
    Glass opacity is 0.90 wherever text sits on it (0.86 on the icon-only dock): over a lit white frame
-   the blurred glass lightens, and at 0.90 muted text still clears 4.5:1. */
+   the blurred glass lightens, and at 0.90 muted text still clears 4.5:1.
+
+   Studio Dark and Studio Light (studio-dock.css) are one app in two lights. Every size, offset, gap,
+   radius, breakpoint and type metric below is shared with studio-dock.css, so switching between them
+   moves nothing: only colour, glass and shadow change. Change a geometry value in one file and
+   change it in the other. */
 
 /* ---- tokens ---- */
 :root[data-studio-theme='nocturne'] {
@@ -38,7 +43,9 @@
   --warn: #e8b04e;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -6px rgba(0, 0, 0, 0.55);
   --radius: 10px;
-  --font: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Inter', 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --header-h: 40px;
+  /* The same stack as Studio Light: one face in both lights, so no label changes width. */
+  --font: 'Inter', 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
 
   /* Paper: a lit sheet on the dark board. A dark hairline holds it on white frame paper, a faint light
      rim outside that holds the dark sheet on the dark board. Shadow reach stays under the 16 px
@@ -71,7 +78,16 @@
   --nc-proposal: #b9a4ff;
   --nc-proposal-text: #cfc1ff;
   --nc-stale: #6b7383;
+  /* Segmented tracks: a recessed trough with a raised graphite thumb and a brass edge. */
+  --nc-track: #161a20;
+  --nc-thumb: #2b313c;
+  --nc-chip-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 0 0 1px rgba(226, 176, 85, 0.42), 0 1px 3px rgba(0, 0, 0, 0.45);
+  /* Where the floating chrome leaves room on the board (the same values as Studio Light) */
+  --nc-top: 66px;
+  --nc-gutter: 14px;
 
+  font-family: var(--font);
+  color: var(--text);
   scrollbar-color: #4a5361 transparent;
 }
 :root[data-studio-theme='nocturne'] ::selection {
@@ -93,12 +109,13 @@
   position: fixed;
   z-index: 20;
   top: 12px;
-  left: 14px;
-  right: 14px;
+  left: var(--nc-gutter);
+  right: var(--nc-gutter);
   height: auto;
   min-height: 40px;
   padding: 0;
   gap: 10px;
+  align-items: center;
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -117,25 +134,23 @@
 }
 :root[data-studio-theme='nocturne'] .header > .header-start {
   justify-self: start;
-  gap: 4px;
-  padding-left: 12px;
+  gap: 2px;
+  padding-left: 14px;
+  padding-right: 5px;
 }
 :root[data-studio-theme='nocturne'] .header > .title-field {
-  padding: 4px 5px 4px 6px;
+  justify-self: stretch;
+  padding: 4px;
 }
 :root[data-studio-theme='nocturne'] .header > .save-area {
-  gap: 6px;
-  padding-right: 12px;
+  justify-self: end;
+  gap: 4px;
+  padding-left: 5px;
+  padding-right: 14px;
 }
 /* Whichever floating capsule has an open menu or pop-over rises above the other capsules (including row 2). */
 :root[data-studio-theme='nocturne'] .header > :is(.header-start, .title-field, .save-area):has(.board-menu-list, .frame-nav-panel, .appearance-panel) {
   z-index: 5;
-}
-
-/* A folder board's header carries the most. In one row its capsules cost about the room the flat
-   header spends on gaps, so the gaps and button padding are tightened to match. */
-:root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) {
-  gap: 10px;
 }
 
 /* Glass backing for the capsules and every persistent panel (see the note at the top). */
@@ -156,14 +171,20 @@
 }
 
 /* ---- header contents ---- */
-:root[data-studio-theme='nocturne'] .wordmark {
+:root[data-studio-theme='nocturne'] .header .wordmark {
+  margin-right: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
   color: var(--text);
-  font-weight: 620;
-  letter-spacing: 0.01em;
 }
 :root[data-studio-theme='nocturne'] .title-input {
   height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
   border-radius: 999px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
   color: var(--text);
 }
 :root[data-studio-theme='nocturne'] .title-input:hover:not(:disabled) {
@@ -176,8 +197,8 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 :root[data-studio-theme='nocturne'] .board-menu-button {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-color: transparent;
   border-radius: 999px;
   background: transparent;
@@ -189,8 +210,6 @@
   color: var(--text);
 }
 :root[data-studio-theme='nocturne'] .board-menu-dot {
-  top: 0;
-  right: 0;
   border-color: #1d2229;
 }
 :root[data-studio-theme='nocturne'] .board-menu-said {
@@ -198,27 +217,64 @@
 }
 /* Buttons sitting in a capsule are quiet pills: no edge, a soft glow on hover, brass when on.
    Buttons inside pop-overs and dialogs that live in the header keep the panel style below. */
-:root[data-studio-theme='nocturne'] .header :is(.header-start, .save-area) .text-btn:not(:is(.appearance-panel, .frame-nav-panel, .board-menu-list, dialog) *) {
+:root[data-studio-theme='nocturne'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
   height: 28px;
   padding-inline: 10px;
   border-color: transparent;
   border-radius: 999px;
   background: transparent;
   box-shadow: none;
+  letter-spacing: normal;
   color: var(--nc-quiet);
 }
-:root[data-studio-theme='nocturne'] .header :is(.header-start, .save-area) .text-btn:not(:is(.appearance-panel, .frame-nav-panel, .board-menu-list, dialog) *):hover:not(:disabled) {
+:root[data-studio-theme='nocturne'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):hover:not(:disabled) {
+  border-color: transparent;
   background: var(--nc-hover);
   color: var(--text);
 }
-:root[data-studio-theme='nocturne'] .header :is(.header-start, .save-area) .text-btn:not(:is(.appearance-panel, .frame-nav-panel, .board-menu-list, dialog) *):disabled {
+:root[data-studio-theme='nocturne'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):disabled {
+  background: transparent;
   color: var(--nc-disabled);
 }
-:root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) :is(.header-start, .save-area) .text-btn:not(:is(.appearance-panel, .frame-nav-panel, .board-menu-list, dialog) *) {
+/* A folder header carries the most keys: they sit a little closer at every width. */
+:root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
   padding-inline: 8px;
 }
+:root[data-studio-theme='nocturne'] .frame-nav kbd {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(238, 241, 246, 0.1);
+  opacity: 1;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+:root[data-studio-theme='nocturne'] .header .text-btn[aria-expanded='true'] kbd {
+  background: rgba(226, 176, 85, 0.2);
+  color: var(--accent-strong);
+}
 :root[data-studio-theme='nocturne'] :is(.save-status, .agent-status) {
-  letter-spacing: 0.005em;
+  padding-inline: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='nocturne'] .save-status.tone-bad {
+  color: var(--danger);
+}
+:root[data-studio-theme='nocturne'] .agent-dot {
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-studio-theme='nocturne'] .header .text-btn,
+  :root[data-studio-theme='nocturne'] .board-menu-button,
+  :root[data-studio-theme='nocturne'] .title-input,
+  :root[data-studio-theme='nocturne'] .toolbar .icon-btn,
+  :root[data-studio-theme='nocturne'] .board-row {
+    transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.18s ease, color 0.14s ease;
+  }
 }
 :root[data-studio-theme='nocturne'] .agent-dot.is-pulse {
   animation-name: nocturne-agent-pulse;
@@ -228,10 +284,11 @@
   100% { box-shadow: 0 0 0 9px rgba(226, 176, 85, 0); transform: scale(1); }
 }
 
-/* ---- narrow windows: two floating rows ----
-   A folder header goes to two rows below 1280 px rather than 1120 px: capsule padding needs about
-   50 px more than the flat header, which the base only just fits at 1121 px. Any canvas header goes
-   to two rows below 960 px. Panels then start lower (see "clearance" below). */
+/* ---- narrow windows: two floating rows (shared with Studio Light) ----
+   A folder board's header carries the most (with the Theme and Light/Dark keys), so at 1280px and
+   below it takes two rows: the tools and the name on the first, status and view options on the
+   second. Any canvas header does the same at 960px and below. The rows keep the full 40px capsule,
+   and the panels start under them at 110px (--nc-top below). */
 @media (max-width: 1280px) {
   :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) {
     grid-template-columns: max-content minmax(0, 1fr);
@@ -243,7 +300,7 @@
     grid-column: 2;
     grid-row: 1;
     justify-self: center;
-    width: min(100%, 340px);
+    width: min(100%, 320px);
   }
   :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) > .save-area {
     grid-column: 1 / -1;
@@ -253,6 +310,9 @@
   }
   :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) .save-status {
     margin-left: 0;
+  }
+  :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
+    max-width: 144px;
   }
 }
 @media (max-width: 960px) {
@@ -265,7 +325,7 @@
     grid-column: 2;
     grid-row: 1;
     justify-self: center;
-    width: min(100%, 340px);
+    width: min(100%, 320px);
   }
   :root[data-studio-theme='nocturne'] .app:not(.board-list-app) .header > .save-area {
     grid-column: 1 / -1;
@@ -283,6 +343,7 @@
   right: 0;
   top: auto;
   bottom: 16px;
+  z-index: 7; /* its tips rise over the image details panel */
   width: max-content;
   margin-inline: auto;
   flex-direction: row;
@@ -342,32 +403,33 @@
 
 :root[data-studio-theme='nocturne'] .controls {
   bottom: 16px;
-  gap: 2px;
-  padding: 6px;
+  padding: 4px;
   border-radius: 14px;
 }
 :root[data-studio-theme='nocturne'] .controls-left {
-  left: 16px;
+  left: var(--nc-gutter);
 }
 :root[data-studio-theme='nocturne'] .controls-right {
-  right: 16px;
+  right: var(--nc-gutter);
 }
-:root[data-studio-theme='nocturne'] .controls :is(.icon-btn, .zoom-readout) {
-  border-radius: 9px;
+:root[data-studio-theme='nocturne'] .controls .icon-btn,
+:root[data-studio-theme='nocturne'] .zoom-readout {
+  border-radius: 10px;
 }
 :root[data-studio-theme='nocturne'] .controls .icon-btn {
   color: #c9d0db;
 }
 :root[data-studio-theme='nocturne'] .zoom-readout {
   color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 :root[data-studio-theme='nocturne'] .divider {
   background: var(--nc-edge-strong);
 }
 
 :root[data-studio-theme='nocturne'] .board-map {
-  left: 16px;
-  bottom: 72px;
+  left: var(--nc-gutter);
+  bottom: 68px;
 }
 :root[data-studio-theme='nocturne'] .board-map > button {
   height: 30px;
@@ -400,6 +462,15 @@
   box-shadow: var(--nc-rim), var(--nc-deep);
   color: var(--text);
 }
+/* The dock and the corner pills keep their own corners over the panel radius above. */
+:root[data-studio-theme='nocturne'] .floating.toolbar {
+  border-radius: 18px;
+  background: var(--nc-glass-dock);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), var(--nc-deep);
+}
+:root[data-studio-theme='nocturne'] .floating.controls {
+  border-radius: 14px;
+}
 /* A panel that scrolls in itself would scroll its backing away: solid instead. */
 :root[data-studio-theme='nocturne'] .floating:is(.note-picker, .inspector.is-scrolling) {
   background: var(--surface);
@@ -409,117 +480,87 @@
 }
 
 :root[data-studio-theme='nocturne'] .overlays > .side-stack {
-  top: 66px;
-  right: 14px;
+  top: var(--nc-top);
+  right: var(--nc-gutter);
   bottom: 72px;
   width: 244px;
   gap: 10px;
 }
-:root[data-studio-theme='nocturne'] .side-stack > .inspector {
+:root[data-studio-theme='nocturne'] .overlays > .side-stack > :is(.inspector, .layers) {
   width: auto;
+}
+:root[data-studio-theme='nocturne'] .inspector {
   padding: 14px;
+  gap: 12px;
 }
 :root[data-studio-theme='nocturne'] .layers-header {
+  height: 38px;
+  padding-left: 14px;
   border-radius: 15px;
 }
 :root[data-studio-theme='nocturne'] .layers-list {
+  padding: 4px 6px 6px;
   border-top-color: var(--nc-edge);
 }
+:root[data-studio-theme='nocturne'] :is(.readonly-banner, .pin-picker > div, .annotation-error) {
+  top: var(--nc-top);
+}
 :root[data-studio-theme='nocturne'] .overlays > .proposals {
-  top: 66px;
-  right: 268px;
+  top: var(--nc-top);
+  right: calc(var(--nc-gutter) + 244px + 12px);
   bottom: 72px;
-  max-width: calc(100% - 352px);
+  max-width: calc(100% - 350px);
 }
 :root[data-studio-theme='nocturne'] .proposals-list {
   border-radius: 0 0 15px 15px;
 }
 :root[data-studio-theme='nocturne'] .overlays > .image-details {
-  top: 66px;
-  right: 268px;
-  max-height: calc(100% - 146px);
+  top: var(--nc-top);
+  right: calc(var(--nc-gutter) + 244px + 12px);
+  max-height: calc(100% - var(--nc-top) - 72px);
 }
 :root[data-studio-theme='nocturne'] .overlays > .image-details.beside-proposals {
-  right: 580px;
+  right: calc(var(--nc-gutter) + 244px + 12px + 300px + 12px);
 }
 @media (max-width: 900px) {
   :root[data-studio-theme='nocturne'] .overlays > .image-details,
   :root[data-studio-theme='nocturne'] .overlays > .image-details.beside-proposals {
-    right: 268px;
-    max-width: calc(100% - 284px);
+    right: calc(var(--nc-gutter) + 244px + 12px);
+    max-width: calc(100% - 290px);
   }
 }
-/* The note picker opens from the dock's Add note key: above the dock, centred on it. */
+/* The inbox tray hangs on the left, clear of the board map and the history pill. */
+:root[data-studio-theme='nocturne'] .inbox-tray {
+  left: var(--nc-gutter);
+  top: var(--nc-top);
+  bottom: 108px;
+}
+/* The inbox board covers the canvas under the capsules: its head starts below them. */
+:root[data-studio-theme='nocturne'] .app:not(.board-list-app) .inbox-board .inbox-head {
+  padding-top: calc(var(--nc-top) + 8px);
+}
+/* The note picker opens from the dock's Add note key: above the dock, centred on it. Auto margins,
+   not a transform, so it never becomes a stacking context. */
 :root[data-studio-theme='nocturne'] .note-picker {
   left: 0;
   right: 0;
   top: auto;
-  bottom: 78px;
+  bottom: 76px;
   margin-inline: auto;
-  max-height: calc(100% - 152px);
-}
-:root[data-studio-theme='nocturne'] .readonly-banner {
-  top: 66px;
-}
-:root[data-studio-theme='nocturne'] :is(.pin-picker > div, .annotation-error) {
-  top: 66px;
-}
-:root[data-studio-theme='nocturne'] .inbox-tray {
-  left: 14px;
-  top: 66px;
-  bottom: 108px;
-}
-/* On a canvas the inbox board covers the workspace, which now runs under the header. */
-:root[data-studio-theme='nocturne'] .inbox-board:not(.is-alone) {
-  padding-top: 62px;
+  max-height: calc(100% - var(--nc-top) - 86px);
 }
 :root[data-studio-theme='nocturne'] .toast {
   bottom: 76px;
 }
-
-/* Clearance under a two-row header. */
+/* Under a two-row header every panel starts lower. */
 @media (max-width: 1280px) {
-  :root[data-studio-theme='nocturne'] .app:has(.inbox-toggle) :is(
-    .overlays > .side-stack,
-    .overlays > .proposals,
-    .overlays > .image-details,
-    .readonly-banner,
-    .inbox-tray,
-    .pin-picker > div,
-    .annotation-error
-  ) {
-    top: 110px;
-  }
-  :root[data-studio-theme='nocturne'] .app:has(.inbox-toggle) .overlays > .image-details {
-    max-height: calc(100% - 190px);
-  }
-  :root[data-studio-theme='nocturne'] .app:has(.inbox-toggle) .note-picker {
-    max-height: calc(100% - 196px);
-  }
-  :root[data-studio-theme='nocturne'] .app:has(.inbox-toggle) .inbox-board:not(.is-alone) {
-    padding-top: 106px;
+  :root[data-studio-theme='nocturne'] .app:has(.inbox-toggle) {
+    --nc-top: 110px;
   }
 }
 @media (max-width: 960px) {
-  :root[data-studio-theme='nocturne'] .app:not(.board-list-app) :is(
-    .overlays > .side-stack,
-    .overlays > .proposals,
-    .overlays > .image-details,
-    .readonly-banner,
-    .inbox-tray,
-    .pin-picker > div,
-    .annotation-error
-  ) {
-    top: 110px;
-  }
-  :root[data-studio-theme='nocturne'] .app:not(.board-list-app) .overlays > .image-details {
-    max-height: calc(100% - 190px);
-  }
-  :root[data-studio-theme='nocturne'] .app:not(.board-list-app) .note-picker {
-    max-height: calc(100% - 196px);
-  }
-  :root[data-studio-theme='nocturne'] .app:not(.board-list-app) .inbox-board:not(.is-alone) {
-    padding-top: 106px;
+  :root[data-studio-theme='nocturne'] .app:not(.board-list-app) {
+    --nc-top: 110px;
   }
 }
 
@@ -540,14 +581,20 @@
   -webkit-backdrop-filter: var(--nc-blur);
   backdrop-filter: var(--nc-blur);
 }
-:root[data-studio-theme='nocturne'] :is(.appearance-panel, .board-menu-list, .frame-nav-panel, .board-map-panel, .inbox-tray) {
+:root[data-studio-theme='nocturne'] :is(.appearance-panel, .board-menu-list, .frame-nav-panel, .board-map-panel, .board-row-menu, .toast) {
   border-radius: 14px;
 }
-:root[data-studio-theme='nocturne'] :is(.board-row-menu, .toast) {
-  border-radius: 12px;
+:root[data-studio-theme='nocturne'] .inbox-tray {
+  border-radius: 16px;
 }
 :root[data-studio-theme='nocturne'] .appearance-panel {
   top: calc(100% + 12px);
+}
+:root[data-studio-theme='nocturne'] .frame-nav-panel {
+  top: calc(100% + 16px);
+}
+:root[data-studio-theme='nocturne'] :is(.board-menu-list, .board-row-menu) {
+  padding: 6px;
 }
 :root[data-studio-theme='nocturne'] :is(.board-menu-list, .board-row-menu) [role='menuitem'] {
   border-radius: 8px;
@@ -616,19 +663,15 @@
 :root[data-studio-theme='nocturne'] .text-btn,
 :root[data-studio-theme='nocturne'] .secondary-btn {
   border-color: var(--nc-edge-strong);
+  border-radius: 9px;
   background: var(--nc-raised);
   box-shadow: var(--nc-rim);
-}
-:root[data-studio-theme='nocturne'] .text-btn {
-  border-radius: 8px;
-  letter-spacing: 0.005em;
 }
 :root[data-studio-theme='nocturne'] .text-btn:hover,
 :root[data-studio-theme='nocturne'] .secondary-btn:hover {
   background: var(--nc-hover-solid);
 }
-:root[data-studio-theme='nocturne'] .primary-btn,
-:root[data-studio-theme='nocturne'] .secondary-btn {
+:root[data-studio-theme='nocturne'] .primary-btn {
   border-radius: 10px;
 }
 /* Dark ink on brass: 9.2:1. */
@@ -644,7 +687,7 @@
   background: var(--accent-strong);
 }
 :root[data-studio-theme='nocturne'] .icon-btn {
-  border-radius: 8px;
+  border-radius: 9px;
 }
 :root[data-studio-theme='nocturne'] .icon-btn:hover:not(:disabled),
 :root[data-studio-theme='nocturne'] .zoom-readout:hover,
@@ -665,7 +708,7 @@
 }
 :root[data-studio-theme='nocturne'] .danger-btn {
   border-color: var(--nc-edge-strong);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--nc-raised);
 }
 :root[data-studio-theme='nocturne'] .danger-btn:hover:not(:disabled) {
@@ -683,6 +726,46 @@
 }
 :root[data-studio-theme='nocturne'] .layer-lock:hover:not(:disabled) {
   background: var(--nc-hover-solid);
+}
+
+/* Segmented tracks in the inspector, the same instrument as Studio Light: Heading, Align, Style and
+   the block row sit in a recessed trough; the chosen one is a raised graphite thumb with brass ink
+   and a brass edge (#f0c36e on #2b313c, 8.3:1). */
+:root[data-studio-theme='nocturne'] .inspector :is(.choice-row, .btn-group, .block-row) {
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--nc-track);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+:root[data-studio-theme='nocturne'] .inspector .btn-group {
+  gap: 2px;
+}
+:root[data-studio-theme='nocturne'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn) {
+  color: var(--nc-quiet);
+}
+:root[data-studio-theme='nocturne'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn):hover:not(:disabled) {
+  background: rgba(238, 241, 246, 0.07);
+  color: var(--text);
+}
+:root[data-studio-theme='nocturne'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn)[aria-pressed='true'],
+:root[data-studio-theme='nocturne'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn)[aria-pressed='true']:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--nc-thumb);
+  box-shadow: var(--nc-chip-shadow);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='nocturne'] .inspector :is(.choice-row, .btn-group, .block-row) .icon-btn[aria-pressed='mixed'] {
+  background: linear-gradient(135deg, var(--nc-thumb) 50%, transparent 50%);
+  box-shadow: inset 0 0 0 1px rgba(226, 176, 85, 0.28);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='nocturne'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn):disabled {
+  color: var(--nc-disabled);
+}
+:root[data-studio-theme='nocturne'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn)[aria-pressed='true']:disabled {
+  background: rgba(238, 241, 246, 0.05);
+  box-shadow: none;
+  color: var(--muted);
 }
 
 /* ---- fields: recessed wells in the glass ---- */
@@ -703,11 +786,20 @@
   border-color: var(--nc-edge-strong);
   color: var(--text);
 }
-:root[data-studio-theme='nocturne'] :is(.number-input, .text-input, .appearance-field input, .appearance-field select, .frame-nav-input) {
-  border-radius: 8px;
+:root[data-studio-theme='nocturne'] :is(
+  .number-input,
+  .text-input,
+  .appearance-field input,
+  .appearance-field select,
+  .frame-nav-input,
+  .image-details-owner textarea,
+  .annotation-editor textarea,
+  .versions-request textarea
+) {
+  border-radius: 9px;
 }
-:root[data-studio-theme='nocturne'] .board-row-field {
-  border-color: var(--accent);
+:root[data-studio-theme='nocturne'] :is(.number-input, .inspector-value, .layers-count, .owner-count) {
+  font-variant-numeric: tabular-nums;
 }
 :root[data-studio-theme='nocturne'] .frame-nav-input:focus {
   outline: none;
@@ -720,7 +812,11 @@
 
 /* ---- tooltips ---- */
 :root[data-studio-theme='nocturne'] [data-tip]::after {
+  padding: 5px 9px;
   border-radius: 8px;
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 500;
   background: var(--nc-tip);
   color: var(--text);
   letter-spacing: 0.005em;
@@ -829,8 +925,9 @@
 
 /* ---- read-only banner, offer banner, toasts ---- */
 :root[data-studio-theme='nocturne'] .readonly-banner {
-  border-color: #6e5526;
-  border-radius: 14px;
+  border: 1px solid #6e5526;
+  border-left: 3px solid var(--warn);
+  border-radius: 12px;
   background: #2d261a;
   color: var(--text);
   box-shadow: var(--nc-rim), var(--nc-deep);
@@ -840,7 +937,11 @@
 }
 :root[data-studio-theme='nocturne'] .offer-banner {
   border-color: var(--nc-edge-strong);
+  border-left-color: var(--accent);
   background: var(--surface);
+}
+:root[data-studio-theme='nocturne'] .offer-banner strong {
+  color: var(--accent-strong);
 }
 :root[data-studio-theme='nocturne'] .toast-error {
   border-color: rgba(236, 116, 110, 0.55);
@@ -850,31 +951,39 @@
    /boards: a dark gallery under the floating header
    ====================================================================================== */
 :root[data-studio-theme='nocturne'] .app.board-list-app {
-  grid-template-rows: 1fr;
+  grid-template-rows: minmax(0, 1fr);
 }
+/* The capsules float over the page, which starts below them. Its header has no name field and
+   never wraps, so the page starts at 72px at every width. */
 :root[data-studio-theme='nocturne'] .app.board-list-app > .board-list-page {
   grid-row: 1;
-  padding-top: 52px;
+  padding-top: 72px;
+  background: var(--bg);
 }
 :root[data-studio-theme='nocturne'] .board-list {
   max-width: 1020px;
   padding: 36px 28px 48px;
 }
 :root[data-studio-theme='nocturne'] .board-list-top {
-  margin-bottom: 20px;
+  align-items: center;
+  margin-bottom: 22px;
 }
 :root[data-studio-theme='nocturne'] .board-list-top h1 {
-  font-weight: 620;
-  letter-spacing: -0.015em;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  color: var(--text);
 }
 :root[data-studio-theme='nocturne'] .board-list-new {
+  padding: 8px 16px;
+  border: 1px solid var(--accent);
   border-radius: 999px;
-  padding: 7px 16px;
   background: var(--accent);
   color: var(--nc-ink);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 :root[data-studio-theme='nocturne'] .board-list-new:hover {
+  border-color: var(--accent-strong);
   background: var(--accent-strong);
 }
 :root[data-studio-theme='nocturne'] .board-list-said {
@@ -884,10 +993,11 @@
 :root[data-studio-theme='nocturne'] :is(.board-list-empty, .board-bin-toggle, .board-bin-title) {
   color: var(--nc-quiet);
 }
-:root[data-studio-theme='nocturne'] .board-search-field {
-  height: 40px;
-  border-radius: 999px;
-  padding-inline: 16px;
+:root[data-studio-theme='nocturne'] :is(.board-search-field, .board-search-input) {
+  border-radius: 12px;
+}
+:root[data-studio-theme='nocturne'] .board-list-page .board-search-field {
+  margin-bottom: 18px;
 }
 :root[data-studio-theme='nocturne'] .board-search-field:focus {
   border-color: var(--accent);
@@ -906,7 +1016,7 @@
   grid-template-columns: minmax(0, 1fr) 28px;
   grid-template-rows: 1fr auto;
   align-items: end;
-  gap: 12px 8px;
+  gap: 14px 8px;
   min-height: 136px;
   padding: 18px;
   border: 1px solid rgba(238, 241, 246, 0.09);
@@ -929,28 +1039,47 @@
   padding: 0;
 }
 :root[data-studio-theme='nocturne'] .board-row-open {
-  font-size: 17px;
-  font-weight: 580;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
 }
 :root[data-studio-theme='nocturne'] .board-row-open::after {
   border-radius: 16px;
+}
+:root[data-studio-theme='nocturne'] .board-row-open:focus-visible {
+  outline: none;
+}
+:root[data-studio-theme='nocturne'] .board-row-open:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:root[data-studio-theme='nocturne'] .board-row-unread {
+  color: var(--accent);
 }
 :root[data-studio-theme='nocturne'] .board-row-when {
   grid-column: 1;
   grid-row: 2;
   align-self: center;
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 :root[data-studio-theme='nocturne'] .board-row-actions {
   grid-column: 2;
   grid-row: 2;
+  align-self: center;
 }
 :root[data-studio-theme='nocturne'] .board-row-more {
-  border-radius: 999px;
+  border-radius: 8px;
 }
+/* Rename in place: the field takes the title's place on the card */
+:root[data-studio-theme='nocturne'] .board-row.renaming,
 :root[data-studio-theme='nocturne'] .board-row.renaming:hover {
+  align-items: end;
   border-color: rgba(226, 176, 85, 0.48);
   background: rgba(32, 37, 45, 0.85);
+  box-shadow: var(--nc-rim), 0 0 0 3px var(--accent-soft);
 }
 :root[data-studio-theme='nocturne'] .board-row.renaming .board-row-name {
   padding: 0;
@@ -959,15 +1088,20 @@
   margin-top: 0;
 }
 :root[data-studio-theme='nocturne'] .board-row-field {
-  margin-left: 0;
-  width: 100%;
-  border-radius: 8px;
+  margin-left: -9px;
+  width: calc(100% + 9px);
+  border-radius: 9px;
+  border-color: var(--accent);
+  outline: 3px solid rgba(226, 176, 85, 0.2);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
 }
 :root[data-studio-theme='nocturne'] .board-bin-rows li {
   border-top-color: var(--nc-edge);
 }
 :root[data-studio-theme='nocturne'] .board-list-foot {
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--nc-tip);
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--nc-tip-edge);
@@ -1146,7 +1280,7 @@
 /* ---- the inbox (inbox.css) ---- */
 :root[data-studio-theme='nocturne'] .inbox-capture {
   border-color: var(--nc-edge-strong);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--nc-well);
 }
 :root[data-studio-theme='nocturne'] .inbox-body {
@@ -1158,7 +1292,7 @@
   background: rgba(19, 22, 26, 0.45);
 }
 :root[data-studio-theme='nocturne'] .inbox-card {
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--nc-raised);
   box-shadow: 0 0 0 1px var(--nc-edge);
 }
@@ -1206,10 +1340,11 @@
 }
 :root[data-studio-theme='nocturne'] .version-pane {
   border-color: var(--nc-edge);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 :root[data-studio-theme='nocturne'] .versions-switch {
-  background: var(--nc-well);
+  border-radius: 11px;
+  background: var(--nc-track);
 }
 :root[data-studio-theme='nocturne'] .versions-switch button[aria-pressed='true'] {
   background: var(--nc-hover-solid);
@@ -1262,8 +1397,13 @@
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
+:root[data-studio-theme='nocturne'] .theme-swatches {
+  gap: 3px;
+}
 :root[data-studio-theme='nocturne'] .theme-swatch {
-  border-color: rgba(238, 241, 246, 0.34);
+  border: 1px solid rgba(238, 241, 246, 0.34);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25) inset;
 }
 
 /* ======================================================================================
@@ -1317,8 +1457,8 @@
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
-:root[data-studio-theme='nocturne'] .header :is(.header-start, .save-area) .text-btn:not(:is(.appearance-panel, .frame-nav-panel, .board-menu-list, dialog) *):is(.on, [aria-expanded='true']),
-:root[data-studio-theme='nocturne'] .header :is(.header-start, .save-area) .text-btn:not(:is(.appearance-panel, .frame-nav-panel, .board-menu-list, dialog) *):is(.on, [aria-expanded='true']):hover:not(:disabled) {
+:root[data-studio-theme='nocturne'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):is([aria-expanded='true'], [aria-pressed='true'], .on),
+:root[data-studio-theme='nocturne'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):is([aria-expanded='true'], [aria-pressed='true'], .on):hover:not(:disabled) {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--accent-strong);
@@ -1361,6 +1501,9 @@
 :root[data-studio-theme='nocturne'] .inbox-board .inbox-group.is-frame {
   background: var(--surface);
 }
+:root[data-studio-theme='nocturne'] .inbox-board .inbox-group.is-frame {
+  border-radius: 14px;
+}
 
 /* ---- reduced motion: the base sheet's stills, kept over the overrides above ---- */
 @media (prefers-reduced-motion: reduce) {
@@ -1368,4 +1511,96 @@
     animation: none;
     background: var(--accent-strong);
   }
+}
+
+/* ======================================================================================
+   Light and Dark: the mode key in the header and its track in the Theme panel
+   (Last in the file on purpose: these tie with the header pill rules above and win by order.)
+   ====================================================================================== */
+:root[data-studio-theme='nocturne'] .theme-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+/* A 28px round key, quiet like the other capsule keys until hovered. */
+:root[data-studio-theme='nocturne'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--nc-quiet);
+}
+:root[data-studio-theme='nocturne'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--nc-hover);
+  color: var(--text);
+}
+:root[data-studio-theme='nocturne'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:root[data-studio-theme='nocturne'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:disabled {
+  color: var(--nc-disabled);
+}
+
+/* Auto, Light, Dark: a recessed trough with a raised graphite thumb, like the inspector's tracks. */
+:root[data-studio-theme='nocturne'] .theme-switcher-panel .theme-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: #15191f;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+:root[data-studio-theme='nocturne'] .theme-switcher-panel .theme-mode-group .theme-mode-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--nc-quiet);
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+:root[data-studio-theme='nocturne'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(238, 241, 246, 0.07);
+  color: var(--text);
+}
+:root[data-studio-theme='nocturne'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:is([aria-pressed='true'], [aria-checked='true']),
+:root[data-studio-theme='nocturne'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:is([aria-pressed='true'], [aria-checked='true']):hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--nc-thumb);
+  box-shadow: var(--nc-chip-shadow);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='nocturne'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:root[data-studio-theme='nocturne'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:disabled {
+  color: var(--nc-disabled);
+}
+/* The hairline between the Studio pair and the other themes */
+:root[data-studio-theme='nocturne'] .theme-switcher-panel .theme-divider {
+  flex: none;
+  height: 1px;
+  margin: 4px 4px;
+  border: 0;
+  background: var(--nc-edge);
 }

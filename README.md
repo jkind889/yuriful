@@ -264,7 +264,7 @@ Open **Appearance** in the header to choose a background color and dots, grid, o
 
 ## Studio theme
 
-**Theme** in the header changes how Yuriful looks: **Current**, **Darkroom Pro**, **Nocturne**, **Studio Dock**, **Drafting** or **Folio**. The choice is kept in this browser and never changes a board file. A board without an appearance of its own shows the theme's backdrop. **Appearance** starts from the backdrop on screen, so changing one setting or saving a preset keeps the rest of what you see. In **Darkroom Pro** and **Nocturne**, text in the default ink that sits straight on the dark backdrop, outside frames and paper, is drawn light. Its stored colour stays the same.
+**Theme** in the header changes how Yuriful looks. **Studio**, the default, has a light face and a dark face and follows your system's light or dark setting as it changes. The sun or moon button beside **Theme** switches Studio to light or dark in one click. Under **Studio** in **Theme**, **Light** and **Dark** do the same and **Auto** follows the system again. **Theme** also offers **Darkroom Pro**, **Drafting**, **Folio** and **Current**, the look before themes. The choice is kept in this browser and never changes a board file. A board without an appearance of its own shows the theme's backdrop. **Appearance** starts from the backdrop on screen, so changing one setting or saving a preset keeps the rest of what you see. In **Darkroom Pro** and dark **Studio**, text in the default ink that sits straight on the dark backdrop, outside frames and paper, is drawn light. Its stored colour stays the same.
 
 ## Align and distribute
 

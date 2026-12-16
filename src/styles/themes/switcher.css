@@ -1,5 +1,24 @@
 /* The Theme switcher in the header. Built on the shared tokens, so each theme restyles it too. */
 
+/* The light/dark toggle and the switcher sit in the header's own row, with its spacing. */
+.theme-controls {
+  display: contents;
+}
+
+/* A square icon button in every theme: the element in the selector outranks each theme's header
+   button padding, while its colours, border and height still come from the theme. */
+:root .header .theme-controls > button.text-btn.theme-mode-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+}
+.theme-mode-btn svg {
+  display: block;
+}
+
 .theme-switcher-btn {
   display: inline-flex;
   align-items: center;
@@ -22,8 +41,8 @@
   margin-left: -3px;
 }
 
-/* Six rows and the head come to about 240px. A window shorter than that scrolls the list instead
-   of cutting off its last themes. */
+/* Five rows, Studio's modes and the head come to about 250px. A window shorter than that scrolls
+   the list instead of cutting off its last themes. */
 .theme-switcher-panel {
   width: 212px;
   max-height: calc(100vh - var(--header-h, 52px) - 24px);
@@ -104,6 +123,47 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Studio's Auto, Light and Dark: a segmented control tucked under the Studio row. */
+.theme-studio {
+  display: grid;
+  gap: 4px;
+}
+.theme-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  margin-left: 32px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.theme-mode-choice {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+}
+.theme-mode-choice:hover {
+  color: var(--text);
+}
+.theme-mode-choice[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.theme-divider {
+  height: 0;
+  margin: 4px 4px 2px;
+  border: 0;
+  border-top: 1px solid var(--border);
 }
 
 /* A folder board's header carries the most: below 1260px the switcher shows its swatches alone

@@ -7,10 +7,22 @@
     <title>yuriful</title>
     <script>
       // The studio theme kept on this device, before the first paint (see src/persistence/themeStore.ts).
-      try {
-        const t = localStorage.getItem('yuriful.studioTheme.v1')
-        if (t === 'darkroom' || t === 'nocturne' || t === 'studio-dock' || t === 'drafting' || t === 'folio') document.documentElement.dataset.studioTheme = t
-      } catch (e) {}
+      {
+        let t = null, m = null, dark = false
+        try {
+          t = localStorage.getItem('yuriful.studioTheme.v1')
+          m = localStorage.getItem('yuriful.studioMode.v1')
+        } catch (e) {}
+        try {
+          dark = !!matchMedia('(prefers-color-scheme: dark)').matches
+        } catch (e) {}
+        const legacy = (t === 'studio-dock' || t === 'nocturne') && m !== 'system' && m !== 'light' && m !== 'dark'
+        const id =
+          t === 'default' ? null
+          : t === 'darkroom' || t === 'drafting' || t === 'folio' || legacy ? t
+          : m === 'dark' || (m !== 'light' && dark) ? 'nocturne' : 'studio-dock'
+        if (id) document.documentElement.dataset.studioTheme = id
+      }
     </script>
   </head>
   <body>
