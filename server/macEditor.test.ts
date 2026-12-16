@@ -104,6 +104,7 @@ it('allows the page’s own inline scripts by their hashes and no other inline s
   const hash = "'sha256-" + createHash('sha256').update(boot).digest('base64') + "'"
   expect(inlineScriptSources('<head><script type="module" src="/a.js"></script></head>')).toBe('')
   expect(inlineScriptSources(`<head><script>${boot}</script></head>`)).toBe(' ' + hash)
+  expect(inlineScriptSources(`<head><script>${boot.replace(/\n/g, '\r\n')}</script></head>`)).toBe(' ' + hash)
 
   const page = new Map([['/index.html', { type: 'text/html', body: `<head><script>${boot}</script></head>` }]])
   const withBoot = await start('missing', page)

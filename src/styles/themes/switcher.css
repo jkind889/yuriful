@@ -106,7 +106,11 @@
    the two rows the base sheet otherwise gives it only below 1024px. */
 @media (max-width: 1260px) {
   .header:has(.inbox-toggle) {
-    gap: 10px;
+    gap: 8px;
+    padding-inline: 12px;
+  }
+  .header:has(.inbox-toggle) .text-btn {
+    padding-inline: 8px;
   }
   .header:has(.inbox-toggle) .save-area {
     gap: 6px;

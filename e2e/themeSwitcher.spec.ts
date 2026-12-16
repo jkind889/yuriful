@@ -315,7 +315,7 @@ test('a folder board’s header keeps every control and the save status in the w
       ['the agent status', page.locator('.agent-status')],
       ['the save status', page.locator('.save-status')],
     ] as const
-    for (const theme of ['Folio', 'Current']) {
+    for (const theme of ['Current', 'Light Table', 'Darkroom', 'Drafting', 'Folio']) {
       await chooseTheme(page, theme)
       for (const width of [1121, 1025]) {
         await page.setViewportSize({ width, height: 800 })

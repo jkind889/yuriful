@@ -227,7 +227,7 @@
   caret-color: #eceff4;
 }
 :root[data-studio-theme='darkroom'] .workspace[data-canvas-dark='true'] .scene-text.is-canvas-default-ink > .scene-text-thumb {
-  color: #eceff4;
+  color: #eceff4 !important;
 }
 :root[data-studio-theme='darkroom'] .label-pill {
   border-color: rgba(236, 239, 244, 0.24);

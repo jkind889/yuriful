@@ -150,7 +150,7 @@ function live(req: IncomingMessage, socket: Duplex, head: Buffer, running: Runni
 /** The page's own inline scripts (the studio theme set before the first paint), each allowed by its hash alone. */
 export function inlineScriptSources(html: string): string {
   return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
-    .map((m) => " 'sha256-" + createHash('sha256').update(m[1]!).digest('base64') + "'")
+    .map((m) => " 'sha256-" + createHash('sha256').update(m[1]!.replace(/\r\n?/g, '\n')).digest('base64') + "'")
     .join('')
 }
 
