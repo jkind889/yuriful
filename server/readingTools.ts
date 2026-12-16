@@ -554,7 +554,10 @@ export async function callTool(folder: string, name: string, args?: unknown, con
   const spec = SPECS.find((s) => s.name === name)
   if (!spec) return wrapped(`Yuriful has no tool named “${name}”; its tools are ${TOOL_NAMES}.`, true)
   const given = argumentsOf(spec, args)
-  if (typeof given === 'string') return wrapped(given, true)
+  if (typeof given === 'string') {
+    if (context.remote && name === 'capture') return wrapped('Remote capture needs one nonempty string, either “text” or “url”.', true)
+    return wrapped(given, true)
+  }
   if (spec.live || spec.proposal) {
     const live = spec.live ? await spec.live(folder, given, context.agent) : await spec.proposal!(folder, given, context)
     return live.ok ? wrapped(live.text, false, live.image) : wrapped(live.sentence, true)

@@ -62,6 +62,7 @@ it('requires both the Mac and agent credential for the whole session and refuses
     const request = { board, reason: 'A study', changes: [{ kind: 'add-image', file: 'local.png' }] }
     for (const name of ['propose_changes', 'follow_up']) expect((await call(name, request)).text).toContain('Remote proposals')
     expect((await call('capture', { image: 'local.png' })).text).toContain('Remote capture')
+    expect((await call('capture')).text).toContain('either “text” or “url”')
     expect((await call('create_board', { title: 'New', request: 'A study', outline: '## One\n\n![pic](local.png)' })).text).toContain('Remote outlines')
     const result = await call('propose_changes', { ...request, changes: [{ kind: 'add-text', words: 'New idea' }] })
     expect(result.json?.result).toMatchObject({ isError: false })
