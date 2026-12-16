@@ -1203,12 +1203,22 @@
     padding-right: 9px;
   }
 }
-/* A short window: the capsule keeps to the top so it never meets the history capsule */
-@media (max-height: 500px) {
+/* Short windows: pin the capsule to the top, tighten its buttons and step History/Board map clear
+   to its right so every tool, Board map and Undo/Redo stay unobstructed even at 400 px tall. */
+@media (max-height: 540px) {
   :root[data-studio-theme='folio'] .toolbar {
-    top: 20px;
+    top: 12px;
     bottom: auto;
     margin-block: 0;
+    padding: 5px 4px;
+    gap: 2px;
+  }
+  :root[data-studio-theme='folio'] .toolbar .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+  :root[data-studio-theme='folio'] .overlays > :is(.controls-left, .board-map) {
+    left: 68px;
   }
 }
 

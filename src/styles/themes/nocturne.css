@@ -127,6 +127,10 @@
   gap: 6px;
   padding-right: 12px;
 }
+/* Whichever floating capsule has an open menu or pop-over rises above the other capsules (including row 2). */
+:root[data-studio-theme='nocturne'] .header > :is(.header-start, .title-field, .save-area):has(.board-menu-list, .frame-nav-panel, .appearance-panel) {
+  z-index: 5;
+}
 
 /* A folder board's header carries the most. In one row its capsules cost about the room the flat
    header spends on gaps, so the gaps and button padding are tightened to match. */

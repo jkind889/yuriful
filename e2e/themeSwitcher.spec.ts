@@ -368,3 +368,91 @@ test('a folder board’s header keeps every control and the save status in the w
     }
   }
 })
+
+test('layout clearances: floating Boards menu stays clickable, Darkroom Pro Inbox clears Undo at 720px, Folio toolbar clears 400px height, and dock aria-orientation matches layout', async ({ browser }) => {
+  test.setTimeout(60_000)
+  const board: BoardState = {
+    title: 'Sleeves',
+    frames: [
+      { id: 'f-left', name: 'Left', code: 'F1', left: 40, top: 60, width: 300, height: 200 },
+      { id: 'f-right', name: 'Right', code: 'F2', left: 2400, top: 60, width: 300, height: 200 },
+    ],
+    objects: [{ id: 't-1', type: 'text', left: 80, top: 100, angle: 0, width: 160, fontSize: 16, text: 'Note' }],
+  }
+  const second: BoardState = { title: 'Posters', frames: [], objects: [] }
+  const seed = writeBoardFile(board, { id: 'b-main', savedBy: 'test' })
+  const seed2 = writeBoardFile(second, { id: 'b-second', savedBy: 'test' })
+  if (!seed || !seed2) throw new Error('failed to seed boards')
+  const vault = await startVaultProcess({ folderName: 'Album-review', seedBoardFile: { fileName: 'Sleeves.board.jsonl', text: seed } })
+  const context = (await acquireWarmedContext(browser)) ?? (await browser.newContext({ viewport: { width: 1280, height: 800 } }))
+  await ownBoardsOnly(context)
+  const page = await context.newPage()
+  try {
+    // Write a second board so the Boards menu has a top board above Sleeves.
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    fs.writeFileSync(path.join(vault.folder, 'boards', 'Posters.board.jsonl'), seed2, 'utf8')
+    await quickBoardSaves({ page }, test.info())
+    await page.goto(`${vault.url}/b/Sleeves`)
+    await expect(page.locator('.toolbar')).toBeVisible({ timeout: APP_READY_MS })
+
+    // 1. aria-orientation reflects horizontal docks vs vertical rails.
+    await expect(page.getByRole('toolbar', { name: 'Tools' })).toHaveAttribute('aria-orientation', 'vertical')
+    await chooseTheme(page, 'Nocturne')
+    await expect(page.getByRole('toolbar', { name: 'Tools' })).toHaveAttribute('aria-orientation', 'horizontal')
+    await chooseTheme(page, 'Studio Dock')
+    await expect(page.getByRole('toolbar', { name: 'Tools' })).toHaveAttribute('aria-orientation', 'horizontal')
+
+    // 2. Open Boards menu in two-row floating mode (Nocturne at 1025px, Studio Dock at 1025px): first item is top-most under pointer.
+    for (const theme of ['Nocturne', 'Studio Dock']) {
+      await chooseTheme(page, theme)
+      await page.setViewportSize({ width: 1025, height: 800 })
+      await page.getByRole('button', { name: 'Boards', exact: true }).click()
+      const firstItem = page.locator('.board-menu-list [role="menuitem"]').first()
+      await expect(firstItem).toBeVisible()
+      const box = (await firstItem.boundingBox())!
+      const hitIsMenu = await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y)
+        return !!el?.closest('.board-menu-list')
+      }, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+      expect(hitIsMenu, `first Boards menu item unobstructed in ${theme} at 1025 px`).toBe(true)
+      await page.keyboard.press('Escape')
+      await page.setViewportSize({ width: 1280, height: 800 })
+    }
+
+    // 3. Darkroom Pro Inbox at 720x800: Undo button stays clear of Zoom & Layers.
+    await chooseTheme(page, 'Darkroom Pro')
+    await expect(page.getByRole('toolbar', { name: 'Tools' })).toHaveAttribute('aria-orientation', 'vertical')
+    await page.setViewportSize({ width: 720, height: 800 })
+    await button(page, 'Inbox').click()
+    await expect(page.locator('.inbox-tray')).toBeVisible()
+    const undoBox = (await undoButton(page).boundingBox())!
+    const zoomBox = (await page.locator('.controls-right').boundingBox())!
+    expect(undoBox.x + undoBox.width).toBeLessThan(zoomBox.x)
+    const undoHit = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.controls-left'), {
+      x: undoBox.x + undoBox.width / 2,
+      y: undoBox.y + undoBox.height / 2,
+    })
+    expect(undoHit).toBe(true)
+    await button(page, 'Inbox').click()
+
+    // 4. Folio short window (1280x400): Wire and Add note tools remain unobstructed by Board map / History.
+    await chooseTheme(page, 'Folio')
+    await page.setViewportSize({ width: 1280, height: 400 })
+    for (const label of ['Wire frames or cards', 'Add note…']) {
+      const toolBtn = page.getByRole('button', { name: label, exact: true })
+      const box = (await toolBtn.boundingBox())!
+      const hitTool = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.toolbar'), {
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+      })
+      expect(hitTool, `${label} unobstructed in Folio at 1280x400`).toBe(true)
+    }
+  } finally {
+    try {
+      await context.close()
+    } finally {
+      await vault.cleanup()
+    }
+  }
+})

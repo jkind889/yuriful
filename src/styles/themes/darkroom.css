@@ -304,19 +304,17 @@
 :root[data-studio-theme='darkroom'] .overlays > .note-picker {
   left: calc(var(--dr-rail-w) + 12px);
 }
-/* The inbox tray docks against the rail, full height; the history bar and the map step past it. */
+/* The inbox tray docks against the rail and stops above the board map and history bar so they stay
+   in place at every width (never pushed into the zoom controls or right sidebar). */
 :root[data-studio-theme='darkroom'] .workspace > .inbox-tray {
   left: var(--dr-rail-w);
   top: 0;
-  bottom: 0;
-  border-width: 0 1px 0 0;
+  bottom: 102px;
+  border-width: 0 1px 1px 0;
   border-color: var(--border);
-  border-radius: 0;
+  border-radius: 0 0 8px 0;
   background: var(--surface);
-  box-shadow: 12px 0 28px -16px rgba(0, 0, 0, 0.7);
-}
-:root[data-studio-theme='darkroom'] .workspace:has(> .inbox-tray) > .overlays > :is(.controls-left, .board-map) {
-  left: calc(var(--dr-rail-w) + max(220px, min(296px, 100% - 340px)) + 12px);
+  box-shadow: 12px 6px 28px -16px rgba(0, 0, 0, 0.7);
 }
 :root[data-studio-theme='darkroom'] .overlays > .proposals {
   right: calc(var(--dr-side-w) + 12px);

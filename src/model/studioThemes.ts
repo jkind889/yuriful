@@ -145,6 +145,9 @@ export function isDarkHexColor(hex: string): boolean {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.28
 }
 
+/** Whether `id` displays the tool dock horizontally along the bottom edge. */
+export const isHorizontalDockTheme = (id: StudioThemeId): boolean => id === 'nocturne' || id === 'studio-dock'
+
 /** A theme whose own backdrop is dark (Darkroom Pro, Nocturne). */
 export const isDarkStudioTheme = (theme: StudioTheme): boolean => isDarkHexColor(theme.canvas.background)
 

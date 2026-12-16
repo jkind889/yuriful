@@ -1,13 +1,18 @@
+import { useSyncExternalStore } from 'react'
 import { boardLocked } from '../editor/Editor.ts'
 import type { Editor, EditorState } from '../editor/Editor.ts'
+import { isHorizontalDockTheme } from '../model/studioThemes.ts'
+import { studioTheme } from '../persistence/themeStore.ts'
 import { IconButton } from './IconButton.tsx'
 import { FrameIcon, HandIcon, ImageIcon, NoteIcon, SelectIcon, TextIcon, WireIcon } from './icons.tsx'
 
 export function Toolbar({ editor, state, onAddImage }: { editor: Editor; state: EditorState; onAddImage: () => void }) {
   const hand = state.tool === 'hand'
   const locked = boardLocked(state) // read-only boards, and one being copied into, can only be panned and zoomed
+  const themeId = useSyncExternalStore(studioTheme.subscribe, studioTheme.get)
+  const orientation = isHorizontalDockTheme(themeId) ? 'horizontal' : 'vertical'
   return (
-    <div className="floating toolbar" role="toolbar" aria-label="Tools" aria-orientation="vertical">
+    <div className="floating toolbar" role="toolbar" aria-label="Tools" aria-orientation={orientation}>
       <IconButton
         label="Select"
         shortcut="V"

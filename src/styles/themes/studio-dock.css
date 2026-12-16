@@ -106,6 +106,10 @@
   box-shadow: var(--sd-capsule-shadow);
   pointer-events: auto;
 }
+/* Whichever floating capsule has an open menu or pop-over rises above the other capsules (including row 2). */
+:root[data-studio-theme='studio-dock'] .header > :is(.header-start, .title-field, .save-area):has(.board-menu-list, .frame-nav-panel, .appearance-panel) {
+  z-index: 5;
+}
 /* The blur sits on a backing layer: on the capsule itself it would trap the capsule's pop-overs
    under the capsule painted after it. */
 :root[data-studio-theme='studio-dock'] .header > :is(.header-start, .title-field, .save-area)::before {
