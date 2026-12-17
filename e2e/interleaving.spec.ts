@@ -642,7 +642,7 @@ test.describe('the DOM renderer, static (Slice 2c-i)', () => {
     await page.keyboard.press('Escape')
     const f = ((await page.evaluate(() => window.__dom.scene())) as Scene).frames[0]!
     const label = { x: at(f.left, f.top).x + 12, y: at(f.left, f.top).y - 9 }
-    await gesture(label, { x: label.x - 60, y: label.y + 40 }, 'frame move', 'F', ['left', 'top'])
+    await gesture(label, { x: label.x - 60, y: label.y - 20 }, 'frame move', 'F', ['left', 'top'])
     await gesture(await handle('br'), { x: (await handle('br')).x + 50, y: (await handle('br')).y + 25 }, 'frame resize', 'F', ['width', 'height'])
     expect(errors).toEqual([])
   })
@@ -729,6 +729,8 @@ async function runScript(browser: Browser, doc: StoredBoard, steps: readonly Ste
   const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   const page = await context.newPage()
   await quickBoardSaves({ page }, test.info())
+  // Frozen Fabric reference recordings were captured under the baseline Current theme.
+  await page.addInitScript(() => localStorage.setItem('yuriful.studioTheme.v1', 'default'))
   const errors = errorsOf(page)
   await openBoard(page, doc, ASSETS)
   // The references were recorded with the five-button toolbar (no Wire frames button). The sixth
@@ -1151,6 +1153,8 @@ async function runFeatureScript(browser: Browser, doc: StoredBoard, steps: reado
   const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
   const page = await context.newPage()
   await quickBoardSaves({ page }, test.info())
+  // Frozen Fabric reference recordings were captured under the baseline Current theme.
+  await page.addInitScript(() => localStorage.setItem('yuriful.studioTheme.v1', 'default'))
   const errors = errorsOf(page)
   await openBoard(page, doc, assets)
   const records: FeatureRecord[] = []
@@ -1379,8 +1383,8 @@ test.describe('the base branch features on the DOM renderer save what the Fabric
 })
 
 test.describe('what a person sees on the DOM renderer (Slice 2c-iii)', () => {
-  const ACCENT_RGB = hex('#6c7bf2')
-  const BOARD_RGB = hex('#f1f3f8')
+  const ACCENT_RGB = hex('#1e4db7')
+  const BOARD_RGB = hex('#eceef2')
   const DIM: readonly number[] = [17, 20, 28]
   const dimmed = (c: readonly number[]) => c.map((v, i) => 0.45 * v + 0.55 * DIM[i]!)
 
@@ -1797,6 +1801,8 @@ test.describe('the lifted look casts the canvas\'s shadow (Slice 2c-iii follow-u
     const context = (await acquireWarmedContext(browser, { bareNewText: true })) ?? (await browser.newContext())
     const page = await context.newPage()
     const errors = errorsOf(page)
+    // Frozen Fabric shadow PNGs were recorded under the baseline Current theme.
+    await page.addInitScript(() => localStorage.setItem('yuriful.studioTheme.v1', 'default'))
     await openBoard(page, doc, ASSETS)
     await pressAndMove(page, await pointIn(page, 'I'), dx, dy)
     await frames(page, 3)

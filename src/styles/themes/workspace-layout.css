@@ -583,11 +583,11 @@
   pointer-events: none;
 }
 :root[data-studio-theme='studio-dock'] .overlays > .dock-column {
-  top: calc(var(--sd-top) - 2px);
+  top: 0;
   box-shadow: 0 10px 34px -14px rgba(20, 24, 32, 0.22);
 }
 :root[data-studio-theme='nocturne'] .overlays > .dock-column {
-  top: calc(var(--nc-top) - 2px);
+  top: 0;
   box-shadow: 0 12px 36px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 :root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .overlays > .dock-right {
@@ -982,28 +982,12 @@
   top: auto;
   bottom: calc(100% + 8px);
 }
-/* Studio Light and Dark: keep edge drop previews clear of the floating top header capsules */
-:root[data-studio-theme='studio-dock'] .dock-drop-preview:is([data-zone='dock-left'], [data-zone='dock-right']) {
-  top: calc(var(--sd-top) - 2px) !important;
-  height: calc(100% - (var(--sd-top) - 2px)) !important;
-}
-:root[data-studio-theme='nocturne'] .dock-drop-preview:is([data-zone='dock-left'], [data-zone='dock-right']) {
-  top: calc(var(--nc-top) - 2px) !important;
-  height: calc(100% - (var(--nc-top) - 2px)) !important;
-}
+/* Studio Light and Dark: match the docked column's rounded inner corner on edge previews */
 :root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .dock-drop-preview[data-zone='dock-left'] {
   border-radius: 0 14px 0 0;
 }
 :root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .dock-drop-preview[data-zone='dock-right'] {
   border-radius: 14px 0 0 0;
-}
-:root[data-studio-theme='studio-dock'] .dock-drop-preview:is([data-zone='float-left'], [data-zone='float-right']) {
-  top: var(--sd-top) !important;
-  height: calc(100% - var(--sd-top) - 68px) !important;
-}
-:root[data-studio-theme='nocturne'] .dock-drop-preview:is([data-zone='float-left'], [data-zone='float-right']) {
-  top: var(--nc-top) !important;
-  height: calc(100% - var(--nc-top) - 68px) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -82,8 +82,8 @@
   --nc-track: #161a20;
   --nc-thumb: #2b313c;
   --nc-chip-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 0 0 1px rgba(226, 176, 85, 0.42), 0 1px 3px rgba(0, 0, 0, 0.45);
-  /* Where the floating chrome leaves room on the board (the same values as Studio Light) */
-  --nc-top: 66px;
+  /* Where the floating chrome leaves room inside the workspace (the same values as Studio Light) */
+  --nc-top: 10px;
   --nc-gutter: 14px;
 
   font-family: var(--font);
@@ -95,25 +95,21 @@
 }
 
 /* ======================================================================================
-   Layout: full-bleed canvas, floating header islands
+   Layout: floating header islands above a full-clearance canvas
    ====================================================================================== */
 
-/* The header leaves the grid: the workspace takes the whole window under it. */
+/* Row 1 holds the three floating capsules over the dark table; row 2 is the unobstructed canvas
+   so no board card, frame label or handle is ever trapped behind the top capsules. */
 :root[data-studio-theme='nocturne'] .app:not(.board-list-app) {
-  grid-template-rows: 1fr;
-}
-:root[data-studio-theme='nocturne'] .app:not(.board-list-app) > .workspace {
-  grid-row: 1;
+  grid-template-rows: auto 1fr;
+  background: var(--bg);
 }
 :root[data-studio-theme='nocturne'] .header {
-  position: fixed;
+  position: relative;
   z-index: 20;
-  top: 12px;
-  left: var(--nc-gutter);
-  right: var(--nc-gutter);
   height: auto;
   min-height: 40px;
-  padding: 0;
+  padding: 4px var(--nc-gutter) 4px;
   gap: 10px;
   align-items: center;
   background: transparent;
@@ -226,6 +222,7 @@
   box-shadow: none;
   letter-spacing: normal;
   color: var(--nc-quiet);
+  white-space: nowrap;
 }
 :root[data-studio-theme='nocturne'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):hover:not(:disabled) {
   border-color: transparent;
@@ -260,6 +257,7 @@
   padding-inline: 4px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 :root[data-studio-theme='nocturne'] .save-status.tone-bad {
   color: var(--danger);
@@ -294,7 +292,7 @@
     grid-template-columns: max-content minmax(0, 1fr);
     row-gap: 6px;
     column-gap: 10px;
-    padding: 0;
+    padding: 4px var(--nc-gutter) 4px;
   }
   :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) > .title-field {
     grid-column: 2;
@@ -482,9 +480,9 @@
 :root[data-studio-theme='nocturne'] .overlays > .side-stack {
   top: var(--nc-top);
   right: var(--nc-gutter);
-  bottom: 72px;
+  bottom: 64px;
   width: 244px;
-  gap: 10px;
+  gap: 8px;
 }
 :root[data-studio-theme='nocturne'] .overlays > .side-stack > :is(.inspector, .layers) {
   width: auto;
@@ -535,9 +533,9 @@
   top: var(--nc-top);
   bottom: 108px;
 }
-/* The inbox board covers the canvas under the capsules: its head starts below them. */
+/* The inbox board sits directly under the header row. */
 :root[data-studio-theme='nocturne'] .app:not(.board-list-app) .inbox-board .inbox-head {
-  padding-top: calc(var(--nc-top) + 8px);
+  padding-top: 18px;
 }
 /* The note picker opens from the dock's Add note key: above the dock, centred on it. Auto margins,
    not a transform, so it never becomes a stacking context. */
@@ -551,17 +549,6 @@
 }
 :root[data-studio-theme='nocturne'] .toast {
   bottom: 76px;
-}
-/* Under a two-row header every panel starts lower. */
-@media (max-width: 1280px) {
-  :root[data-studio-theme='nocturne'] .app:has(.inbox-toggle) {
-    --nc-top: 110px;
-  }
-}
-@media (max-width: 960px) {
-  :root[data-studio-theme='nocturne'] .app:not(.board-list-app) {
-    --nc-top: 110px;
-  }
 }
 
 /* ---- pop-overs: leaf panels carry the glass themselves ---- */
@@ -598,9 +585,6 @@
 }
 :root[data-studio-theme='nocturne'] :is(.board-menu-list, .board-row-menu) [role='menuitem'] {
   border-radius: 8px;
-}
-:root[data-studio-theme='nocturne'] :is(.board-menu-list, .board-row-menu) [role='menuitem']:hover {
-  background: var(--nc-hover);
 }
 :root[data-studio-theme='nocturne'] :is(.board-menu-list, .board-row-menu) [role='menuitem']:focus {
   background: var(--accent-soft);
@@ -951,13 +935,12 @@
    /boards: a dark gallery under the floating header
    ====================================================================================== */
 :root[data-studio-theme='nocturne'] .app.board-list-app {
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--bg);
 }
-/* The capsules float over the page, which starts below them. Its header has no name field and
-   never wraps, so the page starts at 72px at every width. */
+/* The board list sits directly under the floating capsule header row. */
 :root[data-studio-theme='nocturne'] .app.board-list-app > .board-list-page {
-  grid-row: 1;
-  padding-top: 72px;
+  padding-top: 16px;
   background: var(--bg);
 }
 :root[data-studio-theme='nocturne'] .board-list {

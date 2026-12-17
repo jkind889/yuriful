@@ -61,8 +61,8 @@
   --sd-dock-shadow: 0 2px 6px rgba(20, 24, 32, 0.05), 0 14px 34px -8px rgba(20, 24, 32, 0.16);
   --sd-drawer-radius: 16px;
   --sd-control-radius: 9px;
-  /* Where the floating chrome leaves room on the board */
-  --sd-top: 66px;
+  /* Where the floating chrome leaves room inside the workspace */
+  --sd-top: 10px;
   --sd-gutter: 14px;
   /* Proposals and waiting boards: a distinct violet, apart from the cobalt of selection */
   --sd-proposal: #6544c9;
@@ -75,27 +75,26 @@
 }
 
 /* ================================================================================================
-   Layout: a full-bleed canvas under floating chrome
+   Layout: floating header capsules above a full-clearance canvas
    ================================================================================================ */
 
-/* The header leaves the grid: the board fills the window and the capsules float over it. */
+/* Row 1 holds the three floating capsules over the studio backdrop; row 2 is the unobstructed canvas
+   so no board card, frame label or handle is ever trapped behind the top capsules. */
 :root[data-studio-theme='studio-dock'] .app {
-  grid-template-rows: 1fr;
+  grid-template-rows: auto 1fr;
+  background: var(--bg);
 }
 :root[data-studio-theme='studio-dock'] .app.board-list-app {
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 :root[data-studio-theme='studio-dock'] .header {
-  position: fixed;
-  top: 12px;
-  left: var(--sd-gutter);
-  right: var(--sd-gutter);
+  position: relative;
   z-index: 20;
   height: auto;
   min-height: 40px;
   gap: 10px;
   align-items: center;
-  padding: 0;
+  padding: 4px var(--sd-gutter) 4px;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -163,7 +162,7 @@
     grid-template-columns: max-content minmax(0, 1fr);
     row-gap: 6px;
     column-gap: 10px;
-    padding: 0;
+    padding: 4px var(--sd-gutter) 4px;
   }
   :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) > .title-field {
     grid-column: 2;
@@ -204,20 +203,19 @@
   }
 }
 
-/* The board list: the capsules float over the page, which starts below them. Its header has no
-   name field and never wraps, so the page starts at 72px at every width. */
+/* The board list sits directly under the floating capsule header row. */
 :root[data-studio-theme='studio-dock'] .board-list-page {
-  padding-top: 72px;
+  padding-top: 16px;
   background: var(--bg);
 }
 
-/* ---- the canvas panels keep clear of the capsules and the dock ---- */
+/* ---- the canvas panels keep clear of the edges and the dock ---- */
 :root[data-studio-theme='studio-dock'] .overlays > .side-stack {
   top: var(--sd-top);
   right: var(--sd-gutter);
-  bottom: 72px;
+  bottom: 64px;
   width: 244px;
-  gap: 10px;
+  gap: 8px;
 }
 :root[data-studio-theme='studio-dock'] .overlays > .side-stack > :is(.inspector, .layers) {
   width: auto;
@@ -252,9 +250,9 @@
   top: var(--sd-top);
   bottom: 108px;
 }
-/* The inbox board covers the canvas under the capsules: its head starts below them. */
+/* The inbox board sits directly under the header row. */
 :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .inbox-board .inbox-head {
-  padding-top: calc(var(--sd-top) + 8px);
+  padding-top: 18px;
 }
 /* The note picker opens from the dock's Add note key: above the dock, centred on it. Auto margins,
    not a transform, so it never becomes a stacking context. */
@@ -265,17 +263,6 @@
   bottom: 76px;
   margin-inline: auto;
   max-height: calc(100% - var(--sd-top) - 86px);
-}
-/* Under a two-row header every panel starts lower. */
-@media (max-width: 1280px) {
-  :root[data-studio-theme='studio-dock'] .app:has(.inbox-toggle) {
-    --sd-top: 110px;
-  }
-}
-@media (max-width: 960px) {
-  :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) {
-    --sd-top: 110px;
-  }
 }
 
 /* ================================================================================================
@@ -486,6 +473,7 @@
 :root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
   height: 28px;
   padding-inline: 10px;
+  white-space: nowrap;
 }
 /* A folder header carries the most keys: they sit a little closer at every width. */
 :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
@@ -537,6 +525,7 @@
   padding-inline: 4px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 :root[data-studio-theme='studio-dock'] .save-status.tone-bad {
   color: var(--danger);
@@ -572,9 +561,6 @@
 }
 :root[data-studio-theme='studio-dock'] :is(.board-menu-list, .board-row-menu) [role='menuitem'] {
   border-radius: 8px;
-}
-:root[data-studio-theme='studio-dock'] :is(.board-menu-list, .board-row-menu) [role='menuitem']:hover {
-  background: var(--sd-well);
 }
 :root[data-studio-theme='studio-dock'] :is(.board-menu-list, .board-row-menu) [role='menuitem']:focus {
   background: var(--accent-soft);

@@ -107,7 +107,7 @@ test('a highlighted range is linked with the panel and with Ctrl+K; the keyboard
     const s = getComputedStyle(document.querySelector('.scene-layer [data-id="r"] [data-link="U"]') as HTMLElement)
     return { line: s.textDecorationLine, color: s.textDecorationColor }
   })
-  expect(deco).toEqual({ line: 'underline', color: 'rgb(108, 123, 242)' })
+  expect(deco).toEqual({ line: 'underline', color: 'rgb(30, 77, 183)' })
   await edit(page, 100, 100)
   expectSameLayout(await layout(page, 'r'), editing)
 

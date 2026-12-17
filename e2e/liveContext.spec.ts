@@ -124,7 +124,7 @@ test('V2, L10: "Show labels" draws each code at its item’s top-left, lets pres
     const q7 = (await pill('Q7').boundingBox())!
     expect(Math.abs(q7.x - note.x)).toBeLessThanOrEqual(1.5)
     expect(Math.abs(q7.y - note.y)).toBeLessThanOrEqual(1.5)
-    expect(await pill('K4').evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color, getComputedStyle(el).pointerEvents])).toEqual(['rgb(29, 34, 48)', 'rgb(255, 255, 255)', 'none'])
+    expect(await pill('K4').evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color, getComputedStyle(el).pointerEvents])).toEqual(['rgb(20, 24, 32)', 'rgb(255, 255, 255)', 'none'])
     expect(host.width).toBeGreaterThan(0)
 
     // Switching labels on writes nothing.

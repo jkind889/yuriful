@@ -128,6 +128,8 @@ async function open(browser: Browser, doc: StoredBoard, assets: SeedAsset[]) {
   const page = await context.newPage()
   const errors = errorsOf(page)
   await openBlank(page)
+  // Frozen Fabric reference PNGs in this spec were recorded under the baseline Current theme.
+  await page.evaluate(() => localStorage.setItem('yuriful.studioTheme.v1', 'default'))
   await seedRaw(page, doc.frames?.length ? 2 : 1, doc as unknown as Record<string, unknown>, assets)
   await installProbe(page)
   await openApp(page)

@@ -382,7 +382,7 @@ test('paper-renders-in-frame-preview-and-with-caption-background', async ({ page
   }
   const box = (await page.evaluate(() => window.__paper.proxy('p')))!
   const inPadding = px(60 + 4, 60 + box.height / 2)
-  expect(inPadding).toEqual([255, 253, 248]) // --paper-fill, not the frame's white
+  expect(inPadding).toEqual([253, 253, 252]) // --paper-fill, not the frame's white
   // The edge (--paper-edge): a hairline ring just outside the sheet. On its left side halfway down it
   // reads about 225; the shadow alone takes it only to about 245 there.
   const ring = px(60 - 0.5, 60 + box.height / 2)
@@ -410,7 +410,7 @@ test('paper-renders-in-frame-preview-and-with-caption-background', async ({ page
   expect(Math.abs(g1[0]![1]! - g0[0]![1]! - PAD_Y_EM * 18)).toBeLessThanOrEqual(0.5)
   expect(byId(await storedDoc(page), 'cap')).toMatchObject({ captionOf: 'img', captionPosition: 0.5 })
   // A paper caption keeps its paper when attached; a caption background fills the sheet instead.
-  expect(await look(page, 'cap')).toMatchObject({ paper: true, background: 'rgb(255, 253, 248)' })
+  expect(await look(page, 'cap')).toMatchObject({ paper: true, background: 'rgb(253, 253, 252)' })
   await selectById(page, 'img')
   await page.getByRole('checkbox', { name: 'Caption background' }).check()
   await storedWhen(page, (d) => byId(d, 'cap').captionBackground !== undefined)

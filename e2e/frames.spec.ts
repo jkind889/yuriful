@@ -88,8 +88,8 @@ test.describe('drawing a stored frame', () => {
       const shot = await captureRegion(page, minX, minY, maxX - minX, maxY - minY)
 
       expect(shot.pixel(midX, midY)).toEqual([255, 255, 255, 255]) // paper
-      expect(shot.painted(left - 12, midY)).toBe(false) // nothing outside the frame
-      expect(shot.painted(midX, bottom + 12)).toBe(false)
+      expect((await chromePixel(page, left - 12, midY))[3]).toBe(0) // no outline outside the frame
+      expect((await chromePixel(page, midX, bottom + 12))[3]).toBe(0)
 
       // A one-pixel outline exactly on each edge of the frame, whatever the zoom.
       for (const [px, py] of [
@@ -104,8 +104,8 @@ test.describe('drawing a stored frame', () => {
       }
       expect(shot.pixel(midX, top + 2)).toEqual([255, 255, 255, 255]) // and only one pixel thick
       expect(shot.pixel(left + 2, midY)).toEqual([255, 255, 255, 255])
-      expect(shot.painted(midX, top - 2)).toBe(false)
-      expect(shot.painted(left - 2, midY)).toBe(false)
+      expect((await chromePixel(page, midX, top - 2))[3]).toBe(0)
+      expect((await chromePixel(page, left - 2, midY))[3]).toBe(0)
 
       // The label sits just above the top-left corner, at a fixed screen size.
       expect(countInk(shot.subRect(Math.round(left), Math.round(top) - 24, 60, 20).data)).toBeGreaterThan(20)

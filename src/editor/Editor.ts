@@ -5246,8 +5246,11 @@ export class Editor {
     let left = 0
     let right = this.canvas.getWidth()
     for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers, .floating.proposals')) {
+      if (panel.closest('.float-panel')) continue
       const r = panel.getBoundingClientRect()
       if (r.width === 0 || r.height === 0) continue
+      // A horizontal bottom tool dock does not narrow the left or right sides of the canvas.
+      if (panel.classList.contains('toolbar') && r.width > r.height) continue
       if (r.left + r.width / 2 < host.left + host.width / 2) left = Math.max(left, r.right - host.left)
       else right = Math.min(right, r.left - host.left)
     }
