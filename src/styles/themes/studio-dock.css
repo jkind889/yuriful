@@ -208,6 +208,12 @@
   padding-top: 16px;
   background: var(--bg);
 }
+@media (max-width: 480px) {
+  :root[data-studio-theme='studio-dock'] .app.board-list-app .header {
+    padding-inline: 8px;
+    gap: 6px;
+  }
+}
 
 /* ---- the canvas panels keep clear of the edges and the dock ---- */
 :root[data-studio-theme='studio-dock'] .overlays > .side-stack {

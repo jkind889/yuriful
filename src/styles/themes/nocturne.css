@@ -943,6 +943,12 @@
   padding-top: 16px;
   background: var(--bg);
 }
+@media (max-width: 480px) {
+  :root[data-studio-theme='nocturne'] .app.board-list-app .header {
+    padding-inline: 8px;
+    gap: 6px;
+  }
+}
 :root[data-studio-theme='nocturne'] .board-list {
   max-width: 1020px;
   padding: 36px 28px 48px;
