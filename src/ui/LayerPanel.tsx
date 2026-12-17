@@ -1,14 +1,35 @@
-import { memo, useCallback, useEffect, useId, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import type { Editor, LayerItem } from '../editor/Editor.ts'
 import { isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { LayerDropSide } from '../model/layers.ts'
 import type { Point } from '../model/viewport.ts'
 import { ChevronIcon, FrameIcon, ImageIcon, LockIcon, TextIcon, UnlockIcon } from './icons.tsx'
 
-const KindIcon = ({ kind }: { kind: LayerItem['kind'] }) => (kind === 'frame' ? <FrameIcon /> : kind === 'text' ? <TextIcon /> : <ImageIcon />)
-
 const kindName = { image: 'Image', text: 'Text', frame: 'Frame' } as const
+
+const NO_PICTURES: ReadonlyMap<string, string> = new Map()
+
+/**
+ * A row's thumbnail: an image shows its own picture (over a transparency mat), a text a type
+ * tile, a frame a frame tile. Until its picture has decoded, an image row shows the image icon.
+ * The compact themes keep the text icon; the studio themes show a `T` tile in its place.
+ */
+function LayerThumb({ kind, src }: { kind: LayerItem['kind']; src: string | undefined }) {
+  if (kind === 'image' && src) {
+    return (
+      <span className="layer-icon layer-thumb layer-thumb-image has-picture" aria-label={kindName.image} role="img">
+        <img src={src} alt="" draggable={false} decoding="async" />
+      </span>
+    )
+  }
+  // The studio themes draw a text's `T` in CSS, so that the row's text stays its label alone.
+  return (
+    <span className={`layer-icon layer-thumb layer-thumb-${kind}`} aria-label={kindName[kind]} role="img">
+      {kind === 'frame' ? <FrameIcon /> : kind === 'text' ? <TextIcon /> : <ImageIcon />}
+    </span>
+  )
+}
 
 const DRAG_THRESHOLD = 5
 
@@ -61,6 +82,9 @@ export const LayerPanel = memo(function LayerPanel({
   readOnly,
   open,
   onToggleOpen,
+  dragHandle,
+  dockAction,
+  onHeaderDragStart,
 }: {
   editor: Editor
   layers: readonly LayerItem[]
@@ -68,12 +92,20 @@ export const LayerPanel = memo(function LayerPanel({
   /** Kept by the parent, so that it survives the list becoming empty and the panel unmounting. */
   open: boolean
   onToggleOpen: () => void
+  /** A grip for moving the panel, shown before the title. */
+  dragHandle?: ReactNode
+  /** A control that docks or floats the panel, shown after the title: beside the header button, never inside it. */
+  dockAction?: ReactNode
+  /** Drag anywhere on the header bar to float, dock or swap with the inspector. */
+  onHeaderDragStart?: (e: ReactMouseEvent<HTMLElement>) => void
 }) {
   const listId = useId()
   const listRef = useRef<HTMLUListElement>(null)
   const press = useRef<RowPress | null>(null)
   const suppressClick = useRef(false)
   const [preview, setPreview] = useState<{ sourceId: string; drop: Drop | null } | null>(null)
+  // The thumbnails' pictures: read once per change of the list, and only when it holds an image.
+  const pictures = useMemo(() => (layers.some((item) => item.kind === 'image') ? editor.layerPreviewSources() : NO_PICTURES), [editor, layers])
 
   const endPress = useCallback((cancelled = false) => {
     if (!press.current) return
@@ -184,24 +216,28 @@ export const LayerPanel = memo(function LayerPanel({
   }
 
   return (
-    <section className="floating layers" aria-label="Layers panel">
-      <button
-        type="button"
-        className="layers-header"
-        aria-expanded={open}
-        aria-controls={listId}
-        title={open ? 'Hide the layer list' : 'Show the layer list'}
-        onClick={() => {
-          endPress(true)
-          onToggleOpen()
-        }}
-      >
-        <span className="layers-title">Layers</span>
-        <span className="layers-count">{layers.length}</span>
-        <span className={`layers-chevron${open ? ' is-open' : ''}`}>
-          <ChevronIcon />
-        </span>
-      </button>
+    <section className="floating layers" data-side-panel="layers" aria-label="Layers panel">
+      <div className="layers-head-bar" onMouseDown={onHeaderDragStart}>
+        {dragHandle}
+        <button
+          type="button"
+          className="layers-header"
+          aria-expanded={open}
+          aria-controls={listId}
+          title={open ? 'Hide the layer list' : 'Show the layer list'}
+          onClick={() => {
+            endPress(true)
+            onToggleOpen()
+          }}
+        >
+          <span className="layers-title">Layers</span>
+          <span className="layers-count">{layers.length}</span>
+          <span className={`layers-chevron${open ? ' is-open' : ''}`}>
+            <ChevronIcon />
+          </span>
+        </button>
+        {dockAction}
+      </div>
       {open && (
         <ul ref={listRef} id={listId} className="layers-list" role="listbox" aria-label="Layers" aria-multiselectable="true" aria-disabled={readOnly || undefined}>
           {layers.map((item) => (
@@ -238,38 +274,41 @@ export const LayerPanel = memo(function LayerPanel({
               onClick={(e) => onClick(e, item.id)}
               onKeyDown={(e) => onKey(e, item.id)}
             >
-              <span className="layer-icon" aria-label={kindName[item.kind]} role="img">
-                <KindIcon kind={item.kind} />
+              {/* The padlock's column: on the left edge in the studio themes, at the row's end in the compact ones. */}
+              <span className="layer-rail">
+                <button
+                  type="button"
+                  className="layer-lock"
+                  data-testid="layer-lock"
+                  aria-label={item.locked ? 'Unlock' : 'Lock'}
+                  aria-pressed={item.locked}
+                  title={`${item.locked ? 'Unlock' : 'Lock'} ${item.label}`}
+                  disabled={readOnly}
+                  onMouseDown={(e) => {
+                    // As for the row: let a focused field go (its blur commits it), but do not take
+                    // focus, so that Space and the letter shortcuts keep acting on the board.
+                    if (!readOnly && e.button === 0) focusToRelease()?.blur()
+                    e.preventDefault()
+                    e.stopPropagation()
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation() // locking is not selecting: the row is left alone
+                    if (readOnly || e.button !== 0) return
+                    editor.toggleLayerLock(item.id)
+                  }}
+                  onKeyDown={(e) => {
+                    // Enter and Space press this button; they must not reach the row, which would select it.
+                    if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+                  }}
+                >
+                  {item.locked ? <LockIcon /> : <UnlockIcon />}
+                </button>
               </span>
-              <span className="layer-label">{item.label}</span>
-              {item.frameName !== null && <span className="layer-frame">{item.frameName}</span>}
-              <button
-                type="button"
-                className="layer-lock"
-                data-testid="layer-lock"
-                aria-label={item.locked ? 'Unlock' : 'Lock'}
-                aria-pressed={item.locked}
-                title={`${item.locked ? 'Unlock' : 'Lock'} ${item.label}`}
-                disabled={readOnly}
-                onMouseDown={(e) => {
-                  // As for the row: let a focused field go (its blur commits it), but do not take
-                  // focus, so that Space and the letter shortcuts keep acting on the board.
-                  if (!readOnly && e.button === 0) focusToRelease()?.blur()
-                  e.preventDefault()
-                  e.stopPropagation()
-                }}
-                onClick={(e) => {
-                  e.stopPropagation() // locking is not selecting: the row is left alone
-                  if (readOnly || e.button !== 0) return
-                  editor.toggleLayerLock(item.id)
-                }}
-                onKeyDown={(e) => {
-                  // Enter and Space press this button; they must not reach the row, which would select it.
-                  if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
-                }}
-              >
-                {item.locked ? <LockIcon /> : <UnlockIcon />}
-              </button>
+              <LayerThumb kind={item.kind} src={pictures.get(item.id)} />
+              <span className="layer-meta">
+                <span className="layer-label">{item.label}</span>
+                {item.frameName !== null && <span className="layer-frame">{item.frameName}</span>}
+              </span>
             </li>
           ))}
         </ul>

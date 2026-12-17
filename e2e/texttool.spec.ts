@@ -48,7 +48,7 @@ async function inkIn(page: Page, left: number, top: number, width: number, heigh
 }
 
 /** Pixels of the accent colour (the dashed rectangle being drawn, the edited text's outline) the page shows in a page rectangle of the board. */
-async function accentIn(page: Page, left: number, top: number, width: number, height: number, accent = [0x6c, 0x7b, 0xf2]) {
+async function accentIn(page: Page, left: number, top: number, width: number, height: number, accent = [0x1e, 0x4d, 0xb7]) {
   const { data: d } = await pagePixels(page, left, top, width, height)
   let n = 0
   for (let i = 0; i < d.length; i += 4) if (accent.every((c, j) => Math.abs(d[i + j]! - c) < 30)) n++
@@ -107,8 +107,9 @@ test.describe('dragging out a text box', () => {
     expect(done.objects.find((o) => o.text === 'x')).toMatchObject({ left: 300, top: 260, width: 240 })
     const host = (await page.locator('.canvas-host').boundingBox())!
     const reached = done.objects.find((o) => o.text === 'reached')!
-    expect(reached).toMatchObject({ top: 420, minHeight: 0, width: Math.round((at(300, 0).x - over.x) * 100) / 100 })
-    expect(reached.left).toBeCloseTo(over.x - host.x, 1)
+    const startX = at(300, 0).x
+    expect(reached).toMatchObject({ top: 420, minHeight: 0, width: Math.round(Math.abs(startX - over.x) * 100) / 100 })
+    expect(reached.left).toBeCloseTo(Math.min(startX, over.x) - host.x, 1)
     expect(errors).toEqual([])
   })
 

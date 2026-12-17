@@ -85,14 +85,14 @@ export function snapPreview(
   }
 }
 
-export function drawCaptionSnap(ctx: CanvasRenderingContext2D, preview: CaptionSnapPreview, screen: (p: Point) => Point) {
+export function drawCaptionSnap(ctx: CanvasRenderingContext2D, preview: CaptionSnapPreview, screen: (p: Point) => Point, accent = ACCENT) {
   const rect = preview.bounds
   const min = screen({ x: rect.left, y: rect.top })
   const max = screen({ x: rect.right, y: rect.bottom })
   const horizontal = preview.side === 'top' || preview.side === 'under'
   const edgeX = preview.side === 'left' ? min.x : max.x
   const edgeY = preview.side === 'top' ? min.y : max.y
-  ctx.strokeStyle = ACCENT
+  ctx.strokeStyle = accent
   ctx.setLineDash([])
   ctx.lineWidth = 3
   ctx.beginPath()

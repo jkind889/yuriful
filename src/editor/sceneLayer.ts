@@ -1993,6 +1993,11 @@ export class SceneLayer {
     el.style.width = `${width}px`
     el.classList.toggle('has-paper', rec.surface === 'card')
     el.classList.toggle('is-light-ink', rec.surface === 'card' && rec.color === LIGHT_INK)
+    // Default ink straight on the backdrop, outside any frame: a theme with a dark backdrop lightens it.
+    el.classList.toggle(
+      'is-canvas-default-ink',
+      rec.surface !== 'card' && rec.frameId === undefined && !rec.captionBackground && (rec.color === undefined || rec.color === DEFAULT_TEXT_COLOR),
+    )
     el.style.padding = rec.surface === 'card' ? `${pad.y}px ${pad.x}px` : ''
     if (item.editing) {
       // The live editor owns the children: only box-level styles follow the record.

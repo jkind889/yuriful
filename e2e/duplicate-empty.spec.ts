@@ -60,10 +60,11 @@ test('a populated frame, twice: two empty copies in a row beside it, nothing mov
   const host = (await page.locator('.canvas-host').boundingBox())!
   const panel = (await page.locator('.inspector').boundingBox())!
   const toolbar = (await page.locator('.toolbar').boundingBox())!
+  const clearLeft = toolbar.width > toolbar.height ? host.x : toolbar.x + toolbar.width
   await expect.poll(async () => (await storedDoc(page)).viewport.panX).not.toBe(0)
   const view = (await storedDoc(page)).viewport
   expect(view.zoom).toBe(1)
-  expect(host.x + second.left + view.panX).toBeGreaterThanOrEqual(toolbar.x + toolbar.width)
+  expect(host.x + second.left + view.panX).toBeGreaterThanOrEqual(clearLeft)
   expect(host.x + second.left + second.width + view.panX).toBeLessThanOrEqual(panel.x)
 
   await undoButton(page).click()
@@ -96,10 +97,11 @@ test('a copy that lands off the view: the view pans, zoom unchanged, until the c
   expect(top).toBeGreaterThanOrEqual(0)
   expect(left + copy.width * vp.zoom).toBeLessThanOrEqual(host.width)
   expect(top + copy.height * vp.zoom).toBeLessThanOrEqual(host.height)
-  // Centred in the part of the canvas the panels leave clear: between the toolbar and the panel on the right.
+  // Centred in the part of the canvas the side panels leave clear (horizontal bottom dock does not narrow the sides).
   const toolbar = (await page.locator('.toolbar').boundingBox())!
   const panel = (await page.locator('.inspector').boundingBox())!
-  expect(left + (copy.width * vp.zoom) / 2).toBeCloseTo((toolbar.x + toolbar.width + panel.x) / 2 - host.x, 0)
+  const clearLeft = toolbar.width > toolbar.height ? host.x : toolbar.x + toolbar.width
+  expect(left + (copy.width * vp.zoom) / 2).toBeCloseTo((clearLeft + panel.x) / 2 - host.x, 0)
   // Undo takes the frame away and leaves the view where it is.
   await undoButton(page).click()
   await expect.poll(async () => (await frames(page)).length).toBe(2)

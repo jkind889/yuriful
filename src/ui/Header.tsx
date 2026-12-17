@@ -12,6 +12,7 @@ import type { BoardsWaiting } from './boardsWaiting.ts'
 import { CanvasOptionsMenu } from './CanvasOptionsMenu.tsx'
 import { FrameNavigator, FrameTour } from './FrameNavigation.tsx'
 import { usePendingProposals, waitingRows } from './ProposalPanel.tsx'
+import { ThemeSwitcher } from './ThemeSwitcher.tsx'
 import { useEditorState } from './useEditorState.ts'
 
 interface StatusView {
@@ -189,6 +190,7 @@ export function Header({
         {editor && folder !== null && proposals && proposalsButton && <ProposalsButton editor={editor} toggle={proposals} button={proposalsButton} />}
         {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}
         <CanvasOptionsMenu editor={editor} />
+        <ThemeSwitcher />
         {agents && <AgentStatus live={agents} />}
         <div className={`save-status tone-${status.tone}`} role="status" aria-live="polite" title={status.detail ?? status.label}>
           <span className="save-dot" aria-hidden="true" />

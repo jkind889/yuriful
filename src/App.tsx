@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties } from 'react'
 import { AssetCache } from './editor/assets.ts'
 import { Editor } from './editor/Editor.ts'
-import { DEFAULT_BOARD_STYLE } from './model/appearance.ts'
+import { isDarkHexColor, studioThemeById } from './model/studioThemes.ts'
+import { studioTheme } from './persistence/themeStore.ts'
 import { addressOf, placeOf } from './model/boardAddress.ts'
 import { idOfHash } from './model/boardSearch.ts'
 import { browserMemory } from './persistence/boardMemory.ts'
@@ -48,6 +49,12 @@ export default function App() {
   const proposalsButton = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   const state = useEditorState(editor)
+  const activeTheme = studioThemeById(useSyncExternalStore(studioTheme.subscribe, studioTheme.get).resolved)
+  // Whether the backdrop on screen is dark: the board's own appearance wins over the theme's canvas.
+  const canvasDark = isDarkHexColor(state?.appearance.style?.background ?? activeTheme.canvas.background)
+  useEffect(() => {
+    editor?.setStudioTheme(activeTheme, canvasDark)
+  }, [editor, activeTheme, canvasDark])
 
   const closeInbox = useCallback(() => setInboxOpen(false), [])
   const place = useCallback(async (item: InboxItem, client?: { x: number; y: number }) => {
@@ -173,7 +180,8 @@ export default function App() {
 
   if (list) return 'failed' in list ? <BoardList failed /> : <BoardList folder={list.folder} vault={list.vault} rows={list.rows} deleted={list.deleted} missing={list.missing} />
 
-  const style = state?.appearance.style ?? DEFAULT_BOARD_STYLE
+  // A board's own appearance wins; a board that keeps the default one shows the theme's canvas.
+  const style = state?.appearance.style ?? activeTheme.canvas
   // Patterns move and scale with the canvas so the workspace feels like one surface.
   const vp = state?.viewport ?? { zoom: 1, panX: 0, panY: 0 }
   let gap = 24 * vp.zoom
@@ -187,6 +195,7 @@ export default function App() {
       <main
         className={`workspace${state?.handActive ? ' is-hand' : ''}`}
         data-board-pattern={style.pattern}
+        data-canvas-dark={canvasDark ? 'true' : undefined}
         style={{
           backgroundColor: style.background,
           backgroundSize: `${gap}px ${gap}px`,

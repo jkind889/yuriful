@@ -260,7 +260,13 @@ A paste too large to store as blocks arrives as its plain text, as `Ctrl/Cmd+Shi
 
 ## Board appearance
 
-Open **Appearance** in the header to choose a background color and dots, grid, or no pattern. Try a built-in preset or name your combination and click **Save preset** to use it again. Custom presets stay with this local board after reload. **Reset appearance** brings back the default dots and keeps your saved presets. Background changes save automatically and sit outside object undo and redo.
+Open **Appearance** in the header to choose a background color and dots, grid, or no pattern. Try a built-in preset or name your combination and click **Save preset** to use it again. Custom presets stay with this local board after reload. **Reset appearance** brings back the theme's backdrop (the default dots under **Current**) and keeps your saved presets. Background changes save automatically and sit outside object undo and redo.
+
+## Studio theme
+
+**Theme** in the header changes how Yuriful looks. **Studio**, the default, has a light face and a dark face and follows your system's light or dark setting as it changes. The sun or moon button beside **Theme** switches Studio to light or dark in one click. Under **Studio** in **Theme**, **Light** and **Dark** do the same and **Auto** follows the system again. **Theme** also offers **Darkroom Pro**, **Drafting**, **Folio** and **Current**, the look before themes. The choice is kept in this browser and never changes a board file. A board without an appearance of its own shows the theme's backdrop. **Appearance** starts from the backdrop on screen, so changing one setting or saving a preset keeps the rest of what you see. In **Darkroom Pro** and dark **Studio**, text in the default ink that sits straight on the dark backdrop, outside frames and paper, is drawn light. Its stored colour stays the same.
+
+In **Studio** and **Darkroom Pro**, the **Layers** list shows image thumbnails over a transparency checkerboard, a serif `T` tile for text, a frame tile and a left lock column. Use the dock icon in the panel header—or **Layout** (**Floating** / **Docked**) inside **Theme**—to switch between floating drawers and a full-height sidebar. Drag **Layers**, the styling inspector, the tool dock, **History** or **Zoom** by their grip or header bar to dock them to an edge, float them anywhere on the canvas, or drag **Layers** and the styling inspector over each other to swap their top/bottom order. Panel placement is stored per browser and **Reset layout** in **Theme** puts everything back.
 
 ## Align and distribute
 

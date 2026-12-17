@@ -1,0 +1,1653 @@
+/* Studio theme: Studio Dock (data-studio-theme="studio-dock").
+   A daylight gallery studio where the board runs edge to edge. Nothing frames the canvas: the
+   header is three frosted white capsules floating over it, the tools sit in one horizontal dock at
+   the bottom centre, and the inspector and layers hang as airy glass drawers on the right. The
+   board list becomes a bright gallery wall of cards.
+
+   Every rule is scoped to :root[data-studio-theme='studio-dock']. This file changes colour, type,
+   edges, shadows and where the chrome floats, and never the geometry of .yuriful-prose (the paper
+   padding stays in PAPER_PAD_X_EM / PAPER_PAD_Y_EM). Fonts are local only.
+
+   Materials: frosted white glass for everything that floats (blur on a backing layer, so a panel
+   never becomes a stacking context that traps its tips), recessed grey wells for fields and
+   segmented tracks, and one solid cobalt for the tool in hand and the main action.
+
+   Studio Light and Studio Dark (nocturne.css) are one app in two lights. Every size, offset, gap,
+   radius, breakpoint and type metric below is shared with nocturne.css, so switching between them
+   moves nothing: only colour, glass and shadow change. Change a geometry value in one file and
+   change it in the other. */
+
+/* ---- tokens ---- */
+:root[data-studio-theme='studio-dock'] {
+  --bg: #eceef2;
+  --surface: #ffffff;
+  --text: #141820;
+  --muted: #596373;
+  --border: rgba(20, 24, 32, 0.09);
+  --border-strong: rgba(20, 24, 32, 0.16);
+  --accent: #1e4db7;
+  --accent-strong: #173d94;
+  --accent-soft: #e6eefc;
+  --danger: #b42f2a;
+  --ok: #23785a;
+  --warn: #a86c14;
+  --radius: 10px;
+  --shadow: 0 2px 6px rgba(20, 24, 32, 0.04), 0 10px 28px -8px rgba(20, 24, 32, 0.12);
+  --header-h: 40px;
+  /* The same stack as Studio Dark: one face in both lights, so no label changes width. */
+  --font: 'Inter', 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+
+  /* Paper: a clean gallery sheet. The shadow reaches 12px past the sheet (16px is the limit). */
+  --paper-fill: #fdfdfc;
+  --paper-fill-dark: #20252e;
+  --paper-edge: 0 0 0 1px rgb(20 24 32 / 0.09);
+  --paper-shadow: 0 1px 2px rgb(20 24 32 / 0.06), 0 6px 14px -8px rgb(20 24 32 / 0.2);
+
+  /* Studio Dock's own values, used only in this file */
+  --sd-white: #ffffff;
+  --sd-glass: rgba(255, 255, 255, 0.86);
+  --sd-capsule: rgba(255, 255, 255, 0.88);
+  --sd-dock: rgba(255, 255, 255, 0.9);
+  --sd-blur: blur(18px) saturate(1.4);
+  --sd-edge: rgba(20, 24, 32, 0.09);
+  --sd-well: #eef0f5;
+  --sd-well-hover: #e5e8ef;
+  --sd-ink-2: #2c3340;
+  --sd-disabled: #8a93a1;
+  --sd-warn-ink: #875610;
+  --sd-ring: 0 0 0 3px rgba(30, 77, 183, 0.2);
+  --sd-chip-shadow: 0 1px 3px rgba(20, 24, 32, 0.12), inset 0 0 0 1px rgba(30, 77, 183, 0.3);
+  --sd-capsule-shadow: 0 2px 6px rgba(20, 24, 32, 0.04), 0 10px 28px -8px rgba(20, 24, 32, 0.12);
+  --sd-dock-shadow: 0 2px 6px rgba(20, 24, 32, 0.05), 0 14px 34px -8px rgba(20, 24, 32, 0.16);
+  --sd-drawer-radius: 16px;
+  --sd-control-radius: 9px;
+  /* Where the floating chrome leaves room inside the workspace */
+  --sd-top: 10px;
+  --sd-gutter: 14px;
+  /* Proposals and waiting boards: a distinct violet, apart from the cobalt of selection */
+  --sd-proposal: #6544c9;
+  --sd-proposal-soft: rgba(101, 68, 201, 0.06);
+  --sd-stale: #6b7380;
+
+  font-family: var(--font);
+  color: var(--text);
+  scrollbar-color: rgba(20, 24, 32, 0.22) transparent;
+}
+
+/* ================================================================================================
+   Layout: floating header capsules above a full-clearance canvas
+   ================================================================================================ */
+
+/* Row 1 holds the three floating capsules over the studio backdrop; row 2 is the unobstructed canvas
+   so no board card, frame label or handle is ever trapped behind the top capsules. */
+:root[data-studio-theme='studio-dock'] .app {
+  grid-template-rows: auto 1fr;
+  background: var(--bg);
+}
+:root[data-studio-theme='studio-dock'] .app.board-list-app {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+:root[data-studio-theme='studio-dock'] .header {
+  position: relative;
+  z-index: 20;
+  height: auto;
+  min-height: 40px;
+  gap: 10px;
+  align-items: center;
+  padding: 4px var(--sd-gutter) 4px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+/* The three capsules: brand and board tools, the board's name, and status and view options */
+:root[data-studio-theme='studio-dock'] .header > :is(.header-start, .title-field, .save-area) {
+  position: relative;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid var(--sd-edge);
+  border-radius: 999px;
+  background: var(--sd-capsule);
+  box-shadow: var(--sd-capsule-shadow);
+  pointer-events: auto;
+}
+/* Whichever floating capsule has an open menu or pop-over rises above the other capsules (including row 2). */
+:root[data-studio-theme='studio-dock'] .header > :is(.header-start, .title-field, .save-area):has(.board-menu-list, .frame-nav-panel, .appearance-panel) {
+  z-index: 5;
+}
+/* The blur sits on a backing layer: on the capsule itself it would trap the capsule's pop-overs
+   under the capsule painted after it. */
+:root[data-studio-theme='studio-dock'] .header > :is(.header-start, .title-field, .save-area)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  -webkit-backdrop-filter: var(--sd-blur);
+  backdrop-filter: var(--sd-blur);
+  pointer-events: none;
+}
+:root[data-studio-theme='studio-dock'] .header > .header-start {
+  justify-self: start;
+  gap: 2px;
+  padding-left: 14px;
+  padding-right: 5px;
+}
+:root[data-studio-theme='studio-dock'] .header > .title-field {
+  justify-self: stretch;
+  padding: 4px;
+}
+:root[data-studio-theme='studio-dock'] .header > .save-area {
+  justify-self: end;
+  gap: 4px;
+  padding-left: 5px;
+  padding-right: 14px;
+}
+:root[data-studio-theme='studio-dock'] .header .wordmark {
+  margin-right: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  color: var(--text);
+}
+
+/* ---- narrow windows: two floating rows (shared with Studio Dark) ----
+   A folder board's header carries the most (with the Theme and Light/Dark keys), so at 1280px and
+   below it takes two rows: the tools and the name on the first, status and view options on the
+   second. Any canvas header does the same at 960px and below. The rows keep the full 40px capsule,
+   and the panels start under them at 110px (--sd-top below). */
+@media (max-width: 1280px) {
+  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) {
+    grid-template-columns: max-content minmax(0, 1fr);
+    row-gap: 6px;
+    column-gap: 10px;
+    padding: 4px var(--sd-gutter) 4px;
+  }
+  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) > .title-field {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: center;
+    width: min(100%, 320px);
+  }
+  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) > .save-area {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: end;
+    max-width: 100%;
+  }
+  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) .save-status {
+    margin-left: 0;
+  }
+  :root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
+    max-width: 144px;
+  }
+}
+@media (max-width: 960px) {
+  :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .header {
+    grid-template-columns: max-content minmax(0, 1fr);
+    row-gap: 6px;
+    column-gap: 10px;
+  }
+  :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .header > .title-field {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: center;
+    width: min(100%, 320px);
+  }
+  :root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .header > .save-area {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: end;
+    max-width: 100%;
+  }
+}
+
+/* The board list sits directly under the floating capsule header row. */
+:root[data-studio-theme='studio-dock'] .board-list-page {
+  padding-top: 16px;
+  background: var(--bg);
+}
+@media (max-width: 480px) {
+  :root[data-studio-theme='studio-dock'] .app.board-list-app .header {
+    padding-inline: 8px;
+    gap: 6px;
+  }
+}
+
+/* ---- the canvas panels keep clear of the edges and the dock ---- */
+:root[data-studio-theme='studio-dock'] .overlays > .side-stack {
+  top: var(--sd-top);
+  right: var(--sd-gutter);
+  bottom: 64px;
+  width: 244px;
+  gap: 8px;
+}
+:root[data-studio-theme='studio-dock'] .overlays > .side-stack > :is(.inspector, .layers) {
+  width: auto;
+}
+:root[data-studio-theme='studio-dock'] :is(.readonly-banner, .pin-picker > div, .annotation-error) {
+  top: var(--sd-top);
+}
+:root[data-studio-theme='studio-dock'] .overlays > .proposals {
+  top: var(--sd-top);
+  right: calc(var(--sd-gutter) + 244px + 12px);
+  bottom: 72px;
+  max-width: calc(100% - 350px);
+}
+:root[data-studio-theme='studio-dock'] .overlays > .image-details {
+  top: var(--sd-top);
+  right: calc(var(--sd-gutter) + 244px + 12px);
+  max-height: calc(100% - var(--sd-top) - 72px);
+}
+:root[data-studio-theme='studio-dock'] .overlays > .image-details.beside-proposals {
+  right: calc(var(--sd-gutter) + 244px + 12px + 300px + 12px);
+}
+@media (max-width: 900px) {
+  :root[data-studio-theme='studio-dock'] .overlays > .image-details,
+  :root[data-studio-theme='studio-dock'] .overlays > .image-details.beside-proposals {
+    right: calc(var(--sd-gutter) + 244px + 12px);
+    max-width: calc(100% - 290px);
+  }
+}
+/* The inbox tray hangs on the left, clear of the board map and the history pill. */
+:root[data-studio-theme='studio-dock'] .inbox-tray {
+  left: var(--sd-gutter);
+  top: var(--sd-top);
+  bottom: 108px;
+}
+/* The inbox board sits directly under the header row. */
+:root[data-studio-theme='studio-dock'] .app:not(.board-list-app) .inbox-board .inbox-head {
+  padding-top: 18px;
+}
+/* The note picker opens from the dock's Add note key: above the dock, centred on it. Auto margins,
+   not a transform, so it never becomes a stacking context. */
+:root[data-studio-theme='studio-dock'] .note-picker {
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: 76px;
+  margin-inline: auto;
+  max-height: calc(100% - var(--sd-top) - 86px);
+}
+
+/* ================================================================================================
+   The tool dock: one horizontal row at the bottom centre
+   ================================================================================================ */
+/* Centred with auto margins, not a transform: a transform would make the dock a stacking context of
+   its own and change how its glass backing samples the board. */
+:root[data-studio-theme='studio-dock'] .toolbar {
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: 16px;
+  z-index: 7; /* its tips rise over the image details panel */
+  width: max-content;
+  margin-inline: auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--sd-edge);
+  border-radius: 18px;
+  background: var(--sd-dock);
+  box-shadow: var(--sd-dock-shadow);
+}
+:root[data-studio-theme='studio-dock'] .toolbar .icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  color: var(--sd-ink-2);
+}
+:root[data-studio-theme='studio-dock'] .toolbar .icon-btn:hover:not(:disabled) {
+  background: var(--sd-well);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .toolbar .icon-btn[aria-pressed='true'],
+:root[data-studio-theme='studio-dock'] .toolbar .icon-btn[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(30, 77, 183, 0.32);
+}
+:root[data-studio-theme='studio-dock'] .toolbar .icon-btn[aria-pressed='true']:disabled {
+  background: var(--sd-well);
+  color: var(--muted);
+  box-shadow: none;
+}
+:root[data-studio-theme='studio-dock'] .toolbar .icon-btn:disabled {
+  color: var(--sd-disabled);
+}
+:root[data-studio-theme='studio-dock'] .toolbar .icon-btn:focus-visible {
+  outline-offset: 1px;
+}
+/* The dock's tips rise above it instead of opening to the right */
+:root[data-studio-theme='studio-dock'] .toolbar:not([data-orientation='vertical']) [data-tip-side='right']::after {
+  left: 50%;
+  top: auto;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+}
+@media (max-width: 820px) {
+  :root[data-studio-theme='studio-dock'] .toolbar {
+    padding: 5px 6px;
+  }
+  :root[data-studio-theme='studio-dock'] .toolbar .icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+}
+
+/* History and zoom: matching pills in the bottom corners */
+:root[data-studio-theme='studio-dock'] .controls {
+  bottom: 16px;
+  padding: 4px;
+  border-radius: 14px;
+}
+:root[data-studio-theme='studio-dock'] .controls-left {
+  left: var(--sd-gutter);
+}
+:root[data-studio-theme='studio-dock'] .controls-right {
+  right: var(--sd-gutter);
+}
+:root[data-studio-theme='studio-dock'] .controls .icon-btn,
+:root[data-studio-theme='studio-dock'] .zoom-readout {
+  border-radius: 10px;
+}
+:root[data-studio-theme='studio-dock'] .board-map {
+  left: var(--sd-gutter);
+  bottom: 68px;
+}
+:root[data-studio-theme='studio-dock'] .toast {
+  bottom: 76px;
+}
+
+/* ================================================================================================
+   Glass: everything that floats over the board
+   ================================================================================================ */
+:root[data-studio-theme='studio-dock'] .floating {
+  background: var(--sd-glass);
+  border: 1px solid var(--sd-edge);
+  border-radius: var(--sd-drawer-radius);
+  box-shadow: var(--shadow);
+}
+:root[data-studio-theme='studio-dock'] .floating.toolbar {
+  border-radius: 18px;
+  background: var(--sd-dock);
+  box-shadow: var(--sd-dock-shadow);
+}
+:root[data-studio-theme='studio-dock'] .floating.controls {
+  border-radius: 14px;
+}
+:root[data-studio-theme='studio-dock'] .floating::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  -webkit-backdrop-filter: var(--sd-blur);
+  backdrop-filter: var(--sd-blur);
+  pointer-events: none;
+}
+/* A panel that scrolls in itself would scroll its backing away: plain and opaque instead */
+:root[data-studio-theme='studio-dock'] .floating:is(.note-picker, .inspector.is-scrolling) {
+  background: var(--surface);
+}
+:root[data-studio-theme='studio-dock'] .floating:is(.note-picker, .inspector.is-scrolling)::before {
+  content: none;
+}
+/* Pop-overs and the inbox tray already stand on their own layer */
+:root[data-studio-theme='studio-dock'] :is(
+  .appearance-panel,
+  .board-menu-list,
+  .frame-nav-panel,
+  .board-map-panel,
+  .board-row-menu,
+  .inbox-tray,
+  .theme-switcher-panel,
+  .proposal-panel,
+  .note-panel
+) {
+  background: var(--sd-glass);
+  border: 1px solid var(--sd-edge);
+  border-radius: 14px;
+  box-shadow: var(--sd-dock-shadow);
+  color: var(--text);
+  -webkit-backdrop-filter: var(--sd-blur);
+  backdrop-filter: var(--sd-blur);
+}
+:root[data-studio-theme='studio-dock'] .inbox-tray {
+  border-radius: var(--sd-drawer-radius);
+}
+:root[data-studio-theme='studio-dock'] .inbox.is-file-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-studio-theme='studio-dock'] :is(.floating, .appearance-panel, .board-menu-list, .frame-nav-panel,
+    .board-map-panel, .board-row-menu, .inbox-tray, .theme-switcher-panel, .proposal-panel, .note-panel),
+  :root[data-studio-theme='studio-dock'] .header > :is(.header-start, .title-field, .save-area),
+  :root[data-studio-theme='studio-dock'] .floating.toolbar,
+  :root[data-studio-theme='studio-dock'] .board-map > button {
+    background: var(--surface);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-studio-theme='studio-dock'] :is(.floating, .appearance-panel, .board-menu-list, .frame-nav-panel,
+    .board-map-panel, .board-row-menu, .inbox-tray, .theme-switcher-panel, .proposal-panel, .note-panel),
+  :root[data-studio-theme='studio-dock'] .header > :is(.header-start, .title-field, .save-area),
+  :root[data-studio-theme='studio-dock'] .floating.toolbar,
+  :root[data-studio-theme='studio-dock'] .board-map > button {
+    background: #ffffff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root[data-studio-theme='studio-dock'] .floating::before,
+  :root[data-studio-theme='studio-dock'] .header > :is(.header-start, .title-field, .save-area)::before {
+    content: none;
+  }
+}
+
+/* ================================================================================================
+   Header controls: quiet pills inside the capsules
+   ================================================================================================ */
+:root[data-studio-theme='studio-dock'] .title-input {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+:root[data-studio-theme='studio-dock'] .title-input:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .title-input:focus {
+  border-color: var(--accent);
+  background: var(--sd-white);
+  box-shadow: var(--sd-ring);
+}
+
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *),
+:root[data-studio-theme='studio-dock'] .header .board-menu-button {
+  border-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sd-ink-2);
+}
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
+  height: 28px;
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+/* A folder header carries the most keys: they sit a little closer at every width. */
+:root[data-studio-theme='studio-dock'] .header:has(.inbox-toggle) .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
+  padding-inline: 8px;
+}
+:root[data-studio-theme='studio-dock'] .appearance-panel {
+  top: calc(100% + 12px);
+}
+:root[data-studio-theme='studio-dock'] .header .board-menu-button {
+  width: 28px;
+  height: 28px;
+}
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .header .board-menu-button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--sd-well);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):disabled {
+  background: transparent;
+  color: var(--sd-disabled);
+}
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):is([aria-expanded='true'], [aria-pressed='true'], .on),
+:root[data-studio-theme='studio-dock'] .header .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *):is([aria-expanded='true'], [aria-pressed='true'], .on):hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .header .board-menu-button.on,
+:root[data-studio-theme='studio-dock'] .header .board-menu-button.on:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .frame-nav kbd {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--sd-well);
+  opacity: 1;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+:root[data-studio-theme='studio-dock'] .header .text-btn[aria-expanded='true'] kbd {
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .save-status,
+:root[data-studio-theme='studio-dock'] .agent-status {
+  padding-inline: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+:root[data-studio-theme='studio-dock'] .save-status.tone-bad {
+  color: var(--danger);
+}
+:root[data-studio-theme='studio-dock'] .agent-dot {
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-studio-theme='studio-dock'] .header .text-btn,
+  :root[data-studio-theme='studio-dock'] .board-menu-button,
+  :root[data-studio-theme='studio-dock'] .title-input,
+  :root[data-studio-theme='studio-dock'] .toolbar .icon-btn,
+  :root[data-studio-theme='studio-dock'] .board-row {
+    transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.18s ease, color 0.14s ease;
+  }
+  :root[data-studio-theme='studio-dock'] .agent-dot.is-pulse {
+    animation-name: sd-agent-pulse;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-studio-theme='studio-dock'] .agent-dot.is-pulse {
+    background: var(--accent-strong);
+  }
+}
+@keyframes sd-agent-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(30, 77, 183, 0.55); transform: scale(1.5); }
+  100% { box-shadow: 0 0 0 9px rgba(30, 77, 183, 0); transform: scale(1); }
+}
+
+/* Menus inside the glass */
+:root[data-studio-theme='studio-dock'] :is(.board-menu-list, .board-row-menu) {
+  padding: 6px;
+}
+:root[data-studio-theme='studio-dock'] :is(.board-menu-list, .board-row-menu) [role='menuitem'] {
+  border-radius: 8px;
+}
+:root[data-studio-theme='studio-dock'] :is(.board-menu-list, .board-row-menu) [role='menuitem']:focus {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .board-row-menu [role='menuitem'].danger,
+:root[data-studio-theme='studio-dock'] .board-row-menu [role='menuitem'].danger:focus {
+  color: var(--danger);
+}
+:root[data-studio-theme='studio-dock'] .board-menu-mark,
+:root[data-studio-theme='studio-dock'] .board-menu-list .board-menu-go {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .board-menu-said {
+  color: var(--sd-ink-2);
+}
+:root[data-studio-theme='studio-dock'] :is(.board-menu-why, .board-row-why) {
+  color: var(--sd-warn-ink);
+}
+:root[data-studio-theme='studio-dock'] .board-menu-line {
+  border-top-color: var(--border);
+}
+:root[data-studio-theme='studio-dock'] .board-menu-dot {
+  border-color: var(--surface);
+  background: var(--sd-proposal);
+}
+:root[data-studio-theme='studio-dock'] :is(.board-waiting, .proposals-count, .proposal-row-n) {
+  background: var(--sd-proposal);
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .proposal-row.is-stale .proposal-row-n {
+  background: var(--sd-stale);
+}
+:root[data-studio-theme='studio-dock'] .divider {
+  background: var(--border-strong);
+}
+
+/* ================================================================================================
+   Buttons, fields and segmented tracks
+   ================================================================================================ */
+:root[data-studio-theme='studio-dock'] .text-btn,
+:root[data-studio-theme='studio-dock'] .secondary-btn,
+:root[data-studio-theme='studio-dock'] .danger-btn {
+  border-color: var(--border-strong);
+  border-radius: var(--sd-control-radius);
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] .text-btn:hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .secondary-btn:hover:not(:disabled) {
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .text-btn:disabled,
+:root[data-studio-theme='studio-dock'] .secondary-btn:disabled {
+  color: var(--sd-disabled);
+}
+:root[data-studio-theme='studio-dock'] .danger-btn:hover:not(:disabled) {
+  background: #fbeeed;
+  border-color: #e4b3af;
+}
+:root[data-studio-theme='studio-dock'] .text-btn.on,
+:root[data-studio-theme='studio-dock'] .text-btn.on:hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .appearance-panel [aria-pressed='true'],
+:root[data-studio-theme='studio-dock'] .appearance-panel [aria-pressed='true']:hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .details-btn[aria-expanded='true'],
+:root[data-studio-theme='studio-dock'] .details-btn[aria-expanded='true']:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .offer-banner .offer-copy {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .offer-banner .offer-copy:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+:root[data-studio-theme='studio-dock'] .proposal-btn[aria-disabled='true'],
+:root[data-studio-theme='studio-dock'] .proposal-btn[aria-disabled='true']:hover:not(:disabled) {
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] .inbox-add:disabled {
+  background: var(--sd-white);
+  color: var(--sd-disabled);
+}
+:root[data-studio-theme='studio-dock'] :is(.pin-picker button, .annotation-error .text-btn),
+:root[data-studio-theme='studio-dock'] :is(.pin-picker button, .annotation-error .text-btn):hover:not(:disabled) {
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+}
+:root[data-studio-theme='studio-dock'] .request-top .text-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+:root[data-studio-theme='studio-dock'] .request-top .text-btn:hover:not(:disabled) {
+  background: rgba(30, 77, 183, 0.08);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .board-map > button {
+  height: 30px;
+  padding-inline: 14px;
+  border: 1px solid var(--sd-edge);
+  border-radius: 999px;
+  background: var(--sd-dock);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: var(--sd-blur);
+  backdrop-filter: var(--sd-blur);
+}
+:root[data-studio-theme='studio-dock'] .board-map > button:hover:not(:disabled) {
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] .board-map > button[aria-expanded='true'],
+:root[data-studio-theme='studio-dock'] .board-map > button[aria-expanded='true']:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+/* The one main action: solid cobalt */
+:root[data-studio-theme='studio-dock'] .primary-btn {
+  border-color: var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(20, 24, 32, 0.1), 0 4px 12px -4px rgba(30, 77, 183, 0.4);
+}
+:root[data-studio-theme='studio-dock'] .primary-btn:hover:not(:disabled) {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+}
+
+/* Icon buttons on the glass */
+:root[data-studio-theme='studio-dock'] .icon-btn {
+  border-radius: var(--sd-control-radius);
+}
+:root[data-studio-theme='studio-dock'] .icon-btn:hover:not(:disabled) {
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .icon-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(30, 77, 183, 0.26);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .icon-btn[aria-pressed='mixed'] {
+  background: linear-gradient(135deg, var(--accent-soft) 50%, transparent 50%);
+  box-shadow: inset 0 0 0 1px rgba(30, 77, 183, 0.2);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .icon-btn:disabled,
+:root[data-studio-theme='studio-dock'] .choice-btn:disabled {
+  color: var(--sd-disabled);
+}
+:root[data-studio-theme='studio-dock'] .icon-btn[aria-pressed='true']:disabled {
+  background: var(--sd-well);
+  box-shadow: none;
+  color: var(--muted);
+}
+:root[data-studio-theme='studio-dock'] .zoom-readout {
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .zoom-readout:hover {
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .choice-btn {
+  border-radius: 8px;
+}
+:root[data-studio-theme='studio-dock'] .choice-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .swatch {
+  border-color: rgba(20, 24, 32, 0.2);
+}
+
+/* Segmented tracks in the inspector: Heading, Align, Style and the block row sit in a recessed
+   well; the chosen one is a raised white chip with a cobalt edge. */
+:root[data-studio-theme='studio-dock'] .inspector :is(.choice-row, .btn-group, .block-row) {
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .inspector .btn-group {
+  gap: 2px;
+}
+:root[data-studio-theme='studio-dock'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.75);
+}
+:root[data-studio-theme='studio-dock'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn)[aria-pressed='true'],
+:root[data-studio-theme='studio-dock'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn)[aria-pressed='true']:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--sd-white);
+  box-shadow: var(--sd-chip-shadow);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .inspector :is(.choice-row, .btn-group, .block-row) .icon-btn[aria-pressed='mixed'] {
+  background: linear-gradient(135deg, var(--sd-white) 50%, transparent 50%);
+}
+:root[data-studio-theme='studio-dock'] .inspector :is(.choice-row, .btn-group, .block-row) :is(.icon-btn, .choice-btn)[aria-pressed='true']:disabled {
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: none;
+  color: var(--muted);
+}
+
+/* ---- fields: recessed wells that turn white when typed in ---- */
+:root[data-studio-theme='studio-dock'] :is(
+  .number-input,
+  .text-input,
+  .board-search-field,
+  .board-search-input,
+  .frame-nav-input,
+  .appearance-field input,
+  .appearance-field select,
+  .image-details-owner textarea,
+  .annotation-editor textarea,
+  .versions-request textarea
+) {
+  border: 1px solid transparent;
+  border-radius: var(--sd-control-radius);
+  background: var(--sd-well);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] :is(
+  .number-input,
+  .text-input,
+  .board-search-field,
+  .board-search-input,
+  .frame-nav-input,
+  .appearance-field input,
+  .appearance-field select,
+  .image-details-owner textarea,
+  .annotation-editor textarea,
+  .versions-request textarea
+):hover:not(:disabled, :focus) {
+  border-color: var(--border);
+  background: var(--sd-well-hover);
+}
+:root[data-studio-theme='studio-dock'] :is(
+  .number-input,
+  .text-input,
+  .board-search-field,
+  .board-search-input,
+  .frame-nav-input,
+  .appearance-field input,
+  .appearance-field select,
+  .image-details-owner textarea,
+  .annotation-editor textarea,
+  .versions-request textarea
+):focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--sd-white);
+  box-shadow: var(--sd-ring);
+}
+:root[data-studio-theme='studio-dock'] :is(.number-input, .text-input, .board-search-field, .board-search-input, .frame-nav-input, textarea)::placeholder {
+  color: var(--muted);
+}
+:root[data-studio-theme='studio-dock'] .image-details-owner textarea:disabled {
+  background: var(--bg);
+  color: var(--muted);
+}
+:root[data-studio-theme='studio-dock'] :is(.number-input, .inspector-value, .layers-count, .owner-count) {
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] :is(.board-search-field, .board-search-input) {
+  border-radius: 12px;
+}
+:root[data-studio-theme='studio-dock'] .inbox-capture {
+  border-color: transparent;
+  border-radius: 12px;
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .inbox-capture:focus-within {
+  border-color: var(--accent);
+  background: var(--sd-white);
+  box-shadow: var(--sd-ring);
+}
+:root[data-studio-theme='studio-dock'] .versions select {
+  border-color: var(--border-strong);
+  border-radius: 8px;
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] :is(.canvas-options-panel input, .proposals-switch input, .proposal-row-head input) {
+  accent-color: var(--accent);
+}
+
+/* ---- tooltips and labels ---- */
+:root[data-studio-theme='studio-dock'] [data-tip]::after {
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: #141820;
+  color: #ffffff;
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  box-shadow: 0 4px 14px -4px rgba(20, 24, 32, 0.35);
+}
+:root[data-studio-theme='studio-dock'] .label-pill {
+  border-color: rgba(255, 255, 255, 0.4);
+  background: #141820;
+  color: #ffffff;
+}
+
+/* ================================================================================================
+   Inspector and layers: airy drawers
+   ================================================================================================ */
+:root[data-studio-theme='studio-dock'] .inspector {
+  padding: 14px;
+  gap: 12px;
+}
+:root[data-studio-theme='studio-dock'] :is(.inspector-title, .layers-title, .proposals-title, .image-details-title, .wiki-choice-title) {
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .inspector-title {
+  font-size: 13px;
+}
+:root[data-studio-theme='studio-dock'] .layers-header {
+  height: 38px;
+  padding-left: 14px;
+  border-radius: calc(var(--sd-drawer-radius) - 1px);
+}
+:root[data-studio-theme='studio-dock'] .proposals-list {
+  border-radius: 0 0 calc(var(--sd-drawer-radius) - 1px) calc(var(--sd-drawer-radius) - 1px);
+}
+:root[data-studio-theme='studio-dock'] .layers-header:hover {
+  background: rgba(238, 240, 245, 0.7);
+}
+:root[data-studio-theme='studio-dock'] .layers-list {
+  padding: 4px 6px 6px;
+  border-top-color: var(--border);
+}
+:root[data-studio-theme='studio-dock'] .layer-row {
+  border-radius: 8px;
+}
+:root[data-studio-theme='studio-dock'] .layer-row:hover {
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .layer-row.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .layer-row[aria-disabled='true']:hover {
+  background: transparent;
+}
+:root[data-studio-theme='studio-dock'] .layer-row[data-insert]::after {
+  background: var(--accent);
+}
+:root[data-studio-theme='studio-dock'] .layer-lock:hover:not(:disabled) {
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] .layer-frame {
+  border-radius: 6px;
+  background: var(--sd-well);
+}
+
+/* ================================================================================================
+   The canvas: gallery board and paper
+   ================================================================================================ */
+:root[data-studio-theme='studio-dock'] .scene-frame {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(20, 24, 32, 0.07), 0 2px 4px rgba(20, 24, 32, 0.04), 0 10px 26px -10px rgba(20, 24, 32, 0.14);
+}
+:root[data-studio-theme='studio-dock'] .scene-text.is-editing > .scene-text-body {
+  outline-color: var(--accent);
+}
+:root[data-studio-theme='studio-dock'] .yuriful-prose .yp-link {
+  text-decoration-color: #1e4db7;
+}
+:root[data-studio-theme='studio-dock'] .yuriful-prose .yp-weblink {
+  text-decoration-color: color-mix(in srgb, #1e4db7 75%, currentColor);
+}
+:root[data-studio-theme='studio-dock'] ::highlight(yp-wiki) {
+  text-decoration-color: #1e4db7;
+}
+:root[data-studio-theme='studio-dock'] ::highlight(yp-wiki-missing) {
+  color: color-mix(in srgb, #7c8594 80%, #1e4db7);
+  text-decoration-color: color-mix(in srgb, #1e4db7 55%, transparent);
+}
+:root[data-studio-theme='studio-dock'] .yp-changed-outside {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: rgba(30, 77, 183, 0.07);
+}
+
+/* Proposed changes drawn over the canvas */
+:root[data-studio-theme='studio-dock'] :is(.pending-line, .pending-wire) {
+  stroke: var(--sd-proposal);
+}
+:root[data-studio-theme='studio-dock'] .pending-cross {
+  stroke: var(--danger);
+}
+:root[data-studio-theme='studio-dock'] .pending-ghost {
+  border-color: var(--sd-proposal);
+}
+:root[data-studio-theme='studio-dock'] .pending-card {
+  background: rgba(255, 255, 255, 0.86);
+  color: #141820;
+}
+:root[data-studio-theme='studio-dock'] .pending-outline {
+  background: var(--sd-proposal-soft);
+}
+:root[data-studio-theme='studio-dock'] .pending-frame {
+  background: rgba(101, 68, 201, 0.04);
+  color: var(--sd-proposal);
+  font-family: var(--font);
+}
+:root[data-studio-theme='studio-dock'] .pending-mark {
+  background: var(--sd-proposal);
+  color: #ffffff;
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .pending-mark[data-state='out-of-date'] {
+  background: var(--sd-stale);
+}
+:root[data-studio-theme='studio-dock'] .pending-mark[data-highlight] {
+  box-shadow: 0 0 0 3px #ffffff, 0 0 0 5px var(--sd-proposal);
+}
+
+/* ---- empty state, toast and banners ---- */
+:root[data-studio-theme='studio-dock'] .empty-state h1 {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .toast {
+  border-color: var(--sd-edge);
+  border-radius: 14px;
+  background: var(--sd-white);
+  box-shadow: var(--sd-dock-shadow);
+}
+:root[data-studio-theme='studio-dock'] .toast-error {
+  border-color: #e4b3af;
+  box-shadow: inset 3px 0 0 var(--danger), var(--sd-dock-shadow);
+}
+:root[data-studio-theme='studio-dock'] .toast-close {
+  border-radius: 8px;
+}
+:root[data-studio-theme='studio-dock'] .toast-close:hover {
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .readonly-banner {
+  border: 1px solid var(--sd-edge);
+  border-left: 3px solid var(--warn);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: var(--shadow);
+}
+:root[data-studio-theme='studio-dock'] .readonly-banner strong {
+  color: var(--sd-warn-ink);
+}
+:root[data-studio-theme='studio-dock'] .offer-banner {
+  border-left-color: var(--accent);
+}
+:root[data-studio-theme='studio-dock'] .offer-banner strong {
+  color: var(--accent-strong);
+}
+
+/* ---- notes ---- */
+:root[data-studio-theme='studio-dock'] :is(.note-badge, .note-pill) {
+  border-color: var(--border-strong);
+  background: var(--sd-white);
+  color: var(--sd-ink-2);
+  font-family: var(--font);
+}
+:root[data-studio-theme='studio-dock'] :is(.note-badge, .note-pill)[data-kind='missing'] {
+  border-color: #dcc79c;
+  background: #fbf7ef;
+  color: #6e4a0e;
+}
+:root[data-studio-theme='studio-dock'] :is(.note-badge, .note-pill)[data-kind='outside'] {
+  border-color: #b8cbef;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .note-diff {
+  border-color: var(--border);
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .note-diff-removed {
+  background: #f7e1df;
+  text-decoration-color: rgba(180, 47, 42, 0.5);
+}
+:root[data-studio-theme='studio-dock'] .note-diff-added {
+  background: #dff0e6;
+}
+:root[data-studio-theme='studio-dock'] .note-picker-row {
+  border-radius: 8px;
+}
+:root[data-studio-theme='studio-dock'] .note-picker-row:hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .note-picker-row:focus-visible {
+  background: var(--accent-soft);
+}
+:root[data-studio-theme='studio-dock'] .note-picker-here {
+  color: var(--accent);
+}
+:root[data-studio-theme='studio-dock'] .note-picker-toggle:hover {
+  color: var(--text);
+}
+
+/* ---- proposals panel ---- */
+:root[data-studio-theme='studio-dock'] .proposals-head {
+  border-bottom-color: var(--border);
+}
+:root[data-studio-theme='studio-dock'] :is(.proposal-time, .proposal-head) {
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .proposal-row {
+  border-color: var(--border);
+  border-radius: 10px;
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] .proposal-row:hover {
+  border-color: var(--border-strong);
+}
+:root[data-studio-theme='studio-dock'] .proposal-words-text {
+  border-radius: 8px;
+  background: var(--sd-well);
+}
+
+/* ---- links across the vault ---- */
+:root[data-studio-theme='studio-dock'] a.linked-entry:hover,
+:root[data-studio-theme='studio-dock'] button.linked-entry:hover,
+:root[data-studio-theme='studio-dock'] .linked-boards a:hover,
+:root[data-studio-theme='studio-dock'] .wiki-choice-board:hover {
+  background: var(--accent-soft);
+}
+
+/* ---- annotations and request cards ---- */
+:root[data-studio-theme='studio-dock'] .pin-marker {
+  background: var(--accent);
+  box-shadow: 0 2px 8px rgba(20, 24, 32, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .pin-marker[data-outside='true'] {
+  background: var(--muted);
+}
+:root[data-studio-theme='studio-dock'] :is(.pin-picker > div, .annotation-error) {
+  background: #141820;
+  border-radius: 12px;
+}
+:root[data-studio-theme='studio-dock'] .pin-region polygon {
+  fill: rgba(30, 77, 183, 0.2);
+  filter: drop-shadow(0 0 2px rgba(20, 24, 32, 0.5));
+}
+:root[data-studio-theme='studio-dock'] .annotation-editor {
+  border-color: var(--sd-edge);
+  border-radius: var(--sd-drawer-radius);
+  background: var(--surface);
+  box-shadow: 0 2px 6px rgba(20, 24, 32, 0.05), 0 24px 56px -12px rgba(20, 24, 32, 0.24);
+}
+:root[data-studio-theme='studio-dock'] .annotation-editor::backdrop {
+  background: rgba(20, 24, 32, 0.16);
+}
+:root[data-studio-theme='studio-dock'] .request-card {
+  border-color: #b8cbef;
+  border-radius: 12px;
+  background: var(--sd-white);
+  box-shadow: var(--shadow);
+}
+:root[data-studio-theme='studio-dock'] .request-grip {
+  color: var(--accent-strong);
+  font-family: var(--font);
+}
+:root[data-studio-theme='studio-dock'] .request-options button {
+  border-color: var(--border-strong);
+  border-radius: 8px;
+  background: var(--sd-white);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .request-options button:hover {
+  background: var(--accent-soft);
+}
+
+/* ---- frame navigation, board map and frame tour ---- */
+:root[data-studio-theme='studio-dock'] .frame-nav-panel {
+  top: calc(100% + 16px);
+}
+:root[data-studio-theme='studio-dock'] .frame-nav-result {
+  border-radius: 8px;
+}
+:root[data-studio-theme='studio-dock'] .frame-nav-result[aria-selected='true'],
+:root[data-studio-theme='studio-dock'] .frame-nav-result:hover {
+  background: var(--accent-soft);
+}
+:root[data-studio-theme='studio-dock'] .frame-nav-result[aria-selected='true'] strong {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .frame-nav-result small {
+  color: var(--muted);
+}
+:root[data-studio-theme='studio-dock'] :is(.frame-nav-empty, .board-map-panel p) {
+  color: var(--muted);
+}
+:root[data-studio-theme='studio-dock'] .board-map-surface {
+  border-radius: 10px;
+  background: var(--sd-well);
+  box-shadow: inset 0 0 0 1px rgba(20, 24, 32, 0.06);
+}
+:root[data-studio-theme='studio-dock'] .board-map-frames span {
+  border-color: #8a93a3;
+  background: #ffffff;
+}
+:root[data-studio-theme='studio-dock'] .board-map-frames button:hover span,
+:root[data-studio-theme='studio-dock'] .board-map-frames button:focus-visible span {
+  border-color: var(--accent);
+  background: #cfdcf6;
+}
+:root[data-studio-theme='studio-dock'] .board-map-viewport {
+  border-color: var(--accent);
+  background: rgba(30, 77, 183, 0.12);
+}
+/* The tour dims the gallery around the picture */
+:root[data-studio-theme='studio-dock'] .frame-tour-dialog {
+  border-color: var(--sd-edge);
+  border-radius: var(--sd-drawer-radius);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.45);
+}
+:root[data-studio-theme='studio-dock'] .frame-tour-dialog::backdrop {
+  background: rgba(16, 19, 26, 0.74);
+}
+:root[data-studio-theme='studio-dock'] .frame-tour-dialog h2 {
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+:root[data-studio-theme='studio-dock'] .frame-tour-dialog footer p {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .frame-tour-stage {
+  background: var(--bg);
+}
+:root[data-studio-theme='studio-dock'] .frame-tour-stage img {
+  box-shadow: 0 0 0 1px rgba(20, 24, 32, 0.08), 0 4px 16px -4px rgba(20, 24, 32, 0.2);
+}
+
+/* ---- image details ---- */
+:root[data-studio-theme='studio-dock'] .image-details-head {
+  border-bottom-color: var(--border);
+}
+:root[data-studio-theme='studio-dock'] .image-details-colours {
+  box-shadow: inset 0 0 0 1px rgb(20 24 32 / 0.1);
+}
+:root[data-studio-theme='studio-dock'] .similar-match {
+  border-radius: 8px;
+}
+:root[data-studio-theme='studio-dock'] .similar-match:hover {
+  background: var(--sd-well);
+}
+
+/* ---- inbox ---- */
+:root[data-studio-theme='studio-dock'] .inbox-board {
+  background: var(--bg);
+}
+:root[data-studio-theme='studio-dock'] .inbox-board .inbox-title {
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+:root[data-studio-theme='studio-dock'] :is(.inbox-count, .inbox-when) {
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .inbox-group.is-frame {
+  border-color: var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 45%, var(--sd-white));
+}
+:root[data-studio-theme='studio-dock'] .inbox-board .inbox-group.is-frame {
+  border-color: transparent;
+  border-radius: 14px;
+  background: var(--sd-white);
+  box-shadow: 0 0 0 1px rgba(20, 24, 32, 0.07), 0 10px 26px -10px rgba(20, 24, 32, 0.14);
+}
+:root[data-studio-theme='studio-dock'] .inbox-card {
+  border-radius: 10px;
+  background: var(--sd-white);
+  box-shadow: 0 0 0 1px var(--border);
+}
+:root[data-studio-theme='studio-dock'] .inbox-card:hover,
+:root[data-studio-theme='studio-dock'] .inbox-card:focus-within {
+  box-shadow: 0 0 0 1px var(--border-strong), 0 4px 12px -4px rgb(20 24 32 / 0.22);
+}
+:root[data-studio-theme='studio-dock'] .inbox-card.is-words {
+  background: var(--paper-fill);
+  box-shadow: var(--paper-edge), var(--paper-shadow);
+}
+:root[data-studio-theme='studio-dock'] .inbox-picture {
+  background: var(--bg);
+}
+:root[data-studio-theme='studio-dock'] .inbox-recovery {
+  border-color: var(--border-strong);
+  background: var(--sd-white);
+}
+
+/* ---- versions ---- */
+:root[data-studio-theme='studio-dock'] .versions {
+  border-color: var(--sd-edge);
+  border-radius: var(--sd-drawer-radius);
+  background: var(--surface);
+  box-shadow: 0 2px 6px rgba(20, 24, 32, 0.06), 0 24px 60px -12px rgba(20, 24, 32, 0.28);
+}
+:root[data-studio-theme='studio-dock'] .versions::backdrop {
+  background: rgba(20, 24, 32, 0.42);
+}
+:root[data-studio-theme='studio-dock'] .versions-heading h2 {
+  letter-spacing: -0.03em;
+}
+:root[data-studio-theme='studio-dock'] .versions-switch {
+  border-radius: 11px;
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .versions-switch button[aria-pressed='true'] {
+  background: var(--sd-white);
+  box-shadow: 0 1px 3px rgba(20, 24, 32, 0.14);
+}
+:root[data-studio-theme='studio-dock'] .versions-switch span,
+:root[data-studio-theme='studio-dock'] .version-history > div {
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .versions-zoom button:enabled:hover {
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .version-pane {
+  border-color: var(--border);
+  border-radius: 12px;
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] .versions-strip button {
+  border-color: var(--border);
+  border-radius: 10px;
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] .versions-strip button[aria-pressed='true'] {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+:root[data-studio-theme='studio-dock'] .versions-strip .version-sheet {
+  border-color: rgba(20, 24, 32, 0.08);
+}
+:root[data-studio-theme='studio-dock'] .version-drawing {
+  background: var(--sd-white);
+  box-shadow: 0 0 0 1px rgba(20, 24, 32, 0.08);
+}
+:root[data-studio-theme='studio-dock'] :is(.versions-viewbar input, .version-history input) {
+  accent-color: var(--accent);
+}
+
+/* ================================================================================================
+   Board list: a bright gallery wall
+   ================================================================================================ */
+:root[data-studio-theme='studio-dock'] .board-list {
+  max-width: 1020px;
+  padding: 36px 28px 48px;
+}
+:root[data-studio-theme='studio-dock'] .board-list-top {
+  align-items: center;
+  margin-bottom: 22px;
+}
+:root[data-studio-theme='studio-dock'] .board-list-top h1 {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .board-list-new {
+  padding: 8px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(20, 24, 32, 0.1), 0 4px 12px -4px rgba(30, 77, 183, 0.4);
+}
+:root[data-studio-theme='studio-dock'] .board-list-new:hover {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .board-list-said {
+  border-left-color: var(--warn);
+  border-radius: 0 10px 10px 0;
+  background: var(--sd-white);
+}
+:root[data-studio-theme='studio-dock'] .board-list-empty,
+:root[data-studio-theme='studio-dock'] .board-bin-toggle,
+:root[data-studio-theme='studio-dock'] .board-bin-title {
+  color: var(--sd-ink-2);
+}
+:root[data-studio-theme='studio-dock'] .board-search-field {
+  background: var(--sd-white);
+  border-color: var(--border);
+}
+:root[data-studio-theme='studio-dock'] .board-list-page .board-search-field {
+  margin-bottom: 18px;
+}
+
+/* The rows become cards: title at the top, time and actions along the foot. The whole card still
+   opens the board through the link's ::after, and the actions sit above it. */
+:root[data-studio-theme='studio-dock'] .board-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 16px;
+  border-top: 0;
+}
+:root[data-studio-theme='studio-dock'] .board-row {
+  grid-template-columns: minmax(0, 1fr) 28px;
+  grid-template-rows: 1fr auto;
+  align-items: end;
+  gap: 14px 8px;
+  min-height: 136px;
+  padding: 18px;
+  border: 1px solid rgba(20, 24, 32, 0.08);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(20, 24, 32, 0.04);
+}
+:root[data-studio-theme='studio-dock'] .board-row:hover {
+  border-color: rgba(20, 24, 32, 0.12);
+  background: #ffffff;
+  box-shadow: 0 2px 4px rgba(20, 24, 32, 0.04), 0 14px 30px -10px rgba(20, 24, 32, 0.18);
+}
+:root[data-studio-theme='studio-dock'] .board-row:focus-within {
+  border-color: rgba(30, 77, 183, 0.35);
+}
+:root[data-studio-theme='studio-dock'] .board-row-name {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  align-self: start;
+  padding: 0;
+}
+:root[data-studio-theme='studio-dock'] .board-row-open {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+:root[data-studio-theme='studio-dock'] .board-row-open::after {
+  border-radius: 16px;
+}
+:root[data-studio-theme='studio-dock'] .board-row-open:focus-visible {
+  outline: none;
+}
+:root[data-studio-theme='studio-dock'] .board-row-open:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:root[data-studio-theme='studio-dock'] .board-row-unread {
+  color: var(--accent);
+}
+:root[data-studio-theme='studio-dock'] .board-row-when {
+  grid-column: 1;
+  grid-row: 2;
+  align-self: center;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-studio-theme='studio-dock'] .board-row-actions {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
+}
+:root[data-studio-theme='studio-dock'] .board-row-more {
+  border-radius: 8px;
+}
+:root[data-studio-theme='studio-dock'] .board-row-more:hover:not(:disabled),
+:root[data-studio-theme='studio-dock'] .board-row-more.on {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+/* Rename in place: the field takes the title's place on the card */
+:root[data-studio-theme='studio-dock'] .board-row.renaming,
+:root[data-studio-theme='studio-dock'] .board-row.renaming:hover {
+  align-items: end;
+  border-color: rgba(30, 77, 183, 0.35);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+:root[data-studio-theme='studio-dock'] .board-row.renaming .board-row-name {
+  padding: 0;
+}
+:root[data-studio-theme='studio-dock'] .board-row.renaming .board-row-when {
+  margin-top: 0;
+}
+:root[data-studio-theme='studio-dock'] .board-row-field {
+  margin-left: -9px;
+  width: calc(100% + 9px);
+  border-radius: 9px;
+  background: var(--sd-white);
+  border-color: var(--accent);
+  outline: 3px solid rgba(30, 77, 183, 0.18);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+:root[data-studio-theme='studio-dock'] .board-bin-rows li {
+  border-top-color: var(--border);
+}
+:root[data-studio-theme='studio-dock'] .board-list-link-btn {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .board-list-foot {
+  border-radius: 12px;
+  background: #141820;
+  color: #ffffff;
+}
+:root[data-studio-theme='studio-dock'] .board-list-foot .board-list-link-btn {
+  color: #b7ccf4;
+}
+:root[data-studio-theme='studio-dock'] .board-list-foot.refused {
+  border-color: var(--border);
+  border-left-color: var(--danger);
+  background: var(--sd-white);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .board-list-foot.refused .board-list-link-btn {
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .board-search-board h2 {
+  letter-spacing: -0.02em;
+}
+:root[data-studio-theme='studio-dock'] .board-search-hits {
+  border-top-color: var(--border-strong);
+}
+:root[data-studio-theme='studio-dock'] .board-search-hits > li:hover {
+  background: rgba(30, 77, 183, 0.045);
+}
+:root[data-studio-theme='studio-dock'] .board-search-line mark {
+  background: #d6e2f8;
+  box-shadow: 0 1px 0 rgba(30, 77, 183, 0.45);
+  color: inherit;
+}
+
+/* ---- theme switcher ---- */
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel {
+  padding: 10px;
+}
+:root[data-studio-theme='studio-dock'] .theme-panel-head {
+  color: var(--text);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+:root[data-studio-theme='studio-dock'] .theme-step-btn {
+  border: 0;
+  border-radius: 8px;
+  background: var(--sd-well);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .theme-step-btn:hover:not(:disabled) {
+  background: var(--sd-well-hover);
+}
+:root[data-studio-theme='studio-dock'] .theme-step-btn:disabled {
+  color: var(--sd-disabled);
+}
+:root[data-studio-theme='studio-dock'] .theme-option {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .theme-option:hover:not(:disabled) {
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-option[aria-pressed='true'],
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-option[aria-pressed='true']:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .theme-swatches {
+  gap: 3px;
+}
+:root[data-studio-theme='studio-dock'] .theme-swatch {
+  border: 1px solid rgba(20, 24, 32, 0.18);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+}
+
+/* ---- focus ---- */
+:root[data-studio-theme='studio-dock'] :focus-visible {
+  outline-color: var(--accent);
+}
+
+/* ================================================================================================
+   Light and Dark: the mode key in the header and its track in the Theme panel
+   (Last in the file on purpose: these tie with the header pill rules above and win by order.)
+   ================================================================================================ */
+:root[data-studio-theme='studio-dock'] .theme-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+/* A 28px round key, quiet like the other capsule keys until hovered. */
+:root[data-studio-theme='studio-dock'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sd-ink-2);
+}
+:root[data-studio-theme='studio-dock'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--sd-well);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:root[data-studio-theme='studio-dock'] :is(.header :is(.header-start, .save-area), body) .theme-controls .theme-mode-btn:disabled {
+  color: var(--sd-disabled);
+}
+
+/* Auto, Light, Dark: a recessed track with a raised white chip, like the inspector's tracks. */
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--sd-well);
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sd-ink-2);
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--text);
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:is([aria-pressed='true'], [aria-checked='true']),
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:is([aria-pressed='true'], [aria-checked='true']):hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--sd-white);
+  box-shadow: var(--sd-chip-shadow);
+  color: var(--accent-strong);
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-mode-group .theme-mode-choice:disabled {
+  color: var(--sd-disabled);
+}
+/* The hairline between the Studio pair and the other themes */
+:root[data-studio-theme='studio-dock'] .theme-switcher-panel .theme-divider {
+  flex: none;
+  height: 1px;
+  margin: 4px 4px;
+  border: 0;
+  background: var(--border);
+}
+
+/* A very narrow window: the board list keeps a gutter */
+@media (max-width: 640px) {
+  :root[data-studio-theme='studio-dock'] .board-list {
+    padding: 28px 16px 40px;
+  }
+}

@@ -100,12 +100,30 @@ export interface DrawnFrame {
   selected: boolean
 }
 
+export interface FrameOverlayPalette {
+  readonly accent: string
+  readonly outline: string
+  readonly label: string
+}
+
+export const DEFAULT_FRAME_OVERLAY_PALETTE: FrameOverlayPalette = {
+  accent: ACCENT,
+  outline: OUTLINE_COLOR,
+  label: LABEL_COLOR,
+}
+
 /**
  * Draws outlines and labels (and the dashed rectangle of a frame being drawn) in CSS
  * pixels. `ctx` must be at the canvas's base transform, i.e. not the viewport transform.
  * `pixelRatio` is the number of device pixels per CSS pixel on that context.
  */
-export function drawFrameOverlays(ctx: CanvasRenderingContext2D, frames: readonly DrawnFrame[], draft: Box | null, pixelRatio = 1) {
+export function drawFrameOverlays(
+  ctx: CanvasRenderingContext2D,
+  frames: readonly DrawnFrame[],
+  draft: Box | null,
+  pixelRatio = 1,
+  palette: FrameOverlayPalette = DEFAULT_FRAME_OVERLAY_PALETTE,
+) {
   const ratio = pixelRatio > 0 ? pixelRatio : 1
   // A line a whole number of device pixels wide, centred on device pixels, is crisp at any
   // ratio (1, 1.25, 1.5, 2 ...). Both corners are snapped, never a corner plus a rounded
@@ -125,15 +143,15 @@ export function drawFrameOverlays(ctx: CanvasRenderingContext2D, frames: readonl
   ctx.setLineDash([])
   for (const { overlay, selected } of frames) {
     const { outline, label, text } = overlay
-    ctx.strokeStyle = selected ? ACCENT : OUTLINE_COLOR
+    ctx.strokeStyle = selected ? palette.accent : palette.outline
     strokeBox(outline)
     if (text !== '') {
-      ctx.fillStyle = selected ? ACCENT : LABEL_COLOR
+      ctx.fillStyle = selected ? palette.accent : palette.label
       ctx.fillText(text, label.left + LABEL_PAD_X, label.top + LABEL_HEIGHT / 2)
     }
   }
   if (draft) {
-    ctx.strokeStyle = ACCENT
+    ctx.strokeStyle = palette.accent
     ctx.setLineDash([6, 4])
     strokeBox(draft)
   }

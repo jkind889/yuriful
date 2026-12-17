@@ -260,8 +260,10 @@ export async function readClearCanvas(page: Page): Promise<ClearCanvas> {
     let clearLeft = 0
     let clearRight = Math.floor(host.width)
     for (const panel of document.querySelectorAll('.floating.toolbar, .floating.inspector, .floating.layers')) {
+      if (panel.closest('.float-panel')) continue
       const r = panel.getBoundingClientRect()
       if (r.width === 0 || r.height === 0) continue
+      if (panel.classList.contains('toolbar') && r.width > r.height) continue
       if (r.left + r.width / 2 < host.left + host.width / 2) clearLeft = Math.max(clearLeft, r.right - host.left)
       else clearRight = Math.min(clearRight, r.left - host.left)
     }

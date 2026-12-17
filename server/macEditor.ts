@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { LIVE_PATH, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
@@ -146,16 +147,26 @@ function live(req: IncomingMessage, socket: Duplex, head: Buffer, running: Runni
   upstream.end()
 }
 
+/** The page's own inline scripts (the studio theme set before the first paint), each allowed by its hash alone. */
+export function inlineScriptSources(html: string): string {
+  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .map((m) => " 'sha256-" + createHash('sha256').update(m[1]!.replace(/\r\n?/g, '\n')).digest('base64') + "'")
+    .join('')
+}
+
 // Dedicated loopback target for Tailscale Serve. No Vite development server,
 // source files, arbitrary filesystem lookup or second writer on the folder.
 export function macEditor(folder: string, access: EditorAccess, files: EditorFiles, mcp?: RemoteMcp) {
+  const html = files.get('/index.html')?.body
+  const inline = inlineScriptSources(typeof html === 'string' ? html : html ? new TextDecoder().decode(html) : '')
+  const scripts = inline ? "; script-src 'self'" + inline : ''
   const server = http.createServer(async (req, res) => {
     req.on('error', () => res.destroy())
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' wss://" + access.host + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
+    res.setHeader('Content-Security-Policy', "default-src 'self'" + scripts + "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' wss://" + access.host + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
     try {
       const url = targetOf(req, access.host)
       if (!url) return refuse(req, res, 400)

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactElement, ReactNode } from 'react'
 import type { BlockKind, Editor, FrameLayoutInfo, RowSizeChoice, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
 import type { ArrangedLayout } from '../editor/frameArrange.ts'
 import { FONT_STACKS } from '../editor/fonts.ts'
@@ -41,6 +41,25 @@ import {
 const kindHeading = (s: SelectionInfo) =>
   s.kind === 'multiple' ? `${s.count} objects` : s.kind === 'text' ? (s.note?.path != null ? 'Note' : 'Text') : s.kind === 'frame' ? 'Frame' : s.kind === 'wire' ? 'Wire' : 'Image'
 const heading = (s: SelectionInfo) => (s.locked ? `${kindHeading(s)} · Locked` : kindHeading(s))
+
+/** The grip and dock button that move the panel, when it can be moved. */
+interface PanelChrome {
+  dragHandle?: ReactNode
+  dockAction?: ReactNode
+  onHeaderDragStart?: (e: ReactMouseEvent<HTMLElement>) => void
+}
+
+/** The panel's title, between its grip and its dock button. */
+function InspectorHead({ title, dragHandle, dockAction, onHeaderDragStart }: { title: ReactNode } & PanelChrome) {
+  if (!dragHandle && !dockAction) return <div className="inspector-title">{title}</div>
+  return (
+    <div className="inspector-head" onMouseDown={onHeaderDragStart}>
+      {dragHandle}
+      <div className="inspector-title">{title}</div>
+      {dockAction}
+    </div>
+  )
+}
 
 const itemCount = (n: number) => (n === 0 ? 'Nothing yet' : n === 1 ? '1 item' : `${n} items`)
 
@@ -239,17 +258,18 @@ function FrameLayoutRows({ editor, info, locked }: { editor: Editor; info: Frame
 }
 
 /** Selected visual wire between two frames. */
-function WirePanel({ editor, wire }: { editor: Editor; wire: NonNullable<SelectionInfo['wire']> }) {
+function WirePanel({ editor, wire, dragHandle, dockAction, onHeaderDragStart }: { editor: Editor; wire: NonNullable<SelectionInfo['wire']> } & PanelChrome) {
   const arrowId = useId()
   return (
     <aside
       className="floating inspector"
+      data-side-panel="inspector"
       aria-label="Selection"
       onMouseDown={(e) => {
         if (!(e.target as HTMLElement).closest('input, label, select, textarea')) e.preventDefault()
       }}
     >
-      <div className="inspector-title">Wire</div>
+      <InspectorHead title="Wire" dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
       <div className="inspector-row">
         <span>From</span>
         <span className="inspector-value wire-endpoint" title={wire.fromFrameName}>{wire.fromFrameName}</span>
@@ -350,10 +370,10 @@ function DetailsButton({ open, onDetails }: { open: boolean; onDetails: () => vo
 }
 
 /** While cropping, the inspector shows only how to finish the crop. */
-function CropPanel({ editor }: { editor: Editor }) {
+function CropPanel({ editor, dragHandle, dockAction, onHeaderDragStart }: { editor: Editor } & PanelChrome) {
   return (
-    <aside className="floating inspector" aria-label="Selection">
-      <div className="inspector-title">Crop image</div>
+    <aside className="floating inspector" data-side-panel="inspector" aria-label="Selection">
+      <InspectorHead title="Crop image" dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
       <p className="inspector-note crop-help" data-testid="crop-help">
         Drag the handles or the box. Enter applies, Esc cancels.
       </p>
@@ -628,7 +648,7 @@ function LayoutPanel({ editor, layout }: { editor: Editor; layout: NonNullable<S
   )
 }
 
-export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false, linkedFrom = null }: {
+export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false, linkedFrom = null, dragHandle, dockAction, onHeaderDragStart }: {
   editor: Editor
   selection: SelectionInfo
   cropping: boolean
@@ -643,6 +663,12 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
   detailsOpen?: boolean
   /** Slice 14 (X5): what links to the one selected card, on a saved folder board (see `useVaultLinks`). */
   linkedFrom?: ReactNode
+  /** The grip that moves the panel (see `usePanelDrag`). */
+  dragHandle?: ReactNode
+  /** The button that docks or floats the sidebar. */
+  dockAction?: ReactNode
+  /** Drag anywhere on the inspector's title bar to float, dock or swap with Layers. */
+  onHeaderDragStart?: (e: ReactMouseEvent<HTMLElement>) => void
 }) {
   const sizeId = useId()
   const isFrame = selection.kind === 'frame'
@@ -660,12 +686,13 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
     for (const child of Array.from(el.children)) watch.observe(child)
     return () => watch.disconnect()
   })
-  if (cropping) return <CropPanel editor={editor} />
-  if (selection.kind === 'wire' && selection.wire) return <WirePanel editor={editor} wire={selection.wire} />
+  if (cropping) return <CropPanel editor={editor} dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
+  if (selection.kind === 'wire' && selection.wire) return <WirePanel editor={editor} wire={selection.wire} dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
   return (
     <aside
       ref={panel}
       className="floating inspector"
+      data-side-panel="inspector"
       aria-label="Selection"
       // A press on the panel itself (not on a field) must not take focus from a text being
       // edited either: the edit would go on, but typing would no longer reach it.
@@ -673,7 +700,7 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
         if (!(e.target as HTMLElement).closest('input, label, select, textarea')) e.preventDefault()
       }}
     >
-      <div className="inspector-title">{heading(selection)}</div>
+      <InspectorHead title={heading(selection)} dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
 
       {annotate && (canAsk || (selection.kind === 'image' && !selection.locked)) && (
         <div className="annotation-actions">

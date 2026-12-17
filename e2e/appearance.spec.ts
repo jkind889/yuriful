@@ -11,7 +11,7 @@ const appearance = async (page: Page) => JSON.parse((await snapshotIdb(page)).do
 test('edit appearance, reuse a saved preset, reset, and keep appearance through object undo and reload', async ({ page }) => {
   await page.goto('/')
   await expect(board(page)).toHaveAttribute('data-board-pattern', 'dots')
-  await expect(board(page)).toHaveCSS('background-color', 'rgb(241, 243, 248)')
+  await expect(board(page)).toHaveCSS('background-color', 'rgb(236, 238, 242)')
   await button(page, 'Appearance').click()
   const panel = page.getByRole('region', { name: 'Board appearance' })
   await panel.getByLabel('Background', { exact: true }).fill('#deeadf')

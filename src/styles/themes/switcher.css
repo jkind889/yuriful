@@ -1,0 +1,215 @@
+/* The Theme switcher in the header. Built on the shared tokens, so each theme restyles it too. */
+
+/* The light/dark toggle and the switcher sit in the header's own row, with its spacing. */
+.theme-controls {
+  display: contents;
+}
+
+/* A square icon button in every theme: the element in the selector outranks each theme's header
+   button padding, while its colours, border and height still come from the theme. */
+:root .header .theme-controls > button.text-btn.theme-mode-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+}
+.theme-mode-btn svg {
+  display: block;
+}
+
+.theme-switcher-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.theme-swatches {
+  display: inline-flex;
+  flex: none;
+}
+.theme-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(20, 24, 33, 0.18);
+  box-sizing: border-box;
+}
+.theme-swatch + .theme-swatch {
+  margin-left: -3px;
+}
+
+/* Five rows, Studio's modes and the head come to about 250px. A window shorter than that scrolls
+   the list instead of cutting off its last themes. */
+.theme-switcher-panel {
+  width: 212px;
+  max-height: calc(100vh - var(--header-h, 52px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 8px;
+  padding: 10px;
+}
+
+.theme-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 4px;
+}
+.theme-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.theme-steps {
+  display: inline-flex;
+  gap: 2px;
+}
+.theme-step-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.theme-step-btn:hover {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.theme-options {
+  display: grid;
+  gap: 2px;
+}
+.theme-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+.theme-option:hover {
+  background: var(--bg);
+}
+.theme-option .theme-swatch {
+  width: 14px;
+  height: 14px;
+}
+.theme-option .theme-swatch + .theme-swatch {
+  margin-left: -4px;
+}
+.theme-switcher-panel .theme-option[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+.theme-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Studio's Auto, Light and Dark: a segmented control tucked under the Studio row. */
+.theme-studio {
+  display: grid;
+  gap: 4px;
+}
+.theme-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  margin-left: 32px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.theme-mode-choice {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+}
+.theme-mode-choice:hover {
+  color: var(--text);
+}
+.theme-mode-choice[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.theme-divider {
+  height: 0;
+  margin: 4px 4px 2px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* A folder board's header carries the most: below 1260px the switcher shows its swatches alone
+   (its name stays "Theme" for assistive tech and in its tooltip), and below 1120px the header takes
+   the two rows the base sheet otherwise gives it only below 1024px. */
+@media (max-width: 1260px) {
+  .header:has(.inbox-toggle) {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+  .header:has(.inbox-toggle) .text-btn {
+    padding-inline: 8px;
+  }
+  .header:has(.inbox-toggle) .save-area {
+    gap: 6px;
+  }
+  .header:has(.inbox-toggle) .theme-switcher-label {
+    display: none;
+  }
+  .header:has(.inbox-toggle) .theme-switcher-btn {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 1120px) {
+  .app:has(.inbox-toggle) {
+    --header-h: 80px;
+  }
+  .header:has(.inbox-toggle) {
+    grid-template-columns: max-content 1fr;
+    row-gap: 0;
+    padding-block: 4px;
+  }
+  .header:has(.inbox-toggle) .save-area {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+  .header:has(.inbox-toggle) .save-status {
+    margin-left: auto;
+  }
+  .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
+    max-width: 144px;
+  }
+}
+
+/* The board list has no title in the middle; the switcher keeps to the right edge. */
+.board-list-app .header > .save-area {
+  grid-column: 3;
+  justify-self: end;
+}

@@ -710,7 +710,7 @@ export function decodePng(png: Buffer): { width: number; height: number; data: U
  * The board's backdrop while `screenPixels` samples it: its colour with no dots, so that a pixel
  * where nothing is drawn reads as exactly this.
  */
-export const BOARD_BACKDROP = [241, 243, 248, 255] as const
+export const BOARD_BACKDROP = [236, 238, 242, 255] as const
 
 /**
  * What the page shows in a rectangle of the canvas (CSS pixels from the canvas host's top-left,

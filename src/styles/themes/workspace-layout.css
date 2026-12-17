@@ -1,0 +1,998 @@
+/* Workspace layout: the Layers panel's rows and thumbnails, and where the panels can live.
+
+   Two parts.
+
+   1. Layers. Every theme gets the same anatomy (a padlock column, a thumbnail, the label and its
+      frame chip), sized to its own row. Current, Drafting and Folio keep their compact 28px rows:
+      the padlock stays at the row's end, the thumbnail is a 20px mini picture and the text keeps
+      its icon. Studio Light (studio-dock), Studio Dark (nocturne) and Darkroom Pro (darkroom) show
+      a picture editor's layer list: flush 44px rows with a hairline between them, the padlock in
+      a left column, a 34px thumbnail of the real picture over a transparency mat, a serif T tile
+      for a text and a mat tile for a frame. The selected row's thumbnail carries a ring.
+
+   2. Where the panels live. A full-height docked column on the right or left (.dock-column), a
+      mirrored stack on the left (.side-stack-left), free-floating panels (.float-panel), the tool
+      dock and the history and zoom pills in other places ([data-dock-zone]), the grips and dock
+      buttons in the panel heads, and the drop preview shown while a panel is dragged.
+
+   Selectors start from ROOT, written out as :root:is([data-studio-theme], :not([data-studio-theme]))
+   where a rule must outrank a theme's own placement: it matches every theme and adds one class's
+   weight, so these rules win whichever stylesheet loads last. */
+
+/* ================================================================================================
+   Tokens
+   ================================================================================================ */
+:root {
+  /* The docked column and the room the board's chrome leaves beside it */
+  --ws-dock-w: 264px;
+  --ws-dock-clear: 276px;
+  --ws-dock-bg: var(--surface);
+  --ws-dock-edge: var(--border);
+  --ws-gutter: 16px;
+  --ws-float-shadow: 0 2px 6px rgba(20, 24, 32, 0.06), 0 18px 40px -12px rgba(20, 24, 32, 0.28);
+  --ws-on-accent: #ffffff;
+
+  /* The layer list */
+  --ws-rule: color-mix(in srgb, var(--text) 7%, transparent);
+  --ws-check-a: color-mix(in srgb, var(--text) 9%, var(--surface));
+  --ws-check-b: var(--surface);
+  --ws-row-hover: var(--bg);
+  --ws-row-selected: var(--accent-soft);
+  --ws-row-selected-ink: var(--accent-strong);
+  --ws-row-selected-edge: transparent;
+  --ws-thumb-ring: var(--accent);
+  --ws-tile: var(--bg);
+  --ws-tile-ink: var(--text);
+  --ws-tile-edge: var(--border);
+  --ws-frame-tile: var(--surface);
+}
+
+:root[data-studio-theme='studio-dock'] {
+  --ws-dock-bg: rgba(255, 255, 255, 0.94);
+  --ws-dock-edge: rgba(20, 24, 32, 0.1);
+  --ws-gutter: 14px;
+  --ws-float-shadow: 0 4px 10px rgba(20, 24, 32, 0.06), 0 22px 48px -12px rgba(20, 24, 32, 0.24);
+  --ws-on-accent: #ffffff;
+
+  --ws-rule: rgba(20, 24, 32, 0.07);
+  --ws-check-a: #d8dce4;
+  --ws-check-b: #f3f5f8;
+  --ws-row-hover: #eef0f5;
+  --ws-row-selected: #e6eefc;
+  --ws-row-selected-ink: #173d94;
+  --ws-row-selected-edge: transparent;
+  --ws-thumb-ring: #1e4db7;
+  --ws-tile: #eef0f5;
+  --ws-tile-ink: #2c3340;
+  --ws-tile-edge: rgba(20, 24, 32, 0.1);
+  --ws-frame-tile: #ffffff;
+}
+
+:root[data-studio-theme='nocturne'] {
+  --ws-dock-bg: rgba(26, 31, 38, 0.94);
+  --ws-dock-edge: rgba(238, 241, 246, 0.11);
+  --ws-gutter: 14px;
+  --ws-float-shadow: 0 2px 4px rgba(0, 0, 0, 0.35), 0 24px 54px -12px rgba(0, 0, 0, 0.7);
+  --ws-on-accent: #13161a;
+
+  --ws-rule: rgba(238, 241, 246, 0.07);
+  --ws-check-a: #2d333c;
+  --ws-check-b: #3b434f;
+  --ws-row-hover: rgba(238, 241, 246, 0.06);
+  --ws-row-selected: #343a44;
+  --ws-row-selected-ink: #eef1f6;
+  --ws-row-selected-edge: #e2b055;
+  --ws-thumb-ring: #eef1f6;
+  --ws-tile: #171b21;
+  --ws-tile-ink: #eef1f6;
+  --ws-tile-edge: rgba(238, 241, 246, 0.1);
+  --ws-frame-tile: #1c2129;
+}
+
+:root[data-studio-theme='darkroom'] {
+  --ws-dock-w: var(--dr-side-w, 256px);
+  --ws-dock-clear: calc(var(--dr-side-w, 256px) + 12px);
+  --ws-dock-bg: var(--surface);
+  --ws-dock-edge: var(--border);
+  --ws-gutter: 12px;
+  --ws-float-shadow: 0 2px 4px rgba(0, 0, 0, 0.35), 0 22px 50px -12px rgba(0, 0, 0, 0.68);
+  --ws-on-accent: #14171b;
+
+  --ws-rule: #262b33;
+  --ws-check-a: #2d333c;
+  --ws-check-b: #3b434f;
+  --ws-row-hover: #262b33;
+  --ws-row-selected: #343a44;
+  --ws-row-selected-ink: #eceff4;
+  --ws-row-selected-edge: #d9a441;
+  --ws-thumb-ring: #eceff4;
+  --ws-tile: #121519;
+  --ws-tile-ink: #eceff4;
+  --ws-tile-edge: #323945;
+  --ws-frame-tile: #191d22;
+}
+
+/* ================================================================================================
+   Layers: the anatomy every theme shares (compact rows)
+   ================================================================================================ */
+
+/* The head: an optional grip, the title button, an optional dock button. One row, never wrapping. */
+.layers-head-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+}
+.layers-head-bar > .layers-header {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.layers-head-bar > .panel-drag-handle {
+  margin-left: 4px;
+}
+.layers-head-bar > .panel-drag-handle + .layers-header {
+  padding-left: 4px;
+}
+.layers-head-bar > .panel-dock-btn {
+  margin-right: 6px;
+}
+
+/* Compact rows: the padlock keeps its place at the row's end, label and chip sit in the row. */
+.layer-rail,
+.layer-meta {
+  display: contents;
+}
+.layer-rail > .layer-lock {
+  order: 1;
+}
+
+.layer-thumb {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 3px;
+}
+.layer-thumb.has-picture {
+  background: conic-gradient(var(--ws-check-a) 90deg, var(--ws-check-b) 90deg 180deg, var(--ws-check-a) 180deg 270deg, var(--ws-check-b) 270deg) 0 0 / 6px 6px;
+  box-shadow: inset 0 0 0 1px var(--ws-tile-edge);
+}
+.layer-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* ================================================================================================
+   Layers: the picture editor's list (Studio Light, Studio Dark, Darkroom Pro)
+   ================================================================================================ */
+/* `section.layers` adds an element's weight, so these outrank each theme's own layer rules
+   (Darkroom's `.side-stack .layer-row` included) whichever file loads last. */
+
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layers-list {
+  padding: 0;
+  border-top: 1px solid var(--ws-rule);
+}
+
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row {
+  height: 44px;
+  gap: 0;
+  padding: 0 8px 0 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--ws-rule);
+  font-size: 12.5px;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row:last-child {
+  border-bottom-color: transparent;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row:hover {
+  background: var(--ws-row-hover);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row.is-selected {
+  background: var(--ws-row-selected);
+  color: var(--ws-row-selected-ink);
+  box-shadow: inset 2px 0 0 var(--ws-row-selected-edge);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row[aria-disabled='true']:hover {
+  background: transparent;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row.is-selected[aria-disabled='true']:hover {
+  background: var(--ws-row-selected);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* The insertion line runs the full width of a flush row */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row[data-insert]::after {
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 0;
+  background: var(--accent);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row[data-insert='before']::after {
+  top: -1px;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row[data-insert='after']::after {
+  bottom: -2px;
+}
+
+/* The padlock column, on the left edge behind a hairline */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-rail {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: stretch;
+  width: 30px;
+  border-right: 1px solid var(--ws-rule);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-rail > .layer-lock {
+  order: 0;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border-radius: 5px;
+}
+/* Unlocked: hidden until the row is pointed at, then faint, then full on the padlock itself.
+   Locked: always shown. */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row:is(:hover, :focus-within) .layer-lock {
+  opacity: 0.5;
+}
+/* Same weight as the rule above and later, so it wins */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row .layer-lock:is(:hover, :focus-visible, [aria-pressed='true']) {
+  opacity: 1;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-lock[aria-pressed='true'] {
+  color: var(--text);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row.is-selected .layer-lock[aria-pressed='true'] {
+  color: inherit;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-lock:hover:not(:disabled) {
+  background: var(--ws-tile);
+  color: var(--text);
+}
+
+/* The thumbnail */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-thumb {
+  width: 34px;
+  height: 34px;
+  margin: 0 10px;
+  border-radius: 3px;
+  background: var(--ws-tile);
+  box-shadow: inset 0 0 0 1px var(--ws-tile-edge);
+  color: var(--muted);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-thumb.has-picture {
+  background: conic-gradient(var(--ws-check-a) 90deg, var(--ws-check-b) 90deg 180deg, var(--ws-check-a) 180deg 270deg, var(--ws-check-b) 270deg) 0 0 / 8px 8px;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-thumb svg {
+  width: 17px;
+  height: 17px;
+}
+/* The selected row's thumbnail: a crisp ring, clear of the picture by a hair */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row.is-selected .layer-thumb {
+  outline: 2px solid var(--ws-thumb-ring);
+  outline-offset: 1px;
+  color: var(--ws-tile-ink);
+}
+
+/* A text: a serif T on a recessed tile. Drawn in CSS so the row's text stays its label alone. */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-thumb-text > svg {
+  display: none;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-thumb-text::before {
+  content: 'T';
+  color: var(--ws-tile-ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-thumb-text {
+  box-shadow: inset 0 0 0 1px var(--ws-tile-edge), inset 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* A frame: a mat with a window cut in it */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-thumb-frame {
+  background: var(--ws-frame-tile);
+  box-shadow: inset 0 0 0 1px var(--ws-tile-edge), inset 0 0 0 5px var(--ws-frame-tile), inset 0 0 0 6px var(--ws-tile-edge);
+  color: var(--ws-tile-ink);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-thumb-frame > svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0.7;
+}
+
+/* The label and the frame chip */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-frame {
+  max-width: 48%;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ws-tile);
+  box-shadow: inset 0 0 0 1px var(--ws-tile-edge);
+  font-size: 10.5px;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) section.layers .layer-row.is-selected .layer-frame {
+  color: inherit;
+}
+
+/* The list still keeps its head and two complete rows (one when it has one), at the taller row */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) .side-stack > section.layers:has(.layer-row) {
+  min-height: 86px;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne'], [data-studio-theme='darkroom']) .side-stack > section.layers:has(.layer-row + .layer-row) {
+  min-height: 130px;
+}
+
+/* ================================================================================================
+   Grips, dock buttons and panel heads
+   ================================================================================================ */
+.panel-drag-handle {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  opacity: 0.45;
+  touch-action: none;
+  user-select: none;
+  transition: opacity 0.12s ease;
+}
+/* Six dots, two by three, when the grip brings no icon of its own */
+.panel-drag-handle:empty::before {
+  content: '';
+  width: 10px;
+  height: 15px;
+  background: radial-gradient(circle, currentColor 1.1px, transparent 1.5px) 0 0 / 5px 5px;
+}
+.panel-drag-handle svg {
+  width: 14px;
+  height: 14px;
+}
+.panel-drag-handle:hover,
+.panel-drag-handle:focus-visible {
+  opacity: 1;
+  color: var(--text);
+}
+.panel-drag-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.panel-drag-handle:active,
+.panel-drag-handle[data-dragging='true'],
+.panel-drag-handle.is-dragging,
+.float-panel:is([data-dragging='true'], .is-dragging),
+.float-panel:is([data-dragging='true'], .is-dragging) * {
+  cursor: grabbing;
+}
+.panel-drag-handle:active,
+.panel-drag-handle[data-dragging='true'],
+.panel-drag-handle.is-dragging {
+  opacity: 1;
+}
+
+.panel-dock-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.panel-dock-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.panel-dock-btn:hover:not(:disabled) {
+  background: var(--bg);
+  color: var(--text);
+}
+.panel-dock-btn[aria-pressed='true'] {
+  color: var(--accent-strong);
+}
+.panel-dock-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.panel-dock-btn:disabled {
+  opacity: 0.5;
+}
+
+.inspector-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 24px;
+}
+.inspector-head > .inspector-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: grab;
+  user-select: none;
+}
+.inspector-head > .panel-drag-handle {
+  margin-left: -6px;
+}
+.inspector-head > .panel-dock-btn {
+  margin-right: -4px;
+}
+
+/* The Theme pop-over's layout section: Floating | Docked segmented control and Reset layout */
+.theme-layout {
+  display: grid;
+  gap: 6px;
+  padding-top: 2px;
+}
+.theme-layout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 4px;
+}
+.theme-layout-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.theme-layout-choice {
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.theme-layout-choice:hover:not([aria-pressed='true']) {
+  color: var(--text);
+}
+.theme-layout-choice[aria-pressed='true'] {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--accent-strong);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.theme-layout-reset,
+.theme-reset-btn {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.theme-layout-reset:hover:not(:disabled),
+.theme-reset-btn:hover:not(:disabled) {
+  background: var(--bg);
+  border-color: var(--border-strong, var(--border));
+  color: var(--text);
+}
+.theme-layout-reset:focus-visible,
+.theme-reset-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.theme-layout-reset:disabled,
+.theme-reset-btn:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+/* Left-side tooltip for a toolbar docked on the right rail */
+[data-tip-side='left']::after {
+  right: calc(100% + 8px);
+  left: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+/* Any panel currently being dragged rises cleanly above other panels on its own compositor layer */
+.floating[data-dragging] {
+  z-index: 18 !important;
+  cursor: grabbing;
+  will-change: transform;
+  box-shadow: var(--ws-float-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent) !important;
+}
+
+/* ================================================================================================
+   The docked column: a full-height sidebar, inspector over layers
+   ================================================================================================ */
+.overlays > .dock-column {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 6;
+  width: var(--ws-dock-w);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  background: var(--ws-dock-bg);
+  pointer-events: auto;
+}
+.overlays > .dock-column:empty {
+  display: none;
+}
+.overlays > .dock-column:has(> .floating[data-dragging]) {
+  z-index: 18;
+}
+.overlays > .dock-right {
+  right: 0;
+  border-left: 1px solid var(--ws-dock-edge);
+}
+.overlays > .dock-left {
+  left: 0;
+  border-right: 1px solid var(--ws-dock-edge);
+}
+
+/* Studio Light and Dark: the column starts under the floating capsules, rounded where it meets
+   the board, and runs flush to the window's bottom and side. The glass sits on a backing layer,
+   as everywhere in these themes, so the column's own tips and pop-overs are not trapped. */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .overlays > .dock-column {
+  background: transparent;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .overlays > .dock-column::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--ws-dock-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  pointer-events: none;
+}
+:root[data-studio-theme='studio-dock'] .overlays > .dock-column {
+  top: 0;
+  box-shadow: 0 10px 34px -14px rgba(20, 24, 32, 0.22);
+}
+:root[data-studio-theme='nocturne'] .overlays > .dock-column {
+  top: 0;
+  box-shadow: 0 12px 36px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .overlays > .dock-right {
+  border-top: 1px solid var(--ws-dock-edge);
+  border-radius: 14px 0 0 0;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .overlays > .dock-left {
+  border-top: 1px solid var(--ws-dock-edge);
+  border-radius: 0 14px 0 0;
+}
+/* Darkroom Pro: its own flush sidebar, beside the tool rail when on the left */
+:root[data-studio-theme='darkroom'] .overlays > .dock-column {
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.025);
+}
+:root[data-studio-theme='darkroom'] .overlays > .dock-left {
+  left: var(--dr-rail-w, 48px);
+}
+
+/* The panels inside sit flush: no card of their own */
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column > .floating {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column > .floating::before {
+  content: none;
+}
+/* Lifted out of a docked column: give the panel back its own card while it moves */
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column > .floating[data-dragging] {
+  border: 1px solid var(--ws-dock-edge);
+  border-radius: 12px;
+  background: var(--ws-dock-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column > .inspector {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+/* Layers fill the lower part of the column */
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column > .layers {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 1px solid var(--ws-dock-edge);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column > .layers:first-child {
+  border-top: 0;
+}
+/* Collapsed, the list's head settles at the bottom of the column */
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column > .layers:not(:has(.layers-list)) {
+  flex: none;
+  margin-top: auto;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column > .layers .layers-list {
+  flex: 1 1 auto;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column .layers-header {
+  border-radius: 0;
+}
+/* Swapped order: Layers on top, Inspector below with a clean hairline divider */
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column[data-side-order='layers-first'] > .layers {
+  border-top: 0;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column[data-side-order='layers-first'] > .layers:not(:has(.layers-list)) {
+  margin-top: 0;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column[data-side-order='layers-first'] > .inspector:not(:first-child) {
+  border-top: 1px solid var(--ws-dock-edge);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .side-stack[data-side-order='layers-first'] > .layers,
+:root:is([data-studio-theme], :not([data-studio-theme])) .side-stack[data-side-order='layers-first'] > .inspector {
+  margin-top: 0;
+}
+:root:is([data-studio-theme='darkroom'], [data-studio-theme='drafting']) .side-stack[data-side-order='layers-first'] > .layers {
+  border-top: 0;
+}
+:root:is([data-studio-theme='darkroom'], [data-studio-theme='drafting']) .side-stack[data-side-order='layers-first'] > .inspector:not(:first-child) {
+  border-top: 1px solid var(--border);
+}
+
+/* The board's chrome keeps clear of a docked column */
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-right='true'] > .controls-right:is(:not([data-dock-zone]), [data-dock-zone='bottom-right']),
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-right='true'] > .controls-left[data-dock-zone='bottom-right'] {
+  right: var(--ws-dock-clear);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-left='true'] > .controls-left:is(:not([data-dock-zone]), [data-dock-zone='bottom-left']),
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-left='true'] > .controls-right[data-dock-zone='bottom-left'],
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-left='true'] > .board-map,
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-left='true'] > .inbox-tray {
+  left: var(--ws-dock-clear);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-right='true'] > :is(.proposals, .image-details) {
+  right: var(--ws-dock-clear);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-right='true'] > .image-details.beside-proposals {
+  right: calc(var(--ws-dock-clear) + 300px + 12px);
+}
+/* The note picker and toast centre on the free board */
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-right='true'] > .note-picker {
+  right: var(--ws-dock-w);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-left='true'] > .note-picker {
+  left: var(--ws-dock-w);
+}
+/* Studio's centred tool dock centres on the free board, too */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .overlays[data-dock-right='true'] > .toolbar:not([data-dock-zone]),
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-right='true'] > .toolbar[data-dock-zone='bottom'] {
+  right: var(--ws-dock-w);
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .overlays[data-dock-left='true'] > .toolbar:not([data-dock-zone]),
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-left='true'] > .toolbar[data-dock-zone='bottom'] {
+  left: var(--ws-dock-w);
+}
+/* Current, Drafting and Folio keep their tools down the left: clear of a left column */
+:root:is([data-studio-theme='drafting'], [data-studio-theme='folio'], :not([data-studio-theme])) .overlays[data-dock-left='true'] > .toolbar:not([data-dock-zone]) {
+  left: var(--ws-dock-clear);
+}
+
+/* ================================================================================================
+   The stack on the left: the right-hand stack, mirrored
+   ================================================================================================ */
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays > .side-stack.side-stack-left {
+  left: var(--ws-gutter);
+  right: auto;
+}
+:root[data-studio-theme='darkroom'] .overlays > .side-stack.side-stack-left {
+  left: var(--dr-rail-w, 48px);
+  border-left: 0;
+  border-right: 1px solid var(--border);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays:has(> .side-stack-left > *) > .controls-left:not([data-dock-zone]) {
+  left: calc(var(--ws-gutter) + 244px + 12px);
+}
+
+/* ================================================================================================
+   Free-floating panels
+   ================================================================================================ */
+.overlays > .float-panel {
+  position: absolute;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .float-panel > .floating {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  box-shadow: var(--ws-float-shadow);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .float-panel > :is(.inspector, .layers) {
+  width: 252px;
+  max-height: min(520px, calc(100vh - 140px));
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .float-panel > .inspector {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .float-panel > .layers {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .float-panel > .layers .layers-list {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* Picked up: a touch more lift while it moves */
+:root:is([data-studio-theme], :not([data-studio-theme])) .float-panel:is([data-dragging='true'], .is-dragging) > .floating {
+  box-shadow: var(--ws-float-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* ================================================================================================
+   The tool dock in other places ([data-dock-zone] on .toolbar)
+   ================================================================================================ */
+/* Along the bottom, centred, tips rising */
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays > .toolbar[data-dock-zone='bottom'] {
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: 16px;
+  width: max-content;
+  height: auto;
+  margin-inline: auto;
+  flex-direction: row;
+  align-items: center;
+  transform: none;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .toolbar[data-dock-zone='bottom'] [data-tip-side='right']::after {
+  left: 50%;
+  right: auto;
+  top: auto;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+}
+
+/* Down the left, tips to the right */
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays > .toolbar[data-dock-zone='left'] {
+  left: var(--ws-gutter);
+  right: auto;
+  top: 16px;
+  bottom: auto;
+  width: auto;
+  height: auto;
+  margin: 0;
+  flex-direction: column;
+  align-items: center;
+  transform: none;
+}
+:root[data-studio-theme='studio-dock'] .overlays > .toolbar[data-dock-zone='left'] {
+  top: calc(var(--sd-top) + 2px);
+}
+:root[data-studio-theme='nocturne'] .overlays > .toolbar[data-dock-zone='left'] {
+  top: calc(var(--nc-top) + 2px);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-left='true'] > .toolbar[data-dock-zone='left'] {
+  left: var(--ws-dock-clear);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .toolbar[data-dock-zone='left'] [data-tip-side='right']::after {
+  left: calc(100% + 10px);
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
+/* Down the right, tips to the left */
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays > .toolbar[data-dock-zone='right'] {
+  left: auto;
+  right: var(--ws-gutter);
+  top: 16px;
+  bottom: auto;
+  width: auto;
+  height: auto;
+  margin: 0;
+  flex-direction: column;
+  align-items: center;
+  transform: none;
+}
+:root[data-studio-theme='studio-dock'] .overlays > .toolbar[data-dock-zone='right'] {
+  top: calc(var(--sd-top) + 2px);
+}
+:root[data-studio-theme='nocturne'] .overlays > .toolbar[data-dock-zone='right'] {
+  top: calc(var(--nc-top) + 2px);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays[data-dock-right='true'] > .toolbar[data-dock-zone='right'] {
+  right: var(--ws-dock-clear);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .toolbar[data-dock-zone='right'] [data-tip-side='right']::after {
+  left: auto;
+  right: calc(100% + 10px);
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
+/* Floating: the float panel places it; it keeps the shape it was given */
+:root:is([data-studio-theme], :not([data-studio-theme])) .toolbar[data-dock-zone='float'] {
+  position: relative;
+  inset: auto;
+  width: auto;
+  height: auto;
+  margin: 0;
+  transform: none;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .toolbar[data-dock-zone='float'][data-orientation='horizontal'] {
+  flex-direction: row;
+  align-items: center;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .toolbar[data-dock-zone='float'][data-orientation='vertical'] {
+  flex-direction: column;
+  align-items: center;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .toolbar[data-dock-zone='float'][data-orientation='horizontal'] [data-tip-side='right']::after {
+  left: 50%;
+  right: auto;
+  top: auto;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .toolbar[data-dock-zone='float'][data-orientation='vertical'] [data-tip-side='right']::after {
+  left: calc(100% + 10px);
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+/* A grip in the tool dock lines up with its keys */
+.toolbar > .panel-drag-handle {
+  align-self: center;
+}
+.toolbar[data-orientation='horizontal'] > .panel-drag-handle,
+.toolbar[data-dock-zone='bottom'] > .panel-drag-handle {
+  width: 14px;
+  height: 28px;
+}
+
+/* ================================================================================================
+   History and zoom in other corners ([data-dock-zone] on .controls)
+   ================================================================================================ */
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays > .controls[data-dock-zone='bottom-left'] {
+  left: var(--ws-gutter);
+  right: auto;
+  top: auto;
+  bottom: 16px;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays > .controls[data-dock-zone='bottom-right'] {
+  left: auto;
+  right: var(--ws-gutter);
+  top: auto;
+  bottom: 16px;
+}
+/* Both pills in one corner: the zoom pill sits above the history pill */
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays > .controls-right[data-dock-zone='bottom-left'],
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays > .controls-left[data-dock-zone='bottom-right'] {
+  bottom: 16px;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays:has(> .controls-left:is(:not([data-dock-zone]), [data-dock-zone='bottom-left'])) > .controls-right[data-dock-zone='bottom-left'],
+:root:is([data-studio-theme], :not([data-studio-theme])) .overlays:has(> .controls-right:is(:not([data-dock-zone]), [data-dock-zone='bottom-right'])) > .controls-left[data-dock-zone='bottom-right'] {
+  bottom: 64px;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .controls[data-dock-zone='float'] {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  transform: none;
+}
+
+/* ================================================================================================
+   The drop preview: where a dragged panel will land
+   ================================================================================================ */
+.dock-drop-preview {
+  position: absolute;
+  z-index: 15;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent), 0 0 28px color-mix(in srgb, var(--accent) 22%, transparent);
+  pointer-events: none;
+  transition:
+    left 0.07s ease,
+    top 0.07s ease,
+    width 0.07s ease,
+    height 0.07s ease,
+    opacity 0.07s ease;
+}
+.dock-drop-preview[hidden] {
+  display: none;
+}
+/* Its label: a small pill near the top, centred */
+.dock-drop-preview[data-label]::after,
+.dock-drop-preview > .dock-drop-label {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ws-on-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+.dock-drop-preview[data-label]::after {
+  content: attr(data-label);
+}
+.dock-drop-preview:has(> .dock-drop-label)::after {
+  content: none;
+}
+/* A preview along the bottom is short: its label sits above it instead */
+.dock-drop-preview:is([data-zone='bottom'], [data-zone='bottom-left'], [data-zone='bottom-right'])[data-label]::after,
+.dock-drop-preview:is([data-zone='bottom'], [data-zone='bottom-left'], [data-zone='bottom-right']) > .dock-drop-label {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+/* Studio Light and Dark: match the docked column's rounded inner corner on edge previews */
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .dock-drop-preview[data-zone='dock-left'] {
+  border-radius: 0 14px 0 0;
+}
+:root:is([data-studio-theme='studio-dock'], [data-studio-theme='nocturne']) .dock-drop-preview[data-zone='dock-right'] {
+  border-radius: 14px 0 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-drop-preview,
+  .panel-drag-handle {
+    transition: none;
+  }
+}
