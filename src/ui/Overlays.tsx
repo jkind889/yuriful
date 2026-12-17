@@ -78,7 +78,7 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
   const drag = usePanelDrag(root)
   const toolsOverride = layout.tools.zone === 'float' ? layout.tools.orientation : undefined
   const toolsAcross = toolbarOrientation(layout.tools.zone, toolsOverride, resolved) === 'horizontal'
-  const { handle } = drag
+  const { handle, headerDrag } = drag
   const handles = useMemo(
     () => ({
       tools: handle('tools', 'Tools', toolsAcross ? 'tall' : 'wide'),
@@ -89,6 +89,8 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
     }),
     [handle, toolsAcross],
   )
+  const inspectorHeaderDrag = useMemo(() => headerDrag('inspector'), [headerDrag])
+  const layersHeaderDrag = useMemo(() => headerDrag('layers'), [headerDrag])
   const docked = isRightSidebarDocked(layout)
   const dockButton = useMemo(() => <DockToggleButton docked={docked} />, [docked])
 
@@ -213,8 +215,11 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
   const layersSlot = sideSlot(layout.layers)
   const showInspector = !!state?.ready && !!state.selection
   const showLayers = !!state?.ready && state.layers.length > 0
-  // One dock button per column: on the inspector, and on the layer list unless the inspector sits above it.
-  const layersDock = showInspector && inspectorSlot === layersSlot && inspectorSlot !== 'float' ? undefined : dockButton
+  const layersFirst = layout.sideOrder[0] === 'layers'
+  const sharedColumn = showInspector && showLayers && inspectorSlot === layersSlot && inspectorSlot !== 'float'
+  // One dock button per shared column, always on whichever panel sits on top.
+  const inspectorDock = sharedColumn && layersFirst ? undefined : dockButton
+  const layersDock = sharedColumn && !layersFirst ? undefined : dockButton
   const inspectorEl =
     state?.ready && state.selection ? (
       <Inspector
@@ -230,12 +235,23 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
         detailsOpen={detailsFor !== null && detailsFor === selectedImage}
         linkedFrom={links.linkedFrom}
         dragHandle={handles.inspector}
-        dockAction={dockButton}
+        dockAction={inspectorDock}
+        onHeaderDragStart={inspectorHeaderDrag}
       />
     ) : null
   const layersEl =
     state?.ready && showLayers ? (
-      <LayerPanel key="layers" editor={editor} layers={state.layers} readOnly={locked} open={layersOpen} onToggleOpen={toggleLayers} dragHandle={handles.layers} dockAction={layersDock} />
+      <LayerPanel
+        key="layers"
+        editor={editor}
+        layers={state.layers}
+        readOnly={locked}
+        open={layersOpen}
+        onToggleOpen={toggleLayers}
+        dragHandle={handles.layers}
+        dockAction={layersDock}
+        onHeaderDragStart={layersHeaderDrag}
+      />
     ) : null
   const side = { right: [] as ReactNode[], left: [] as ReactNode[], stack: [] as ReactNode[], stackLeft: [] as ReactNode[], float: [] as ReactNode[] }
   const into = (slot: SideSlot, panel: 'inspector' | 'layers', el: ReactNode) => {
@@ -246,8 +262,11 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
     else if (slot === 'float') side.float.push(floatable(panel, el, `float-${panel}`))
     else side.stack.push(el)
   }
-  into(inspectorSlot, 'inspector', inspectorEl)
-  into(layersSlot, 'layers', layersEl)
+  for (const panel of layout.sideOrder) {
+    if (panel === 'inspector') into(inspectorSlot, 'inspector', inspectorEl)
+    else into(layersSlot, 'layers', layersEl)
+  }
+  const sideOrderAttr = layersFirst ? 'layers-first' : undefined
   const hasDockRight = side.right.length > 0
   const hasDockLeft = side.left.length > 0
 
@@ -319,13 +338,13 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
       {state?.ready && floatable('history', <HistoryControls editor={editor} state={state} dragHandle={handles.history} cornerZone={layout.history.zone} />)}
       {state?.ready && <BoardMap editor={editor} state={state} />}
       {state?.ready && floatable('zoom', <ZoomControls editor={editor} state={state} dragHandle={handles.zoom} cornerZone={layout.zoom.zone} />)}
-      {state?.ready && side.left.length > 0 && <div className="dock-column dock-left">{side.left}</div>}
-      {state?.ready && side.right.length > 0 && <div className="dock-column dock-right">{side.right}</div>}
+      {state?.ready && side.left.length > 0 && <div className="dock-column dock-left" data-side-order={sideOrderAttr}>{side.left}</div>}
+      {state?.ready && side.right.length > 0 && <div className="dock-column dock-right" data-side-order={sideOrderAttr}>{side.right}</div>}
       {state?.ready && (
-        // The inspector on top and the layer list anchored at the bottom share one column, so they never overlap.
-        <div className="side-stack">{side.stack}</div>
+        // The inspector and layer list share one column (in either vertical order), so they never overlap.
+        <div className="side-stack" data-side-order={sideOrderAttr}>{side.stack}</div>
       )}
-      {state?.ready && side.stackLeft.length > 0 && <div className="side-stack side-stack-left">{side.stackLeft}</div>}
+      {state?.ready && side.stackLeft.length > 0 && <div className="side-stack side-stack-left" data-side-order={sideOrderAttr}>{side.stackLeft}</div>}
       {state?.ready && side.float}
       {drag.preview}
 

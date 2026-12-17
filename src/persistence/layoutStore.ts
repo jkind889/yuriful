@@ -1,5 +1,5 @@
 import { DEFAULT_WORKSPACE_LAYOUT, isDefaultWorkspaceLayout, isRightSidebarDocked, parsePlacement, parseWorkspaceLayout, placePanel, sameWorkspaceLayout } from '../model/workspaceLayout.ts'
-import type { WorkspaceLayout, WorkspacePanelId } from '../model/workspaceLayout.ts'
+import type { SideOrder, WorkspaceLayout, WorkspacePanelId } from '../model/workspaceLayout.ts'
 
 export const WORKSPACE_LAYOUT_KEY = 'yuriful.workspaceLayout.v1'
 
@@ -10,6 +10,7 @@ const freeze = (layout: WorkspaceLayout): WorkspaceLayout =>
     layers: Object.freeze({ ...layout.layers }),
     history: Object.freeze({ ...layout.history }),
     zoom: Object.freeze({ ...layout.zoom }),
+    sideOrder: Object.freeze([layout.sideOrder[0], layout.sideOrder[1]]) as SideOrder,
   })
 
 function readStored(raw: string | null): WorkspaceLayout {
@@ -66,8 +67,8 @@ export function createLayoutStore(storage = () => window.localStorage) {
 
   return {
     get,
-    setPanel<K extends WorkspacePanelId>(panel: K, placement: WorkspaceLayout[K]) {
-      apply(placePanel(get(), panel, parsePlacement(panel, placement)))
+    setPanel<K extends WorkspacePanelId>(panel: K, placement: WorkspaceLayout[K], sideOrder?: SideOrder) {
+      apply(placePanel(get(), panel, parsePlacement(panel, placement), sideOrder))
     },
     /** Docked sidebar on, or back to the floating drawers. */
     toggleSidebarDock() {

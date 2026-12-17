@@ -437,6 +437,8 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  cursor: grab;
+  user-select: none;
 }
 .inspector-head > .panel-drag-handle {
   margin-left: -6px;
@@ -524,10 +526,11 @@
   bottom: auto;
   transform: translateY(-50%);
 }
-/* Any panel currently being dragged rises cleanly above other panels */
+/* Any panel currently being dragged rises cleanly above other panels on its own compositor layer */
 .floating[data-dragging] {
   z-index: 18 !important;
   cursor: grabbing;
+  will-change: transform;
   box-shadow: var(--ws-float-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent) !important;
 }
 
@@ -657,6 +660,26 @@
 }
 :root:is([data-studio-theme], :not([data-studio-theme])) .dock-column .layers-header {
   border-radius: 0;
+}
+/* Swapped order: Layers on top, Inspector below with a clean hairline divider */
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column[data-side-order='layers-first'] > .layers {
+  border-top: 0;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column[data-side-order='layers-first'] > .layers:not(:has(.layers-list)) {
+  margin-top: 0;
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .dock-column[data-side-order='layers-first'] > .inspector:not(:first-child) {
+  border-top: 1px solid var(--ws-dock-edge);
+}
+:root:is([data-studio-theme], :not([data-studio-theme])) .side-stack[data-side-order='layers-first'] > .layers,
+:root:is([data-studio-theme], :not([data-studio-theme])) .side-stack[data-side-order='layers-first'] > .inspector {
+  margin-top: 0;
+}
+:root:is([data-studio-theme='darkroom'], [data-studio-theme='drafting']) .side-stack[data-side-order='layers-first'] > .layers {
+  border-top: 0;
+}
+:root:is([data-studio-theme='darkroom'], [data-studio-theme='drafting']) .side-stack[data-side-order='layers-first'] > .inspector:not(:first-child) {
+  border-top: 1px solid var(--border);
 }
 
 /* The board's chrome keeps clear of a docked column */
@@ -921,11 +944,11 @@
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent), 0 0 28px color-mix(in srgb, var(--accent) 22%, transparent);
   pointer-events: none;
   transition:
-    left 0.12s ease,
-    top 0.12s ease,
-    width 0.12s ease,
-    height 0.12s ease,
-    opacity 0.12s ease;
+    left 0.07s ease,
+    top 0.07s ease,
+    width 0.07s ease,
+    height 0.07s ease,
+    opacity 0.07s ease;
 }
 .dock-drop-preview[hidden] {
   display: none;

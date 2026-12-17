@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactElement, ReactNode } from 'react'
 import type { BlockKind, Editor, FrameLayoutInfo, RowSizeChoice, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
 import type { ArrangedLayout } from '../editor/frameArrange.ts'
 import { FONT_STACKS } from '../editor/fonts.ts'
@@ -46,13 +46,14 @@ const heading = (s: SelectionInfo) => (s.locked ? `${kindHeading(s)} · Locked` 
 interface PanelChrome {
   dragHandle?: ReactNode
   dockAction?: ReactNode
+  onHeaderDragStart?: (e: ReactMouseEvent<HTMLElement>) => void
 }
 
 /** The panel's title, between its grip and its dock button. */
-function InspectorHead({ title, dragHandle, dockAction }: { title: ReactNode } & PanelChrome) {
+function InspectorHead({ title, dragHandle, dockAction, onHeaderDragStart }: { title: ReactNode } & PanelChrome) {
   if (!dragHandle && !dockAction) return <div className="inspector-title">{title}</div>
   return (
-    <div className="inspector-head">
+    <div className="inspector-head" onMouseDown={onHeaderDragStart}>
       {dragHandle}
       <div className="inspector-title">{title}</div>
       {dockAction}
@@ -257,17 +258,18 @@ function FrameLayoutRows({ editor, info, locked }: { editor: Editor; info: Frame
 }
 
 /** Selected visual wire between two frames. */
-function WirePanel({ editor, wire, dragHandle, dockAction }: { editor: Editor; wire: NonNullable<SelectionInfo['wire']> } & PanelChrome) {
+function WirePanel({ editor, wire, dragHandle, dockAction, onHeaderDragStart }: { editor: Editor; wire: NonNullable<SelectionInfo['wire']> } & PanelChrome) {
   const arrowId = useId()
   return (
     <aside
       className="floating inspector"
+      data-side-panel="inspector"
       aria-label="Selection"
       onMouseDown={(e) => {
         if (!(e.target as HTMLElement).closest('input, label, select, textarea')) e.preventDefault()
       }}
     >
-      <InspectorHead title="Wire" dragHandle={dragHandle} dockAction={dockAction} />
+      <InspectorHead title="Wire" dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
       <div className="inspector-row">
         <span>From</span>
         <span className="inspector-value wire-endpoint" title={wire.fromFrameName}>{wire.fromFrameName}</span>
@@ -368,10 +370,10 @@ function DetailsButton({ open, onDetails }: { open: boolean; onDetails: () => vo
 }
 
 /** While cropping, the inspector shows only how to finish the crop. */
-function CropPanel({ editor, dragHandle, dockAction }: { editor: Editor } & PanelChrome) {
+function CropPanel({ editor, dragHandle, dockAction, onHeaderDragStart }: { editor: Editor } & PanelChrome) {
   return (
-    <aside className="floating inspector" aria-label="Selection">
-      <InspectorHead title="Crop image" dragHandle={dragHandle} dockAction={dockAction} />
+    <aside className="floating inspector" data-side-panel="inspector" aria-label="Selection">
+      <InspectorHead title="Crop image" dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
       <p className="inspector-note crop-help" data-testid="crop-help">
         Drag the handles or the box. Enter applies, Esc cancels.
       </p>
@@ -646,7 +648,7 @@ function LayoutPanel({ editor, layout }: { editor: Editor; layout: NonNullable<S
   )
 }
 
-export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false, linkedFrom = null, dragHandle, dockAction }: {
+export function Inspector({ editor, selection, cropping, onReplace, frames, annotate, canAsk, onDetails, detailsOpen = false, linkedFrom = null, dragHandle, dockAction, onHeaderDragStart }: {
   editor: Editor
   selection: SelectionInfo
   cropping: boolean
@@ -665,6 +667,8 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
   dragHandle?: ReactNode
   /** The button that docks or floats the sidebar. */
   dockAction?: ReactNode
+  /** Drag anywhere on the inspector's title bar to float, dock or swap with Layers. */
+  onHeaderDragStart?: (e: ReactMouseEvent<HTMLElement>) => void
 }) {
   const sizeId = useId()
   const isFrame = selection.kind === 'frame'
@@ -682,12 +686,13 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
     for (const child of Array.from(el.children)) watch.observe(child)
     return () => watch.disconnect()
   })
-  if (cropping) return <CropPanel editor={editor} dragHandle={dragHandle} dockAction={dockAction} />
-  if (selection.kind === 'wire' && selection.wire) return <WirePanel editor={editor} wire={selection.wire} dragHandle={dragHandle} dockAction={dockAction} />
+  if (cropping) return <CropPanel editor={editor} dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
+  if (selection.kind === 'wire' && selection.wire) return <WirePanel editor={editor} wire={selection.wire} dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
   return (
     <aside
       ref={panel}
       className="floating inspector"
+      data-side-panel="inspector"
       aria-label="Selection"
       // A press on the panel itself (not on a field) must not take focus from a text being
       // edited either: the edit would go on, but typing would no longer reach it.
@@ -695,7 +700,7 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
         if (!(e.target as HTMLElement).closest('input, label, select, textarea')) e.preventDefault()
       }}
     >
-      <InspectorHead title={heading(selection)} dragHandle={dragHandle} dockAction={dockAction} />
+      <InspectorHead title={heading(selection)} dragHandle={dragHandle} dockAction={dockAction} onHeaderDragStart={onHeaderDragStart} />
 
       {annotate && (canAsk || (selection.kind === 'image' && !selection.locked)) && (
         <div className="annotation-actions">

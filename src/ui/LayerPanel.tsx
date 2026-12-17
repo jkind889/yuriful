@@ -84,6 +84,7 @@ export const LayerPanel = memo(function LayerPanel({
   onToggleOpen,
   dragHandle,
   dockAction,
+  onHeaderDragStart,
 }: {
   editor: Editor
   layers: readonly LayerItem[]
@@ -95,6 +96,8 @@ export const LayerPanel = memo(function LayerPanel({
   dragHandle?: ReactNode
   /** A control that docks or floats the panel, shown after the title: beside the header button, never inside it. */
   dockAction?: ReactNode
+  /** Drag anywhere on the header bar to float, dock or swap with the inspector. */
+  onHeaderDragStart?: (e: ReactMouseEvent<HTMLElement>) => void
 }) {
   const listId = useId()
   const listRef = useRef<HTMLUListElement>(null)
@@ -213,8 +216,8 @@ export const LayerPanel = memo(function LayerPanel({
   }
 
   return (
-    <section className="floating layers" aria-label="Layers panel">
-      <div className="layers-head-bar">
+    <section className="floating layers" data-side-panel="layers" aria-label="Layers panel">
+      <div className="layers-head-bar" onMouseDown={onHeaderDragStart}>
         {dragHandle}
         <button
           type="button"

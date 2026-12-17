@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
 import { clampFloatPosition, resolveDrop } from '../model/workspaceLayout.ts'
-import type { DropHint, DropResult, Orientation, WorkspacePanelId } from '../model/workspaceLayout.ts'
+import type { DropHint, DropResult, Orientation, SiblingTarget, SideZone, WorkspacePanelId } from '../model/workspaceLayout.ts'
 import { workspaceLayout } from '../persistence/layoutStore.ts'
 
 const DROP_LABELS: Record<DropHint['kind'], string> = {
   'dock-right': 'Dock right',
   'dock-left': 'Dock left',
-  'float-right': 'Float right',
-  'float-left': 'Float left',
+  'float-right': 'Stack right',
+  'float-left': 'Stack left',
+  'place-above': 'Place above',
+  'place-below': 'Place below',
   bottom: 'Dock bottom',
   left: 'Dock left',
   right: 'Dock right',
@@ -17,8 +19,8 @@ const DROP_LABELS: Record<DropHint['kind'], string> = {
   float: 'Float',
 }
 
-/** A press has to travel this far before it picks a panel up, so a slip of the hand never moves one. */
-export const PANEL_DRAG_THRESHOLD = 6
+/** A press has to travel this far before it picks a panel up, so a click never drags by accident. */
+export const PANEL_DRAG_THRESHOLD = 3
 
 type Point = { x: number; y: number }
 type Rect = { x: number; y: number; width: number; height: number }
@@ -34,13 +36,17 @@ export interface PanelDragState {
 
 interface Session {
   panel: WorkspacePanelId
-  /** The panel's own element, moved with `translate` while it is dragged. */
+  /** The panel's own element, moved on the GPU compositor with `translate3d` while dragged. */
   el: HTMLElement
   start: Point
+  /** Workspace bounds cached at drag start so mousemove causes zero layout reflows. */
+  bounds: DOMRect
   /** Where the panel was when picked up, in page coordinates. */
   origin: DOMRect
   /** Where in the panel it was grabbed. */
   offset: Point
+  /** The sibling side panel's slot and column geometry, cached at drag start for instant swapping. */
+  sibling: SiblingTarget | null
   orientation: Orientation | undefined
   dragging: boolean
   result: DropResult | null
@@ -118,10 +124,37 @@ export function DockToggleButton({ docked, onToggle = () => workspaceLayout.togg
 
 const workspaceRect = (root: HTMLElement | null): DOMRect | null => (root ? root.getBoundingClientRect() : null)
 
+/** Locate the other side panel (Inspector vs Layers) and its column bounds once when a drag begins. */
+function measureSibling(root: HTMLElement | null, panel: WorkspacePanelId): SiblingTarget | null {
+  if (!root || (panel !== 'inspector' && panel !== 'layers')) return null
+  const other = panel === 'inspector' ? 'layers' : 'inspector'
+  const el = root.querySelector<HTMLElement>(`[data-side-panel="${other}"]`)
+  if (!el) return null
+  const container = el.parentElement
+  if (!container) return null
+  let zone: SideZone | null = null
+  if (container.classList.contains('dock-right')) zone = 'dock-right'
+  else if (container.classList.contains('dock-left')) zone = 'dock-left'
+  else if (container.classList.contains('side-stack-left')) zone = 'float-left'
+  else if (container.classList.contains('side-stack')) zone = 'float-right'
+  if (zone === null) return null
+  const rect = el.getBoundingClientRect()
+  const col = container.getBoundingClientRect()
+  return {
+    zone,
+    left: col.left,
+    right: col.right,
+    top: rect.top,
+    bottom: rect.bottom,
+    columnTop: col.top,
+    columnBottom: col.bottom,
+  }
+}
+
 /**
- * Moving panels by their grips. The panel follows the pointer (kept inside the workspace), the zone
- * it would snap to glows, and letting go puts it there. Escape, losing the window or letting go of
- * the button elsewhere leaves the layout as it was.
+ * Moving panels by their grips or headers. The panel glides on the GPU compositor with zero layout
+ * reflows, snap zones light up only when docking/stacking/swapping, and letting go puts it there.
+ * Escape, losing the window or letting go of the button elsewhere leaves the layout as it was.
  */
 export function usePanelDrag(overlaysRef: RefObject<HTMLElement | null>) {
   const [active, setActive] = useState<PanelDragState | null>(null)
@@ -148,23 +181,39 @@ export function usePanelDrag(overlaysRef: RefObject<HTMLElement | null>) {
     el.style.height = `${hint.rect.height}px`
   }, [])
 
-  const end = useCallback((commit: boolean) => {
-    const s = session.current
-    if (!s) return
-    session.current = null
-    s.stop()
-    s.el.style.translate = ''
-    delete s.el.dataset.dragging
-    showHint(null)
-    setActive(null)
-    if (commit && s.dragging && s.result) workspaceLayout.setPanel(s.result.panel, s.result.placement)
-  }, [showHint])
+  const end = useCallback(
+    (commit: boolean) => {
+      const s = session.current
+      if (!s) return
+      session.current = null
+      s.stop()
+      s.el.style.transform = ''
+      delete s.el.dataset.dragging
+      showHint(null)
+      setActive(null)
+      if (s.dragging) {
+        // Swallow the synthetic click fired right after mouseup so dragging the Layers header bar never collapses it.
+        const swallow = (ev: MouseEvent) => {
+          ev.preventDefault()
+          ev.stopPropagation()
+        }
+        window.addEventListener('click', swallow, { capture: true, once: true })
+        window.setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0)
+      }
+      if (commit && s.dragging && s.result) {
+        const order = 'sideOrder' in s.result ? s.result.sideOrder : undefined
+        workspaceLayout.setPanel(s.result.panel, s.result.placement, order)
+      }
+    },
+    [showHint],
+  )
 
   const start = useCallback(
     (panel: WorkspacePanelId, e: ReactMouseEvent<HTMLElement>) => {
       end(false)
       const el = e.currentTarget.closest<HTMLElement>('.floating')
-      if (!el) return
+      const bounds = workspaceRect(overlaysRef.current)
+      if (!el || !bounds) return
       const origin = el.getBoundingClientRect()
       const pointer = { x: e.clientX, y: e.clientY }
       const attr = el.getAttribute('aria-orientation')
@@ -173,8 +222,10 @@ export function usePanelDrag(overlaysRef: RefObject<HTMLElement | null>) {
         panel,
         el,
         start: pointer,
+        bounds,
         origin,
         offset: { x: pointer.x - origin.left, y: pointer.y - origin.top },
+        sibling: measureSibling(overlaysRef.current, panel),
         orientation: attr === 'horizontal' || attr === 'vertical' ? attr : undefined,
         dragging: false,
         result: null,
@@ -191,13 +242,14 @@ export function usePanelDrag(overlaysRef: RefObject<HTMLElement | null>) {
         }
         const at = { x: ev.clientX, y: ev.clientY }
         if (!s.dragging && Math.hypot(at.x - s.start.x, at.y - s.start.y) < PANEL_DRAG_THRESHOLD) return
-        const bounds = workspaceRect(overlaysRef.current)
-        if (!bounds) return
+        const { bounds: b } = s
         const size = { width: s.origin.width, height: s.origin.height }
-        const result = resolveDrop(panel, at, bounds, s.offset, size, s.orientation)
-        // The panel itself follows the pointer, never past the workspace's edges.
-        const pos = clampFloatPosition(at.x - bounds.left - s.offset.x, at.y - bounds.top - s.offset.y, size.width, size.height, bounds)
-        s.el.style.translate = `${bounds.left + pos.x - s.origin.left}px ${bounds.top + pos.y - s.origin.top}px`
+        const result = resolveDrop(panel, at, b, s.offset, size, s.orientation, s.sibling)
+        // The panel itself glides 1:1 with the pointer on the GPU compositor, kept inside the workspace.
+        const pos = clampFloatPosition(at.x - b.left - s.offset.x, at.y - b.top - s.offset.y, size.width, size.height, b)
+        const dx = b.left + pos.x - s.origin.left
+        const dy = b.top + pos.y - s.origin.top
+        s.el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
         s.result = result
         s.state = { panel, hint: result.hint, ghostRect: { ...pos, ...size }, pointer: at }
         showHint(result.hint)
@@ -238,9 +290,21 @@ export function usePanelDrag(overlaysRef: RefObject<HTMLElement | null>) {
     [start],
   )
 
+  /** Start dragging from anywhere on a panel's header bar (skipping action buttons like the dock toggle). */
+  const headerDrag = useCallback(
+    (panel: WorkspacePanelId) => (e: ReactMouseEvent<HTMLElement>) => {
+      if (e.button !== 0) return
+      const target = e.target as HTMLElement
+      if (target.closest('.panel-dock-btn, .panel-drag-handle')) return
+      e.preventDefault()
+      start(panel, e)
+    },
+    [start],
+  )
+
   const preview = <div ref={previewRef} className="dock-drop-preview" aria-hidden="true" hidden style={{ position: 'absolute', pointerEvents: 'none' }} />
 
-  return { active, start, handle, preview, cancel: useCallback(() => end(false), [end]) }
+  return { active, start, handle, headerDrag, preview, cancel: useCallback(() => end(false), [end]) }
 }
 
 /** The workspace's size, kept current as the window changes. */
@@ -284,7 +348,7 @@ export function FloatPanel({ panel, x, y, workspace, children }: { panel: Worksp
     const watch = new ResizeObserver(measure)
     watch.observe(el)
     return () => watch.disconnect()
-  })
+  }, [])
   const at = workspace ? clampFloatPosition(x, y, size.width, size.height, workspace) : { x, y }
   return (
     <div ref={wrapper} className="float-panel" data-float-panel={panel} style={{ position: 'absolute', left: at.x, top: at.y }}>

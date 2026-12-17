@@ -5,6 +5,8 @@
  */
 
 export type Orientation = 'horizontal' | 'vertical'
+export type SidePanelId = 'inspector' | 'layers'
+export type SideOrder = readonly ['inspector', 'layers'] | readonly ['layers', 'inspector']
 
 export type ToolsPlacement = { zone: 'default' | 'bottom' | 'left' | 'right' } | { zone: 'float'; x: number; y: number; orientation: Orientation }
 export type PanelPlacement = { zone: 'default' | 'dock-right' | 'dock-left' | 'float-right' | 'float-left' } | { zone: 'float'; x: number; y: number }
@@ -16,12 +18,15 @@ export interface WorkspaceLayout {
   readonly layers: PanelPlacement
   readonly history: CornerPlacement
   readonly zoom: CornerPlacement
+  readonly sideOrder: SideOrder
 }
 
-export type WorkspacePanelId = keyof WorkspaceLayout
+export type WorkspacePanelId = Exclude<keyof WorkspaceLayout, 'sideOrder'>
 export type AnyPlacement = WorkspaceLayout[WorkspacePanelId]
 
 export const WORKSPACE_PANELS: readonly WorkspacePanelId[] = ['tools', 'inspector', 'layers', 'history', 'zoom']
+export const DEFAULT_SIDE_ORDER: SideOrder = Object.freeze(['inspector', 'layers'] as const)
+export const LAYERS_FIRST_ORDER: SideOrder = Object.freeze(['layers', 'inspector'] as const)
 
 export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = Object.freeze({
   tools: Object.freeze({ zone: 'default' }),
@@ -29,6 +34,7 @@ export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = Object.freeze({
   layers: Object.freeze({ zone: 'default' }),
   history: Object.freeze({ zone: 'default' }),
   zoom: Object.freeze({ zone: 'default' }),
+  sideOrder: DEFAULT_SIDE_ORDER,
 })
 
 /** Free-floating panels keep at least this far inside the workspace. */
@@ -42,11 +48,11 @@ export const FLOAT_STACK_WIDTH = 232
 export const FLOAT_STACK_BOTTOM = 68
 
 /** Magnetic distances from the workspace edges, in pixels. */
-export const SIDE_DOCK_REACH = 48
-export const SIDE_FLOAT_REACH = 136
-export const TOOLS_BOTTOM_REACH = 88
-export const TOOLS_SIDE_REACH = 72
-export const CORNER_BOTTOM_REACH = 96
+export const SIDE_DOCK_REACH = 40
+export const SIDE_FLOAT_REACH = 84
+export const TOOLS_BOTTOM_REACH = 80
+export const TOOLS_SIDE_REACH = 64
+export const CORNER_BOTTOM_REACH = 88
 
 const TOOLS_ZONES = ['default', 'bottom', 'left', 'right'] as const
 const PANEL_ZONES = ['default', 'dock-right', 'dock-left', 'float-right', 'float-left'] as const
@@ -88,6 +94,10 @@ function parseCorner(raw: unknown): CornerPlacement {
   return CORNER_ZONES.find((z) => z === raw.zone) ? { zone: raw.zone as (typeof CORNER_ZONES)[number] } : DEFAULT
 }
 
+function parseSideOrder(raw: unknown): SideOrder {
+  return Array.isArray(raw) && raw[0] === 'layers' && raw[1] === 'inspector' ? LAYERS_FIRST_ORDER : DEFAULT_SIDE_ORDER
+}
+
 /** Whatever was stored, a whole layout: each panel that cannot be read goes back to its default place. */
 export function parseWorkspaceLayout(raw: unknown): WorkspaceLayout {
   const r = isRecord(raw) ? raw : {}
@@ -97,6 +107,7 @@ export function parseWorkspaceLayout(raw: unknown): WorkspaceLayout {
     layers: parsePanel(r.layers),
     history: parseCorner(r.history),
     zoom: parseCorner(r.zoom),
+    sideOrder: parseSideOrder(r.sideOrder),
   }
 }
 
@@ -115,11 +126,11 @@ export function samePlacement(a: AnyPlacement, b: AnyPlacement): boolean {
 }
 
 export function sameWorkspaceLayout(a: WorkspaceLayout, b: WorkspaceLayout): boolean {
-  return WORKSPACE_PANELS.every((p) => samePlacement(a[p], b[p]))
+  return a.sideOrder[0] === b.sideOrder[0] && WORKSPACE_PANELS.every((p) => samePlacement(a[p], b[p]))
 }
 
 export function isDefaultWorkspaceLayout(layout: WorkspaceLayout): boolean {
-  return WORKSPACE_PANELS.every((p) => layout[p].zone === 'default')
+  return layout.sideOrder[0] === 'inspector' && WORKSPACE_PANELS.every((p) => layout[p].zone === 'default')
 }
 
 export function isRightSidebarDocked(layout: WorkspaceLayout): boolean {
@@ -139,8 +150,17 @@ function cornerOf(panel: 'history' | 'zoom', placement: CornerPlacement): 'botto
  * The layout with one panel moved. A bottom control dropped into the corner the other one holds
  * trades places with it, so the two never sit on top of each other.
  */
-export function placePanel<K extends WorkspacePanelId>(layout: WorkspaceLayout, panel: K, placement: WorkspaceLayout[K]): WorkspaceLayout {
-  const next: { -readonly [P in WorkspacePanelId]: WorkspaceLayout[P] } = { ...layout, [panel]: placement }
+export function placePanel<K extends WorkspacePanelId>(
+  layout: WorkspaceLayout,
+  panel: K,
+  placement: WorkspaceLayout[K],
+  sideOrder?: SideOrder,
+): WorkspaceLayout {
+  const next: { -readonly [P in keyof WorkspaceLayout]: WorkspaceLayout[P] } = {
+    ...layout,
+    [panel]: placement,
+    ...(sideOrder ? { sideOrder } : null),
+  }
   const moved: 'history' | 'zoom' | null = panel === 'history' || panel === 'zoom' ? panel : null
   if (moved !== null) {
     const other = moved === 'history' ? 'zoom' : 'history'
@@ -171,11 +191,12 @@ export function clampFloatPosition(
   return { x: Math.round(cx), y: Math.round(cy) }
 }
 
+export type SideZone = 'dock-left' | 'dock-right' | 'float-left' | 'float-right'
+
 export type DropHintKind =
-  | 'dock-left'
-  | 'dock-right'
-  | 'float-left'
-  | 'float-right'
+  | SideZone
+  | 'place-above'
+  | 'place-below'
   | 'bottom'
   | 'left'
   | 'right'
@@ -189,19 +210,32 @@ export interface DropHint {
   readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 }
 
+/** Where the sibling side panel (inspector or layers) sits while the other is dragged, in page coordinates. */
+export interface SiblingTarget {
+  readonly zone: SideZone
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  /** The full column or stack that holds the sibling, in page coordinates. */
+  readonly columnTop: number
+  readonly columnBottom: number
+}
+
 type Size = { width: number; height: number }
 type Point = { x: number; y: number }
 type Bounds = { left: number; top: number; width: number; height: number }
 
 export type DropResult =
-  | { panel: 'tools'; placement: ToolsPlacement; hint: DropHint }
-  | { panel: 'inspector' | 'layers'; placement: PanelPlacement; hint: DropHint }
-  | { panel: 'history' | 'zoom'; placement: CornerPlacement; hint: DropHint }
+  | { panel: 'tools'; placement: ToolsPlacement; hint: DropHint | null }
+  | { panel: 'inspector' | 'layers'; placement: PanelPlacement; sideOrder?: SideOrder; hint: DropHint | null }
+  | { panel: 'history' | 'zoom'; placement: CornerPlacement; hint: DropHint | null }
 
 /**
  * Where a panel being dragged would land if let go now. `pointer` is in page coordinates; `dragOffset`
- * is where in the panel it was grabbed. The edges of the workspace pull a panel into a zone; anywhere
- * else it floats where it is let go.
+ * is where in the panel it was grabbed. The edges of the workspace pull a panel into a zone; hovering
+ * over the sibling side panel splits its column into above/below so Layers and Inspector can swap;
+ * anywhere else it floats immediately where it is let go with no lagging outline.
  */
 export function resolveDropZone(
   panel: WorkspacePanelId,
@@ -210,9 +244,10 @@ export function resolveDropZone(
   dragOffset: Point,
   panelSize: Size,
   currentOrientation?: Orientation,
-): { placement: ToolsPlacement | PanelPlacement | CornerPlacement; hint: DropHint | null } {
-  const r = resolveDrop(panel, pointer, bounds, dragOffset, panelSize, currentOrientation)
-  return { placement: r.placement, hint: r.hint }
+  sibling?: SiblingTarget | null,
+): { placement: ToolsPlacement | PanelPlacement | CornerPlacement; sideOrder?: SideOrder; hint: DropHint | null } {
+  const r = resolveDrop(panel, pointer, bounds, dragOffset, panelSize, currentOrientation, sibling)
+  return 'sideOrder' in r && r.sideOrder ? { placement: r.placement, sideOrder: r.sideOrder, hint: r.hint } : { placement: r.placement, hint: r.hint }
 }
 
 /** As `resolveDropZone`, typed by the panel it is for. */
@@ -223,6 +258,7 @@ export function resolveDrop(
   dragOffset: Point,
   panelSize: Size,
   currentOrientation?: Orientation,
+  sibling?: SiblingTarget | null,
 ): DropResult {
   const { width, height } = bounds
   const px = pointer.x - bounds.left
@@ -230,35 +266,72 @@ export function resolveDrop(
   const fromLeft = px
   const fromRight = width - px
   const fromBottom = height - py
-  const floating = (size: Size) => {
-    const at = clampFloatPosition(px - dragOffset.x, py - dragOffset.y, size.width, size.height, bounds)
-    return { at, hint: { kind: 'float' as const, rect: { ...at, ...size } } }
-  }
+  const floatPos = (size: Size) => clampFloatPosition(px - dragOffset.x, py - dragOffset.y, size.width, size.height, bounds)
 
   if (panel === 'inspector' || panel === 'layers') {
     const stackHeight = Math.max(0, height - PANEL_INSET - FLOAT_STACK_BOTTOM)
-    if (fromRight <= SIDE_DOCK_REACH) {
-      return { panel, placement: { zone: 'dock-right' }, hint: { kind: 'dock-right', rect: { x: width - DOCK_COLUMN_WIDTH, y: 0, width: DOCK_COLUMN_WIDTH, height } } }
-    }
-    if (fromLeft <= SIDE_DOCK_REACH) {
-      return { panel, placement: { zone: 'dock-left' }, hint: { kind: 'dock-left', rect: { x: 0, y: 0, width: DOCK_COLUMN_WIDTH, height } } }
-    }
-    if (fromRight <= SIDE_FLOAT_REACH) {
+    const orderFor = (above: boolean): SideOrder =>
+      (panel === 'layers') === above ? LAYERS_FIRST_ORDER : DEFAULT_SIDE_ORDER
+
+    // Split a side column into top / bottom slots when the other side panel already lives there.
+    const splitDrop = (zone: SideZone, colX: number, colW: number, colTop: number, colH: number, splitY: number): DropResult => {
+      const above = pointer.y < splitY
+      const half = Math.max(48, Math.round(colH / 2) - 4)
       return {
         panel,
-        placement: { zone: 'float-right' },
-        hint: { kind: 'float-right', rect: { x: width - PANEL_INSET - FLOAT_STACK_WIDTH, y: PANEL_INSET, width: FLOAT_STACK_WIDTH, height: stackHeight } },
+        placement: { zone },
+        sideOrder: orderFor(above),
+        hint: {
+          kind: above ? 'place-above' : 'place-below',
+          rect: { x: colX, y: above ? colTop : colTop + colH - half, width: colW, height: half },
+        },
       }
     }
-    if (fromLeft <= SIDE_FLOAT_REACH) {
-      return {
-        panel,
-        placement: { zone: 'float-left' },
-        hint: { kind: 'float-left', rect: { x: PANEL_INSET, y: PANEL_INSET, width: FLOAT_STACK_WIDTH, height: stackHeight } },
-      }
+
+    // Dragging directly over the sibling panel (e.g. pulling Layers straight up onto Inspector) swaps in place,
+    // unless hugging the very edge of the window to upgrade a floating stack into a full docked sidebar.
+    const huggingDockEdge =
+      (sibling?.zone === 'float-right' && fromRight <= SIDE_DOCK_REACH) ||
+      (sibling?.zone === 'float-left' && fromLeft <= SIDE_DOCK_REACH)
+    if (sibling && !huggingDockEdge && pointer.x >= sibling.left && pointer.x <= sibling.right && pointer.y >= sibling.columnTop && pointer.y <= sibling.columnBottom) {
+      const colX = sibling.left - bounds.left
+      const colW = sibling.right - sibling.left
+      const colTop = sibling.columnTop - bounds.top
+      const colH = Math.max(96, sibling.columnBottom - sibling.columnTop)
+      const siblingMid = (sibling.top + sibling.bottom) / 2
+      return splitDrop(sibling.zone, colX, colW, colTop, colH, siblingMid)
     }
-    const f = floating(panelSize)
-    return { panel, placement: { zone: 'float', ...f.at }, hint: f.hint }
+
+    const sideRect = (zone: SideZone) => {
+      if (zone === 'dock-right') return { x: width - DOCK_COLUMN_WIDTH, y: 0, width: DOCK_COLUMN_WIDTH, height }
+      if (zone === 'dock-left') return { x: 0, y: 0, width: DOCK_COLUMN_WIDTH, height }
+      if (zone === 'float-right') return { x: width - PANEL_INSET - FLOAT_STACK_WIDTH, y: PANEL_INSET, width: FLOAT_STACK_WIDTH, height: stackHeight }
+      return { x: PANEL_INSET, y: PANEL_INSET, width: FLOAT_STACK_WIDTH, height: stackHeight }
+    }
+
+    const edgeZone: SideZone | null =
+      fromRight <= SIDE_DOCK_REACH
+        ? 'dock-right'
+        : fromLeft <= SIDE_DOCK_REACH
+          ? 'dock-left'
+          : fromRight <= SIDE_FLOAT_REACH
+            ? 'float-right'
+            : fromLeft <= SIDE_FLOAT_REACH
+              ? 'float-left'
+              : null
+
+    if (edgeZone !== null) {
+      if (sibling && sibling.zone === edgeZone) {
+        const colX = sibling.left - bounds.left
+        const colW = sibling.right - sibling.left
+        const colTop = sibling.columnTop - bounds.top
+        const colH = Math.max(96, sibling.columnBottom - sibling.columnTop)
+        return splitDrop(edgeZone, colX, colW, colTop, colH, (sibling.top + sibling.bottom) / 2)
+      }
+      return { panel, placement: { zone: edgeZone }, hint: { kind: edgeZone, rect: sideRect(edgeZone) } }
+    }
+
+    return { panel, placement: { zone: 'float', ...floatPos(panelSize) }, hint: null }
   }
 
   if (panel === 'tools') {
@@ -274,8 +347,7 @@ export function resolveDrop(
       return { panel, placement: { zone: 'right' }, hint: { kind: 'right', rect: { x: width - PANEL_INSET - thin, y: (height - long) / 2, width: thin, height: long } } }
     }
     const orientation = currentOrientation ?? 'horizontal'
-    const f = floating(panelSize)
-    return { panel, placement: { zone: 'float', ...f.at, orientation }, hint: f.hint }
+    return { panel, placement: { zone: 'float', ...floatPos(panelSize), orientation }, hint: null }
   }
 
   if (fromBottom <= CORNER_BOTTOM_REACH) {
@@ -285,6 +357,5 @@ export function resolveDrop(
       ? { panel, placement: { zone: 'bottom-left' }, hint: { kind: 'bottom-left', rect: { x: PANEL_INSET, y, ...panelSize } } }
       : { panel, placement: { zone: 'bottom-right' }, hint: { kind: 'bottom-right', rect: { x: width - PANEL_INSET - panelSize.width, y, ...panelSize } } }
   }
-  const f = floating(panelSize)
-  return { panel, placement: { zone: 'float', ...f.at }, hint: f.hint }
+  return { panel, placement: { zone: 'float', ...floatPos(panelSize) }, hint: null }
 }
