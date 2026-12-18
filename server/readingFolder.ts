@@ -102,7 +102,7 @@ const imageFilesOf = (doc: BoardDoc, assets: readonly string[]) => findImageFile
 export const docOf = (board: BoardState): BoardDoc => ({ ...createEmptyDoc(), ...board })
 
 /** What the reading form of one board is made from (R8 to R19): its file's name, its images as found among the names in `assets/`, and the order. */
-const detailsIn = (folder?:string) => (name:string) => folder && imageTypeOfFileName(name)
+const detailsIn = (folder?:string) => (name:string) => folder && imageTypeOfFileName(name).startsWith('image/')
   ? readCompanion(folder,name) : {owner:'',agent:'',source:'',colours:[]}
 const optionsOf = (file: string, doc: BoardDoc, assets: readonly string[], folder?: string) => ({ file,
   details: detailsIn(folder), imageFiles: imageFilesOf(doc, assets), order: readingOrderOf(doc) })

@@ -153,7 +153,7 @@ export default function App() {
         link = live
         setAgents(live.agents)
       }
-      void opened.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.load(asset)) : undefined).then(() => {
+      void opened.init(choice.kind !== 'unreachable' && choice.opening ? choice.opening((asset) => assets.decode(asset)) : undefined).then(() => {
         // Step 4e (R43): in a folder, a board opened at `…#<id>` brings that card or frame to the middle, selected; then the `#…` goes, in place.
         // The same when only the `#…` changes under an open board, which does not load the page again.
         if (gone || choice.kind !== 'vault') return

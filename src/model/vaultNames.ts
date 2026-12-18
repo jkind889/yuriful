@@ -29,6 +29,8 @@ const TYPES: ReadonlyArray<[type: string, ext: string]> = [
   ['image/avif', 'avif'],
   ['image/svg+xml', 'svg'],
   ['image/bmp', 'bmp'],
+  ['video/mp4', 'mp4'],
+  ['video/webm', 'webm'],
 ]
 const EXT_OF = new Map(TYPES)
 const TYPE_OF = new Map(TYPES.map(([type, ext]) => [ext, type]))
@@ -111,7 +113,7 @@ export function imageFileName(asset: { id: string; name: string; type: string })
   return `${safeName(stem) || 'image'}-${reducedId(asset.id)}.${ext}`.normalize('NFC')
 }
 
-/** The image type a file name stands for; '' when its extension is not an image type Yuriful writes. */
+/** The image or video type a file name stands for; '' when its extension is not a type Yuriful writes. */
 export function imageTypeOfFileName(fileName: string): string {
   const dot = fileName.lastIndexOf('.')
   return dot < 0 ? '' : (TYPE_OF.get(fileName.slice(dot + 1).toLowerCase()) ?? '')

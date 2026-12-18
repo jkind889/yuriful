@@ -10,7 +10,7 @@ const DB_NAME = 'yuriful'
 const BOARDS = 'boards'
 const ASSETS = 'assets'
 const CURRENT_BOARD = 'current'
-const FUTURE_DB_VERSION = 5
+const FUTURE_DB_VERSION = 6
 
 const tick = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 

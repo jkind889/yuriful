@@ -804,6 +804,7 @@ async function renderRegion(
   try {
     for (const stored of scene.objects) {
       const rec = stored.type === 'text' ? inArrangedFrame(stored, arranged) : stored
+      if (rec.type === 'video') continue // Slice V1: a video is not drawn in a frame's picture yet
       if (rec.type === 'image') {
         const src = opts.getImage(rec.assetId)
         if (!src) continue
@@ -863,6 +864,7 @@ async function renderRegion(
     }
   }
   for (const rec of scene.objects) {
+    if (rec.type === 'video') continue
     const card = rec.type === 'text' ? cards.get(rec.id) : undefined
     const s = rec.type === 'text' ? textScaleOf(rec) : 1
     const corners = rec.type === 'image' ? images.get(rec.id) : card && boxCorners(rec, scaledSize(card.size, s))

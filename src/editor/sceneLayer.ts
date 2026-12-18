@@ -1311,6 +1311,7 @@ export class SceneLayer {
       this.upsert(rec, 'frame')
     }
     for (const rec of scene.objects) {
+      if (rec.type === 'video') continue // Slice V1: the scene layer draws no video yet
       seen.add(rec.id)
       this.upsert(rec, rec.type)
     }
@@ -1330,6 +1331,7 @@ export class SceneLayer {
    * rendered again unless `force`.
    */
   updateItem(rec: FrameRecord | ObjectRecord, force = false) {
+    if ('type' in rec && rec.type === 'video') return // Slice V1: never added by `setRecords`
     const kind = 'type' in rec ? rec.type : 'frame'
     const item = this.items.get(rec.id)
     if (!item) throw new Error(`no scene item ${rec.id}: use setRecords to add one`)

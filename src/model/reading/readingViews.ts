@@ -93,6 +93,8 @@ export function idOf(item: ReadingItem): string | null {
       return item.text.id
     case 'image':
       return item.image.id
+    case 'video':
+      return item.video.id
     case 'caption':
       return item.caption.id
     default:
@@ -109,6 +111,8 @@ function codeOf(item: ReadingItem): string | undefined {
       return item.text.code
     case 'image':
       return item.image.code
+    case 'video':
+      return item.video.code
     case 'caption':
       return item.caption.code
     default:
@@ -122,9 +126,10 @@ function codeOf(item: ReadingItem): string | undefined {
  */
 function partItems(items: readonly ReadingItem[], item: ReadingItem): ReadingItem[] {
   if (item.kind === 'frame') return items.filter((i) => i.frame === item.frame)
-  if (item.kind === 'image') {
-    const caption = items.find((i): i is Extract<ReadingItem, { kind: 'caption' }> => i.kind === 'caption' && i.image === item.image)
-    return items.filter((i) => i === item || i === caption || (i.kind === 'card-wires' && (i.card === item.image || i.card === caption?.caption)))
+  if (item.kind === 'image' || item.kind === 'video') {
+    const picture = item.kind === 'image' ? item.image : item.video
+    const caption = items.find((i): i is Extract<ReadingItem, { kind: 'caption' }> => i.kind === 'caption' && i.image === picture)
+    return items.filter((i) => i === item || i === caption || (i.kind === 'card-wires' && (i.card === picture || i.card === caption?.caption)))
   }
   const card = item.kind === 'text' ? item.text : item.kind === 'caption' ? item.caption : null
   return card ? items.filter((i) => i === item || (i.kind === 'card-wires' && i.card === card)) : [item]

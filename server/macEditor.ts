@@ -58,7 +58,9 @@ async function authorized(req: IncomingMessage, access: EditorAccess, page = fal
   const h = req.headers
   const origin = 'https://' + access.host
   if (h.origin !== undefined && h.origin !== origin) return false
-  if ((req.method !== 'GET' || h.upgrade) && h.origin !== origin) return false
+  // A video element asks for its bytes with HEAD and GET, and sends no Origin.
+  const reading = req.method === 'GET' || req.method === 'HEAD'
+  if ((!reading || h.upgrade) && h.origin !== origin) return false
   // A bookmark or a link from chat can open the editor. Only the editor
   // origin may then fetch data, write, or attach its live socket.
   const openPage = page && req.method === 'GET' && h['sec-fetch-mode'] === 'navigate' && h['sec-fetch-dest'] === 'document'
@@ -72,6 +74,8 @@ function editorRoute(method: string, path: string) {
   switch (method) {
     case 'GET':
       return /^\/api\/(vault|boards|find|links|images\/details|inbox(\/image\/[^/]+)?|assets\/[^/]+|notes|notes(-assets)?\/.+|boards\/[^/]+(\/(versions|requests|proposals|previews\/[^/]+))?)$/.test(path)
+    case 'HEAD':
+      return /^\/api\/assets\/[^/]+$/.test(path)
     case 'POST':
       return /^\/api\/(inbox|images\/(details|similar)|notes(\/(delete|restore|rename))?|bin\/[^/]+\/restore|boards\/[^/]+\/(save|rename|duplicate|delete|requests|proposals\/[^/]+\/outcomes))$/.test(path)
     case 'PUT':
@@ -103,12 +107,12 @@ function forward(req: IncomingMessage, res: ServerResponse, running: Running) {
   // Construct a local tab request from scratch. In particular, never forward
   // Authorization, agent identity, cookies or arbitrary connection headers.
   const headers: http.OutgoingHttpHeaders = { cookie: cookie(running) }
-  for (const name of ['content-type', VAULT_HEADER, PREVIEW_REVISION_HEADER]) {
+  for (const name of ['content-type', 'range', VAULT_HEADER, PREVIEW_REVISION_HEADER]) {
     const value = req.headers[name.toLowerCase()]
     if (typeof value === 'string') headers[name] = value
   }
   const upstream = http.request({ hostname: '127.0.0.1', port: running.port, method: req.method, path: req.url, headers }, reply => {
-    for (const name of ['content-type', 'content-length', 'content-security-policy', PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER]) {
+    for (const name of ['content-type', 'content-length', 'accept-ranges', 'content-range', 'content-security-policy', PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER]) {
       const value = reply.headers[name.toLowerCase()]
       if (value !== undefined) res.setHeader(name, value)
     }
@@ -166,7 +170,7 @@ export function macEditor(folder: string, access: EditorAccess, files: EditorFil
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    res.setHeader('Content-Security-Policy', "default-src 'self'" + scripts + "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' wss://" + access.host + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
+    res.setHeader('Content-Security-Policy', "default-src 'self'" + scripts + "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' wss://" + access.host + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
     try {
       const url = targetOf(req, access.host)
       if (!url) return refuse(req, res, 400)
@@ -180,7 +184,7 @@ export function macEditor(folder: string, access: EditorAccess, files: EditorFil
       if (!await authorized(req, access, page)) return refuse(req, res, 403)
       if (path.startsWith('/api/')) {
         if (!editorRoute(req.method ?? '', path)) return refuse(req, res, 404)
-        if (req.method !== 'GET' && !req.headers[VAULT_HEADER.toLowerCase()]) return refuse(req, res, 403)
+        if (req.method !== 'GET' && req.method !== 'HEAD' && !req.headers[VAULT_HEADER.toLowerCase()]) return refuse(req, res, 403)
         const running = await findRunningVault(folder)
         if (!running) return refuse(req, res, 503)
         if (!res.destroyed) forward(req, res, running)

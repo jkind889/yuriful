@@ -90,7 +90,7 @@ function deleteStatus(item: DeleteItem, board: BoardState, noteWords: (file: str
   if (differs(['pins'])) return outOfDate(`${name}'s pins changed since.`)
   if (differs(CAPTION_FIELDS)) return outOfDate(`${name}'s caption was changed since.`)
   // F1: a picture's caption goes with it, so it is the picture's fifth group: added, removed or changed.
-  if (rec.type === 'image' && item.sawCaption !== undefined) {
+  if (rec.type !== 'text' && item.sawCaption !== undefined) {
     const caption = captionOfImage(board, rec.id)
     const saw = item.sawCaption
     if (!caption || !saw) return caption || saw ? outOfDate(`${name}'s caption was changed since.`) : { state: 'pending' }
@@ -192,7 +192,7 @@ export function statusOf(
       return deleteStatus(item, board, noteWords, imageFiles)
     case 'caption': {
       const image = board.objects.find((o) => o.id === item.image)
-      if (!image || image.type !== 'image') return outOfDate(`${nameFor(item, item.image, board, imageFiles)} is gone.`)
+      if (!image || image.type === 'text') return outOfDate(`${nameFor(item, item.image, board, imageFiles)} is gone.`)
       if (image.locked) return outOfDate(`${nameFor(item, item.image, board, imageFiles)} was locked since.`)
       // The image is named as it is now: its caption, the thing that changed, is part of its name.
       const name = nameOfRecord(image, board, imageFiles)

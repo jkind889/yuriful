@@ -18,7 +18,6 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
-import { imageTypeOfFileName } from '../src/model/vaultNames.ts'
 import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import { agentName } from './liveHub.ts'
@@ -34,6 +33,7 @@ import { findInFolder } from './readingFolder.ts'
 import { wikiIndex } from './wikiIndex.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
+import { isVideoMime, parseRangeHeader, VIDEO_VAULT_MAX_BYTES } from './videoMedia.ts'
 
 /** A whole board, with long texts, stays far below this; an image may be large. */
 const SAVE_LIMIT = 64 * 1024 * 1024
@@ -475,51 +475,232 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     try {
       name = decodeURIComponent(parts[1]!)
     } catch {
+      req.resume()
       return send(res, 404, { ok: false, error: 'bad-request', detail: 'No such image.' })
     }
-    if (method === 'GET') {
-      const bytes = vault.readImage(name)
-      if (!bytes) return send(res, 404, { ok: false, error: 'bad-request', detail: 'No such image.' })
-      res.writeHead(200, {
-        'Content-Type': imageTypeOfFileName(name) || 'application/octet-stream',
-        'Content-Length': bytes.length,
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-        // An SVG opened at this address must not run as a page of this origin.
-        'Content-Security-Policy': "sandbox; default-src 'none'",
-      })
-      res.end(bytes)
-    } else if (only('PUT')) {
-      // The board the image is for, by file name, or `new` (Slice 3 plan, 'Settled while the tests of 3a were written').
-      const board = url.searchParams.get('board')
-      const boardRefused = board === null ? 'An image names the board it is for (?board=).' : board === NEW_BOARD ? null : boardNameRefusal(board)
-      if (boardRefused !== null) {
-        req.resume()
-        return send(res, 400, { ok: false, error: 'bad-request', detail: boardRefused })
-      }
-      let body: Buffer
-      try {
-        body = await readBody(req, limits.image)
-      } catch (e) {
-        if (e instanceof TooLarge) return tooLarge(res, 'This image is too large.', limits.image)
-        throw e
-      }
-      const cut = body.indexOf(0x0a)
-      let head: ImageUpload
-      try {
-        head = JSON.parse(body.subarray(0, cut < 0 ? 0 : cut).toString('utf8')) as ImageUpload
-        if (cut < 0 || typeof head.name !== 'string' || typeof head.type !== 'string' || !Array.isArray(head.ids) || (head.base !== null && typeof head.base !== 'string')) throw new SyntaxError()
-      } catch {
-        return send(res, 400, { ok: false, error: 'bad-request', detail: 'An image comes after a line of JSON that says what it is.' })
-      }
-      const mine = Array.isArray(head.mine) ? head.mine.filter((m) => typeof m === 'string') : []
-      sendAnswer(res, await vault.putImage({ id: name, name: head.name, type: head.type, source: typeof head.source === 'string' ? head.source : undefined,
-        proposalUpload: board === NEW_BOARD && url.searchParams.get('proposal') === '1' && sameToken(/^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '')?.[1] ?? '', vault.token),
-        agentDescription: req.headers.authorization && typeof head.agentDescription === 'string' ? head.agentDescription : undefined, bytes: body.subarray(cut + 1) }, { base: head.base, mine, ids: head.ids, id: head.id }, board!))
+    if (method === 'GET' || method === 'HEAD') {
+      req.resume()
+      return serveAsset(vault, name, req, res, method === 'HEAD')
     }
+    if (method !== 'PUT') {
+      req.resume()
+      res.setHeader('Allow', 'GET, HEAD, PUT')
+      return send(res, 405, { ok: false, error: 'bad-request', detail: 'Use GET, HEAD or PUT.' })
+    }
+    // The board the image is for, by file name, or `new` (Slice 3 plan, 'Settled while the tests of 3a were written').
+    const board = url.searchParams.get('board')
+    const boardRefused = board === null ? 'An image names the board it is for (?board=).' : board === NEW_BOARD ? null : boardNameRefusal(board)
+    if (boardRefused !== null) {
+      req.resume()
+      return send(res, 400, { ok: false, error: 'bad-request', detail: boardRefused })
+    }
+    await putAsset(vault, name, board!, req, res, url, limits)
   } else {
     send(res, 404, { ok: false, error: 'bad-request', detail: 'No such route.' })
   }
+}
+
+/** The most an upload's line of JSON may be before its bytes; it lists the ids of every image of the board. */
+const HEAD_LINE_LIMIT = 8 * 1024 * 1024
+
+const NO_HEAD = 'An image comes after a line of JSON that says what it is.'
+
+type Chunks = AsyncIterator<Buffer>
+
+/** Reads what is left of a request and drops it, so the tab hears the answer rather than a cut connection. Never throws. */
+async function drain(chunks: Chunks): Promise<void> {
+  try {
+    while (!(await chunks.next()).done) {
+      /* dropped */
+    }
+  } catch {
+    /* the tab went away */
+  }
+}
+
+/** The line of JSON an upload starts with and the bytes after it in the same chunk; `none`: the request ended first; `long`: over `max` with no line end. */
+async function headLine(chunks: Chunks, max: number): Promise<{ line: Buffer; rest: Buffer } | 'none' | 'long'> {
+  const taken: Buffer[] = []
+  let size = 0
+  for (;;) {
+    const next = await chunks.next()
+    if (next.done) return 'none'
+    const chunk = next.value
+    const cut = chunk.indexOf(0x0a)
+    if (cut >= 0) {
+      if (size + cut > max) return 'long'
+      taken.push(chunk.subarray(0, cut))
+      return { line: Buffer.concat(taken), rest: chunk.subarray(cut + 1) }
+    }
+    size += chunk.length
+    if (size > max) return 'long'
+    taken.push(chunk)
+  }
+}
+
+/** The rest of a request after `first`, all in memory; null once it passes `limit` (the request is still read to its end). */
+async function restOf(chunks: Chunks, first: Buffer, limit: number): Promise<Buffer | null> {
+  const taken = [first]
+  let size = first.length
+  for (;;) {
+    if (size > limit) {
+      void drain(chunks)
+      return null
+    }
+    const next = await chunks.next()
+    if (next.done) return Buffer.concat(taken)
+    taken.push(next.value)
+    size += next.value.length
+  }
+}
+
+/**
+ * The rest of a request after `first`, written to `handle` as it arrives, one chunk at a time, and flushed
+ * at the end. `too-large` once it passes `limit` (the request is still read to its end); a failure of the
+ * request or of the disk is thrown. The caller closes the file.
+ */
+async function streamTo(chunks: Chunks, first: Buffer, handle: fs.promises.FileHandle, limit: number): Promise<number | 'too-large'> {
+  let size = 0
+  let chunk: Buffer = first
+  for (;;) {
+    size += chunk.length
+    if (size > limit) {
+      void drain(chunks)
+      return 'too-large'
+    }
+    for (let at = 0; at < chunk.length; ) at += (await handle.write(chunk, at, chunk.length - at)).bytesWritten
+    const next = await chunks.next()
+    if (next.done) break
+    chunk = next.value
+  }
+  await handle.sync()
+  return size
+}
+
+/**
+ * `PUT /api/assets/<id>?board=<file>`: a line of JSON that says what the file is, then its bytes. A picture is
+ * read into memory as before; a video (Video V1-B) is streamed into a temporary file in `assets/`, flushed,
+ * and placed there, so 250 MB never sits in memory. The temporary file never stays behind.
+ */
+async function putAsset(vault: Vault, id: string, board: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits): Promise<void> {
+  const chunks = (req as AsyncIterable<Buffer>)[Symbol.asyncIterator]()
+  const found = await headLine(chunks, Math.min(HEAD_LINE_LIMIT, limits.image))
+  if (found === 'long' && limits.image <= HEAD_LINE_LIMIT) {
+    void drain(chunks)
+    return tooLarge(res, 'This image is too large.', limits.image)
+  }
+  let head: ImageUpload
+  try {
+    if (typeof found === 'string') throw new SyntaxError()
+    head = JSON.parse(found.line.toString('utf8')) as ImageUpload
+    if (typeof head.name !== 'string' || typeof head.type !== 'string' || !Array.isArray(head.ids) || (head.base !== null && typeof head.base !== 'string')) throw new SyntaxError()
+  } catch {
+    void drain(chunks)
+    return send(res, 400, { ok: false, error: 'bad-request', detail: NO_HEAD })
+  }
+  const { line, rest } = found as { line: Buffer; rest: Buffer }
+  // The whole request, its line included, stays within `limits.image`, as it did when it was read at once.
+  const room = limits.image - line.length - 1
+  const mine = Array.isArray(head.mine) ? head.mine.filter((m) => typeof m === 'string') : []
+  const upload = { base: head.base, mine, ids: head.ids, id: head.id }
+  const asset = {
+    id,
+    name: head.name,
+    type: head.type,
+    source: typeof head.source === 'string' ? head.source : undefined,
+    proposalUpload: board === NEW_BOARD && url.searchParams.get('proposal') === '1' && sameToken(/^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '')?.[1] ?? '', vault.token),
+    agentDescription: req.headers.authorization && typeof head.agentDescription === 'string' ? head.agentDescription : undefined,
+  }
+  if (!isVideoMime(head.type)) {
+    const bytes = await restOf(chunks, rest, room)
+    if (bytes === null) return tooLarge(res, 'This image is too large.', limits.image)
+    return sendAnswer(res, await vault.putImage({ ...asset, bytes }, upload, board))
+  }
+  const videoLimit = Math.min(limits.video ?? VIDEO_VAULT_MAX_BYTES, limits.image)
+  const begun = await vault.beginAssetStream()
+  if ('ok' in begun) {
+    void drain(chunks)
+    return sendAnswer(res, begun)
+  }
+  let size: number | 'too-large'
+  try {
+    size = await streamTo(chunks, rest, begun.handle, Math.min(videoLimit, room))
+  } catch (e) {
+    await begun.handle.close().catch(() => undefined)
+    await fs.promises.rm(begun.temp, { force: true }).catch(() => undefined)
+    if (req.destroyed || req.readableAborted) return void res.destroy() // the tab went away part way
+    void drain(chunks)
+    const refused = vault.assetWriteRefusal(e)
+    if (refused) return sendAnswer(res, refused)
+    throw e
+  }
+  await begun.handle.close()
+  if (size === 'too-large') {
+    await fs.promises.rm(begun.temp, { force: true }).catch(() => undefined)
+    return tooLarge(res, 'This video is too large.', videoLimit)
+  }
+  sendAnswer(res, await vault.putImageFromTemp({ ...asset, tempFile: begun.temp, size }, upload, board))
+}
+
+/**
+ * `GET` and `HEAD /api/assets/<file>`: a file of `assets/`, read from the disk as it is sent. A video is
+ * asked for in byte ranges (`Range: bytes=…`) as it plays: one range is answered 206 with those bytes,
+ * one outside the file 416, and anything else with the whole file.
+ */
+async function serveAsset(vault: Vault, name: string, req: IncomingMessage, res: ServerResponse, headOnly: boolean): Promise<void> {
+  const stat = vault.statAsset(name)
+  if (!stat) return send(res, 404, { ok: false, error: 'bad-request', detail: 'No such image.' })
+  const headers = {
+    'Content-Type': stat.type,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    // An SVG opened at this address must not run as a page of this origin.
+    'Content-Security-Policy': "sandbox; default-src 'none'",
+  }
+  if (headOnly) {
+    res.writeHead(200, { ...headers, 'Content-Length': stat.size })
+    return void res.end()
+  }
+  let handle: fs.promises.FileHandle
+  try {
+    handle = await fs.promises.open(stat.path, 'r')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return send(res, 404, { ok: false, error: 'bad-request', detail: 'No such image.' })
+    throw e
+  }
+  let size: number
+  try {
+    size = (await handle.stat()).size // the size of the file as opened, should it have changed since
+  } catch (e) {
+    await handle.close().catch(() => undefined)
+    throw e
+  }
+  const range = typeof req.headers.range === 'string' ? parseRangeHeader(req.headers.range, size) : ({ kind: 'ignore' } as const)
+  if (range.kind === 'unsatisfiable') {
+    await handle.close().catch(() => undefined)
+    res.writeHead(416, {
+      'Content-Range': `bytes */${size}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': 0,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    return void res.end()
+  }
+  if (range.kind === 'ok') {
+    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${range.start}-${range.end}/${size}`, 'Content-Length': range.end - range.start + 1 })
+  } else {
+    res.writeHead(200, { ...headers, 'Content-Length': size })
+    if (size === 0) {
+      await handle.close().catch(() => undefined)
+      return void res.end()
+    }
+  }
+  const stream = handle.createReadStream(range.kind === 'ok' ? { start: range.start, end: range.end } : {})
+  stream.on('error', () => res.destroy())
+  res.on('close', () => stream.destroy())
+  stream.pipe(res)
 }
 
 /**
@@ -739,6 +920,8 @@ export interface Limits {
   note?: number
   /** An agent's proposal or a tab's outcomes (Slice 7, T22); `save` when absent. */
   proposal?: number
+  /** A video's bytes (Video V1-B), never more than `image`; `VIDEO_VAULT_MAX_BYTES` when absent. */
+  video?: number
 }
 
 /** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */

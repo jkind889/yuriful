@@ -92,7 +92,7 @@ function checkImageName(file: string): void {
   if (typeof file !== 'string' || file === '' || file !== path.basename(file) || file.includes('/') || file.includes('\\') || file === '.' || file === '..') {
     throw new Error(`"${String(file)}" is not the name of a picture in assets/; give the file name alone, such as hero-ref-3f2a.png.`)
   }
-  if (imageTypeOfFileName(file) === '') throw new Error(`"${file}" is not a picture Yuriful reads; companions belong to image files in assets/.`)
+  if (!imageTypeOfFileName(file).startsWith('image/')) throw new Error(`"${file}" is not a picture Yuriful reads; companions belong to image files in assets/.`)
 }
 
 const stemOf = (file: string): string => file.slice(0, file.lastIndexOf('.'))

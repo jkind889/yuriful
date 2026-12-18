@@ -4,7 +4,7 @@ import type { CaptionSide, ImageRecord } from './types.ts'
 import type { Rect, Size } from './viewport.ts'
 
 /** The displayed upright bounds, measured from the geometry that survives a save or undo. */
-export function captionImageBounds(image: ImageRecord, original: Size): Rect {
+export function captionImageBounds(image: Pick<ImageRecord, 'left' | 'top' | 'angle' | 'scaleX' | 'scaleY' | 'crop'>, original: Size): Rect {
   const { width, height } = image.crop ?? original
   const corners = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: 0, y: height }, { x: width, y: height }]
     .map((point) => sourceToScene(point, image))

@@ -346,7 +346,7 @@ describe('the first copy, vault has no board (rules 30 to 32; points 1 to 7)', (
 
   const notCopied: Array<[string, (factory: IDBFactory) => Promise<void>, string, (partial: BoardDoc | null) => void]> = [
     ['unreadable', (f) => putRaw(f, { doc: { version: 99, junk: true }, rev: 'r1', updatedAt: 1 }), UNREADABLE, (p) => expect(p).toBeNull()],
-    ['from a newer build', (f) => putRaw(f, { doc: serializeDoc(completeDoc('From the future')), rev: 'r1', updatedAt: 1 }, [FRONT, BACK], 5), NEWER, (p) => expect(p).toBeNull()],
+    ['from a newer build', (f) => putRaw(f, { doc: serializeDoc(completeDoc('From the future')), rev: 'r1', updatedAt: 1 }, [FRONT, BACK], 6), NEWER, (p) => expect(p).toBeNull()],
     [
       'with a missing image',
       (f) => putRaw(f, { doc: serializeDoc(completeDoc('Missing image')), rev: 'r1', updatedAt: 1 }, [FRONT], 4),

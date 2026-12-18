@@ -540,6 +540,9 @@ function newTextSurface(): 'card' | undefined {
 
 /** Bounds for direct external plain-text paste onto the canvas (single card). */
 export const MAX_EXTERNAL_PASTE_CHARS = 50_000
+
+/** Slice V1: why a board holding a video opens read-only until the canvas can show videos. */
+export const VIDEO_BOARD_READ_ONLY = 'This board has a video, which this version of Yuriful cannot edit yet. It is read-only so the video stays as stored.'
 export const MAX_EXTERNAL_PASTE_LINES = 2_000
 
 function countLines(text: string): number {
@@ -985,7 +988,7 @@ export class Editor {
 
   /** Shows the board `open` says: at the start, and again once the offered copy is in the folder (2f). */
   private async openBoard(open: BoardOpening): Promise<void> {
-    const outcome = open.kind === 'blocked' ? open : await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields, this.place)
+    const outcome = open.kind === 'blocked' ? open : await hydrateBoard(this.store, (asset) => this.assets.decode(asset), this.editableRichFields, this.place)
     if (this.disposed) return
 
     switch (outcome.kind) {
@@ -993,6 +996,13 @@ export class Editor {
         this.autosaver.markLoaded(ABSENT)
         break
       case 'restored': {
+        if (outcome.doc.objects.some((o) => o.type === 'video')) {
+          // Slice V1: videos are stored and loaded, but this build cannot show or keep them on the canvas yet,
+          // and the next save would drop them. Fail closed until it can.
+          this.showStoredBoard(outcome.doc)
+          this.enterReadOnly(VIDEO_BOARD_READ_ONLY)
+          break
+        }
         let token = outcome.token
         if (outcome.needsWireFence) {
           // Atomically promote a pre-fence wired v2/v3 row to database/wire version 4 before

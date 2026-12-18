@@ -98,7 +98,8 @@ export function readingOrderOf(doc: BoardDoc): ReadingOrder {
   for (const [i, record] of doc.objects.entries()) if (!records.has(record.id)) records.set(record.id, { record, stored: doc.frames.length + i })
 
   // An image's caption is the first text that names it (R7), as `readingItems` decides.
-  const images = new Set(doc.objects.flatMap((o) => (o.type === 'image' ? [o.id] : [])))
+  // A video is read like a picture: it takes a caption and is placed like one.
+  const images = new Set(doc.objects.flatMap((o) => (o.type === 'image' || o.type === 'video' ? [o.id] : [])))
   const captionOf = new Map<string, ObjectRecord>()
   for (const o of doc.objects) {
     if (o.type === 'text' && o.captionOf !== undefined && images.has(o.captionOf) && !captionOf.has(o.captionOf)) captionOf.set(o.captionOf, o)
@@ -115,7 +116,7 @@ export function readingOrderOf(doc: BoardDoc): ReadingOrder {
         continue
       }
       const { record, stored } = found
-      const kind = 'type' in record ? record.type : 'frame'
+      const kind = 'type' in record ? (record.type === 'video' ? 'image' : record.type) : 'frame'
       cards.push({ id, kind, box: boxOf(record, doc), stored })
     }
     cards.sort((a, b) => a.stored - b.stored)

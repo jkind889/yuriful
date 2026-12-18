@@ -1,6 +1,7 @@
 import { isLoadableDoc, parseDoc, referencedAssetIds, serializeDoc } from '../model/doc.ts'
 import { newId } from '../model/id.ts'
 import type { Op } from '../model/ops.ts'
+import { isVideoMime, VIDEO_IDB_MAX_BYTES } from '../model/types.ts'
 import type { BoardDoc, StoredAsset, StoredDoc, Viewport } from '../model/types.ts'
 import type { WikiRename } from '../model/wikiLinks.ts'
 import type { NoteApi } from './noteApi.ts'
@@ -222,8 +223,8 @@ const DB_NAME = 'yuriful'
  * visual frame wires, which builds that stop at version 3 cannot open (so they fail closed
  * read-only rather than stripping wires on save). Anything newer opens read-only.
  */
-const FENCED_DB_VERSION = 4
-const DB_VERSION_FOR_WIRE: Readonly<Record<StoredDoc['version'], number>> = { 1: 1, 2: 2, 3: 3, 4: 4 }
+const FENCED_DB_VERSION = 5
+const DB_VERSION_FOR_WIRE: Readonly<Record<StoredDoc['version'], number>> = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 }
 const BOARDS = 'boards'
 const ASSETS = 'assets'
 /** There is a single board; the key leaves room for a board list later. */
@@ -319,13 +320,48 @@ async function writeBoard(tx: IDBTransaction, doc: BoardDoc, wire: StoredDoc, ex
     for (const id of referenced) {
       if (stored.has(id)) continue
       const asset = bytes(id)
-      if (!asset) throw new MissingAssetError()
-      assets.put(asset)
+      // A video that only streams from a folder has no bytes here to store, and a file (`blob`) not read
+      // before the transaction cannot be read inside it.
+      if (!asset || (asset.bytes.byteLength === 0 && (asset.url || (asset.blob?.size ?? 0) > 0))) throw new MissingAssetError()
+      checkBrowserVideoSize(asset)
+      // Only the canonical row: a streaming `url` or a `blob` is never stored.
+      assets.put({ id: asset.id, name: asset.name, type: asset.type, bytes: asset.bytes })
     }
   }
   const next: BoardRow = { id: CURRENT_BOARD, doc: wire, rev: newId(), updatedAt: Date.now() }
   boards.put(next)
   return next.rev
+}
+
+export const BROWSER_VIDEO_TOO_LARGE = 'This video is larger than 50 MB and cannot be saved in browser storage. Open a local folder to use videos up to 250 MB.'
+
+/** The browser's own storage takes videos up to `VIDEO_IDB_MAX_BYTES`, counted on the bytes or the file they come from. */
+function checkBrowserVideoSize(asset: StoredAsset) {
+  if (!isVideoMime(asset.type)) return
+  if (Math.max(asset.bytes.byteLength, asset.blob?.size ?? 0) > VIDEO_IDB_MAX_BYTES) throw new UnstorableBoardError(BROWSER_VIDEO_TOO_LARGE)
+}
+
+/**
+ * The bytes `writeBoard` stores, with the bytes of any asset that holds only a file (`blob`) read first:
+ * nothing can be awaited outside IndexedDB inside its transaction. A video over the browser's limit is
+ * refused here, before its file is read.
+ */
+async function withBlobBytes(db: IDBDatabase, doc: BoardDoc, bytes: AssetBytes): Promise<AssetBytes> {
+  const needing = [...referencedAssetIds(doc.objects)].filter((id) => {
+    const asset = bytes(id)
+    return asset !== undefined && asset.bytes.byteLength === 0 && asset.blob !== undefined && asset.blob.size > 0
+  })
+  if (needing.length === 0) return bytes
+  // Only what is not stored yet is read (an autosave must not read a large file each time).
+  const stored = new Set<IDBValidKey>(await request(db.transaction(ASSETS, 'readonly').objectStore(ASSETS).getAllKeys()))
+  const read = new Map<string, StoredAsset>()
+  for (const id of needing) {
+    const asset = bytes(id)
+    if (!asset?.blob || stored.has(id)) continue
+    checkBrowserVideoSize(asset)
+    read.set(id, { id: asset.id, name: asset.name, type: asset.type, bytes: await asset.blob.arrayBuffer() })
+  }
+  return read.size === 0 ? bytes : (id) => read.get(id) ?? bytes(id)
 }
 
 const isDomainError = (e: unknown) => e instanceof BoardConflictError || e instanceof MissingAssetError || e instanceof StorageBusyError || e instanceof UnstorableBoardError
@@ -470,6 +506,7 @@ export class IndexedDbBoardStore implements BoardStore {
     }
     if (!wire) throw new UnstorableBoardError()
     let db = await this.open()
+    bytes = await withBlobBytes(db, doc, bytes)
     const needed = DB_VERSION_FOR_WIRE[wire.version]
     if (db.version < needed) {
       // The first save of a board with a frame (version 2) or a rich text (version 3):

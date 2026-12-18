@@ -1,4 +1,5 @@
 import { valuesEqual } from '../doc.ts'
+import type { MediaRecord } from '../doc.ts'
 import type { BoardState } from '../ops.ts'
 import { blocksOfText, blocksToMarkdown } from '../reading/blocksToMarkdown.ts'
 import { frameNameOf } from '../reading/boardToMarkdown.ts'
@@ -7,7 +8,7 @@ import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
 import { lcsStringMatches } from '../notes/noteMerge.ts'
 import { STAND_IN_IMAGE } from '../sizes.ts'
 import { plainTextOf, withBlocks } from '../textDoc.ts'
-import type { BlockNode, FontId, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
+import type { BlockNode, FontId, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
 import { anchorId } from '../vaultNames.ts'
 import type { Rect } from '../viewport.ts'
 import type { AddFrameItem, AddImageItem, AddTextItem, Place, PositionSaw, Proposal, ProposalItem } from './types.ts'
@@ -42,7 +43,7 @@ export function markdownOfText(rec: Pick<TextRecord, 'text' | 'spans' | 'heading
 /** The Position group (A6) of a frame, an image or a text, as `saw` stores it. */
 export function positionSawOf(rec: FrameRecord | ObjectRecord): PositionSaw {
   if (isFrameRecord(rec)) return { kind: 'frame', left: rec.left, top: rec.top, width: rec.width, height: rec.height }
-  if (rec.type === 'image') {
+  if (rec.type !== 'text') {
     return {
       kind: 'image',
       left: rec.left,
@@ -50,7 +51,7 @@ export function positionSawOf(rec: FrameRecord | ObjectRecord): PositionSaw {
       angle: rec.angle,
       scaleX: rec.scaleX,
       scaleY: rec.scaleY,
-      ...(rec.crop && { crop: { ...rec.crop } }),
+      ...(rec.type === 'image' && rec.crop && { crop: { ...rec.crop } }),
     }
   }
   return {
@@ -180,13 +181,13 @@ export function labelOf(item: ProposalItem, id: string): string | undefined {
 }
 
 /** The width a picture is shown at: its crop or source width (the stand-in when unknown) times its scale. */
-export const shownWidthOf = (rec: ImageRecord): number => (rec.crop?.width ?? rec.sourceWidth ?? STAND_IN_IMAGE.width) * Math.abs(rec.scaleX)
+export const shownWidthOf = (rec: MediaRecord): number => ((rec.type === 'image' ? rec.crop?.width : undefined) ?? rec.sourceWidth ?? STAND_IN_IMAGE.width) * Math.abs(rec.scaleX)
 
 /** The font size of a new text and a new caption at 100% zoom (`Editor.newTextFontSize`). */
 export const NEW_TEXT_FONT_SIZE = 24
 
 /** A new caption of an image, as `Editor.editCaption` makes one: below it, the image's width, no paper; `words` are Markdown (A5). */
-export function newCaption(id: string, image: ImageRecord, imageBounds: Rect, words: string, frames: readonly Pick<FrameRecord, 'id'>[]): TextRecord {
+export function newCaption(id: string, image: MediaRecord, imageBounds: Rect, words: string, frames: readonly Pick<FrameRecord, 'id'>[]): TextRecord {
   const placement = captionPlacement(imageBounds, undefined, { fontSize: NEW_TEXT_FONT_SIZE, width: 0, height: 0 })
   const base: TextRecord = {
     id,

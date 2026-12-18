@@ -1,4 +1,6 @@
 import { once } from 'node:events'
+import fs from 'node:fs'
+import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { WebSocket } from 'ws'
 import { expect, it } from 'vitest'
@@ -118,5 +120,41 @@ it('allows the page’s own inline scripts by their hashes and no other inline s
   } finally {
     withBoot.close()
     plain.close()
+  }
+})
+
+it('lets a video play through the editor: HEAD and ranges of an asset, and media from its own origin', async () => {
+  const vault = await startProposalServer()
+  const editor = await start(vault.dir)
+  const clip = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypisom'), Buffer.from('0123456789'.repeat(10))])
+  fs.writeFileSync(path.join(vault.dir, 'assets', 'clip-v1.mp4'), clip)
+  const asset = '/api/assets/clip-v1.mp4'
+  try {
+    const policy = String((await sendHttp(editor.port, 'GET', '/boards', identity)).headers['content-security-policy'])
+    expect(policy).toContain("media-src 'self' blob:;")
+
+    // A video element sends neither an Origin nor the vault's key.
+    const head = await sendHttp(editor.port, 'HEAD', asset, identity)
+    expect(head.status).toBe(200)
+    expect(head.headers).toMatchObject({ 'accept-ranges': 'bytes', 'content-length': String(clip.length), 'content-type': 'video/mp4' })
+    expect(head.text).toBe('')
+    expect((await sendHttp(editor.port, 'HEAD', '/api/vault', identity)).status).toBe(404)
+    expect((await sendHttp(editor.port, 'HEAD', '/api/boards', identity)).status).toBe(404)
+    const refused: Array<Record<string, string>> = [{ 'x-forwarded-for': '100.64.1.3' }, { 'sec-fetch-site': 'cross-site' }, { origin: 'https://other.test' }]
+    for (const headers of refused) {
+      expect((await sendHttp(editor.port, 'HEAD', asset, { ...identity, ...headers })).status).toBe(403)
+    }
+
+    const probe = await sendHttp(editor.port, 'GET', asset, { ...identity, Range: 'bytes=4-7' })
+    expect(probe.status).toBe(206)
+    expect(probe.headers).toMatchObject({ 'content-range': `bytes 4-7/${clip.length}`, 'accept-ranges': 'bytes', 'content-length': '4', 'content-type': 'video/mp4' })
+    expect(probe.text).toBe('ftyp')
+    const outside = await sendHttp(editor.port, 'GET', asset, { ...identity, Range: 'bytes=9999-' })
+    expect([outside.status, outside.headers['content-range']]).toEqual([416, `bytes */${clip.length}`])
+    const whole = await sendHttp(editor.port, 'GET', asset, identity)
+    expect([whole.status, whole.headers['accept-ranges'], whole.text.length]).toEqual([200, 'bytes', clip.length])
+  } finally {
+    editor.close()
+    await vault.close()
   }
 })

@@ -234,6 +234,7 @@ describe('Z1 to Z7: withSizes grid across record kinds, save kinds, prior sizes,
       }
       return false
     }
+    if (o.type !== 'image') return false
     if (saveKind === 'changed-words') { o.assetId = 'asset-replaced'; return true }
     if (saveKind === 'changed-style-or-shape') {
       o.scaleX = 1.5

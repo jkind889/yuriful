@@ -29,7 +29,7 @@ async function references(folder: string) {
     for (const obj of board.doc.objects) {
       if (obj.type !== 'image') continue
       const name = files.get(obj.assetId)
-      if (!name || !imageTypeOfFileName(name)) continue
+      if (!name || !imageTypeOfFileName(name).startsWith('image/')) continue
       const known = seen.get(obj.assetId)
       if (known) {
         if (!known.description && obj.agentDescription) known.description = known.seed = obj.agentDescription

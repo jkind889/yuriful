@@ -366,6 +366,9 @@ export function textDataFrom(rec: TextRecord): TextData {
  * (its effective width and measured height, which is the fixed height when it has one). Null for an image whose picture is not decoded.
  */
 export function createProxy(rec: ObjectRecord, getImage: (assetId: string) => HTMLImageElement | undefined): FabricObject | null {
+  // Slice V1: a video has no proxy in this build. A board that holds one opens read-only (`Editor.openBoard`),
+  // so nothing is saved without it.
+  if (rec.type === 'video') return null
   if (rec.type === 'image') {
     const el = getImage(rec.assetId)
     if (!el) return null

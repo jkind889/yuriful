@@ -530,7 +530,7 @@ describe('chooseStore for a vault answering board: null (rules O1, O2, O3, O10, 
 
   const brokenBoards: Array<[string, (factory: IDBFactory) => Promise<void>]> = [
     ['unreadable', (f) => putRaw(f, { doc: { version: 99, junk: true }, rev: 'r1', updatedAt: 1 })],
-    ['from a newer build', (f) => putRaw(f, { doc: serializeDoc(completeDoc('Future board')), rev: 'r1', updatedAt: 1 }, [FRONT, BACK], 5)],
+    ['from a newer build', (f) => putRaw(f, { doc: serializeDoc(completeDoc('Future board')), rev: 'r1', updatedAt: 1 }, [FRONT, BACK], 6)],
     ['with a missing image', (f) => putRaw(f, { doc: serializeDoc(completeDoc('Missing image')), rev: 'r1', updatedAt: 1 }, [FRONT], 4)],
     ['with an undecodable image', (f) => putRaw(f, { doc: serializeDoc(completeDoc('Broken image')), rev: 'r1', updatedAt: 1 }, [FRONT, { ...BACK, bytes: new Uint8Array([0, 1, 2]).buffer }], 4)],
   ]
@@ -826,7 +826,7 @@ describe('offer.copy() (rules O4, O5, O6, O7, 31)', () => {
 
   const readOnlyCases: Array<[string, (factory: IDBFactory) => Promise<void>, string]> = [
     ['unreadable', (f) => putRaw(f, { doc: { version: 99, junk: true }, rev: 'r1', updatedAt: 1 }), UNREADABLE],
-    ['from a newer build', (f) => putRaw(f, { doc: serializeDoc(completeDoc('Future board')), rev: 'r1', updatedAt: 1 }, [FRONT, BACK], 5), NEWER],
+    ['from a newer build', (f) => putRaw(f, { doc: serializeDoc(completeDoc('Future board')), rev: 'r1', updatedAt: 1 }, [FRONT, BACK], 6), NEWER],
     ['with a missing image', (f) => putRaw(f, { doc: serializeDoc(completeDoc('Missing image')), rev: 'r1', updatedAt: 1 }, [FRONT], 4), ONE_IMAGE],
     [
       'with an undecodable image',

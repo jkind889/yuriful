@@ -57,6 +57,8 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
     'Tab selection and storage detection use one origin. Multi-board navigation and stale writes run in the browser.',
   'server/handler.test.ts':
     'HTTP transport checks run once. Targeted request tests exercise the handler in both board orders.',
+  'server/videoRange.test.ts':
+    'HTTP asset streaming, Range, HEAD and video container validation checks are independent of sibling board order.',
   'server/notesRoutes.rules.test.ts':
     'The note routes use file names in the shared notes directory. Their own cross-board note cases exercise shared references.',
   'server/otherVault.test.ts':

@@ -5,6 +5,23 @@ import type { FrameLayout, RowSize } from './frameLayout.ts'
 export const DOC_VERSION = 3
 export const DEFAULT_TITLE = 'Untitled board'
 
+/** The video types a board can hold (Slice V1). */
+export const VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'] as const
+/** The largest video a folder (vault) board takes. */
+export const VIDEO_VAULT_MAX_BYTES = 250 * 1024 * 1024
+/** The largest video fetched from a web address. */
+export const VIDEO_REMOTE_MAX_BYTES = 100 * 1024 * 1024
+/** The largest video the browser's own storage (IndexedDB) takes. */
+export const VIDEO_IDB_MAX_BYTES = 50 * 1024 * 1024
+/** The most keyframes a video keeps for agents. */
+export const MAX_VIDEO_KEYFRAMES = 8
+
+/** True for a video type a board can hold (`video/mp4`, `video/webm`), whatever its parameters or case. */
+export function isVideoMime(type: string): boolean {
+  const base = String(type ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+  return base === 'video/mp4' || base === 'video/webm'
+}
+
 export interface RecordBase {
   /** Stable identity across undo/redo and reloads. */
   id: string
@@ -84,6 +101,39 @@ export interface ImageRecord extends RecordBase {
   sourceHeight?: number
   /** The image's pins, in the order they were made. Never stored empty. */
   pins?: ImagePin[]
+}
+
+/**
+ * A video (Slice V1). Placed and sized like an image without a crop: its displayed size is
+ * `sourceWidth * scaleX` by `sourceHeight * scaleY`. Playback settings are stored only when they
+ * differ from the default (looping, muted).
+ */
+export interface VideoRecord extends RecordBase {
+  type: 'video'
+  /** Key into the asset store for the video file (.mp4 / .webm). */
+  assetId: string
+  /** Optional poster image asset id (WebP/PNG shown at rest and in Layers/Frame Tour). */
+  posterAssetId?: string
+  /** Optional evenly-spaced keyframe image asset ids for agent inspection (max 8, stored in order). */
+  keyframeAssetIds?: string[]
+  agentDescription?: string
+  scaleX: number
+  scaleY: number
+  /** Natural pixel dimensions of the video (finite > 0). */
+  sourceWidth?: number
+  sourceHeight?: number
+  /** Duration in seconds (finite > 0). */
+  durationSec?: number
+  /** Timestamp in seconds the poster frame was captured from (finite >= 0). */
+  posterTimeSec?: number
+  /** Absent means looping (default true); only ever stored when `false`. */
+  loop?: false
+  /** Absent means muted (default true); only ever stored when `false`. */
+  muted?: false
+  /** Optional loop trim start in seconds (finite >= 0; omitted if 0 without trimEndSec or invalid). */
+  trimStartSec?: number
+  /** Optional loop trim end in seconds (finite > 0; must be > trimStartSec when both set). */
+  trimEndSec?: number
 }
 
 /** A named font choice. The board stores the id, never a font name (see src/editor/fonts.ts). */
@@ -223,7 +273,7 @@ export interface TextRecord extends RecordBase {
   scale?: number
 }
 
-export type ObjectRecord = ImageRecord | TextRecord
+export type ObjectRecord = ImageRecord | VideoRecord | TextRecord
 
 /** A named, unrotated rectangle in scene coordinates. */
 export interface FrameRecord {
@@ -334,14 +384,34 @@ export interface StoredDocV4 {
   appearance?: BoardAppearance
 }
 
+/**
+ * Written only for a board with a video (Slice V1). `frames` is always present, even when empty;
+ * `wires` only when there are any. Promotes IndexedDB to version 5 so older builds (which stop at
+ * version 4) fail closed read-only instead of dropping videos on save.
+ */
+export interface StoredDocV5 {
+  version: 5
+  title: string
+  frames: FrameRecord[]
+  objects: ObjectRecord[]
+  wires?: FrameWireRecord[]
+  viewport: Viewport
+  appearance?: BoardAppearance
+}
+
 /** The document as stored on disk. */
-export type StoredDoc = StoredDocV1 | StoredDocV2 | StoredDocV3 | StoredDocV4
+export type StoredDoc = StoredDocV1 | StoredDocV2 | StoredDocV3 | StoredDocV4 | StoredDocV5
 
 export interface StoredAsset {
   id: string
   name: string
   type: string
+  /** Present for in-memory/IndexedDB assets and loaded images; 0-byte ArrayBuffer when `url` streams from vault. */
   bytes: ArrayBuffer
+  /** Optional streaming URL (e.g. `/api/assets/<file>`) for vault-backed video so loading never buffers 250 MB into JS RAM. */
+  url?: string
+  /** Optional Blob/File for newly imported large local videos so HTTP upload can stream without duplicating into a Uint8Array. */
+  blob?: Blob
 }
 
 export type SaveState =

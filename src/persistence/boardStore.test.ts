@@ -499,7 +499,7 @@ describe('the fence: first save of a board with a frame', () => {
 
   it('refuses to read or write a database from a newer build', async () => {
     const factory = new IDBFactory()
-    await putRaw(factory, { doc: serializeDoc(textOnly()), rev: 'future', updatedAt: 1 }, 5)
+    await putRaw(factory, { doc: serializeDoc(textOnly()), rev: 'future', updatedAt: 1 }, 6)
     const before = await readRaw(factory)
     const { store } = newStore(factory)
     await expect(store.load()).rejects.toBeInstanceOf(NewerBoardError)
@@ -507,7 +507,7 @@ describe('the fence: first save of a board with a frame', () => {
     await expect(store.save(withFrame(textOnly('nope')), { kind: 'rev', rev: 'future' }, none)).rejects.toBeInstanceOf(NewerBoardError)
     await expect(store.pruneAssets(new Set(), { kind: 'rev', rev: 'future' })).rejects.toBeInstanceOf(NewerBoardError)
     expect(await readRaw(factory)).toEqual(before)
-    expect(before.version).toBe(5)
+    expect(before.version).toBe(6)
   })
 })
 
@@ -674,9 +674,9 @@ describe('the version 3 fence: first save of a board with a rich text', () => {
     expect(await readRaw(factory)).toMatchObject({ version: 3, row: { doc: { version: 3, title: 'Rich' } } })
   })
 
-  it('a database newer than version 4 stays out of reach', async () => {
+  it('a database newer than version 5 stays out of reach', async () => {
     const factory = new IDBFactory()
-    await putRaw(factory, { doc: serializeDoc(richCard()), rev: 'future', updatedAt: 1 }, 5)
+    await putRaw(factory, { doc: serializeDoc(richCard()), rev: 'future', updatedAt: 1 }, 6)
     const before = await readRaw(factory)
     const { store } = newStore(factory)
     await expect(store.load()).rejects.toBeInstanceOf(NewerBoardError)

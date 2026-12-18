@@ -71,29 +71,44 @@ export async function hydrateBoard(
 
   const usable: ObjectRecord[] = []
   let failed = 0
+  let videoFailed = false
+  /** Whether the asset is there and `decode` takes it (for a video: its streaming address or file is usable). */
+  const loads = async (assetId: string): Promise<boolean> => {
+    const asset = loaded.assets.get(assetId)
+    if (!asset) return false
+    try {
+      await decode(asset)
+      return true
+    } catch {
+      return false
+    }
+  }
   for (const rec of loaded.doc.objects) {
     if (rec.type === 'text') {
       usable.push(rec)
       continue
     }
-    const asset = loaded.assets.get(rec.assetId)
-    if (!asset) {
+    // A video needs its file and, when it has one, its poster. Its keyframes are for agents and are never
+    // decoded here, but each must be there: a board that refers to one that is not could never be saved again.
+    const ok =
+      (await loads(rec.assetId)) &&
+      (rec.type !== 'video' ||
+        ((rec.posterAssetId === undefined || (await loads(rec.posterAssetId))) && (rec.keyframeAssetIds ?? []).every((id) => loaded.assets.has(id))))
+    if (ok) usable.push(rec)
+    else {
       failed++
-      continue
-    }
-    try {
-      await decode(asset)
-      usable.push(rec)
-    } catch {
-      failed++
+      if (rec.type === 'video') videoFailed = true
     }
   }
 
   if (failed > 0) {
+    const plural = failed === 1 ? '' : 's'
     return {
       kind: 'blocked',
       partial: { ...loaded.doc, objects: usable },
-      message: `${failed} saved image${failed === 1 ? '' : 's'} could not be loaded. The board is read-only so the original and its images stay exactly as stored.`,
+      message: videoFailed
+        ? `${failed} saved media item${plural} could not be loaded. The board is read-only so the original and its media stay exactly as stored.`
+        : `${failed} saved image${plural} could not be loaded. The board is read-only so the original and its images stay exactly as stored.`,
     }
   }
   return { kind: 'restored', doc: loaded.doc, token: loaded.token, ...(loaded.needsWireFence && { needsWireFence: true }) }

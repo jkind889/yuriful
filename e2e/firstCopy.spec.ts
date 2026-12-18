@@ -407,7 +407,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
     test.setTimeout(60_000)
     await withVaultContext(browser, { folderName: 'Newer Guard Vault' }, async ({ vault, page, errors }) => {
       await openBlankAt(page, vault.url)
-      await seedRaw(page, 5, {
+      await seedRaw(page, 6, {
         version: 1,
         title: 'From the future',
         objects: [{ type: 'text', id: 'f-txt', left: 100, top: 100, angle: 0, text: 'Future note', fontSize: 20, width: 200 }],
@@ -415,7 +415,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       })
       const idbBefore = await snapshotIdb(page)
       const versionBefore = await dbVersion(page)
-      expect(versionBefore).toBe(5)
+      expect(versionBefore).toBe(6)
 
       const toasts = await watchToasts(page)
       await page.goto(vault.url)
@@ -431,7 +431,7 @@ test.describe('the first copy (Slice 2d: rules 30 to 33a)', () => {
       expect(toasts.list()).toEqual([])
       expect(await readRawCopiedMark(page)).toBeNull()
       expect(await snapshotIdb(page)).toEqual(idbBefore)
-      expect(await dbVersion(page)).toBe(5)
+      expect(await dbVersion(page)).toBe(6)
       expect(errors).toEqual([])
     })
   })
