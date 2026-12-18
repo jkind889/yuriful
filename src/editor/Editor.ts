@@ -2278,10 +2278,19 @@ export class Editor {
     if (!isVideo(obj)) return null
     const box = this.cardOutline(obj)
     const view = this.state.canvasSize
+    const host = this.host.getBoundingClientRect()
+    let bottomLimit = view.height
+    const toolbar = document.querySelector('.floating.toolbar')
+    if (toolbar && !toolbar.closest('.float-panel')) {
+      const r = toolbar.getBoundingClientRect()
+      if (r.width > r.height && r.height > 0 && r.left < host.left + box.left + box.width && r.right > host.left + box.left) {
+        bottomLimit = Math.min(bottomLimit, Math.max(0, r.top - host.top))
+      }
+    }
     const left = Math.max(0, box.left)
     const right = Math.min(view.width, box.left + box.width)
     const top = Math.max(0, box.top)
-    const bottom = Math.min(view.height, box.top + box.height)
+    const bottom = Math.min(bottomLimit, box.top + box.height)
     const width = right - left
     const height = bottom - top
     if (width < 90 || height < 44) return null

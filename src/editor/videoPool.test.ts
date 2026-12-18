@@ -90,6 +90,36 @@ describe('VideoDecoderPool', () => {
     expect(video.currentTime).toBe(2)
   })
 
+  it('does not seek mid-trim when requestVideoFrameCallback reports mediaTime slightly ahead of currentTime', () => {
+    const trimmed = { ...config, trimStartSec: 0.1, trimEndSec: 1.55 }
+    pool.register('a', slot(), trimmed)
+    const frames: Array<(now: number, meta: VideoFrameCallbackMetadata) => void> = []
+    const prev = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'requestVideoFrameCallback')
+    Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', {
+      configurable: true,
+      value: (cb: (now: number, meta: VideoFrameCallbackMetadata) => void) => {
+        frames.push(cb)
+        return frames.length
+      },
+    })
+    try {
+      pool.togglePlay('a')
+      const video = pool.videoElement('a')!
+      video.currentTime = 0.4
+      const setTime = vi.spyOn(video, 'currentTime', 'set')
+      const cb = frames.shift()!
+      cb(16, { mediaTime: 0.416 } as VideoFrameCallbackMetadata)
+      expect(setTime).not.toHaveBeenCalled()
+      expect(pool.snapshot('a').playing).toBe(true)
+      const cb2 = frames.shift()!
+      cb2(32, { mediaTime: 1.54 } as VideoFrameCallbackMetadata)
+      expect(setTime).toHaveBeenCalledWith(0.1)
+    } finally {
+      if (prev) Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', prev)
+      else delete (HTMLVideoElement.prototype as Partial<HTMLVideoElement>).requestVideoFrameCallback
+    }
+  })
+
   it('retries blocked autoplay muted, ignoring stale rejections after release', async () => {
     pool.register('a', slot(), { ...config, muted: false })
     const play = vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('blocked'))

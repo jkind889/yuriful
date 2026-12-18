@@ -336,19 +336,24 @@ test.describe('in this browser', () => {
     await expect(player).toHaveJSProperty('paused', true)
     expect(await player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThanOrEqual(0.42)
 
-    // Pan the card partly off the bottom edge and hover its visible slice: controls stay inside the viewport.
+    // Pan the card partly off the bottom edge and hover its visible slice: controls stay inside the viewport and clickable above the bottom dock.
     await page.keyboard.down('Space')
     await drag(page, { x: 200, y: 200 }, { x: 200, y: 550 })
     await page.keyboard.up('Space')
     const box = (await card(page).boundingBox())!
     expect(box.y).toBeLessThan(800)
     expect(box.y + box.height).toBeGreaterThan(800)
-    await page.mouse.move(box.x + box.width / 2, Math.min(box.y + 40, 780))
+    await page.mouse.move(box.x + box.width / 2, Math.min(box.y + 40, 720))
     const controls = page.getByTestId('video-controls')
     await expect(controls).toBeVisible()
     const ctrlBox = (await controls.boundingBox())!
     expect(ctrlBox.y).toBeGreaterThanOrEqual(0)
     expect(ctrlBox.y + ctrlBox.height).toBeLessThanOrEqual(800)
+    // Verify the bottom dock does not intercept clicks on the scrub track.
+    const scrub = page.getByTestId('video-scrub')
+    const sBox = (await scrub.boundingBox())!
+    await page.mouse.click(sBox.x + sBox.width * 0.5, sBox.y + sBox.height / 2)
+    await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.1)
   })
 })
 

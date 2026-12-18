@@ -216,19 +216,23 @@ export class VideoDecoderPool {
     const { start, end } = bounds(card, video)
     if (video.readyState === 0 && !ended) return
     if (video.seeking && !ended) return
-    let time = mediaTime !== undefined && Number.isFinite(mediaTime) ? Math.max(video.currentTime, mediaTime) : video.currentTime
-    const lead = player.playing && card.config.trimEndSec !== undefined && end - start > 0.04 ? 0.025 : 0
+    const raw = video.currentTime
+    const probe = mediaTime !== undefined && Number.isFinite(mediaTime) ? Math.max(raw, mediaTime) : raw
+    const lead = player.playing && card.config.trimEndSec !== undefined ? Math.min(0.025, Math.max(0, (end - start) * 0.4)) : 0
     const restart = (ended || video.ended) && card.config.loop && player.playing
-    if (ended || video.ended || time >= end - lead) {
+    let seekTo: number | undefined
+    if (ended || video.ended || probe >= end - lead) {
       if (card.config.loop && player.playing) {
-        time = start
+        seekTo = start
       } else {
-        if (Number.isFinite(end)) time = end
+        if (Number.isFinite(end)) seekTo = end
         this.pause(player)
       }
-    } else if (time < start) time = start
-    card.time = time
-    if (time !== video.currentTime) video.currentTime = time
+    } else if (raw < start) {
+      seekTo = start
+    }
+    card.time = seekTo ?? raw
+    if (seekTo !== undefined && seekTo !== raw) video.currentTime = seekTo
     if (restart && video.paused) this.play(player)
     this.emit(card)
   }
