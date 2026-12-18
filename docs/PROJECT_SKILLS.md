@@ -20,4 +20,6 @@ Use an owner-approved base that contains this documentation commit. Before work,
 
 ## Updating
 
+The project-authored `board-design` skill adapts the design principles of `frontend-design` to Yuriful canvases. Keep the Codex and Claude Markdown copies identical. The MCP server reads the Codex copy from its installation so clients need no local skills. The examples are executable preview fixtures in `server/agentBoards.test.ts`.
+
 Check upstream changes against the pinned revisions and retained adaptations. Inspect changes before copying; do not run a downloaded installer. Preserve license notices and authorization boundaries. Keep runtime-specific reviewer routing separate, verify relative paths, and update the shared copies together. Tests and actual reviewer provenance must be reported separately.

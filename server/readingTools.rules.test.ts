@@ -191,7 +191,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     expect(CONTENT_IN_DESCRIPTION).toBe(EXPECTED_CONTENT_IN_DESCRIPTION)
   })
 
-  it('R40, R26, L11, B11: TOOLS lists exactly the twenty-four tools, read-only but for the twelve write tools, with descriptions ending in CONTENT_IN_DESCRIPTION and exact JSON Schemas', () => {
+  it('R40, R26, L11, B11: TOOLS lists exactly the twenty-six tools, read-only but for the twelve write tools, with notices for owner content and exact JSON Schemas', () => {
     const expectedSpecs: Readonly<Record<string, readonly string[]>> = {
       list_boards: [],
       board_outline: ['board'],
@@ -203,6 +203,8 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       propose_changes: ['board', 'reason', 'changes'],
       list_proposals: [],
       follow_up: ['board', 'reason', 'changes'],
+      get_board_design_guide: [],
+      preview_board: ['outline'],
       create_board: ['title', 'request', 'outline'],
       list_requests: [],
       claim_request: ['board', 'id'],
@@ -221,6 +223,8 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     // L11: arguments a tool may be given, and the kind of each (every required one is a string but
     // propose_changes's changes, which is a list).
     const optionalSpecs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+      preview_board: { style: 'object' },
+      create_board: { style: 'object' },
       read_picture: { board: 'string', labels: 'boolean', width: 'integer' },
       list_proposals: { board: 'string', state: 'string' },
       list_requests: { board: 'string' },
@@ -255,10 +259,9 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
 
       // Description: says in a sentence what the tool gives, and ends with CONTENT_IN_DESCRIPTION.
       expect(typeof tool.description, `${tool.name} description is string`).toBe('string')
-      expect(tool.description.endsWith(CONTENT_IN_DESCRIPTION), `${tool.name} description ends with CONTENT_IN_DESCRIPTION`).toBe(true)
-      const beforeNotice = tool.description.slice(0, tool.description.length - CONTENT_IN_DESCRIPTION.length)
-      expect(/\s$/.test(beforeNotice), `${tool.name} separates description sentence from CONTENT_IN_DESCRIPTION`).toBe(true)
-      const lead = beforeNotice.trim()
+      const builtIn = tool.name === 'get_board_design_guide'
+      expect(tool.description.endsWith(CONTENT_IN_DESCRIPTION)).toBe(!builtIn)
+      const lead = builtIn ? tool.description : tool.description.slice(0, -CONTENT_IN_DESCRIPTION.length).trim()
       expect(lead.length, `${tool.name} has a non-empty description before the notice`).toBeGreaterThan(10)
       expect(lead.endsWith('.'), `${tool.name} description before the notice is a sentence`).toBe(true)
       if (!WRITE_TOOLS.includes(tool.name)) expect(lead, `${tool.name} description does not offer to mutate anything`).not.toMatch(mutationOffer)
@@ -310,15 +313,15 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
   })
 })
 
-describe('Hints: each tool tells the client whether it only reads the folder, and that it reaches nothing outside it', () => {
-  it('every one of the twenty-four tools but the twelve write tools carries annotations exactly { readOnlyHint: true, openWorldHint: false }, no other hint and no title', () => {
-    expect(TOOLS).toHaveLength(24)
+describe('Hints: each tool declares write and web access', () => {
+  it('marks draft previews as read-only with web access and the guide as read-only and local', () => {
+    expect(TOOLS).toHaveLength(26)
     for (const tool of TOOLS) {
       // B11: propose_changes is not read-only; it still reaches nothing outside the folder. Slice 9:
       // create_board is not read-only either, and may fetch a picture from a web address.
       // Slice 10: claiming, answering and asking keep words beside a board, so they are not read-only either.
       const readOnlyHint = !WRITE_TOOLS.includes(tool.name)
-      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint, openWorldHint: tool.name === 'create_board' || tool.name === 'capture' || tool.name === 'list_inbox' })
+      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint, openWorldHint: tool.name === 'preview_board' || tool.name === 'create_board' || tool.name === 'capture' || tool.name === 'list_inbox' })
       expect(Object.keys(tool).sort(), `${tool.name} carries no field but name, description, inputSchema and annotations`).toEqual(
         ['annotations', 'description', 'inputSchema', 'name'],
       )

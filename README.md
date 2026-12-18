@@ -508,7 +508,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `create_board` for a new board, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Only `create_board` can fetch pictures from the web.
+The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide` and `preview_board` to plan a board, `create_board` to save it, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
 
 - For a video, `read_board` and `read_item` give the file, dimensions, length, trim and links to the poster and sampled stills (keyframes) when available. An agent can inspect those stills with `claim_images` and save a description with `describe_image`.
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
@@ -552,11 +552,33 @@ From the command line, put this in `board.json` and run `npm run --silent yurifu
 }
 ```
 
-Each `##` heading makes a frame. Frames sit in a row in outline order. Introductory paragraphs form a card, and each `###` heading starts another. Lists stay together. Put `links to: Gloss` or `layout: rows` just under a frame heading. Layouts are `column`, `grid`, `masonry` and `rows`. Without a setting, frames with more pictures than text cards use Masonry. The rest use Column.
+Each `##` heading makes a frame. By default, frames sit in a row in outline order. Introductory paragraphs form a card, and each `###` heading starts another. Lists stay together. Put `links to: Gloss` or `layout: rows` just under a frame heading. Layouts are `column`, `grid`, `masonry` and `rows`. Without a setting, frames with more pictures than text cards use Masonry. The rest use Column.
 
 Put `![Sunlit room](room.jpg)` on its own line. The brackets describe the picture. An italic line immediately below, such as `*Morning light*`, becomes its caption. Leave a blank line before a separate note. Use a full file path, a path relative to the command's working folder or a public HTTP or HTTPS address. Web pictures have a 32 MiB limit each. Local and private network addresses are refused.
 
 Yuriful checks that it can open each new picture before saving an agent's work directly. If a picture is damaged, the board stays as it was. Files already uploaded may remain in `assets/`.
+
+**Design and preview.** Ask the agent to read `get_board_design_guide` and check the composition with `preview_board` before saving. The [board-design skill](.agents/skills/board-design/SKILL.md) includes examples for moodboards, research boards and creative briefs. The agent receives it through MCP without needing the repo.
+
+Preview takes the same `outline` and optional `style` as creation. It returns a PNG without saving a board or uploading assets to the vault. It estimates text wrapping and rich formatting. Use `read_picture` with the board open for the tab's rendering. Draft limits are 100,000 outline characters, 1,000 frames and cards combined and 128 MiB of source pictures. SVGs, pictures over 40 megapixels and pictures the renderer can't decode get placeholders.
+
+Add a `style` object alongside `outline` in either MCP call or the creation JSON file. For the example above:
+
+```json
+{
+  "background": "#dadfe3",
+  "pattern": "none",
+  "gap": 80,
+  "font": "serif",
+  "color": "#27333b",
+  "frames": [
+    { "name": "Matte", "width": 560, "cards": [{ "fontSize": 28 }] },
+    { "name": "Gloss", "width": 440 }
+  ]
+}
+```
+
+Frame positions use absolute `left` and `top` coordinates. For precise placement inside a frame, set `freeform` to true and give every card a `left`, `top` and `width` relative to that frame. Cards follow outline order. An attached caption shares its picture's entry. Leave room for text to wrap.
 
 **Follow-ups.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. On a closed agent board, an addition or a change to an untouched item can go straight onto the board. Renaming a board leaves its cards available for follow-ups. A change affecting your work waits for approval, including moving a frame that would move your note. Open boards and personal boards always get proposals. If the local history is missing or incomplete, changes wait too. Use `propose_changes` or `propose` to make every change wait.
 
@@ -617,7 +639,7 @@ An agent can see the active tab's selection, read boards, make proposals and use
 
 - Ask the agent to save a Mac image to the Inbox with `capture`. Give `image` as an absolute Mac path. For a video up to 100 MB, give its absolute path as `video` instead.
 - To place a picture on an existing board, use the same path as `file` in an `add-image` change for `propose_changes` or `follow_up`.
-- For `create_board`, give `images` as a list of absolute Mac paths. Write `![First study](mac-1)` on its own line in the outline, then `![Second study](mac-2)` for the second picture. A path written only in Markdown never triggers a Mac file read. Public image URLs still work.
+- For `preview_board` and `create_board`, give `images` as a list of absolute Mac paths. Write `![First study](mac-1)` on its own line in the outline, then `![Second study](mac-2)` for the second picture. A path written only in Markdown never triggers a Mac file read. Public image URLs still work.
 
 ### Find pictures by description or resemblance
 

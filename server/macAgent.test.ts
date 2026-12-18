@@ -102,6 +102,9 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     const changes = [a, b].map(file => ({ kind: 'add-image', file }))
     expect((await call('propose_changes', { board, changes, reason: 'Two studies' })).result).toMatchObject({ isError: false })
     expect((await call('follow_up', { board, changes: changes.slice(0, 1), reason: 'One study' })).result).toMatchObject({ isError: false })
+    expect((await call('preview_board', { images: [a], outline: '## Pair\n![first](mac-1)' })).result).toMatchObject({
+      isError: false, content: [{ type: 'text' }, { type: 'image', mimeType: 'image/png' }],
+    })
     expect((await call('create_board', { title: 'Studies', request: 'A pair', images: [a, b], outline: '## Pair\n\n![first](mac-1)\n\n![second](mac-2)' })).result).toMatchObject({ isError: false })
     const assets = join(vault.dir, 'assets')
     const stored = readdirSync(assets).filter(n => n.endsWith('.png')).map(n => readFileSync(join(assets, n)))

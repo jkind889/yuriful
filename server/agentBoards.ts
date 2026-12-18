@@ -1,10 +1,14 @@
 import { parseOutline } from '../src/model/agentOutline.ts'
 import type { OutlineFrame } from '../src/model/agentOutline.ts'
+import { captionPlacement } from '../src/model/captions.ts'
 import { normalizeFrameName, normalizeTitle } from '../src/model/doc.ts'
 import { newId } from '../src/model/id.ts'
 import { withItemCodes } from '../src/model/itemCodes.ts'
+import type { Sizer } from '../src/model/proposals/placement.ts'
 import { Scene } from '../src/model/proposals/scene.ts'
-import { NEW_TEXT_FONT_SIZE, newCaption } from '../src/model/proposals/shared.ts'
+import { boardDesign } from './boardDesign.ts'
+import { renderDraft } from './boardPreview.ts'
+import { newCaption } from '../src/model/proposals/shared.ts'
 import type { DraftImage } from '../src/model/proposals/index.ts'
 import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord } from '../src/model/types.ts'
 import { NEW_BOARD } from '../src/persistence/vaultApi.ts'
@@ -21,6 +25,7 @@ interface BoardRequest {
   title: string
   request: string
   outline: string
+  style?: unknown
 }
 
 function readOutline(input: Record<string, unknown>) {
@@ -34,7 +39,57 @@ function readOutline(input: Record<string, unknown>) {
   for (const f of result.frames) {
     if (normalizeFrameName(f.name) !== f.name) throw new Error('Use frame names of up to 80 characters with single spaces.')
   }
-  return { title: normalizeTitle(title), request: request.trim(), frames: result.frames }
+  return { title: normalizeTitle(title), request: request.trim(), frames: result.frames, design: boardDesign(input.style, result.frames) }
+}
+
+async function outlineImages(frames: OutlineFrame[], who: Proposer, preview: boolean) {
+  const sources = new Map<string, string>()
+  for (const frame of frames) for (const c of frame.cards) {
+    if (c.kind === 'image' && !sources.get(c.source)) sources.set(c.source, c.description)
+  }
+  if (who.remote && [...sources.keys()].some(source => !/^https?:\/\//i.test(source) && !who.uploads?.has(source))) {
+    throw new Error('Remote outlines require attached pictures or public HTTP or HTTPS image addresses.')
+  }
+  const ready = []
+  let bytesRead = 0
+  for (const source of sources.keys()) {
+    let image
+    if (/^https?:\/\//i.test(source)) {
+      const { bytes, name } = await fetchOutlineImage(source, 32 * 1024 * 1024)
+      const info = imageInfo(bytes)
+      if (!info) throw new Error('The address did not return a supported picture.')
+      image = { file: name, bytes, info }
+    } else {
+      if (/^[a-z][\w+.-]*:/i.test(source) && !/^[a-z]:[\\/]/i.test(source)) throw new Error('Use a local picture file or an HTTP or HTTPS address.')
+      const { good, refused } = readImages([{ kind: 'add-image', file: source }], who)
+      if (!good[0]) throw new Error(refused.get(source) ?? 'Give the picture a file name.')
+      image = good[0]
+    }
+    bytesRead += image.bytes.length
+    if (preview && bytesRead > 128 * 1024 * 1024) throw Error('Preview up to 128 MB of pictures at a time.')
+    ready.push({ source, image, description: sources.get(source) })
+  }
+  return ready
+}
+
+/** Use the creation path up to (but never including) uploads or vault writes. */
+export async function previewAgentBoard(given: BoardRequest, who: Proposer): Promise<LiveAnswer> {
+  try {
+    if (given.outline.length > 100_000) throw Error('Preview up to 100,000 characters at a time.')
+    const { frames, title, design } = readOutline({ ...given })
+    if (frames.reduce((n, f) => n + f.cards.length + 1, 0) > 1000) throw Error('Preview up to 1,000 frames and cards at a time.')
+    const ready = await outlineImages(frames, who, true)
+    const images = new Map<string, DraftImage>()
+    const pictures = new Map<string, Buffer>()
+    for (const { source, image } of ready) {
+      const asset = newId()
+      images.set(source, { asset, width: image.info.width, height: image.info.height })
+      pictures.set(asset, image.bytes)
+    }
+    return await renderDraft(sizer => makeBoard(title, frames, images, design, sizer), pictures)
+  } catch (e) {
+    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview the board.' }
+  }
 }
 
 /** Only the agent process reads local files. The vault independently checks the uploaded images. */
@@ -44,33 +99,11 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
     const { frames } = readOutline({ ...given })
     const running = await findRunningVault(folder)
     if (!running) throw new Error('Start Yuriful on this folder to create a board.')
-    const sources = new Map<string, string>()
-    for (const frame of frames) for (const c of frame.cards) {
-      if (c.kind === 'image' && !sources.get(c.source)) sources.set(c.source, c.description)
-    }
+    const ready = await outlineImages(frames, who, false)
     const images: Record<string, DraftImage> = Object.create(null)
-    if (who.remote && [...sources.keys()].some(source => !/^https?:\/\//i.test(source) && !who.uploads?.has(source))) {
-      throw new Error('Remote outlines require attached pictures or public HTTP or HTTPS image addresses.')
-    }
-    const ready = []
-    for (const source of sources.keys()) {
-      let image
-      if (/^https?:\/\//i.test(source)) {
-        const { bytes, name } = await fetchOutlineImage(source, 32 * 1024 * 1024)
-        const info = imageInfo(bytes)
-        if (!info) throw new Error('The address did not return a supported picture.')
-        image = { file: name, bytes, info }
-      } else {
-        if (/^[a-z][\w+.-]*:/i.test(source) && !/^[a-z]:[\\/]/i.test(source)) throw new Error('Use a local picture file or an HTTP or HTTPS address.')
-        const { good, refused } = readImages([{ kind: 'add-image', file: source }], who)
-        if (!good[0]) throw new Error(refused.get(source) ?? 'Give the picture a file name.')
-        image = good[0]
-      }
-      ready.push({ source, image })
-    }
-    for (const { source, image } of ready) {
+    for (const { source, image, description } of ready) {
       const asset = newId()
-      const reply = await ask(running, 'PUT', `/api/assets/${asset}?board=${NEW_BOARD}`, uploadBody(image, asset, /^https?:/i.test(source) ? source.split(/[?#]/)[0] : undefined, sources.get(source)), 'application/octet-stream', who.agent)
+      const reply = await ask(running, 'PUT', `/api/assets/${asset}?board=${NEW_BOARD}`, uploadBody(image, asset, /^https?:/i.test(source) ? source.split(/[?#]/)[0] : undefined, description), 'application/octet-stream', who.agent)
       if (!reply?.json.ok) throw new Error(String(reply?.json.detail ?? 'Yuriful could not store the picture.'))
       images[source] = { asset, width: image.info.width, height: image.info.height }
     }
@@ -84,48 +117,65 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
 }
 
 export function readAgentBoard(folder: string, input: Record<string, unknown>) {
-  const { frames, title, request } = readOutline(input)
+  const { frames, title, request, design } = readOutline(input)
   const { run, images } = input
   if (typeof run !== 'string' || !/^[\w-]{1,128}$/.test(run)) throw new Error('Give this run a valid name.')
   if (!images || typeof images !== 'object' || Array.isArray(images)) throw new Error('List the uploaded images.')
   const found = confirmImages(folder, images as Record<string, DraftImage>)
-  return { request, run, doc: makeBoard(title, frames, found) }
+  return { request, run, doc: makeBoard(title, frames, found, design) }
 }
 
-function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, DraftImage>): BoardDoc {
+function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, DraftImage>, design: ReturnType<typeof boardDesign>, sizer?: Sizer): BoardDoc {
   let left = 64
   const frames: FrameRecord[] = outline.map(({ name, layout }) => {
-    const width = layout === 'column' ? 432 : 720
-    const frame = { id: newId(), name, layout, width, height: 320, left, top: 96 }
-    left += width + 96
+    const f = design.frames.get(name)
+    const width = f?.width ?? (layout === 'column' ? 432 : 720)
+    const frame = {
+      id: newId(), name, width, height: f?.height ?? 320, left: f?.left ?? left, top: f?.top ?? 96,
+      ...(!f?.freeform && { layout }), ...(f?.columns && { columns: f.columns }),
+    }
+    left = frame.left + width + design.gap
     return frame
   })
   const byName = new Map(frames.map(f => [f.name, f]))
   const objects: ObjectRecord[] = []
-  const board = docOf({ title, frames, objects })
+  const board = docOf({ title, frames, objects, ...(design.appearance && { appearance: design.appearance }) })
   for (const [i, frame] of frames.entries()) {
     const section = outline[i]!
     for (const name of section.links) {
       const to = byName.get(name)
       if (!to || to === frame) throw new Error(`Check the link to ${name}.`)
-      const forward = frame.left < to.left
-      ;(board.wires ??= []).push({ id: newId(), fromFrameId: frame.id, toFrameId: to.id, fromEdge: forward ? 'right' : 'left', toEdge: forward ? 'left' : 'right', arrow: true })
+      const dx = to.left - frame.left
+      const dy = to.top - frame.top
+      const vertical = Math.abs(dy) > Math.abs(dx)
+      ;(board.wires ??= []).push({
+        id: newId(), fromFrameId: frame.id, toFrameId: to.id, arrow: true,
+        fromEdge: vertical ? dy > 0 ? 'bottom' : 'top' : dx > 0 ? 'right' : 'left',
+        toEdge: vertical ? dy > 0 ? 'top' : 'bottom' : dx > 0 ? 'left' : 'right',
+      })
     }
-    for (const card of section.cards) {
-      const base = { id: newId(), frameId: frame.id, left: frame.left, top: frame.top, angle: 0 }
+    for (const [index, card] of section.cards.entries()) {
+      const style = design.frames.get(frame.name)?.cards?.[index]
+      const base = { id: newId(), frameId: frame.id, left: frame.left + (style?.left ?? 0), top: frame.top + (style?.top ?? 0), angle: 0 }
       if (card.kind === 'text') {
-        objects.push({ ...base, type: 'text', fontSize: NEW_TEXT_FONT_SIZE, width: 400, surface: 'card', ...card.content })
+        objects.push({ ...base, type: 'text', ...design.typography(style), width: style?.width ?? 400, surface: 'card', ...card.content })
         continue
       }
       const pic = images.get(card.source)
       if (!pic || 'refusal' in pic) throw new Error(pic?.refusal ?? 'The outline names a missing picture.')
-      const image: ImageRecord = { ...base, type: 'image', assetId: pic.asset, sourceWidth: pic.width, sourceHeight: pic.height, scaleX: 1, scaleY: 1, ...(card.description && { agentDescription: card.description }) }
+      const scale = style?.width ? style.width / pic.width : 1
+      const image: ImageRecord = { ...base, type: 'image', assetId: pic.asset, sourceWidth: pic.width, sourceHeight: pic.height, scaleX: scale, scaleY: scale, ...(card.description && { agentDescription: card.description }) }
       objects.push(image)
-      if (card.caption) objects.push(newCaption(newId(), image, { left: 0, top: 0, right: pic.width, bottom: pic.height }, card.caption, frames))
+      if (card.caption) {
+        const bounds = { left: base.left, top: base.top, right: base.left + pic.width * scale, bottom: base.top + pic.height * scale }
+        const type = design.typography(style)
+        const placement = captionPlacement(bounds, undefined, { width: 0, height: 0, fontSize: type.fontSize })
+        objects.push({ ...newCaption(newId(), image, bounds, card.caption, frames), ...type, ...placement })
+      }
     }
   }
   // The saved order and placeholder boxes are usable offline. The tab fits real text on open.
-  const scene = new Scene(board)
+  const scene = new Scene(board, sizer)
   scene.settle(true)
   return withItemCodes(null, docOf(scene.state(board)))
 }

@@ -84,7 +84,7 @@ async function prepare(message) {
   if ((name === 'propose_changes' || name === 'follow_up') && Array.isArray(args.changes)) {
     for (const change of args.changes) if (change?.kind === 'add-image') change.file = attach(change.file)
   }
-  if (name === 'create_board' && args.images !== undefined) {
+  if ((name === 'create_board' || name === 'preview_board') && args.images !== undefined) {
     if (!Array.isArray(args.images)) throw new ClientError('Give images as a list of absolute Mac paths.')
     for (const file of args.images) attach(file, true)
     delete args.images

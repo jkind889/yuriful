@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { afterEach, expect, it } from 'vitest'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
 import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
@@ -171,4 +172,64 @@ it('keeps explicit proposals, connected tabs, and boards without trustworthy his
   expect(await follow(changes)).toMatchObject({ ok: true })
   expect((await read()).rev).toBe(rev)
   expect((await vault.list()).boards.find(r => r.id === row.id)?.pending).toBe(3)
+})
+
+it('previews every guide example with real picture bytes and no vault writes', async () => {
+  const dir = createTempDir()
+  try {
+    const file = path.join(dir, 'sample.png')
+    fs.writeFileSync(file, makePng(90, 60))
+    const guide = await callTool(dir, 'get_board_design_guide', { outline: 'untrusted text' })
+    expect(guide.text).toBe(fs.readFileSync('.claude/skills/board-design/SKILL.md', 'utf8').replaceAll('\r\n', '\n'))
+    const examples = [...guide.text.matchAll(/```json\s+([\s\S]+?)```/g)]
+    expect(examples).toHaveLength(3)
+    for (const [, json] of examples) {
+      const draft = JSON.parse(json!)
+      draft.outline = draft.outline.replace(/\(\w+\.jpg\)/g, `(<${file.replaceAll('\\', '/')}>)`)
+      const result = await callTool(dir, 'preview_board', draft)
+      expect(result.isError, result.text).toBe(false)
+      expect(result.text).not.toContain('unavailable')
+      const png = await loadImage(Buffer.from(result.image!.data, 'base64'))
+      expect(Math.max(png.width, png.height)).toBeLessThanOrEqual(1600)
+      if (draft.style.background) {
+        const ctx = createCanvas(png.width, png.height).getContext('2d')
+        ctx.drawImage(png, 0, 0)
+        expect([...ctx.getImageData(0, 0, 1, 1).data]).toEqual([40, 51, 61, 255])
+        expect(ctx.getImageData(240, 240, 1, 1).data[0]).toBe(200)
+      }
+    }
+    expect(fs.readdirSync(dir)).toEqual(['sample.png'])
+  } finally {
+    removeDirQuietly(dir)
+  }
+})
+
+it('applies optional frame spacing, stacked frames, wire edges and card type overrides', () => {
+  const { doc } = readAgentBoard('.', {
+    ...given, run: who.run, images: {}, outline: '## A\nlinks to: C\nOne\n\n## B\nTwo\n\n## C\nThree',
+    style: { gap: 32, font: 'mono', color: '#AC1234', frames: [
+      { name: 'A', left: -80, width: 480, cards: [{ font: 'sans', fontSize: 36 }] },
+      { name: 'C', left: -80, top: 600 },
+    ] },
+  })
+  expect(doc.frames[1]).toMatchObject({ left: 432 })
+  expect(doc.objects[0]).toMatchObject({ fontSize: 36, color: '#ac1234' })
+  expect(doc.objects[0]).not.toHaveProperty('font')
+  expect(doc.objects[1]).toMatchObject({ font: 'mono' })
+  expect(doc.wires?.[0]).toMatchObject({ fromEdge: 'bottom', toEdge: 'top' })
+})
+
+it('refuses invalid styles before reading a file and at the vault boundary', async () => {
+  const outline = '## Matte\n![missing](missing.png)'
+  for (const style of [
+    { color: 'red' }, { font: 'fake' }, { fontSize: -1 }, { gap: -10 }, { wrong: 1 },
+    { frames: [{ name: 'Unknown' }] }, { frames: [{ name: 'Matte' }, { name: 'Matte' }] },
+    { frames: [{ name: 'Matte', freeform: true, cards: [{ left: 0 }] }] },
+    { frames: [{ name: 'Matte', cards: [{ left: 0 }] }] },
+  ]) {
+    const result = await callTool('.', 'preview_board', { outline, style })
+    expect(result.isError).toBe(true)
+    expect(result.text).not.toContain('missing.png')
+    expect(() => readAgentBoard('.', { ...given, outline, style, run: who.run, images: {} })).toThrow(/style|Matte|Unknown/)
+  }
 })

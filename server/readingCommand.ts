@@ -96,7 +96,7 @@ export const USAGE = [
   '  proposals [<board>]             the proposals waiting on a board, or on every board, with each change\'s state',
   '      --all                       decided ones too',
   '  create-board                    make a new board from a Markdown outline; needs Yuriful running',
-  '      --file <board.json>         a JSON file holding { "title", "request", "outline" }, as the create_board tool',
+  '      --file <board.json>         a JSON file holding title, request, outline and optional style, as create_board',
   '                                  takes them: the request in one line; in the outline each "## " heading is a',
   '                                  frame, "layout: masonry" (or column, grid, rows) under it sets its layout, a',
   '                                  smaller heading with its words or a list is one card, ![description](image) is',
@@ -399,7 +399,7 @@ function jsonIn(file: string, holds: string): unknown {
 }
 
 /** The title, request and outline in the file `create-board` names; refused unless it is a JSON object holding the three as strings. */
-function boardIn(file: string): { title: string; request: string; outline: string } {
+function boardIn(file: string): { title: string; request: string; outline: string; style?: unknown } {
   const board = jsonIn(file, 'the title, the request and the outline, as the create_board tool takes them')
   const shape = 'Write them as a JSON object: { "title": …, "request": …, "outline": … }.'
   if (typeof board !== 'object' || board === null || Array.isArray(board)) throw new Refusal(`${file} does not hold a board. ${shape}`)
@@ -407,7 +407,7 @@ function boardIn(file: string): { title: string; request: string; outline: strin
   for (const key of ['title', 'request', 'outline'] as const) {
     if (typeof given[key] !== 'string') throw new Refusal(`${file} needs "${key}" as a string. ${shape}`)
   }
-  return { title: given.title as string, request: given.request as string, outline: given.outline as string }
+  return { title: given.title as string, request: given.request as string, outline: given.outline as string, style: given.style }
 }
 
 /** A JSON object in a file a request command names, or the refusal that says what it should hold. */

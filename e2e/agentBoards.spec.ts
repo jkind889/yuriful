@@ -56,3 +56,40 @@ test('an answer arrives unread, fits the actual words on open and keeps its orig
     expect(errors).toEqual([])
   })
 })
+
+test('a styled freeform draft keeps its geometry after opening, saving and reloading', { tag: ['@board-order', '@vault-process'] }, async ({ browser }) => {
+  await withBoardsVault(browser, {}, async ({ vault, page, errors }) => {
+    const image = path.join(vault.folder, 'scene.png')
+    fs.writeFileSync(image, pngBuffer(120, 80))
+    const draft = {
+      outline: `## Set\nStation\n\n![Platform](<${image.replaceAll('\\', '/')}>)\n*After midnight*`,
+      style: {
+        background: '#badaee', pattern: 'none', font: 'serif', color: '#213144',
+        frames: [{ name: 'Set', freeform: true, left: 100, top: 120, width: 840, height: 420,
+          cards: [{ left: 40, top: 130, width: 280, fontSize: 32 }, { left: 360, top: 35, width: 450, fontSize: 16 }] }],
+      },
+    }
+    const result = await callTool(vault.folder, 'create_board', { ...draft, title: 'Platform', request: 'Plan the shot' })
+    expect(result.isError, result.text).toBe(false)
+    await page.goto(`${vault.url}/boards`)
+    await waitForListReady(page)
+    await page.getByRole('link', { name: 'Platform', exact: true }).click()
+    await waitForBoardReady(page, 'Platform')
+    await retitleBoardInPage(page, 'Night shoot')
+    await waitVaultSaved(page, vault.folderName)
+    await page.reload()
+    await waitForBoardReady(page, 'Night shoot')
+    const read = readBoardFile(fs.readFileSync(path.join(vault.folder, 'boards', 'Night shoot.board.jsonl'), 'utf8'))
+    if (!read.ok) throw Error(read.detail)
+    expect(read.board.appearance?.style).toMatchObject({ background: '#badaee', pattern: 'none' })
+    const [text, photo, caption] = read.board.objects
+    expect(text).toMatchObject({ left: 140, top: 250, font: 'serif', fontSize: 32, color: '#213144' })
+    expect(photo).toMatchObject({ left: 460, top: 155, scaleX: 3.75, scaleY: 3.75 })
+    expect(caption).toMatchObject({ captionOf: photo!.id, fontSize: 16 })
+    const box = (id: string) => page.locator(`.scene-layer [data-id="${id}"]`).boundingBox()
+    const pic = (await box(photo!.id))!
+    expect(pic.x).toBeGreaterThan((await box(text!.id))!.x)
+    expect((await box(caption!.id))!.y).toBeGreaterThan(pic.y + pic.height)
+    expect(errors).toEqual([])
+  })
+})
