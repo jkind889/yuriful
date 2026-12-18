@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactElement, ReactNode } from 'react'
-import type { BlockKind, Editor, FrameLayoutInfo, RowSizeChoice, SelectionInfo, TextBlockInfo, TextFormatInfo } from '../editor/Editor.ts'
+import type { BlockKind, Editor, FrameLayoutInfo, RowSizeChoice, SelectionInfo, TextBlockInfo, TextFormatInfo, VideoSelectionInfo } from '../editor/Editor.ts'
 import type { ArrangedLayout } from '../editor/frameArrange.ts'
 import { FONT_STACKS } from '../editor/fonts.ts'
 import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
+import { formatDuration } from '../editor/videoMedia.ts'
 import type { Align } from '../model/layout.ts'
 import { FONT_IDS, FONT_LABELS, TEXT_PALETTE } from '../model/richText.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
@@ -12,6 +13,8 @@ import { FontSizeField } from './FontSizeField.tsx'
 import { LinkRow } from './LinkRow.tsx'
 import { NotePanel } from './NotePanel.tsx'
 import { IconButton } from './IconButton.tsx'
+import { useHeldKeyGuard } from './heldKey.ts'
+import { useVideoPlayback } from './VideoControls.tsx'
 import {
   AlignCenterIcon,
   AlignLeftIcon,
@@ -29,6 +32,11 @@ import {
   ForwardIcon,
   ItalicIcon,
   LockIcon,
+  LoopIcon,
+  MutedIcon,
+  PauseIcon,
+  PlayIcon,
+  PosterIcon,
   SelectContentsIcon,
   StrikeIcon,
   ToBackIcon,
@@ -36,10 +44,14 @@ import {
   TrashIcon,
   UnderlineIcon,
   UnlockIcon,
+  VolumeIcon,
 } from './icons.tsx'
 
-const kindHeading = (s: SelectionInfo) =>
-  s.kind === 'multiple' ? `${s.count} objects` : s.kind === 'text' ? (s.note?.path != null ? 'Note' : 'Text') : s.kind === 'frame' ? 'Frame' : s.kind === 'wire' ? 'Wire' : 'Image'
+function kindHeading(s: SelectionInfo) {
+  if (s.kind === 'multiple') return `${s.count} objects`
+  if (s.kind === 'text') return s.note?.path != null ? 'Note' : 'Text'
+  return { frame: 'Frame', wire: 'Wire', video: 'Video', image: 'Image' }[s.kind]
+}
 const heading = (s: SelectionInfo) => (s.locked ? `${kindHeading(s)} · Locked` : kindHeading(s))
 
 /** The grip and dock button that move the panel, when it can be moved. */
@@ -610,6 +622,114 @@ function TextPanel({ editor, selection, text, blocks, locked, wordsLocked, frame
   )
 }
 
+function VideoTrim({ editor, video, duration, locked }: { editor: Editor; video: VideoSelectionInfo; duration: number; locked: boolean }) {
+  const fields = useRef<HTMLDivElement>(null)
+  const leaveWith = useHeldKeyGuard()
+  const { id, trimStartSec: start, trimEndSec: end } = video
+
+  // Settle before a canvas press changes the selection, including presses on controls that keep focus.
+  useEffect(() => {
+    const settle = (e: PointerEvent) => {
+      const input = document.activeElement
+      if (input instanceof HTMLInputElement && fields.current?.contains(input) && e.target !== input) input.blur()
+    }
+    document.addEventListener('pointerdown', settle, true)
+    return () => document.removeEventListener('pointerdown', settle, true)
+  }, [])
+
+  const setPoint = (edge: 'start' | 'end', seconds: number) => {
+    if (editor.getState().selection?.video?.id !== id) return
+    editor.setVideoTrim({ start, end, [edge]: seconds })
+  }
+
+  const field = (edge: 'start' | 'end', label: string, seconds: number) => {
+    const shown = Number(seconds.toFixed(3))
+    return (
+      <label>
+        {label}
+        <input
+          key={seconds}
+          type="number"
+          className="number-input"
+          data-testid={`video-trim-${edge}`}
+          aria-label={`${label} (seconds)`}
+          min={0}
+          max={duration}
+          step={0.05}
+          defaultValue={shown}
+          disabled={locked}
+          {...{ [SETTLE_ON_LEAVE]: '' }}
+          onBlur={(e) => {
+            const next = e.currentTarget.valueAsNumber
+            // Restore the previous value if the editor rejects this range. Accepted edits remount the field.
+            e.currentTarget.value = String(shown)
+            if (Number.isFinite(next) && next !== shown) setPoint(edge, next)
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
+            e.preventDefault()
+            e.stopPropagation()
+            leaveWith(e.key)
+            if (e.key === 'Escape') e.currentTarget.value = String(shown)
+            e.currentTarget.blur()
+          }}
+        />
+        s
+      </label>
+    )
+  }
+
+  return (
+    <div className="inspector-video-trim" role="group" aria-label="Trim video" ref={fields}>
+      {field('start', 'In', start ?? 0)}
+      {field('end', 'Out', end ?? duration)}
+      <button type="button" className="text-btn" data-testid="video-trim-set-in" disabled={locked} onClick={() => setPoint('start', editor.videoPlayback(id).currentTime)}>
+        Set in
+      </button>
+      <button type="button" className="text-btn" data-testid="video-trim-set-out" disabled={locked} onClick={() => setPoint('end', editor.videoPlayback(id).currentTime)}>
+        Set out
+      </button>
+      {(start !== undefined || end !== undefined) && (
+        <button type="button" className="text-btn inspector-video-clear" data-testid="video-trim-clear" disabled={locked} onClick={() => editor.setVideoTrim(null)}>
+          Clear trim
+        </button>
+      )}
+    </div>
+  )
+}
+
+function VideoPanel({ editor, video: v, locked }: { editor: Editor; video: VideoSelectionInfo; locked: boolean }) {
+  const { playing } = useVideoPlayback(editor, v.id)
+  const size = v.sourceWidth && v.sourceHeight ? `${v.sourceWidth} × ${v.sourceHeight}` : ''
+  const info = [size, formatDuration(v.durationSec)].filter(Boolean).join(' · ')
+  return (
+    <div className="inspector-video-panel">
+      {info && <div className="inspector-video-info">{info}</div>}
+      <div className="btn-group inspector-video-playback" role="group" aria-label="Playback">
+        <button type="button" className="choice-btn" data-testid="inspector-video-play" onClick={() => editor.toggleVideoPlay(v.id)}>
+          {playing ? <PauseIcon /> : <PlayIcon />}
+          {playing ? 'Pause' : 'Play'}
+        </button>
+        <button type="button" className="choice-btn" data-testid="inspector-video-mute" aria-pressed={!v.muted} disabled={locked} onClick={() => editor.setVideoMuted(!v.muted)}>
+          {v.muted ? <MutedIcon /> : <VolumeIcon />}
+          Sound
+        </button>
+        <button type="button" className="choice-btn" data-testid="inspector-video-loop" aria-pressed={v.loop} disabled={locked} onClick={() => editor.setVideoLoop(!v.loop)}>
+          <LoopIcon />
+          Loop
+        </button>
+      </div>
+      <button type="button" className="secondary-btn inspector-btn inspector-video-poster" data-testid="video-set-poster" disabled={locked} onClick={() => void editor.captureVideoPoster()}>
+        <PosterIcon />
+        Set poster from current frame
+      </button>
+      {v.durationSec !== undefined && v.durationSec > 0 && (
+        <VideoTrim editor={editor} video={v} duration={v.durationSec} locked={locked} />
+      )}
+    </div>
+  )
+}
+
 const POSITION_ALIGNS: ReadonlyArray<{ op: Align; label: string; short: string }> = [
   { op: 'left', label: 'Align left edges', short: 'Left' },
   { op: 'center-x', label: 'Align horizontal centers', short: 'Center X' },
@@ -712,6 +832,21 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
 
       {isFrame && <FramePanel editor={editor} selection={selection} />}
 
+      {selection.kind === 'video' && selection.video && (
+        <VideoPanel key={selection.video.id} editor={editor} video={selection.video} locked={selection.locked} />
+      )}
+      {selection.kind === 'image' && selection.animatedImage && (
+        <button
+          type="button"
+          className="secondary-btn inspector-btn"
+          data-testid="inspector-gif-play"
+          aria-pressed={selection.animatedImage.playing}
+          onClick={() => editor.toggleVideoPlay(selection.animatedImage!.id)}
+        >
+          {selection.animatedImage.playing ? <PauseIcon /> : <PlayIcon />}
+          <span>{selection.animatedImage.playing ? `Pause ${selection.animatedImage.label}` : `Play ${selection.animatedImage.label}`}</span>
+        </button>
+      )}
       {selection.kind === 'image' && <ImageTools editor={editor} selection={selection} />}
       {selection.kind === 'image' && <ReplaceButton selection={selection} onReplace={onReplace} />}
       {selection.kind === 'image' && onDetails && <DetailsButton open={detailsOpen} onDetails={onDetails} />}

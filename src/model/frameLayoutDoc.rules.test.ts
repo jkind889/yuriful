@@ -411,7 +411,7 @@ describe('Y1, Y2, Z1, M3, Y4: seeded 200-board round-trip and invalid-field swee
       const validObjects: LayoutObjectRec[] = []
       const dirtyObjects: Record<string, unknown>[] = []
       for (const o of doc.objects) {
-        const expected: LayoutObjectRec = { ...o }
+        const expected = { ...o } as LayoutObjectRec
         const raw: Record<string, unknown> = { ...o }
 
         const spanRoll = rng.next()

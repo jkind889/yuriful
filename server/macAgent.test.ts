@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, truncateSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -48,7 +48,8 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
   const port = (proxy.address() as AddressInfo).port
   const shim = [
     'const send = globalThis.fetch',
-    'globalThis.fetch = async (_, opts) => {',
+    'globalThis.fetch = async (url, opts) => {',
+    '  if (url.endsWith("/upload")) return send("http://127.0.0.1:' + port + '/mcp/upload", opts)',
     '  if (opts.body?.includes("mock-Mac")) throw Error("Path leaked")',
     '  const response = await send("http://127.0.0.1:' + port + '/mcp", opts)',
     '  const text = opts.body && JSON.parse(opts.body).params?.arguments?.text',
@@ -83,6 +84,20 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     expect(posts).toBe(before)
     await mcp.close()
     expect((await call('capture', { image: a })).result).toMatchObject({ isError: false })
+    const video = join(home, 'Study 2.mp4')
+    writeFileSync(video, 'fake')
+    const countBeforeVideo = posts
+    expect((await call('capture', { video })).error.message).toContain('valid MP4')
+    expect(posts).toBe(countBeforeVideo)
+    truncateSync(video, 100 * 1024 * 1024 + 1)
+    expect((await call('capture', { video })).error.message).toContain('100 MB')
+    expect(posts).toBe(countBeforeVideo)
+    const bytes = Buffer.alloc(200_000)
+    bytes.write('ftypisom', 4)
+    writeFileSync(video, bytes)
+    const clip = await call('capture', { video })
+    expect(clip.result?.content[0].text, JSON.stringify(clip.error)).toContain('[video] Study 2.mp4')
+    expect(posts).toBe(countBeforeVideo + 2)
     const board = vault.boardFile
     const changes = [a, b].map(file => ({ kind: 'add-image', file }))
     expect((await call('propose_changes', { board, changes, reason: 'Two studies' })).result).toMatchObject({ isError: false })

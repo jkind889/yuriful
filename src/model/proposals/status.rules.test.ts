@@ -770,7 +770,7 @@ describe('T1–T3: names kept with the item, images named by file, and made', ()
 
 function positionSawOfRec(board: BoardState, id: string) {
   const rec = board.objects.find((o) => o.id === id)!
-  return rec.type === 'image'
+  return rec.type !== 'text'
     ? { kind: 'image' as const, left: rec.left, top: rec.top, angle: rec.angle, scaleX: rec.scaleX, scaleY: rec.scaleY }
     : { kind: 'text' as const, left: rec.left, top: rec.top, angle: rec.angle, width: rec.width, fontSize: rec.fontSize }
 }

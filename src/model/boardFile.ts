@@ -127,7 +127,7 @@ export function writeBoardFile(board: BoardState, meta: BoardFileMeta): string |
   const lines = [head]
   if ('frames' in stored) for (const f of stored.frames) lines.push(recordLine('frame', f))
   for (const o of stored.objects) lines.push(recordLine('object', o))
-  if ('wires' in stored) for (const w of stored.wires) lines.push(recordLine('wire', w))
+  if ('wires' in stored) for (const w of stored.wires ?? []) lines.push(recordLine('wire', w))
   return `${lines.join('\n')}\n`
 }
 
@@ -165,7 +165,7 @@ function readLine(line: string, n: number): Rec | string {
 }
 
 const docFrom = (head: Rec, lists: Record<Kind, Rec[]>): Rec => ({
-  version: 4, // the newest stored shape: frames and wires are always read
+  version: 5, // the newest stored shape: frames, wires and videos are always read
   title: head.title,
   frames: lists.frame,
   objects: lists.object,

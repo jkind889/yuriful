@@ -255,13 +255,13 @@ const CARD_NAME_CHARS = 48
 /**
  * The name a card goes by at the end of a wire (X3): a note card by its note's name, a text by its first
  * line of words, a picture by `pictureName` (its caption or file, when the caller knows one), else
- * "Picture". A blank text is "Text".
+ * "Picture" ("Video" for a video). A blank text is "Text".
  */
 export function cardNameOf(card: ObjectRecord, pictureName?: string): string {
   const shorten = (s: string) => (s.length > CARD_NAME_CHARS ? `${s.slice(0, CARD_NAME_CHARS - 1).trimEnd()}…` : s)
-  if (card.type === 'image') {
+  if (card.type === 'image' || card.type === 'video') {
     const named = pictureName?.trim() || card.agentDescription?.trim()
-    return named ? shorten(firstLineOf(named) || named) : 'Picture'
+    return named ? shorten(firstLineOf(named) || named) : card.type === 'video' ? 'Video' : 'Picture'
   }
   if (card.noteFile !== undefined) {
     const base = card.noteFile.split('/').pop() ?? card.noteFile

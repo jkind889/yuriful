@@ -4,6 +4,21 @@
  * the tray and the inbox board read it by.
  */
 
+import { isVideoMime, VIDEO_REMOTE_MAX_BYTES } from './types.ts'
+
+export interface InboxVideo {
+  asset: string
+  name: string
+  type: 'video/mp4' | 'video/webm'
+  size?: number
+  /** Populated when a desktop or Mac tab opens Inbox or places the video. */
+  posterAsset?: string
+  keyframeAssets?: string[]
+  width?: number
+  height?: number
+  durationSec?: number
+}
+
 /** One waiting capture, as `GET /api/inbox` sends it. */
 export interface InboxItem {
   id: string
@@ -18,11 +33,13 @@ export interface InboxItem {
   /** The page a captured link points to (I2). */
   url?: string
   /** The picture: a captured image, or a link's preview picture (I2). */
+  video?: InboxVideo
   image?: { asset: string; name: string; width: number; height: number }
 }
 
-/** The largest file the capture box sends. */
+/** The largest picture the capture box sends. */
 export const CAPTURE_LIMIT_BYTES = 32 * 1024 * 1024
+export const CAPTURE_VIDEO_LIMIT_BYTES = VIDEO_REMOTE_MAX_BYTES
 
 /** What one capture sends: words, a link, or a picture. */
 export type Capture = { text: string } | { url: string } | { image: { name: string; base64: string } }
@@ -58,9 +75,9 @@ export function siteOf(url: string): string {
   }
 }
 
-export type InboxKind = 'picture' | 'link' | 'words'
+export type InboxKind = 'video' | 'picture' | 'link' | 'words'
 
-export const kindOf = (item: InboxItem): InboxKind => (safeHref(item.url) !== null ? 'link' : item.image ? 'picture' : 'words')
+export const kindOf = (item: InboxItem): InboxKind => (item.video ? 'video' : safeHref(item.url) !== null ? 'link' : item.image ? 'picture' : 'words')
 
 /** A group of the tray and the inbox board; `name` empty for the captures not sorted into a frame. */
 export interface InboxGroup {
@@ -110,7 +127,10 @@ export function whenOf(created: number, now: number = Date.now()): string {
 
 /** A file the capture box will not send, and why; null when it may go. */
 export function refusalOf(file: { name: string; size: number; type: string }): string | null {
-  if (file.type !== '' && !file.type.startsWith('image/')) return `${file.name} is not a picture.`
+  if (isVideoMime(file.type) || (!file.type && /\.(mp4|webm)$/i.test(file.name))) {
+    return file.size > CAPTURE_VIDEO_LIMIT_BYTES ? `${file.name} is larger than 100 MB.` : null
+  }
+  if (file.type !== '' && !file.type.startsWith('image/')) return `${file.name} is not a picture or an MP4 or WebM video.`
   if (file.size > CAPTURE_LIMIT_BYTES) return `${file.name} is larger than 32 MB.`
   return null
 }
@@ -118,6 +138,6 @@ export function refusalOf(file: { name: string; size: number; type: string }): s
 /** The words a capture is read by, for its Place button and its row. */
 export function nameOf(item: InboxItem): string {
   const words = item.text.trim().replace(/\s+/g, ' ')
-  const name = words || item.image?.name || (item.url ? siteOf(item.url) : '') || 'Capture'
+  const name = words || item.video?.name || item.image?.name || (item.url ? siteOf(item.url) : '') || 'Capture'
   return name.length > 60 ? `${name.slice(0, 59)}…` : name
 }

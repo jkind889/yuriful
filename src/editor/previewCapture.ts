@@ -35,9 +35,10 @@ export const PREVIEW_DELAY_MS = 1500
  * size is not known from the record alone (it is then counted in every frame, so no change is missed).
  */
 function reach(rec: ObjectRecord): number | null {
-  if (rec.type === 'image') {
+  if (rec.type !== 'text') {
     if (!rec.sourceWidth || !rec.sourceHeight) return null
-    return Math.hypot((rec.crop?.width ?? rec.sourceWidth) * Math.abs(rec.scaleX), (rec.crop?.height ?? rec.sourceHeight) * Math.abs(rec.scaleY))
+    const crop = rec.type === 'image' ? rec.crop : undefined
+    return Math.hypot((crop?.width ?? rec.sourceWidth) * Math.abs(rec.scaleX), (crop?.height ?? rec.sourceHeight) * Math.abs(rec.scaleY))
   }
   const height = rec.height ?? rec.drawnHeight ?? rec.minHeight
   if (height === undefined) return null

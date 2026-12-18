@@ -227,7 +227,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       answer_request: { proposal: 'string', arrangements: 'array' },
       list_replies: { board: 'string' },
       claim_images: { limit: 'integer' },
-      capture: { text: 'string', url: 'string', image: 'string' },
+      capture: { text: 'string', url: 'string', image: 'string', video: 'string' },
       propose_capture: { frame: 'string', reason: 'string' },
     }
     const requiredTypes: Readonly<Record<string, Readonly<Record<string, string>>>> = {

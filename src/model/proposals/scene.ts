@@ -1,5 +1,6 @@
 import { captionGap, captionPlacement } from '../captions.ts'
 import { DEFAULT_VIEWPORT, round, roundPositive, textScaleOf } from '../doc.ts'
+import type { MediaRecord } from '../doc.ts'
 import { arrange, arrangedLayout, reachOf, rowHeightOf } from '../frameLayout.ts'
 import type { LayoutPiece, Placed } from '../frameLayout.ts'
 import { cornerInBox, fitTile, pictureTile, textTile, tileAspect } from '../frameLayoutRows.ts'
@@ -46,10 +47,10 @@ const NO_FRAMES: ReadonlySet<string> = new Set()
 /** The editor's columns when a frame stores none (`frameArrange.DEFAULT_COLUMNS`, Z1). */
 const DEFAULT_COLUMNS = 3
 /** A caption is not a card of a layout frame; it goes with its picture (Slice 8, rule Y3). */
-const isCard = (o: ObjectRecord): boolean => o.type === 'image' || (o.captionOf === undefined && (o.noteFile !== undefined || !isBlankTextDoc(o)))
+const isCard = (o: ObjectRecord): boolean => o.type !== 'text' || (o.captionOf === undefined && (o.noteFile !== undefined || !isBlankTextDoc(o)))
 
-function imageShape(rec: ImageRecord): Size {
-  return rec.crop ? { width: rec.crop.width, height: rec.crop.height } : rec.sourceWidth && rec.sourceHeight ? { width: rec.sourceWidth, height: rec.sourceHeight } : { ...STAND_IN_IMAGE }
+function imageShape(rec: MediaRecord): Size {
+  return rec.type === 'image' && rec.crop ? { width: rec.crop.width, height: rec.crop.height } : rec.sourceWidth && rec.sourceHeight ? { width: rec.sourceWidth, height: rec.sourceHeight } : { ...STAND_IN_IMAGE }
 }
 
 /** A record without the remembered column and span a card loses when it leaves its frame (Slice 8, rule Y44). */
@@ -332,7 +333,7 @@ export class Scene {
     const fit = (id: string, width: number, cell?: number): Size => {
       const rec = byId.get(id)
       if (!rec) return { width, height: width }
-      const { size, plan } = rec.type === 'image' ? this.fitImage(rec, width, cell) : this.fitText(rec, width)
+      const { size, plan } = rec.type !== 'text' ? this.fitImage(rec, width, cell) : this.fitText(rec, width)
       plans.set(id, plan)
       return size
     }
@@ -344,7 +345,7 @@ export class Scene {
       let rec = plan.place(p)
       if (p.column !== undefined && rec.column !== p.column) rec = { ...rec, column: p.column }
       this.put(rec)
-      if (rec.type === 'image') images.push(rec.id)
+      if (rec.type !== 'text') images.push(rec.id)
     }
     for (const id of images) if (this.captionOf(id)) this.layCaption(id)
   }
@@ -397,7 +398,7 @@ export class Scene {
       ...(rec.span === 2 && { span: 2 as const }),
       aspect: h > 0 ? (b.right - b.left) / h : 1,
       ...(rec.column !== undefined && { column: rec.column }),
-      ...(rec.type !== 'image' && { flows: true as const }),
+      ...(rec.type === 'text' && { flows: true as const }),
     }
   }
 
@@ -448,7 +449,7 @@ export class Scene {
    * the slot's width, and in a grid a picture left taller than the cell is brought down to it while the
    * caption takes the rest. A caption's snapped place is not used here (Y49).
    */
-  private fitImage(rec: ImageRecord, width: number, cell?: number): { size: Size; plan: Plan } {
+  private fitImage(rec: MediaRecord, width: number, cell?: number): { size: Size; plan: Plan } {
     const angle = rec.angle ?? 0
     const shape = imageShape(rec)
     let caption = this.captionOf(rec.id)
@@ -555,7 +556,7 @@ export class Scene {
       for (const o of this.objects.slice()) {
         if (o.frameId !== id) continue
         carry(this.object(o.id)!)
-        if (o.type === 'image') {
+        if (o.type !== 'text') {
           const cap = this.captionOf(o.id)
           if (cap) carry(cap)
           this.layCaption(o.id)
@@ -568,7 +569,7 @@ export class Scene {
     const owner = this.ownerFor(rec.frameId, this.boxOf(moved), placedIn)
     const changed = owner !== rec.frameId
     this.put(this.transfer(moved, owner))
-    if (rec.type === 'image') {
+    if (rec.type !== 'text') {
       const cap = this.captionOf(id)
       if (cap) carry(cap)
       this.syncCaption(id)
@@ -601,12 +602,12 @@ export class Scene {
       const released = new Set(membersToRelease(after, members.map((o) => ({ id: o.id, centre: centreOf(this.boxOf(o)) }))))
       for (const o of members) {
         if (released.has(o.id)) this.put(this.withOwner(o, undefined))
-        if (o.type === 'image') this.syncCaption(o.id)
+        if (o.type !== 'text') this.syncCaption(o.id)
       }
       return null
     }
     const next = { ...rec }
-    if (next.type === 'image') {
+    if (next.type !== 'text') {
       if (patch.scaleX !== undefined) next.scaleX = patch.scaleX
       if (patch.scaleY !== undefined) next.scaleY = patch.scaleY
     } else {
@@ -618,7 +619,7 @@ export class Scene {
     const owned = this.withOwner(next, owner)
     if (owned.type === 'text' && this.arranges(rec.frameId) !== this.arranges(owner)) this.setHeight(owned)
     this.put(owned)
-    if (owned.type === 'image') {
+    if (owned.type !== 'text') {
       this.syncCaption(id)
       this.layCaption(id)
     }
@@ -644,7 +645,7 @@ export class Scene {
     if (!rec) return 'It is already gone.'
     const gone = new Set<string>()
     this.objects = this.objects.flatMap((x) => {
-      const caption = rec.type === 'image' && x.type === 'text' && x.captionOf === id
+      const caption = rec.type !== 'text' && x.type === 'text' && x.captionOf === id
       if (x.id === id || (caption && !x.locked)) {
         gone.add(x.id)
         return []
@@ -670,7 +671,7 @@ export class Scene {
    */
   caption(imageId: string, words: string, newId: string | undefined): string | null {
     const image = this.object(imageId)
-    if (!image || image.type !== 'image') return 'The picture is gone.'
+    if (!image || image.type === 'text') return 'The picture is gone.'
     const existing = this.captionOf(imageId)
     if (existing) {
       this.put(withWords(existing, words, this.frames))

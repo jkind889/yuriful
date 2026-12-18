@@ -152,6 +152,8 @@ const recordOf = (item: ReadingItem): FrameRecord | ObjectRecord | null => {
       return item.frame
     case 'text':
       return item.text
+    case 'video':
+      return item.video
     case 'image':
       return item.image
     case 'caption':
@@ -459,7 +461,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       const fileWords = rec.type === 'text' && rec.noteFile !== undefined ? safeNoteWords(ctx, rec.noteFile) : null
       const item: DeleteItem = { n, kind, item: rec.id, saw: copyJson(rec) }
       if (fileWords !== null) item.sawNoteWords = fileWords
-      if (rec.type === 'image') {
+      if (rec.type !== 'text') {
         // F1: the caption that goes with the picture is part of what the agent saw; a locked one stays behind.
         const caption = board.objects.find((o): o is TextRecord => o.type === 'text' && o.captionOf === rec.id)
         if (!caption) item.sawCaption = null
@@ -469,7 +471,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
     }
     case 'caption': {
       const { rec } = lookupRef(r, raw.image, 'image')
-      if (isFrameRecord(rec) || rec.type !== 'image') return refuse(`${nameIt(r, rec)} is not an image.`)
+      if (isFrameRecord(rec) || rec.type === 'text') return refuse(`${nameIt(r, rec)} is not an image.`)
       if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
       const caption = board.objects.find((o): o is TextRecord => o.type === 'text' && o.captionOf === rec.id)
       if (caption?.locked) refuse(`${nameIt(r, rec)}'s caption is locked.`)
@@ -868,7 +870,7 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
       if (v.sawCaption === null) sawCaption = null
       else if (v.sawCaption !== undefined) {
         const cap = parseRecordSnapshot(v.sawCaption)
-        if (!cap || cap.type !== 'text' || cap.captionOf !== v.item || saw.type !== 'image') return null
+        if (!cap || cap.type !== 'text' || cap.captionOf !== v.item || saw.type === 'text') return null
         sawCaption = cap
       }
       return {

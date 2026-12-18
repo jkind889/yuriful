@@ -7,6 +7,8 @@ import { captionWillDetach } from '../model/feedback.ts'
 import { storedSnapSide } from '../model/captionSnap.ts'
 import {
   DEFAULT_VIEWPORT,
+  isMediaRecord,
+  type MediaRecord,
   MIN_FONT_SIZE,
   clamp,
   normalizeFrameName,
@@ -66,8 +68,8 @@ import type { RichField } from '../model/textDoc.ts'
 import { paperPad } from '../model/paper.ts'
 import { canReorderLayered, reorderLayered } from '../model/layers.ts'
 import type { LayerDropSide, LayerOp } from '../model/layers.ts'
-import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
-import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImagePin, ImageRecord, ObjectRecord, SaveState, Scene, TextRecord, Viewport } from '../model/types.ts'
+import { DEFAULT_TITLE, DOC_VERSION, VIDEO_IDB_MAX_BYTES, VIDEO_VAULT_MAX_BYTES } from '../model/types.ts'
+import type { BoardDoc, FontId, FrameEdge, FrameRecord, FrameWireRecord, ImagePin, ImageRecord, ObjectRecord, SaveState, Scene, StoredAsset, TextRecord, Viewport } from '../model/types.ts'
 import type { SizeMeasure } from '../model/sizes.ts'
 import { stampItemCodes } from '../model/itemCodes.ts'
 import type { CanvasPrefs } from '../model/prefs.ts'
@@ -86,6 +88,11 @@ import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
 import { isConfirmKey, isEditableTarget, isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { ShortcutAction } from '../input/shortcuts.ts'
+import type { ProbedVideo } from './videoMedia.ts'
+import { capturePosterAt, frameAsset, isSupportedMediaFile, isVideoFile, probeAndExtractVideo } from './videoMedia.ts'
+import './video.css'
+import { VideoDecoderPool } from './videoPool.ts'
+import type { VideoPlaybackSnapshot } from './videoPool.ts'
 import { AssetCache, isImageFile, readImageFile } from './assets.ts'
 import { BOARD_CLIPBOARD_TYPE, decodeBoardClipboard, encodeBoardClipboard } from './boardClipboard.ts'
 import { CROP_HIT_TOLERANCE, cropCursor, cropOverlay, drawCropOverlay } from './cropLayer.ts'
@@ -127,6 +134,11 @@ import {
   imageSizeOf,
   isFrame,
   isImage,
+  isMedia,
+  isVideo,
+  setVideoData,
+  videoDataOf,
+  type VideoData,
   isLocked,
   isTile,
   itemColumnOf,
@@ -181,6 +193,7 @@ export interface ProposalVersion {
 }
 
 export type Tool = 'select' | 'hand' | 'text' | 'frame' | 'wire'
+export type { VideoPlaybackSnapshot } from './videoPool.ts'
 export type { LayerItem } from './layerList.ts'
 
 export interface WireInfo {
@@ -202,8 +215,40 @@ export interface FrameWireSummary {
   arrow: boolean
 }
 
+export interface VideoSelectionInfo {
+  id: string
+  assetId: string
+  name: string
+  durationSec?: number
+  sourceWidth?: number
+  sourceHeight?: number
+  loop: boolean
+  muted: boolean
+  trimStartSec?: number
+  trimEndSec?: number
+  posterTimeSec?: number
+  hasPoster: boolean
+}
+
+export interface VideoOverlayBox {
+  kind?: 'video' | 'animated'
+  id: string
+  left: number
+  top: number
+  width: number
+  height: number
+  durationSec?: number
+  trimStartSec?: number
+  trimEndSec?: number
+  label?: string
+  playing?: boolean
+  locked: boolean
+}
+
 export interface SelectionInfo {
-  kind: 'image' | 'text' | 'frame' | 'wire' | 'multiple'
+  video?: VideoSelectionInfo
+  animatedImage?: { id: string; playing: boolean; label: string }
+  kind: 'image' | 'video' | 'text' | 'frame' | 'wire' | 'multiple'
   count: number
   /** Only for a single text object. */
   fontSize: number | null
@@ -348,6 +393,7 @@ export interface EditorState {
   cropping: boolean
   /** A pointer gesture on the canvas is held or being settled: commands and decisions wait (A22, A39). */
   gesturing: boolean
+  videoOverlay: VideoOverlayBox | null
   selection: SelectionInfo | null
   viewport: Viewport
   canvasSize: Size
@@ -506,6 +552,7 @@ interface ReplaceJob {
 
 /** How the editor is built: `measurer` sizes text cards (tests inject one; jsdom lays nothing out). */
 export interface EditorOptions {
+  probeVideo?: (file: File) => Promise<ProbedVideo>
   measurer?: CardMeasurer
   /**
    * The rich text fields this build edits (default `EDITABLE_RICH_FIELDS`, every one). A test passes a
@@ -549,12 +596,12 @@ function countLines(text: string): number {
 }
 
 /**
- * Extracts supported image files from a native paste event without duplicating files when
+ * Extracts supported media files from a native paste event without duplicating files when
  * browsers expose the same file(s) in both `clipboardData.files` and `clipboardData.items`.
  */
-function clipboardImageFiles(data: DataTransfer): File[] {
+function clipboardMediaFiles(data: DataTransfer): File[] {
   if (data.files?.length) {
-    const fromFiles = Array.from(data.files).filter(isImageFile)
+    const fromFiles = Array.from(data.files).filter(isSupportedMediaFile)
     if (fromFiles.length > 0) return fromFiles
   }
   const fromItems: File[] = []
@@ -563,7 +610,7 @@ function clipboardImageFiles(data: DataTransfer): File[] {
       const item = data.items[i]
       if (item?.kind !== 'file') continue
       const file = item.getAsFile()
-      if (file && isImageFile(file)) fromItems.push(file)
+      if (file && isSupportedMediaFile(file)) fromItems.push(file)
     }
   }
   return fromItems
@@ -621,7 +668,7 @@ const reachesOf = (standing: ReadonlyMap<string, Standing> | undefined): Readonl
   new Map([...(standing ?? new Map<string, Standing>()).values()].map((s) => [s.frameId, s.reach]))
 
 interface StagedImport {
-  records: ImageRecord[]
+  records: MediaRecord[]
   fromPaste: boolean
   selectionEpoch: number
   /** Where the files arrived, in scene coordinates, when they arrived at a point (rule Y43). */
@@ -739,6 +786,16 @@ export class Editor {
   private selectedWireId: string | null = null
   private hoveredWireId: string | null = null
   private hoveredPort: { frameId: string; edge: FrameEdge } | null = null
+  private readonly videoPool = new VideoDecoderPool()
+  private readonly probeVideo: NonNullable<EditorOptions['probeVideo']>
+  private readonly videoLifetime = new AbortController()
+  private hoveredVideo: string | null = null
+  private overVideoOverlay = false
+  private videoLeaveTimer?: ReturnType<typeof setTimeout>
+
+  /** Agent-only keyframes may be present but undecodable. Preserve their original bytes for undo and paste. */
+  private readonly storedKeyframes = new Map<string, StoredAsset>()
+
   /** With the Wire tool, the card the pointer is on, which shows its connector ports (X3). */
   private hoveredCardId: string | null = null
   /** A primary press on empty canvas over a wire: selects it on release if it did not become a drag/marquee. */
@@ -763,6 +820,7 @@ export class Editor {
   ) {
     this.editableRichFields = options.editableRichFields
     this.place = options.place
+    this.probeVideo = options.probeVideo ?? ((file) => probeAndExtractVideo(file, file.name || 'video.mp4', { signal: this.videoLifetime.signal }))
     this.canvasEl = document.createElement('canvas')
     host.appendChild(this.canvasEl)
     const { width, height } = host.getBoundingClientRect()
@@ -791,11 +849,15 @@ export class Editor {
     // before the editor reacts.
     this.scene = new DomScene(this.canvas, host, this.assets, {
       measurer: options.measurer,
+      videoPool: this.videoPool,
       gestureActive: () => this.gesture !== null,
       // Rule Y31: cards laid out again (a late font load) arrange the layout frames again, after the layer has finished.
       cardsLaidOut: () => queueMicrotask(() => this.rearrangeLaidOut()),
       // Rule L5: a card of a frame that keeps it arranged wraps as a drawn box (never stored).
       inLayout: (obj) => this.inArrangedFrame(obj),
+      onAnimatedReady: () => {
+        if (!this.disposed) this.setState({ selection: this.computeSelection() })
+      },
     })
     const textHost: TextHost = {
       canvas: this.canvas,
@@ -843,7 +905,7 @@ export class Editor {
       placeCaption: (caption, image) => {
         const rec = toRecord(caption)
         const parent = toRecord(image)
-        if (rec?.type === 'text' && parent?.type === 'image') this.positionCaption(caption, image, rec, parent)
+        if (rec?.type === 'text' && parent && isMediaRecord(parent)) this.positionCaption(caption, image, rec, parent)
       },
       isBlank: (obj) => this.text.isBlank(obj),
       isEdited: (obj) => this.text.editedTarget() === obj,
@@ -866,6 +928,7 @@ export class Editor {
       editingText: false,
       cropping: false,
       gesturing: false,
+      videoOverlay: null,
       selection: null,
       viewport: { ...DEFAULT_VIEWPORT },
       canvasSize,
@@ -896,7 +959,7 @@ export class Editor {
         // Rule L7: frame pictures are drawn later, never as part of the save.
         this.previews?.stored(doc, token.kind === 'rev' ? token.rev : '')
       },
-      bytes: (id) => this.assets.bytes(id),
+      bytes: (id) => this.assetBytes(id),
       onConflict: (message) => this.enterReadOnly(message, true),
       onStatus: (save) => {
         const failedNow = save.kind === 'error' && this.state.save.kind !== 'error'
@@ -945,6 +1008,9 @@ export class Editor {
   private setState(patch: Partial<EditorState>) {
     if (this.disposed) return
     this.state = { ...this.state, ...patch }
+    if (this.hoveredVideo || this.state.selection?.video || this.state.videoOverlay) {
+      this.state.videoOverlay = this.videoOverlayBox()
+    }
     for (const l of this.listeners) l()
   }
 
@@ -983,9 +1049,47 @@ export class Editor {
     await this.openBoard(open)
   }
 
+  private assetBytes(id: string) {
+    return this.assets.bytes(id) ?? this.storedKeyframes.get(id)
+  }
+
+  // Hydration verifies the presence of agent keyframes without decoding them. Take them from
+  // that very same read, so copies and later saves have the originals even after storage pruning.
+  private async hydrateForEditing() {
+    const store: BoardStore = {
+      load: async () => {
+        const loaded = await this.store.load()
+        if (!loaded || this.disposed) return loaded
+        for (const rec of loaded.doc.objects) {
+          if (rec.type !== 'video') continue
+          for (const id of rec.keyframeAssetIds ?? []) {
+            const asset = loaded.assets.get(id)
+            if (asset) this.storedKeyframes.set(id, asset)
+          }
+        }
+        return loaded
+      },
+      save: this.store.save.bind(this.store),
+      pruneAssets: this.store.pruneAssets.bind(this.store),
+    }
+    const outcome = await hydrateBoard(store, (asset) => this.assets.decode(asset), this.editableRichFields, this.place)
+    if (outcome.kind === 'restored') {
+      for (const [id, asset] of this.storedKeyframes) {
+        if (this.disposed) break
+        try {
+          await this.assets.load(asset)
+          this.storedKeyframes.delete(id)
+        } catch {
+          // A keyframe is never needed to show a card. Its bytes stay available to the saver.
+        }
+      }
+    }
+    return outcome
+  }
+
   /** Shows the board `open` says: at the start, and again once the offered copy is in the folder (2f). */
   private async openBoard(open: BoardOpening): Promise<void> {
-    const outcome = open.kind === 'blocked' ? open : await hydrateBoard(this.store, (asset) => this.assets.load(asset), this.editableRichFields, this.place)
+    const outcome = open.kind === 'blocked' ? open : await this.hydrateForEditing()
     if (this.disposed) return
 
     switch (outcome.kind) {
@@ -999,7 +1103,7 @@ export class Editor {
           // exposing the editable canvas, so an older v3-capped build at the same origin cannot
           // strip wires before the user's next save. Never mutates or loses data on failure.
           try {
-            token = await this.store.save(outcome.doc, token, (id) => this.assets.bytes(id))
+            token = await this.store.save(outcome.doc, token, (id) => this.assetBytes(id))
           } catch (e) {
             if (this.disposed) return
             this.showStoredBoard(outcome.doc)
@@ -1175,6 +1279,10 @@ export class Editor {
     this.pending?.dispose()
     this.pendingLayer?.dispose()
     this.noteBadges.dispose()
+    clearTimeout(this.videoLeaveTimer)
+    this.videoLifetime.abort()
+    this.storedKeyframes.clear()
+    this.videoPool.dispose()
     this.scene.dispose()
     this.assets.dispose()
     void this.canvas.dispose()
@@ -1232,13 +1340,19 @@ export class Editor {
    */
   private sizeMeasure(next: BoardDoc): SizeMeasure {
     const texts = new Map<string, TextRecord>()
-    for (const o of next.objects) if (o.type === 'text') texts.set(o.id, o)
+    const videos = new Map<string, Size>()
+    for (const o of next.objects) {
+      if (o.type === 'text') texts.set(o.id, o)
+      if (o.type === 'video' && o.sourceWidth && o.sourceHeight) videos.set(o.assetId, { width: o.sourceWidth, height: o.sourceHeight })
+    }
     return {
       textHeight: (id) => {
         const rec = texts.get(id)
         return rec && !this.disposed ? this.scene.drawnHeightOf(rec) : null
       },
       imageSize: (assetId) => {
+        const video = videos.get(assetId)
+        if (video) return video
         const el = this.disposed ? undefined : this.assets.get(assetId)
         // As the scene layer sizes the picture it draws (`renderImage`).
         const width = (el?.naturalWidth || el?.width) ?? 0
@@ -1319,7 +1433,7 @@ export class Editor {
   private foldLeftTiles(): boolean {
     const objects = this.canvas.getObjects()
     const rows = new Set(objects.flatMap((o) => (isFrame(o) && arrangedLayoutOf(o) === 'rows' ? [idOf(o)] : [])))
-    const images = new Map(objects.flatMap((o) => (isImage(o) ? [[idOf(o), o] as const] : [])))
+    const images = new Map(objects.flatMap((o) => (isMedia(o) ? [[idOf(o), o] as const] : [])))
     const left = objects.filter((o) => {
       if (!isTile(o)) return false
       const picture = captionOf(o) !== undefined ? images.get(captionOf(o)) : undefined
@@ -1833,7 +1947,7 @@ export class Editor {
     const objects = this.canvas.getObjects()
     const captions = objects.filter((o) => this.text.isText(o) && captionOf(o) !== undefined)
     if (captions.length === 0) return
-    const images = new Map(objects.filter(isImage).map((image) => [idOf(image), image]))
+    const images = new Map(objects.filter(isMedia).map((image) => [idOf(image), image]))
     const recorded = editedCaption ? undefined : new Map(this.history.current.objects.map((record) => [record.id, record]))
     // Rule Y49, point 4: whether a picture was in a layout frame in the step recorded; a caption whose
     // picture went in or out (layout turned on or off changes no record of the pair) is placed again.
@@ -1853,7 +1967,7 @@ export class Editor {
       if (editedCaption && editedCaption !== caption) continue
       const rec = toRecord(caption)
       const parent = toRecord(image)
-      if (rec?.type !== 'text' || parent?.type !== 'image') continue
+      if (rec?.type !== 'text' || !parent || !isMediaRecord(parent)) continue
       // A newly attached caption differs by its attachment fields, or has no prior record.
       if (recorded && valuesEqual(rec, recorded.get(rec.id)) && valuesEqual(parent, recorded.get(parent.id)) && wasArranged(recorded.get(parent.id)) === this.inArrangedFrame(image)) continue
       if (this.positionCaption(caption, image, rec, parent)) {
@@ -1865,7 +1979,7 @@ export class Editor {
     if (changed) this.canvas.requestRenderAll()
   }
 
-  private positionCaption(caption: FabricObject, image: FabricObject, rec: TextRecord, parent: ImageRecord): boolean {
+  private positionCaption(caption: FabricObject, image: FabricObject, rec: TextRecord, parent: MediaRecord): boolean {
     const bounds = captionImageBounds(parent, imageSizeOf(image))
     const side = captionSideOf(caption)
     const scale = caption.getObjectScaling()
@@ -2073,7 +2187,7 @@ export class Editor {
     const locked = single !== undefined && isLocked(single)
     const layoutItems = this.layoutItems(objs)
     const bounds = layoutItems.length >= 3 ? this.layoutBounds(layoutItems) : []
-    const attached = isImage(single) ? this.captionFor(single) : this.text.isText(single) && captionOf(single) ? single : undefined
+    const attached = isMedia(single) ? this.captionFor(single) : this.text.isText(single) && captionOf(single) ? single : undefined
     const canDetach = this.captionToDetach(objs) !== undefined
     const styledText = this.detachedTextWithBackground(single)
     const styled = attached ?? styledText
@@ -2092,8 +2206,11 @@ export class Editor {
         return []
       })
     }
+    const animatedImage = isImage(single) && this.isAnimatedObject(single) ? this.animatedImageInfo(single) : undefined
     return {
-      kind: objs.length > 1 ? 'multiple' : frame ? 'frame' : this.text.isText(single) ? 'text' : 'image',
+      kind: objs.length > 1 ? 'multiple' : frame ? 'frame' : this.text.isText(single) ? 'text' : isVideo(single) ? 'video' : 'image',
+      ...(isVideo(single) && { video: this.videoInfo(single) }),
+      ...(animatedImage && { animatedImage }),
       count: objs.length,
       fontSize: this.text.isText(single) ? Math.max(MIN_SELECTION_FONT, Math.round(this.text.fontSizeOf(single) * 10) / 10) : null,
       frameName: frame ? (frameNameOf(frame) ?? '') : null,
@@ -2109,8 +2226,8 @@ export class Editor {
       layout: layoutItems.length < 2 || this.holdsLayoutCard(objs) ? null : { spaceX: layoutOffsets(bounds, 'space-x') !== null, spaceY: layoutOffsets(bounds, 'space-y') !== null },
       image: isImage(single) ? this.imageInfo(single, locked) : null,
       caption: {
-        edit: isImage(single) ? (attached ? 'edit' : 'add') : null,
-        canEdit: isImage(single) && !locked && !(attached && isLocked(attached)),
+        edit: isMedia(single) ? (attached ? 'edit' : 'add') : null,
+        canEdit: isMedia(single) && !locked && !(attached && isLocked(attached)),
         attached: attached !== undefined,
         canDetach,
         canMake: this.captionPair(objs) !== undefined,
@@ -2137,7 +2254,7 @@ export class Editor {
     if (isFrame(o)) return frameNameOf(o) ?? ''
     const rec = toRecord(o)
     if (!rec) return undefined
-    if (rec.type !== 'image') return cardNameOf(rec)
+    if (!isMediaRecord(rec)) return cardNameOf(rec)
     const caption = this.captionFor(o)
     const words = caption ? toRecord(caption) : undefined
     return cardNameOf(rec, words?.type === 'text' && !isBlankTextDoc(words) ? cardNameOf(words) : undefined)
@@ -2151,6 +2268,197 @@ export class Editor {
       if (id) names.set(id, frameNameOf(o) ?? '')
     }
     return names
+  }
+
+  // ---- video playback and poster editing ---------------------------------------------------------
+
+  private videoInteractionBlocked() {
+    return !this.live || this.busy || !!this.pan || this.state.handActive || this.state.editingText || this.state.cropping
+  }
+
+  private isAnimatedObject(obj: FabricObject | null | undefined): obj is FabricObject {
+    if (!isImage(obj)) return false
+    const rec = toRecord(obj)
+    return rec?.type === 'image' && this.scene.isAnimatedAsset(rec.assetId)
+  }
+
+  private animatedImageInfo(obj: FabricObject): SelectionInfo['animatedImage'] {
+    const id = idOf(obj)
+    const rec = toRecord(obj)
+    if (!id || rec?.type !== 'image' || !this.scene.isAnimatedAsset(rec.assetId)) return undefined
+    return { id, playing: this.scene.isAnimatedPlaying(id), label: this.scene.animatedLabel(rec.assetId) }
+  }
+
+  private isPlayableObject(obj: FabricObject | null | undefined): obj is FabricObject {
+    return isVideo(obj) || this.isAnimatedObject(obj)
+  }
+
+  private videoOverlayBox(): VideoOverlayBox | null {
+    if (this.videoInteractionBlocked()) {
+      this.dropVideoHover()
+      return null
+    }
+    const hovered = this.hoveredVideo ? this.objectById(this.hoveredVideo) : undefined
+    if (this.hoveredVideo && !this.isPlayableObject(hovered)) this.dropVideoHover()
+    const obj = hovered ?? this.canvas.getActiveObject()
+    if (!this.isPlayableObject(obj)) return null
+    const animated = !isVideo(obj)
+    const box = this.cardOutline(obj)
+    const view = this.state.canvasSize
+    const host = this.host.getBoundingClientRect()
+    let bottomLimit = view.height
+    const toolbar = document.querySelector('.floating.toolbar')
+    if (toolbar && !toolbar.closest('.float-panel')) {
+      const r = toolbar.getBoundingClientRect()
+      if (r.width > r.height && r.height > 0 && r.left < host.left + box.left + box.width && r.right > host.left + box.left) {
+        bottomLimit = Math.min(bottomLimit, Math.max(0, r.top - host.top))
+      }
+    }
+    const left = Math.max(0, box.left)
+    const right = Math.min(view.width, box.left + box.width)
+    const top = Math.max(0, box.top)
+    const bottom = Math.min(bottomLimit, box.top + box.height)
+    const width = right - left
+    const height = bottom - top
+    if (width < (animated ? 56 : 90) || height < 44) return null
+    if (animated) {
+      const id = idOf(obj)!
+      const rec = toRecord(obj)
+      const label = rec?.type === 'image' ? this.scene.animatedLabel(rec.assetId) : 'GIF'
+      return { kind: 'animated', id, left, top, width, height, label, playing: this.scene.isAnimatedPlaying(id), locked: isLocked(obj) }
+    }
+    const { durationSec, trimStartSec, trimEndSec } = videoDataOf(obj)!
+    return { kind: 'video', id: idOf(obj)!, left, top, width, height, durationSec, trimStartSec, trimEndSec, locked: isLocked(obj) }
+  }
+
+  private dropVideoHover() {
+    clearTimeout(this.videoLeaveTimer)
+    this.videoLeaveTimer = undefined
+    this.overVideoOverlay = false
+    this.hoveredVideo = null
+    this.videoPool.setHover(null)
+  }
+
+  private clearVideoHover() {
+    this.dropVideoHover()
+    if (this.state.videoOverlay) this.setState({})
+  }
+
+  // Give the pointer time to cross from Fabric to the scrub bar, which lives outside its canvas.
+  private leaveVideo() {
+    if (!this.hoveredVideo || this.overVideoOverlay || this.videoLeaveTimer !== undefined) return
+    this.videoLeaveTimer = setTimeout(() => this.clearVideoHover(), 120)
+  }
+
+  setVideoHover(id: string | null): void {
+    if (this.disposed || (id === null && this.overVideoOverlay)) return
+    clearTimeout(this.videoLeaveTimer)
+    this.videoLeaveTimer = undefined
+    if (id === this.hoveredVideo) return
+    const obj = id ? this.objectById(id) : undefined
+    if (id && (this.videoInteractionBlocked() || !this.isPlayableObject(obj))) return
+    this.hoveredVideo = id
+    this.videoPool.setHover(isVideo(obj) ? id : null)
+    this.setState({})
+  }
+
+  setVideoOverlayHover(hovering: boolean): void {
+    this.overVideoOverlay = hovering
+    if (hovering) {
+      clearTimeout(this.videoLeaveTimer)
+      this.videoLeaveTimer = undefined
+    } else this.leaveVideo()
+  }
+
+  videoPlayback(id: string): VideoPlaybackSnapshot { return this.videoPool.snapshot(id) }
+  subscribeVideoPlayback(cb: () => void): () => void { return this.videoPool.subscribe(cb) }
+  toggleVideoPlay(id: string): void {
+    if (this.isAnimatedObject(this.objectById(id))) {
+      this.scene.toggleAnimatedPlay(id)
+      this.setState({ selection: this.computeSelection() })
+      return
+    }
+    this.videoPool.togglePlay(id)
+  }
+  toggleVideoMute(id: string): void { this.videoPool.toggleMute(id) }
+  seekVideo(id: string, sec: number): void { this.videoPool.seek(id, sec) }
+
+  private editableVideo(): FabricObject | undefined {
+    if (!this.editable || this.busy || this.crop || this.pan || this.state.editingText) return
+    const obj = this.canvas.getActiveObject()
+    return isVideo(obj) && !isLocked(obj) ? obj : undefined
+  }
+
+  private changeVideo(patch: Partial<VideoData>) {
+    const obj = this.editableVideo()
+    if (!obj) return
+    const data = videoDataOf(obj)!
+    setVideoData(obj, { ...data, ...patch })
+    if (valuesEqual(data, videoDataOf(obj))) return
+    this.scene.syncVideo(obj)
+    this.canvas.requestRenderAll()
+    this.commit()
+  }
+
+  setVideoLoop(loop: boolean): void {
+    this.changeVideo({ loop: loop ? undefined : false })
+  }
+
+  setVideoMuted(muted: boolean): void {
+    const obj = this.editableVideo()
+    if (!obj) return
+    this.changeVideo({ muted: muted ? undefined : false })
+    const id = idOf(obj)!
+    if (this.videoPlayback(id).muted !== muted) this.videoPool.toggleMute(id)
+  }
+
+  setVideoTrim(trim: { start?: number; end?: number } | null): void {
+    const data = videoDataOf(this.editableVideo())
+    if (!data) return
+    const duration = data.durationSec ?? Infinity
+    if (trim?.start !== undefined && !Number.isFinite(trim.start)) return
+    if (trim?.end !== undefined && !Number.isFinite(trim.end)) return
+    const start = Math.max(0, trim?.start ?? 0)
+    const end = Math.min(duration, trim?.end ?? duration)
+    if (start >= end) return
+    this.changeVideo({ trimStartSec: start || undefined, trimEndSec: end < duration ? end : undefined })
+  }
+
+  async captureVideoPoster(): Promise<boolean> {
+    const obj = this.editableVideo()
+    if (!obj) return false
+    const data = videoDataOf(obj)!
+    const src = this.assets.videoUrl(data.assetId)
+    if (!src) return false
+    const id = idOf(obj)!
+    const name = this.videoInfo(obj).name
+    const player = this.videoPool.videoElement(id)
+    const ready = player && player.readyState >= 2 && !player.seeking
+    const time = ready ? player.currentTime : Math.max(data.trimStartSec ?? 0, this.videoPlayback(id).currentTime)
+    const current = () => this.editableVideo() === obj && videoDataOf(obj) === data
+    try {
+      const poster = ready ? await frameAsset(player, name, 'poster', 1280)
+        : await capturePosterAt(src, name, time, this.videoLifetime.signal)
+      if (!current()) return false
+      await this.assets.load(poster)
+      if (!current()) return false
+      // Keep the card's original box even on an older board sized from a fallback poster.
+      this.changeVideo({ posterAssetId: poster.id, posterTimeSec: time, sourceWidth: obj.width, sourceHeight: obj.height })
+      return true
+    } catch {
+      if (current()) this.notify('error', `Could not capture a frame from ${name}.`)
+      return false
+    }
+  }
+
+  private videoInfo(obj: FabricObject): VideoSelectionInfo {
+    const data = videoDataOf(obj)!
+    const { assetId, durationSec, sourceWidth, sourceHeight, trimStartSec, trimEndSec, posterTimeSec } = data
+    return {
+      id: idOf(obj)!, assetId, name: this.assets.bytes(assetId)?.name.trim() || 'Video',
+      durationSec, sourceWidth, sourceHeight, trimStartSec, trimEndSec, posterTimeSec,
+      loop: data.loop !== false, muted: data.muted !== false, hasPoster: !!data.posterAssetId,
+    }
   }
 
   private imageInfo(img: FabricObject, locked: boolean): SelectionInfo['image'] {
@@ -2306,7 +2614,7 @@ export class Editor {
         if (span) {
           g.span = span
           const report: TransformActionHandler = () => true
-          transform.actionHandler = controlsUtils.wrapWithFireEvent(isImage(target) ? 'scaling' : 'resizing', report)
+          transform.actionHandler = controlsUtils.wrapWithFireEvent(isMedia(target) ? 'scaling' : 'resizing', report)
         }
       }
       this.gesture = g
@@ -2338,11 +2646,11 @@ export class Editor {
     })
     const previewResize = (event: { e: Event; transform: Transform }) => {
       const image = event.transform.target
-      if (this.gesture?.transform === event.transform && isImage(image) && !this.gesture.span) {
+      if (this.gesture?.transform === event.transform && isMedia(image) && !this.gesture.span) {
         const caption = this.captionFor(image)
         const record = caption && toRecord(caption)
         const parent = toRecord(image)
-        if (caption && record?.type === 'text' && record.captionPosition !== undefined && parent?.type === 'image') {
+        if (caption && record?.type === 'text' && record.captionPosition !== undefined && parent && isMediaRecord(parent)) {
           this.positionCaption(caption, image, record, parent)
         }
       }
@@ -2385,7 +2693,10 @@ export class Editor {
         }
       }
     })
+    c.on('mouse:out', () => this.leaveVideo())
     c.on('mouse:move', (opt) => {
+      if (this.isPlayableObject(opt.target) && !this.primaryDown && !opt.transform) this.setVideoHover(idOf(opt.target) ?? null)
+      else this.leaveVideo()
       const g = this.gesture
       if (g?.kind === 'transform' && g.transform?.action === 'drag') {
         this.feedback.edgePan.update(opt.e, this.getPrefs().feedback)
@@ -2740,7 +3051,7 @@ export class Editor {
     for (const obj of objects) {
       const id = idOf(obj)
       const owner = ownerOf(obj)
-      if (id && isImage(obj) && (moved.direct.has(id) || (owner && moved.frames.has(owner)))) moved.images.add(id)
+      if (id && isMedia(obj) && (moved.direct.has(id) || (owner && moved.frames.has(owner)))) moved.images.add(id)
     }
     const followers: Carry['followers'] = []
     for (const obj of objects) {
@@ -2960,6 +3271,7 @@ export class Editor {
   }
 
   private dropStagedImports() {
+    const noun = this.stagedImports.some((batch) => batch.records.some((r) => r.type === 'video')) ? 'file' : 'image'
     const dropped = this.stagedImports.reduce((n, batch) => n + batch.records.length, 0)
     this.stagedImports = []
     const replacements = this.stagedReplacements.length
@@ -2967,10 +3279,10 @@ export class Editor {
     // One notice slot: both facts go in one message.
     const why = 'because the board became read-only.'
     if (dropped > 0 && replacements > 0) {
-      const images = (n: number) => `${n} image${n === 1 ? '' : 's'}`
-      this.notify('error', `${images(dropped)} ${dropped === 1 ? 'was' : 'were'} not added and ${images(replacements)} ${replacements === 1 ? 'was' : 'were'} not replaced ${why}`)
+      const images = (n: number, kind = 'image') => `${n} ${kind}${n === 1 ? '' : 's'}`
+      this.notify('error', `${images(dropped, noun)} ${dropped === 1 ? 'was' : 'were'} not added and ${images(replacements)} ${replacements === 1 ? 'was' : 'were'} not replaced ${why}`)
     } else if (dropped > 0) {
-      this.notify('error', `${dropped} image${dropped === 1 ? ' was' : 's were'} not added ${why}`)
+      this.notify('error', `${dropped} ${noun}${dropped === 1 ? ' was' : 's were'} not added ${why}`)
     } else if (replacements > 0) {
       this.notify('error', `${replacements === 1 ? 'An image was' : `${replacements} images were`} not replaced ${why}`)
     }
@@ -3233,6 +3545,7 @@ export class Editor {
       }
     }
     const onBlur = () => {
+      this.clearVideoHover()
       this.editLinkPress = null
       if (this.spaceHeld) {
         this.spaceHeld = false
@@ -3247,6 +3560,8 @@ export class Editor {
     }
     const onHide = () => {
       if (document.visibilityState !== 'hidden') return
+      this.clearVideoHover()
+      this.videoPool.pauseAll()
       settleFocusedField() // rule L1: a title or name being typed is taken first, so the save below carries it
       this.feedback.edgePan.pause()
       this.autosaver.hide() // rule 36: a vault's closing save leaves from here, at once
@@ -3436,9 +3751,11 @@ export class Editor {
       window.removeEventListener('mousemove', move)
       this.canvas.upperCanvasEl.style.cursor = ''
       this.pan = null
+      if (this.state.selection?.video) this.setState({})
     }
     window.addEventListener('mousemove', move)
     this.pan = { button: start.button, end }
+    if (this.state.videoOverlay || this.hoveredVideo) this.setState({})
   }
 
   handleKeyDown(e: KeyboardEvent) {
@@ -3999,7 +4316,7 @@ export class Editor {
   private captionImage(): FabricObject | undefined {
     if (!this.editable || this.busy || this.crop || this.pan) return
     const image = this.canvas.getActiveObject()
-    if (!isImage(image) || isLocked(image)) return
+    if (!isMedia(image) || isLocked(image)) return
     const caption = this.captionFor(image)
     if (!caption || !isLocked(caption)) return image
   }
@@ -4009,7 +4326,7 @@ export class Editor {
     if (!image) return
     const imageId = idOf(image)
     const rec = toRecord(image)
-    if (!imageId || rec?.type !== 'image') return
+    if (!imageId || !rec || !isMediaRecord(rec)) return
     if (this.state.tool !== 'select') this.switchTool('select')
     let caption = this.captionFor(image)
     if (!caption) {
@@ -4033,12 +4350,12 @@ export class Editor {
     if (objects.length !== 1) return
     const selected = objects[0]!
     if (isLocked(selected)) return
-    const caption = isImage(selected) ? this.captionFor(selected) : this.text.isText(selected) ? selected : undefined
+    const caption = isMedia(selected) ? this.captionFor(selected) : this.text.isText(selected) ? selected : undefined
     if (!caption || isLocked(caption)) return
     const imageId = captionOf(caption)
     if (!imageId) return
     const image = this.canvas.getObjects().find((o) => idOf(o) === imageId)
-    if (isImage(image) && !isLocked(image)) return caption
+    if (isMedia(image) && !isLocked(image)) return caption
   }
 
   detachCaption() {
@@ -4073,7 +4390,7 @@ export class Editor {
 
   private captionPair(objects: readonly FabricObject[]): { image: FabricObject; text: FabricObject } | undefined {
     if (objects.length !== 2) return
-    const image = objects.find(isImage)
+    const image = objects.find(isMedia)
     const text = objects.find((o) => this.text.isText(o))
     if (!image || !text || isLocked(image) || isLocked(text) || captionOf(text) || this.captionFor(image) || this.text.isBlank(text)) return
     return { image, text }
@@ -4088,7 +4405,7 @@ export class Editor {
     const imageId = idOf(image)
     const rec = toRecord(text)
     const parent = toRecord(image)
-    if (!imageId || rec?.type !== 'text' || parent?.type !== 'image') return
+    if (!imageId || rec?.type !== 'text' || !parent || !isMediaRecord(parent)) return
     const width = captionPlacement(captionImageBounds(parent, imageSizeOf(image)), undefined, { ...rec, height: text.height }).width
     // A text made with a click has legacy word wrapping. Rebuild it as a drawn box in its
     // existing stack slot, retaining its id and all its formatting and drawn height.
@@ -4171,7 +4488,7 @@ export class Editor {
   }
 
   /**
-   * Decodes the files into image records without touching the canvas, then adds them:
+   * Decodes the files into media records without touching the canvas, then adds them:
    * at once when the board is at rest, otherwise as soon as the gesture in progress
    * (or, for a clipboard paste, a newer text edit or crop) has settled. `at` is in
    * client (screen) coordinates, e.g. a drop or paste position.
@@ -4187,10 +4504,11 @@ export class Editor {
       // While the offered copy runs (rule O5) an image dropped on the board is not added, and nothing is said.
       return
     }
-    const images = files.filter(isImageFile)
-    const skipped = files.length - images.length
+    const media = files.filter(isSupportedMediaFile)
+    const skipped = files.length - media.length
     const failed: string[] = []
-    const prepared: ImageRecord[] = []
+    const problems: string[] = []
+    const prepared: MediaRecord[] = []
     const rect = this.host.getBoundingClientRect()
     const zoom = this.getViewport().zoom
     const center = at ? screenToScene(this.getViewport(), { x: at.clientX - rect.left, y: at.clientY - rect.top }) : this.viewCenterScene()
@@ -4198,14 +4516,46 @@ export class Editor {
     const fromPaste = opts.fromPaste === true
     const selectionEpoch = opts.selectionEpoch ?? this.selectionEpoch
 
-    for (const file of images) {
+    for (const file of media) {
+      if (this.disposed) return
+      const offset = prepared.length * (24 / zoom)
+      if (isVideoFile(file)) {
+        const name = file.name || 'video.mp4'
+        const browser = this.place === undefined
+        if (file.size > (browser ? VIDEO_IDB_MAX_BYTES : VIDEO_VAULT_MAX_BYTES)) {
+          problems.push(browser ? `${name} is larger than 50 MB (open a local folder for videos up to 250 MB)` : `${name} is larger than 250 MB`)
+          continue
+        }
+        this.pendingImageDecodes++
+        try {
+          const { sourceWidth, sourceHeight, durationSec, poster, posterTimeSec, keyframes } = await this.probeVideo(file)
+          if (this.disposed) return
+          const assetId = newId()
+          const type = file.type.split(';')[0]?.trim().toLowerCase() || (/\.webm$/i.test(name) ? 'video/webm' : 'video/mp4')
+          await Promise.all([poster, ...keyframes].map((asset) => this.assets.load(asset)))
+          await this.assets.loadVideo({ id: assetId, name, type, bytes: new ArrayBuffer(0), blob: file })
+          const scale = fitImageScale(sourceWidth, sourceHeight, maxSide)
+          prepared.push({
+            id: newId(), type: 'video', assetId, angle: 0, sourceWidth, sourceHeight,
+            ...(durationSec && { durationSec }), posterAssetId: poster.id, posterTimeSec,
+            keyframeAssetIds: keyframes.map((asset) => asset.id),
+            scaleX: scale, scaleY: scale,
+            left: center.x - (sourceWidth * scale) / 2 + offset,
+            top: center.y - (sourceHeight * scale) / 2 + offset,
+          })
+        } catch {
+          problems.push(`could not read ${name} (unsupported video codec or unreadable file)`)
+        } finally {
+          this.pendingImageDecodes--
+        }
+        continue
+      }
       try {
         const { asset, el } = await this.decodeImageFile(file)
         if (this.disposed) return
         // Rule 12a: a pasted image the browser calls `image.png` has no name of its own; it is named where it lands.
         if (fromPaste && file.name === 'image.png') this.unnamedPastes.add(asset.id)
         const scale = fitImageScale(el.naturalWidth, el.naturalHeight, maxSide)
-        const offset = prepared.length * (24 / zoom)
         prepared.push({
           id: newId(),
           type: 'image',
@@ -4237,8 +4587,7 @@ export class Editor {
         })
       }
     }
-    const problems: string[] = []
-    if (skipped > 0) problems.push(`${skipped} file${skipped === 1 ? ' is' : 's are'} not an image`)
+    if (skipped > 0) problems.push(`${skipped} file${skipped === 1 ? ' is' : 's are'} not an image or supported video`)
     if (failed.length > 0) problems.push(`could not read ${failed.join(', ')}`)
     if (problems.length > 0) {
       const text = problems.join('; ')
@@ -4270,7 +4619,7 @@ export class Editor {
   }
 
   /** Adds one imported batch as its own history step. Never called from a Fabric callback. */
-  private applyImport(records: readonly ImageRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean; point?: Point } = {}) {
+  private applyImport(records: readonly MediaRecord[], opts: { fromPaste?: boolean; preserveSelection?: boolean; point?: Point } = {}) {
     if (!this.editable || this.busy) return
     if (opts.fromPaste) {
       if (this.isPasteEditBlocked()) return
@@ -4292,6 +4641,9 @@ export class Editor {
       if (owner !== undefined && standing.has(owner)) arrivals.set(owner, [...(arrivals.get(owner) ?? []), obj])
     }
     if (added.length === 0) return
+    // A playback command can follow import immediately, before Fabric's next render.
+    const video = added.find(isVideo)
+    if (video) this.scene.syncVideo(video)
     // Y43: dropped or pasted at a point, they go in at the place there; otherwise after the rest (M9).
     for (const [frameId, arrived] of arrivals) this.placeArrivals(frameId, arrived, standing.get(frameId)!, opts.point)
     if (!opts.preserveSelection) {
@@ -4306,7 +4658,10 @@ export class Editor {
 
   /** I1, I2. Check again after decoding. Never put a card onto a board that
    * closed, became read-only or started another gesture while we waited. */
-  async placeCapture(item: InboxItem, client: Point | undefined, fetchPicture: () => Promise<Blob>): Promise<string | null> {
+  async placeCapture(
+    item: InboxItem, client: Point | undefined, fetchPicture: () => Promise<Blob>,
+    fetchVideo?: () => Promise<Omit<ProbedVideo, 'posterTimeSec'>>,
+  ): Promise<string | null> {
     const unavailable = 'Finish the current edit and try again.'
     if (!this.canDecide()) return unavailable
     const rect = this.host.getBoundingClientRect()
@@ -4314,7 +4669,21 @@ export class Editor {
     const at = client ? screenToScene(viewport, { x: client.x - rect.left, y: client.y - rect.top }) : this.viewCenterScene()
     const id = captureCardId(item.id)
     const objects: ObjectRecord[] = []
-    if (item.image) {
+    if (item.video) {
+      if (!fetchVideo) return 'Could not open this video.'
+      const { asset, name, type } = item.video
+      const { sourceWidth, sourceHeight, durationSec, poster, keyframes } = await fetchVideo()
+      if (this.disposed || !this.canDecide()) return unavailable
+      await Promise.all([poster, ...keyframes].map(still => this.assets.load(still)))
+      await this.assets.loadVideo({
+        id: asset, name, type, bytes: new ArrayBuffer(0), url: '/api/inbox/video/' + encodeURIComponent(item.id),
+      })
+      const scale = fitImageScale(sourceWidth, sourceHeight, 480 / viewport.zoom)
+      objects.push({
+        id, type: 'video', assetId: asset, posterAssetId: poster.id, keyframeAssetIds: keyframes.map(k => k.id),
+        sourceWidth, sourceHeight, ...(durationSec && { durationSec }), angle: 0, scaleX: scale, scaleY: scale, left: 0, top: 0,
+      })
+    } else if (item.image) {
       const { asset, name } = item.image
       let el = this.assets.get(asset)
       if (!el) {
@@ -4335,7 +4704,7 @@ export class Editor {
     this.finishEditing()
     if (!this.canDecide()) return unavailable
     if (this.canvas.getObjects().some(o => idOf(o) === id)) return 'This capture is already on the board.'
-    const placed = item.image
+    const placed = objects.length
       ? this.addCopies({ scene: { frames: [], objects }, selected: new Set([id]) }, { at, pointed: true, capture: true })
       : this.pasteExternalText(item.text, at, item)
     return placed ? null : 'Could not place this capture. It is still in the inbox.'
@@ -4449,7 +4818,7 @@ export class Editor {
       const frames = new Set(objs.filter(isFrame).map(idOf))
       for (const o of this.canvas.getObjects()) if (!isLocked(o) && ownerOf(o) !== undefined && frames.has(ownerOf(o))) doomed.add(o)
     }
-    const deletedImages = new Set([...doomed].filter(isImage).map(idOf))
+    const deletedImages = new Set([...doomed].filter(isMedia).map(idOf))
     for (const o of this.canvas.getObjects()) {
       const parent = captionOf(o)
       if (parent === undefined || !deletedImages.has(parent)) continue
@@ -4471,6 +4840,7 @@ export class Editor {
     if (this.selectedWireId && !this.wires.some((w) => w.id === this.selectedWireId)) this.selectedWireId = null
     this.canvas.discardActiveObject()
     this.canvas.remove(...doomed)
+    for (const obj of doomed) if (isVideo(obj)) this.videoPool.release(idOf(obj)!)
     this.canvas.requestRenderAll()
     this.deleting = true
     try {
@@ -4513,7 +4883,7 @@ export class Editor {
 
   /** A picture or text (note cards included) a wire can join (X3): on the canvas, shown, with an id. */
   private isWireCard(o: FabricObject): boolean {
-    return !isFrame(o) && o.visible && (isImage(o) || this.text.isText(o)) && idOf(o) !== undefined
+    return !isFrame(o) && o.visible && (isMedia(o) || this.text.isText(o)) && idOf(o) !== undefined
   }
 
   /** A card's box in viewport pixels, from its scene-space corners, as a frame's outline is found. */
@@ -4553,7 +4923,7 @@ export class Editor {
     const o = this.canvas.getObjects().find((x) => idOf(x) === id)
     if (!o) return null
     if (isFrame(o)) return 'frame'
-    return (isImage(o) || this.text.isText(o)) && !this.text.isBlank(o) ? 'card' : null
+    return (isMedia(o) || this.text.isText(o)) && !this.text.isBlank(o) ? 'card' : null
   }
 
   private renderWires(ctx: CanvasRenderingContext2D) {
@@ -5321,7 +5691,7 @@ export class Editor {
     const frameIds = new Set(frames.map((rec) => rec.id))
     const taken = (rec: Scene['objects'][number]) => !(unlockedOnly && rec.locked)
     const chosen = (rec: Scene['objects'][number]) => taken(rec) && (selected.has(rec.id) || (rec.frameId !== undefined && frameIds.has(rec.frameId)))
-    const images = new Set(board.objects.filter((rec) => rec.type === 'image' && chosen(rec)).map((rec) => rec.id))
+    const images = new Set(board.objects.filter((rec) => isMediaRecord(rec) && chosen(rec)).map((rec) => rec.id))
     const objects = board.objects.filter((rec) => chosen(rec) || (taken(rec) && rec.type === 'text' && rec.captionOf !== undefined && images.has(rec.captionOf)))
     // A wire comes along when both its ends do: two copied frames, or two copied cards (X3).
     const wires = pruneWires(board.wires ?? [], frameIds, new Set(objects.map((rec) => rec.id)))
@@ -5358,11 +5728,19 @@ export class Editor {
       return copy
     })
     // A paste leaves out an image whose picture this session does not have (Duplicate's always does).
-    const sources = scene.objects.filter((rec) => rec.type !== 'image' || this.assets.get(rec.assetId) !== undefined)
+    const sources = scene.objects.filter((rec) => {
+      if (rec.type === 'video') {
+        return this.assets.videoUrl(rec.assetId) && (!rec.posterAssetId || this.assets.get(rec.posterAssetId)) &&
+          (rec.keyframeAssetIds ?? []).every((id) => this.assets.get(id) || this.storedKeyframes.has(id))
+      }
+      return rec.type === 'text' || this.assets.get(rec.assetId) !== undefined
+    })
     const boardFrames = new Set(board.frames.map((f) => f.id))
     const missing = scene.objects.length - sources.length
     // Said, not silent: a picture cut before a reload is gone from this device by the time it is pasted.
-    if (missing > 0) this.notify('error', `${missing === 1 ? 'An image was' : `${missing} images were`} not pasted: ${missing === 1 ? 'it is' : 'they are'} no longer on this board.`)
+    if (missing > 0 && scene.objects.some((rec) => rec.type === 'video' && !sources.includes(rec))) {
+      this.notify('error', `Could not paste ${missing} ${missing === 1 ? 'item' : 'items'}. The files are no longer on this board.`)
+    } else if (missing > 0) this.notify('error', `${missing === 1 ? 'An image was' : `${missing} images were`} not pasted: ${missing === 1 ? 'it is' : 'they are'} no longer on this board.`)
     const copies = new Map(sources.map((rec) => [rec.id, pasting && place.capture ? rec.id : newId()]))
     const content: FabricObject[] = []
     const selection: FabricObject[] = []
@@ -5613,12 +5991,12 @@ export class Editor {
       this.copyingNotes(() => this.addCopies(read, { at: this.pasteTargetPoint(), pointed: this.pointer !== null }))
       return
     }
-    const images = clipboardImageFiles(data)
-    if (images.length > 0) {
+    const media = clipboardMediaFiles(data)
+    if (media.length > 0) {
       e.preventDefault()
       if (this.keyRepeating) return
       const at = this.pointer ? { clientX: this.pointer.x, clientY: this.pointer.y } : undefined
-      void this.addImageFiles(images, at, { fromPaste: true, selectionEpoch: this.selectionEpoch })
+      void this.addImageFiles(media, at, { fromPaste: true, selectionEpoch: this.selectionEpoch })
       return
     }
     const plain = data.getData('text/plain')
@@ -5814,8 +6192,9 @@ export class Editor {
     for (const o of this.canvas.getObjects()) {
       if (isFrame(o) || textDataOf(o)) continue
       const rec = toRecord(o)
-      if (rec?.type !== 'image') continue
-      const src = this.assetPreviewSrc(rec.assetId)
+      if (!rec || !isMediaRecord(rec)) continue
+      const assetId = rec.type === 'video' ? rec.posterAssetId : rec.assetId
+      const src = assetId && this.assetPreviewSrc(assetId)
       if (src) out.set(rec.id, src)
     }
     return out
@@ -6082,7 +6461,7 @@ export class Editor {
     return this.canvas.getObjects().flatMap((obj) => {
       const id = idOf(obj)
       if (id === undefined || this.text.isBlank(obj)) return []
-      const kind: 'frame' | 'image' | 'text' = isFrame(obj) ? 'frame' : isImage(obj) ? 'image' : 'text'
+      const kind: 'frame' | 'image' | 'text' = isFrame(obj) ? 'frame' : isMedia(obj) ? 'image' : 'text'
       const code = this.codes.get(id)
       const name = kind === 'frame' ? frameNameOf(obj) : undefined
       return [{ id, kind, box: boxOf(sceneCorners(obj)), ...(code !== undefined && { code }), ...(name !== undefined && { name }) }]
@@ -6345,7 +6724,7 @@ export class Editor {
     const scene = this.history.current
     const sources = new Map<string, Size>()
     for (const o of scene.objects) {
-      const obj = o.type === 'image' ? this.objectById(o.id) : undefined
+      const obj = isMediaRecord(o) ? this.objectById(o.id) : undefined
       if (obj) sources.set(o.id, imageSizeOf(obj))
     }
     const sizes = [...sources].map(([id, s]) => `${id}:${s.width}x${s.height}`).join(',')
@@ -6353,7 +6732,7 @@ export class Editor {
     if (c && c.scene === scene && c.codes === this.codes.size && c.title === this.state.title && c.sizes === sizes) return { key: c, board: c.board }
     const stamped = stampItemCodes({ frames: scene.frames, objects: scene.objects }, this.codes)
     const objects = stamped.objects.map((o) => {
-      if (o.type === 'image') {
+      if (isMediaRecord(o)) {
         const s = sources.get(o.id)
         return s && s.width > 0 && s.height > 0 ? { ...o, sourceWidth: s.width, sourceHeight: s.height } : o
       }
@@ -6387,7 +6766,7 @@ export class Editor {
       },
       imageFiles: () => {
         const files = new Map<string, string | null>()
-        for (const o of this.history.current.objects) if (o.type === 'image') files.set(o.assetId, this.assets.bytes(o.assetId)?.name ?? null)
+        for (const o of this.history.current.objects) if (isMediaRecord(o)) files.set(o.assetId, this.assets.bytes(o.assetId)?.name ?? null)
         return files
       },
       hasImage: (id) => this.assets.get(id) !== undefined,

@@ -4,8 +4,10 @@ import { valuesEqual } from '../model/doc.ts'
 import { FABRIC_LINE_HEIGHT, FONT_SIZE_MULT, LINE_PITCH } from '../model/lineHeight.ts'
 import { DEFAULT_TEXT_COLOR, HEADING_SCALE, splitGraphemes } from '../model/richText.ts'
 import type { HeadingLevel } from '../model/richText.ts'
-import type { CropRect, FontId, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord, Viewport } from '../model/types.ts'
+import type { CropRect, FontId, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord, VideoRecord, Viewport } from '../model/types.ts'
 import type { Size } from '../model/viewport.ts'
+import { formatDuration, videoSize } from './videoMedia.ts'
+import type { VideoDecoderPool } from './videoPool.ts'
 import { FONT_STACKS } from './fonts.ts'
 import { canScroll } from './wheelGesture.ts'
 import { innerText, paperPad } from '../model/paper.ts'
@@ -1079,6 +1081,8 @@ export function isOffscreen(item: Bounds, visible: Bounds): boolean {
 // ---- the layer ----------------------------------------------------------------------------
 
 export interface SceneLayerOptions {
+  videoPool?: VideoDecoderPool
+  videoUrl?(id: string): string | undefined
   /** The decoded image of an asset (the editor's `AssetSource.get`). Missing: the image is not drawn, as on the canvas today. */
   getImage(assetId: string): HTMLImageElement | undefined
   /**
@@ -1087,6 +1091,10 @@ export interface SceneLayerOptions {
    * the canvas today. Undefined: the decoded image is shown.
    */
   getStill?(assetId: string): string | undefined
+  /** Whether an animated image item is currently playing its full animation instead of showing its still frame. */
+  isImagePlaying?(id: string): boolean
+  /** Badge label shown at rest on an animated image (e.g. `▶ GIF`). */
+  animatedBadge?(assetId: string): string
   measurer?: CardMeasurer
   document?: Document
   /**
@@ -1105,7 +1113,7 @@ export interface SceneLayerOptions {
 }
 
 interface ItemState {
-  kind: 'frame' | 'image' | 'text'
+  kind: 'frame' | 'image' | 'video' | 'text'
   el: HTMLElement
   /** The record last rendered, as JSON: an unchanged record is not rendered again. */
   key: string
@@ -1194,6 +1202,8 @@ export class SceneLayer {
   private readonly doc: Document
   private readonly getImage: (assetId: string) => HTMLImageElement | undefined
   private readonly getStill: ((assetId: string) => string | undefined) | undefined
+  private readonly isImagePlaying: ((id: string) => boolean) | undefined
+  private readonly animatedBadge: ((assetId: string) => string) | undefined
   private readonly items = new Map<string, ItemState>()
   /** Each fixed-height card's scroll position (scene units) while the board is open; absent: at the top. Never stored. */
   private readonly scrollTops = new Map<string, number>()
@@ -1204,10 +1214,17 @@ export class SceneLayer {
   private readonly cardWidth: (rec: CardSource, doc: Document) => number
   private readonly onItemResized?: (id: string) => void
 
+  private readonly videoPool?: VideoDecoderPool
+  private readonly videoUrl?: SceneLayerOptions['videoUrl']
+
   constructor(opts: SceneLayerOptions) {
+    this.videoPool = opts.videoPool
+    this.videoUrl = opts.videoUrl
     this.doc = opts.document ?? document
     this.getImage = opts.getImage
     this.getStill = opts.getStill
+    this.isImagePlaying = opts.isImagePlaying
+    this.animatedBadge = opts.animatedBadge
     this.measurer = opts.measurer ?? new DomCardMeasurer()
     this.followFonts = opts.followFonts ?? true
     this.cardWidth = opts.cardWidth ?? effectiveCardWidth
@@ -1244,7 +1261,10 @@ export class SceneLayer {
 
   dispose() {
     this.unmount()
-    for (const item of this.items.values()) clearTimeout(item.thumbTimer)
+    for (const item of this.items.values()) {
+      if (item.kind === 'video') this.videoPool?.unregister(item.rec.id)
+      clearTimeout(item.thumbTimer)
+    }
     this.items.clear()
     this.scrollTops.clear()
     this.frames.replaceChildren()
@@ -1316,6 +1336,7 @@ export class SceneLayer {
     }
     for (const [id, item] of this.items) {
       if (seen.has(id)) continue
+      if (item.kind === 'video') this.videoPool?.unregister(item.rec.id)
       item.el.remove()
       clearTimeout(item.thumbTimer)
       this.items.delete(id)
@@ -1602,6 +1623,11 @@ export class SceneLayer {
     if (item.culled === on) return
     item.culled = on
     item.el.classList.toggle('is-culled', on)
+    if (item.kind === 'video') {
+      if (on) this.videoPool?.unregister(item.rec.id)
+      else this.registerVideo(item, item.rec as VideoRecord)
+      return
+    }
     // A card brought back is shown where it was scrolled to (a hidden one may have lost its position).
     if (!on && item.fixed !== undefined) {
       this.measureScrollMax(item)
@@ -1894,6 +1920,7 @@ export class SceneLayer {
     const key = JSON.stringify(rec)
     let item = this.items.get(rec.id)
     if (item && item.kind !== kind) {
+      if (item.kind === 'video') this.videoPool?.unregister(item.rec.id)
       item.el.remove()
       clearTimeout(item.thumbTimer)
       this.items.delete(rec.id)
@@ -1914,6 +1941,7 @@ export class SceneLayer {
     item.rec = rec
     if (kind === 'frame') this.renderFrame(item, rec as FrameRecord)
     else if (kind === 'image') this.renderImage(item, rec as ImageRecord)
+    else if (kind === 'video') this.renderVideo(item, rec as VideoRecord)
     else this.renderText(item, rec as TextRecord)
   }
 
@@ -1923,6 +1951,51 @@ export class SceneLayer {
     item.el.style.width = `${rec.width}px`
     item.el.style.height = `${rec.height}px`
     this.place(item, recordMatrix(rec.left, rec.top, 0))
+  }
+
+  private renderVideo(item: ItemState, rec: VideoRecord) {
+    const { el } = item
+    const source = rec.posterAssetId ? this.getImage(rec.posterAssetId) : undefined
+    const size = videoSize(rec, source && { width: source.naturalWidth || source.width, height: source.naturalHeight || source.height })
+    item.w = size.width
+    item.h = size.height
+    el.style.width = `${item.w}px`
+    el.style.height = `${item.h}px`
+    this.place(item, recordMatrix(rec.left, rec.top, rec.angle, rec.scaleX, rec.scaleY))
+    // Keep the slot mounted across poster and playback setting changes.
+    let slot = el.querySelector<HTMLElement>('.scene-video-slot')
+    if (!slot) {
+      slot = this.doc.createElement('div')
+      slot.className = 'scene-video-slot'
+      const badge = this.doc.createElement('span')
+      badge.className = 'scene-video-badge'
+      el.append(slot, badge)
+    }
+    const badge = slot.nextElementSibling!
+    badge.textContent = `▶ ${formatDuration(rec.durationSec)}`.trim()
+    const poster = el.querySelector('img')
+    if (source) {
+      delete el.dataset.noPoster
+      const img = poster ?? this.doc.createElement('img')
+      img.alt = ''
+      img.draggable = false
+      if (img.src !== source.src) img.src = source.src
+      if (!poster) el.prepend(img)
+    } else {
+      poster?.remove()
+      el.dataset.noPoster = 'true'
+    }
+    this.registerVideo(item, rec)
+  }
+
+  private registerVideo(item: ItemState, rec: VideoRecord) {
+    const slot = item.el.querySelector<HTMLElement>('.scene-video-slot')!
+    const src = this.videoUrl?.(rec.assetId)
+    if (!src || item.culled) return this.videoPool?.unregister(rec.id)
+    this.videoPool?.register(rec.id, slot, {
+      src, loop: rec.loop !== false, muted: rec.muted !== false, durationSec: rec.durationSec,
+      trimStartSec: rec.trimStartSec, trimEndSec: rec.trimEndSec,
+    })
   }
 
   private renderImage(item: ItemState, rec: ImageRecord) {
@@ -1938,16 +2011,34 @@ export class SceneLayer {
       return
     }
     el.hidden = false
-    let img = el.firstElementChild as HTMLImageElement | null
+    let img = el.querySelector<HTMLImageElement>(':scope > img')
     if (!img) {
       img = this.doc.createElement('img')
       img.alt = ''
       img.draggable = false
       img.decoding = 'sync'
-      el.append(img)
+      el.prepend(img)
     }
-    const src = this.getStill?.(rec.assetId) ?? (source.currentSrc || source.src)
+    const still = this.getStill?.(rec.assetId)
+    const animated = still !== undefined
+    const playing = animated && (this.isImagePlaying?.(rec.id) ?? false)
+    const src = animated && !playing ? still : (source.currentSrc || source.src)
     if (img.getAttribute('src') !== src) img.src = src
+    if (animated) {
+      el.dataset.animated = 'true'
+      el.dataset.playing = String(playing)
+      let badge = el.querySelector<HTMLElement>(':scope > .scene-video-badge')
+      if (!badge) {
+        badge = this.doc.createElement('span')
+        badge.className = 'scene-video-badge'
+        el.append(badge)
+      }
+      badge.textContent = this.animatedBadge?.(rec.assetId) ?? '▶ GIF'
+    } else {
+      delete el.dataset.animated
+      delete el.dataset.playing
+      el.querySelector(':scope > .scene-video-badge')?.remove()
+    }
     const natural = { width: source.naturalWidth || source.width, height: source.naturalHeight || source.height }
     if (!(natural.width > 0 && natural.height > 0)) {
       // Not decoded yet: drawn nowhere for now, and sized once it is (or when the record comes again).

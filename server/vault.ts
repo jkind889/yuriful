@@ -115,6 +115,7 @@ import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.
 import { draftProposal, ProposalStore } from './proposals.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 import { docOf } from './readingFolder.ts'
+import { assetContentType, detectVideoContainer, isVideoMime, normalMime, VIDEO_VAULT_MAX_BYTES, videoExtension } from './videoMedia.ts'
 
 /** The steps of a save, in order (the grid "A save cut short"). */
 export type SaveStep = 'image' | 'temp' | 'move' | 'history' | 'answer'
@@ -234,6 +235,28 @@ type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
 type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRename[] }
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
 type DirectAgent = { author: Extract<EntryAuthor, { kind: 'agent' }>; isOpen?: () => boolean }
+/** What an image or video upload says about itself. */
+type AssetMeta = { id: string; name: string; type: string; source?: string; agentDescription?: string; proposalUpload?: boolean }
+/** An upload's bytes: held in memory, or already streamed to a temporary file in `assets/` (`beginAssetStream`). */
+type AssetInput = AssetMeta & ({ bytes: Uint8Array } | { tempFile: string; size: number })
+
+/** The first bytes of `file`, at most `count`. */
+function headOf(file: string, count: number): Buffer {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const head = Buffer.alloc(count)
+    return head.subarray(0, fs.readSync(fd, head, 0, count, 0))
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/** `name` with its extension, if any, replaced by `ext`. */
+const withExtension = (name: string, ext: string): string => {
+  const raw = String(name ?? '')
+  const dot = raw.lastIndexOf('.')
+  return `${dot >= 0 ? raw.slice(0, dot) : raw}.${ext}`
+}
 
 /** This computer's history of one board. `end` is the board it ends on, worked out when first needed. */
 interface History {
@@ -545,7 +568,7 @@ export class Vault {
           read = null // held by another program
         }
       }
-      if (asset && (!read?.ok || !read.board.objects.some(o => o.type === 'image' && o.assetId === asset))) continue
+      if (asset && (!read?.ok || !read.board.objects.some(o => o.type !== 'text' && o.assetId === asset))) continue
       if (read) this.putReadingRight(file, read, assets)
     }
   }
@@ -1109,6 +1132,44 @@ export class Vault {
     return readOrNull(path.join(this.assets, file))
   }
 
+  /** Where a file of `assets/` is, its size and the type it is served as; null when `file` is not one of them. Reads no bytes. */
+  statAsset(file: string): { path: string; size: number; type: string } | null {
+    if (file.startsWith('.') || !listNames(this.assets).includes(file)) return null
+    const full = path.join(this.assets, file)
+    try {
+      const stat = fs.statSync(full)
+      return stat.isFile() ? { path: full, size: stat.size, type: assetContentType(file) } : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * A new temporary file in `assets/`, open for an upload to be streamed into (Video V1-B), so that it is
+   * placed in one step on the same disk and a stop part way leaves only a temporary file the next start
+   * removes. A folder that refuses it is answered as that (rule W1). The caller flushes and closes it,
+   * then hands it to `putImageFromTemp`, or removes it.
+   */
+  async beginAssetStream(): Promise<{ temp: string; handle: fs.promises.FileHandle } | CannotWriteAnswer> {
+    let temp = ''
+    try {
+      this.makeFolder(this.assets)
+      temp = tempPath(this.assets, this.device)
+      return { temp, handle: await fs.promises.open(temp, 'wx') }
+    } catch (e) {
+      if (temp) removeQuietly(temp)
+      const refused = asCannotWrite(e, this.assets)
+      if (refused instanceof CannotWriteError) return this.cannotWrite(refused)
+      throw e
+    }
+  }
+
+  /** The answer to a failure while streaming an upload into `assets/`, or null when it is not the folder's refusal. */
+  assetWriteRefusal(e: unknown): CannotWriteAnswer | null {
+    const refused = asCannotWrite(e, this.assets)
+    return refused instanceof CannotWriteError ? this.cannotWrite(refused) : null
+  }
+
   /** This computer's history of the board file `file`, once the requests to it already queued have finished. Writes nothing. */
   history(file: string): Promise<HistoryLine[]> {
     return this.serial(this.slot(file), async () => readHistory(this.folder, this.device, file))
@@ -1391,7 +1452,25 @@ export class Vault {
    * nothing is written: an id with no letter or digit, an id with the letters and digits of another
    * image of the board being saved, an id two files already hold, or a name the file system will not take.
    */
-  putImage(asset: { id: string; name: string; type: string; bytes: Uint8Array; source?: string; agentDescription?: string; proposalUpload?: boolean }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
+  putImage(asset: AssetMeta & { bytes: Uint8Array }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
+    return this.putAsset(asset, upload, board)
+  }
+
+  /**
+   * `putImage` for an upload already streamed to `tempFile`, a temporary file `beginAssetStream` made in
+   * `assets/` and the caller flushed and closed. It is placed under its own name, or removed whatever the
+   * answer: it never stays behind.
+   */
+  async putImageFromTemp(asset: AssetMeta & { tempFile: string; size: number }, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
+    try {
+      if (path.dirname(path.resolve(asset.tempFile)) !== this.assets) throw new Error('An upload is streamed into assets/ before it is placed.')
+      return await this.putAsset(asset, upload, board)
+    } finally {
+      removeQuietly(asset.tempFile)
+    }
+  }
+
+  private putAsset(asset: AssetInput, upload: Pick<ImageUpload, 'base' | 'mine' | 'ids' | 'id'>, board: string): Promise<ImageAnswer> {
     if (board === NEW_BOARD) {
       if (upload.base !== null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'An image for a new board expects no board (base: null).' })
       return this.serialNew(async () => this.writeImage(asset, upload))
@@ -1482,25 +1561,44 @@ export class Vault {
     return this.serial(there, () => work(there))
   }
 
-  private async writeImage(asset: { id: string; name: string; type: string; bytes: Uint8Array; source?: string; agentDescription?: string; proposalUpload?: boolean }, upload: Pick<ImageUpload, 'ids'>): Promise<ImageAnswer> {
+  /** Video V1-B: why a video upload is refused, or null: over 250 MB, or bytes that are not the MP4 or WebM its type says. */
+  private videoRefusal(asset: AssetInput): ImageAnswer | null {
+    const size = 'bytes' in asset ? asset.bytes.length : fs.statSync(asset.tempFile).size
+    if (size > VIDEO_VAULT_MAX_BYTES) return { ok: false, error: 'bad-request', detail: 'This video is larger than 250 MB.' }
+    const head = 'bytes' in asset ? asset.bytes.subarray(0, 64) : headOf(asset.tempFile, 64)
+    if (detectVideoContainer(head) !== normalMime(asset.type)) return { ok: false, error: 'bad-request', detail: 'This file is not a valid MP4 or WebM video.' }
+    return null
+  }
+
+  private async writeImage(asset: AssetInput, upload: Pick<ImageUpload, 'ids'>): Promise<ImageAnswer> {
     const unstorable = (detail: string): ImageAnswer => ({ ok: false, error: 'unstorable', detail })
     const reduced = reducedId(asset.id)
     if (reduced === '') return unstorable(`The image ${asset.name} has an id with no letter or digit, so it cannot have a file name.`)
     if (upload.ids.some((id) => typeof id === 'string' && id !== asset.id && reducedId(id) === reduced)) {
       return unstorable(`The image ${asset.name} has the same letters and digits in its id as another image on the board.`)
     }
+    const video = isVideoMime(asset.type)
+    if (video) {
+      const refused = this.videoRefusal(asset)
+      if (refused) return refused
+    }
     const names = listNames(this.assets)
     const held = findImageFile(asset.id, names)
     if (held) return { ok: true, file: held } // sent before: by a save that did not finish, for another board, or from another computer
     if (names.some((name) => idPartOf(name) === reduced)) return unstorable(`Two files in assets hold the id of the image ${asset.name}.`)
-    const file = imageFileName(asset)
+    // A video's file always ends in the extension of its type, whatever its own name says.
+    const file = video ? imageFileName({ id: asset.id, name: withExtension(asset.name, videoExtension(asset.type)), type: asset.type }) : imageFileName(asset)
     let temp: string
-    try {
-      this.makeFolder(this.assets)
-      temp = this.writeTemp(this.assets, asset.bytes)
-    } catch (e) {
-      if (e instanceof CannotWriteError) return this.cannotWrite(e)
-      throw e
+    if ('tempFile' in asset) {
+      temp = asset.tempFile // streamed and flushed by the caller, already in assets/
+    } else {
+      try {
+        this.makeFolder(this.assets)
+        temp = this.writeTemp(this.assets, asset.bytes)
+      } catch (e) {
+        if (e instanceof CannotWriteError) return this.cannotWrite(e)
+        throw e
+      }
     }
     let placed: boolean
     try {
@@ -1517,12 +1615,13 @@ export class Vault {
       return unstorable(`${file} is already taken in assets.`)
     }
     flushDir(this.assets)
-    // An unavailable companion must never block saving the original.
-    if (imageInfo(asset.bytes)) {
+    // An unavailable companion must never block saving the original. Only a later agent description creates a video companion.
+    const bytes = video ? null : 'bytes' in asset ? asset.bytes : readOrNull(path.join(this.assets, file))
+    if (bytes && imageInfo(bytes)) {
       const source = asset.source || path.basename(asset.name)
       const fresh = asset.proposalUpload && !fs.existsSync(companionPath(this.folder, file))
       const details = await ensureCompanion(this.folder, file, source, asset.agentDescription).catch(() => null)
-      if (fresh && details) rememberUpload(this.folder, this.local, asset.id, file, asset.bytes, proposalCompanion(file, source, details.colours))
+      if (fresh && details) rememberUpload(this.folder, this.local, asset.id, file, bytes, proposalCompanion(file, source, details.colours))
     }
     await this.step('image')
     return { ok: true, file }

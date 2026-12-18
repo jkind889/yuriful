@@ -1204,7 +1204,7 @@ describe('Seeded invariants across Column, Masonry and Grid proposals (60 seeds)
             const cap = captions.get(o.id)
             const scale = round(p.width / o.sourceWidth!, 5)
             const imgH = o.sourceHeight! * scale
-            const img: ImageRecord = { ...o, left: round(p.left), top: round(p.top), scaleX: scale, scaleY: scale }
+            const img: ImageRecord = { ...(o as ImageRecord), left: round(p.left), top: round(p.top), scaleX: scale, scaleY: scale }
             if (p.column !== undefined) img.column = p.column
             objects.push(img)
             if (cap) {

@@ -351,12 +351,12 @@ function followersOf(scene: Scene, id: string): string[] {
     for (const o of scene.objects) {
       if (o.frameId !== id) continue
       out.add(o.id)
-      if (o.type === 'image') {
+      if (o.type !== 'text') {
         const cap = scene.captionOf(o.id)
         if (cap) out.add(cap.id)
       }
     }
-  } else if (rec.type === 'image') {
+  } else if (rec.type !== 'text') {
     const cap = scene.captionOf(id)
     if (cap) out.add(cap.id)
   }
@@ -375,7 +375,7 @@ function resolveMove(ctx: Context, item: Extract<ProposalItem, { kind: 'move' }>
     const rec = scene.record(id)!
     const own = scene.boxOf(rec)
     // A moved image is placed with its caption, as a new one is.
-    const cap = !isFrameRecord(rec) && rec.type === 'image' ? scene.captionOf(id) : undefined
+    const cap = !isFrameRecord(rec) && rec.type !== 'text' ? scene.captionOf(id) : undefined
     const footprint = cap ? union(own, scene.boxOf(cap)) : own
     const placed = position(ctx, item, item.place, sizeOf(footprint), { isFrame: isFrameRecord(rec), fallBack: false, except: moving })!
     const left = round(placed.at.x - footprint.left + rec.left)
@@ -399,7 +399,7 @@ function resolveResize(ctx: Context, item: Extract<ProposalItem, { kind: 'resize
     const f = item.times ?? item.width! / rec.width
     patch.width = roundPositive(Math.max(MIN_FRAME_SIZE, item.width ?? rec.width * f))
     patch.height = roundPositive(Math.max(MIN_FRAME_SIZE, rec.height * f))
-  } else if (rec.type === 'image') {
+  } else if (rec.type !== 'text') {
     const f = item.times ?? item.width! / shownWidthOf(rec)
     patch.scaleX = rec.scaleX * f
     patch.scaleY = rec.scaleY * f
@@ -417,7 +417,7 @@ function resolveResize(ctx: Context, item: Extract<ProposalItem, { kind: 'resize
   ctx.scene.settle()
   const fitted = ctx.scene.object(rec.id)
   const keptSize = fitted && ctx.scene.arranges(fitted.frameId) && !isFrameRecord(rec) && rec.frameId === fitted.frameId && (
-    rec.type === 'image' && fitted.type === 'image'
+    rec.type !== 'text' && fitted.type !== 'text'
       ? rec.scaleX === fitted.scaleX && rec.scaleY === fitted.scaleY
       : rec.type === 'text' && fitted.type === 'text' && rec.width === fitted.width && rec.fontSize === fitted.fontSize &&
         rec.height === fitted.height && rec.minHeight === fitted.minHeight && rec.scale === fitted.scale
@@ -438,7 +438,7 @@ function resolveDelete(ctx: Context, item: Extract<ProposalItem, { kind: 'delete
 
 function resolveCaption(ctx: Context, item: Extract<ProposalItem, { kind: 'caption' }>, base: Base): ResolvedCaption | Unresolved {
   const image = ctx.scene.object(item.image)
-  if (!image || image.type !== 'image') return { why: 'The picture is gone.' }
+  if (!image || image.type === 'text') return { why: 'The picture is gone.' }
   const newCaptionId = ctx.scene.captionOf(image.id) ? undefined : ctx.newId()
   const why = ctx.scene.caption(image.id, item.words, newCaptionId)
   if (why !== null) return { why }

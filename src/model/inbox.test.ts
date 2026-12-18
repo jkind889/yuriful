@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CAPTURE_LIMIT_BYTES, captureOf, groupsOf, kindOf, nameOf, refusalOf, safeHref, siteOf, whenOf } from './inbox.ts'
+import { CAPTURE_LIMIT_BYTES, CAPTURE_VIDEO_LIMIT_BYTES, captureOf, groupsOf, kindOf, nameOf, refusalOf, safeHref, siteOf, whenOf } from './inbox.ts'
 import type { InboxItem } from './inbox.ts'
 
 const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({ id, text: id, source: 'phone', created: 0, group: '', ...over })
@@ -37,6 +37,11 @@ describe('safeHref and siteOf', () => {
 })
 
 describe('kindOf', () => {
+  it('names a video even before its poster arrives', () => {
+    const clip = item('v', { text: '', video: { asset: 'v', name: 'clip.mp4', type: 'video/mp4' } })
+    expect(kindOf(clip)).toBe('video')
+    expect(nameOf(clip)).toBe('clip.mp4')
+  })
   it('a link is a link with or without its preview picture; a picture alone is a picture; else words', () => {
     expect(kindOf(item('l', { url: 'https://a.com', image }))).toBe('link')
     expect(kindOf(item('l', { url: 'https://a.com' }))).toBe('link')
@@ -91,7 +96,11 @@ describe('refusalOf: files the capture box will not send', () => {
     [{ name: 'a.heic', size: 10, type: '' }, null],
     [{ name: 'big.jpg', size: CAPTURE_LIMIT_BYTES, type: 'image/jpeg' }, null],
     [{ name: 'big.jpg', size: CAPTURE_LIMIT_BYTES + 1, type: 'image/jpeg' }, 'big.jpg is larger than 32 MB.'],
-    [{ name: 'notes.pdf', size: 10, type: 'application/pdf' }, 'notes.pdf is not a picture.'],
+    [{ name: 'a.mp4', size: 100 * 1024 * 1024, type: 'video/mp4' }, null],
+    [{ name: 'a.WEBM', size: CAPTURE_VIDEO_LIMIT_BYTES, type: '' }, null],
+    [{ name: 'a.webm', size: CAPTURE_VIDEO_LIMIT_BYTES + 1, type: 'video/webm' }, 'a.webm is larger than 100 MB.'],
+    [{ name: 'a.mp4', size: 10, type: 'video/quicktime' }, 'a.mp4 is not a picture or an MP4 or WebM video.'],
+    [{ name: 'notes.pdf', size: 10, type: 'application/pdf' }, 'notes.pdf is not a picture or an MP4 or WebM video.'],
   ])('%j', (file, expected) => expect(refusalOf(file)).toBe(expected))
 })
 

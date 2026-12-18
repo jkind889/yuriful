@@ -1,7 +1,7 @@
 import { DEFAULT_FRAME_NAME } from '../doc.ts'
 import { pinOutsideCrop } from '../imagePins.ts'
 import { isBlankTextDoc, plainTextOf } from '../textDoc.ts'
-import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
+import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord, TextRecord, VideoRecord } from '../types.ts'
 import { DEFAULT_TITLE } from '../types.ts'
 import { anchorId, imageNameOfFile } from '../vaultNames.ts'
 import { cardNameOf } from '../wires.ts'
@@ -140,12 +140,41 @@ function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | 
   return [...lines, ...pinLines(image), anchorLine(image)]
 }
 
+/** Keep the asset link stable when its companion description changes. */
+function videoItem(video: VideoRecord, imageFiles: ReadonlyMap<string, string | null>, details?: BoardToMarkdownOptions['details']): string[] {
+  const file = imageFiles.get(video.assetId)
+  const link = (name: string, label: string) => {
+    const path = `../assets/${name}`.replace(/\r\n|\r|\n/g, ' ').replace(/[\\<>]/g, '\\$&')
+    return `[${escapeWords(label)}](<${path}>)`
+  }
+  const lines: string[] = []
+  if (video.sourceWidth && video.sourceHeight) lines.push(`Dimensions: ${video.sourceWidth} × ${video.sourceHeight}`)
+  if (file) {
+    lines.push('Video: ' + link(file, imageNameOfFile(file)))
+    if (video.durationSec !== undefined) lines.push(`Length: ${Math.round(video.durationSec * 10) / 10} s`)
+    if (video.trimStartSec !== undefined || video.trimEndSec !== undefined) {
+      const end = video.trimEndSec ?? video.durationSec
+      lines.push(`Trim: ${(video.trimStartSec ?? 0).toFixed(1)} s – ${end === undefined ? 'end' : end.toFixed(1) + ' s'}`)
+    }
+  } else lines.push('*(video: file missing)*')
+  const poster = video.posterAssetId && imageFiles.get(video.posterAssetId)
+  if (poster) lines.push('Poster: ' + link(poster, 'poster'))
+  const frames = video.keyframeAssetIds?.flatMap((id, i) => {
+    const name = imageFiles.get(id)
+    return name ? ['- ' + link(name, 'frame ' + (i + 1))] : []
+  })
+  if (frames?.length) lines.push('Keyframes:', ...frames)
+  const description = (file && details?.(file).agent) || video.agentDescription
+  if (description) lines.push('Description: ' + escapeWords(description))
+  return [...lines, anchorLine(video)]
+}
+
 /** A board's title as the reading form names it: "Untitled board" stands in for one with no words. */
 export const titleOf = (title: string): string => (title.trim() === '' ? DEFAULT_TITLE : title)
 
 /** A card's name at the end of a wire (X3): a picture by its description or its file's name. */
 function cardNameForReading(card: ObjectRecord, imageFiles: ReadonlyMap<string, string | null>): string {
-  if (card.type !== 'image' || card.agentDescription) return cardNameOf(card)
+  if (card.type === 'text' || card.agentDescription) return cardNameOf(card)
   const file = imageFiles.get(card.assetId) ?? null
   return cardNameOf(card, file === null ? undefined : imageNameOfFile(file))
 }
@@ -166,7 +195,9 @@ export type ReadingItem =
   | { kind: 'card-wires'; card: ObjectRecord; frame: FrameRecord | null; targets: ObjectRecord[] }
   | { kind: 'text'; text: TextRecord; frame: FrameRecord | null }
   | { kind: 'image'; image: ImageRecord; frame: FrameRecord | null }
-  | { kind: 'caption'; caption: TextRecord; image: ImageRecord; frame: FrameRecord | null }
+  | { kind: 'video'; video: VideoRecord; frame: FrameRecord | null }
+  /** `image` is the picture the caption is attached to: an image or a video. */
+  | { kind: 'caption'; caption: TextRecord; image: ImageRecord | VideoRecord; frame: FrameRecord | null }
   | { kind: 'not-in-frame'; frame: null }
   | { kind: 'empty'; frame: null }
 
@@ -176,7 +207,7 @@ export type ReadingItem =
  */
 export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] {
   // A caption goes with the image it is attached to (R7, R17); the first caption of an image claims it.
-  const images = new Set(doc.objects.flatMap((o) => (o.type === 'image' ? [o.id] : [])))
+  const images = new Set(doc.objects.flatMap((o) => (o.type === 'image' || o.type === 'video' ? [o.id] : [])))
   const captionOf = new Map<string, TextRecord>()
   for (const o of doc.objects) {
     if (o.type === 'text' && o.captionOf !== undefined && images.has(o.captionOf) && !captionOf.has(o.captionOf)) captionOf.set(o.captionOf, o)
@@ -222,7 +253,7 @@ export function readingItems(doc: BoardDoc, order: ReadingOrder): ReadingItem[] 
         cardWires(o, frame)
         continue
       }
-      items.push({ kind: 'image', image: o, frame })
+      items.push(o.type === 'video' ? { kind: 'video', video: o, frame } : { kind: 'image', image: o, frame })
       cardWires(o, frame)
       const caption = captionOf.get(o.id)
       if (caption) {
@@ -261,6 +292,8 @@ export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, str
       return item.text.noteFile !== undefined ? noteItem(item.text, noteContents, missingNotes) : textItem(item.text)
     case 'image':
       return imageItem(item.image, imageFiles, details)
+    case 'video':
+      return videoItem(item.video, imageFiles, details)
     case 'caption':
       return textItem(item.caption, ['*Caption:*'])
     case 'not-in-frame':

@@ -36,6 +36,46 @@ export const ImageIcon = () => (
     <path d="M4 17.5l5-4.5 3.5 3 3-2.5 4.5 4" />
   </Svg>
 )
+export const VideoIcon = () => (
+  <Svg>
+    <rect x="2.5" y="5.5" width="13" height="13" rx="2.5" />
+    <path d="m15.5 10 6-3.5v11l-6-3.5" />
+  </Svg>
+)
+export const PlayIcon = () => (
+  <Svg>
+    <path d="M6.5 4.5v15L19 12z" fill="currentColor" />
+  </Svg>
+)
+export const PauseIcon = () => (
+  <Svg>
+    <path d="M7 5h3v14H7zm7 0h3v14h-3z" fill="currentColor" />
+  </Svg>
+)
+const speaker = <path d="M3 9h4l5-4v14l-5-4H3z" />
+export const VolumeIcon = () => (
+  <Svg>
+    {speaker}
+    <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.2 9.2 0 0 1 0 13" />
+  </Svg>
+)
+export const MutedIcon = () => (
+  <Svg>
+    {speaker}
+    <path d="m16 9.5 5 5m0-5-5 5" />
+  </Svg>
+)
+export const LoopIcon = () => (
+  <Svg>
+    <path d="M3 12v-1a5 5 0 0 1 5-5h12m-3-3 3 3-3 3M21 12v1a5 5 0 0 1-5 5H4m3 3-3-3 3-3" />
+  </Svg>
+)
+export const PosterIcon = () => (
+  <Svg>
+    <path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5" />
+    <circle cx="12" cy="12" r="4" />
+  </Svg>
+)
 export const TextIcon = () => (
   <Svg>
     <path d="M5 6.5V5h14v1.5M12 5v14M9.5 19h5" />

@@ -198,7 +198,7 @@ export function positionSawOf(rec: FrameRecord | ObjectRecord): PositionSaw {
   if (!('type' in rec)) {
     return { kind: 'frame', left: rec.left, top: rec.top, width: rec.width, height: rec.height }
   }
-  if (rec.type === 'image') {
+  if (rec.type !== 'text') {
     return {
       kind: 'image',
       left: rec.left,
@@ -206,7 +206,7 @@ export function positionSawOf(rec: FrameRecord | ObjectRecord): PositionSaw {
       angle: rec.angle,
       scaleX: rec.scaleX,
       scaleY: rec.scaleY,
-      ...(rec.crop && { crop: { ...rec.crop } }),
+      ...(rec.type === 'image' && rec.crop && { crop: { ...rec.crop } }),
     }
   }
   return {
@@ -508,7 +508,7 @@ export function randomEdit(rng: Rng, board: BoardState, forcedGroup?: A6Group): 
           return field
         },
       })
-    } else {
+    } else if (o.type === 'text') {
       // Text record (including captions)
       candidates.push({
         recordId: o.id,

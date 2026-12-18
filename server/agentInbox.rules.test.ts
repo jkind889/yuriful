@@ -193,8 +193,8 @@ describe('Slice 12: refusals before Yuriful is asked', () => {
     fs.writeFileSync(big, makePng(1, 1))
     fs.truncateSync(big, CAPTURE_IMAGE_MAX_BYTES + 1)
     const cases: Array<[string, unknown, string]> = [
-      ['capture', {}, 'capture needs exactly one of “text”, “url” or “image”.'],
-      ['capture', { text: 'a', url: 'https://example.com' }, 'capture needs exactly one of “text”, “url” or “image”.'],
+      ['capture', {}, 'capture needs exactly one of “text”, “url”, “image” or “video”.'],
+      ['capture', { text: 'a', url: 'https://example.com' }, 'capture needs exactly one of “text”, “url”, “image” or “video”.'],
       ['capture', { text: '   ' }, '“text” of capture must not be empty: the words to capture.'],
       ['capture', { url: 7 }, '“url” of capture must be a string: a web address starting with http:// or https://.'],
       ['capture', { url: 'file:///etc/passwd' }, 'Give a web address that starts with http:// or https://.'],

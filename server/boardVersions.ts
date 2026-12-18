@@ -40,14 +40,27 @@ async function checkBoard(vault: Vault, file: string, id: string): Promise<void>
   if (read.meta.id !== id) throw new BoardVersionsError('other', 'This file now holds a different board. Open the board again to see its versions.')
 }
 
-/** Every image a save names, in the order they first appear. */
+/** Every asset (image, video, poster, keyframe) a save names, in the order they first appear. */
 function imagesNamed(entries: readonly HistoryLine[]): Set<string> {
   const ids = new Set<string>()
-  const add = (v: unknown) => typeof v === 'string' && ids.add(v)
+  const add = (v: unknown) => typeof v === 'string' && v !== '' && ids.add(v)
+  const addList = (v: unknown) => {
+    if (Array.isArray(v)) for (const item of v) add(item)
+  }
   for (const line of entries) {
     for (const op of line.ops as Op[]) {
-      if (op.op === 'add' && 'type' in op.record && op.record.type === 'image') add(op.record.assetId)
-      else if (op.op === 'set') add(op.set?.assetId)
+      if (op.op === 'add' && 'type' in op.record) {
+        if (op.record.type === 'image') add(op.record.assetId)
+        else if (op.record.type === 'video') {
+          add(op.record.assetId)
+          add(op.record.posterAssetId)
+          addList(op.record.keyframeAssetIds)
+        }
+      } else if (op.op === 'set') {
+        add(op.set?.assetId)
+        add(op.set?.posterAssetId)
+        addList(op.set?.keyframeAssetIds)
+      }
     }
   }
   return ids

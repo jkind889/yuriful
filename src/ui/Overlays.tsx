@@ -12,6 +12,8 @@ import { LayerPanel } from './LayerPanel.tsx'
 import { NotePicker } from './NotePicker.tsx'
 import { ProposalPanel } from './ProposalPanel.tsx'
 import { Toolbar, toolbarOrientation } from './Toolbar.tsx'
+import { VideoControls } from './VideoControls.tsx'
+import { isVideoMime } from '../model/types.ts'
 import { isRightSidebarDocked } from '../model/workspaceLayout.ts'
 import type { PanelPlacement, WorkspacePanelId } from '../model/workspaceLayout.ts'
 import { BOARD_DELETED_MESSAGE } from '../persistence/boardStore.ts'
@@ -21,13 +23,16 @@ import { DockToggleButton, FloatPanel, usePanelDrag, useWorkspaceSize } from './
 import { useEditorState } from './useEditorState.ts'
 import { useVaultLinks } from './VaultLinks.tsx'
 
+const MEDIA_ACCEPT = 'image/*,video/mp4,video/webm'
+
 /**
- * One file input serves Add image (several files) and Replace image (one file, for the image
+ * One file input serves Add (several images or videos) and Replace image (one file, for the image
  * that was selected when the button was pressed). The input itself remembers which.
  */
 function setPickerMode(input: HTMLInputElement | null, replaceFor: string | null) {
   if (!input) return
   input.multiple = replaceFor === null
+  input.accept = replaceFor === null ? MEDIA_ACCEPT : 'image/*'
   if (replaceFor === null) delete input.dataset.replaceFor
   else input.dataset.replaceFor = replaceFor
 }
@@ -110,7 +115,7 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
     const preview = (e: DragEvent) => {
       // File names are protected until drop, but MIME types are usually available.
       const items = Array.from(e.dataTransfer?.items ?? []).filter((item) => item.kind === 'file')
-      editor.previewFileDrop(items.length === 0 || items.some((item) => item.type === '' || item.type.startsWith('image/')) ? e : undefined)
+      editor.previewFileDrop(items.length === 0 || items.some((item) => item.type === '' || item.type.startsWith('image/') || isVideoMime(item.type)) ? e : undefined)
     }
     const clear = () => {
       depth = 0
@@ -288,11 +293,11 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
       <input
         ref={fileInput}
         type="file"
-        accept="image/*"
+        accept={MEDIA_ACCEPT}
         multiple
         hidden
         data-testid="image-input"
-        aria-label="Choose images to add"
+        aria-label="Choose images or videos to add"
         onChange={(e) => {
           const files = Array.from(e.currentTarget.files ?? [])
           e.currentTarget.value = ''
@@ -304,6 +309,7 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
         }}
       />
 
+      {state?.ready && state.videoOverlay && <VideoControls editor={editor} overlay={state.videoOverlay} />}
       {state?.ready && <Annotations ref={annotations} editor={editor} state={state} board={requests} />}
       {/* First of the panels in the keyboard order, so Tab from the Proposals button reaches it soon (T54). */}
       {state && proposals && <ProposalPanel openVersions={requests?.openVersions} editor={editor} state={state} id={proposals.id} onClose={proposals.onClose} />}

@@ -5,14 +5,16 @@
  * `readingTools.ts`) and the commands (`inbox`, `capture`, `sort-inbox`, `propose-capture` in
  * `readingCommand.ts`) both go through. Node only.
  *
- * Everything asks the Yuriful running on the folder, through `POST /api/inbox`, so an open tab hears of
- * it at once; when Yuriful is not running, it says so and writes nothing. A captured picture is a file on
+ * Videos stream to POST /api/inbox/video. Other actions go through POST /api/inbox.
+ * Without a running vault nothing is written. A captured picture is a file on
  * this computer: it is read and checked here (a regular file, at most `CAPTURE_IMAGE_MAX_BYTES`, an image
  * Yuriful can add) and sent as base64 with its file name only, never its path. A captured address is sent
  * as given once it is an http or https address; the server fetches the page under rule 83.
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { sendVideo } from './videoCapture.ts'
+import { VIDEO_REMOTE_MAX_BYTES, type VideoMime } from './videoMedia.ts'
 import type { InboxItem } from '../src/model/inbox.ts'
 import { utc } from '../src/model/reading/readingViews.ts'
 import { ask, type Proposer } from './agentProposals.ts'
@@ -30,6 +32,7 @@ export type InboxInput =
   | { action: 'capture'; text: string }
   | { action: 'capture'; url: string }
   | { action: 'capture'; image: string }
+  | { action: 'capture'; video: string }
   | { action: 'sort'; id: string; group: string }
   | { action: 'propose'; id: string; board: string; frame?: string; reason?: string }
 
@@ -71,7 +74,7 @@ function webAddress(url: string): boolean {
 }
 
 /** The JSON body for `POST /api/inbox`, checked first; a refusal names what is wrong. */
-function bodyOf(input: InboxInput, context: Proposer): Record<string, unknown> {
+function bodyOf(input: Exclude<InboxInput, { video: string }>, context: Proposer): Record<string, unknown> {
   switch (input.action) {
     case 'list':
       return { action: 'list' }
@@ -116,6 +119,12 @@ function isItem(v: unknown): v is InboxItem {
   if (!isRecord(v)) return false
   if (typeof v.id !== 'string' || typeof v.text !== 'string' || typeof v.source !== 'string' || typeof v.created !== 'number' || typeof v.group !== 'string') return false
   if (v.url !== undefined && typeof v.url !== 'string') return false
+  if (v.video !== undefined) {
+    const video = v.video
+    return isRecord(video) && video.asset === v.id && typeof video.name === 'string'
+      && (video.type === 'video/mp4' || video.type === 'video/webm')
+      && [video.size, video.width, video.height, video.durationSec].every(n => n === undefined || (typeof n === 'number' && n > 0))
+  }
   if (v.image === undefined) return true
   const image = v.image
   return isRecord(image) && typeof image.asset === 'string' && typeof image.name === 'string' && typeof image.width === 'number' && typeof image.height === 'number'
@@ -126,8 +135,13 @@ const unreadable = () => new InboxRefusal('Yuriful gave an answer the inbox coul
 /** One inbox item in words: its id, group, source and time, then its words, link and picture. */
 export function itemText(item: InboxItem): string {
   const lines = [`${item.id} · ${item.group === '' ? 'no group' : `group “${item.group}”`} · from ${item.source} · ${utc(item.created)}`]
-  if (item.text !== '') lines.push(...item.text.split(/\r?\n/).map((line) => `> ${line}`))
+  if (item.text !== '' && item.text !== item.video?.name) lines.push(...item.text.split(/\r?\n/).map((line) => `> ${line}`))
   if (item.url !== undefined) lines.push(`Link: ${item.url}`)
+  if (item.video) {
+    const { name, size, durationSec, width, height } = item.video
+    const details = [size && (size / 1024 / 1024).toFixed(1) + ' MB', durationSec && durationSec + ' s', width && height && width + ' × ' + height].filter(Boolean)
+    lines.push('[video] ' + name + (details.length ? ' (' + details.join(', ') + ')' : ''))
+  }
   if (item.image) lines.push(`Picture: ${item.image.name}, ${item.image.width} × ${item.image.height} pixels`)
   return lines.join('\n')
 }
@@ -160,18 +174,51 @@ function answerText(input: InboxInput, json: Record<string, unknown>): string {
   }
 }
 
+export interface VideoUpload {
+  name: string
+  type: VideoMime
+  handle: fs.promises.FileHandle
+  dispose(): Promise<void>
+}
+
+export type TakeVideo = (id: string) => VideoUpload | undefined
+
+async function localVideo(file: string): Promise<VideoUpload> {
+  if (!/\.(mp4|webm)$/i.test(file) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+    throw new InboxRefusal('Choose an MP4 or WebM file on this computer.')
+  }
+  const handle = await fs.promises.open(file, 'r')
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.size > VIDEO_REMOTE_MAX_BYTES) throw new InboxRefusal('Choose a video file up to 100 MB.')
+    return { handle, type: /\.webm$/i.test(file) ? 'video/webm' : 'video/mp4', name: path.basename(file), dispose: () => handle.close() }
+  } catch (e) {
+    await handle.close()
+    throw e
+  }
+}
+
 /**
  * Lists, captures, sorts or proposes one inbox item through the Yuriful running on the folder. Never
  * throws: a refusal is one sentence. `context.agent` names the caller to the server, as the other agent
  * calls do.
  */
-export async function agentInbox(folder: string, input: InboxInput, context: Proposer = {}): Promise<LiveAnswer> {
+export async function agentInbox(folder: string, input: InboxInput, context: Proposer & { takeVideo?: TakeVideo } = {}): Promise<LiveAnswer> {
   try {
     const root = checkFolder(folder)
-    const body = bodyOf(input, context)
+    const body = 'video' in input ? null : bodyOf(input, context)
     const running = await findRunningVault(root)
     if (!running) throw new InboxRefusal('Start Yuriful on this folder to use the inbox.')
-    const response = await ask(running, 'POST', '/api/inbox', JSON.stringify(body), 'application/json', context.agent ?? 'Agent')
+    const agent = context.agent ?? 'Agent'
+    let response
+    if ('video' in input) {
+      const upload = context.remote ? context.takeVideo?.(input.video) : await localVideo(input.video)
+      if (!upload) throw new InboxRefusal('Remote capture requires a video attached by the Mac client.')
+      try {
+        const stream = upload.handle.createReadStream({ start: 0, autoClose: false })
+        response = await sendVideo(running, stream, upload.type, upload.name, agent)
+      } finally { await upload.dispose() }
+    } else response = await ask(running, 'POST', '/api/inbox', JSON.stringify(body), 'application/json', agent)
     const json = response?.json
     if (!json) throw new InboxRefusal('Check that Yuriful is still running.')
     if (json.ok !== true) throw new InboxRefusal(typeof json.detail === 'string' && json.detail !== '' ? json.detail : 'Yuriful could not do that in the inbox.')

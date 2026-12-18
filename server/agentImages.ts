@@ -3,8 +3,9 @@ import { readingItems } from '../src/model/reading/boardToMarkdown.ts'
 import { readingOrderOf } from '../src/model/reading/order.ts'
 import { findReadingItem } from '../src/model/reading/readingViews.ts'
 import { ask, type Proposer } from './agentProposals.ts'
-import type { ImageMatch } from './imageLibrary.ts'
-import type { LiveAnswer } from './liveReading.ts'
+import { thumbnail } from './vision.ts'
+import type { ImageMatch, Reference } from './imageLibrary.ts'
+import type { LiveAnswer, VideoStill } from './liveReading.ts'
 import { findRunningVault } from './local.ts'
 import { checkFolder, chooseBoard } from './readingFolder.ts'
 
@@ -35,16 +36,33 @@ export async function agentImages(folder:string,input:ImageInput,context:Propose
     const result = response?.json
     if (!result?.ok) throw Error(String(result?.detail ?? 'Check that Yuriful is still running.'))
     let text: string
+    const stills: VideoStill[] = []
     if (action === 'list') {
       text = 'Images awaiting descriptions: ' + result.waiting + '. Available to claim: ' + result.available + '.'
     } else if (action === 'claim') {
-      const batch = result.batch as {file:string;item:string;asset:string;name:string}[]
-      text = batch.map(r => [r.file + ' ^' + r.item, 'Asset: ' + r.asset, ...(context.remote ? [] : [path.join(root,'assets',r.name)])].join('\n')).join('\n\n') || 'No images available to claim.'
+      const entries: string[] = []
+      for (const r of result.batch as Reference[]) {
+        const lines = [r.file + ' ^' + r.item, 'Asset: ' + r.asset]
+        if (r.video) {
+          lines.push('Kind: video' + (r.video.durationSec ? ' (' + r.video.durationSec + ' s)' : ''))
+          for (const { label, file } of r.video.stills) {
+            const full = path.join(root, 'assets', file)
+            if (!context.remote) lines.push(label + ': ' + full)
+            else {
+              const preview = await thumbnail(full, 512).catch(() => '')
+              if (preview) stills.push({ label: r.asset + ' · ' + label, data: preview.split(',')[1]!, mimeType: 'image/webp' })
+              else lines.push(label + ' unavailable.')
+            }
+          }
+        } else if (!context.remote) lines.push(path.join(root, 'assets', r.name))
+        entries.push(lines.join('\n'))
+      }
+      text = entries.join('\n\n') || 'No images available to claim.'
     } else if (action === 'similar') {
       text = (result.matches as ImageMatch[]).map(r => r.file + ' ^' + r.item + ' · ' + r.score.toFixed(3) + ' · ' + r.description).join('\n') || 'No other pictures found.'
       if (result.skipped) text += '\nPictures skipped: ' + result.skipped
     } else text = 'Saved the agent description for ' + asset + '.'
-    return {ok:true,text:text + '\n'}
+    return {ok:true,text:text + '\n', ...(stills.length && { stills })}
   } catch (e) {
     return {ok:false,sentence:e instanceof Error ? e.message : 'Could not open the image library.'}
   }

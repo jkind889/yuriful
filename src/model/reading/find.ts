@@ -25,6 +25,8 @@ export interface Hit {
   /** The thing's label code, when it has one (rule L4 of the Slice 6 plan). Never on a board's title. */
   code?: string
   kind: HitKind
+  /** Video cards use the existing image result category in the board list. */
+  video?: true
   line: string
   /** P12: the `noteFile` of a note card whose file is missing; its hit line names it with `MISSING_NOTE`. */
   missingNote?: string
@@ -205,7 +207,7 @@ export function findIn(boards: readonly FindBoard[], q: string, { orderOf, limit
   const sorted = [...boards].sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
   for (const board of sorted) {
     const title = titleOf(board.doc.title)
-    const things: Array<{ kind: HitKind; id: string; code?: string; frame: string | null; lines: () => string[]; missingNote?: string }> = [
+    const things: Array<{ kind: HitKind; video?: true; id: string; code?: string; frame: string | null; lines: () => string[]; missingNote?: string }> = [
       { kind: 'board', id: board.id, frame: null, lines: () => [title] },
     ]
     for (const item of readingItems(board.doc, orderOf(board.doc))) {
@@ -216,7 +218,13 @@ export function findIn(boards: readonly FindBoard[], q: string, { orderOf, limit
         const missingNote = note !== undefined && board.noteContents?.has(note) !== true && board.missingNotes?.has(note) === true ? note : undefined
         things.push({ kind: 'text', id: item.text.id, code: item.text.code, frame, lines: () => linesOfText(item.text, board.noteContents), ...(missingNote !== undefined && { missingNote }) })
       } else if (item.kind === 'caption') things.push({ kind: 'caption', id: item.caption.id, code: item.caption.code, frame, lines: () => linesOfText(item.caption) })
-      else if (item.kind === 'image') {
+      else if (item.kind === 'video') {
+        const { id, code, assetId, agentDescription } = item.video
+        const file = board.imageFiles.get(assetId)
+        things.push({ kind: 'image', video: true, id, code, frame, lines: () => [
+          file && imageNameOfFile(file), file && board.details?.(file).agent, agentDescription,
+        ].filter((line): line is string => !!line) })
+      } else if (item.kind === 'image') {
         const file = board.imageFiles.get(item.image.assetId) ?? null
         if (file !== null) things.push({ kind: 'image', id: item.image.id, code: item.image.code, frame, lines: () => {
           const info = board.details?.(file)
@@ -229,7 +237,7 @@ export function findIn(boards: readonly FindBoard[], q: string, { orderOf, limit
       const line = match(thing.lines(), terms)
       if (line === null) continue
       if (hits.length === limit) return { hits, more: true }
-      hits.push({ file: board.file, title, frame: thing.frame, id: thing.id, ...(thing.code !== undefined && { code: thing.code }), kind: thing.kind, line, ...(thing.missingNote !== undefined && { missingNote: thing.missingNote }) })
+      hits.push({ file: board.file, title, frame: thing.frame, id: thing.id, ...(thing.code !== undefined && { code: thing.code }), kind: thing.kind, ...(thing.video && { video: true }), line, ...(thing.missingNote !== undefined && { missingNote: thing.missingNote }) })
     }
   }
   return { hits, more: false }
@@ -244,7 +252,7 @@ function hitLine(hit: Hit): string {
   if (hit.kind === 'frame') return `- Frame ${code}(${anchor}): ${hit.line}`
   const where = hit.frame === null ? 'in no frame' : `in “${escapeWords(hit.frame)}”`
   const missing = hit.missingNote === undefined ? '' : `, notes/${hit.missingNote} ${MISSING_NOTE}`
-  return `- ${LABEL[hit.kind]} ${where} ${code}(${anchor})${missing}: ${hit.line}`
+  return `- ${hit.video ? 'Video' : LABEL[hit.kind]} ${where} ${code}(${anchor})${missing}: ${hit.line}`
 }
 
 /**

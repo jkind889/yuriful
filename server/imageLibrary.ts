@@ -8,7 +8,8 @@ import { listNames } from './files.ts'
 import { embedding, model, similarity, thumbnail } from './vision.ts'
 import type { Vault } from './vault.ts'
 
-interface Reference {
+export interface Reference {
+  video?: { durationSec?: number; stills: { label: string; file: string }[] }
   file: string
   title: string
   item: string
@@ -27,17 +28,30 @@ async function references(folder: string) {
   for (const board of boards) {
     const files = findImageFiles(referencedAssetIds(board.doc.objects), names)
     for (const obj of board.doc.objects) {
-      if (obj.type !== 'image') continue
+      if (obj.type === 'text') continue
       const name = files.get(obj.assetId)
-      if (!name || !imageTypeOfFileName(name)) continue
+      const video = obj.type === 'video'
+      if (!name || !imageTypeOfFileName(name).startsWith(video ? 'video/' : 'image/')) continue
+      const stills: { label: string; file: string }[] = []
+      if (video) {
+        const add = (id: string, label: string) => {
+          const file = files.get(id)
+          if (file && imageTypeOfFileName(file).startsWith('image/') && fs.lstatSync(path.join(folder, 'assets', file), { throwIfNoEntry: false })?.isFile()) {
+            stills.push({ label, file })
+          }
+        }
+        if (obj.posterAssetId) add(obj.posterAssetId, 'Poster')
+        obj.keyframeAssetIds?.forEach((id, i) => add(id, 'Frame ' + (i + 1)))
+      }
       const known = seen.get(obj.assetId)
-      if (known) {
+      if (known && (!known.video || known.video.stills.length >= stills.length)) {
         if (!known.description && obj.agentDescription) known.description = known.seed = obj.agentDescription
         continue
       }
       const info = readCompanion(folder, name)
       seen.set(obj.assetId, { file: board.file, title: board.doc.title, item: obj.id, asset: obj.assetId, name,
-        description: info.owner || info.agent || obj.agentDescription || '', seed:obj.agentDescription })
+        description: info.owner || info.agent || known?.description || obj.agentDescription || '', seed:known?.seed || obj.agentDescription,
+        ...(video && { video: { stills, durationSec: obj.durationSec } }) })
     }
   }
   return seen
@@ -54,7 +68,7 @@ async function matches(folder: string, all: Map<string, Reference>, ref: Referen
   let skipped = 0
   for (const r of all.values()) {
     if (closed()) throw Error('Search stopped.')
-    if (r.asset === ref.asset || r.name === ref.name) continue
+    if (r.video || r.asset === ref.asset || r.name === ref.name) continue
     try {
       const score = similarity(query, await embedding(folder, r.name))
       ranked.push({file:r.file, title:r.title, item:r.item, asset:r.asset, description:r.description || imageNameOfFile(r.name), score, thumbnail:''})
@@ -85,7 +99,7 @@ export async function imageAction(vault: Vault, action: string, input: Record<st
   for (const [asset, lease] of leases) if (lease.until <= now || !all.has(asset)) leases.delete(asset)
   if (action === 'list' || action === 'claim') {
     if (!agent) throw Error('Connect an agent to take a batch.')
-    const waiting = [...all.values()].filter(r => !r.description && fs.lstatSync(path.join(folder,'assets',r.name), {throwIfNoEntry:false})?.isFile())
+    const waiting = [...all.values()].filter(r => !r.description && (!r.video || r.video.stills.length > 0) && fs.lstatSync(path.join(folder,'assets',r.name), {throwIfNoEntry:false})?.isFile())
     const available = waiting.filter(r => !leases.has(r.asset))
     if (action === 'list') return { waiting:waiting.length, available:available.length }
     const limit = input.limit === undefined ? 5 : input.limit
@@ -96,12 +110,14 @@ export async function imageAction(vault: Vault, action: string, input: Record<st
   }
   const ref = typeof input.asset === 'string' && all.get(input.asset)
   if (!ref) throw Error('Save this picture to a board first.')
+  if (ref.video && action !== 'describe') throw Error('Choose a picture.')
   if (action === 'similar') return matches(folder, all, ref, !agent, closed)
   const source = imageNameOfFile(ref.name)
   if (action === 'describe') {
     if (!agent || leases.get(ref.asset)?.agent !== agent) throw Error('Claim this picture first. Claims last 15 minutes.')
     if (typeof input.description !== 'string' || !input.description.trim() || input.description.length > 2000) throw Error('Give a description of up to 2,000 characters.')
-    await ensureCompanion(folder,ref.name,source,ref.seed)
+    if (ref.video && ref.description) throw Error('This video already has a description.')
+    if (!ref.video) await ensureCompanion(folder,ref.name,source,ref.seed)
     await updateCompanion(folder,ref.name,{agent:input.description})
     leases.delete(ref.asset)
     vault.refreshPicture(ref.asset)

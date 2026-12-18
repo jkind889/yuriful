@@ -274,13 +274,44 @@
   overflow: hidden;
   background: #e8ebf2;
 }
-.inbox-picture img {
+.inbox-picture img,
+.inbox-video video {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   user-select: none;
   -webkit-user-drag: none;
+}
+.inbox-video {
+  position: relative;
+  background: var(--bg);
+  pointer-events: none;
+}
+.inbox-video :is(img, video) {
+  position: absolute;
+  inset: 0;
+}
+.inbox-video-badge {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 10px;
+  padding: 2px 7px;
+  color: #fff;
+  background: rgb(19 22 26 / 82%);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+}
+.inbox-video-badge::before {
+  content: '';
+  border-block: 4px solid transparent;
+  border-left: 6px solid currentColor;
 }
 .inbox-picture-missing {
   place-self: center;

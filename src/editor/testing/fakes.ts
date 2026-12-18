@@ -1,8 +1,8 @@
 import { afterAll, afterEach } from 'vitest'
-import { DEFAULT_VIEWPORT, parseDoc, sceneEqual, serializeDoc, valuesEqual } from '../../model/doc.ts'
+import { DEFAULT_VIEWPORT, parseDoc, referencedAssetIds, sceneEqual, serializeDoc, valuesEqual } from '../../model/doc.ts'
 import { applyOps, diffBoards, invertOps } from '../../model/ops.ts'
 import type { BoardState } from '../../model/ops.ts'
-import { DEFAULT_TITLE, DOC_VERSION } from '../../model/types.ts'
+import { DEFAULT_TITLE, DOC_VERSION, isVideoMime } from '../../model/types.ts'
 import type { BoardDoc, StoredAsset, TextRecord } from '../../model/types.ts'
 import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from '../../persistence/boardStore.ts'
 import type { AssetSource } from '../assets.ts'
@@ -201,8 +201,8 @@ export class SpyStore implements BoardStore {
     return this.holdLoad ? this.gate.promise : Promise.resolve(this.stored)
   }
   async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken> {
-    const assets = doc.objects.flatMap((o) => (o.type === 'image' && bytes(o.assetId) ? [o.assetId] : []))
-    const attempt: SpySave = { doc, expected, assets: [...new Set(assets)], ...(entry && { entry }) }
+    const assets = [...referencedAssetIds(doc.objects)].filter((id) => bytes(id))
+    const attempt: SpySave = { doc, expected, assets, ...(entry && { entry }) }
     this.attempts.push(attempt)
     if (this.saveGate) await this.saveGate.promise
     if (this.saveError) throw this.saveError
@@ -236,7 +236,7 @@ export class FakeAssets implements AssetSource {
     return this.cache.get(id)?.el
   }
   bytes(id: string) {
-    return this.cache.get(id)?.asset
+    return this.cache.get(id)?.asset ?? this.videos.get(id)?.asset
   }
   async load(asset: StoredAsset) {
     const held = this.holds.get(asset.name)
@@ -251,8 +251,23 @@ export class FakeAssets implements AssetSource {
     this.cache.set(asset.id, { el, asset })
     return el
   }
+  private readonly videos = new Map<string, { url: string; asset: StoredAsset }>()
+  videoUrl(id: string) {
+    return this.videos.get(id)?.url
+  }
+  async loadVideo(asset: StoredAsset) {
+    if (this.broken.has(asset.id) || this.broken.has(asset.name)) throw new Error(`${asset.name} could not be loaded as a video.`)
+    this.loaded.push(asset.id)
+    const url = asset.url ?? `blob:fake-video-${asset.id}`
+    this.videos.set(asset.id, { url, asset })
+    return url
+  }
+  decode(asset: StoredAsset): Promise<unknown> {
+    return isVideoMime(asset.type) ? this.loadVideo(asset) : this.load(asset)
+  }
   dispose() {
     this.cache.clear()
+    this.videos.clear()
   }
 }
 

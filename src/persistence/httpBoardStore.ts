@@ -26,7 +26,7 @@ import { newId } from '../model/id.ts'
 import { diffBoards } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
 import { compactOps } from '../model/opsCompact.ts'
-import { DEFAULT_TITLE, DOC_VERSION } from '../model/types.ts'
+import { DEFAULT_TITLE, DOC_VERSION, isVideoMime } from '../model/types.ts'
 import type { BoardDoc, StoredAsset, Viewport } from '../model/types.ts'
 import { followWikiLinks, noteRename } from '../model/wikiIndex.ts'
 import type { WikiRename } from '../model/wikiLinks.ts'
@@ -94,6 +94,13 @@ export type BoardChoice = (rows: readonly BoardRow[]) => string | null
 
 /** The first board file in file-name order, or a new board in a folder with none: for a page that names no board file (a folder with none, where another tab's first copy may land). */
 export const firstInNameOrder: BoardChoice = (rows) => rows.map((r) => r.file).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))[0] ?? null
+
+/**
+ * An asset this tab can upload, or undefined: a video that only streams from a folder (`url`, no bytes and
+ * no file) has nothing here to send, and is never uploaded as an empty file.
+ */
+const sendable = (asset: StoredAsset | undefined): StoredAsset | undefined =>
+  asset && asset.bytes.byteLength === 0 && !asset.blob && Boolean(asset.url) ? undefined : asset
 
 const boardPath = (file: string | null) => `/api/boards/${encodeURIComponent(file ?? NEW_BOARD)}`
 
@@ -353,10 +360,20 @@ export class HttpBoardStore implements BoardStore {
     await Promise.all(
       answer.images.map(async ([id, file]) => {
         if (file === null) return
+        const type = imageTypeOfFileName(file)
+        if (isVideoMime(type)) {
+          // A video streams from its file when it plays: only whether it is there is asked now (Slice V1).
+          const res = await this.request(`/api/assets/${encodeURIComponent(file)}`, { method: 'HEAD' })
+          if (res.status === 404) return
+          if (!res.ok) throw new Error(`Yuriful could not find the video ${file} (${res.status}).`)
+          assets.set(id, { id, name: imageNameOfFile(file), type, bytes: new ArrayBuffer(0), url: `${this.base}/api/assets/${encodeURIComponent(file)}` })
+          this.held.add(id)
+          return
+        }
         const res = await this.request(`/api/assets/${encodeURIComponent(file)}`)
         if (res.status === 404) return
         if (!res.ok) throw new Error(`Yuriful could not send the image ${file} (${res.status}).`)
-        assets.set(id, { id, name: imageNameOfFile(file), type: imageTypeOfFileName(file), bytes: await res.arrayBuffer() })
+        assets.set(id, { id, name: imageNameOfFile(file), type, bytes: await res.arrayBuffer() })
         this.held.add(id)
       }),
     )
@@ -421,7 +438,7 @@ export class HttpBoardStore implements BoardStore {
   private async send(request: SaveRequest, text: string, board: BoardState, id: string, bytes: AssetBytes, base: string | null, mine: string[]): Promise<RevisionToken> {
     // Rule 15: images new to this tab go first, all of them or none (a refusal below then writes nothing).
     const ids = [...referencedAssetIds(board.objects)]
-    const fresh = ids.filter((assetId) => !this.held.has(assetId)).map((assetId) => ({ assetId, asset: bytes(assetId) }))
+    const fresh = ids.filter((assetId) => !this.held.has(assetId)).map((assetId) => ({ assetId, asset: sendable(bytes(assetId)) }))
     if (fresh.every((f) => f.asset)) {
       for (const { assetId, asset } of fresh) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, id, ...(mine.length > 0 && { mine }), ids })
     }
@@ -432,13 +449,14 @@ export class HttpBoardStore implements BoardStore {
         request.text = text
       } else if (answer.error === 'missing') {
         // Nothing is sent unless every missing image can be, so a refusal writes nothing.
-        const supplied = answer.ids.map((assetId) => ({ assetId, asset: bytes(assetId) }))
+        const supplied = answer.ids.map((assetId) => ({ assetId, asset: sendable(bytes(assetId)) }))
         if (supplied.some((s) => !s.asset)) throw new MissingAssetError()
         for (const { assetId, asset } of supplied) await this.putImage(assetId, asset!, { name: asset!.name, type: asset!.type, base, id, ...(mine.length > 0 && { mine }), ids })
       } else break
       ;({ answer, order } = await this.post(request))
     }
     if (!answer.ok) throw errorOf(answer)
+    for (const { assetId } of fresh) this.held.add(assetId) // The save also verified Inbox assets already on disk.
     // Saves sent before this one were taken first, so the folder holds none of them now. A closing save
     // sent since, made against this one (rule 36), may still arrive: the next save names it, as rule 19 does.
     for (const [lostRev, sentAt] of [...this.lost]) if (sentAt < order) this.lost.delete(lostRev)
@@ -535,9 +553,16 @@ export class HttpBoardStore implements BoardStore {
   private async putImage(id: string, asset: StoredAsset, upload: ImageUpload): Promise<void> {
     const head = new TextEncoder().encode(`${JSON.stringify(upload)}
 `)
-    const body = new Uint8Array(head.length + asset.bytes.byteLength)
-    body.set(head)
-    body.set(new Uint8Array(asset.bytes), head.length)
+    let body: BodyInit
+    if (asset.blob) {
+      // A large file is sent as it is, never copied into memory first (Slice V1).
+      body = new Blob([head, asset.blob])
+    } else {
+      const bytes = new Uint8Array(head.length + asset.bytes.byteLength)
+      bytes.set(head)
+      bytes.set(new Uint8Array(asset.bytes), head.length)
+      body = bytes
+    }
     const res = await this.request(`/api/assets/${encodeURIComponent(id)}?board=${encodeURIComponent(this.file ?? NEW_BOARD)}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body })
     let answer: ImageAnswer
     try {

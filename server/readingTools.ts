@@ -27,11 +27,11 @@ import { createAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures, type PinPicture } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
-import { agentInbox } from './agentInbox.ts'
+import { agentInbox, type TakeVideo } from './agentInbox.ts'
 import type { MacImage } from './macImages.ts'
 import { agentRequest } from './agentRequests.ts'
 import { liveContext, livePicture } from './liveReading.ts'
-import type { LiveAnswer } from './liveReading.ts'
+import type { LiveAnswer, VideoStill } from './liveReading.ts'
 import { answer } from './readingFolder.ts'
 import type { Reading } from './readingFolder.ts'
 
@@ -82,11 +82,13 @@ export interface ToolResult {
   /** A picture (`read_picture`), given beside the text. */
   image?: { data: string; mimeType: string }
   pins?: PinPicture[]
+  stills?: VideoStill[]
 }
 
 /** Who calls a tool: the agent's client, named so that open tabs' headers can say so (V1), and the run of its session (Slice 7, A33). */
 export interface CallContext {
   remote?: boolean
+  takeVideo?: TakeVideo
   uploads?: ReadonlyMap<string, MacImage>
   agent?: string
   /** The id of the agent's session, which every proposal it makes carries; each call is a run of its own when absent. */
@@ -97,7 +99,7 @@ export interface CallContext {
 const localImage = '{ "kind": "add-image", "file": a path to an image on this computer, "caption"?: Markdown };'
 const localOutline = 'a file on this computer (a full path, or one relative to the folder the command was started in) or a public web address'
 const localProposal = 'An image is given as a file on this computer, which is read and added to the folder’s images first.'
-const localClaim = 'Each comes with its board and item, its asset, and the path of its file on this computer to open with a local image viewer.'
+const localClaim = 'Each comes with its board and item, its asset and a local image path. Videos include paths to their poster and keyframes.'
 
 const ARGUMENTS = {
   board: { type: 'string', what: 'a board’s file name or its title', schema: 'The board’s file name, with or without .board.jsonl, or its title, whatever the case.' },
@@ -177,16 +179,21 @@ const ARGUMENTS = {
   },
   choices: { type: 'array', what: 'a list of the answers the owner can choose from, each a string', schema: 'The answers the owner can choose from, each a short line.' },
   title: { type: 'string', what: 'the new board’s title', schema: 'The new board’s title.' },
-  text: { type: 'string', what: 'the words to capture', schema: 'Words to capture, in plain text. Give exactly one of text, url or image.' },
+  text: { type: 'string', what: 'the words to capture', schema: 'Words to capture, in plain text. Give exactly one of text, url, image or video.' },
   url: {
     type: 'string',
     what: 'a web address starting with http:// or https://',
-    schema: 'A public web address starting with http:// or https://. Yuriful fetches the page and keeps its preview picture and title. Give exactly one of text, url or image.',
+    schema: 'A public web address starting with http:// or https://. Yuriful fetches the page and keeps its preview picture and title. Give exactly one of text, url, image or video.',
+  },
+  video: {
+    type: 'string',
+    what: 'the path of an MP4 or WebM video',
+    schema: 'Path to an MP4 or WebM file on this computer, up to 100 MB. Give exactly one of text, url, image or video.',
   },
   image: {
     type: 'string',
     what: 'the path of a picture file on this computer',
-    schema: 'The path of a picture file on this computer, at most 32 MB. Give exactly one of text, url or image.',
+    schema: 'The path of a picture file on this computer, at most 32 MB. Give exactly one of text, url, image or video.',
   },
   group: {
     type: 'string',
@@ -255,7 +262,7 @@ const boardIfGiven = (g: Given) => (g.board !== undefined ? { board: str(g.board
 const SPECS: readonly ToolSpec[] = [
   {
     name: 'list_boards',
-    lead: 'Lists every board in the Yuriful folder, most recently changed first: its title, its file, when it changed, and how many frames, images and texts it holds.',
+    lead: 'Lists every board in the Yuriful folder, most recently changed first: its title, its file, when it changed, and how many frames, images, videos and texts it holds.',
     args: [],
     readOnly: true,
     openWorld: false,
@@ -263,7 +270,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'board_outline',
-    lead: 'Gives a board’s outline: its title, then each frame in reading order with its name, its anchor (^id) and how many images and texts it holds, then the count of cards in no frame.',
+    lead: 'Gives a board’s outline: its title, then each frame in reading order with its name, its anchor (^id) and how many images, videos and texts it holds, then the count of cards in no frame.',
     args: ['board'],
     readOnly: true,
     openWorld: false,
@@ -287,7 +294,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'find',
-    lead: 'Finds every card, caption, frame name, picture and board title, across all boards, that holds all the given words, in any order and whatever their case. Pictures match by name, description, source and colour code. A note card is searched by its note’s words on disk now, and notes under notes/ that are on no board are listed after the boards. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together. Each hit gives the board, the frame, the anchor (^id) and the first line of it that holds one of the words.',
+    lead: 'Finds every card, caption, frame name, picture and board title, across all boards, that holds all the given words, in any order and whatever their case. Videos match by name and description. Pictures match by name, description, source and colour code. A note card is searched by its note’s words on disk now, and notes under notes/ that are on no board are listed after the boards. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together. Each hit gives the board, the frame, the anchor (^id) and the first line of it that holds one of the words.',
     args: ['query'],
     readOnly: true,
     openWorld: false,
@@ -395,7 +402,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'list_undescribed',
-    lead: 'Tells whether the owner has a standing request for image descriptions, and how many images are waiting for one and free to claim. Claim some with claim_images before describing them. Needs Yuriful running on the folder.',
+    lead: 'Tells whether the owner has a standing request for image descriptions, and how many pictures and videos with stills are waiting for one and free to claim. Claim some with claim_images before describing them. Needs Yuriful running on the folder.',
     args: [],
     readOnly: true,
     openWorld: false,
@@ -403,7 +410,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'claim_images',
-    lead: `Claims a batch of images waiting for a description for 15 minutes, so that other agents leave them to you: ${IMAGE_CLAIM.default} unless limit says otherwise, at most ${IMAGE_CLAIM.max}. ${localClaim} Describe each with describe_image. The saved boards stay unchanged. Needs Yuriful running on the folder.`,
+    lead: `Claims a batch of images and videos waiting for a description for 15 minutes, so that other agents leave them to you: ${IMAGE_CLAIM.default} unless limit says otherwise, at most ${IMAGE_CLAIM.max}. ${localClaim} Describe each with describe_image. The saved boards stay unchanged. Needs Yuriful running on the folder.`,
     args: [],
     optional: ['limit'],
     readOnly: false,
@@ -412,7 +419,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'describe_image',
-    lead: 'Gives the agent description of one image you claimed with claim_images. It is kept with the image as yours; the owner’s own words stay as they are. Needs Yuriful running on the folder.',
+    lead: 'Gives the agent description of one image or video you claimed with claim_images. It is kept with the image as yours; the owner’s own words stay as they are. Needs Yuriful running on the folder.',
     args: ['asset', 'description'],
     readOnly: false,
     openWorld: false,
@@ -428,7 +435,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'list_inbox',
-    lead: 'Lists the captures waiting in the owner’s inbox, which no board holds yet: each with its id, its group on the inbox board, where it came from and when, and its words, link or picture. Imports new files from inbox/ and fetches public previews for web links it finds there. Needs Yuriful running on the folder.',
+    lead: 'Lists the captures waiting in the owner’s inbox, which no board holds yet: each with its id, its group on the inbox board, where it came from and when, and its words, link, picture or video. Imports new files from inbox/ and fetches public previews for web links it finds there. Needs Yuriful running on the folder.',
     args: [],
     readOnly: false,
     openWorld: true,
@@ -436,14 +443,18 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'capture',
-    lead: 'Saves words, a web page or a picture file into the owner’s inbox, beside the boards and on none of them; the owner places it later. Give exactly one of text, url or image. A web page is kept as its preview picture with its title as the caption, linking to the page; a page with no picture is kept as its title as a link. Needs Yuriful running on the folder.',
+    lead: 'Saves words, a web page, a video or a picture file into the owner’s inbox, beside the boards and on none of them; the owner places it later. Give exactly one of text, url, image or video. A web page is kept as its preview picture with its title as the caption, linking to the page; a page with no picture is kept as its title as a link. Needs Yuriful running on the folder.',
     args: [],
-    optional: ['text', 'url', 'image'],
+    optional: ['text', 'url', 'image', 'video'],
     readOnly: false,
     openWorld: true,
-    check: (g) => ([g.text, g.url, g.image].filter((v) => v !== undefined).length === 1 ? null : 'capture needs exactly one of “text”, “url” or “image”.'),
-    proposal: (folder, g, context) =>
-      agentInbox(folder, g.text !== undefined ? { action: 'capture', text: str(g.text) } : g.url !== undefined ? { action: 'capture', url: str(g.url) } : { action: 'capture', image: str(g.image) }, context),
+    check: (g) => ([g.text, g.url, g.image, g.video].filter((v) => v !== undefined).length === 1 ? null : 'capture needs exactly one of “text”, “url”, “image” or “video”.'),
+    proposal: (folder, g, context) => {
+      if (g.video !== undefined) return agentInbox(folder, { action: 'capture', video: str(g.video) }, context)
+      if (g.image !== undefined) return agentInbox(folder, { action: 'capture', image: str(g.image) }, context)
+      if (g.url !== undefined) return agentInbox(folder, { action: 'capture', url: str(g.url) }, context)
+      return agentInbox(folder, { action: 'capture', text: str(g.text) }, context)
+    },
   },
   {
     name: 'sort_inbox',
@@ -502,17 +513,19 @@ export function remoteTools(mac = false): Tool[] {
       if (mac) fields.images = { type: 'array', items: { type: 'string' }, description: 'Absolute Mac image paths in order. Use mac-1, mac-2, etc. in the outline. Up to 32 MB total.' }
     }
     if (tool.name === 'claim_images') {
-      tool.description = tool.description.replace(localClaim, 'Each comes with its board, item and asset. Use read_picture with the board open.')
+      tool.description = tool.description.replace(localClaim, 'Each comes with its board, item and asset. Videos include poster and keyframe images. For pictures use read_picture with the board open.')
     }
     if (tool.name === 'capture') {
       if (mac) {
-        fields.image!.description = 'Absolute path to an image on this Mac, up to 32 MB. Give exactly one of text, url or image.'
+        fields.video!.description = 'Absolute path to an MP4 or WebM file on this Mac, up to 100 MB.'
+        fields.image!.description = 'Absolute path to an image on this Mac, up to 32 MB. Give exactly one of text, url, image or video.'
         tool.description = tool.description.replace('a picture file', 'a picture file on this Mac')
         continue
       }
+      delete fields.video
       delete fields.image
       tool.description = 'Save words or a public web address to the inbox. Give exactly one of text or url. ' + CONTENT_IN_DESCRIPTION
-      for (const field of Object.values(fields)) field.description = field.description.replace('text, url or image', 'text or url')
+      for (const field of Object.values(fields)) field.description = field.description.replace('text, url, image or video', 'text or url')
     }
   }
   return tools
@@ -570,7 +583,10 @@ export async function callTool(folder: string, name: string, args?: unknown, con
   }
   if (spec.live || spec.proposal) {
     const live = spec.live ? await spec.live(folder, given, context.agent) : await spec.proposal!(folder, given, context)
-    return live.ok ? wrapped(live.text, false, live.image) : wrapped(live.sentence, true)
+    if (!live.ok) return wrapped(live.sentence, true)
+    const result = wrapped(live.text, false, live.image)
+    if (live.stills) result.stills = live.stills
+    return result
   }
   const result = await answer(folder, spec.reading!(given))
   if (!result.ok) return wrapped(result.sentence, true)

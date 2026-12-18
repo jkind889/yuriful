@@ -32,7 +32,7 @@ export function wikiBoard(id: string, file: string, title: string, scene: Scene)
     cards: scene.objects.map(o => {
       const noteFile = o.type === 'text' ? o.noteFile : undefined
       const words = o.type === 'text' ? o.text : captions.get(o.id) || o.agentDescription || ''
-      const label = noteFile ? noteName(noteFile) : words.trim().split('\n', 1)[0]!.slice(0, 100) || (o.type === 'image' ? 'Picture' : 'Text') + (o.code ? ' ' + o.code : '')
+      const label = noteFile ? noteName(noteFile) : words.trim().split('\n', 1)[0]!.slice(0, 100) || (o.type === 'image' ? 'Picture' : o.type === 'video' ? 'Video' : 'Text') + (o.code ? ' ' + o.code : '')
       return { id: o.id, label, ...(noteFile && { noteFile }), links: o.type === 'text' && o.text.includes('[[') ? cardWikiLinks(o).map(l => l.target) : [] }
     }),
     wires: (scene.wires ?? []).map(w => ({ from: w.fromFrameId, to: w.toFrameId })),

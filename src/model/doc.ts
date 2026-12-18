@@ -2,9 +2,9 @@ import { boardAppearance } from './appearance.ts'
 import { copyPins, pinsOf } from './imagePins.ts'
 import { isValidItemCode } from './codeAlphabet.ts'
 import { canonicalHeight, canonicalSurface, canonicalTextContent, isReadableTextContent, isValidNoteFile, keepLinks, needsRichFence } from './textDoc.ts'
-import { DEFAULT_TITLE, DOC_VERSION } from './types.ts'
+import { DEFAULT_TITLE, DOC_VERSION, MAX_VIDEO_KEYFRAMES } from './types.ts'
 import type { FrameLayout, RowSize } from './frameLayout.ts'
-import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ImagePin, ObjectRecord, Scene, StoredDoc, TextRecord, Viewport } from './types.ts'
+import type { BoardDoc, CropRect, FrameRecord, FrameWireRecord, ImagePin, ImageRecord, ObjectRecord, Scene, StoredDoc, StoredDocV1, TextRecord, VideoRecord, Viewport } from './types.ts'
 import { isFrameEdge, pruneWires, sameWireEndpoints, wireJoins } from './wires.ts'
 
 export const MIN_ZOOM = 0.05
@@ -19,6 +19,12 @@ export const DEFAULT_VIEWPORT: Viewport = { zoom: 1, panX: 0, panY: 0 }
 export function createEmptyDoc(): BoardDoc {
   return { version: DOC_VERSION, title: DEFAULT_TITLE, frames: [], objects: [], viewport: { ...DEFAULT_VIEWPORT } }
 }
+
+/** A picture on the board: an image or a video. Both are placed and sized the same way and both take a caption. */
+export type MediaRecord = ImageRecord | VideoRecord
+
+/** True for an image or a video (anything but a text). */
+export const isMediaRecord = (rec: ObjectRecord): rec is MediaRecord => rec.type === 'image' || rec.type === 'video'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -111,6 +117,55 @@ const sourceSizeOf = (raw: Record<string, unknown>): { sourceWidth?: number; sou
   ...(isSize(raw.sourceHeight) && { sourceHeight: raw.sourceHeight }),
 })
 
+/** The optional fields of a video that are read leniently (Slice V1). */
+export type VideoExtras = Pick<VideoRecord, 'posterAssetId' | 'keyframeAssetIds' | 'agentDescription' | 'sourceWidth' | 'sourceHeight' | 'durationSec' | 'posterTimeSec' | 'loop' | 'muted' | 'trimStartSec' | 'trimEndSec'>
+
+/** Every key `videoExtrasOf` may give, so a store can drop the ones it leaves out. */
+const VIDEO_EXTRA_KEYS: ReadonlyArray<keyof VideoExtras> = ['posterAssetId', 'keyframeAssetIds', 'agentDescription', 'sourceWidth', 'sourceHeight', 'durationSec', 'posterTimeSec', 'loop', 'muted', 'trimStartSec', 'trimEndSec']
+
+const isNonEmptyStr = (v: unknown): v is string => isStr(v) && v !== ''
+
+/** A video's keyframe ids: unique non-empty strings in their first order, at most `MAX_VIDEO_KEYFRAMES`; absent when none is left. */
+function keyframesOf(v: unknown): { keyframeAssetIds?: string[] } {
+  if (!Array.isArray(v)) return {}
+  const ids: string[] = []
+  for (const id of v) {
+    if (ids.length >= MAX_VIDEO_KEYFRAMES) break
+    if (isNonEmptyStr(id) && !ids.includes(id)) ids.push(id)
+  }
+  return ids.length > 0 ? { keyframeAssetIds: ids } : {}
+}
+
+/**
+ * A video's trim: `trimStartSec` finite and at least 0, `trimEndSec` finite and above 0. Both are dropped
+ * when the start is not before the end, and a start of 0 with no end (which trims nothing) is left out.
+ */
+function trimOf(raw: Record<string, unknown>): { trimStartSec?: number; trimEndSec?: number } {
+  let start = isNum(raw.trimStartSec) && raw.trimStartSec >= 0 ? raw.trimStartSec : undefined
+  const end = isNum(raw.trimEndSec) && raw.trimEndSec > 0 ? raw.trimEndSec : undefined
+  if (start !== undefined && end !== undefined && start >= end) return {}
+  if (start === 0 && end === undefined) start = undefined
+  return { ...(start !== undefined && { trimStartSec: start }), ...(end !== undefined && { trimEndSec: end }) }
+}
+
+/**
+ * A video's optional fields, each kept only when valid; anything malformed is dropped, not fatal. The
+ * same function canonicalizes what is read and what is written, so a stored video reads back unchanged.
+ */
+export function videoExtrasOf(raw: Record<string, unknown>): VideoExtras {
+  return {
+    ...(isNonEmptyStr(raw.posterAssetId) && { posterAssetId: raw.posterAssetId }),
+    ...keyframesOf(raw.keyframeAssetIds),
+    ...(isNonEmptyStr(raw.agentDescription) && { agentDescription: raw.agentDescription }),
+    ...sourceSizeOf(raw),
+    ...(isSize(raw.durationSec) && { durationSec: raw.durationSec }),
+    ...(isNum(raw.posterTimeSec) && raw.posterTimeSec >= 0 && { posterTimeSec: raw.posterTimeSec }),
+    ...(raw.loop === false && { loop: false as const }),
+    ...(raw.muted === false && { muted: false as const }),
+    ...trimOf(raw),
+  }
+}
+
 /** A text's `drawnHeight`, kept only when it is a size and the text has no fixed height (rule Z1). */
 const drawnHeightOf = (raw: Record<string, unknown>, fixed: { height?: number }): { drawnHeight?: number } =>
   fixed.height === undefined && isSize(raw.drawnHeight) ? { drawnHeight: raw.drawnHeight } : {}
@@ -135,6 +190,11 @@ export function parseObject(raw: unknown, reading: Reading = 'load'): ObjectReco
     const { assetId, scaleX, scaleY } = raw
     if (!isStr(assetId) || !isNum(scaleX) || !isNum(scaleY) || scaleX === 0 || scaleY === 0) return null
     return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...(isStr(raw.agentDescription) && raw.agentDescription && { agentDescription: raw.agentDescription }), ...cropOf(raw), ...sourceSizeOf(raw), ...pinsFieldOf(raw), ...lockOf(raw), ...itemLayoutOf(raw) }
+  }
+  if (type === 'video') {
+    const { assetId, scaleX, scaleY } = raw
+    if (!isNonEmptyStr(assetId) || !isNum(scaleX) || !isNum(scaleY) || scaleX === 0 || scaleY === 0) return null
+    return { type, id, ...codeOf(raw), left, top, angle, assetId, scaleX, scaleY, ...videoExtrasOf(raw), ...lockOf(raw), ...itemLayoutOf(raw) }
   }
   if (type === 'text') {
     const { text, fontSize, width, minHeight } = raw
@@ -181,7 +241,7 @@ export function parseObject(raw: unknown, reading: Reading = 'load'): ObjectReco
  */
 export function dropStrayScales(frames: readonly FrameRecord[], objects: readonly ObjectRecord[]) {
   const rows = new Set(frames.flatMap((f) => (f.layout === 'rows' ? [f.id] : [])))
-  const images = new Map(objects.flatMap((o) => (o.type === 'image' ? [[o.id, o] as const] : [])))
+  const images = new Map(objects.flatMap((o) => (isMediaRecord(o) ? [[o.id, o] as const] : [])))
   for (const rec of objects) {
     if (rec.type !== 'text' || rec.scale === undefined) continue
     const picture = rec.captionOf !== undefined ? images.get(rec.captionOf) : undefined
@@ -226,7 +286,7 @@ export function isLoadableDoc(raw: unknown): boolean {
 }
 
 function readDoc(raw: unknown, reading: Reading, keepAllLinks = false, keepScales = false): BoardDoc | null {
-  if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== 4) || !Array.isArray(raw.objects)) return null
+  if (!isRecord(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== 4 && raw.version !== 5) || !Array.isArray(raw.objects)) return null
   const seen = new Set<string>()
   const hasFrames = raw.version !== 1
 
@@ -255,8 +315,8 @@ function readDoc(raw: unknown, reading: Reading, keepAllLinks = false, keepScale
     objects.push(rec.type === 'text' && reading === 'load' && !keepAllLinks ? keepLinks(rec, (id) => frameIds.has(id)) : rec)
   }
 
-  // Resolve after reading all objects: the image can be above or below the caption.
-  const unclaimedImages = new Set(objects.flatMap((o) => o.type === 'image' ? [o.id] : []))
+  // Resolve after reading all objects: the picture (an image or a video) can be above or below the caption.
+  const unclaimedImages = new Set(objects.flatMap((o) => (isMediaRecord(o) ? [o.id] : [])))
   for (const rec of objects) {
     if (rec.type === 'text' && rec.captionOf && !unclaimedImages.delete(rec.captionOf)) {
       delete rec.captionOf
@@ -327,6 +387,15 @@ function storable<T extends ObjectRecord | FrameRecord>(rec: T): T {
   }
   if ('spans' in out && out.spans) out.spans = out.spans.map((span) => ({ ...span }))
   if ('headings' in out && out.headings) out.headings = [...out.headings]
+  if ('type' in out && out.type === 'video') {
+    // The very canonicalization a load applies, keeping each kept key in its place.
+    const video = out as VideoRecord
+    const extras = videoExtrasOf(video as unknown as Record<string, unknown>)
+    for (const k of VIDEO_EXTRA_KEYS) {
+      if (extras[k] === undefined) delete video[k]
+      else Object.assign(video, { [k]: extras[k] })
+    }
+  }
   if ('type' in out && out.type === 'text') {
     const caption = captionFields(out)
     if (!caption.captionOf) delete out.captionOf
@@ -387,15 +456,26 @@ export function serializeDoc(doc: BoardDoc): StoredDoc {
   const wires = doc.wires ? pruneWires(doc.wires, frameIds, new Set(objects.map((o) => o.id))).map(storableWire) : []
   const meta = { title: doc.title }
   const tail = { viewport: { ...doc.viewport }, ...(appearance && { appearance }) }
+  // Slice V1: a board with a video is version 5, which builds that stop at version 4 cannot open.
+  if (objects.some((o) => o.type === 'video')) return { version: 5, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...(wires.length > 0 && { wires }), ...tail }
   if (wires.length > 0) return { version: 4, ...meta, frames: doc.frames.map((f) => storable(f)), objects, wires, ...tail }
   if (needsRichFence({ objects })) return { version: 3, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...tail }
-  if (!framed) return { version: 1, ...meta, objects, ...tail }
+  // No video here (version 5 above), so the objects are exactly milestone 1's kinds.
+  if (!framed) return { version: 1, ...meta, objects: objects as StoredDocV1['objects'], ...tail }
   return { version: 2, ...meta, frames: doc.frames.map((f) => storable(f)), objects, ...tail }
 }
 
+/** Every asset the board's records need: each image's, and each video's file, poster and keyframes. */
 export function referencedAssetIds(objects: readonly ObjectRecord[]): Set<string> {
   const ids = new Set<string>()
-  for (const o of objects) if (o.type === 'image') ids.add(o.assetId)
+  for (const o of objects) {
+    if (o.type === 'image') ids.add(o.assetId)
+    else if (o.type === 'video') {
+      ids.add(o.assetId)
+      if (o.posterAssetId !== undefined) ids.add(o.posterAssetId)
+      for (const k of o.keyframeAssetIds ?? []) ids.add(k)
+    }
+  }
   return ids
 }
 

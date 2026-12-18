@@ -13,7 +13,7 @@ import { sourceToScene } from './crop.ts'
 import { roundPositive, textScaleOf, valuesEqual } from './doc.ts'
 import { LINE_PITCH } from './lineHeight.ts'
 import { heldFixedHeight, paperPad } from './paper.ts'
-import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord, TextRecord } from './types.ts'
+import type { BoardDoc, FrameRecord, ObjectRecord, TextRecord } from './types.ts'
 import type { Rect, Size } from './viewport.ts'
 
 /** What the tab can measure at the moment of a save. Null: it cannot (rule Z7). */
@@ -52,9 +52,9 @@ const sameBesidesSizes = (a: ObjectRecord, b: ObjectRecord): boolean => a.type =
 const drawnHeightOf = (rec: ObjectRecord | undefined): number | undefined =>
   rec?.type === 'text' && rec.height === undefined && isSize(rec.drawnHeight) ? rec.drawnHeight : undefined
 
-/** An image's stored original size, when it has both sides valid. */
+/** An image's or a video's stored original size, when it has both sides valid. */
 const sourceSizeOf = (rec: ObjectRecord | undefined): Size | undefined =>
-  rec?.type === 'image' && isSize(rec.sourceWidth) && isSize(rec.sourceHeight) ? { width: rec.sourceWidth, height: rec.sourceHeight } : undefined
+  (rec?.type === 'image' || rec?.type === 'video') && isSize(rec.sourceWidth) && isSize(rec.sourceHeight) ? { width: rec.sourceWidth, height: rec.sourceHeight } : undefined
 
 /** What `measure` answers, or null when it throws or answers something that is not a size (Z7). */
 function measuredHeight(measure: SizeMeasure, id: string): number | null {
@@ -97,7 +97,7 @@ function settle(rec: ObjectRecord, sizes: { drawnHeight?: number; sourceWidth?: 
   if (SIZE_KEYS.every((k) => Object.is(has[k], sizes[k]) && (k in rec) === (sizes[k] !== undefined))) return rec
   const out = withoutSizes(rec) as unknown as ObjectRecord
   if (out.type === 'text' && sizes.drawnHeight !== undefined) out.drawnHeight = sizes.drawnHeight
-  if (out.type === 'image' && sizes.sourceWidth !== undefined && sizes.sourceHeight !== undefined) {
+  if (out.type !== 'text' && sizes.sourceWidth !== undefined && sizes.sourceHeight !== undefined) {
     out.sourceWidth = sizes.sourceWidth
     out.sourceHeight = sizes.sourceHeight
   }
@@ -136,7 +136,7 @@ export function withSizes(saved: BoardDoc | null, next: BoardDoc, measure: SizeM
       }
     } else {
       // A size belongs to the picture it was measured from.
-      const had = prev?.type === 'image' && prev.assetId === rec.assetId ? sourceSizeOf(prev) : undefined
+      const had = prev !== undefined && prev.type !== 'text' && prev.type === rec.type && prev.assetId === rec.assetId ? sourceSizeOf(prev) : undefined
       const size = quiet || (same && had !== undefined) ? had : (measuredSize(measure, rec.assetId) ?? had)
       out = settle(rec, { sourceWidth: size?.width, sourceHeight: size?.height })
     }
@@ -177,5 +177,5 @@ export function boxOf(record: FrameRecord | ObjectRecord, doc: BoardDoc): Rect {
     const s = textScaleOf(record)
     return uprightBox(record, record.width * s, textHeightOf(record) * s)
   }
-  return captionImageBounds(record as ImageRecord, sourceSizeOf(record) ?? STAND_IN_IMAGE)
+  return captionImageBounds(record, sourceSizeOf(record) ?? STAND_IN_IMAGE)
 }

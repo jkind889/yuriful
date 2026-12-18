@@ -192,7 +192,7 @@ export function generateSequence(seed: number, stepCount = 25): SeededSequence {
     const extraImage = captionedImages.length > 0 ? rng.pick(captionedImages) : undefined
     const picked = new Set(board.objects.filter((o) => (o.frameId !== undefined && sourceFrames.has(o.frameId)) || o.id === extraImage).map((o) => o.id))
     for (const o of board.objects) if (o.type === 'text' && o.captionOf && picked.has(o.captionOf)) picked.add(o.id)
-    for (const o of board.objects) if (picked.has(o.id)) ids.set(o.id, uid(o.type === 'image' ? 'i' : o.captionOf ? 'c' : 't'))
+    for (const o of board.objects) if (picked.has(o.id)) ids.set(o.id, uid(o.type !== 'text' ? 'i' : o.captionOf ? 'c' : 't'))
     const newId = (id: string) => ids.get(id)!
     const frames = board.frames.filter((f) => ids.has(f.id)).map((f) => ({ ...clone(f), id: newId(f.id), left: round(f.left + 30), top: round(f.top + 30) }))
     const objects = board.objects.filter((o) => picked.has(o.id)).map((o) => {
@@ -264,7 +264,7 @@ export function generateSequence(seed: number, stepCount = 25): SeededSequence {
         if (board.objects.length === 0) return false
         const o = rng.pick(board.objects), mode = rng.int(0, 2)
         if (mode === 0) { o.left = round(o.left + rng.int(-50, 50) + 2); o.top = round(o.top + rng.int(-50, 50) + 2) }
-        else if (mode === 1) { if (o.type === 'image') { o.scaleX = round(0.4 + rng.next() * 1.6); o.scaleY = round(0.4 + rng.next() * 1.6) } else o.width = round(120 + rng.next() * 260) }
+        else if (mode === 1) { if (o.type !== 'text') { o.scaleX = round(0.4 + rng.next() * 1.6); o.scaleY = round(0.4 + rng.next() * 1.6) } else o.width = round(120 + rng.next() * 260) }
         else o.angle = round((o.angle + rng.int(10, 170)) % 360)
         return true
       }
