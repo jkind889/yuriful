@@ -15,7 +15,7 @@ import { BoardList } from './ui/BoardList.tsx'
 import { createBoardsWaiting } from './ui/boardsWaiting.ts'
 import type { BoardsWaiting } from './ui/boardsWaiting.ts'
 import { Inbox } from './ui/Inbox.tsx'
-import type { InboxItem } from './model/inbox.ts'
+import type { InboxProps } from './ui/Inbox.tsx'
 import { VAULT_HEADER } from './persistence/vaultApi.ts'
 import { Header } from './ui/Header.tsx'
 import { Overlays } from './ui/Overlays.tsx'
@@ -44,6 +44,7 @@ export default function App() {
     setVersions({ ids, selection: editor.annotationSelection() })
   }
   const [inboxOpen, setInboxOpen] = useState(false)
+  const [inboxSignal, setInboxSignal] = useState(0)
   const [proposalsOpen, setProposalsOpen] = useState(false)
   const [focusButton, setFocusButton] = useState(0)
   const proposalsButton = useRef<HTMLButtonElement>(null)
@@ -57,15 +58,16 @@ export default function App() {
   }, [editor, activeTheme, canvasDark])
 
   const closeInbox = useCallback(() => setInboxOpen(false), [])
-  const place = useCallback(async (item: InboxItem, client?: { x: number; y: number }) => {
+  const place = useCallback<InboxProps['place']>(async (item, client, fetchVideo) => {
     if (!folder || !editor) return 'Open a board to place this.'
     try {
       return await editor.placeCapture(item, client, async () => {
-        const response = await fetch('/api/inbox/image/' + item.id, { headers: folder.vault ? { [VAULT_HEADER]: folder.vault } : {} })
+        const response = await fetch('/api/inbox/image/' + encodeURIComponent(item.id), { headers: folder.vault ? { [VAULT_HEADER]: folder.vault } : {} })
         if (!response.ok) throw Error()
         return response.blob()
-      })
+      }, fetchVideo)
     } catch {
+      if (item.video) return 'Could not open this video. Check that it plays in your browser and try again.'
       return 'Could not open this picture. Check the file in assets and try again.'
     }
   }, [editor, folder])
@@ -140,6 +142,9 @@ export default function App() {
             render: (target, labels, width) => opened.renderLivePicture(target, labels, width),
             subscribe: opened.subscribe,
             onNote: (message) => opened.noteEvent(message),
+            onInbox: () => {
+              if (!gone) setInboxSignal(n => n + 1)
+            },
             onRequests: (file) => {
               if (!gone && board?.file === file) setRequestRevision(n => n + 1)
             },
@@ -204,7 +209,7 @@ export default function App() {
         } as CSSProperties}
       >
         <div ref={host} className="canvas-host" />
-        {folder && state && <Inbox open={inboxOpen}
+        {folder && state && <Inbox open={inboxOpen} inboxSignal={inboxSignal}
           vault={folder.vault} onClose={closeInbox} placed={placed} board={requestBoard?.id}
           canPlace={state.ready && state.readOnly === null && !state.cropping && !state.gesturing}
           place={place} preview={at => editor?.previewFileDrop(at)}

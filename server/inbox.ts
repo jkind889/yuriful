@@ -261,9 +261,13 @@ async function savedPlacements(vault: Vault) {
 }
 
 async function list(vault: Vault, localBoard?: string) {
-  const { root, dir } = folders(vault)
+  const root = path.join(vault.folder, 'inbox')
+  if (!fs.existsSync(root)) return { items: [], warnings: [] }
+  if (!fs.lstatSync(root).isDirectory()) throw Error('The inbox needs a folder here. Check ' + path.basename(root) + '.')
+  const dir = path.join(root, '.captures')
   const warnings: string[] = []
   const files = listNames(root).filter(name => !name.startsWith('.') && !name.endsWith('.tmp'))
+  if (files.length) directory(dir)
   for (const file of files) {
     try {
       await importDrop(vault, root, dir, file)
@@ -272,10 +276,13 @@ async function list(vault: Vault, localBoard?: string) {
     }
   }
   const items: InboxItem[] = []
-  for (const file of listNames(dir)) {
-    if (!file.endsWith('.json')) continue
-    try { items.push(record(dir, file.slice(0, -5)).item) }
-    catch { warnings.push('Could not read ' + file + ' in inbox/.captures.') }
+  if (fs.existsSync(dir)) {
+    if (!fs.lstatSync(dir).isDirectory()) throw Error('The inbox needs a folder here. Check ' + path.basename(dir) + '.')
+    for (const file of listNames(dir)) {
+      if (!file.endsWith('.json')) continue
+      try { items.push(record(dir, file.slice(0, -5)).item) }
+      catch { warnings.push('Could not read ' + file + ' in inbox/.captures.') }
+    }
   }
   // For the open board the tab uses live ids, even while a save is in flight.
   const placed = new Set<string>()

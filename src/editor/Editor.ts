@@ -4602,7 +4602,10 @@ export class Editor {
 
   /** I1, I2. Check again after decoding. Never put a card onto a board that
    * closed, became read-only or started another gesture while we waited. */
-  async placeCapture(item: InboxItem, client: Point | undefined, fetchPicture: () => Promise<Blob>): Promise<string | null> {
+  async placeCapture(
+    item: InboxItem, client: Point | undefined, fetchPicture: () => Promise<Blob>,
+    fetchVideo?: () => Promise<Omit<ProbedVideo, 'posterTimeSec'>>,
+  ): Promise<string | null> {
     const unavailable = 'Finish the current edit and try again.'
     if (!this.canDecide()) return unavailable
     const rect = this.host.getBoundingClientRect()
@@ -4610,7 +4613,21 @@ export class Editor {
     const at = client ? screenToScene(viewport, { x: client.x - rect.left, y: client.y - rect.top }) : this.viewCenterScene()
     const id = captureCardId(item.id)
     const objects: ObjectRecord[] = []
-    if (item.image) {
+    if (item.video) {
+      if (!fetchVideo) return 'Could not open this video.'
+      const { asset, name, type } = item.video
+      const { sourceWidth, sourceHeight, durationSec, poster, keyframes } = await fetchVideo()
+      if (this.disposed || !this.canDecide()) return unavailable
+      await Promise.all([poster, ...keyframes].map(still => this.assets.load(still)))
+      await this.assets.loadVideo({
+        id: asset, name, type, bytes: new ArrayBuffer(0), url: '/api/inbox/video/' + encodeURIComponent(item.id),
+      })
+      const scale = fitImageScale(sourceWidth, sourceHeight, 480 / viewport.zoom)
+      objects.push({
+        id, type: 'video', assetId: asset, posterAssetId: poster.id, keyframeAssetIds: keyframes.map(k => k.id),
+        sourceWidth, sourceHeight, ...(durationSec && { durationSec }), angle: 0, scaleX: scale, scaleY: scale, left: 0, top: 0,
+      })
+    } else if (item.image) {
       const { asset, name } = item.image
       let el = this.assets.get(asset)
       if (!el) {
@@ -4631,7 +4648,7 @@ export class Editor {
     this.finishEditing()
     if (!this.canDecide()) return unavailable
     if (this.canvas.getObjects().some(o => idOf(o) === id)) return 'This capture is already on the board.'
-    const placed = item.image
+    const placed = objects.length
       ? this.addCopies({ scene: { frames: [], objects }, selected: new Set([id]) }, { at, pointed: true, capture: true })
       : this.pasteExternalText(item.text, at, item)
     return placed ? null : 'Could not place this capture. It is still in the inbox.'

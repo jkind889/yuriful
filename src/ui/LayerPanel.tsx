@@ -4,7 +4,7 @@ import type { Editor, LayerItem } from '../editor/Editor.ts'
 import { isPanHoldKey, resolveShortcut } from '../input/shortcuts.ts'
 import type { LayerDropSide } from '../model/layers.ts'
 import type { Point } from '../model/viewport.ts'
-import { ChevronIcon, FrameIcon, ImageIcon, LockIcon, TextIcon, UnlockIcon } from './icons.tsx'
+import { ChevronIcon, FrameIcon, ImageIcon, LockIcon, PlayIcon, TextIcon, UnlockIcon, VideoIcon } from './icons.tsx'
 
 const kindName = { image: 'Image', video: 'Video', text: 'Text', frame: 'Frame' } as const
 
@@ -16,10 +16,20 @@ const NO_PICTURES: ReadonlyMap<string, string> = new Map()
  * The compact themes keep the text icon; the studio themes show a `T` tile in its place.
  */
 function LayerThumb({ kind, src }: { kind: LayerItem['kind']; src: string | undefined }) {
-  if (kind === 'image' && src) {
+  if (kind === 'video' && !src) {
     return (
-      <span className="layer-icon layer-thumb layer-thumb-image has-picture" aria-label={kindName.image} role="img">
+      <span className="layer-icon layer-thumb layer-thumb-video" data-testid="layer-video-badge" aria-label={kindName.video} role="img">
+        <VideoIcon />
+      </span>
+    )
+  }
+  if ((kind === 'image' || kind === 'video') && src) {
+    return (
+      <span className={`layer-icon layer-thumb layer-thumb-${kind} has-picture`} aria-label={kindName[kind]} role="img">
         <img src={src} alt="" draggable={false} decoding="async" />
+        {kind === 'video' && (
+          <span className="layer-thumb-play" data-testid="layer-video-badge" aria-hidden="true"><PlayIcon /></span>
+        )}
       </span>
     )
   }
@@ -104,8 +114,10 @@ export const LayerPanel = memo(function LayerPanel({
   const press = useRef<RowPress | null>(null)
   const suppressClick = useRef(false)
   const [preview, setPreview] = useState<{ sourceId: string; drop: Drop | null } | null>(null)
-  // The thumbnails' pictures: read once per change of the list, and only when it holds an image.
-  const pictures = useMemo(() => (layers.some((item) => item.kind === 'image') ? editor.layerPreviewSources() : NO_PICTURES), [editor, layers])
+  // Reuse the decoded image and poster URLs until the list changes.
+  const pictures = useMemo(() => (
+    layers.some((item) => item.kind === 'image' || item.kind === 'video') ? editor.layerPreviewSources() : NO_PICTURES
+  ), [editor, layers])
 
   const endPress = useCallback((cancelled = false) => {
     if (!press.current) return

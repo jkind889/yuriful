@@ -1,0 +1,156 @@
+.video-controls {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  max-width: 400px;
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--shadow), 0 2px 8px rgb(0 0 0 / 16%);
+  user-select: none;
+}
+
+.video-controls-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+.video-controls-btn:hover,
+.video-controls-btn:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.video-controls-btn:focus-visible {
+  outline-offset: 0;
+}
+.video-scrub {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.video-time {
+  padding-inline: 3px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* Keep a usable seek track as the card shrinks with canvas zoom. */
+@container (width < 204px) {
+  .video-time { display: none; }
+}
+@container (width < 120px) {
+  .video-controls-btn { width: 21px; height: 21px; }
+  .video-controls-btn svg { width: 15px; height: 15px; }
+}
+
+:root[data-studio-theme='studio-dock'] .video-controls {
+  background: var(--sd-glass);
+}
+:root[data-studio-theme='nocturne'] .video-controls {
+  background: var(--nc-glass);
+  color-scheme: dark;
+}
+:root[data-studio-theme='darkroom'] .video-controls {
+  background: var(--dr-well);
+  border-radius: var(--radius);
+  color-scheme: dark;
+}
+:root[data-studio-theme='darkroom'] .video-time {
+  font-family: var(--dr-mono);
+}
+:root[data-studio-theme='drafting'] .video-controls {
+  border-radius: var(--radius);
+  font-family: var(--drafting-mono);
+}
+:root[data-studio-theme='folio'] .video-controls {
+  border-color: var(--border);
+  border-radius: var(--radius);
+}
+
+.inspector-video-panel {
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.inspector-video-info {
+  color: var(--muted);
+}
+.inspector-video-playback .choice-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.inspector-video-playback svg {
+  width: 15px;
+  height: 15px;
+}
+.inspector-video-panel .inspector-video-poster {
+  height: auto;
+  min-height: 30px;
+  padding: 5px 4px;
+}
+.inspector-video-trim {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.inspector-video-trim label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.inspector-video-trim .number-input {
+  min-width: 0;
+  width: 100%;
+  padding-inline: 4px;
+}
+.inspector-video-clear {
+  grid-column: 1 / -1;
+}
+.inspector-video-trim button:disabled {
+  opacity: 0.5;
+}
+
+.layer-thumb-video {
+  container-type: inline-size;
+}
+.layer-thumb-play {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: max(10px, 42cqw);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  color: white;
+  background: rgb(10 14 20 / 86%);
+  pointer-events: none;
+}
+.layer-thumb-play svg {
+  max-width: 85%;
+  max-height: 85%;
+}

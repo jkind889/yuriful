@@ -61,6 +61,41 @@ async function open(place?: string, framed = false) {
 const doc = () => (editor as unknown as { getDoc(): BoardDoc }).getDoc()
 const record = () => doc().objects.find((rec) => rec.type === 'video')!
 
+const capture = {
+  id: 'clip', text: 'shot.webm', created: 123, group: '', source: 'Phone',
+  video: { asset: 'clip', type: 'video/webm' as const, name: 'shot.webm' },
+}
+
+it('places a streamed Inbox clip with its poster and keyframes as one undoable card', async () => {
+  await open('vault')
+  const picture = vi.fn()
+  expect(await editor.placeCapture(capture, { x: 400, y: 300 }, picture, probeVideo)).toBeNull()
+  expect(picture).not.toHaveBeenCalled()
+  expect(record()).toMatchObject({
+    id: 'inbox-clip', assetId: 'clip', sourceWidth: 1920, sourceHeight: 1080, durationSec: 12,
+    scaleX: 0.25, scaleY: 0.25, left: 160, top: 165, posterAssetId: 'poster', keyframeAssetIds: ['kf1', 'kf2', 'kf3', 'kf4'],
+  })
+  expect(assets.bytes('clip')).toEqual({ id: 'clip', name: 'shot.webm', type: 'video/webm', bytes: new ArrayBuffer(0), url: '/api/inbox/video/clip' })
+  expect(editor.getState().selection?.video?.hasPoster).toBe(true)
+  await flush()
+  expect(store.saves.at(-1)?.assets).toEqual(['clip', 'poster', 'kf1', 'kf2', 'kf3', 'kf4'])
+  editor.undo()
+  expect(doc().objects).toEqual([])
+  editor.redo()
+  expect(record().id).toBe('inbox-clip')
+})
+
+it('does not place an Inbox clip when its board closed during extraction', async () => {
+  await open('vault')
+  const pending = deferred<ProbedVideo>()
+  const placing = editor.placeCapture(capture, undefined, vi.fn(), () => pending.promise)
+  editor.dispose()
+  pending.resolve(probed())
+  expect(await placing).toBeTruthy()
+  expect(assets.loaded).toEqual([])
+  expect(store.attempts).toEqual([])
+})
+
 it.each([[undefined, 50], ['vault', 250]] as const)('rejects oversize files before probing in %s and accepts exactly %i MB', async (place, limit) => {
   await open(place)
   await editor.addImageFiles([clip(limit * 1024 ** 2 + 1)])

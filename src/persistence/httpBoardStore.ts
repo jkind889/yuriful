@@ -456,6 +456,7 @@ export class HttpBoardStore implements BoardStore {
       ;({ answer, order } = await this.post(request))
     }
     if (!answer.ok) throw errorOf(answer)
+    for (const { assetId } of fresh) this.held.add(assetId) // The save also verified Inbox assets already on disk.
     // Saves sent before this one were taken first, so the folder holds none of them now. A closing save
     // sent since, made against this one (rule 36), may still arrive: the next save names it, as rule 19 does.
     for (const [lostRev, sentAt] of [...this.lost]) if (sentAt < order) this.lost.delete(lostRev)

@@ -52,6 +52,7 @@ function harness(opts: { board?: { file: string; id: string } | null; withOnProp
   const listeners = new Set<() => void>()
   const onProposals = vi.fn<(boardFile: string) => void>()
   const onNote = vi.fn()
+  const onInbox = vi.fn()
   const tab: LiveTab = {
     board: () => board,
     view: () => VIEW,
@@ -61,6 +62,7 @@ function harness(opts: { board?: { file: string; id: string } | null; withOnProp
       return () => listeners.delete(l)
     },
     onNote,
+    onInbox,
     ...(opts.withOnProposals !== false && { onProposals }),
   }
   const page: LivePage = {
@@ -80,6 +82,7 @@ function harness(opts: { board?: { file: string; id: string } | null; withOnProp
     link,
     onProposals,
     onNote,
+    onInbox,
     socket: () => FakeSocket.all[FakeSocket.all.length - 1]!,
     setBoard: (b: typeof board) => {
       board = b
@@ -97,6 +100,20 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+it('refreshes the Inbox on a folder-wide notification and after reconnecting', async () => {
+  const h = harness()
+  h.socket().open()
+  h.socket().receive({ type: 'proposals', boardFile: 'Other.board.jsonl' })
+  expect(h.onInbox).not.toHaveBeenCalled()
+  h.socket().receive({ type: 'inbox' })
+  expect(h.onInbox).toHaveBeenCalledTimes(1)
+  h.socket().drop()
+  await vi.advanceTimersByTimeAsync(RETRY_MS.first)
+  h.socket().open()
+  expect(h.onInbox).toHaveBeenCalledTimes(2)
+  h.link.close()
 })
 
 describe('A29, T30: LiveTab.onProposals on live link messages', () => {

@@ -64,7 +64,7 @@ export function Toolbar({
       <IconButton label="Hand (pan)" shortcut="H" keys="H" tipSide={tipSide} pressed={hand} onClick={() => editor.setTool('hand')}>
         <HandIcon />
       </IconButton>
-      <IconButton label="Add image" shortcut="I" keys="I" tipSide={tipSide} disabled={locked} onClick={onAddImage}>
+      <IconButton label="Add image" tip="Add image or video (I)" shortcut="I" keys="I" tipSide={tipSide} disabled={locked} onClick={onAddImage}>
         <ImageIcon />
       </IconButton>
       <IconButton label="Text" shortcut="T" keys="T" tipSide={tipSide} pressed={state.tool === 'text'} disabled={locked} onClick={() => editor.setTool('text')}>
