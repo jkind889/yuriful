@@ -289,6 +289,67 @@ test.describe('in this browser', () => {
     await undoButton(page).click()
     await expect(card(page)).toHaveCount(0)
   })
+
+  test('pause stops a hovered preview on the first click, trim bounds stay tight, and partly offscreen cards keep controls in view', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openEmpty(page)
+    await importClip(page)
+    await waitSaved(page)
+    const pt = await centre(card(page))
+    await page.mouse.move(pt.x, pt.y)
+    const player = card(page).locator('video')
+    await expect(player).toBeVisible()
+    await expect(player).toHaveJSProperty('paused', false)
+    // First click on Pause stops a hovered preview right away.
+    await page.getByTestId('video-play-btn').click()
+    await expect(player).toHaveJSProperty('paused', true)
+    await expect(page.getByTestId('video-play-btn')).toHaveAttribute('aria-label', 'Play video')
+
+    // Trim Out stays enforced frame-by-frame for both looping and non-looping playback.
+    const saved = async () => firstVideo((await storedDoc(page)).objects as ObjectRecord[])
+    const clip = await saved()
+    await row(page, clip.id).click()
+    const start = page.getByTestId('video-trim-start')
+    const end = page.getByTestId('video-trim-end')
+    await start.fill('0.05')
+    await start.blur()
+    await end.fill('0.2')
+    await end.blur()
+    await pollForSave(saved).toMatchObject({ trimStartSec: 0.05, trimEndSec: 0.2 })
+    await page.getByTestId('inspector-video-play').click()
+    const maxLoopTime = await player.evaluate((v: HTMLVideoElement) => new Promise<number>((resolve) => {
+      let max = 0
+      const finishAt = performance.now() + 450
+      const step = () => {
+        if (v.currentTime > max) max = v.currentTime
+        if (performance.now() < finishAt) requestAnimationFrame(step)
+        else resolve(max)
+      }
+      requestAnimationFrame(step)
+    }))
+    expect(maxLoopTime).toBeLessThanOrEqual(0.24)
+    await page.getByTestId('inspector-video-loop').click()
+    await end.fill('0.4')
+    await end.blur()
+    await pollForSave(saved).toMatchObject({ loop: false, trimEndSec: 0.4 })
+    await page.getByTestId('inspector-video-play').click()
+    await expect(player).toHaveJSProperty('paused', true)
+    expect(await player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThanOrEqual(0.42)
+
+    // Pan the card partly off the bottom edge and hover its visible slice: controls stay inside the viewport.
+    await page.keyboard.down('Space')
+    await drag(page, { x: 200, y: 200 }, { x: 200, y: 550 })
+    await page.keyboard.up('Space')
+    const box = (await card(page).boundingBox())!
+    expect(box.y).toBeLessThan(800)
+    expect(box.y + box.height).toBeGreaterThan(800)
+    await page.mouse.move(box.x + box.width / 2, Math.min(box.y + 40, 780))
+    const controls = page.getByTestId('video-controls')
+    await expect(controls).toBeVisible()
+    const ctrlBox = (await controls.boundingBox())!
+    expect(ctrlBox.y).toBeGreaterThanOrEqual(0)
+    expect(ctrlBox.y + ctrlBox.height).toBeLessThanOrEqual(800)
+  })
 })
 
 test('a phone video gets its stills in Inbox before placement on the folder board', { tag: '@board-order' }, async ({ browser }, info) => {

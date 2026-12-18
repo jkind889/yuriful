@@ -37,6 +37,8 @@ interface Player {
   pinned: boolean
   playing: boolean
   request: number
+  trimRaf?: number
+  trimVfc?: number
 }
 
 const idle: VideoPlaybackSnapshot = { active: false, playing: false, pinned: false, muted: true, currentTime: 0, duration: 0, ready: false }
@@ -85,6 +87,7 @@ export class VideoDecoderPool {
     if (player) {
       player.video.muted = card.muted
       this.enforce(player)
+      this.syncTrimMonitor(player)
     }
     this.emit(card)
   }
@@ -154,6 +157,7 @@ export class VideoDecoderPool {
     on('playing', () => this.emit(card))
     on('pause', () => {
       if (video.paused && !video.ended) {
+        this.stopTrimMonitor(player)
         player.playing = player.pinned = false
         this.emit(card)
       }
@@ -165,13 +169,57 @@ export class VideoDecoderPool {
     return player
   }
 
-  private enforce(player: Player, ended = false) {
+  private stopTrimMonitor(player: Player) {
+    if (player.trimRaf !== undefined) {
+      cancelAnimationFrame(player.trimRaf)
+      player.trimRaf = undefined
+    }
+    if (player.trimVfc !== undefined) {
+      if (typeof player.video.cancelVideoFrameCallback === 'function') player.video.cancelVideoFrameCallback(player.trimVfc)
+      player.trimVfc = undefined
+    }
+  }
+
+  private syncTrimMonitor(player: Player) {
+    const wants = player.playing && player.card.config.trimEndSec !== undefined
+    if (!wants) {
+      this.stopTrimMonitor(player)
+      return
+    }
+    if (player.trimRaf === undefined && typeof requestAnimationFrame === 'function') {
+      const tick = () => {
+        player.trimRaf = undefined
+        if (!player.playing || this.active.get(player.card.id) !== player) return
+        this.enforce(player)
+        if (player.playing && player.card.config.trimEndSec !== undefined && this.active.get(player.card.id) === player) {
+          player.trimRaf = requestAnimationFrame(tick)
+        }
+      }
+      player.trimRaf = requestAnimationFrame(tick)
+    }
+    const v = player.video
+    if (player.trimVfc === undefined && typeof v.requestVideoFrameCallback === 'function') {
+      const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
+        player.trimVfc = undefined
+        if (!player.playing || this.active.get(player.card.id) !== player) return
+        this.enforce(player, false, meta.mediaTime)
+        if (player.playing && player.card.config.trimEndSec !== undefined && this.active.get(player.card.id) === player) {
+          player.trimVfc = v.requestVideoFrameCallback(onFrame)
+        }
+      }
+      player.trimVfc = v.requestVideoFrameCallback(onFrame)
+    }
+  }
+
+  private enforce(player: Player, ended = false, mediaTime?: number) {
     const { video, card } = player
     const { start, end } = bounds(card, video)
     if (video.readyState === 0 && !ended) return
-    let time = video.currentTime
+    if (video.seeking && !ended) return
+    let time = mediaTime !== undefined && Number.isFinite(mediaTime) ? Math.max(video.currentTime, mediaTime) : video.currentTime
+    const lead = player.playing && card.config.trimEndSec !== undefined && end - start > 0.04 ? 0.025 : 0
     const restart = (ended || video.ended) && card.config.loop && player.playing
-    if (ended || video.ended || time >= end) {
+    if (ended || video.ended || time >= end - lead) {
       if (card.config.loop && player.playing) {
         time = start
       } else {
@@ -186,6 +234,7 @@ export class VideoDecoderPool {
   }
 
   private pause(player: Player) {
+    this.stopTrimMonitor(player)
     player.request++
     player.playing = player.pinned = false
     player.video.pause()
@@ -195,6 +244,7 @@ export class VideoDecoderPool {
     const { video, card } = player
     const request = ++player.request
     player.playing = true
+    this.syncTrimMonitor(player)
     this.emit(card)
     const failed = () => {
       if (request !== player.request) return
@@ -202,6 +252,7 @@ export class VideoDecoderPool {
         video.muted = card.muted = true
         this.play(player)
       } else {
+        this.stopTrimMonitor(player)
         player.playing = player.pinned = false
         this.emit(card)
       }
@@ -236,10 +287,10 @@ export class VideoDecoderPool {
   togglePlay(id: string) {
     const player = this.acquire(id)
     if (!player) return
-    if (player.pinned && player.playing) this.pause(player)
+    if (player.playing) this.pause(player)
     else {
       player.pinned = true
-      if (!player.playing) this.resume(player)
+      this.resume(player)
     }
     this.emit(player.card)
   }
@@ -271,6 +322,7 @@ export class VideoDecoderPool {
     if (this.hover === id) this.hover = null
     const player = this.active.get(id)
     if (!player) return
+    this.stopTrimMonitor(player)
     this.active.delete(id)
     player.events.abort()
     if (player.video.readyState >= 1) {

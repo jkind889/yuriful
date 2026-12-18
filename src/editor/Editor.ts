@@ -2278,9 +2278,15 @@ export class Editor {
     if (!isVideo(obj)) return null
     const box = this.cardOutline(obj)
     const view = this.state.canvasSize
-    if (box.width < 90 || box.left + box.width < 0 || box.top + box.height < 0 || box.left > view.width || box.top > view.height) return null
+    const left = Math.max(0, box.left)
+    const right = Math.min(view.width, box.left + box.width)
+    const top = Math.max(0, box.top)
+    const bottom = Math.min(view.height, box.top + box.height)
+    const width = right - left
+    const height = bottom - top
+    if (width < 90 || height < 44) return null
     const { durationSec, trimStartSec, trimEndSec } = videoDataOf(obj)!
-    return { id: idOf(obj)!, ...box, durationSec, trimStartSec, trimEndSec, locked: isLocked(obj) }
+    return { id: idOf(obj)!, left, top, width, height, durationSec, trimStartSec, trimEndSec, locked: isLocked(obj) }
   }
 
   private dropVideoHover() {

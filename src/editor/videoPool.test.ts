@@ -49,6 +49,9 @@ describe('VideoDecoderPool', () => {
     expect(pool.snapshot('a')).toMatchObject({ ready: true, playing: true, muted: true, pinned: false })
     pool.setHover('b')
     expect(pool.videoElement('a')).toBeNull()
+    // Clicking Pause on a hovered preview pauses immediately; clicking Play pins playback across hover leave.
+    pool.togglePlay('b')
+    expect(pool.snapshot('b')).toMatchObject({ playing: false, pinned: false })
     pool.togglePlay('b')
     pool.setHover(null)
     expect(pool.snapshot('b')).toMatchObject({ playing: true, pinned: true })
