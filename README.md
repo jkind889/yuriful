@@ -560,6 +560,8 @@ Yuriful checks that it can open each new picture before saving an agent's work d
 
 **Design and preview.** Ask the agent to read `get_board_design_guide` and check the composition with `preview_board` before saving. The [board-design skill](.agents/skills/board-design/SKILL.md) includes examples for moodboards, research boards and creative briefs. The agent receives it through MCP without needing the repo.
 
+After upgrading, start both the vault and the MCP server from the updated installation. An older vault can still accept plain outlines. The new client refuses styled creation on an older vault so the design won't be lost.
+
 Preview takes the same `outline` and optional `style` as creation. It returns a PNG without saving a board or uploading assets to the vault. It estimates text wrapping and rich formatting. Use `read_picture` with the board open for the tab's rendering. Draft limits are 100,000 outline characters, 1,000 frames and cards combined and 128 MiB of source pictures. SVGs, pictures over 40 megapixels and pictures the renderer can't decode get placeholders.
 
 Add a `style` object alongside `outline` in either MCP call or the creation JSON file. For the example above:

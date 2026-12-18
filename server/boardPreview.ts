@@ -7,7 +7,7 @@ import { paperPad } from '../src/model/paper.ts'
 import { DEFAULT_TEXT_COLOR, HEADING_SCALE } from '../src/model/richText.ts'
 import type { BoardDoc, TextRecord } from '../src/model/types.ts'
 import { wireCurve } from '../src/model/wires.ts'
-import type { Sizer } from '../src/model/proposals/placement.ts'
+import { Scene } from '../src/model/proposals/scene.ts'
 import type { LiveAnswer } from './liveReading.ts'
 import { imageInfo } from './imageInfo.ts'
 
@@ -58,10 +58,16 @@ function lines(ctx: SKRSContext2D, card: TextRecord, paint = false) {
 }
 
 /** The draft never enters a vault. Render only bytes checked by the outline reader. */
-export async function renderDraft(build: (sizer: Sizer) => BoardDoc, pictures: Map<string, Buffer>): Promise<LiveAnswer> {
+export async function renderDraft(board: BoardDoc, pictures: Map<string, Buffer>): Promise<LiveAnswer> {
   const { createCanvas, loadImage } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas')
   const measure = createCanvas(1, 1).getContext('2d')
-  const doc = build({ textHeight: card => lines(measure, card) })
+  // Reflow as the tab does on open. Keep the columns assigned during creation,
+  // replacing one-line estimates even when the card width stays the same.
+  const textHeight = (card: TextRecord) => lines(measure, card)
+  const objects = board.objects.map(o => o.type === 'text' ? { ...o, drawnHeight: textHeight(o) } : o)
+  const scene = new Scene({ ...board, objects }, { textHeight })
+  scene.settle(true)
+  const doc = scene.state(board)
   const cards = doc.objects.map(card => {
     const scale = card.type === 'text' ? card.scale ?? 1 : 1
     const width = card.type === 'text' ? card.width * scale : card.sourceWidth! * card.scaleX
@@ -122,7 +128,7 @@ export async function renderDraft(build: (sizer: Sizer) => BoardDoc, pictures: M
     ctx.translate(card.left, card.top)
     if (card.type === 'text') {
       if (card.surface) {
-        ctx.fillStyle = '#fffdf8'
+        ctx.fillStyle = card.color === '#ffffff' ? '#2b2f38' : '#fffdf8'
         ctx.fillRect(0, 0, width, height)
       }
       ctx.scale(scale, scale)

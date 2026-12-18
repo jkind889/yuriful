@@ -70,6 +70,43 @@ it('switches to a proposal if a tab connects while the direct save is staged', a
   }
 })
 
+it('keeps the saved masonry column after measuring text and uses dark paper for white ink', async () => {
+  const draft = {
+    outline: '## M\nlayout: masonry\n### Long\n' + 'many words '.repeat(12) + '\n\n### Short\n\n### Last',
+    style: { frames: [{ name: 'M', columns: 2, cards: [{}, {}, { color: '#ffffff' }] }] },
+  }
+  const { doc } = readAgentBoard('.', { ...given, ...draft, run: who.run, images: {} })
+  expect(doc.objects[2]?.column).toBe(0)
+  const proof = await callTool('.', 'preview_board', draft)
+  expect(proof.isError, proof.text).toBe(false)
+  const image = await loadImage(Buffer.from(proof.image!.data, 'base64'))
+  const ctx = createCanvas(image.width, image.height).getContext('2d')
+  ctx.drawImage(image, 0, 0)
+  const pixels = ctx.getImageData(0, 0, image.width, image.height).data
+  const paper = [0, 0]
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i] === 43 && pixels[i + 1] === 47 && pixels[i + 2] === 56) {
+      const side = (i / 4) % image.width < image.width / 2 ? 0 : 1
+      paper[side]!++
+    }
+  }
+  expect(paper[0]).toBeGreaterThan(1000)
+  expect(paper[1]).toBe(0)
+})
+
+it('refuses styling against an older vault before uploading any pictures', async () => {
+  const server = await startProposalServer()
+  running.push(server)
+  const mark = path.join(server.dir, '.yuriful', 'local', 'naky', 'running.json')
+  const older = JSON.parse(fs.readFileSync(mark, 'utf8'))
+  delete older.boardDesign
+  fs.writeFileSync(mark, JSON.stringify(older))
+  const result = await callTool(server.dir, 'create_board', { ...given, style: { gap: 72 }, outline: '## Set\n![Still](missing.png)' })
+  expect(result.isError).toBe(true)
+  expect(result.text).toContain('Restart Yuriful')
+  expect((await createAgentBoard(server.dir, given, who)).ok).toBe(true)
+})
+
 async function fixture() {
   const server = await startProposalServer()
   running.push(server)

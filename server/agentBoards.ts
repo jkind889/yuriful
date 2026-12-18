@@ -4,7 +4,6 @@ import { captionPlacement } from '../src/model/captions.ts'
 import { normalizeFrameName, normalizeTitle } from '../src/model/doc.ts'
 import { newId } from '../src/model/id.ts'
 import { withItemCodes } from '../src/model/itemCodes.ts'
-import type { Sizer } from '../src/model/proposals/placement.ts'
 import { Scene } from '../src/model/proposals/scene.ts'
 import { boardDesign } from './boardDesign.ts'
 import { renderDraft } from './boardPreview.ts'
@@ -86,7 +85,7 @@ export async function previewAgentBoard(given: BoardRequest, who: Proposer): Pro
       images.set(source, { asset, width: image.info.width, height: image.info.height })
       pictures.set(asset, image.bytes)
     }
-    return await renderDraft(sizer => makeBoard(title, frames, images, design, sizer), pictures)
+    return await renderDraft(makeBoard(title, frames, images, design), pictures)
   } catch (e) {
     return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview the board.' }
   }
@@ -99,6 +98,7 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
     const { frames } = readOutline({ ...given })
     const running = await findRunningVault(folder)
     if (!running) throw new Error('Start Yuriful on this folder to create a board.')
+    if (given.style !== undefined && !running.boardDesign) throw Error('Restart Yuriful from the updated installation before creating a styled board.')
     const ready = await outlineImages(frames, who, false)
     const images: Record<string, DraftImage> = Object.create(null)
     for (const { source, image, description } of ready) {
@@ -125,7 +125,7 @@ export function readAgentBoard(folder: string, input: Record<string, unknown>) {
   return { request, run, doc: makeBoard(title, frames, found, design) }
 }
 
-function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, DraftImage>, design: ReturnType<typeof boardDesign>, sizer?: Sizer): BoardDoc {
+function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, DraftImage>, design: ReturnType<typeof boardDesign>): BoardDoc {
   let left = 64
   const frames: FrameRecord[] = outline.map(({ name, layout }) => {
     const f = design.frames.get(name)
@@ -175,7 +175,7 @@ function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, D
     }
   }
   // The saved order and placeholder boxes are usable offline. The tab fits real text on open.
-  const scene = new Scene(board, sizer)
+  const scene = new Scene(board)
   scene.settle(true)
   return withItemCodes(null, docOf(scene.state(board)))
 }
