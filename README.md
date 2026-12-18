@@ -558,7 +558,7 @@ Put `![Sunlit room](room.jpg)` on its own line. The brackets describe the pictur
 
 Yuriful checks that it can open each new picture before saving an agent's work directly. If a picture is damaged, the board stays as it was. Files already uploaded may remain in `assets/`.
 
-**Design and preview.** Ask the agent to read `get_board_design_guide` and check the composition with `preview_board` before saving. The [board-design skill](.agents/skills/board-design/SKILL.md) includes examples for moodboards, research boards and creative briefs. The agent receives it through MCP without needing the repo.
+**Design and preview.** The [board-design skill](.agents/skills/board-design/SKILL.md) asks agents to consider two distinct compositions, choose the one that best serves your brief and inspect the result with `preview_board` before saving. It covers art direction, typography, color and spacing with examples for moodboards, research boards and creative briefs. Agents can read it through `get_board_design_guide` without needing the repo. Only the chosen design needs to become a board.
 
 After upgrading, start both the vault and the MCP server from the updated installation. An older vault can still accept plain outlines. The new client refuses styled creation on an older vault so the design won't be lost.
 

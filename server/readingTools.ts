@@ -355,14 +355,14 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'get_board_design_guide',
-    lead: 'Read Yuriful’s built-in board-design skill before composing a board. Includes layout choices, style examples and a visual review workflow. Contains no vault content.',
+    lead: 'Read Yuriful’s built-in board-design skill before composing a board. It covers art direction, alternative compositions, typography, color and visual critique with worked examples. Contains no vault content.',
     args: [],
     readOnly: true,
     openWorld: false,
   },
   {
     name: 'preview_board',
-    lead: `Render a draft outline and optional style as an image before saving. Review spacing, contrast and hierarchy. Text layout is approximate. Pictures come from ${localOutline}. No vault writes. For a saved board use read_picture.`,
+    lead: `Render a draft outline and optional style as an image without saving. Inspect what draws the eye first, then check text, contrast, spacing, image placement and captions. Revise and preview again if needed. Text layout is approximate. Pictures come from ${localOutline}. For a saved board use read_picture.`,
     args: ['outline'],
     optional: ['style'],
     readOnly: true,
@@ -371,7 +371,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'create_board',
-    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Choose a focal point or an even comparison, group related references and leave space for captions. Check the draft with preview_board and refine it before saving. Each ## heading makes a frame. Use style for colors, typography, spacing and precise placement. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
+    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Each ## heading makes a frame. Use style for colors, typography, spacing and precise placement. Inspect the image from preview_board, refine the draft and save only the chosen version. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
     args: ['title', 'request', 'outline'],
     optional: ['style'],
     readOnly: false,
