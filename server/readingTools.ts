@@ -371,7 +371,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'create_board',
-    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Each ## heading makes a frame. Use style for colors, typography, spacing and precise placement. Inspect the image from preview_board, refine the draft and save only the chosen version. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
+    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Preserve any alternatives the owner requested. Each ## heading makes a frame. Use style for colors, typography, spacing and precise placement. Inspect the image from preview_board and refine the draft before saving each requested board. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
     args: ['title', 'request', 'outline'],
     optional: ['style'],
     readOnly: false,
