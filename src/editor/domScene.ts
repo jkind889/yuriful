@@ -53,6 +53,8 @@ export interface DomSceneOptions {
    * card then wraps as a drawn box does. Asked whenever a card is drawn; nothing is stored for it.
    */
   inLayout?: (obj: FabricObject) => boolean
+  /** Called once an animated image's first-frame still is ready so hover/selection playback controls can appear. */
+  onAnimatedReady?: () => void
 }
 
 /** One lifted item's SVG drop-shadow filter and the primitives `syncLifted` sets. */
@@ -100,6 +102,8 @@ export class DomScene {
   private disposed = false
   /** Stills of images that can animate, by asset id (null: none, or still being made). */
   private readonly stills = new Map<string, string | null>()
+  /** Animated image item ids currently playing instead of frozen on frame 1. */
+  private readonly playingAnimated = new Set<string>()
   private readonly urls: string[] = []
   private readonly cleanups: Array<() => void> = []
   /** A hidden card for measuring a text that is not on the board (see `measureRecord`), made when first needed. */
@@ -127,6 +131,8 @@ export class DomScene {
       videoPool: opts.videoPool,
       videoUrl: (id) => assets.videoUrl(id),
       getStill: (id) => this.still(id),
+      isImagePlaying: (id) => this.playingAnimated.has(id),
+      animatedBadge: (assetId) => `▶ ${this.animatedLabel(assetId)}`,
       measurer: opts.measurer,
       followFonts: false,
       cardWidth: liveCardWidth,
@@ -194,6 +200,7 @@ export class DomScene {
     this.probe = null
     for (const url of this.urls.splice(0)) URL.revokeObjectURL(url)
     this.stills.clear()
+    this.playingAnimated.clear()
     this.host.style.isolation = ''
   }
 
@@ -729,6 +736,32 @@ export class DomScene {
     this.opts.cardsLaidOut?.()
   }
 
+  isAnimatedAsset(assetId: string): boolean {
+    return Boolean(this.stills.get(assetId))
+  }
+
+  animatedLabel(assetId: string): string {
+    return this.assets.bytes(assetId)?.type.toLowerCase() === 'image/gif' ? 'GIF' : 'ANIM'
+  }
+
+  isAnimatedPlaying(id: string): boolean {
+    return this.playingAnimated.has(id)
+  }
+
+  toggleAnimatedPlay(id: string): boolean {
+    if (this.playingAnimated.has(id)) this.playingAnimated.delete(id)
+    else this.playingAnimated.add(id)
+    const obj = this.canvas.getObjects().find((o) => idOf(o) === id)
+    if (obj) {
+      const shown = this.layerRecord(obj)
+      if (shown) this.layer.updateItem(shown, true)
+      this.placed.delete(id)
+      this.place(obj)
+      this.canvas.requestRenderAll()
+    }
+    return this.playingAnimated.has(id)
+  }
+
   /**
    * A still (first frame) of an image that can animate, so it stays still as on the canvas
    * (`stillImage.ts`), made once per asset from the bytes the asset cache keeps. Until it is
@@ -757,6 +790,7 @@ export class DomScene {
           this.place(o)
         }
         this.canvas.requestRenderAll()
+        this.opts.onAnimatedReady?.()
       })
       .catch(() => {
         /* the decoded image stays shown */

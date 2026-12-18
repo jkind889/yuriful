@@ -10,7 +10,7 @@ import {
   seedRaw, snapshotIdb, storedDoc, storedWhen, undoButton, waitAutosaveQuiet, waitSaved,
 } from './helpers.ts'
 import { listVaultAssets, waitVaultSaved } from './vaultProcess.ts'
-import { badMp4, videoFile } from './videoFixture.ts'
+import { animatedGif, badMp4, videoFile } from './videoFixture.ts'
 
 // Keep the recording in one worker. Each test still gets its own storage.
 test.describe.configure({ mode: 'default' })
@@ -109,7 +109,7 @@ test('a folder board restores the poster and Layers without downloading the clip
 test.describe('in this browser', () => {
   test.beforeEach(quickBoardSaves)
 
-  test('hover plays the original after a version 5 reload and leaving returns to the poster', async ({ page }) => {
+  test('hover shows controls without auto-playing after a version 5 reload; clicking Play plays until Pause', async ({ page }) => {
     await openEmpty(page)
     const file = await importClip(page)
     await waitSaved(page)
@@ -126,9 +126,19 @@ test.describe('in this browser', () => {
     const pt = await centre(card(page))
     await page.mouse.move(pt.x, pt.y)
     const player = card(page).locator('video')
+    await expect(page.getByTestId('video-controls')).toBeVisible()
+    await expect(player).toHaveCount(0)
+    await page.getByTestId('video-play-btn').click()
     await expect(player).toBeVisible()
     await expect(player).toHaveJSProperty('muted', true)
     await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0)
+    // Leaving hover keeps playback running until Pause is clicked.
+    await page.mouse.move(2, 2)
+    await expect(player).toBeVisible()
+    await expect(player).toHaveJSProperty('paused', false)
+    await page.mouse.move(pt.x, pt.y)
+    await page.getByTestId('video-play-btn').click()
+    await expect(player).toHaveJSProperty('paused', true)
     await page.mouse.move(2, 2)
     await expect(player).toHaveCount(0)
     await expectColour(card(page).locator('img'), 'red')
@@ -290,7 +300,7 @@ test.describe('in this browser', () => {
     await expect(card(page)).toHaveCount(0)
   })
 
-  test('pause stops a hovered preview on the first click, trim bounds stay tight, and partly offscreen cards keep controls in view', async ({ page }) => {
+  test('click Play plays until Pause, trim bounds stay tight, and partly offscreen cards keep controls clickable above the bottom dock', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await openEmpty(page)
     await importClip(page)
@@ -298,9 +308,11 @@ test.describe('in this browser', () => {
     const pt = await centre(card(page))
     await page.mouse.move(pt.x, pt.y)
     const player = card(page).locator('video')
+    await expect(page.getByTestId('video-controls')).toBeVisible()
+    await expect(player).toHaveCount(0)
+    await page.getByTestId('video-play-btn').click()
     await expect(player).toBeVisible()
     await expect(player).toHaveJSProperty('paused', false)
-    // First click on Pause stops a hovered preview right away.
     await page.getByTestId('video-play-btn').click()
     await expect(player).toHaveJSProperty('paused', true)
     await expect(page.getByTestId('video-play-btn')).toHaveAttribute('aria-label', 'Play video')
@@ -354,6 +366,40 @@ test.describe('in this browser', () => {
     const sBox = (await scrub.boundingBox())!
     await page.mouse.click(sBox.x + sBox.width * 0.5, sBox.y + sBox.height / 2)
     await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.1)
+  })
+
+  test('animated GIF freezes on frame 1 at rest and plays until paused from hover or Inspector while staying an ImageRecord', async ({ page }) => {
+    await openEmpty(page)
+    await page.getByTestId('image-input').setInputFiles(animatedGif)
+    const gifCard = page.locator('.scene-image[data-animated="true"]')
+    await expect(gifCard).toBeVisible()
+    await expect(gifCard).toHaveAttribute('data-playing', 'false')
+    await expect(gifCard.locator('.scene-video-badge')).toHaveText('▶ GIF')
+    await expectColour(gifCard.locator('img'), 'red')
+    await waitSaved(page)
+    const doc = await storedDoc(page)
+    expect(doc.objects[0]).toMatchObject({ type: 'image' })
+    const stillSrc = await gifCard.locator('img').getAttribute('src')
+
+    // Hover reveals compact Play GIF pill without auto-playing; clicking Play keeps playing after pointer leaves.
+    const pt = await centre(gifCard)
+    await page.mouse.move(pt.x, pt.y)
+    await expect(page.getByTestId('video-controls')).toBeVisible()
+    await expect(page.getByTestId('video-play-btn')).toHaveAttribute('aria-label', 'Play GIF')
+    await page.getByTestId('video-play-btn').click()
+    await expect(gifCard).toHaveAttribute('data-playing', 'true')
+    expect(await gifCard.locator('img').getAttribute('src')).not.toBe(stillSrc)
+    await page.mouse.move(2, 2)
+    await expect(gifCard).toHaveAttribute('data-playing', 'true')
+
+    // Inspector shows Pause GIF and keeps Image tools (Crop) intact.
+    await row(page, doc.objects[0]!.id).click()
+    await expect(page.getByTestId('inspector-gif-play')).toHaveText('Pause GIF')
+    await expect(inspector(page, 'Crop image')).toBeVisible()
+    await page.getByTestId('inspector-gif-play').click()
+    await expect(gifCard).toHaveAttribute('data-playing', 'false')
+    expect(await gifCard.locator('img').getAttribute('src')).toBe(stillSrc)
+    await expect(page.getByTestId('inspector-gif-play')).toHaveText('Play GIF')
   })
 })
 

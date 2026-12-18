@@ -231,6 +231,7 @@ export interface VideoSelectionInfo {
 }
 
 export interface VideoOverlayBox {
+  kind?: 'video' | 'animated'
   id: string
   left: number
   top: number
@@ -239,11 +240,14 @@ export interface VideoOverlayBox {
   durationSec?: number
   trimStartSec?: number
   trimEndSec?: number
+  label?: string
+  playing?: boolean
   locked: boolean
 }
 
 export interface SelectionInfo {
   video?: VideoSelectionInfo
+  animatedImage?: { id: string; playing: boolean; label: string }
   kind: 'image' | 'video' | 'text' | 'frame' | 'wire' | 'multiple'
   count: number
   /** Only for a single text object. */
@@ -851,6 +855,9 @@ export class Editor {
       cardsLaidOut: () => queueMicrotask(() => this.rearrangeLaidOut()),
       // Rule L5: a card of a frame that keeps it arranged wraps as a drawn box (never stored).
       inLayout: (obj) => this.inArrangedFrame(obj),
+      onAnimatedReady: () => {
+        if (!this.disposed) this.setState({ selection: this.computeSelection() })
+      },
     })
     const textHost: TextHost = {
       canvas: this.canvas,
@@ -2199,9 +2206,11 @@ export class Editor {
         return []
       })
     }
+    const animatedImage = isImage(single) && this.isAnimatedObject(single) ? this.animatedImageInfo(single) : undefined
     return {
       kind: objs.length > 1 ? 'multiple' : frame ? 'frame' : this.text.isText(single) ? 'text' : isVideo(single) ? 'video' : 'image',
       ...(isVideo(single) && { video: this.videoInfo(single) }),
+      ...(animatedImage && { animatedImage }),
       count: objs.length,
       fontSize: this.text.isText(single) ? Math.max(MIN_SELECTION_FONT, Math.round(this.text.fontSizeOf(single) * 10) / 10) : null,
       frameName: frame ? (frameNameOf(frame) ?? '') : null,
@@ -2267,15 +2276,33 @@ export class Editor {
     return !this.live || this.busy || !!this.pan || this.state.handActive || this.state.editingText || this.state.cropping
   }
 
+  private isAnimatedObject(obj: FabricObject | null | undefined): obj is FabricObject {
+    if (!isImage(obj)) return false
+    const rec = toRecord(obj)
+    return rec?.type === 'image' && this.scene.isAnimatedAsset(rec.assetId)
+  }
+
+  private animatedImageInfo(obj: FabricObject): SelectionInfo['animatedImage'] {
+    const id = idOf(obj)
+    const rec = toRecord(obj)
+    if (!id || rec?.type !== 'image' || !this.scene.isAnimatedAsset(rec.assetId)) return undefined
+    return { id, playing: this.scene.isAnimatedPlaying(id), label: this.scene.animatedLabel(rec.assetId) }
+  }
+
+  private isPlayableObject(obj: FabricObject | null | undefined): obj is FabricObject {
+    return isVideo(obj) || this.isAnimatedObject(obj)
+  }
+
   private videoOverlayBox(): VideoOverlayBox | null {
     if (this.videoInteractionBlocked()) {
       this.dropVideoHover()
       return null
     }
     const hovered = this.hoveredVideo ? this.objectById(this.hoveredVideo) : undefined
-    if (this.hoveredVideo && !isVideo(hovered)) this.dropVideoHover()
+    if (this.hoveredVideo && !this.isPlayableObject(hovered)) this.dropVideoHover()
     const obj = hovered ?? this.canvas.getActiveObject()
-    if (!isVideo(obj)) return null
+    if (!this.isPlayableObject(obj)) return null
+    const animated = !isVideo(obj)
     const box = this.cardOutline(obj)
     const view = this.state.canvasSize
     const host = this.host.getBoundingClientRect()
@@ -2293,9 +2320,15 @@ export class Editor {
     const bottom = Math.min(bottomLimit, box.top + box.height)
     const width = right - left
     const height = bottom - top
-    if (width < 90 || height < 44) return null
+    if (width < (animated ? 56 : 90) || height < 44) return null
+    if (animated) {
+      const id = idOf(obj)!
+      const rec = toRecord(obj)
+      const label = rec?.type === 'image' ? this.scene.animatedLabel(rec.assetId) : 'GIF'
+      return { kind: 'animated', id, left, top, width, height, label, playing: this.scene.isAnimatedPlaying(id), locked: isLocked(obj) }
+    }
     const { durationSec, trimStartSec, trimEndSec } = videoDataOf(obj)!
-    return { id: idOf(obj)!, left, top, width, height, durationSec, trimStartSec, trimEndSec, locked: isLocked(obj) }
+    return { kind: 'video', id: idOf(obj)!, left, top, width, height, durationSec, trimStartSec, trimEndSec, locked: isLocked(obj) }
   }
 
   private dropVideoHover() {
@@ -2322,9 +2355,10 @@ export class Editor {
     clearTimeout(this.videoLeaveTimer)
     this.videoLeaveTimer = undefined
     if (id === this.hoveredVideo) return
-    if (id && (this.videoInteractionBlocked() || !isVideo(this.objectById(id)))) return
+    const obj = id ? this.objectById(id) : undefined
+    if (id && (this.videoInteractionBlocked() || !this.isPlayableObject(obj))) return
     this.hoveredVideo = id
-    this.videoPool.setHover(id)
+    this.videoPool.setHover(isVideo(obj) ? id : null)
     this.setState({})
   }
 
@@ -2338,7 +2372,14 @@ export class Editor {
 
   videoPlayback(id: string): VideoPlaybackSnapshot { return this.videoPool.snapshot(id) }
   subscribeVideoPlayback(cb: () => void): () => void { return this.videoPool.subscribe(cb) }
-  toggleVideoPlay(id: string): void { this.videoPool.togglePlay(id) }
+  toggleVideoPlay(id: string): void {
+    if (this.isAnimatedObject(this.objectById(id))) {
+      this.scene.toggleAnimatedPlay(id)
+      this.setState({ selection: this.computeSelection() })
+      return
+    }
+    this.videoPool.togglePlay(id)
+  }
   toggleVideoMute(id: string): void { this.videoPool.toggleMute(id) }
   seekVideo(id: string, sec: number): void { this.videoPool.seek(id, sec) }
 
@@ -2654,7 +2695,7 @@ export class Editor {
     })
     c.on('mouse:out', () => this.leaveVideo())
     c.on('mouse:move', (opt) => {
-      if (isVideo(opt.target) && !this.primaryDown && !opt.transform) this.setVideoHover(idOf(opt.target) ?? null)
+      if (this.isPlayableObject(opt.target) && !this.primaryDown && !opt.transform) this.setVideoHover(idOf(opt.target) ?? null)
       else this.leaveVideo()
       const g = this.gesture
       if (g?.kind === 'transform' && g.transform?.action === 'drag') {

@@ -24,6 +24,10 @@
   font-variant-numeric: tabular-nums;
   white-space: pre;
 }
-.scene-video[data-playing="true"] .scene-video-badge {
+.scene-video[data-playing="true"] .scene-video-badge,
+.scene-image[data-playing="true"] .scene-video-badge {
   visibility: hidden;
+}
+.scene-image[data-animated="true"] {
+  container-type: inline-size;
 }

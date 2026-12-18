@@ -66,9 +66,11 @@ Out of scope for now: published projects, guest viewing, mobile and touch, auth,
 
 ## Video cards
 
-A video shows a still picture, its **poster**, on the board and in Layers. Hover over the card to play it. It loops with the sound off until you move away. Click **Play** to keep it going while you look at other cards. Drag the scrub bar to find a moment, then choose **Set poster from current frame** in the Video panel.
+A video shows a still picture, its **poster**, on the board and in Layers. Hover over or select the card to show its playback controls, and click **Play** to play it continuously until you click **Pause**. It loops with the sound off by default. Drag the scrub bar to preview or find a moment, then choose **Set poster from current frame** in the Video panel.
 
 You can change the sound and looping in the panel. To play just part of a clip, enter the start and end in seconds, or scrub to each end and choose **Set in** and **Set out**. **Clear trim** brings back the whole clip. Undo and Redo work on the trim and poster. The original file stays intact.
+
+Animated GIFs (and multi-frame animated WebP/APNG images) keep their first frame frozen at rest with a small **GIF** or **ANIM** badge. Hover or select one and click **Play** — or use **Play GIF** in the Image panel — to play it until you click **Pause**. Crop, pins and other picture tools continue to work on them as usual.
 
 Use MP4 or WebM files your browser can play. A folder board takes videos up to **250 MB** each. The [Inbox](#save-something-for-later) takes uploads up to **100 MB** each from the desktop, phone or Mac. A board kept in this browser takes **50 MB** each. If the browser cannot decode a clip, Yuriful names it and leaves the other cards alone.
 

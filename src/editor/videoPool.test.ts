@@ -22,6 +22,7 @@ afterEach(() => {
 describe('VideoDecoderPool', () => {
   it('keeps at most eight players, protecting hover and evicting the least recently used pin', () => {
     for (let i = 0; i < MAX_ACTIVE_VIDEO_DECODERS + 1; i++) pool.register(String(i), slot(), config)
+    pool.togglePlay('0')
     pool.setHover('0')
     for (let i = 1; i < 8; i++) pool.togglePlay(String(i))
     const evicted = pool.videoElement('2')!
@@ -40,19 +41,20 @@ describe('VideoDecoderPool', () => {
     expect(evicted.load).toHaveBeenCalledTimes(9)
   })
 
-  it('returns hover to the poster, keeps a pin, and notifies only while subscribed', () => {
+  it('does not auto-play on hover, plays until paused on Play, and releases paused hover scrub decoders on leave', () => {
     pool.register('a', slot(), config)
     pool.register('b', slot(), config)
     const changed = vi.fn()
     const stop = pool.subscribe(changed)
     pool.setHover('a')
-    expect(pool.snapshot('a')).toMatchObject({ ready: true, playing: true, muted: true, pinned: false })
+    expect(pool.snapshot('a')).toMatchObject({ active: false, playing: false, pinned: false })
+    pool.seek('a', 2)
+    expect(pool.videoElement('a')).not.toBeNull()
     pool.setHover('b')
     expect(pool.videoElement('a')).toBeNull()
-    // Clicking Pause on a hovered preview pauses immediately; clicking Play pins playback across hover leave.
+    // Clicking Play on a hovered card plays continuously across hover leave until Pause is clicked.
     pool.togglePlay('b')
-    expect(pool.snapshot('b')).toMatchObject({ playing: false, pinned: false })
-    pool.togglePlay('b')
+    expect(pool.snapshot('b')).toMatchObject({ playing: true, pinned: true })
     pool.setHover(null)
     expect(pool.snapshot('b')).toMatchObject({ playing: true, pinned: true })
     pool.toggleMute('b')
@@ -123,14 +125,14 @@ describe('VideoDecoderPool', () => {
   it('retries blocked autoplay muted, ignoring stale rejections after release', async () => {
     pool.register('a', slot(), { ...config, muted: false })
     const play = vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('blocked'))
-    pool.setHover('a')
+    pool.togglePlay('a')
     await Promise.resolve()
     expect(play).toHaveBeenCalledTimes(2)
     expect(pool.snapshot('a')).toMatchObject({ muted: true, playing: true })
     pool.toggleMute('a')
     pool.release('a')
     play.mockRejectedValueOnce(new Error('blocked'))
-    pool.setHover('a')
+    pool.togglePlay('a')
     pool.unregister('a')
     await Promise.resolve()
     expect(play).toHaveBeenCalledTimes(3)

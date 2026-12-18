@@ -272,10 +272,10 @@ export class VideoDecoderPool {
     if (id === this.hover) return
     const prev = this.hover
     this.hover = id
-    if (prev && !this.active.get(prev)?.pinned) this.release(prev)
-    if (!id) return
-    const player = this.acquire(id)
-    if (player && !player.playing) this.resume(player)
+    if (prev) {
+      const existing = this.active.get(prev)
+      if (existing && !existing.playing && !existing.pinned) this.release(prev)
+    }
   }
 
   private resume(player: Player) {

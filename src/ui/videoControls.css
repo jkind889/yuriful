@@ -16,6 +16,17 @@
   user-select: none;
 }
 
+.video-controls-animated {
+  container-type: normal;
+  width: auto;
+  padding-right: 10px;
+}
+.video-animated-tag {
+  display: inline;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
 .video-controls-btn {
   display: grid;
   place-items: center;
@@ -55,7 +66,18 @@
   .video-time { display: none; }
 }
 @container (width < 120px) {
-  .video-controls-btn { width: 21px; height: 21px; }
+  .video-controls-animated {
+  container-type: normal;
+  width: auto;
+  padding-right: 10px;
+}
+.video-animated-tag {
+  display: inline;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.video-controls-btn { width: 21px; height: 21px; }
   .video-controls-btn svg { width: 15px; height: 15px; }
 }
 

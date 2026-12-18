@@ -199,7 +199,7 @@ it('keeps captions attached through duplication, frame layouts and undo', async 
   expect(doc().frames[0]?.layout).toBe('masonry')
 })
 
-it('uses hover without saving and edits the live player and poster in distinct undo steps', async () => {
+it('reveals controls on hover without autoplaying or saving and edits the live player and poster in distinct undo steps', async () => {
   const canvas = await open()
   await editor.addImageFiles([clip()])
   canvas.renderAll()
@@ -207,16 +207,21 @@ it('uses hover without saving and edits the live player and poster in distinct u
   const originalLayers = editor.getState().layers
   expect(editor.layerPreviewSources().get(id)).toBe('blob:poster')
   canvas.fire('mouse:move', { target: canvas.getActiveObject(), e: new MouseEvent('mousemove') })
-  expect(editor.videoPlayback(id).playing).toBe(true)
+  expect(editor.getState().videoOverlay?.id).toBe(id)
+  expect(editor.videoPlayback(id).playing).toBe(false)
+  editor.seekVideo(id, 3)
+  expect(editor.videoPlayback(id).active).toBe(true)
+  expect(editor.videoPlayback(id).playing).toBe(false)
   canvas.fire('mouse:out')
   editor.setVideoOverlayHover(true)
   await flush()
-  expect(editor.videoPlayback(id).playing).toBe(true)
+  expect(editor.videoPlayback(id).active).toBe(true)
   editor.setVideoOverlayHover(false)
   await flush()
   expect(editor.videoPlayback(id).active).toBe(false)
   expect(store.saves).toHaveLength(1)
   editor.toggleVideoPlay(id)
+  expect(editor.videoPlayback(id).playing).toBe(true)
   const player = host.querySelector('video')!
   editor.setVideoLoop(false)
   editor.setVideoMuted(false)

@@ -12,17 +12,51 @@ export function useVideoPlayback(editor: Editor, id: string) {
 
 export function VideoControls({ editor, overlay }: { editor: Editor; overlay: VideoOverlayBox }) {
   const { id, left, top, width, height } = overlay
-  const { playing, muted, currentTime, duration: liveDuration } = useVideoPlayback(editor, id)
-  const visible = width >= 90
+  const animated = overlay.kind === 'animated'
+  const video = useVideoPlayback(editor, id)
+  const playing = animated ? overlay.playing === true : video.playing
+  const visible = width >= (animated ? 56 : 90)
   useEffect(() => {
     if (visible) return () => editor.setVideoOverlayHover(false)
   }, [editor, visible])
   if (!visible) return null
 
+  const inset = width < 150 ? 3 : 7
+  if (animated) {
+    const label = overlay.label ?? 'GIF'
+    return (
+      <div
+        className="video-controls video-controls-animated"
+        data-testid="video-controls"
+        role="group"
+        aria-label={`${label} playback`}
+        style={{ left: left + width / 2, top: top + height - inset }}
+        onPointerEnter={() => editor.setVideoOverlayHover(true)}
+        onPointerLeave={() => editor.setVideoOverlayHover(false)}
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => {
+          e.stopPropagation()
+          e.preventDefault()
+        }}
+      >
+        <button
+          type="button"
+          className="video-controls-btn"
+          data-testid="video-play-btn"
+          aria-label={playing ? `Pause ${label}` : `Play ${label}`}
+          onClick={() => editor.toggleVideoPlay(id)}
+        >
+          {playing ? <PauseIcon /> : <PlayIcon />}
+        </button>
+        <span className="video-time video-animated-tag">{label}</span>
+      </div>
+    )
+  }
+
+  const { muted, currentTime, duration: liveDuration } = video
   const duration = liveDuration || overlay.durationSec || 0
   const start = overlay.trimStartSec ?? 0
   const end = overlay.trimEndSec ?? duration
-  const inset = width < 150 ? 3 : 7
   const time = formatDuration(currentTime)
   return (
     <div

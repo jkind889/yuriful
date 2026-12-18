@@ -835,6 +835,18 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
       {selection.kind === 'video' && selection.video && (
         <VideoPanel key={selection.video.id} editor={editor} video={selection.video} locked={selection.locked} />
       )}
+      {selection.kind === 'image' && selection.animatedImage && (
+        <button
+          type="button"
+          className="secondary-btn inspector-btn"
+          data-testid="inspector-gif-play"
+          aria-pressed={selection.animatedImage.playing}
+          onClick={() => editor.toggleVideoPlay(selection.animatedImage!.id)}
+        >
+          {selection.animatedImage.playing ? <PauseIcon /> : <PlayIcon />}
+          <span>{selection.animatedImage.playing ? `Pause ${selection.animatedImage.label}` : `Play ${selection.animatedImage.label}`}</span>
+        </button>
+      )}
       {selection.kind === 'image' && <ImageTools editor={editor} selection={selection} />}
       {selection.kind === 'image' && <ReplaceButton selection={selection} onReplace={onReplace} />}
       {selection.kind === 'image' && onDetails && <DetailsButton open={detailsOpen} onDetails={onDetails} />}

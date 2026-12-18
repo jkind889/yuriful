@@ -1091,6 +1091,10 @@ export interface SceneLayerOptions {
    * the canvas today. Undefined: the decoded image is shown.
    */
   getStill?(assetId: string): string | undefined
+  /** Whether an animated image item is currently playing its full animation instead of showing its still frame. */
+  isImagePlaying?(id: string): boolean
+  /** Badge label shown at rest on an animated image (e.g. `▶ GIF`). */
+  animatedBadge?(assetId: string): string
   measurer?: CardMeasurer
   document?: Document
   /**
@@ -1198,6 +1202,8 @@ export class SceneLayer {
   private readonly doc: Document
   private readonly getImage: (assetId: string) => HTMLImageElement | undefined
   private readonly getStill: ((assetId: string) => string | undefined) | undefined
+  private readonly isImagePlaying: ((id: string) => boolean) | undefined
+  private readonly animatedBadge: ((assetId: string) => string) | undefined
   private readonly items = new Map<string, ItemState>()
   /** Each fixed-height card's scroll position (scene units) while the board is open; absent: at the top. Never stored. */
   private readonly scrollTops = new Map<string, number>()
@@ -1217,6 +1223,8 @@ export class SceneLayer {
     this.doc = opts.document ?? document
     this.getImage = opts.getImage
     this.getStill = opts.getStill
+    this.isImagePlaying = opts.isImagePlaying
+    this.animatedBadge = opts.animatedBadge
     this.measurer = opts.measurer ?? new DomCardMeasurer()
     this.followFonts = opts.followFonts ?? true
     this.cardWidth = opts.cardWidth ?? effectiveCardWidth
@@ -2003,16 +2011,34 @@ export class SceneLayer {
       return
     }
     el.hidden = false
-    let img = el.firstElementChild as HTMLImageElement | null
+    let img = el.querySelector<HTMLImageElement>(':scope > img')
     if (!img) {
       img = this.doc.createElement('img')
       img.alt = ''
       img.draggable = false
       img.decoding = 'sync'
-      el.append(img)
+      el.prepend(img)
     }
-    const src = this.getStill?.(rec.assetId) ?? (source.currentSrc || source.src)
+    const still = this.getStill?.(rec.assetId)
+    const animated = still !== undefined
+    const playing = animated && (this.isImagePlaying?.(rec.id) ?? false)
+    const src = animated && !playing ? still : (source.currentSrc || source.src)
     if (img.getAttribute('src') !== src) img.src = src
+    if (animated) {
+      el.dataset.animated = 'true'
+      el.dataset.playing = String(playing)
+      let badge = el.querySelector<HTMLElement>(':scope > .scene-video-badge')
+      if (!badge) {
+        badge = this.doc.createElement('span')
+        badge.className = 'scene-video-badge'
+        el.append(badge)
+      }
+      badge.textContent = this.animatedBadge?.(rec.assetId) ?? '▶ GIF'
+    } else {
+      delete el.dataset.animated
+      delete el.dataset.playing
+      el.querySelector(':scope > .scene-video-badge')?.remove()
+    }
     const natural = { width: source.naturalWidth || source.width, height: source.naturalHeight || source.height }
     if (!(natural.width > 0 && natural.height > 0)) {
       // Not decoded yet: drawn nowhere for now, and sized once it is (or when the record comes again).
