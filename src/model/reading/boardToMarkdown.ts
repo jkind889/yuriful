@@ -140,16 +140,32 @@ function imageItem(image: ImageRecord, imageFiles: ReadonlyMap<string, string | 
   return [...lines, ...pinLines(image), anchorLine(image)]
 }
 
-/**
- * A video and its anchor (Slice V1): a link to its file, named by its description or the file's name, with
- * its length when it is known.
- */
-function videoItem(video: VideoRecord, imageFiles: ReadonlyMap<string, string | null>): string[] {
-  const file = imageFiles.get(video.assetId) ?? null
-  if (file === null) return ['*(video: file missing)*', anchorLine(video)]
-  const path = `../assets/${file}`.replace(/\r\n|\r|\n/g, ' ').replace(/[\\<>]/g, '\\$&')
-  const lines = [`Video: [${escapeWords(video.agentDescription || imageNameOfFile(file))}](<${path}>)`]
-  if (video.durationSec !== undefined) lines.push(`Length: ${Math.round(video.durationSec * 10) / 10} s`)
+/** Keep the asset link stable when its companion description changes. */
+function videoItem(video: VideoRecord, imageFiles: ReadonlyMap<string, string | null>, details?: BoardToMarkdownOptions['details']): string[] {
+  const file = imageFiles.get(video.assetId)
+  const link = (name: string, label: string) => {
+    const path = `../assets/${name}`.replace(/\r\n|\r|\n/g, ' ').replace(/[\\<>]/g, '\\$&')
+    return `[${escapeWords(label)}](<${path}>)`
+  }
+  const lines: string[] = []
+  if (video.sourceWidth && video.sourceHeight) lines.push(`Dimensions: ${video.sourceWidth} × ${video.sourceHeight}`)
+  if (file) {
+    lines.push('Video: ' + link(file, imageNameOfFile(file)))
+    if (video.durationSec !== undefined) lines.push(`Length: ${Math.round(video.durationSec * 10) / 10} s`)
+    if (video.trimStartSec !== undefined || video.trimEndSec !== undefined) {
+      const end = video.trimEndSec ?? video.durationSec
+      lines.push(`Trim: ${(video.trimStartSec ?? 0).toFixed(1)} s – ${end === undefined ? 'end' : end.toFixed(1) + ' s'}`)
+    }
+  } else lines.push('*(video: file missing)*')
+  const poster = video.posterAssetId && imageFiles.get(video.posterAssetId)
+  if (poster) lines.push('Poster: ' + link(poster, 'poster'))
+  const frames = video.keyframeAssetIds?.flatMap((id, i) => {
+    const name = imageFiles.get(id)
+    return name ? ['- ' + link(name, 'frame ' + (i + 1))] : []
+  })
+  if (frames?.length) lines.push('Keyframes:', ...frames)
+  const description = (file && details?.(file).agent) || video.agentDescription
+  if (description) lines.push('Description: ' + escapeWords(description))
   return [...lines, anchorLine(video)]
 }
 
@@ -277,7 +293,7 @@ export function itemLines(item: ReadingItem, imageFiles: ReadonlyMap<string, str
     case 'image':
       return imageItem(item.image, imageFiles, details)
     case 'video':
-      return videoItem(item.video, imageFiles)
+      return videoItem(item.video, imageFiles, details)
     case 'caption':
       return textItem(item.caption, ['*Caption:*'])
     case 'not-in-frame':

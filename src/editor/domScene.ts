@@ -3,13 +3,14 @@ import type { FabricImage, FabricObject, Transform } from 'fabric'
 import { roundPositive } from '../model/doc.ts'
 import type { FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord } from '../model/types.ts'
 import type { Size } from '../model/viewport.ts'
+import type { VideoDecoderPool } from './videoPool.ts'
 import type { AssetSource } from './assets.ts'
 import type { FrameCanvas } from './FrameCanvas.ts'
 import { SceneLayer, effectiveCardWidth, isDrawn, liveCardWidth, minCardWidth, paperWidth, renderCardBody } from './sceneLayer.ts'
 import { innerText, paperPad } from '../model/paper.ts'
 import type { CardMeasurer, LayoutWrap } from './sceneLayer.ts'
 import { canAnimate, stillFrame } from './stillImage.ts'
-import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, isTile, ownerOf, setTextData, textDataOf, toRecord } from './objects.ts'
+import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, isTile, ownerOf, setTextData, textDataOf, toRecord, videoDataOf } from './objects.ts'
 import type { TextData } from './objects.ts'
 
 /** Which point of a text's box stays where it is when its width changes: its alignment edge. */
@@ -41,6 +42,7 @@ export interface CardSync {
 }
 
 export interface DomSceneOptions {
+  videoPool?: VideoDecoderPool
   measurer?: CardMeasurer
   /** A pointer gesture is unsettled: late font loads wait for it (they never change a gesture). */
   gestureActive: () => boolean
@@ -122,6 +124,8 @@ export class DomScene {
     // Cards are drawn at the live width: a proxy's record holds the width it was built with (see `CardSync.build`).
     this.layer = new SceneLayer({
       getImage: (id) => assets.get(id),
+      videoPool: opts.videoPool,
+      videoUrl: (id) => assets.videoUrl(id),
       getStill: (id) => this.still(id),
       measurer: opts.measurer,
       followFonts: false,
@@ -387,6 +391,17 @@ export class DomScene {
     }
   }
 
+  /** Apply changed playback settings before the next frame, keeping a playing slot in place. */
+  syncVideo(obj: FabricObject) {
+    const id = idOf(obj)
+    if (!id || !videoDataOf(obj) || this.disposed) return
+    if (!this.layer.elementOf(id)) this.syncContent(this.canvas.getObjects())
+    this.layer.updateItem(this.layerRecord(obj)!)
+    this.shown.set(id, this.shownKey(obj))
+    this.placed.delete(id)
+    this.place(obj)
+  }
+
   /** Gives the layer what changed since it was last given the scene. True when anything did. */
   private syncContent(objs: readonly FabricObject[]): boolean {
     const order = objs.map((o) => idOf(o) ?? '').join('\n')
@@ -429,7 +444,7 @@ export class DomScene {
 
   /** What tells whether an item must be drawn again: a text's or image's data object (replaced on every change), a frame's size. */
   private shownKey(o: FabricObject): unknown {
-    return textDataOf(o) ?? imageDataOf(o) ?? `${o.width}|${o.height}`
+    return textDataOf(o) ?? imageDataOf(o) ?? videoDataOf(o) ?? `${o.width}|${o.height}`
   }
 
   /**
@@ -443,6 +458,8 @@ export class DomScene {
     if (isFrame(o)) return { id, name: frameNameOf(o) ?? '', left: 0, top: 0, width: o.width, height: o.height }
     const td = textDataOf(o)
     if (td) return this.textRecord(o, id, td)
+    const video = videoDataOf(o)
+    if (video) return { id, type: 'video', ...video, left: 0, top: 0, angle: 0, scaleX: 1, scaleY: 1 }
     const rec = toRecord(o)
     if (rec?.type !== 'image') return null
     const crop = imageCropOf(o as FabricImage)

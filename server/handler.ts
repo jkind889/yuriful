@@ -25,7 +25,8 @@ import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
 import { boardVersions, BoardVersionsError } from './boardVersions.ts'
-import { inboxAction, inboxImage } from './inbox.ts'
+import { VideoRefusal, videoHeaders } from './videoCapture.ts'
+import { inboxAction, inboxImage, inboxVideoStat, saveVideo } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
 import { readAgentBoard } from './agentBoards.ts'
 import { readDraftBody, readOutcomesBody } from './proposals.ts'
@@ -33,7 +34,7 @@ import { findInFolder } from './readingFolder.ts'
 import { wikiIndex } from './wikiIndex.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
-import { isVideoMime, parseRangeHeader, VIDEO_VAULT_MAX_BYTES } from './videoMedia.ts'
+import { isVideoMime, parseRangeHeader, VIDEO_REMOTE_MAX_BYTES, VIDEO_VAULT_MAX_BYTES } from './videoMedia.ts'
 
 /** A whole board, with long texts, stays far below this; an image may be large. */
 const SAVE_LIMIT = 64 * 1024 * 1024
@@ -243,6 +244,30 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
   } else if (parts.length === 1 && parts[0] === 'links') {
     if (only('GET')) send(res, 200, { ok: true, ...await wikiIndex(vault.folder) })
+  } else if (parts[0] === 'inbox' && parts[1] === 'video' && parts.length === 3) {
+    req.resume()
+    if (method !== 'HEAD' && !only('GET')) return
+    return serveAsset(inboxVideoStat(vault, parts[2]!), req, res, method === 'HEAD')
+  } else if (parts[0] === 'inbox' && parts[1] === 'video' && parts.length === 2) {
+    if (!only('POST')) return void req.resume()
+    const limit = Math.min(limits.inboxVideo ?? VIDEO_REMOTE_MAX_BYTES, VIDEO_REMOTE_MAX_BYTES)
+    try {
+      const { name, type } = videoHeaders(req, limit)
+      const source = req.headers.authorization ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : 'Yuriful'
+      const item = await saveVideo(vault, req.iterator({ destroyOnReturn: false }), name, type, limit, source)
+      live?.broadcastInbox?.()
+      send(res, 200, { ok: true, item })
+    } catch (e) {
+      req.resume()
+      if (req.readableAborted) return void res.destroy()
+      if (e instanceof VideoRefusal) {
+        if (e.status === 413) return tooLarge(res, e.message, limit)
+        return send(res, e.status, { ok: false, detail: e.message })
+      }
+      const refused = vault.assetWriteRefusal(e)
+      if (refused) return sendAnswer(res, refused)
+      throw e
+    }
   } else if (parts[0] === 'inbox' && (parts.length === 1 || (parts.length === 3 && parts[1] === 'image'))) {
     if (parts.length === 3) {
       if (!only('GET')) return void req.resume()
@@ -265,6 +290,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       const agent = req.headers.authorization ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : null
       const localBoard = method === 'GET' ? url.searchParams.get('board') ?? undefined : undefined
       const answer = await inboxAction(vault, input, agent, file => live?.broadcastProposals(file), localBoard)
+      if (input.action === 'video-meta') live?.broadcastInbox?.()
       send(res, 200, { ok: true, ...answer })
     } catch (e) {
       if (e instanceof TooLarge) return tooLarge(res, 'Choose a picture up to 32 MB.')
@@ -480,7 +506,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
     if (method === 'GET' || method === 'HEAD') {
       req.resume()
-      return serveAsset(vault, name, req, res, method === 'HEAD')
+      return serveAsset(vault.statAsset(name), req, res, method === 'HEAD')
     }
     if (method !== 'PUT') {
       req.resume()
@@ -652,8 +678,7 @@ async function putAsset(vault: Vault, id: string, board: string, req: IncomingMe
  * asked for in byte ranges (`Range: bytes=…`) as it plays: one range is answered 206 with those bytes,
  * one outside the file 416, and anything else with the whole file.
  */
-async function serveAsset(vault: Vault, name: string, req: IncomingMessage, res: ServerResponse, headOnly: boolean): Promise<void> {
-  const stat = vault.statAsset(name)
+async function serveAsset(stat: ReturnType<Vault['statAsset']>, req: IncomingMessage, res: ServerResponse, headOnly: boolean): Promise<void> {
   if (!stat) return send(res, 404, { ok: false, error: 'bad-request', detail: 'No such image.' })
   const headers = {
     'Content-Type': stat.type,
@@ -952,6 +977,7 @@ export interface Limits {
   proposal?: number
   /** A video's bytes (Video V1-B), never more than `image`; `VIDEO_VAULT_MAX_BYTES` when absent. */
   video?: number
+  inboxVideo?: number
 }
 
 /** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */

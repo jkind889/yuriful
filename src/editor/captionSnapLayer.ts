@@ -5,7 +5,7 @@ import type { SnapCandidate, SnapImage } from '../model/captionSnap.ts'
 import type { CaptionSide } from '../model/types.ts'
 import type { Point, Rect } from '../model/viewport.ts'
 import { arrangedLayoutOf } from './frameArrange.ts'
-import { ACCENT, captionOf, idOf, imageSizeOf, isFrame, isImage, isLocked, toRecord } from './objects.ts'
+import { ACCENT, captionOf, idOf, imageSizeOf, isFrame, isMedia, isLocked, toRecord } from './objects.ts'
 
 export interface CaptionSnapPreview extends SnapCandidate {
   readonly textId: string
@@ -51,9 +51,9 @@ export function snapPreview(
   const images: Array<SnapImage & { frameId?: string }> = []
   for (let i = objects.length - 1; i >= 0; i--) {
     const image = objects[i]
-    if (!isImage(image)) continue
+    if (!isMedia(image)) continue
     const rec = toRecord(image)
-    if (rec?.type !== 'image') continue
+    if (!rec || rec.type === 'text') continue
     images.push({
       imageId: rec.id, bounds: captionImageBounds(rec, imageSizeOf(image)), frameId: rec.frameId,
       locked: isLocked(image), captionId: attached.get(rec.id),

@@ -4,6 +4,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { expect, it } from 'vitest'
+import { checkedVideo } from './videoCapture.ts'
 import { phoneServer } from './phone.ts'
 import { apiRequest, makePng, startProposalServer } from './proposals.testkit.ts'
 
@@ -18,12 +19,12 @@ async function start(dir: string) {
   await once(server, 'listening')
   const port = (server.address() as AddressInfo).port
   function request(route: string, headers: Record<string, string>, body?: string | Buffer) {
-    return new Promise<{status: number; body: string}>((resolve, reject) => {
+    return new Promise<{status: number; body: string; csp?: string}>((resolve, reject) => {
       const req = http.request({ hostname: '127.0.0.1', port, method: body === undefined ? 'GET' : 'POST', path: route, headers }, res => {
         let text = ''
         res.setEncoding('utf8')
         res.on('data', chunk => { text += chunk })
-        res.on('end', () => resolve({ status: res.statusCode!, body: text }))
+        res.on('end', () => resolve({ status: res.statusCode!, body: text, ...(route === '/' && { csp: String(res.headers['content-security-policy']) }) }))
       })
       req.on('error', reject)
       req.end(body)
@@ -33,7 +34,7 @@ async function start(dir: string) {
   const key = html.body.match(/name="session" content="([a-f0-9]+)"/)?.[1]
   if (!key) throw Error('Missing session')
   const submit = { ...identity, origin, 'x-yuriful-capture': key, 'content-type': 'text/plain;charset=UTF-8' }
-  return { server, request, submit }
+  return { server, request, submit, html }
 }
 
 it('only the signed-in owner and current page can submit, even after opening another folder', async () => {
@@ -81,4 +82,46 @@ it('sends only captures to a real vault and returns no board data or local crede
     server.close()
     await vault.close()
   }
+})
+
+it('streams only matching phone videos, with a private receipt and a local preview', async () => {
+  const vault = await startProposalServer()
+  const { request, server, submit, html } = await start(vault.dir)
+  try {
+    expect(html.csp).toContain('media-src blob:')
+    expect(html.body).toContain('image/*,video/mp4,video/webm')
+    const headers = { ...submit, 'content-type': 'video/mp4', 'x-yuriful-name': encodeURIComponent('夏 day.mp4') }
+    expect((await request('/capture', headers, 'broken')).status).toBe(400)
+    expect((await request('/capture', { ...headers, 'content-length': String(100 * 1024 * 1024 + 1) }, '')).status).toBe(413)
+    const bytes = Buffer.alloc(150_000)
+    bytes.write('ftypisom', 4)
+    expect(await request('/capture', headers, bytes)).toEqual({ status: 200, body: 'Saved to Inbox.' })
+    expect((await request('/capture', { ...submit, 'content-type': 'video/webm' }, Buffer.from('1a45dfa3', 'hex'))).status).toBe(200)
+    const saved = await apiRequest(vault, 'GET', '/api/inbox')
+    expect(saved.json?.items).toHaveLength(2)
+    expect(saved.json?.items).toContainEqual(expect.objectContaining({
+      source: 'Phone', video: expect.objectContaining({ name: '夏 day.mp4', type: 'video/mp4', size: bytes.length }),
+    }))
+  } finally {
+    server.close()
+    await vault.close()
+  }
+})
+
+it('accepts exactly 100 MB in a chunked video and refuses the next byte', async () => {
+  const chunk = Buffer.alloc(1024 * 1024)
+  chunk.write('ftypisom', 4)
+  async function* body(extra: boolean) {
+    yield chunk.subarray(0, 5)
+    yield chunk.subarray(5)
+    for (let i = 1; i < 100; i++) yield chunk
+    if (extra) yield Buffer.of(0)
+  }
+  const count = async (extra: boolean) => {
+    let size = 0
+    for await (const bytes of checkedVideo(body(extra), 'video/mp4')) size += bytes.length
+    return size
+  }
+  expect(await count(false)).toBe(100 * 1024 * 1024)
+  await expect(count(true)).rejects.toMatchObject({ status: 413 })
 })

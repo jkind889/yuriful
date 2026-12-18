@@ -1,9 +1,10 @@
 import { clampCrop } from '../model/crop.ts'
 import { textScaleOf } from '../model/doc.ts'
 import { isBlankTextDoc } from '../model/textDoc.ts'
-import type { BlockNode, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord } from '../model/types.ts'
+import type { BlockNode, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord, VideoRecord } from '../model/types.ts'
 import { DEFAULT_BOARD_STYLE } from '../model/appearance.ts'
 import type { Rect, Size } from '../model/viewport.ts'
+import { videoSize } from './videoMedia.ts'
 import { FRAME_FILL } from './objects.ts'
 import { DomCardMeasurer, effectiveCardWidth, inArrangedFrame, paperWidth, renderCardBody } from './sceneLayer.ts'
 import { arrangedLayout } from './frameArrange.ts'
@@ -604,21 +605,23 @@ export async function decodeRegionImages(
   const wanted = new Map<string, { source: Size | undefined; target: Size }>()
   let missing = 0
   for (const rec of scene.objects) {
-    if (rec.type !== 'image') continue
-    const el = deps.getImage(rec.assetId)
-    const natural = el ? geometryOf(el).natural : rec.sourceWidth && rec.sourceHeight ? { width: rec.sourceWidth, height: rec.sourceHeight } : undefined
-    if (natural) {
-      const size = imageSize(rec, natural)
-      if (!overlapsFrame(boxCorners(rec, size), rectBox(region))) continue
-    }
-    if (!el && !deps.bytes(rec.assetId)) {
+    if (rec.type === 'text') continue
+    const assetId = rec.type === 'image' ? rec.assetId : rec.posterAssetId
+    if (!assetId) continue
+    const el = deps.getImage(assetId)
+    // The poster's pixel count and its video's on-board size can be quite different.
+    const stored = rec.sourceWidth && rec.sourceHeight ? { width: rec.sourceWidth, height: rec.sourceHeight } : undefined
+    const source = el ? geometryOf(el).natural : rec.type === 'image' ? stored : undefined
+    const natural = rec.type === 'video' ? stored ?? source : source
+    if (natural && !overlapsFrame(boxCorners(rec, imageSize(rec, natural)), rectBox(region))) continue
+    if (!el && !deps.bytes(assetId)) {
       missing++
       continue
     }
     const k = Math.abs(scale)
     const target = natural ? { width: natural.width * Math.abs(rec.scaleX) * k, height: natural.height * Math.abs(rec.scaleY) * k } : { width: Infinity, height: Infinity }
-    const had = wanted.get(rec.assetId)
-    wanted.set(rec.assetId, { source: natural, target: had ? { width: Math.max(had.target.width, target.width), height: Math.max(had.target.height, target.height) } : target })
+    const had = wanted.get(assetId)
+    wanted.set(assetId, { source, target: had ? { width: Math.max(had.target.width, target.width), height: Math.max(had.target.height, target.height) } : target })
   }
   const decoded = new Map<string, PictureSource | undefined>()
   await Promise.all(
@@ -697,8 +700,8 @@ export function overlapsFrame(corners: readonly Point2[], frame: Pick<FrameRecor
 }
 
 /** An image's displayed box before rotation (its crop, clamped to the original, at its scale). */
-function imageSize(rec: ImageRecord, natural: Size): Size {
-  const crop = clampCrop(rec.crop, natural) ?? natural
+function imageSize(rec: ImageRecord | VideoRecord, natural: Size): Size {
+  const crop = rec.type === 'image' ? clampCrop(rec.crop, natural) ?? natural : natural
   return { width: crop.width * rec.scaleX, height: crop.height * rec.scaleY }
 }
 
@@ -804,11 +807,13 @@ async function renderRegion(
   try {
     for (const stored of scene.objects) {
       const rec = stored.type === 'text' ? inArrangedFrame(stored, arranged) : stored
-      if (rec.type === 'video') continue // Slice V1: a video is not drawn in a frame's picture yet
-      if (rec.type === 'image') {
-        const src = opts.getImage(rec.assetId)
-        if (!src) continue
-        const corners = boxCorners(rec, imageSize(rec, geometryOf(src).natural))
+      if (rec.type !== 'text') {
+        const id = rec.type === 'image' ? rec.assetId : rec.posterAssetId
+        const src = id ? opts.getImage(id) : undefined
+        const natural = src && geometryOf(src).natural
+        const size = rec.type === 'video' ? videoSize(rec, natural) : natural
+        if (!size) continue
+        const corners = boxCorners(rec, imageSize(rec, size))
         if (overlapsFrame(corners, area)) images.set(rec.id, corners)
         continue
       }
@@ -864,21 +869,21 @@ async function renderRegion(
     }
   }
   for (const rec of scene.objects) {
-    if (rec.type === 'video') continue
     const card = rec.type === 'text' ? cards.get(rec.id) : undefined
     const s = rec.type === 'text' ? textScaleOf(rec) : 1
-    const corners = rec.type === 'image' ? images.get(rec.id) : card && boxCorners(rec, scaledSize(card.size, s))
+    const corners = rec.type !== 'text' ? images.get(rec.id) : card && boxCorners(rec, scaledSize(card.size, s))
     if (!corners) continue
     ctx.save()
     ctx.translate(rec.left, rec.top)
     if (rec.angle) ctx.rotate((rec.angle * Math.PI) / 180)
     if (rec.type === 'image') drawPicture(ctx, rec, opts.getImage(rec.assetId))
+    else if (rec.type === 'video') drawVideo(ctx, rec, rec.posterAssetId ? opts.getImage(rec.posterAssetId) : undefined)
     else if (card) {
       if (s !== 1) ctx.scale(s, s)
       ctx.drawImage(card.img, -card.bleed, -card.bleed, card.size.width + 2 * card.bleed, card.size.height + 2 * card.bleed)
     }
     ctx.restore()
-    boxes.push({ id: rec.id, ...(rec.code !== undefined && { code: rec.code }), kind: rec.type, rect: pictureBox(corners, area, scale) })
+    boxes.push({ id: rec.id, ...(rec.code !== undefined && { code: rec.code }), kind: rec.type === 'video' ? 'image' : rec.type, rect: pictureBox(corners, area, scale) })
   }
   return { canvas, boxes }
 }
@@ -896,6 +901,31 @@ export function drawPicture(ctx: CanvasRenderingContext2D, rec: ImageRecord, src
   const { crop, source } = cropInPicture(rec, natural, pixels)
   ctx.scale(rec.scaleX, rec.scaleY)
   ctx.drawImage(image, source.x, source.y, source.width, source.height, 0, 0, crop.width, crop.height)
+}
+
+function drawVideo(ctx: CanvasRenderingContext2D, rec: VideoRecord, src?: PictureSource) {
+  const poster = src && geometryOf(src)
+  const { width, height } = videoSize(rec, poster?.natural)
+  ctx.scale(rec.scaleX, rec.scaleY)
+  const radius = Math.min(width, height) * 0.085
+  if (poster) ctx.drawImage(poster.image, 0, 0, width, height)
+  else {
+    ctx.fillStyle = '#20232b'
+    ctx.beginPath()
+    ctx.roundRect(0, 0, width, height, radius / 3)
+    ctx.fill()
+  }
+  ctx.translate(width / 2, height / 2)
+  ctx.fillStyle = 'rgba(14,18,25,0.64)'
+  ctx.beginPath()
+  ctx.arc(0, 0, radius, 0, 2 * Math.PI)
+  ctx.fill()
+  ctx.fillStyle = '#fff'
+  ctx.beginPath()
+  ctx.moveTo(-0.3 * radius, -0.5 * radius)
+  ctx.lineTo(0.55 * radius, 0)
+  ctx.lineTo(-0.3 * radius, 0.5 * radius)
+  ctx.fill()
 }
 
 // ---- labels (L6, Spike 0 S5) ----------------------------------------------------------------------

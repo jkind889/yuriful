@@ -33,16 +33,17 @@
       <form>
         <textarea aria-label="Words or a link" placeholder="Paste a link or jot down a thought…" rows="5"></textarea>
         <img hidden alt="Selected photo">
+        <video hidden muted playsinline controls preload="metadata" aria-label="Selected video"></video>
         <div class="tools">
-          <input hidden type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif">
+          <input hidden type="file" accept="image/*,video/mp4,video/webm">
           <button type="button" id="choose">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <rect x="2" y="3" width="20" height="18" rx="4"/><circle cx="8" cy="9" r="1.5"/>
               <path d="m3 18 5-4 3 2 5-6 6 7"/>
             </svg>
-            Choose photo
+            Choose photo or video
           </button>
-          <button type="button" hidden id="remove">Remove photo</button>
+          <button type="button" hidden id="remove">Remove</button>
         </div>
         <button id="save" disabled>Save to Inbox</button>
       </form>

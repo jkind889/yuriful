@@ -1,5 +1,5 @@
 import { afterAll, afterEach } from 'vitest'
-import { DEFAULT_VIEWPORT, parseDoc, sceneEqual, serializeDoc, valuesEqual } from '../../model/doc.ts'
+import { DEFAULT_VIEWPORT, parseDoc, referencedAssetIds, sceneEqual, serializeDoc, valuesEqual } from '../../model/doc.ts'
 import { applyOps, diffBoards, invertOps } from '../../model/ops.ts'
 import type { BoardState } from '../../model/ops.ts'
 import { DEFAULT_TITLE, DOC_VERSION, isVideoMime } from '../../model/types.ts'
@@ -201,8 +201,8 @@ export class SpyStore implements BoardStore {
     return this.holdLoad ? this.gate.promise : Promise.resolve(this.stored)
   }
   async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken> {
-    const assets = doc.objects.flatMap((o) => (o.type === 'image' && bytes(o.assetId) ? [o.assetId] : []))
-    const attempt: SpySave = { doc, expected, assets: [...new Set(assets)], ...(entry && { entry }) }
+    const assets = [...referencedAssetIds(doc.objects)].filter((id) => bytes(id))
+    const attempt: SpySave = { doc, expected, assets, ...(entry && { entry }) }
     this.attempts.push(attempt)
     if (this.saveGate) await this.saveGate.promise
     if (this.saveError) throw this.saveError

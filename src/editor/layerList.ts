@@ -5,7 +5,8 @@ import { frameNameOf, idOf, isFrame, isLocked, ownerOf, textDataOf, toRecord } f
 /** One row of the layer list. */
 export interface LayerItem {
   id: string
-  kind: 'image' | 'text' | 'frame'
+  kind: 'image' | 'video' | 'text' | 'frame'
+  posterAssetId?: string
   label: string
   selected: boolean
   /** Content only: the name of the frame that owns it (stored ownership, never position). Null for frames and loose content. */
@@ -25,7 +26,7 @@ function textLabel(text: string): string {
 }
 
 const sameItem = (a: LayerItem, b: LayerItem) =>
-  a.id === b.id && a.kind === b.kind && a.label === b.label && a.selected === b.selected && a.frameName === b.frameName && a.locked === b.locked
+  a.id === b.id && a.kind === b.kind && a.posterAssetId === b.posterAssetId && a.label === b.label && a.selected === b.selected && a.frameName === b.frameName && a.locked === b.locked
 
 /**
  * The board in stacking order, FRONT-MOST FIRST: all content from front to back, then all
@@ -66,8 +67,9 @@ export function computeLayers(
       content.push({ id, kind: 'text', label: textLabel(text) || 'Text', selected: selected.has(o), frameName, locked: isLocked(o) })
     } else {
       const rec = toRecord(o)
-      const name = rec?.type === 'image' ? assetName(rec.assetId)?.trim() : undefined
-      content.push({ id, kind: 'image', label: name || 'Image', selected: selected.has(o), frameName, locked: isLocked(o) })
+      if (!rec || rec.type === 'text') continue
+      const name = assetName(rec.assetId)?.trim()
+      content.push({ id, kind: rec.type, ...(rec.type === 'video' && rec.posterAssetId && { posterAssetId: rec.posterAssetId }), label: name || (rec.type === 'video' ? 'Video' : 'Image'), selected: selected.has(o), frameName, locked: isLocked(o) })
     }
   }
   const next = content.concat(frames)

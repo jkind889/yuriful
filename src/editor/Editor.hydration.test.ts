@@ -5,7 +5,7 @@ import { stripItemCodes } from '../model/itemCodes.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
 import { CONFLICT_MESSAGE } from '../persistence/autosave.ts'
 import { ABSENT, BoardConflictError, IndexedDbBoardStore } from '../persistence/boardStore.ts'
-import { Editor, VIDEO_BOARD_READ_ONLY } from './Editor.ts'
+import { Editor } from './Editor.ts'
 import { canvasOf } from './testing/drive.ts'
 import { editedObject, insertText } from './testing/editing.ts'
 import { FakeAssets, FakeCardMeasurer, SpyStore, stubTextLayout } from './testing/fakes.ts'
@@ -450,23 +450,31 @@ describe('Editor: a stored board with rich text this build cannot edit yet', () 
     }
   })
 
-  it('Slice V1: a board with a video opens read-only, shows what it can, and nothing is saved or pruned, so the video is never dropped', async () => {
+  it('restores video cards as editable and keeps their assets through an edit', async () => {
     const doc = storedDoc()
-    const withVideo: BoardDoc = { ...doc, objects: [...doc.objects, { type: 'video', id: 'vid-1', left: 0, top: 400, angle: 0, assetId: 'v1', scaleX: 1, scaleY: 1 }] }
+    const withVideo: BoardDoc = { ...doc, objects: [...doc.objects, { type: 'video', id: 'vid-1', left: 0, top: 400, angle: 0, assetId: 'v1', scaleX: 1, scaleY: 1, keyframeAssetIds: ['kf1'] }] }
     const video: StoredAsset = { id: 'v1', name: 'clip.mp4', type: 'video/mp4', bytes: bytes(1, 2) }
-    const store = new SpyStore({ doc: withVideo, assets: new Map([...storedAssets(), [video.id, video]]) })
+    const store = new SpyStore({ doc: withVideo, assets: new Map([...storedAssets(), [video.id, video], ['kf1', asset('kf1', 3)]]) })
     store.holdLoad = false
     const assets = new FakeAssets()
     const editor = make(store, assets)
     await editor.init()
-    expect(editor.getState().readOnly).toBe(VIDEO_BOARD_READ_ONLY)
-    expect(editor.getState()).toMatchObject({ ready: true, objectCount: 3, save: { kind: 'unavailable' } })
+    expect(editor.getState()).toMatchObject({ ready: true, readOnly: null, objectCount: 4 })
     // The video went through the asset cache as a video, not decoded as an image.
     expect(assets.videoUrl('v1')).toBe('blob:fake-video-v1')
     expect(assets.get('v1')).toBeUndefined()
-    await tryEverything(editor)
     expect(store.attempts).toHaveLength(0)
-    expect(store.prunes).toHaveLength(0)
+    editor.selectLayer('vid-1')
+    expect(editor.getState().selection).toMatchObject({ kind: 'video', video: { name: 'clip.mp4', hasPoster: false } })
+    editor.setSelectionLocked(true)
+    await flush()
+    expect(store.saves.at(-1)?.doc.objects.at(-1)).toEqual({ ...withVideo.objects.at(-1), locked: true, code: expect.any(String) })
+    expect(store.saves.at(-1)?.assets).toContain('v1')
+    editor.setSelectionLocked(false)
+    editor.duplicateSelection()
+    await flush()
+    expect(store.saves.at(-1)?.doc.objects.filter((o) => o.type === 'video')).toHaveLength(2)
+    expect(store.saves.at(-1)?.assets).toContain('kf1')
   })
 
   it('failed-restore-blocks-writes-on-unknown-block-type: a stored text with an unknown block opens read-only and the row and bytes stay exactly as stored', async () => {

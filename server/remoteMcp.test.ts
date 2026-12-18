@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { macEditor } from './macEditor.ts'
 import { createRemoteMcp } from './remoteMcp.ts'
 import { sendHttp, startProposalServer } from './proposals.testkit.ts'
+import { mp4, videoBoard, webm } from './video.testkit.ts'
 import { TOOLS } from './readingTools.ts'
 
 const host = 'studio.example.ts.net'
@@ -54,9 +55,30 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await rpc('tools/list', {}, { 'x-forwarded-for': '100.64.1.3' })).status).toBe(403)
     const tools = await rpc('tools/list')
     expect(tools.json?.result).toMatchObject({ tools: TOOLS.map(({ name }) => ({ name })) })
-    expect(tools.text).not.toMatch(/add-image|file on this computer|text, url or image/)
+    expect(tools.text).not.toMatch(/add-image|file on this computer|text, url, image or video/)
     expect(JSON.stringify(TOOLS)).toContain('add-image')
     const call = (name: string, args = {}) => rpc('tools/call', { name, arguments: args })
+    const upload = (bytes: Buffer, change = {}) => sendHttp(port, 'POST', '/mcp/upload', {
+      ...headers, 'content-type': 'video/mp4', 'x-yuriful-name': 'Surf.mp4', ...change,
+    }, bytes)
+    expect((await upload(mp4, { authorization: '' })).status).toBe(401)
+    expect((await upload(mp4, { origin: 'https://' + host })).status).toBe(403)
+    expect((await upload(mp4, { 'x-forwarded-for': '100.64.1.3' })).status).toBe(403)
+    expect((await upload(webm)).status).toBe(400)
+    const video = (await upload(mp4)).json?.uploadId
+    expect(typeof video).toBe('string')
+    expect((await call('list_inbox')).text).not.toContain('Surf.mp4')
+    expect((await call('capture', { video })).text).toContain('[video] Surf.mp4')
+    expect((await call('capture', { video })).text).toContain('Remote capture')
+    expect((await call('capture', { video: vault.dir + '/Surf.mp4' })).text).toContain('Remote capture')
+    videoBoard(vault.dir)
+    const claim = await call('claim_images')
+    expect(claim.text).not.toContain(JSON.stringify(vault.dir).slice(1, -1))
+    expect(claim.text).toContain('Kind: video')
+    const { content } = claim.json?.result as { content: { type: string; data?: string }[] }
+    const images = content.filter(block => block.type === 'image')
+    expect(images).toHaveLength(4)
+    for (const block of images) expect(Buffer.from(block.data!, 'base64').toString('ascii', 8, 12)).toBe('WEBP')
     const board = vault.boardFile
     expect((await call('list_boards')).text).toContain(board)
     const request = { board, reason: 'A study', changes: [{ kind: 'add-image', file: 'local.png' }] }

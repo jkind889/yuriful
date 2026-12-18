@@ -16,7 +16,7 @@ import {
   frameRowSizeOf,
   idOf,
   isFrame,
-  isImage,
+  isMedia,
   isTile,
   itemColumnOf,
   ownerOf,
@@ -249,13 +249,13 @@ export class FrameArranger {
       ...(spanOf(obj) === 2 && { span: 2 as const }),
       aspect: h > 0 ? (b.right - b.left) / h : 1,
       ...(column !== undefined && { column }),
-      ...(!isImage(obj) && { flows: true as const }),
+      ...(!isMedia(obj) && { flows: true as const }),
     }
   }
 
   /** A card's place as drawn: the item's box, with its caption's (rule Y21). */
   placeOf(obj: FabricObject): Box {
-    const caption = isImage(obj) ? this.host.captionFor(obj) : undefined
+    const caption = isMedia(obj) ? this.host.captionFor(obj) : undefined
     const box = boxOf(obj)
     return caption ? union(box, boxOf(caption)) : box
   }
@@ -344,7 +344,7 @@ export class FrameArranger {
       if (!obj) return { width, height: width }
       // Rule D2: a held card's place is sized as the frame would size it, and nothing is put in it.
       const sizing: TextSizing = held.has(id) ? 'measured' : 'live'
-      const { size, place } = isImage(obj) ? this.fitImage(obj, width, cell, sizing) : this.fitText(obj, width, this.host.isEdited(obj), sizing)
+      const { size, place } = isMedia(obj) ? this.fitImage(obj, width, cell, sizing) : this.fitText(obj, width, this.host.isEdited(obj), sizing)
       if (sizing === 'live') placers.set(id, place)
       return size
     }
@@ -383,7 +383,7 @@ export class FrameArranger {
   private rowsTile(obj: FabricObject, rowHeight: number, sizing: TextSizing): RowsTile {
     const angle = toRecord(obj)?.angle ?? 0
     const own = { width: obj.width, height: obj.height }
-    if (!isImage(obj)) return textTile(own, angle)
+    if (!isMedia(obj)) return textTile(own, angle)
     const caption = this.captionFor(obj)
     const td = caption ? textDataOf(caption) : undefined
     if (!caption || !td) return pictureTile(own, angle, rowHeight)
@@ -445,7 +445,7 @@ export class FrameArranger {
     if (caption && beside && capRec) {
       // The share comes from the pair as it is drawn now; the caption's new width is rounded as stored
       // and the picture takes exactly the rest, so arranging the pair again finds the same share (Y14).
-      const picture = rec?.type === 'image' ? turnedWidth({ width: shape.width * rec.scaleX, height: shape.height * rec.scaleY }, angle) : 0
+      const picture = rec && rec.type !== 'text' ? turnedWidth({ width: shape.width * rec.scaleX, height: shape.height * rec.scaleY }, angle) : 0
       const room = Math.max(0, width - gap)
       const capWidth = fitSideCaption(shape, angle, picture, capRec.width, room, cell)
       capSize = this.wrapText(caption, capWidth, sizing)
@@ -543,7 +543,7 @@ export class FrameArranger {
     const rec = toRecord(plan.obj)
     if (!rec) return false
     if (rec.left !== plan.left || rec.top !== plan.top) return true
-    if (plan.scale !== undefined && rec.type === 'image' && (rec.scaleX !== plan.scale || rec.scaleY !== plan.scale)) return true
+    if (plan.scale !== undefined && rec.type !== 'text' && (rec.scaleX !== plan.scale || rec.scaleY !== plan.scale)) return true
     if (plan.tileScale !== undefined) {
       const tile = plan.caption ?? plan.obj
       const tileRec = plan.caption ? toRecord(plan.caption) : rec

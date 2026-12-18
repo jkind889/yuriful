@@ -6,7 +6,9 @@ const choose = form.querySelector('#choose')
 const remove = form.querySelector('#remove')
 const save = form.querySelector('#save')
 const message = document.querySelector('[role=status]')
-let photo = null
+const video = form.querySelector('video')
+let media = null
+let videoType = ''
 let sending = false
 
 function report(text, error = false) {
@@ -15,30 +17,46 @@ function report(text, error = false) {
 }
 
 function update() {
-  words.hidden = choose.hidden = !!photo
-  remove.hidden = preview.hidden = !photo
+  words.hidden = choose.hidden = !!media
+  remove.hidden = !media
+  preview.hidden = !media || !!videoType
+  video.hidden = !videoType
   choose.disabled = remove.disabled = words.readOnly = sending
-  save.disabled = sending || (!photo && !words.value.trim())
+  save.disabled = sending || (!media && !words.value.trim())
   save.textContent = sending ? 'Saving…' : 'Save to Inbox'
 }
 
 function select(file) {
   report('')
-  if (photo) URL.revokeObjectURL(preview.src)
-  preview.removeAttribute('src')
+  if (media) {
+    const element = videoType ? video : preview
+    URL.revokeObjectURL(element.src)
+    element.removeAttribute('src')
+    if (videoType) video.load()
+  }
   picker.value = ''
-  photo = null
-  if (file && file.size > 32 * 1024 * 1024) report('Choose a photo up to 32 MB.', true)
-  else if (file) {
-    photo = file
-    preview.src = URL.createObjectURL(file)
+  media = null
+  videoType = ''
+  if (file) {
+    const type = file.type || (/\.webm$/i.test(file.name) ? 'video/webm' : /\.mp4$/i.test(file.name) ? 'video/mp4' : '')
+    const clip = type === 'video/mp4' || type === 'video/webm'
+    if (!clip && type && !type.startsWith('image/')) report('Choose a photo or an MP4 or WebM video.', true)
+    else if (file.size > (clip ? 100 : 32) * 1024 * 1024) report(clip ? 'Choose a video up to 100 MB.' : 'Choose a photo up to 32 MB.', true)
+    else {
+      media = file
+      videoType = clip ? type : ''
+      const element = clip ? video : preview
+      element.src = URL.createObjectURL(file)
+      remove.textContent = clip ? 'Remove video' : 'Remove photo'
+      if (clip) report(file.name)
+    }
   }
   update()
 }
 
 words.oninput = () => { report(''); update() }
 window.addEventListener('beforeunload', event => {
-  if (sending || photo || words.value.trim()) {
+  if (sending || media || words.value.trim()) {
     event.preventDefault()
     event.returnValue = true
   }
@@ -49,7 +67,7 @@ remove.onclick = () => select(null)
 form.onsubmit = async event => {
   event.preventDefault()
   if (save.disabled) return
-  if (!photo && (words.value.length > 50_000 || words.value.split('\n').length > 2_000)) {
+  if (!media && (words.value.length > 50_000 || words.value.split('\n').length > 2_000)) {
     report('Shorten the text to 50,000 characters and 2,000 lines or fewer.', true)
     return
   }
@@ -61,14 +79,15 @@ form.onsubmit = async event => {
       method: 'POST',
       redirect: 'error',
       headers: {
-        'Content-Type': photo ? 'application/octet-stream' : 'text/plain;charset=UTF-8',
+        'Content-Type': media ? videoType || 'application/octet-stream' : 'text/plain;charset=UTF-8',
+        ...(videoType && { 'X-Yuriful-Name': encodeURIComponent(media.name) }),
         'X-Yuriful-Capture': document.querySelector('meta[name=session]').content,
       },
-      body: photo || words.value,
+      body: media || words.value,
     })
     const result = await response.text()
     if (response.ok && result === 'Saved to Inbox.') {
-      if (photo) select(null)
+      if (media) select(null)
       else words.value = ''
       report(result)
     } else if (!response.ok && response.headers.get('content-type')?.startsWith('text/plain')) {

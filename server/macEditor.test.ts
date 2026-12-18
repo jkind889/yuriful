@@ -145,6 +145,15 @@ it('lets a video play through the editor: HEAD and ranges of an asset, and media
       expect((await sendHttp(editor.port, 'HEAD', asset, { ...identity, ...headers })).status).toBe(403)
     }
 
+    const upload = { ...identity, origin, 'content-type': 'video/mp4', 'x-yuriful-name': 'Mac%20clip.mp4', 'x-yuriful-agent': 'Phone' }
+    const route = '/api/inbox/video'
+    expect((await sendHttp(editor.port, 'POST', route, upload, clip)).status).toBe(403)
+    const saved = await sendHttp(editor.port, 'POST', route, { ...upload, 'x-yuriful-vault': vault.key }, clip)
+    expect(saved.json?.item).toMatchObject({ source: 'Yuriful', video: { name: 'Mac clip.mp4' } })
+    const captured = route + '/' + (saved.json?.item as { id: string }).id
+    expect((await sendHttp(editor.port, 'HEAD', captured, identity)).status).toBe(200)
+    expect((await sendHttp(editor.port, 'GET', captured, { ...identity, Range: 'bytes=4-7' })).text).toBe('ftyp')
+
     const probe = await sendHttp(editor.port, 'GET', asset, { ...identity, Range: 'bytes=4-7' })
     expect(probe.status).toBe(206)
     expect(probe.headers).toMatchObject({ 'content-range': `bytes 4-7/${clip.length}`, 'accept-ranges': 'bytes', 'content-length': '4', 'content-type': 'video/mp4' })

@@ -73,11 +73,11 @@ async function authorized(req: IncomingMessage, access: EditorAccess, page = fal
 function editorRoute(method: string, path: string) {
   switch (method) {
     case 'GET':
-      return /^\/api\/(vault|boards|find|links|images\/details|inbox(\/image\/[^/]+)?|assets\/[^/]+|notes|notes(-assets)?\/.+|boards\/[^/]+(\/(versions|requests|proposals|previews\/[^/]+))?)$/.test(path)
+      return /^\/api\/(vault|boards|find|links|images\/details|inbox(\/(image|video)\/[^/]+)?|assets\/[^/]+|notes|notes(-assets)?\/.+|boards\/[^/]+(\/(versions|requests|proposals|previews\/[^/]+))?)$/.test(path)
     case 'HEAD':
-      return /^\/api\/assets\/[^/]+$/.test(path)
+      return /^\/api\/(assets|inbox\/video)\/[^/]+$/.test(path)
     case 'POST':
-      return /^\/api\/(inbox|images\/(details|similar)|notes(\/(delete|restore|rename))?|bin\/[^/]+\/restore|boards\/[^/]+\/(save|rename|duplicate|delete|requests|proposals\/[^/]+\/outcomes))$/.test(path)
+      return /^\/api\/(inbox(\/video)?|images\/(details|similar)|notes(\/(delete|restore|rename))?|bin\/[^/]+\/restore|boards\/[^/]+\/(save|rename|duplicate|delete|requests|proposals\/[^/]+\/outcomes))$/.test(path)
     case 'PUT':
       return /^\/api\/(assets\/[^/]+|notes\/.+|boards\/[^/]+\/previews\/[^/]+)$/.test(path)
     default:
@@ -107,7 +107,7 @@ function forward(req: IncomingMessage, res: ServerResponse, running: Running) {
   // Construct a local tab request from scratch. In particular, never forward
   // Authorization, agent identity, cookies or arbitrary connection headers.
   const headers: http.OutgoingHttpHeaders = { cookie: cookie(running) }
-  for (const name of ['content-type', 'range', VAULT_HEADER, PREVIEW_REVISION_HEADER]) {
+  for (const name of ['content-type', 'range', 'x-yuriful-name', VAULT_HEADER, PREVIEW_REVISION_HEADER]) {
     const value = req.headers[name.toLowerCase()]
     if (typeof value === 'string') headers[name] = value
   }
@@ -175,7 +175,7 @@ export function macEditor(folder: string, access: EditorAccess, files: EditorFil
       const url = targetOf(req, access.host)
       if (!url) return refuse(req, res, 400)
       const path = url.pathname
-      if (mcp && req.url === '/mcp') {
+      if (mcp && (req.url === '/mcp' || req.url === '/mcp/upload')) {
         if (!await trustedMac(req, access)) return refuse(req, res, 403)
         await mcp.handle(req, res)
         return

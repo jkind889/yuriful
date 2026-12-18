@@ -6,7 +6,7 @@ import type { LayerDropSide } from '../model/layers.ts'
 import type { Point } from '../model/viewport.ts'
 import { ChevronIcon, FrameIcon, ImageIcon, LockIcon, TextIcon, UnlockIcon } from './icons.tsx'
 
-const kindName = { image: 'Image', text: 'Text', frame: 'Frame' } as const
+const kindName = { image: 'Image', video: 'Video', text: 'Text', frame: 'Frame' } as const
 
 const NO_PICTURES: ReadonlyMap<string, string> = new Map()
 

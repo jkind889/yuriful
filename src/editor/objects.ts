@@ -2,11 +2,13 @@ import { Control, Rect, controlsUtils, util } from 'fabric'
 import type { FabricObject, TransformActionHandler } from 'fabric'
 import { clampCrop, storedCrop } from '../model/crop.ts'
 import { copyPins, remapPins } from '../model/imagePins.ts'
-import { round, roundPositive } from '../model/doc.ts'
+import { videoSize } from './videoMedia.ts'
+import type { VideoExtras } from '../model/doc.ts'
+import { round, roundPositive, videoExtrasOf } from '../model/doc.ts'
 import { canonicalTextFormatting } from '../model/richText.ts'
 import { heldFixedHeight, minFixedHeight } from '../model/paper.ts'
 import type { FrameLayout, RowSize } from '../model/frameLayout.ts'
-import type { CaptionSide, CropRect, FrameRecord, ImagePin, ImageRecord, ObjectRecord, TextRecord } from '../model/types.ts'
+import type { CaptionSide, CropRect, FrameRecord, ImagePin, ImageRecord, ObjectRecord, TextRecord, VideoRecord } from '../model/types.ts'
 import type { Point, Size } from '../model/viewport.ts'
 
 export const ACCENT = '#6c7bf2'
@@ -15,7 +17,7 @@ export const FRAME_FILL = '#ffffff'
 
 interface Meta {
   id: string
-  kind: 'image' | 'text' | 'frame'
+  kind: 'image' | 'video' | 'text' | 'frame'
   assetId?: string
   agentDescription?: string
   /** Images only: its pins, in the original's source pixels (never empty; never shared with a record). */
@@ -268,8 +270,20 @@ export interface ImageData {
   cropY: number
 }
 
+export type VideoData = VideoExtras & Pick<VideoRecord, 'assetId' | 'code'>
+
 const proxyText = new WeakMap<FabricObject, TextData>()
 const proxyImage = new WeakMap<FabricObject, ImageData>()
+const proxyVideo = new WeakMap<FabricObject, VideoData>()
+
+export const videoDataOf = (obj: FabricObject | null | undefined) => obj ? proxyVideo.get(obj) : undefined
+export const isVideo = (obj: FabricObject | null | undefined): obj is FabricObject => !!obj && proxyVideo.has(obj)
+export const isMedia = (obj: FabricObject | null | undefined): obj is FabricObject => isImage(obj) || isVideo(obj)
+
+export function setVideoData(obj: FabricObject, data: VideoData) {
+  if (meta.get(obj)?.kind !== 'video') return
+  proxyVideo.set(obj, { assetId: data.assetId, ...(data.code !== undefined && { code: data.code }), ...videoExtrasOf({ ...data }) })
+}
 
 /**
  * A Fabric object that paints nothing (`render` is empty, so no fill, background or shadow
@@ -360,15 +374,25 @@ export function textDataFrom(rec: TextRecord): TextData {
 }
 
 /**
- * A transparent proxy for an image or a text record. An image
+ * A transparent proxy for a media or text record. An image
  * proxy is the size of its shown crop, scaled as stored; a text proxy is the stored width and
  * its fixed height (or the drawn minimum height) until the editor sizes it from the scene layer
  * (its effective width and measured height, which is the fixed height when it has one). Null for an image whose picture is not decoded.
  */
 export function createProxy(rec: ObjectRecord, getImage: (assetId: string) => HTMLImageElement | undefined): FabricObject | null {
-  // Slice V1: a video has no proxy in this build. A board that holds one opens read-only (`Editor.openBoard`),
-  // so nothing is saved without it.
-  if (rec.type === 'video') return null
+  if (rec.type === 'video') {
+    const poster = rec.posterAssetId ? getImage(rec.posterAssetId) : undefined
+    const size = videoSize(rec, poster && naturalSizeOf(poster))
+    const proxy = new ProxyRect({
+      ...SELECTION_STYLE, ...PROXY_STYLE, ...size,
+      left: rec.left, top: rec.top, angle: rec.angle, scaleX: rec.scaleX, scaleY: rec.scaleY,
+    })
+    proxy.setControlsVisibility({ ml: false, mr: false, mt: false, mb: false })
+    meta.set(proxy, { id: rec.id, kind: 'video', ...(rec.frameId !== undefined && { frameId: rec.frameId }), ...lockMeta(rec), ...itemLayoutMeta(rec) })
+    setVideoData(proxy, rec)
+    applyLockFlags(proxy, 'video', rec.locked === true)
+    return proxy
+  }
   if (rec.type === 'image') {
     const el = getImage(rec.assetId)
     if (!el) return null
@@ -524,6 +548,11 @@ export function toRecord(obj: FabricObject): ObjectRecord | null {
   const owner = { ...(m.frameId !== undefined && { frameId: m.frameId }), ...lockMeta(m), ...itemLayoutMeta(m) }
   const proxyTextData = proxyText.get(obj)
   if (proxyTextData) return proxyTextRecord(proxyTextData, m, base, owner, sx, sy)
+  const video = proxyVideo.get(obj)
+  if (video) return {
+    ...base, type: 'video', ...video, ...owner, scaleX: roundPositive(sx, 5), scaleY: roundPositive(sy, 5),
+    ...(video.keyframeAssetIds && { keyframeAssetIds: [...video.keyframeAssetIds] }),
+  }
   if (m.assetId === undefined) return null
   // A fresh object every time: snapshots never share a crop.
   const crop = proxyImage.has(obj) ? imageCropOf(obj) : undefined

@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { CAPTURE_LIMIT_BYTES, captureOf, type Capture } from '../src/model/inbox.ts'
+import { sendVideo, videoHeaders, VideoRefusal } from './videoCapture.ts'
+import { isVideoMime } from './videoMedia.ts'
 import { ask } from './agentProposals.ts'
 import { findRunningVault } from './local.ts'
 import { imageInfo } from './imageInfo.ts'
@@ -43,10 +45,11 @@ export function phoneServer(folder: string, host: string, login: string) {
   let busy = false
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     const send = (status: number, body: string, type = 'text/plain') => {
+      if (status === 413) res.setHeader('Connection', 'close')
       req.resume()
       res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' })
       res.end(body)
@@ -63,18 +66,21 @@ export function phoneServer(folder: string, host: string, login: string) {
     if (busy) return send(429, 'Another reference is saving. Try again in a moment.')
     busy = true
     try {
-      const item = await capture(req)
-      if (!item) return send(400, 'Send words, a link or a photo up to 32 MB. Try JPEG or PNG.')
+      const video = isVideoMime(req.headers['content-type'] ?? '') ? videoHeaders(req) : null
+      const item = video ? null : await capture(req)
+      if (!video && !item) return send(400, 'Send words, a link, a photo up to 32 MB, or an MP4 or WebM video up to 100 MB.')
       const running = await findRunningVault(folder)
       if (!running) return send(503, 'Open this folder in Yuriful on your PC, then try again.')
-      const body = JSON.stringify({ action: 'capture', ...item })
-      const result = await ask(running, 'POST', '/api/inbox', body, 'application/json', 'Phone')
+      const result = video
+        ? await sendVideo(running, req.iterator({ destroyOnReturn: false }), video.type, video.name, 'Phone')
+        : await ask(running, 'POST', '/api/inbox', JSON.stringify({ action: 'capture', ...item }), 'application/json', 'Phone')
       if (!result) return send(502, unknownSave)
       if (result.status !== 200 || result.json.ok !== true) {
-        return send(400, 'Yuriful couldn’t save this reference. Check the link, text length or photo format.')
+        return send(400, 'Yuriful couldn’t save this reference. Check the link, text length or file format.')
       }
       send(200, 'Saved to Inbox.')
-    } catch {
+    } catch (error) {
+      if (error instanceof VideoRefusal) return send(error.status, 'Choose an MP4 or WebM video up to 100 MB.')
       if (!res.destroyed) send(502, unknownSave)
     } finally {
       busy = false

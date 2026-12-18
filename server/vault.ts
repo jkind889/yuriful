@@ -568,7 +568,7 @@ export class Vault {
           read = null // held by another program
         }
       }
-      if (asset && (!read?.ok || !read.board.objects.some(o => o.type === 'image' && o.assetId === asset))) continue
+      if (asset && (!read?.ok || !read.board.objects.some(o => o.type !== 'text' && o.assetId === asset))) continue
       if (read) this.putReadingRight(file, read, assets)
     }
   }
@@ -1615,7 +1615,7 @@ export class Vault {
       return unstorable(`${file} is already taken in assets.`)
     }
     flushDir(this.assets)
-    // An unavailable companion must never block saving the original. A video is not a picture: it has none.
+    // An unavailable companion must never block saving the original. Only a later agent description creates a video companion.
     const bytes = video ? null : 'bytes' in asset ? asset.bytes : readOrNull(path.join(this.assets, file))
     if (bytes && imageInfo(bytes)) {
       const source = asset.source || path.basename(asset.name)

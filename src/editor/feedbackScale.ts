@@ -69,7 +69,7 @@ export function feedbackScale(base: Scene, transform: Transform, members: readon
     // A scale kept smaller than asked moves and scales an image with it; a text proxy is read as it is.
     return { centre, record: () => {
       const record = toRecord(obj)
-      return record?.type === 'image' ? { ...record, left: round(left), top: round(top), scaleX: roundPositive(sx, 5), scaleY: roundPositive(sy, 5) } : record
+      return record && record.type !== 'text' ? { ...record, left: round(left), top: round(top), scaleX: roundPositive(sx, 5), scaleY: roundPositive(sy, 5) } : record
     } }
   }
   return { content, frame: target instanceof ActiveSelection ? frame : toFrameRecord }

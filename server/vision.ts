@@ -54,9 +54,9 @@ function input(image: Picture) {
   return new (ort().Tensor)('float32', values, [1, 3, side, side])
 }
 
-export async function thumbnail(file: string) {
+export async function thumbnail(file: string, maxSide = 160) {
   const pic = await decode(file)
-  const scale = Math.min(1, 160 / Math.max(pic.width, pic.height))
+  const scale = Math.min(1, maxSide / Math.max(pic.width, pic.height))
   const out = canvas().createCanvas(Math.max(1, Math.round(pic.width * scale)), Math.max(1, Math.round(pic.height * scale)))
   out.getContext('2d').drawImage(pic, 0, 0, out.width, out.height)
   return 'data:image/webp;base64,' + (await out.encode('webp', 82)).toString('base64')

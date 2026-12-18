@@ -6,10 +6,11 @@
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { InboxItem } from '../src/model/inbox.ts'
+import type { InboxItem, InboxVideo } from '../src/model/inbox.ts'
 import { captureCardId, captureMarkdown, isCaptureId } from '../src/model/inboxPlacement.ts'
+import { MAX_VIDEO_KEYFRAMES } from '../src/model/types.ts'
 import { isWebUrl } from '../src/model/textDoc.ts'
-import { findImageFile } from '../src/model/vaultNames.ts'
+import { findImageFile, findImageFiles, imageTypeOfFileName } from '../src/model/vaultNames.ts'
 import { NEW_BOARD } from '../src/persistence/vaultApi.ts'
 import type { ProposalDraftRequest } from '../src/persistence/vaultApi.ts'
 import { captureLink, CAPTURE_SIZE_LIMIT } from './captureLink.ts'
@@ -17,11 +18,14 @@ import { flushDir, listNames, placeNew, replaceWithRetry, tempPath, writeFlushed
 import { imageInfo } from './imageInfo.ts'
 import { chooseBoard, readableBoards } from './readingFolder.ts'
 import { isBoardFileName, type Vault } from './vault.ts'
+import { checkedVideo, VideoRefusal } from './videoCapture.ts'
+import { VIDEO_VAULT_MAX_BYTES, type VideoMime } from './videoMedia.ts'
 
 const recordLimit = 512 * 1024
 const maxWords = 50_000
 const maxLines = 2_000
 const textFile = /\.(md|txt|url)$/i
+const videoFile = /\.(mp4|webm)$/i
 const imageFile = /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i
 const validGroup = (g: unknown): g is string => typeof g === 'string' && g.length <= 80 && !/[\r\n]/.test(g)
 const validWords = (t: unknown): t is string => typeof t === 'string' && t.length <= maxWords && !!t.trim() && t.split('\n').length <= maxLines && !t.includes('\0')
@@ -38,6 +42,17 @@ function regular(file: string, limit: number) {
   return stat
 }
 
+const positive = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
+const assetId = (value: unknown): value is string => typeof value === 'string' && value.length <= 256 && /^[a-zA-Z0-9_-]+$/.test(value)
+const frames = (value: unknown): value is string[] => Array.isArray(value) && value.length <= MAX_VIDEO_KEYFRAMES && value.every(assetId)
+
+function validVideo(v: InboxVideo, id: string) {
+  return v && v.asset === id && typeof v.name === 'string' && (v.type === 'video/mp4' || v.type === 'video/webm')
+    && (v.size === undefined || positive(v.size)) && (v.posterAsset === undefined || assetId(v.posterAsset))
+    && (v.keyframeAssets === undefined || frames(v.keyframeAssets))
+    && [v.width, v.height, v.durationSec].every(n => n === undefined || positive(n))
+}
+
 function record(dir: string, id: string): { item: InboxItem; raw: string } {
   if (!isCaptureId(id)) throw Error('Choose a capture from the inbox.')
   const file = path.join(dir, id + '.json')
@@ -47,6 +62,7 @@ function record(dir: string, id: string): { item: InboxItem; raw: string } {
   if (!item || item.id !== id || !validWords(item.text) || !validGroup(item.group)
     || typeof item.source !== 'string' || !Number.isFinite(new Date(item.created).getTime()) || typeof item.created !== 'number'
     || (item.url !== undefined && (!isWebUrl(item.url) || item.text.includes('\n')))
+    || (item.video !== undefined && (item.image || item.url || !validVideo(item.video, id)))
     || (item.image !== undefined && (!item.image || item.image.asset !== id || typeof item.image.name !== 'string'
       || !Number.isFinite(item.image.width) || item.image.width <= 0 || !Number.isFinite(item.image.height) || item.image.height <= 0))) {
     throw Error('This capture is unreadable.')
@@ -74,6 +90,7 @@ async function write(dir: string, item: InboxItem, before?: string) {
 type Capture = { text: string } | { url: string } | { image: { name: string; bytes: Buffer } }
 
 function inputOf(input: Record<string, unknown>): Capture {
+  if ('video' in input) throw Error('Send video bytes to /api/inbox/video.')
   if (['text', 'image', 'url'].filter(k => k in input).length !== 1) throw Error('Send one picture, web link or piece of text.')
   if (typeof input.text === 'string') return { text: input.text }
   if (typeof input.url === 'string') return { url: input.url }
@@ -104,18 +121,86 @@ async function saveCapture(vault: Vault, dir: string, capture: Capture, source: 
   return write(dir, item)
 }
 
+/** Hash drops while copying, so the id describes exactly the bytes we install. */
+export async function saveVideo(vault: Vault, chunks: AsyncIterable<Buffer>, name: string, type: VideoMime, limit: number, source: string, drop?: fs.Stats) {
+  const { dir } = folders(vault)
+  const hash = drop && createHash('sha256').update(name).update('\0')
+  const begun = await vault.beginAssetStream()
+  if ('ok' in begun) throw new VideoRefusal('Could not write the video in assets.', 507)
+  const { handle, temp } = begun
+  let size = 0
+  try {
+    try {
+      for await (const chunk of checkedVideo(chunks, type, limit)) {
+        hash?.update(chunk)
+        size += chunk.length
+        await handle.writeFile(chunk)
+      }
+      if (drop && size !== drop.size) throw Error('This video changed during import.')
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    const id = hash ? hash.digest('hex').slice(0, 32) : randomBytes(16).toString('hex')
+    if (hash && fs.existsSync(path.join(dir, id + '.json'))) return record(dir, id).item
+    const saved = await vault.putImageFromTemp({ id, name, type, tempFile: temp, size }, { base: null, ids: [id] }, NEW_BOARD)
+    if (!saved.ok) throw Error('detail' in saved ? saved.detail : 'Could not save this video.')
+    return await write(dir, {
+      id, text: name, source, created: drop ? Math.round(drop.mtimeMs) : Date.now(), group: '',
+      video: { asset: id, name, type, size },
+    })
+  } finally {
+    await fs.promises.rm(temp, { force: true })
+  }
+}
+
+export function inboxVideoStat(vault: Vault, id: string) {
+  try {
+    const { video } = record(folders(vault).dir, id).item
+    if (!video) return null
+    const assets = path.join(vault.folder, 'assets')
+    const file = findImageFile(video.asset, listNames(assets))
+    if (!file || !fs.lstatSync(path.join(assets, file)).isFile()) return null
+    const stat = vault.statAsset(file)
+    return stat?.type === video.type ? stat : null
+  } catch { return null }
+}
+
+function videoMeta(vault: Vault, input: Record<string, unknown>) {
+  const { posterAsset, keyframeAssets = [], width, height, durationSec } = input
+  if (!assetId(posterAsset) || !frames(keyframeAssets) || !positive(width) || !positive(height) || !positive(durationSec)) {
+    throw Error('Give a poster, up to eight keyframes, video dimensions and duration.')
+  }
+  const assets = path.join(vault.folder, 'assets')
+  for (const name of findImageFiles([posterAsset, ...keyframeAssets], listNames(assets)).values()) {
+    if (!name || !imageTypeOfFileName(name).startsWith('image/') || !fs.lstatSync(path.join(assets, name), { throwIfNoEntry: false })?.isFile()) {
+      throw Error('Upload the poster and keyframe pictures first.')
+    }
+  }
+  return { posterAsset, keyframeAssets, width, height, durationSec }
+}
+
 // File drops are read once per change while the server is running. The content id
 // also survives a restart, so picking up the same file never makes a second item.
 const imported = new WeakMap<Vault, Map<string, { stamp: string; id: string }>>()
 async function importDrop(vault: Vault, root: string, dir: string, name: string) {
-  if (!textFile.test(name) && !imageFile.test(name)) throw Error('Use a picture, .txt, .md or .url file.')
+  const video = videoFile.test(name)
+  if (!video && !textFile.test(name) && !imageFile.test(name)) throw Error('Use a picture, MP4, WebM, .txt, .md or .url file.')
   const file = path.join(root, name)
-  const stat = regular(file, textFile.test(name) ? recordLimit : CAPTURE_SIZE_LIMIT)
+  const stat = regular(file, video ? VIDEO_VAULT_MAX_BYTES : textFile.test(name) ? recordLimit : CAPTURE_SIZE_LIMIT)
   const stamp = [stat.size, stat.mtimeMs, stat.ctimeMs].join(':')
   const known = imported.get(vault) ?? new Map()
   imported.set(vault, known)
   const last = known.get(name)
   if (last?.stamp === stamp && fs.existsSync(path.join(dir, last.id + '.json'))) return
+  if (video) {
+    const type = /\.mp4$/i.test(name) ? 'video/mp4' : 'video/webm'
+    // Open only as the consumer starts reading. A vanished drop then fails inside list's per-file catch.
+    async function* contents() { yield* fs.createReadStream(file) }
+    const { id } = await saveVideo(vault, contents(), name, type, VIDEO_VAULT_MAX_BYTES, 'inbox/' + name, stat)
+    known.set(name, { stamp, id })
+    return
+  }
   const bytes = await fs.promises.readFile(file)
   const id = createHash('sha256').update(name).update('\0').update(bytes).digest('hex').slice(0, 32)
   if (!fs.existsSync(path.join(dir, id + '.json'))) {
@@ -210,6 +295,12 @@ export async function inboxAction(vault: Vault, input: Record<string, unknown>, 
   if (action === 'list') return list(vault, localBoard)
   const { dir } = folders(vault)
   if (action === 'capture') return { item: await saveCapture(vault, dir, inputOf(input), agent ?? 'Yuriful') }
+  if (action === 'video-meta' && isCaptureId(id)) {
+    const { item, raw } = record(dir, id)
+    if (!item.video) throw Error('Choose a video capture.')
+    const video = { ...item.video, ...videoMeta(vault, input) }
+    return { item: await write(dir, { ...item, video }, raw) }
+  }
   if (!agent || !isCaptureId(id)) throw Error('Choose a capture from the inbox.')
   const { item, raw } = record(dir, id)
   const boards = await readableBoards(vault.folder)
@@ -219,6 +310,7 @@ export async function inboxAction(vault: Vault, input: Record<string, unknown>, 
     return { item: await write(dir, { ...item, group: input.group.trim() }, raw) }
   }
   if (action !== 'propose' || typeof input.board !== 'string') throw Error('Choose a board to propose this capture on.')
+  if (item.video) throw Error('Video placement proposals are unavailable. Place the video from Inbox in Yuriful.')
   const { file } = await chooseBoard(vault.folder, input.board)
   const where = typeof input.frame === 'string' ? { place: { in: input.frame } } : {}
   const words = captureMarkdown(item)

@@ -40,14 +40,14 @@ textarea {
   background: transparent;
 }
 textarea::placeholder { color: #65708a; }
-img { width: 100%; display: block; height: clamp(160px, 30svh, 280px); object-fit: contain; background: #f1f4fc; border-radius: 8px; }
+img, video { width: 100%; display: block; height: clamp(160px, 30svh, 280px); object-fit: contain; background: #f1f4fc; border-radius: 8px; }
 .tools { border-top: 1px solid #e4e8f2; padding: 5px 0 10px; }
 button { font: inherit; font-weight: 600; color: #5046bf; min-height: 46px; border: 0; background: none; cursor: pointer; }
 button:disabled { opacity: .52; cursor: default; }
 #save { width: 100%; background: #574acb; color: white; border-radius: 10px; justify-content: center; min-height: 52px; }
 :focus-visible { outline: 3px solid #7a79ef; outline-offset: 2px; }
 [hidden] { display: none; }
-[role=status] { margin: 16px 4px 0; font-weight: 550; color: #146346; }
+[role=status] { overflow-wrap: anywhere; margin: 16px 4px 0; font-weight: 550; color: #146346; }
 [role=status].error { color: #ac2b1a; }
 @media (max-height: 560px) {
   .heading { margin: 16px 0; }

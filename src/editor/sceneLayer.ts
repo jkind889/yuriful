@@ -4,8 +4,10 @@ import { valuesEqual } from '../model/doc.ts'
 import { FABRIC_LINE_HEIGHT, FONT_SIZE_MULT, LINE_PITCH } from '../model/lineHeight.ts'
 import { DEFAULT_TEXT_COLOR, HEADING_SCALE, splitGraphemes } from '../model/richText.ts'
 import type { HeadingLevel } from '../model/richText.ts'
-import type { CropRect, FontId, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord, Viewport } from '../model/types.ts'
+import type { CropRect, FontId, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord, VideoRecord, Viewport } from '../model/types.ts'
 import type { Size } from '../model/viewport.ts'
+import { formatDuration, videoSize } from './videoMedia.ts'
+import type { VideoDecoderPool } from './videoPool.ts'
 import { FONT_STACKS } from './fonts.ts'
 import { canScroll } from './wheelGesture.ts'
 import { innerText, paperPad } from '../model/paper.ts'
@@ -1079,6 +1081,8 @@ export function isOffscreen(item: Bounds, visible: Bounds): boolean {
 // ---- the layer ----------------------------------------------------------------------------
 
 export interface SceneLayerOptions {
+  videoPool?: VideoDecoderPool
+  videoUrl?(id: string): string | undefined
   /** The decoded image of an asset (the editor's `AssetSource.get`). Missing: the image is not drawn, as on the canvas today. */
   getImage(assetId: string): HTMLImageElement | undefined
   /**
@@ -1105,7 +1109,7 @@ export interface SceneLayerOptions {
 }
 
 interface ItemState {
-  kind: 'frame' | 'image' | 'text'
+  kind: 'frame' | 'image' | 'video' | 'text'
   el: HTMLElement
   /** The record last rendered, as JSON: an unchanged record is not rendered again. */
   key: string
@@ -1204,7 +1208,12 @@ export class SceneLayer {
   private readonly cardWidth: (rec: CardSource, doc: Document) => number
   private readonly onItemResized?: (id: string) => void
 
+  private readonly videoPool?: VideoDecoderPool
+  private readonly videoUrl?: SceneLayerOptions['videoUrl']
+
   constructor(opts: SceneLayerOptions) {
+    this.videoPool = opts.videoPool
+    this.videoUrl = opts.videoUrl
     this.doc = opts.document ?? document
     this.getImage = opts.getImage
     this.getStill = opts.getStill
@@ -1244,7 +1253,10 @@ export class SceneLayer {
 
   dispose() {
     this.unmount()
-    for (const item of this.items.values()) clearTimeout(item.thumbTimer)
+    for (const item of this.items.values()) {
+      if (item.kind === 'video') this.videoPool?.unregister(item.rec.id)
+      clearTimeout(item.thumbTimer)
+    }
     this.items.clear()
     this.scrollTops.clear()
     this.frames.replaceChildren()
@@ -1311,12 +1323,12 @@ export class SceneLayer {
       this.upsert(rec, 'frame')
     }
     for (const rec of scene.objects) {
-      if (rec.type === 'video') continue // Slice V1: the scene layer draws no video yet
       seen.add(rec.id)
       this.upsert(rec, rec.type)
     }
     for (const [id, item] of this.items) {
       if (seen.has(id)) continue
+      if (item.kind === 'video') this.videoPool?.unregister(item.rec.id)
       item.el.remove()
       clearTimeout(item.thumbTimer)
       this.items.delete(id)
@@ -1331,7 +1343,6 @@ export class SceneLayer {
    * rendered again unless `force`.
    */
   updateItem(rec: FrameRecord | ObjectRecord, force = false) {
-    if ('type' in rec && rec.type === 'video') return // Slice V1: never added by `setRecords`
     const kind = 'type' in rec ? rec.type : 'frame'
     const item = this.items.get(rec.id)
     if (!item) throw new Error(`no scene item ${rec.id}: use setRecords to add one`)
@@ -1604,6 +1615,11 @@ export class SceneLayer {
     if (item.culled === on) return
     item.culled = on
     item.el.classList.toggle('is-culled', on)
+    if (item.kind === 'video') {
+      if (on) this.videoPool?.unregister(item.rec.id)
+      else this.registerVideo(item, item.rec as VideoRecord)
+      return
+    }
     // A card brought back is shown where it was scrolled to (a hidden one may have lost its position).
     if (!on && item.fixed !== undefined) {
       this.measureScrollMax(item)
@@ -1896,6 +1912,7 @@ export class SceneLayer {
     const key = JSON.stringify(rec)
     let item = this.items.get(rec.id)
     if (item && item.kind !== kind) {
+      if (item.kind === 'video') this.videoPool?.unregister(item.rec.id)
       item.el.remove()
       clearTimeout(item.thumbTimer)
       this.items.delete(rec.id)
@@ -1916,6 +1933,7 @@ export class SceneLayer {
     item.rec = rec
     if (kind === 'frame') this.renderFrame(item, rec as FrameRecord)
     else if (kind === 'image') this.renderImage(item, rec as ImageRecord)
+    else if (kind === 'video') this.renderVideo(item, rec as VideoRecord)
     else this.renderText(item, rec as TextRecord)
   }
 
@@ -1925,6 +1943,51 @@ export class SceneLayer {
     item.el.style.width = `${rec.width}px`
     item.el.style.height = `${rec.height}px`
     this.place(item, recordMatrix(rec.left, rec.top, 0))
+  }
+
+  private renderVideo(item: ItemState, rec: VideoRecord) {
+    const { el } = item
+    const source = rec.posterAssetId ? this.getImage(rec.posterAssetId) : undefined
+    const size = videoSize(rec, source && { width: source.naturalWidth || source.width, height: source.naturalHeight || source.height })
+    item.w = size.width
+    item.h = size.height
+    el.style.width = `${item.w}px`
+    el.style.height = `${item.h}px`
+    this.place(item, recordMatrix(rec.left, rec.top, rec.angle, rec.scaleX, rec.scaleY))
+    // Keep the slot mounted across poster and playback setting changes.
+    let slot = el.querySelector<HTMLElement>('.scene-video-slot')
+    if (!slot) {
+      slot = this.doc.createElement('div')
+      slot.className = 'scene-video-slot'
+      const badge = this.doc.createElement('span')
+      badge.className = 'scene-video-badge'
+      el.append(slot, badge)
+    }
+    const badge = slot.nextElementSibling!
+    badge.textContent = `▶ ${formatDuration(rec.durationSec)}`.trim()
+    const poster = el.querySelector('img')
+    if (source) {
+      delete el.dataset.noPoster
+      const img = poster ?? this.doc.createElement('img')
+      img.alt = ''
+      img.draggable = false
+      if (img.src !== source.src) img.src = source.src
+      if (!poster) el.prepend(img)
+    } else {
+      poster?.remove()
+      el.dataset.noPoster = 'true'
+    }
+    this.registerVideo(item, rec)
+  }
+
+  private registerVideo(item: ItemState, rec: VideoRecord) {
+    const slot = item.el.querySelector<HTMLElement>('.scene-video-slot')!
+    const src = this.videoUrl?.(rec.assetId)
+    if (!src || item.culled) return this.videoPool?.unregister(rec.id)
+    this.videoPool?.register(rec.id, slot, {
+      src, loop: rec.loop !== false, muted: rec.muted !== false, durationSec: rec.durationSec,
+      trimStartSec: rec.trimStartSec, trimEndSec: rec.trimEndSec,
+    })
   }
 
   private renderImage(item: ItemState, rec: ImageRecord) {

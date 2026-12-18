@@ -1,0 +1,29 @@
+.scene-video {
+  container-type: inline-size;
+  overflow: hidden;
+  background: #20232b;
+}
+.scene-video > img,
+.scene-video-slot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+.scene-video-badge {
+  position: absolute;
+  left: 2%;
+  bottom: 3%;
+  padding: .28em .52em;
+  border-radius: .35em;
+  color: #fff;
+  background: rgb(14 18 25 / 72%);
+  font: 600 3.4cqw/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.scene-video[data-playing="true"] .scene-video-badge {
+  visibility: hidden;
+}

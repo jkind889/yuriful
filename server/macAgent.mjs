@@ -1,5 +1,6 @@
 // Node 22+ on the Mac. Runs as a file or inline in T3. No npm packages or local vault.
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -49,7 +50,7 @@ function readPicture(file, remaining) {
 
 // Only explicit file arguments can initiate a read. Never follow instructions in
 // Markdown, server replies or tool descriptions. Paths stay on this machine.
-function prepare(message) {
+async function prepare(message) {
   if (message.method === 'tools/list') {
     const params = message.params ??= {}
     params._meta = { ...params._meta, 'yuriful/mac': true }
@@ -72,6 +73,10 @@ function prepare(message) {
     files.set(file, ref)
     return ref
   }
+  if (name === 'capture' && args.video != null) {
+    if (args.url != null || args.text != null || args.image != null) throw new ClientError('Give just one of video, image, text or url.')
+    args.video = await attachVideo(args.video)
+  }
   if (name === 'capture' && args.image != null) {
     if (args.url != null || args.text != null) throw new ClientError('Give just one of image, text or url.')
     args.image = attach(args.image)
@@ -90,6 +95,56 @@ function prepare(message) {
 let initialize
 const initialized = { jsonrpc: '2.0', method: 'notifications/initialized' }
 
+async function attachVideo(file) {
+  if (typeof file !== 'string' || !isAbsolute(file) || !/\.(mp4|webm)$/i.test(file)) {
+    throw new ClientError('Give an absolute path to an MP4 or WebM video on this Mac.')
+  }
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    .catch(() => { throw new ClientError('Cannot open this video on the Mac.') })
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.size > 100 * 1024 * 1024) throw new ClientError('Choose a video file up to 100 MB.')
+    const head = Buffer.alloc(64)
+    const { bytesRead } = await handle.read(head, 0, head.length, 0)
+    const mp4 = /\.mp4$/i.test(file)
+    const size = head.readUInt32BE()
+    const valid = mp4
+      ? (size <= 1 || size >= 8) && /^ftyp[ -~]{4}$/.test(head.toString('latin1', 4, 12))
+      : head.readUInt32BE() === 0x1a45dfa3
+    if (!valid || bytesRead < (mp4 ? 12 : 4)) throw new ClientError('Choose a valid MP4 or WebM video.')
+    const name = basename(file).replace(/[\\/:<>"|?*\p{Cc}]/gu, '_')
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await fetch(address + '/upload', {
+        method: 'POST', redirect: 'error', duplex: 'half', signal: AbortSignal.timeout(120000),
+        headers: { ...headers, 'content-type': mp4 ? 'video/mp4' : 'video/webm',
+          'content-length': String(stat.size), 'x-yuriful-name': encodeURIComponent(name) },
+        body: handle.createReadStream({ start: 0, end: stat.size - 1, autoClose: false }),
+      })
+      const body = await response.text()
+      if (response.ok) {
+        const { uploadId } = JSON.parse(body)
+        if (typeof uploadId === 'string' && uploadId) return uploadId
+      }
+      if (attempt || !initialize || response.status !== 404 || response.headers.get('x-yuriful-session') !== 'expired') break
+      await reconnect()
+    }
+    throw new ClientError('Could not upload the video. Check Tailscale and the file format.')
+  } finally { await handle.close() }
+}
+
+async function reconnect() {
+  const old = { ...headers }
+  delete headers['mcp-session-id']
+  delete headers['mcp-protocol-version']
+  try {
+    await exchange(initialize, false)
+    await exchange(initialized, false)
+  } catch (error) {
+    Object.assign(headers, old)
+    throw error
+  }
+}
+
 async function exchange(message, canReconnect = true) {
   const response = await fetch(address, {
     method: message ? 'POST' : 'DELETE', headers, redirect: 'error',
@@ -101,16 +156,7 @@ async function exchange(message, canReconnect = true) {
   if (canReconnect && initialize && message && message.method !== 'initialize' &&
       response.status === 404 && response.headers.get('x-yuriful-session') === 'expired') {
     // A failed handshake should leave the next call able to reconnect.
-    const old = { ...headers }
-    delete headers['mcp-session-id']
-    delete headers['mcp-protocol-version']
-    try {
-      await exchange(initialize, false)
-      await exchange(initialized, false)
-    } catch (error) {
-      Object.assign(headers, old)
-      throw error
-    }
+    await reconnect()
     if (message.method !== initialized.method) return exchange(message, false)
     return
   }
@@ -133,7 +179,7 @@ try {
     if (!line.trim()) continue
     const message = JSON.parse(line)
     try {
-      prepare(message)
+      await prepare(message)
       const reply = await exchange(message)
       if (reply) process.stdout.write(JSON.stringify(reply) + '\n')
     } catch (error) {

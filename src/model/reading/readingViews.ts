@@ -16,11 +16,12 @@ import { frameNameOf, itemLines, joinItems, readingItems, titleOf } from './boar
 export interface Counts {
   frames: number
   images: number
+  videos?: number
   texts: number
 }
 
 export type BoardRow =
-  | { file: string; changed: number; state: 'ok'; title: string; frames: number; images: number; texts: number }
+  | { file: string; changed: number; state: 'ok'; title: string; frames: number; images: number; videos?: number; texts: number }
   | { file: string; changed: number; state: 'newer' | 'unreadable' }
 
 export type Found<T> = ({ found: true } & T) | { found: false; message: string }
@@ -31,7 +32,7 @@ const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 const folded = (s: string) => s.normalize('NFC').toLowerCase()
 
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-const cardsCounted = (c: { images: number; texts: number }) => `${counted(c.images, 'image', 'images')}, ${counted(c.texts, 'text', 'texts')}`
+const cardsCounted = (c: { images: number; videos?: number; texts: number }) => `${counted(c.images, 'image', 'images')}${c.videos ? ', ' + counted(c.videos, 'video', 'videos') : ''}, ${counted(c.texts, 'text', 'texts')}`
 const anchorOf = (id: string) => `^${anchorId(id)}`
 /** A frame as a list line names it: its name, its label code when it has one, then its anchor (rule L4 of the Slice 6 plan). */
 const frameRef = (f: FrameRecord) => `${f.code ? ` [${f.code}]` : ''} (${anchorOf(f.id)})`
@@ -39,24 +40,28 @@ const frameRef = (f: FrameRecord) => `${f.code ? ` [${f.code}]` : ''} (${anchorO
 /** How many images and texts are written under `frame` (null: in no frame). A caption goes with its image and is not a text. */
 function cardsUnder(items: readonly ReadingItem[], frame: FrameRecord | null) {
   let images = 0
+  let videos = 0
   let texts = 0
   for (const item of items) {
     if (item.frame !== frame) continue
     if (item.kind === 'image') images++
+    else if (item.kind === 'video') videos++
     else if (item.kind === 'text') texts++
   }
-  return { images, texts }
+  return { images, ...(videos && { videos }), texts }
 }
 
 /** Every frame, image and text of a board (R21, R22). A caption is counted with its image and is not a text. */
 export function countsOf(doc: BoardDoc): Counts {
   let images = 0
+  let videos = 0
   let texts = 0
   for (const item of readingItems(doc, (ids) => [...ids])) {
     if (item.kind === 'image') images++
+    else if (item.kind === 'video') videos++
     else if (item.kind === 'text') texts++
   }
-  return { frames: doc.frames.length, images, texts }
+  return { frames: doc.frames.length, images, ...(videos && { videos }), texts }
 }
 
 /** A moment as UTC, the ISO way, to the second: `2026-12-06T21:14:05Z`. */
