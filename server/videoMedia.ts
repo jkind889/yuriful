@@ -56,19 +56,20 @@ export function parseRangeHeader(header: string, size: number): RangeAnswer {
   const m = /^(\d*)-(\d*)$/.exec(spec)
   if (!m || (m[1] === '' && m[2] === '')) return { kind: 'ignore' }
   if (size <= 0) return { kind: 'unsatisfiable' }
+  const total = BigInt(size)
   const first = m[1]!
   const last = m[2]!
   if (first === '') {
-    const n = Number(last)
-    if (!Number.isSafeInteger(n) || n <= 0) return { kind: 'unsatisfiable' }
-    return { kind: 'ok', start: Math.max(0, size - n), end: size - 1 }
+    const n = BigInt(last)
+    if (n <= 0n) return { kind: 'unsatisfiable' }
+    return { kind: 'ok', start: n >= total ? 0 : size - Number(n), end: size - 1 }
   }
-  const a = Number(first)
+  const a = BigInt(first)
   if (last === '') {
-    if (!Number.isSafeInteger(a) || a >= size) return { kind: 'unsatisfiable' }
-    return { kind: 'ok', start: a, end: size - 1 }
+    if (a >= total) return { kind: 'unsatisfiable' }
+    return { kind: 'ok', start: Number(a), end: size - 1 }
   }
-  const b = Number(last)
-  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a > b || a >= size) return { kind: 'unsatisfiable' }
-  return { kind: 'ok', start: a, end: Math.min(b, size - 1) }
+  const b = BigInt(last)
+  if (a > b || a >= total) return { kind: 'unsatisfiable' }
+  return { kind: 'ok', start: Number(a), end: b >= total ? size - 1 : Number(b) }
 }

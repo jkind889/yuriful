@@ -112,6 +112,15 @@ describe('IndexedDbBoardStore: videos', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
+  it('validates against serialized keyframes: 9 keyframes capped to 8 succeed when only the first 8 have bytes', async () => {
+    const factory = new IDBFactory()
+    const keys = ['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9']
+    const supplied = [mp4('vid'), ...keys.slice(0, 8).map((id) => png(id))]
+    await new IndexedDbBoardStore(factory).save(docOf([video({ keyframeAssetIds: keys })]), ABSENT, having(...supplied))
+    const raw = await readRaw(factory)
+    expect(Object.keys(raw.assets).sort()).toEqual(['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'vid'])
+  })
+
   it('the board loads back with its video bytes and every field', async () => {
     const factory = new IDBFactory()
     const rec = video({ posterAssetId: 'poster', loop: false, trimStartSec: 1, trimEndSec: 2, durationSec: 3 })
@@ -351,5 +360,16 @@ describe('hydrateBoard: videos', () => {
   it('keeps the sentence about images when only images failed', async () => {
     const outcome = await hydrateBoard(storeOf(loadedWith([video(), image()], [mp4('vid')])), async () => undefined)
     expect(outcome.kind === 'blocked' && outcome.message).toBe('1 saved image could not be loaded. The board is read-only so the original and its images stay exactly as stored.')
+  })
+
+  it('refuses media-type mismatches: an image pointing at a video, a video pointing at a picture, or a video poster/keyframe holding a video', async () => {
+    const imgAsVid = await hydrateBoard(storeOf(loadedWith([image({ assetId: 'vid' })], [mp4('vid')])), async () => undefined)
+    expect(imgAsVid.kind).toBe('blocked')
+    const vidAsImg = await hydrateBoard(storeOf(loadedWith([video({ assetId: 'img' })], [png('img')])), async () => undefined)
+    expect(vidAsImg.kind).toBe('blocked')
+    const posterAsVid = await hydrateBoard(storeOf(loadedWith([video({ posterAssetId: 'pvid' })], [mp4('vid'), mp4('pvid')])), async () => undefined)
+    expect(posterAsVid.kind).toBe('blocked')
+    const kfAsVid = await hydrateBoard(storeOf(loadedWith([video({ keyframeAssetIds: ['kvid'] })], [mp4('vid'), mp4('kvid')])), async () => undefined)
+    expect(kfAsVid.kind).toBe('blocked')
   })
 })

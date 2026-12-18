@@ -308,13 +308,13 @@ function ensureStores(db: IDBDatabase) {
  * The single write routine. Runs entirely inside `tx` (which must cover both stores)
  * and throws without having put the row when anything is wrong; the caller aborts.
  */
-async function writeBoard(tx: IDBTransaction, doc: BoardDoc, wire: StoredDoc, expected: RevisionToken, bytes: AssetBytes): Promise<string> {
+async function writeBoard(tx: IDBTransaction, wire: StoredDoc, expected: RevisionToken, bytes: AssetBytes): Promise<string> {
   const boards = tx.objectStore(BOARDS)
   const assets = tx.objectStore(ASSETS)
   const row: unknown = await request(boards.get(CURRENT_BOARD))
   if (!tokensMatch(tokenOf(row), expected)) throw new BoardConflictError()
   // A document is never written with a reference that has no stored bytes.
-  const referenced = referencedAssetIds(doc.objects)
+  const referenced = referencedAssetIds(wire.objects)
   if (referenced.size > 0) {
     const stored = new Set<IDBValidKey>(await request(assets.getAllKeys()))
     for (const id of referenced) {
@@ -346,8 +346,8 @@ function checkBrowserVideoSize(asset: StoredAsset) {
  * nothing can be awaited outside IndexedDB inside its transaction. A video over the browser's limit is
  * refused here, before its file is read.
  */
-async function withBlobBytes(db: IDBDatabase, doc: BoardDoc, bytes: AssetBytes): Promise<AssetBytes> {
-  const needing = [...referencedAssetIds(doc.objects)].filter((id) => {
+async function withBlobBytes(db: IDBDatabase, wire: StoredDoc, bytes: AssetBytes): Promise<AssetBytes> {
+  const needing = [...referencedAssetIds(wire.objects)].filter((id) => {
     const asset = bytes(id)
     return asset !== undefined && asset.bytes.byteLength === 0 && asset.blob !== undefined && asset.blob.size > 0
   })
@@ -506,20 +506,20 @@ export class IndexedDbBoardStore implements BoardStore {
     }
     if (!wire) throw new UnstorableBoardError()
     let db = await this.open()
-    bytes = await withBlobBytes(db, doc, bytes)
+    bytes = await withBlobBytes(db, wire, bytes)
     const needed = DB_VERSION_FOR_WIRE[wire.version]
     if (db.version < needed) {
       // The first save of a board with a frame (version 2) or a rich text (version 3):
       // promote the database and write the board in one atomic step, so a build that
       // would drop what it does not know can never open (and flatten) it.
-      const fenced = await this.fence(doc, wire, expected, bytes, needed)
+      const fenced = await this.fence(wire, expected, bytes, needed)
       if ('token' in fenced) return fenced.token
       db = fenced.db // another tab promoted first: an ordinary write on that connection
       // The reopened database may still be too old (it was deleted and recreated meanwhile):
       // never write a wire version into a database below the one it needs.
       if (db.version < needed) throw new StorageBusyError()
     }
-    const rev = await this.transact(db, (tx) => writeBoard(tx, doc, wire, expected, bytes))
+    const rev = await this.transact(db, (tx) => writeBoard(tx, wire, expected, bytes))
     return { kind: 'rev', rev }
   }
 
@@ -568,7 +568,7 @@ export class IndexedDbBoardStore implements BoardStore {
    * bytes, a failed write or an expired attempt aborts the upgrade, which leaves the row
    * and the database version exactly as they were.
    */
-  private fence(doc: BoardDoc, wire: StoredDoc, expected: RevisionToken, bytes: AssetBytes, version: number): Promise<{ token: RevisionToken } | { db: IDBDatabase }> {
+  private fence(wire: StoredDoc, expected: RevisionToken, bytes: AssetBytes, version: number): Promise<{ token: RevisionToken } | { db: IDBDatabase }> {
     const factory = this.factory
     if (!factory) return Promise.reject(new Error('IndexedDB is not available in this browser.'))
     const attempt = ++this.fenceSeq
@@ -614,7 +614,7 @@ export class IndexedDbBoardStore implements BoardStore {
             tx.addEventListener('abort', () => {
               failure ??= tx.error // e.g. out of space at commit, with no failing request
             })
-            writeBoard(tx, doc, wire, expected, bytes).then(
+            writeBoard(tx, wire, expected, bytes).then(
               (written) => {
                 rev = written
               },

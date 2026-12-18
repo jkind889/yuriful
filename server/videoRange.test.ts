@@ -5,7 +5,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { boardVersions } from './boardVersions.ts'
 import { createVaultHandler } from './handler.ts'
 import type { Limits } from './handler.ts'
 import { removeDir, sha, tempDir, wholeSave, board } from './testing.ts'
@@ -22,6 +23,8 @@ describe('parseRangeHeader', () => {
     ['bytes=99-99', { kind: 'ok', start: 99, end: 99 }],
     ['bytes=-10', { kind: 'ok', start: 90, end: 99 }],
     ['bytes=-9999', { kind: 'ok', start: 0, end: 99 }],
+    ['bytes=0-9007199254740992', { kind: 'ok', start: 0, end: 99 }],
+    ['bytes=-9007199254740992', { kind: 'ok', start: 0, end: 99 }],
     ['  BYTES=0-1  ', { kind: 'ok', start: 0, end: 1 }],
     ['bytes=-0', { kind: 'unsatisfiable' }],
     ['bytes=10-5', { kind: 'unsatisfiable' }],
@@ -297,5 +300,84 @@ describe('GET and HEAD /api/assets/<file>: a video served from the disk in range
     expect([empty.status, empty.headers['content-length'], empty.headers['content-type'], empty.body.length]).toEqual([200, '0', 'image/png', 0])
     expect((await request('GET', '/api/assets/empty-e1.png', { Range: 'bytes=0-1' })).status).toBe(416)
     expect((await request('DELETE', target)).status).toBe(405)
+  })
+
+  it('closes the file handle when the client cancels a GET before open resolves', async () => {
+    const realOpen = fs.promises.open.bind(fs.promises)
+    let releaseOpen!: () => void
+    const openBlocked = new Promise<void>((r) => { releaseOpen = r })
+    let openCalled!: () => void
+    const opened = new Promise<void>((r) => { openCalled = r })
+    let closedHandle = false
+    const spy = vi.spyOn(fs.promises, 'open').mockImplementation(async (p, flags, mode) => {
+      openCalled()
+      await openBlocked
+      const fh = await realOpen(p, flags, mode)
+      const realClose = fh.close.bind(fh)
+      fh.close = async () => {
+        closedHandle = true
+        return realClose()
+      }
+      return fh
+    })
+    try {
+      const req = http.request({
+        host: '127.0.0.1', port, path: target, method: 'GET',
+        headers: { Host: `127.0.0.1:${port}`, Authorization: `Bearer ${vault.token}`, Range: 'bytes=0-511' },
+      })
+      req.on('error', () => undefined)
+      req.end()
+      await opened
+      req.destroy()
+      await new Promise((r) => setTimeout(r, 80))
+      releaseOpen()
+      for (let i = 0; i < 40 && !closedHandle; i++) await new Promise((r) => setTimeout(r, 25))
+      expect(closedHandle).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('removes the temp file when closing the streamed video upload throws EIO', async () => {
+    const realBegin = vault.beginAssetStream.bind(vault)
+    const spy = vi.spyOn(vault, 'beginAssetStream').mockImplementation(async () => {
+      const begun = await realBegin()
+      if ('ok' in begun) return begun
+      const realClose = begun.handle.close.bind(begun.handle)
+      begun.handle.close = async () => {
+        await realClose()
+        const err = Object.assign(new Error('close EIO'), { code: 'EIO', syscall: 'close' })
+        throw err
+      }
+      return begun
+    })
+    try {
+      const res = await putVideo('v-eio', 'fail.mp4', 'video/mp4', mp4(1024))
+      expect([500, 507]).toContain(res.status)
+      expect(temps()).toEqual([])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('boardVersions resolves video, poster, and keyframe asset files from history', async () => {
+    const posterBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    await vault.putImage({ id: 'p1', name: 'poster.png', type: 'image/png', bytes: posterBytes }, { base: null, ids: ['v1', 'p1', 'k1'] }, 'new')
+    await vault.putImage({ id: 'k1', name: 'kf1.png', type: 'image/png', bytes: posterBytes }, { base: null, ids: ['v1', 'p1', 'k1'] }, 'new')
+    const vid = { type: 'video' as const, id: 'obj1', left: 0, top: 0, angle: 0, assetId: 'v1', posterAssetId: 'p1', keyframeAssetIds: ['k1'], scaleX: 1, scaleY: 1 }
+    const first = wholeSave({ ...board('Reel'), objects: [vid] }, null, 'naky')
+    const saved = await vault.save('new', first)
+    expect(saved.ok).toBe(true)
+    if (!saved.ok) return
+    const loaded = await vault.load(saved.file)
+    expect(loaded.state).toBe('ok')
+    if (loaded.state !== 'ok') return
+    const id = (JSON.parse(loaded.text.split('\n')[0]!) as { id: string }).id
+    const versions = await boardVersions(vault, saved.file, id)
+    expect(new Map(versions.images)).toEqual(new Map([
+      ['v1', 'clip-v1.mp4'],
+      ['p1', 'poster-p1.png'],
+      ['k1', 'kf1-k1.png'],
+    ]))
   })
 })

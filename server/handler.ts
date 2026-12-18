@@ -622,24 +622,29 @@ async function putAsset(vault: Vault, id: string, board: string, req: IncomingMe
     void drain(chunks)
     return sendAnswer(res, begun)
   }
-  let size: number | 'too-large'
+  let handleClosed = false
+  let handedOff = false
   try {
-    size = await streamTo(chunks, rest, begun.handle, Math.min(videoLimit, room))
+    const size = await streamTo(chunks, rest, begun.handle, Math.min(videoLimit, room))
+    handleClosed = true
+    await begun.handle.close()
+    if (size === 'too-large') {
+      await fs.promises.rm(begun.temp, { force: true }).catch(() => undefined)
+      return tooLarge(res, 'This video is too large.', videoLimit)
+    }
+    handedOff = true
+    return sendAnswer(res, await vault.putImageFromTemp({ ...asset, tempFile: begun.temp, size }, upload, board))
   } catch (e) {
-    await begun.handle.close().catch(() => undefined)
+    if (!handleClosed) await begun.handle.close().catch(() => undefined)
     await fs.promises.rm(begun.temp, { force: true }).catch(() => undefined)
-    if (req.destroyed || req.readableAborted) return void res.destroy() // the tab went away part way
+    if (req.readableAborted || (!req.complete && req.destroyed)) return void res.destroy() // the tab went away part way
     void drain(chunks)
     const refused = vault.assetWriteRefusal(e)
     if (refused) return sendAnswer(res, refused)
     throw e
+  } finally {
+    if (!handedOff) await fs.promises.rm(begun.temp, { force: true }).catch(() => undefined)
   }
-  await begun.handle.close()
-  if (size === 'too-large') {
-    await fs.promises.rm(begun.temp, { force: true }).catch(() => undefined)
-    return tooLarge(res, 'This video is too large.', videoLimit)
-  }
-  sendAnswer(res, await vault.putImageFromTemp({ ...asset, tempFile: begun.temp, size }, upload, board))
 }
 
 /**
@@ -662,19 +667,37 @@ async function serveAsset(vault: Vault, name: string, req: IncomingMessage, res:
     res.writeHead(200, { ...headers, 'Content-Length': stat.size })
     return void res.end()
   }
+  let closed = false
+  const onEarlyClose = () => {
+    closed = true
+  }
+  res.once('close', onEarlyClose)
   let handle: fs.promises.FileHandle
   try {
     handle = await fs.promises.open(stat.path, 'r')
   } catch (e) {
+    res.off('close', onEarlyClose)
+    if (closed || res.destroyed || res.writableEnded) return
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return send(res, 404, { ok: false, error: 'bad-request', detail: 'No such image.' })
     throw e
+  }
+  if (closed || res.destroyed || res.writableEnded) {
+    res.off('close', onEarlyClose)
+    await handle.close().catch(() => undefined)
+    return
   }
   let size: number
   try {
     size = (await handle.stat()).size // the size of the file as opened, should it have changed since
   } catch (e) {
+    res.off('close', onEarlyClose)
     await handle.close().catch(() => undefined)
     throw e
+  }
+  res.off('close', onEarlyClose)
+  if (closed || res.destroyed || res.writableEnded) {
+    await handle.close().catch(() => undefined)
+    return
   }
   const range = typeof req.headers.range === 'string' ? parseRangeHeader(req.headers.range, size) : ({ kind: 'ignore' } as const)
   if (range.kind === 'unsatisfiable') {
@@ -698,8 +721,15 @@ async function serveAsset(vault: Vault, name: string, req: IncomingMessage, res:
     }
   }
   const stream = handle.createReadStream(range.kind === 'ok' ? { start: range.start, end: range.end } : {})
-  stream.on('error', () => res.destroy())
-  res.on('close', () => stream.destroy())
+  stream.on('error', () => {
+    stream.destroy()
+    res.destroy()
+  })
+  res.once('close', () => stream.destroy())
+  if (res.destroyed || res.writableEnded) {
+    stream.destroy()
+    return
+  }
   stream.pipe(res)
 }
 

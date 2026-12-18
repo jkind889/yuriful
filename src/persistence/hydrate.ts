@@ -1,5 +1,6 @@
 import { EDITABLE_RICH_FIELDS, uneditableRichFields } from '../model/textDoc.ts'
 import type { RichField } from '../model/textDoc.ts'
+import { isVideoMime } from '../model/types.ts'
 import type { BoardDoc, ObjectRecord, StoredAsset } from '../model/types.ts'
 import { BoardConflictError, NewerBoardError, StorageBusyError, UnreadableBoardError, VaultUnreachableError } from './boardStore.ts'
 import type { BoardStore, RevisionToken } from './boardStore.ts'
@@ -72,10 +73,11 @@ export async function hydrateBoard(
   const usable: ObjectRecord[] = []
   let failed = 0
   let videoFailed = false
-  /** Whether the asset is there and `decode` takes it (for a video: its streaming address or file is usable). */
-  const loads = async (assetId: string): Promise<boolean> => {
+  /** Whether the asset is there, matches the record's media kind, and `decode` takes it. */
+  const loads = async (assetId: string, expect: 'image' | 'video'): Promise<boolean> => {
     const asset = loaded.assets.get(assetId)
     if (!asset) return false
+    if (expect === 'video' ? !isVideoMime(asset.type) : isVideoMime(asset.type)) return false
     try {
       await decode(asset)
       return true
@@ -88,12 +90,16 @@ export async function hydrateBoard(
       usable.push(rec)
       continue
     }
-    // A video needs its file and, when it has one, its poster. Its keyframes are for agents and are never
-    // decoded here, but each must be there: a board that refers to one that is not could never be saved again.
+    // A video needs its video file and, when it has one, its poster image. Its keyframes are for agents
+    // and are never decoded here, but each must be a present non-video asset so the board remains savable.
     const ok =
-      (await loads(rec.assetId)) &&
+      (await loads(rec.assetId, rec.type)) &&
       (rec.type !== 'video' ||
-        ((rec.posterAssetId === undefined || (await loads(rec.posterAssetId))) && (rec.keyframeAssetIds ?? []).every((id) => loaded.assets.has(id))))
+        ((rec.posterAssetId === undefined || (await loads(rec.posterAssetId, 'image'))) &&
+          (rec.keyframeAssetIds ?? []).every((id) => {
+            const kf = loaded.assets.get(id)
+            return kf !== undefined && !isVideoMime(kf.type)
+          })))
     if (ok) usable.push(rec)
     else {
       failed++
