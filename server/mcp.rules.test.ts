@@ -151,7 +151,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
     const wireTools = listRes.result.tools
     expect(Array.isArray(wireTools)).toBe(true)
     if (!Array.isArray(wireTools)) return
-    expect(wireTools).toHaveLength(28)
+    expect(wireTools).toHaveLength(29)
     expect(wireTools.map((t: unknown) => (isRecord(t) ? t.name : undefined))).toEqual(TOOLS.map((t) => t.name))
 
     for (const [i, expected] of TOOLS.entries()) {

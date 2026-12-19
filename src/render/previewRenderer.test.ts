@@ -3,7 +3,7 @@ import { renderSceneRegionToCanvas } from '../editor/renderFrameBitmap.ts'
 import { DomCardMeasurer } from '../editor/sceneLayer.ts'
 import { DOC_VERSION, type BoardDoc, type FrameRecord, type ImageRecord, type TextRecord } from '../model/types.ts'
 import { createPreviewBridge } from './previewRenderer.ts'
-import type { RenderDraftRequest, RenderTargetRequest } from './protocol.ts'
+import type { RenderDraftRequest, RenderProposalRequest, RenderTargetRequest } from './protocol.ts'
 
 const frame: FrameRecord = { id: 'frame', name: 'Still life', code: 'K4', left: -10, top: -20, width: 200, height: 100 }
 const photo: ImageRecord = {
@@ -18,6 +18,7 @@ function board(changes: Partial<BoardDoc> = {}): BoardDoc {
   }
 }
 const draft = (doc: BoardDoc): RenderDraftRequest => ({ doc, fonts: [], assets: [] })
+const proposal = (doc: BoardDoc): RenderProposalRequest => ({ doc, assets: [], assetUrls: {}, fontIds: [], highlights: [] })
 const target = (doc: BoardDoc): RenderTargetRequest => ({
   doc, width: 560, labels: false, target: 'board', fontIds: [], assetUrls: {},
 })
@@ -152,6 +153,195 @@ describe('headless drafts', () => {
     expect(await bridge.renderDraft({ ...draft(board({ objects: [photo] })), fonts: [{ id, dataBase64: 'AQ==' }] })).toMatchObject({ ok: false })
     expect(faces.size).toBe(0)
     expect(document.head.textContent).not.toContain(id)
+  })
+})
+
+describe('proposal previews', () => {
+  it('looks first with just the whole unmarked board and its settled scene boxes', async () => {
+    const doc = board({ frames: [{ ...frame, width: 1800 }], objects: [{ ...card, height: 50 }] })
+    const result = await createPreviewBridge().renderProposal(proposal(doc))
+    expect(result).toMatchObject({
+      ok: true, overview: { mimeType: 'image/png', dataBase64: btoa('image'), width: 1600 },
+      boxes: [{ id: frame.id, left: -10, top: -20, right: 1790 }, { id: card.id, drawnHeight: 50 }],
+    })
+    expect(result.ok && result.close).toBeUndefined()
+    expect(encoded).toHaveBeenCalledTimes(1)
+    expect(ctx.setLineDash).not.toHaveBeenCalled()
+    expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual([frame.name])
+  })
+
+  it('outlines only the overview and numbers each box in both views, including removed items', async () => {
+    const detail = context()
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement) {
+      return Object.assign(this.width === 1440 ? detail : ctx, { canvas: this }) as unknown as CanvasRenderingContext2D
+    })
+    // Both the left edge and the title of Near are exactly 120 units from the change.
+    const near = { ...frame, id: 'near', name: 'Near', left: 310, top: 236 }
+    const far = { ...frame, id: 'far', name: 'Far', left: 1200 }
+    const doc = board({ frames: [frame, near, far], objects: [{ ...card, height: 30 }] })
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(doc), maxSide: 1570, highlights: [
+        { n: 1, ids: [frame.id, card.id] },
+        { n: 2, ids: ['removed'], rects: [{ left: -90, top: 0, right: -70, bottom: 20 }] },
+      ],
+    })
+    const png = { mimeType: 'image/png', dataBase64: btoa('image') }
+    expect(result).toMatchObject({
+      ok: true, overview: { ...png, width: 1570, height: 472 }, close: { ...png, width: 1440, height: 1024 },
+      boxes: [{ id: frame.id, top: -20 }, { id: near.id }, { id: far.id }, { id: card.id }],
+    })
+    expect(encoded.mock.calls).toEqual([['image/png', undefined], ['image/png', undefined]])
+    expect(ctx.strokeRect).toHaveBeenCalledWith(28, 28, 304, 160)
+    expect(ctx.setLineDash).toHaveBeenCalledWith(expect.arrayContaining([expect.any(Number)]))
+    expect(detail.setLineDash).not.toHaveBeenCalled()
+    expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual([frame.name, near.name, far.name, '1', '1', '2'])
+    expect(detail.fillText.mock.calls.map(([label]) => label)).toEqual([frame.name, near.name, '1', '1', '2'])
+    expect(ctx.fillText).toHaveBeenCalledWith('1', 120, 40)
+    expect(detail.fillText).toHaveBeenCalledWith('1', 280, 120)
+  })
+
+  it('keeps the badges inside both bitmaps even at opposite corners of a large board', async () => {
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(board({ frames: [] })), maxSide: 320,
+      highlights: [
+        { n: 1, ids: [], rects: [{ left: 0, top: 0, right: 10, bottom: 10 }] },
+        { n: 123, ids: [], rects: [{ left: 9990, top: 9990, right: 10000, bottom: 10000 }] },
+      ],
+    })
+    expect(result).toMatchObject({ ok: true, overview: { width: 320, height: 320 }, close: { width: 320, height: 320 } })
+    expect(ctx.roundRect).toHaveBeenCalledTimes(4)
+    for (const [left, top, width, height] of ctx.roundRect.mock.calls) {
+      expect(Math.min(left, top)).toBeGreaterThan(0)
+      expect(Math.max(left + width, top + height)).toBeLessThan(320)
+    }
+  })
+
+  it('centres a minimum close view on a tiny fallback and uses the board for unresolved ids', async () => {
+    const bridge = createPreviewBridge()
+    const request = proposal(board({ frames: [] }))
+    const tiny = await bridge.renderProposal({
+      ...request, highlights: [{ n: 1, ids: [], rects: [{ left: 900, top: 600, right: 902, bottom: 602 }] }],
+    })
+    expect(tiny).toMatchObject({ ok: true, overview: { width: 164, height: 164 }, close: { width: 480, height: 320 } })
+    expect(ctx.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, -1562, -1042)
+    const unresolved = await bridge.renderProposal({ ...request, highlights: [{ n: 1, ids: ['gone'] }] })
+    expect(unresolved.ok && unresolved.close).toEqual(unresolved.ok && unresolved.overview)
+    expect(unresolved.ok).toBe(true)
+  })
+
+  it('uses draft bytes first, decodes a legacy vault picture before layout and shares sharp images across views', async () => {
+    const legacy = { ...photo, id: 'legacy', assetId: 'old', left: 4000, angle: 0, crop: undefined,
+      sourceWidth: undefined, sourceHeight: undefined }
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(board({ frames: [], objects: [photo, legacy] })), highlights: [{ n: 1, ids: [photo.id] }],
+      assets: [{ id: photo.assetId, mimeType: 'image/png', dataBase64: 'Ag==' }],
+      assetUrls: { original: '/api/assets/shadowed', old: '/api/assets/old' },
+    })
+    expect(result).toMatchObject({
+      ok: true, boxes: [{ id: photo.id, left: 40, top: 10 }, { id: legacy.id, right: 5000, bottom: 410 }],
+    })
+    expect(fetchImage.mock.calls.map(call => call.at(0))).toEqual(['/api/assets/old'])
+    expect(createImageBitmap).toHaveBeenCalledTimes(2)
+    // The overview alone would downsample this image. The close-up needs its full resolution.
+    expect(createImageBitmap).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/png', size: 1 }))
+    expect(close).toHaveBeenCalledTimes(2)
+  })
+
+  it('releases vault fonts and both bitmaps even if the second PNG cannot be encoded', async () => {
+    const id = `font-${'b'.repeat(64)}` as const
+    vi.stubGlobal('FontFace', class { async load() { return this } })
+    const doc = board({ objects: [photo, { ...photo, id: 'new', assetId: 'new' }, { ...card, font: id, height: 50 }] })
+    vi.mocked(HTMLCanvasElement.prototype.toBlob)
+      .mockImplementationOnce(done => done(new Blob(['image'])))
+      .mockImplementationOnce(done => done(null))
+    const bridge = createPreviewBridge()
+    const result = await bridge.renderProposal({
+      ...proposal(doc), fontIds: [id], highlights: [{ n: 1, ids: [card.id] }],
+      assets: [{ id: 'new', mimeType: 'image/png', dataBase64: 'Ag==' }], assetUrls: { original: '/api/assets/a' },
+    })
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('encoded') })
+    expect(fetchImage).toHaveBeenCalledWith(`/api/fonts/${id}`, { mode: 'same-origin' })
+    expect(svgs.filter(svg => svg.includes('data:font/ttf;base64,AQ=='))).toHaveLength(2)
+    expect(faces.size).toBe(0)
+    expect(close).toHaveBeenCalledTimes(2)
+    expect((await bridge.renderProposal(proposal(board()))).ok).toBe(true)
+  })
+
+  it('resolves proposal placement after measuring wrapped text cards in the DOM', async () => {
+    const anchor: TextRecord = {
+      type: 'text', id: 'anchor', code: 'T1', text: 'Long wrapped paragraph on a freeform board',
+      width: 140, fontSize: 16, left: 40, top: 20, angle: 0,
+    }
+    vi.spyOn(DomCardMeasurer.prototype, 'measureHeight').mockImplementation(el =>
+      el.textContent?.includes('Long wrapped') ? 400 : 24,
+    )
+    const doc = board({ frames: [], objects: [anchor] })
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      proposal: {
+        v: 1, board: 'b1', base: 'r1', author: { kind: 'agent', name: 'A' },
+        id: 'p1', run: 'run1', reason: 'Preview', at: 1,
+        items: [{ kind: 'add-text', n: 1, words: 'Follow-up card', place: { below: 'anchor' } }],
+      },
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw Error(result.error)
+    const anchorBox = result.boxes.find(b => b.id === 'anchor')!
+    const addedBox = result.boxes.find(b => b.id !== 'anchor')!
+    expect(anchorBox.bottom).toBe(420)
+    expect(addedBox.top).toBe(444)
+    expect(result.close).toBeDefined()
+  })
+
+  it('offsets coincident change badges so earlier numbers stay visible', async () => {
+    const doc = board({ frames: [frame], objects: [] })
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      highlights: [
+        { n: 1, ids: [], rects: [{ left: 10, top: 10, right: 60, bottom: 40 }] },
+        { n: 2, ids: [], rects: [{ left: 10, top: 10, right: 60, bottom: 40 }] },
+      ],
+    })
+    expect(result.ok).toBe(true)
+    const one = ctx.roundRect.mock.calls[0]!
+    const two = ctx.roundRect.mock.calls[1]!
+    expect(two[0]).toBeGreaterThanOrEqual(one[0] + one[2])
+
+    // Extreme right edge on a thin wide overview still separates coincident badges (shifts left).
+    ctx.roundRect.mockClear()
+    const wide = await createPreviewBridge().renderProposal({
+      ...proposal(board({ frames: [], objects: [] })),
+      maxSide: 1600,
+      highlights: [
+        { n: 1, ids: [], rects: [{ left: 0, top: 0, right: 20, bottom: 20 }, { left: 30000, top: 0, right: 30020, bottom: 20 }] },
+        { n: 2, ids: [], rects: [{ left: 30000, top: 0, right: 30020, bottom: 20 }] },
+      ],
+    })
+    expect(wide.ok).toBe(true)
+    const rightOne = ctx.roundRect.mock.calls[1]!
+    const rightTwo = ctx.roundRect.mock.calls[2]!
+    expect(rightTwo[0] + rightTwo[2]).toBeLessThanOrEqual(rightOne[0])
+  })
+
+  it('tolerates a missing saved vault image during look-first while still failing on a bad draft image', async () => {
+    const doc = board({ frames: [], objects: [photo, card] })
+    const look = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      assetUrls: {},
+    })
+    expect(look.ok).toBe(true)
+
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => null))
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: async () => { throw Error('bad draft image') },
+    })
+    const badDraft = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      assets: [{ id: photo.assetId, mimeType: 'image/png', dataBase64: 'AQ==' }],
+      highlights: [{ n: 1, ids: [photo.id] }],
+    })
+    expect(badDraft).toMatchObject({ ok: false, error: expect.stringContaining('bad draft image') })
   })
 })
 

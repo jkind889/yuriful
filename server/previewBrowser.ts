@@ -2,10 +2,11 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import type { Browser, Page } from 'playwright-core'
-import type { RenderDraftRequest, RenderDraftResult, RenderTargetRequest, RenderTargetResult } from '../src/render/protocol.ts'
+import type { RenderDraftRequest, RenderDraftResult, RenderProposalRequest, RenderProposalResult, RenderTargetRequest, RenderTargetResult } from '../src/render/protocol.ts'
 
 export interface PreviewRenderer {
   renderDraft(req: RenderDraftRequest): Promise<RenderDraftResult>
+  renderProposal(req: RenderProposalRequest): Promise<RenderProposalResult>
   renderTarget(req: RenderTargetRequest): Promise<RenderTargetResult>
   close(): Promise<void>
 }
@@ -120,7 +121,7 @@ export function createPreviewBrowser({ pageUrl, token, idleMs = 3 * 60_000, laun
     return fresh
   }
 
-  function render<T extends RenderDraftResult | RenderTargetResult>(draw: (page: Page) => Promise<T>) {
+  function render<T extends RenderDraftResult | RenderProposalResult | RenderTargetResult>(draw: (page: Page) => Promise<T>) {
     clearTimeout(idle)
     pending++
     const result = queue.then(async () => {
@@ -148,6 +149,7 @@ export function createPreviewBrowser({ pageUrl, token, idleMs = 3 * 60_000, laun
 
   return {
     renderDraft: req => render(p => p.evaluate(input => window.__yurifulPreview!.renderDraft(input), req)),
+    renderProposal: req => render(p => p.evaluate(input => window.__yurifulPreview!.renderProposal(input), req)),
     renderTarget: req => render(p => p.evaluate(input => window.__yurifulPreview!.renderTarget(input), req)),
     async close() {
       stopped = true

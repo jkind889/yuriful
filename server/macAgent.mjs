@@ -81,7 +81,7 @@ async function prepare(message) {
     if (args.url != null || args.text != null) throw new ClientError('Give just one of image, text or url.')
     args.image = attach(args.image)
   }
-  if ((name === 'propose_changes' || name === 'follow_up') && Array.isArray(args.changes)) {
+  if ((name === 'preview_proposal' || name === 'propose_changes' || name === 'follow_up') && Array.isArray(args.changes)) {
     for (const change of args.changes) if (change?.kind === 'add-image') change.file = attach(change.file)
   }
   if ((name === 'create_board' || name === 'preview_board') && args.images !== undefined) {

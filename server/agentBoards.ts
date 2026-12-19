@@ -12,7 +12,8 @@ import { newCaption } from '../src/model/proposals/shared.ts'
 import type { DraftImage } from '../src/model/proposals/index.ts'
 import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord } from '../src/model/types.ts'
 import { NEW_BOARD } from '../src/persistence/vaultApi.ts'
-import { ask, readImages, uploadBody } from './agentProposals.ts'
+import { boardDraftFingerprint, sha256Hex } from './previewGate.ts'
+import { ask, checkBeforeUpload, readImages, uploadBody } from './agentProposals.ts'
 import type { Proposer } from './agentProposals.ts'
 import { imageInfo } from './imageInfo.ts'
 import type { LiveAnswer } from './liveReading.ts'
@@ -39,14 +40,19 @@ function readOutline(input: Record<string, unknown>) {
   for (const f of result.frames) {
     if (normalizeFrameName(f.name) !== f.name) throw new Error('Use frame names of up to 80 characters with single spaces.')
   }
-  return { title: normalizeTitle(title), request: request.trim(), frames: result.frames, design: boardDesign(input.style, result.frames) }
+  return { outline, title: normalizeTitle(title), request: request.trim(), frames: result.frames, design: boardDesign(input.style, result.frames) }
 }
 
-async function outlineImages(frames: OutlineFrame[], who: Proposer, preview: boolean) {
+function outlineSources(frames: OutlineFrame[]) {
   const sources = new Map<string, string>()
   for (const frame of frames) for (const c of frame.cards) {
     if (c.kind === 'image' && !sources.get(c.source)) sources.set(c.source, c.description)
   }
+  return sources
+}
+
+async function outlineImages(frames: OutlineFrame[], who: Proposer, preview: boolean) {
+  const sources = outlineSources(frames)
   if (who.remote && [...sources.keys()].some(source => !/^https?:\/\//i.test(source) && !who.uploads?.has(source))) {
     throw new Error('Remote outlines require attached pictures or public HTTP or HTTPS image addresses.')
   }
@@ -91,7 +97,7 @@ export async function previewAgentBoard(given: BoardRequest, who: Proposer, fold
     const draft: RenderDraftRequest = { doc: makeBoard(title, frames, images, design), assets, fonts }
     const running = await findRunningVault(folder)
     if (!running) throw Error('Start Yuriful on this folder to preview a board.')
-    const reply = await ask(running, 'POST', '/api/preview/board', JSON.stringify(draft), 'application/json', who.agent)
+    const reply = await ask(running, 'POST', '/api/preview/board', JSON.stringify({ ...draft, outline: given.outline, style: given.style }), 'application/json', who.agent)
     const result = reply?.json
     if (!result?.ok || typeof result.dataBase64 !== 'string' || result.mimeType !== 'image/png') {
       throw Error(String(result?.detail ?? 'Yuriful could not preview the board.'))
@@ -113,10 +119,14 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
     if (design.custom && !running.customStyles) throw Error('Restart Yuriful from the updated installation before using imported fonts or fills.')
     for (const id of design.fonts) await vaultFonts(folder).read(id)
     const ready = await outlineImages(frames, who, false)
+    if (ready.length) {
+      const hashes = new Map(ready.map(({ source, image }) => [source, sha256Hex(image.bytes)]))
+      await checkBeforeUpload(running, who.agent, boardDraftFingerprint(given.outline, given.style, hashes))
+    }
     const images: Record<string, DraftImage> = Object.create(null)
     for (const { source, image, description } of ready) {
       const asset = newId()
-      const reply = await ask(running, 'PUT', `/api/assets/${asset}?board=${NEW_BOARD}`, uploadBody(image, asset, /^https?:/i.test(source) ? source.split(/[?#]/)[0] : undefined, description), 'application/octet-stream', who.agent)
+      const reply = await ask(running, 'PUT', `/api/assets/${asset}?board=${NEW_BOARD}&agentBoard=1`, uploadBody(image, asset, /^https?:/i.test(source) ? source.split(/[?#]/)[0] : undefined, description), 'application/octet-stream', who.agent)
       if (!reply?.json.ok) throw new Error(String(reply?.json.detail ?? 'Yuriful could not store the picture.'))
       images[source] = { asset, width: image.info.width, height: image.info.height }
     }
@@ -148,12 +158,32 @@ export async function renameAgentBoard(folder: string, given: { board: string; t
 }
 
 export function readAgentBoard(folder: string, input: Record<string, unknown>) {
-  const { frames, title, request, design } = readOutline(input)
+  const { frames, title, request, design, outline } = readOutline(input)
   const { run, images } = input
   if (typeof run !== 'string' || !/^[\w-]{1,128}$/.test(run)) throw new Error('Give this run a valid name.')
   if (!images || typeof images !== 'object' || Array.isArray(images)) throw new Error('List the uploaded images.')
   const found = confirmImages(folder, images as Record<string, DraftImage>)
-  return { request, run, doc: makeBoard(title, frames, found, design) }
+  const doc = makeBoard(title, frames, found, design)
+  if (found.size !== outlineSources(frames).size) throw Error('Upload only pictures named in the outline.')
+  return { request, run, outline, style: input.style, images: found, doc }
+}
+
+/** Rebuild the gated preview from the actual outline. A different supplied doc cannot earn a pass.
+ * The agent sends one asset per source in first occurrence order, as in outlineImages. */
+export function previewBoardFromOutline(outline: string, style: unknown, assets: { id: string; width: number; height: number; hash: string }[]) {
+  if (outline.length > 100_000) throw Error('Preview up to 100,000 characters at a time.')
+  const { frames, design } = readOutline({ title: 'Preview', request: 'Preview', outline, style })
+  if (frames.reduce((n, f) => n + f.cards.length + 1, 0) > 1000) throw Error('Preview up to 1,000 frames and cards at a time.')
+  const sources = outlineSources(frames)
+  if (sources.size !== assets.length) throw Error('Check the pictures in the outline.')
+  const images = new Map<string, DraftImage>()
+  const hashes = new Map<string, string>()
+  for (const source of sources.keys()) {
+    const { id, width, height, hash } = assets[images.size]!
+    images.set(source, { asset: id, width, height })
+    hashes.set(source, hash)
+  }
+  return { doc: makeBoard('Preview', frames, images, design), fingerprint: boardDraftFingerprint(outline, style, hashes) }
 }
 
 function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, DraftImage>, design: ReturnType<typeof boardDesign>): BoardDoc {

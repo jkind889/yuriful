@@ -28,6 +28,8 @@ import { findImageFiles } from '../src/model/vaultNames.ts'
 import type { ProposalDraftAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, NEW_BOARD } from '../src/persistence/vaultApi.ts'
 import { listNames } from './files.ts'
+import { canonicalImageName, proposalChangesFingerprint, proposalImageHash } from './previewGate.ts'
+import type { PreviewImageResult } from '../src/render/protocol.ts'
 import { imageInfo } from './imageInfo.ts'
 import type { ImageInfo } from './imageInfo.ts'
 import type { MacImage } from './macImages.ts'
@@ -167,6 +169,44 @@ function proposedText(proposal: Proposal, board: { file: string; doc: BoardDoc }
   return `${lines.join('\n')}\n`
 }
 
+/** Avoid uploading large pictures for an already stale draft. The final POST checks again under the board lock. */
+export async function checkBeforeUpload(running: { port: number; token: string }, agent: string | undefined, fingerprint: string, board?: string) {
+  const answer = await ask(running, 'POST', '/api/preview/check', JSON.stringify({ fingerprint, board }), 'application/json', agent)
+  if (!answer?.json.ok) throw new Refusal(String(answer?.json.detail ?? 'Yuriful could not check the preview.'))
+}
+
+export async function previewProposal(folder: string, given: { board: string; changes?: readonly unknown[] }, who: Proposer = {}): Promise<LiveAnswer> {
+  try {
+    checkFolder(folder)
+    const board = await chooseBoard(folder, given.board)
+    const running = await findRunningVault(folder)
+    if (!running) throw new Refusal('Start Yuriful on this folder to preview changes.')
+    const changes = given.changes ?? []
+    const { good, refused } = readImages(changes, who)
+    if (refused.size) throw new Refusal([...refused.values()].join('\n'))
+    if (good.reduce((sum, g) => sum + g.bytes.length, 0) > 128 * 1024 * 1024) throw new Refusal('Preview up to 128 MB of pictures at a time.')
+    const assets = good.map(({ file, name, bytes, info }) => ({
+      file, name: name ?? path.basename(file), mimeType: info.type, dataBase64: bytes.toString('base64'),
+    }))
+    const reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets }), 'application/json', who.agent)
+    const result = reply?.json
+    if (!result?.ok) throw new Refusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'))
+    const picture = (value: unknown) => {
+      const image = value as PreviewImageResult
+      if (image?.mimeType !== 'image/png' || typeof image.dataBase64 !== 'string') throw new Refusal('Yuriful could not draw this preview.')
+      return { data: image.dataBase64, mimeType: image.mimeType }
+    }
+    const overview = picture(result.overview)
+    if (result.mode === 'look') return { ok: true, text: `Saved board ${board.file}. Preview your changes with preview_proposal.`, image: overview }
+    return {
+      ok: true, text: 'Review the numbered changes. Submit them once within 30 minutes, before the board changes.',
+      stills: [{ label: 'Overview', ...overview }, { label: 'Close view', ...picture(result.close) }],
+    }
+  } catch (e) {
+    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview this proposal.' }
+  }
+}
+
 async function propose(folder: string, given: { board: string; reason: string; changes: readonly unknown[] }, who: Proposer, followUp: boolean): Promise<string> {
   checkFolder(folder)
   const reasonRefused = reasonRefusal(given.reason)
@@ -183,6 +223,11 @@ async function propose(folder: string, given: { board: string; reason: string; c
       ...[...refused].map(([file, refusal]): [string, DraftImage] => [file, { refusal }]),
     ])
   checkDraft(folder, board.doc, given.changes, standIns())
+
+  if (good.length) {
+    const hashes = new Map(good.map(g => [g.file, proposalImageHash(g.bytes, canonicalImageName(g.name ?? path.basename(g.file), g.info.type))]))
+    await checkBeforeUpload(running, who.agent, proposalChangesFingerprint(given.changes, hashes), board.file)
+  }
 
   // The largest goes first: if the server finds it too large, nothing has been stored, and the limit it names judges the rest.
   const stored = new Map<string, DraftImage>()

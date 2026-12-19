@@ -66,11 +66,14 @@ test('hidden browser renders preview_board with real masonry + dark paper and no
     expect(darkPaper[0]).toBeGreaterThan(500)
     expect(darkPaper[1]).toBe(0)
 
-    // Create a board and verify no-tab read_picture draws frames, whole board, and labels via the hidden browser.
+    // Create a board (after preview_board pass) and verify no-tab read_picture draws frames, whole board, and labels via the hidden browser.
+    const studyOutline = '## Hero\nlayout: column\nOpening line\n\n![Still](<' + sample.replaceAll('\\', '/') + '>)\n\n## Notes\nSecond column note'
+    const studyPreview = await callTool(folder, 'preview_board', { outline: studyOutline }, { agent: 'Studio', run: 'r1' })
+    expect(studyPreview.isError, studyPreview.text).toBe(false)
     const created = await callTool(folder, 'create_board', {
       title: 'Study',
       request: 'Test hidden browser read_picture',
-      outline: '## Hero\nlayout: column\nOpening line\n\n![Still](<' + sample.replaceAll('\\', '/') + '>)\n\n## Notes\nSecond column note',
+      outline: studyOutline,
     }, { agent: 'Studio', run: 'r1' })
     expect(created.isError, created.text).toBe(false)
 
@@ -130,12 +133,21 @@ test('preview_board and no-tab read_picture refuse cleanly when no browser is av
     expect(proof.isError).toBe(true)
     expect(proof.text).toContain(NO_BROWSER)
 
-    const created = await callTool(folder, 'create_board', {
+    // Without a browser, create_board cannot obtain a preview pass either; seed a board directly to verify no-tab read_picture refusal too.
+    const blockedCreate = await callTool(folder, 'create_board', {
       title: 'Plain',
       request: 'Check refusal',
       outline: '## Frame\nHello',
     }, { agent: 'Studio', run: 'r2' })
-    expect(created.isError, created.text).toBe(false)
+    expect(blockedCreate.isError).toBe(true)
+
+    const plainBoard = writeBoardFile({
+      title: 'Plain',
+      frames: [{ id: 'f-plain', name: 'Frame', left: 40, top: 40, width: 320, height: 220 }],
+      objects: [{ type: 'text', id: 't-plain', frameId: 'f-plain', left: 56, top: 56, width: 260, fontSize: 18, angle: 0, text: 'Hello' }],
+    }, { id: 'board-plain', savedBy: 'test' })
+    if (!plainBoard) throw Error('Could not write Plain board')
+    fs.writeFileSync(path.join(folder, 'boards', 'Plain.board.jsonl'), plainBoard)
 
     const pic = await callTool(folder, 'read_picture', { board: 'Plain', target: 'Frame' }, { agent: 'Studio' })
     expect(pic.isError).toBe(true)

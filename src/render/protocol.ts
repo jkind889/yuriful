@@ -1,4 +1,5 @@
-import type { BoardDoc } from '../model/types.ts'
+import type { Proposal } from '../model/proposals/types.ts'
+import type { BoardDoc, TextRecord } from '../model/types.ts'
 import type { LiveLegendEntry } from '../persistence/vaultApi.ts'
 
 /**
@@ -73,9 +74,74 @@ export type RenderTargetResult =
     }
   | { ok: false; error: string }
 
+export interface PreviewImageResult {
+  dataBase64: string
+  mimeType: 'image/png'
+  width: number
+  height: number
+}
+
+/** One numbered change to highlight on a proposal preview (1-based `n`). */
+export interface ProposalHighlight {
+  n: number
+  /** Frame or object ids in `doc` added, moved, resized, edited or restyled by change `n`. */
+  ids: string[]
+  /** Optional scene-space fallback boxes (e.g. where a removed item stood or wire endpoints). */
+  rects?: Array<{ left: number; top: number; right: number; bottom: number }>
+}
+
+export interface RenderProposalRequest {
+  /** Board document as it stands now (look-first) or after applying the proposed changes in memory. */
+  doc: BoardDoc
+  /** In-memory image bytes for `add-image` changes (never written to `assets/`). */
+  assets: PreviewAssetPayload[]
+  /** Existing vault asset id -> relative URL (`/api/assets/<file>`). */
+  assetUrls: Record<string, string>
+  /** Imported vault font ids referenced by existing or added cards. */
+  fontIds: string[]
+  /** Empty for the look-first overview; non-empty to outline the changed area, number changes and return a close view. */
+  highlights: ProposalHighlight[]
+  /** When given, Chromium measures existing cards first, resolves the proposal in real layout and derives highlights. */
+  proposal?: Proposal
+  /** Linked note Markdown contents (`noteFile -> text`) needed when `proposal` adds linked note cards. */
+  noteWords?: Record<string, string>
+  /** Maximum width/height in pixels for each returned picture (default 1600). */
+  maxSide?: number
+}
+
+/** Real-DOM text measurements captured during a Chromium proposal preview for direct-edit parity. */
+export interface MeasuredLayout {
+  before: Record<string, { width: number; height: number }>
+  byKey: Record<string, { width: number; height: number }>
+}
+
+/** Stable key matching a text card's measurable layout properties across preview and direct-apply. */
+export function textMeasureKey(rec: Pick<
+  TextRecord,
+  'text' | 'blocks' | 'spans' | 'headings' | 'width' | 'fontSize' | 'font' | 'align' | 'minHeight' | 'height' | 'surface' | 'captionBackground'
+> & { inLayout?: boolean }): string {
+  return JSON.stringify([
+    rec.text, rec.blocks ?? null, rec.spans ?? null, rec.headings ?? null,
+    rec.width, rec.fontSize, rec.font ?? null, rec.align ?? null,
+    rec.minHeight ?? null, rec.height ?? null, rec.surface ?? null,
+    rec.captionBackground ?? null, rec.inLayout === true,
+  ])
+}
+
+export type RenderProposalResult =
+  | {
+      ok: true
+      overview: PreviewImageResult
+      close?: PreviewImageResult
+      boxes: MeasuredBox[]
+      measuredLayout?: MeasuredLayout
+    }
+  | { ok: false; error: string; refusals?: string[] }
+
 export interface YurifulPreviewBridge {
   renderDraft(request: RenderDraftRequest): Promise<RenderDraftResult>
   renderTarget(request: RenderTargetRequest): Promise<RenderTargetResult>
+  renderProposal(request: RenderProposalRequest): Promise<RenderProposalResult>
 }
 
 declare global {

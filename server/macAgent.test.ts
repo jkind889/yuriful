@@ -20,7 +20,7 @@ it('checks each attachment on the host before a tool can write', () => {
 })
 
 it('runs the Mac client through expiry and lost replies, keeping local paths off the wire', async () => {
-  const vault = await startProposalServer()
+  const vault = await startProposalServer({ previewGate: true })
   const home = join(vault.dir, 'mock-Mac')
   const key = randomBytes(32).toString('hex')
   const support = join(home, 'Library/Application Support/Yuriful')
@@ -100,9 +100,13 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     expect(posts).toBe(countBeforeVideo + 2)
     const board = vault.boardFile
     const changes = [a, b].map(file => ({ kind: 'add-image', file }))
+    expect((await call('preview_proposal', { board })).result).toMatchObject({ isError: false })
+    const preview = await call('preview_proposal', { board, changes })
+    expect(preview.result.content.filter((item: { type: string }) => item.type === 'image')).toHaveLength(2)
     expect((await call('propose_changes', { board, changes, reason: 'Two studies' })).result).toMatchObject({ isError: false })
+    expect((await call('preview_proposal', { board, changes: changes.slice(0, 1) })).result).toMatchObject({ isError: false })
     expect((await call('follow_up', { board, changes: changes.slice(0, 1), reason: 'One study' })).result).toMatchObject({ isError: false })
-    expect((await call('preview_board', { images: [a], outline: '## Pair\n![first](mac-1)' })).result).toMatchObject({
+    expect((await call('preview_board', { images: [a, b], outline: '## Pair\n\n![first](mac-1)\n\n![second](mac-2)' })).result).toMatchObject({
       isError: false, content: [{ type: 'text' }, { type: 'image', mimeType: 'image/png' }],
     })
     expect((await call('create_board', { title: 'Studies', request: 'A pair', images: [a, b], outline: '## Pair\n\n![first](mac-1)\n\n![second](mac-2)' })).result).toMatchObject({ isError: false })
