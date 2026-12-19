@@ -14,6 +14,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import type * as WsModule from 'ws'
 import type { WebSocket } from 'ws'
+import { noteDocToBlocks, readNoteMarkdown } from '../src/model/notes/index.ts'
+import { withBlocks } from '../src/model/textDoc.ts'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import { referencedAssetIds } from '../src/model/doc.ts'
 import { referencedFontIds } from '../src/model/fontLibrary.ts'
@@ -300,7 +302,16 @@ export async function pictureFromDisk(folder: string, ask: LivePictureRequest, r
   const board = ask.boardFile ? await readBoardAt(folder, ask.boardFile) : await onlyBoard(folder)
   if (!board) return { ok: false, reason: 'target', message: ask.boardFile ? 'Yuriful could not read this board.' : 'Name the board to draw a picture.' }
   if (!renderer) return { ok: false, reason: 'unavailable', message: NO_BROWSER }
-  const { doc, file } = board
+  const notes = noteContentsOf(folder, [board.doc])
+  const doc = notes.size === 0 ? board.doc : {
+    ...board.doc,
+    objects: board.doc.objects.map((o) => {
+      if (o.type !== 'text' || !o.noteFile) return o
+      const md = notes.get(o.noteFile)
+      return md === undefined ? o : withBlocks(o, noteDocToBlocks(readNoteMarkdown(md)))
+    }),
+  }
+  const { file } = board
   const assetUrls: Record<string, string> = Object.create(null)
   const assets = findImageFiles(referencedAssetIds(doc.objects), listNames(path.join(folder, 'assets')))
   for (const [id, name] of assets) if (name) assetUrls[id] = `/api/assets/${encodeURIComponent(name)}`

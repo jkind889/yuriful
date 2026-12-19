@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
+import { writeBoardFile } from '../src/model/boardFile.ts'
+import { imageFileName } from '../src/model/vaultNames.ts'
 import { NO_BROWSER } from '../server/previewBrowser.ts'
 import { callTool } from '../server/readingTools.ts'
 import { getFreePort, launchVault } from '../server/vaultCommand.testkit.ts'
@@ -87,6 +89,38 @@ test('hidden browser renders preview_board with real masonry + dark paper and no
     const viewPic = await callTool(folder, 'read_picture', { board: 'Study', target: 'viewport' }, { agent: 'Studio' })
     expect(viewPic.isError).toBe(true)
     expect(viewPic.text).toContain('open')
+
+    // Linked Markdown notes, legacy unsized images overlapping a frame, and a frame named "All" all render accurately when closed.
+    fs.mkdirSync(path.join(folder, 'notes'), { recursive: true })
+    fs.writeFileSync(path.join(folder, 'notes', 'brief.md'), '# First heading\n\nInitial line\n')
+    const widePng = pngBuffer(1200, 220, 2, 'quadrants')
+    fs.writeFileSync(path.join(folder, 'assets', imageFileName({ id: 'wide-legacy', name: 'wide.png', type: 'image/png' })), widePng)
+    const closedBoard = writeBoardFile({
+      title: 'EdgeCases',
+      frames: [
+        { id: 'f-all', name: 'All', left: 670, top: 90, width: 320, height: 240 },
+        { id: 'f-other', name: 'Other', left: 1200, top: 90, width: 320, height: 240 },
+      ],
+      objects: [
+        { type: 'text', id: 'n-1', left: 1220, top: 120, width: 260, fontSize: 18, angle: 0, text: '', noteFile: 'brief.md' },
+        { type: 'image', id: 'img-wide', assetId: 'wide-legacy', left: 100, top: 110, angle: 0, scaleX: 1, scaleY: 1 },
+      ],
+    }, { id: 'board-edge-cases', savedBy: 'test' })
+    if (!closedBoard) throw Error('Could not write EdgeCases board')
+    fs.writeFileSync(path.join(folder, 'boards', 'EdgeCases.board.jsonl'), closedBoard)
+
+    const noteBefore = await callTool(folder, 'read_picture', { board: 'EdgeCases', target: 'n-1', labels: false, width: 512 }, { agent: 'Studio' })
+    expect(noteBefore.isError, noteBefore.text).toBe(false)
+    fs.writeFileSync(path.join(folder, 'notes', 'brief.md'), '# Updated heading\n\n- Fresh bullet one\n- Fresh bullet two\n')
+    const noteAfter = await callTool(folder, 'read_picture', { board: 'EdgeCases', target: 'n-1', labels: false, width: 512 }, { agent: 'Studio' })
+    expect(noteAfter.isError, noteAfter.text).toBe(false)
+    expect(noteAfter.image!.data).not.toBe(noteBefore.image!.data)
+
+    const allFramePic = await callTool(folder, 'read_picture', { board: 'EdgeCases', target: 'All', labels: true, width: 640 }, { agent: 'Studio' })
+    expect(allFramePic.isError, allFramePic.text).toBe(false)
+    expect(allFramePic.text).toContain('frame “All”')
+    expect(allFramePic.text).toContain('(^img-wide)')
+    expect(allFramePic.text).not.toContain('frame “Other”')
   })
 })
 

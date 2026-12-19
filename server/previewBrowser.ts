@@ -36,17 +36,30 @@ function installedBrowsers(): string[] {
   ]
 }
 
-export function findPreviewBrowser(exists: (file: string) => boolean = fs.existsSync, bundled = () => chromium().executablePath()): string | null {
+export function* previewBrowserCandidates(exists: (file: string) => boolean = fs.existsSync, bundled = () => chromium().executablePath()): Generator<string> {
   const override = process.env.YURIFUL_PREVIEW_BROWSER
-  if (override) return override !== 'none' && exists(override) ? override : null
-  const installed = installedBrowsers().find(exists)
-  if (installed) return installed
+  if (override) {
+    if (override !== 'none' && exists(override)) yield override
+    return
+  }
+  const seen = new Set<string>()
+  for (const file of installedBrowsers()) {
+    if (!seen.has(file) && exists(file)) {
+      seen.add(file)
+      yield file
+    }
+  }
   try {
     const file = bundled()
-    return exists(file) ? file : null
+    if (file && !seen.has(file) && exists(file)) yield file
   } catch {
-    return null
+    /* Playwright Chromium may not be installed. */
   }
+}
+
+export function findPreviewBrowser(exists: (file: string) => boolean = fs.existsSync, bundled = () => chromium().executablePath()): string | null {
+  for (const file of previewBrowserCandidates(exists, bundled)) return file
+  return null
 }
 
 interface PreviewOptions {
@@ -54,6 +67,7 @@ interface PreviewOptions {
   token: string
   idleMs?: number
   launch?: (executablePath: string) => Promise<Browser>
+  candidates?: () => Iterable<string>
 }
 
 // The vault handles shutdown signals and waits for pending saves.
@@ -62,7 +76,7 @@ async function launchBrowser(executablePath: string) {
 }
 
 /** One queue owns the page, including closing an idle instance before starting another. */
-export function createPreviewBrowser({ pageUrl, token, idleMs = 3 * 60_000, launch = launchBrowser }: PreviewOptions): PreviewRenderer {
+export function createPreviewBrowser({ pageUrl, token, idleMs = 3 * 60_000, launch = launchBrowser, candidates = () => previewBrowserCandidates() }: PreviewOptions): PreviewRenderer {
   let browser: Browser | undefined
   let page: Page | undefined
   let idle: NodeJS.Timeout | undefined
@@ -80,9 +94,12 @@ export function createPreviewBrowser({ pageUrl, token, idleMs = 3 * 60_000, laun
   async function open(): Promise<Page | null> {
     if (page && !page.isClosed() && browser?.isConnected()) return page
     await release()
-    const executable = findPreviewBrowser()
-    if (!executable || stopped) return null
-    browser = await launch(executable).catch(() => undefined)
+    if (stopped) return null
+    for (const executable of candidates()) {
+      if (stopped) return null
+      browser = await launch(executable).catch(() => undefined)
+      if (browser) break
+    }
     if (!browser) return null
     if (stopped) {
       await release()

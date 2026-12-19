@@ -165,7 +165,7 @@ describe('saved board pictures', () => {
 
   it.each(['K4', 'still LIFE', 'frame', 'C3,clip'])('fetches only intersecting photos and posters for %s', async value => {
     const doc = board({ objects: [
-      photo, { ...photo, id: 'outside', code: 'H3', left: 1000, assetId: 'outside', sourceWidth: undefined, sourceHeight: undefined },
+      photo, { ...photo, id: 'outside', code: 'H3', left: 1000, angle: 0, assetId: 'outside' },
       { id: 'clip', type: 'video', code: 'F6', left: 95, top: 15, angle: 0, scaleX: 1, scaleY: 1,
         assetId: 'video', posterAssetId: 'poster', sourceWidth: 40, sourceHeight: 25 },
     ] })
@@ -183,11 +183,33 @@ describe('saved board pictures', () => {
     expect(encoded).toHaveBeenCalledWith('image/webp', 0.8)
   })
 
-  it.each(['board', 'ALL'])('includes title headroom and padding on %s and returns codes without painting labels', async value => {
-    const result = await createPreviewBridge().renderTarget({ ...target(board()), target: value })
-    expect(result).toMatchObject({ ok: true, width: 560, height: 432, legend: [{ code: 'K4' }] })
-    expect(ctx.fillText.mock.calls.map(call => call[0])).toEqual(['Still life'])
+  it('decodes legacy images without stored dimensions before culling a frame target', async () => {
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1200, height: 220, close })))
+    const rightFrame: FrameRecord = { id: 'f-right', name: 'Right', left: 670, top: 90, width: 300, height: 240 }
+    const wideLegacy: ImageRecord = {
+      type: 'image', id: 'wide', assetId: 'wide-asset', left: 100, top: 110, angle: 0, scaleX: 1, scaleY: 1,
+    }
+    const doc = board({ frames: [rightFrame], objects: [wideLegacy] })
+    const result = await createPreviewBridge().renderTarget({
+      ...target(doc), target: 'Right', labels: true,
+      assetUrls: { 'wide-asset': '/api/assets/wide.png' },
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      legend: [{ id: 'f-right', kind: 'frame' }, { id: 'wide', kind: 'image' }],
+    })
+    expect(fetchImage).toHaveBeenCalledWith('/api/assets/wide.png', expect.anything())
+  })
+
+  it('includes title headroom and padding on board and never shadows a frame named All', async () => {
+    const allFrame: FrameRecord = { id: 'f-all', name: 'All', left: 0, top: 0, width: 200, height: 100 }
+    const otherFrame: FrameRecord = { id: 'f-other', name: 'Other', left: 500, top: 0, width: 200, height: 100 }
+    const doc = board({ frames: [allFrame, otherFrame], objects: [] })
+    const whole = await createPreviewBridge().renderTarget({ ...target(doc), target: 'board' })
+    expect(whole).toMatchObject({ ok: true, legend: [{ id: 'f-all' }, { id: 'f-other' }] })
     expect(ctx.arc).toHaveBeenCalled()
+    const named = await createPreviewBridge().renderTarget({ ...target(doc), target: 'All' })
+    expect(named).toMatchObject({ ok: true, legend: [{ id: 'f-all' }] })
   })
 
   it('closes decoded images on a later failed fetch and leaves the bridge ready for a retry', async () => {

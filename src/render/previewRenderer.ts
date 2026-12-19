@@ -73,7 +73,7 @@ function layout(doc: BoardDoc, images: ReadonlyMap<string, PictureSource>) {
         if (rec.sourceWidth && rec.sourceHeight) return rec
         const id = rec.type === 'image' ? rec.assetId : rec.posterAssetId
         const src = id && images.get(id)
-        const natural = src ? ('sourceWidth' in src ? src : { width: src.naturalWidth, height: src.naturalHeight }) : undefined
+        const natural = src ? ('sourceWidth' in src ? { width: src.sourceWidth, height: src.sourceHeight } : { width: src.naturalWidth, height: src.naturalHeight }) : undefined
         const size = rec.type === 'video' ? videoSize(rec, natural) : natural ?? STAND_IN_IMAGE
         return { ...rec, sourceWidth: size.width, sourceHeight: size.height }
       }
@@ -118,14 +118,14 @@ function boardRegion(boxes: MeasuredBox[]): Rect {
 
 function targetRegion(target: string, board: BoardDoc, boxes: MeasuredBox[]): Rect {
   const view = boardRegion(boxes)
-  if (/^(board|all)$/i.test(target)) return view
   const names = new Map(board.frames.map(f => [f.id, f.name]))
   const items: RegionItem[] = boxes.map(box => ({
     id: box.id, kind: box.kind === 'video' ? 'image' : box.kind, name: names.get(box.id), code: box.code, box,
   }))
   const found = pictureRegion(target, { items, selectedIds: [], view })
-  if ('error' in found) throw Error(found.error)
-  return found.region
+  if (!('error' in found)) return found.region
+  if (/^board$/i.test(target.trim())) return view
+  throw Error(found.error)
 }
 
 async function decodeImage(blob: Blob, source: Size | undefined, target: Size): Promise<PictureSource> {
@@ -151,15 +151,16 @@ async function paint(
   try {
     let scene = layout(doc, images)
     let region = targetRegion(targetName, scene.board, scene.boxes)
-    // Older boards can lack original dimensions. Use the model's stand-ins to
-    // identify candidates, then fit the region to their actual pixels.
+    // Older boards can lack original dimensions. Decode every such asset up front so
+    // an image wider than the 400 px stand-in is never culled before we know its real pixels.
     const unknown = new Set(doc.objects.flatMap(o => {
       if (o.type === 'text' || (o.sourceWidth && o.sourceHeight)) return []
       return o.type === 'image' ? [o.assetId] : o.posterAssetId ? [o.posterAssetId] : []
     }))
     if (unknown.size) {
-      for (const id of regionImageSizes(scene.board, region, 1).wanted.keys()) {
-        if (unknown.has(id)) images.set(id, await decodeImage(await load(id), undefined, STAND_IN_IMAGE))
+      for (const id of unknown) {
+        try { images.set(id, await decodeImage(await load(id), undefined, STAND_IN_IMAGE)) }
+        catch { /* missing or unreadable asset stays unloaded */ }
       }
       if (images.size) {
         scene = layout(doc, images)

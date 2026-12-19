@@ -6,7 +6,7 @@ import { createEmptyDoc } from '../src/model/doc.ts'
 import type { RenderDraftRequest, RenderTargetRequest } from '../src/render/protocol.ts'
 import { previewAgentBoard } from './agentBoards.ts'
 import { tokenCookie } from './handler.ts'
-import { BROWSER_FAILED, createPreviewBrowser, findPreviewBrowser, NO_BROWSER } from './previewBrowser.ts'
+import { BROWSER_FAILED, createPreviewBrowser, findPreviewBrowser, NO_BROWSER, previewBrowserCandidates } from './previewBrowser.ts'
 import {
   apiRequest, makePng, startProposalServer, STUDIO_COVER_ASSET_ID, stubPreviewRenderer,
   type ProposalServer, type StartServerOptions,
@@ -68,8 +68,8 @@ describe('preview browser', () => {
     expect(findPreviewBrowser(() => true, bundled)).toBeNull()
   })
 
-  it('refuses missing browsers and failed launches without substituting a drawing', async () => {
-    const { renderer, launch } = browserHarness()
+  it('refuses missing browsers and failed launches without substituting a drawing, and falls back to the next installed browser on launch failure', async () => {
+    const { renderer, launch, browser } = browserHarness()
     vi.stubEnv('YURIFUL_PREVIEW_BROWSER', 'none')
     expect(await renderer.renderDraft(draft)).toEqual({ ok: false, error: NO_BROWSER })
     expect(launch).not.toHaveBeenCalled()
@@ -77,6 +77,23 @@ describe('preview browser', () => {
     launch.mockRejectedValueOnce(Error('launch failed'))
     expect(await renderer.renderTarget(target)).toEqual({ ok: false, error: NO_BROWSER })
     await renderer.close()
+
+    // With Chrome + Edge + bundled candidates, a launch failure on Chrome falls through to Edge.
+    vi.stubEnv('YURIFUL_PREVIEW_BROWSER', undefined)
+    const candidates = [...previewBrowserCandidates(() => true, () => 'bundled')]
+    expect(candidates.length).toBeGreaterThanOrEqual(2)
+    expect(candidates[0]).toMatch(/chrome/i)
+    expect(candidates.some(c => /edge/i.test(c))).toBe(true)
+    const fallbackLaunch = vi.fn()
+      .mockRejectedValueOnce(Error('chrome broken'))
+      .mockResolvedValueOnce(browser as unknown as Browser)
+    const fallbackRenderer = createPreviewBrowser({
+      pageUrl, token: 'vault-token', launch: fallbackLaunch, idleMs: 100,
+      candidates: () => ['C:/chrome.exe', 'C:/msedge.exe'],
+    })
+    expect(await fallbackRenderer.renderDraft(draft)).toMatchObject({ ok: true, mimeType: 'image/png' })
+    expect(fallbackLaunch.mock.calls.map(c => c[0])).toEqual(['C:/chrome.exe', 'C:/msedge.exe'])
+    await fallbackRenderer.close()
   })
 
   it('starts lazily, serializes both tools on one authenticated page and resets idle shutdown', async () => {
