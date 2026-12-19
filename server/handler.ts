@@ -18,7 +18,13 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
+import { z } from 'zod'
+import { parseDoc, referencedAssetIds } from '../src/model/doc.ts'
 import { FONT_MAX_BYTES, isLibraryFontId, referencedFontIds } from '../src/model/fontLibrary.ts'
+import type { RenderDraftRequest } from '../src/render/protocol.ts'
+import { imageInfo } from './imageInfo.ts'
+import { pictureFromDisk } from './liveReading.ts'
+import { NO_BROWSER, previewUnavailable, type PreviewRenderer } from './previewBrowser.ts'
 import { newId } from '../src/model/id.ts'
 import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
@@ -44,6 +50,8 @@ import { isVideoMime, parseRangeHeader, VIDEO_REMOTE_MAX_BYTES, VIDEO_VAULT_MAX_
 /** A whole board, with long texts, stays far below this; an image may be large. */
 const SAVE_LIMIT = 64 * 1024 * 1024
 const IMAGE_LIMIT = 512 * 1024 * 1024
+// 128 MiB of pictures take just over 170 MiB in base64, before fonts and the document.
+const DRAFT_LIMIT = 192 * 1024 * 1024
 /** A note's Markdown, sent to be created or saved (N13). A note over 256 KB already opens as one raw block. */
 export const NOTE_LIMIT = 16 * 1024 * 1024
 
@@ -220,7 +228,39 @@ const sendAnswer = (res: ServerResponse, answer: SaveAnswer | ActionAnswer) => s
 /** Rule L7: a frame that is not on the board as stored (or has no picture yet) is not found. */
 const sendPreviewAnswer = (res: ServerResponse, answer: PreviewAnswer) => send(res, answer.ok ? 200 : answer.error === 'no-frame' ? 404 : STATUS[answer.error], answer)
 
-async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined): Promise<void> {
+const draftBody = z.object({
+  doc: z.unknown(),
+  assets: z.array(z.object({ id: z.string().min(1), mimeType: z.string(), dataBase64: z.string().min(1) })).max(1000),
+  fonts: z.array(z.object({ id: z.string(), dataBase64: z.string().min(1) })).max(1001),
+})
+
+function readPreviewDraft(input: unknown): RenderDraftRequest | null {
+  const parsed = draftBody.safeParse(input)
+  if (!parsed.success) return null
+  const { assets, fonts } = parsed.data
+  const doc = parseDoc(parsed.data.doc)
+  if (!doc) return null
+  const needed = referencedAssetIds(doc.objects)
+  let remaining = 128 * 1024 * 1024
+  for (const { id, mimeType, dataBase64 } of assets) {
+    if (!needed.delete(id) || dataBase64.length > 4 * Math.ceil(remaining / 3)) return null
+    const bytes = Buffer.from(dataBase64, 'base64')
+    remaining -= bytes.length
+    if (remaining < 0 || bytes.toString('base64') !== dataBase64 || imageInfo(bytes)?.type !== mimeType) return null
+  }
+  if (needed.size) return null
+  const supplied = new Set<string>()
+  for (const { id, dataBase64 } of fonts) {
+    if (!isLibraryFontId(id) || supplied.has(id) || dataBase64.length > 4 * Math.ceil(FONT_MAX_BYTES / 3)) return null
+    const bytes = Buffer.from(dataBase64, 'base64')
+    if (bytes.length > FONT_MAX_BYTES || bytes.toString('base64') !== dataBase64 || id !== 'font-' + createHash('sha256').update(bytes).digest('hex')) return null
+    supplied.add(id)
+  }
+  for (const id of referencedFontIds(doc.objects)) if (!supplied.has(id)) return null
+  return { doc, assets, fonts }
+}
+
+async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined, renderer?: PreviewRenderer): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
   const stash = parts[0] === 'stash' || parts[0] === 'inbox'
   const method = req.method ?? 'GET'
@@ -374,6 +414,19 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!only('GET')) return
     const found = await findInFolder(vault.folder, url.searchParams.get('q') ?? '', FIND_PAGE_LIMIT)
     send(res, 200, { ok: true, ...found } satisfies FindAnswer)
+  } else if (url.pathname === '/api/preview/board') {
+    if (!only('POST')) return void req.resume()
+    let draft: RenderDraftRequest | null = null
+    try {
+      draft = readPreviewDraft(JSON.parse((await readBody(req, limits.draft ?? DRAFT_LIMIT)).toString('utf8')))
+    } catch (e) {
+      if (e instanceof TooLarge) return tooLarge(res, 'This draft is too large to preview.')
+    }
+    if (!draft) return send(res, 400, { ok: false, detail: 'Check the draft board, pictures and fonts.' })
+    if (!renderer) return send(res, 503, { ok: false, detail: NO_BROWSER })
+    const result = await renderer.renderDraft(draft)
+    if (result.ok) return send(res, 200, result)
+    send(res, previewUnavailable(result.error) ? 503 : 422, { ok: false, detail: result.error })
   } else if (live && parts.length === 2 && parts[0] === 'live' && (parts[1] === 'context' || parts[1] === 'picture')) {
     // Rules L8 and L11 of the Slice 6 plan: what an open tab shows, and a picture it draws; `AGENT_HEADER` pulses the headers (V1).
     const named = req.headers[AGENT_HEADER.toLowerCase()]
@@ -397,7 +450,8 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (e instanceof TooLarge) return tooLarge(res, 'This request is too large.')
     }
     if (!ask) return send(res, 400, { ok: false, reason: 'bad-request', message: 'A picture is asked for as JSON: { "target": "…", "boardFile"?: "…", "labels"?: true, "width"?: 1024 }.' })
-    send(res, 200, await live.picture(ask, agent))
+    const answer = await live.picture(ask, agent)
+    send(res, 200, !answer.ok && answer.reason === 'no-tab' ? await pictureFromDisk(vault.folder, ask, renderer) : answer)
   } else if (parts.length === 4 && parts[0] === 'boards' && parts[2] === 'previews') {
     // Rule L7 of the Slice 6 plan: `/api/boards/<file>/previews/<frameId>?id=<boardId>`, a frame's picture.
     if (method !== 'GET' && method !== 'PUT') {
@@ -1052,6 +1106,7 @@ export interface Limits {
   image: number
   /** A frame picture (rule L7); `PREVIEW_LIMIT` when absent. */
   preview?: number
+  draft?: number
   /** A note's Markdown (N13); `NOTE_LIMIT` when absent. */
   note?: number
   /** An agent's proposal or a tab's outcomes (Slice 7, T22); `save` when absent. */
@@ -1062,7 +1117,7 @@ export interface Limits {
 }
 
 /** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */
-export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }, live?: LiveHub): VaultHandler {
+export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }, live?: LiveHub, renderer?: PreviewRenderer): VaultHandler {
   const key = vaultKey(vault.folder, vault.token)
   return (req, res, next) => {
     let url: URL
@@ -1096,7 +1151,7 @@ export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_L
       send(res, 409, { ok: false, error: 'other-vault', folder: vault.name, detail: `Yuriful is running on ${vault.name}, not on the folder this tab opened.` } satisfies OtherVaultAnswer)
       return
     }
-    route(vault, key, req, res, url, limits, live).catch((e: unknown) => {
+    route(vault, key, req, res, url, limits, live, renderer).catch((e: unknown) => {
       if (res.headersSent) res.destroy()
       else send(res, 500, { ok: false, error: 'internal', detail: e instanceof Error ? e.message : String(e) })
     })

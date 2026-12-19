@@ -32,6 +32,7 @@ import type { ViteDevServer } from 'vite'
 import { cannotWriteSentence } from '../src/persistence/cannotWrite.ts'
 import { CannotWriteError } from './files.ts'
 import { addressedToSelf, createVaultHandler, tokenCookie, vaultKey, vaultTokenCookie } from './handler.ts'
+import { createPreviewBrowser } from './previewBrowser.ts'
 import { createLiveHub, linkNotes } from './liveHub.ts'
 import { deviceName, findRunning, rememberDevice, rememberedDevice, VaultError } from './local.ts'
 import { QUIET_CLIENT, VITE_CLIENT_PATH } from './quietClient.ts'
@@ -223,7 +224,9 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
   // Slice 5 plan, N14: a note changed, deleted or renamed outside Yuriful is told to every open tab.
   // The watcher stops with the vault (`vault.close()`).
   linkNotes(vault, live)
-  const handler = createVaultHandler(vault, undefined, live)
+  const port = (server.address() as net.AddressInfo).port
+  const previews = createPreviewBrowser({ pageUrl: () => `http://127.0.0.1:${port}/render.html`, token: vault.token })
+  const handler = createVaultHandler(vault, undefined, live, previews)
   // Rule 28e: the token also goes in a cookie named after this folder's key, which another folder's page does not replace.
   const cookies = [tokenCookie(vault.token), vaultTokenCookie(vaultKey(vault.folder, vault.token), vault.token)]
   app = (req, res) =>
@@ -252,10 +255,7 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
     server.close()
     server.closeAllConnections()
     // A save already under way finishes before the mark goes.
-    void vault
-      .idle()
-      .then(() => vite.close())
-      .catch(() => {})
+    void Promise.allSettled([vault.idle().then(() => vite.close()), previews.close()])
       .finally(exit)
   }
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])] as NodeJS.Signals[]) process.on(signal, stop)
@@ -267,7 +267,6 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
     process.stdin.on('error', () => {})
   }
 
-  const port = (server.address() as net.AddressInfo).port
   vault.announce(port)
   process.stdout.write(`Yuriful is running on ${name} at http://127.0.0.1:${port}\n`)
 }

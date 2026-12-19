@@ -21,6 +21,7 @@ import type { Limits } from './handler.ts'
 import { createLiveHub } from './liveHub.ts'
 import type { LiveHub } from './liveHub.ts'
 import type { McpProcess } from './mcp.testkit.ts'
+import type { PreviewRenderer } from './previewBrowser.ts'
 import { removeDir, sha, tempDir, wholeSave } from './testing.ts'
 import { Vault } from './vault.ts'
 
@@ -222,9 +223,23 @@ export interface ProposalServer {
 
 export interface StartServerOptions {
   limits?: Limits
+  previewRenderer?: PreviewRenderer | null
   startClockMs?: number
   withSecondBoard?: boolean
   announce?: boolean
+}
+
+/** Keep route and tool tests independent of any installed browser. */
+export function stubPreviewRenderer(): PreviewRenderer {
+  return {
+    async renderDraft() {
+      return { ok: true, mimeType: 'image/png', dataBase64: makePng(2, 1).toString('base64'), width: 2, height: 1, boxes: [] }
+    },
+    async renderTarget({ width }) {
+      return { ok: true, mimeType: 'image/webp', dataBase64: makeWebp(width, 100).toString('base64'), width, height: 100, legend: [] }
+    },
+    async close() {},
+  }
 }
 
 export async function startProposalServer(opts: StartServerOptions = {}): Promise<ProposalServer> {
@@ -255,7 +270,8 @@ export async function startProposalServer(opts: StartServerOptions = {}): Promis
 
   const key = vaultKey(vault.folder, vault.token)
   const hub = createLiveHub({ token: vault.token, key })
-  const handler = createVaultHandler(vault, opts.limits, hub)
+  const renderer = opts.previewRenderer === undefined ? stubPreviewRenderer() : opts.previewRenderer ?? undefined
+  const handler = createVaultHandler(vault, opts.limits, hub, renderer)
   const server = http.createServer((req, res) => handler(req, res))
   server.on('upgrade', (req, socket, head) => {
     if (!hub.upgrade(req, socket, head)) socket.destroy()
@@ -284,6 +300,7 @@ export async function startProposalServer(opts: StartServerOptions = {}): Promis
     },
     close: async () => {
       hub.close()
+      await renderer?.close()
       await new Promise<void>((resolve) => {
         server.close(() => resolve())
         server.closeAllConnections()

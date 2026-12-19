@@ -4,10 +4,8 @@
  * one copy the agent tools (`readingTools.ts`) and the command (`readingCommand.ts`) both go through.
  * Node only.
  *
- * Live context and live pictures come from the Yuriful running on the folder (`findRunningVault`),
- * which asks its open tabs (`liveHub.ts`). When it is not running, or no tab is open, the answer says
- * so and never guesses (spec rule 31), except that a frame's picture then comes from the picture saved
- * with the board, with how old it is and whether the board has changed since (spec rule 33).
+ * Open tabs supply live context and pictures. Without a tab, the running server draws from disk.
+ * Only when the server is offline do we use saved frame pictures and report their age.
  *
  * Writes nothing in the folder: the board files and saved pictures are only read.
  */
@@ -18,6 +16,7 @@ import type * as WsModule from 'ws'
 import type { WebSocket } from 'ws'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import { referencedAssetIds } from '../src/model/doc.ts'
+import { referencedFontIds } from '../src/model/fontLibrary.ts'
 import { escapeWords } from '../src/model/reading/blocksToMarkdown.ts'
 import { frameNameOf, itemLines, readingItems, titleOf } from '../src/model/reading/boardToMarkdown.ts'
 import type { ReadingItem } from '../src/model/reading/boardToMarkdown.ts'
@@ -30,6 +29,7 @@ import { AGENT_HEADER, LIVE_PATH, PICTURE_WIDTH } from '../src/persistence/vault
 import { listNames, readWaiting } from './files.ts'
 import { findRunningVault } from './local.ts'
 import { readPreview } from './previews.ts'
+import { NO_BROWSER, previewUnavailable, type PreviewRenderer } from './previewBrowser.ts'
 import { Refusal, checkFolder, docOf, missingNotesOf, noteContentsOf } from './readingFolder.ts'
 
 const require = createRequire(import.meta.url)
@@ -99,7 +99,7 @@ async function askServer<T>(running: { port: number; token: string }, route: str
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(body === undefined ? 20_000 : 120_000),
     })
     return (await res.json()) as T
   } catch {
@@ -265,29 +265,53 @@ async function pictureOf(folder: string, ask: PictureAsk, agent: string | undefi
   const running = await findRunningVault(folder)
   if (!running) return savedPicture(folder, ask, named ?? (await onlyBoard(folder)), `Yuriful is not running on ${path.basename(folder)}.`)
   const request: LivePictureRequest = { target: ask.target, labels: ask.labels, width: ask.width, ...(named && { boardFile: named.file }) }
-  const answer = await askServer<LivePictureAnswer>(running, `${LIVE_PATH}/picture`, agent, request)
-  if (!answer) return savedPicture(folder, ask, named ?? (await onlyBoard(folder)), `Yuriful is not running on ${path.basename(folder)}.`)
+  const answer = await askServer<PictureAnswer>(running, `${LIVE_PATH}/picture`, agent, request)
+  if (!answer) throw new Refusal('Yuriful did not return a picture. Try again.')
   if (!answer.ok) {
     if (answer.reason !== 'no-tab') throw new Refusal(answer.message)
     const why = named ? `No Yuriful tab has “${escapeWords(titleOf(named.doc.title))}” open.` : NO_TAB
-    return savedPicture(folder, ask, named ?? (await onlyBoard(folder)), why)
+    throw new Refusal(isViewOrSelection(ask.target) ? `${why} A picture of ${targetWords(ask.target)} needs a Yuriful tab open on the board.` : why)
   }
   const board = named ?? (await readBoardAt(folder, answer.boardFile))
   const title = board ? `“${escapeWords(titleOf(board.doc.title))}” (\`${answer.boardFile}\`)` : `\`${answer.boardFile}\``
-  const text = [`Picture of ${targetWords(ask.target)} on ${title}, ${answer.width} × ${answer.height} pixels, drawn now by the open Yuriful tab.`, '', ...(ask.labels ? legendLines(answer.legend, board, folder) : ['No labels are drawn on it.'])]
+  const source = answer.source === 'browser' ? 'Yuriful from the saved board' : 'the open Yuriful tab'
+  const text = [`Picture of ${targetWords(ask.target)} on ${title}, ${answer.width} × ${answer.height} pixels, drawn now by ${source}.`, '', ...(ask.labels ? legendLines(answer.legend, board, folder) : ['No labels are drawn on it.'])]
   return { ok: true, text: `${text.join('\n')}\n`, image: { data: answer.dataBase64, mimeType: answer.mimeType } }
 }
 
 /** The folder's one readable board, when it has exactly one; else null. */
 async function onlyBoard(folder: string): Promise<DiskBoard | null> {
   const files = listNames(path.join(folder, 'boards')).filter((n) => n.endsWith(BOARD_EXT) && !n.startsWith('.'))
-  return files.length === 1 ? readBoardAt(folder, files[0]!) : null
+  let found: DiskBoard | null = null
+  for (const file of files) {
+    const board = await readBoardAt(folder, file)
+    if (!board) continue
+    if (found) return null
+    found = board
+  }
+  return found
 }
 
-/**
- * Spec rules 32 and 33: a picture drawn now by a tab that has the board open, with its labels' legend;
- * else, for a frame, the picture saved with the board, with its age. Refused plainly otherwise.
- */
+type PictureAnswer = (LivePictureAnswer & { source?: 'browser' }) | { ok: false; reason: 'unavailable'; message: string }
+
+/** Called only after the hub finds no tab. The handler has checked the board file name. */
+export async function pictureFromDisk(folder: string, ask: LivePictureRequest, renderer?: PreviewRenderer): Promise<PictureAnswer> {
+  if (isViewOrSelection(ask.target)) return { ok: false, reason: 'no-tab', message: 'No Yuriful tab has this board open.' }
+  const board = ask.boardFile ? await readBoardAt(folder, ask.boardFile) : await onlyBoard(folder)
+  if (!board) return { ok: false, reason: 'target', message: ask.boardFile ? 'Yuriful could not read this board.' : 'Name the board to draw a picture.' }
+  if (!renderer) return { ok: false, reason: 'unavailable', message: NO_BROWSER }
+  const { doc, file } = board
+  const assetUrls: Record<string, string> = Object.create(null)
+  const assets = findImageFiles(referencedAssetIds(doc.objects), listNames(path.join(folder, 'assets')))
+  for (const [id, name] of assets) if (name) assetUrls[id] = `/api/assets/${encodeURIComponent(name)}`
+  const width = Math.max(PICTURE_WIDTH.min, Math.min(PICTURE_WIDTH.max, ask.width ?? PICTURE_WIDTH.default))
+  const result = await renderer.renderTarget({
+    doc, target: ask.target, labels: ask.labels ?? true, width, assetUrls, fontIds: [...referencedFontIds(doc.objects)],
+  })
+  if (result.ok) return { ...result, boardFile: file, source: 'browser' }
+  return { ok: false, reason: previewUnavailable(result.error) ? 'unavailable' : 'target', message: result.error }
+}
+
 export async function livePicture(folder: string, ask: PictureAsk, agent?: string): Promise<LiveAnswer> {
   try {
     const width = Math.min(PICTURE_WIDTH.max, Math.max(PICTURE_WIDTH.min, Math.round(ask.width)))

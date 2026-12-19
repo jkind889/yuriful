@@ -7,7 +7,7 @@ import { withItemCodes } from '../src/model/itemCodes.ts'
 import { Scene } from '../src/model/proposals/scene.ts'
 import { vaultFonts } from './vaultFonts.ts'
 import { boardDesign } from './boardDesign.ts'
-import { renderDraft } from './boardPreview.ts'
+import type { RenderDraftRequest } from '../src/render/protocol.ts'
 import { newCaption } from '../src/model/proposals/shared.ts'
 import type { DraftImage } from '../src/model/proposals/index.ts'
 import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord } from '../src/model/types.ts'
@@ -78,17 +78,25 @@ export async function previewAgentBoard(given: BoardRequest, who: Proposer, fold
     if (given.outline.length > 100_000) throw Error('Preview up to 100,000 characters at a time.')
     const { frames, title, design } = readOutline({ ...given })
     if (frames.reduce((n, f) => n + f.cards.length + 1, 0) > 1000) throw Error('Preview up to 1,000 frames and cards at a time.')
-    const fonts = new Map<string, Uint8Array>()
-    for (const id of design.fonts) fonts.set(id, await vaultFonts(folder).read(id))
+    const fonts: RenderDraftRequest['fonts'] = []
+    for (const id of design.fonts) fonts.push({ id, dataBase64: Buffer.from(await vaultFonts(folder).read(id)).toString('base64') })
     const ready = await outlineImages(frames, who, true)
     const images = new Map<string, DraftImage>()
-    const pictures = new Map<string, Buffer>()
+    const assets: RenderDraftRequest['assets'] = []
     for (const { source, image } of ready) {
       const asset = newId()
       images.set(source, { asset, width: image.info.width, height: image.info.height })
-      pictures.set(asset, image.bytes)
+      assets.push({ id: asset, mimeType: image.info.type, dataBase64: image.bytes.toString('base64') })
     }
-    return await renderDraft(makeBoard(title, frames, images, design), pictures, fonts)
+    const draft: RenderDraftRequest = { doc: makeBoard(title, frames, images, design), assets, fonts }
+    const running = await findRunningVault(folder)
+    if (!running) throw Error('Start Yuriful on this folder to preview a board.')
+    const reply = await ask(running, 'POST', '/api/preview/board', JSON.stringify(draft), 'application/json', who.agent)
+    const result = reply?.json
+    if (!result?.ok || typeof result.dataBase64 !== 'string' || result.mimeType !== 'image/png') {
+      throw Error(String(result?.detail ?? 'Yuriful could not preview the board.'))
+    }
+    return { ok: true, text: 'Draft only.', image: { data: result.dataBase64, mimeType: result.mimeType } }
   } catch (e) {
     return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview the board.' }
   }
