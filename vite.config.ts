@@ -9,7 +9,7 @@ const nodeEditorTests = [
   'src/editor/textBlocksRule.buttons.test.ts',
   'src/editor/textBlocksRule.replace.test.ts',
 ]
-const domTests = ['src/editor/**/*.test.ts', 'src/ui/**/*.test.ts', 'src/input/**/*.test.ts', 'src/persistence/liveClient*.test.ts']
+const domTests = ['src/editor/**/*.test.ts', 'src/ui/**/*.test.ts', 'src/input/**/*.test.ts', 'src/persistence/liveClient*.test.ts', 'src/render/previewRenderer.test.ts']
 const dedicated = ['src/editor/Editor.blocks.test.ts']
 const modelTests = ['src/model/**/*.test.ts']
 // Tests from before paper make bare text boxes, as when they were written (see the file).
@@ -24,6 +24,7 @@ export default defineConfig({
   // The Node compile cache alone can add thousands of files to each new vault watcher.
   server: { watch: { ignored: ['**/.vite/**'] } },
   build: {
+    rollupOptions: { input: { index: 'index.html', render: 'render.html' } },
     // Fabric.js alone is about a quarter of the bundle; a single chunk is fine for a desktop editor. The
     // editor also imports ProseMirror and the whole text engine (the scene layer, live editing),
     // and the saver imports the board operations (about 4 kB), which took the chunk just past 1100.

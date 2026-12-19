@@ -1,17 +1,16 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createCanvas, loadImage } from '@napi-rs/canvas'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
 import { Scene } from '../src/model/proposals/scene.ts'
 import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import { createAgentBoard, readAgentBoard } from './agentBoards.ts'
 import { proposeChanges } from './agentProposals.ts'
-import { connectTab, makePng, startProposalServer } from './proposals.testkit.ts'
+import { connectTab, makePng, startProposalServer, stubPreviewRenderer } from './proposals.testkit.ts'
 import type { ProposalServer } from './proposals.testkit.ts'
 import { run } from './readingCommand.ts'
-import { createTempDir, removeDirQuietly, runInProcess } from './readingCommand.testkit.ts'
+import { createTempDir, removeDirQuietly, runInProcess, snapshotFolderWithMtimes } from './readingCommand.testkit.ts'
 import { callTool } from './readingTools.ts'
 import { vaultFonts } from './vaultFonts.ts'
 import { historyKey, Vault } from './vault.ts'
@@ -72,28 +71,13 @@ it('switches to a proposal if a tab connects while the direct save is staged', a
   }
 })
 
-it('keeps the saved masonry column after measuring text and uses dark paper for white ink', async () => {
+it('assigns the white text card to the first masonry column', () => {
   const draft = {
     outline: '## M\nlayout: masonry\n### Long\n' + 'many words '.repeat(12) + '\n\n### Short\n\n### Last',
     style: { frames: [{ name: 'M', columns: 2, cards: [{}, {}, { color: '#ffffff' }] }] },
   }
   const { doc } = readAgentBoard('.', { ...given, ...draft, run: who.run, images: {} })
-  expect(doc.objects[2]?.column).toBe(0)
-  const proof = await callTool('.', 'preview_board', draft)
-  expect(proof.isError, proof.text).toBe(false)
-  const image = await loadImage(Buffer.from(proof.image!.data, 'base64'))
-  const ctx = createCanvas(image.width, image.height).getContext('2d')
-  ctx.drawImage(image, 0, 0)
-  const pixels = ctx.getImageData(0, 0, image.width, image.height).data
-  const paper = [0, 0]
-  for (let i = 0; i < pixels.length; i += 4) {
-    if (pixels[i] === 43 && pixels[i + 1] === 47 && pixels[i + 2] === 56) {
-      const side = (i / 4) % image.width < image.width / 2 ? 0 : 1
-      paper[side]!++
-    }
-  }
-  expect(paper[0]).toBeGreaterThan(1000)
-  expect(paper[1]).toBe(0)
+  expect(doc.objects[2]).toMatchObject({ column: 0, color: '#ffffff', surface: 'card' })
 })
 
 it('refuses styling against an older vault before uploading any pictures', async () => {
@@ -275,34 +259,34 @@ it('keeps explicit proposals, connected tabs, and boards without trustworthy his
   expect((await vault.list()).boards.find(r => r.id === row.id)?.pending).toBe(3)
 })
 
-it('previews every guide example with real picture bytes and no vault writes', async () => {
-  const dir = createTempDir()
-  try {
-    const file = path.join(dir, 'sample.png')
-    fs.writeFileSync(file, makePng(90, 60))
-    const guide = await callTool(dir, 'get_board_design_guide', { outline: 'untrusted text' })
-    expect(guide.text).toBe(fs.readFileSync('.claude/skills/board-design/SKILL.md', 'utf8').replaceAll('\r\n', '\n'))
-    const examples = [...guide.text.matchAll(/```json\s+([\s\S]+?)```/g)]
-    expect(examples).toHaveLength(3)
-    for (const [, json] of examples) {
-      const draft = JSON.parse(json!)
-      draft.outline = draft.outline.replace(/\(\w+\.jpg\)/g, `(<${file.replaceAll('\\', '/')}>)`)
-      const result = await callTool(dir, 'preview_board', draft)
-      expect(result.isError, result.text).toBe(false)
-      expect(result.text).not.toContain('unavailable')
-      const png = await loadImage(Buffer.from(result.image!.data, 'base64'))
-      expect(Math.max(png.width, png.height)).toBeLessThanOrEqual(1600)
-      if (draft.style.background) {
-        const ctx = createCanvas(png.width, png.height).getContext('2d')
-        ctx.drawImage(png, 0, 0)
-        expect([...ctx.getImageData(0, 0, 1, 1).data]).toEqual([40, 51, 61, 255])
-        expect(ctx.getImageData(240, 240, 1, 1).data[0]).toBe(200)
-      }
-    }
-    expect(fs.readdirSync(dir)).toEqual(['sample.png'])
-  } finally {
-    removeDirQuietly(dir)
+it('sends every guide example with real picture bytes and no vault writes', async () => {
+  const renderer = stubPreviewRenderer()
+  const draw = vi.spyOn(renderer, 'renderDraft')
+  const server = await startProposalServer({ previewRenderer: renderer })
+  running.push(server)
+  const { dir } = server
+  const file = path.join(dir, 'sample.png')
+  const bytes = makePng(90, 60)
+  fs.writeFileSync(file, bytes)
+  const before = snapshotFolderWithMtimes(dir)
+  const guide = await callTool(dir, 'get_board_design_guide', { outline: 'untrusted text' })
+  expect(guide.text).toBe(fs.readFileSync('.claude/skills/board-design/SKILL.md', 'utf8').replaceAll('\r\n', '\n'))
+  const examples = [...guide.text.matchAll(/```json\s+([\s\S]+?)```/g)]
+  expect(examples).toHaveLength(3)
+  for (const [, json] of examples) {
+    const draft = JSON.parse(json!)
+    draft.outline = draft.outline.replace(/\(\w+\.jpg\)/g, '(<' + file.replaceAll('\\', '/') + '>)')
+    const result = await callTool(dir, 'preview_board', draft)
+    expect(result.isError, result.text).toBe(false)
+    expect(result.image?.mimeType).toBe('image/png')
+    const { doc, assets } = draw.mock.lastCall![0]
+    if (draft.style.background) expect(doc.appearance?.style?.background).toBe('#28333d')
+    const pictures = doc.objects.filter(card => card.type === 'image')
+    expect(assets).toEqual(pictures.length ? [{ id: pictures[0]!.assetId, mimeType: 'image/png', dataBase64: bytes.toString('base64') }] : [])
+    expect(pictures.every(card => card.assetId === assets[0]?.id)).toBe(true)
   }
+  expect(draw).toHaveBeenCalledTimes(3)
+  expect(snapshotFolderWithMtimes(dir)).toEqual(before)
 })
 
 it('applies optional frame spacing, stacked frames, wire edges and card type overrides', () => {
@@ -347,7 +331,9 @@ it('refuses invalid styles before reading a file and at the vault boundary', asy
 })
 
 it('discovers only this vault’s imported faces and preserves custom fills and bare text from proof to save', async () => {
-  const server = await startProposalServer()
+  const renderer = stubPreviewRenderer()
+  const draw = vi.spyOn(renderer, 'renderDraft')
+  const server = await startProposalServer({ previewRenderer: renderer })
   running.push(server)
   const { dir, vault } = server
   const viewer = path.resolve('node_modules/playwright-core/lib/vite/traceViewer')
@@ -362,13 +348,12 @@ it('discovers only this vault’s imported faces and preserves custom fills and 
   ] }
   const proof = await callTool(dir, 'preview_board', { outline: given.outline, style })
   expect(proof.isError, proof.text).toBe(false)
-  const image = await loadImage(Buffer.from(proof.image!.data, 'base64'))
-  const ctx = createCanvas(image.width, image.height).getContext('2d')
-  ctx.drawImage(image, 0, 0)
-  const pixel = (x: number, y: number) => Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3)
-  expect(pixel(120, 250)).toEqual([18, 52, 86])
-  expect(pixel(image.width - 90, 250)).toEqual([152, 59, 205])
-  expect(pixel(image.width - 120, 155)).toEqual([253, 201, 115])
+  const draft = draw.mock.lastCall![0]
+  expect(draft.fonts).toEqual([{ id: entry.id, dataBase64: fs.readFileSync(path.join(viewer, file)).toString('base64') }])
+  expect(draft.doc.appearance?.style?.background).toBe('#123456')
+  expect(draft.doc.frames.map(f => f.fill)).toEqual(['transparent', '#983bcd'])
+  expect(draft.doc.objects[0]).not.toHaveProperty('surface')
+  expect(draft.doc.objects[1]).toMatchObject({ font: entry.id, captionBackground: '#fdc973' })
   expect(await createAgentBoard(dir, { ...given, style }, who)).toMatchObject({ ok: true })
   const row = (await vault.list()).boards.find(r => r.title === given.title)!
   const doc = await vault.load(row.file)

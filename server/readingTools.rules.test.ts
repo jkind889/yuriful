@@ -836,8 +836,8 @@ describe('L11, spec rules 31 and 33: the live tools on a folder Yuriful is not r
     const dir = makeTempDir('yuriful-tools-pic-args-')
     makeLiveVault(dir)
     const cases: Array<[unknown, string]> = [
-      [{}, 'read_picture needs “target”: “viewport”, “selection”, a frame, or item ids and codes separated by commas.'],
-      [{ target: '  ' }, 'read_picture needs “target”: “viewport”, “selection”, a frame, or item ids and codes separated by commas.'],
+      [{}, 'read_picture needs “target”: “viewport”, “selection”, “board”, a frame, or item ids and codes separated by commas.'],
+      [{ target: '  ' }, 'read_picture needs “target”: “viewport”, “selection”, “board”, a frame, or item ids and codes separated by commas.'],
       [{ target: 'K4', labels: 'yes' }, '“labels” of read_picture must be true or false.'],
       [{ target: 'K4', width: 100 }, '“width” of read_picture must be a whole number from 256 to 2048.'],
       [{ target: 'K4', width: 3000 }, '“width” of read_picture must be a whole number from 256 to 2048.'],

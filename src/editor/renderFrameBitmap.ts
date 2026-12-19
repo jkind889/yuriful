@@ -3,7 +3,9 @@ import { clampCrop } from '../model/crop.ts'
 import { textScaleOf } from '../model/doc.ts'
 import { isBlankTextDoc } from '../model/textDoc.ts'
 import type { BlockNode, FrameRecord, ImageRecord, ObjectRecord, Scene, TextRecord, VideoRecord } from '../model/types.ts'
-import { DEFAULT_BOARD_STYLE } from '../model/appearance.ts'
+import { DEFAULT_BOARD_STYLE, type BoardStyle } from '../model/appearance.ts'
+import { wireCurve } from '../model/wires.ts'
+import { drawFrameWires } from './wireLayer.ts'
 import type { Rect, Size } from '../model/viewport.ts'
 import { videoSize } from './videoMedia.ts'
 import { FRAME_FILL } from './objects.ts'
@@ -603,27 +605,7 @@ export async function decodeRegionImages(
   scale: number,
   deps: { getImage(assetId: string): HTMLImageElement | undefined; bytes(assetId: string): Blob | undefined },
 ): Promise<RegionImages> {
-  const wanted = new Map<string, { source: Size | undefined; target: Size }>()
-  let missing = 0
-  for (const rec of scene.objects) {
-    if (rec.type === 'text') continue
-    const assetId = rec.type === 'image' ? rec.assetId : rec.posterAssetId
-    if (!assetId) continue
-    const el = deps.getImage(assetId)
-    // The poster's pixel count and its video's on-board size can be quite different.
-    const stored = rec.sourceWidth && rec.sourceHeight ? { width: rec.sourceWidth, height: rec.sourceHeight } : undefined
-    const source = el ? geometryOf(el).natural : rec.type === 'image' ? stored : undefined
-    const natural = rec.type === 'video' ? stored ?? source : source
-    if (natural && !overlapsFrame(boxCorners(rec, imageSize(rec, natural)), rectBox(region))) continue
-    if (!el && !deps.bytes(assetId)) {
-      missing++
-      continue
-    }
-    const k = Math.abs(scale)
-    const target = natural ? { width: natural.width * Math.abs(rec.scaleX) * k, height: natural.height * Math.abs(rec.scaleY) * k } : { width: Infinity, height: Infinity }
-    const had = wanted.get(assetId)
-    wanted.set(assetId, { source, target: had ? { width: Math.max(had.target.width, target.width), height: Math.max(had.target.height, target.height) } : target })
-  }
+  const { wanted, missing } = regionImageSizes(scene, region, scale, deps)
   const decoded = new Map<string, PictureSource | undefined>()
   await Promise.all(
     [...wanted].map(async ([assetId, { source, target }]) => {
@@ -639,6 +621,35 @@ export async function decodeRegionImages(
       for (const src of decoded.values()) if (src && 'sourceWidth' in src && 'close' in src.image) (src.image as ImageBitmap).close()
     },
   }
+}
+
+/** The hidden page needs the same crop and rotation test before fetching any bytes. */
+export function regionImageSizes(
+  scene: Scene, region: Rect, scale: number,
+  deps?: { getImage(assetId: string): HTMLImageElement | undefined; bytes(assetId: string): Blob | undefined },
+) {
+  const wanted = new Map<string, { source: Size | undefined; target: Size }>()
+  let missing = 0
+  for (const rec of scene.objects) {
+    if (rec.type === 'text') continue
+    const assetId = rec.type === 'image' ? rec.assetId : rec.posterAssetId
+    if (!assetId) continue
+    const el = deps?.getImage(assetId)
+    // The poster's pixel count and its video's on-board size can be quite different.
+    const stored = rec.sourceWidth && rec.sourceHeight ? { width: rec.sourceWidth, height: rec.sourceHeight } : undefined
+    const source = el ? geometryOf(el).natural : rec.type === 'image' ? stored : undefined
+    const natural = rec.type === 'video' ? stored ?? source : source
+    if (natural && !overlapsFrame(boxCorners(rec, imageSize(rec, natural)), rectBox(region))) continue
+    if (deps && !el && !deps.bytes(assetId)) {
+      missing++
+      continue
+    }
+    const k = Math.abs(scale)
+    const target = natural ? { width: natural.width * Math.abs(rec.scaleX) * k, height: natural.height * Math.abs(rec.scaleY) * k } : { width: Infinity, height: Infinity }
+    const had = wanted.get(assetId)
+    wanted.set(assetId, { source, target: had ? { width: Math.max(had.target.width, target.width), height: Math.max(had.target.height, target.height) } : target })
+  }
+  return { wanted, missing }
 }
 
 export interface FrameBitmapOptions {
@@ -749,6 +760,12 @@ export interface RegionPictureOptions extends Omit<FrameBitmapOptions, 'size'> {
   size?: Size
   /** The board's colour behind everything; the default board colour when absent. */
   background?: string
+  /** The full canvas appearance takes precedence over a plain background. */
+  boardStyle?: BoardStyle
+  /** Region pictures include frame paper by default. Names and wires are opt-in overlays. */
+  paintFrames?: boolean
+  paintFrameNames?: boolean
+  paintWires?: boolean
 }
 
 /**
@@ -760,7 +777,7 @@ export interface RegionPictureOptions extends Omit<FrameBitmapOptions, 'size'> {
 export async function renderSceneRegionToCanvas(scene: Scene, region: Rect, opts: RegionPictureOptions): Promise<{ canvas: HTMLCanvasElement; boxes: PictureBox[] }> {
   const size = opts.size ?? regionBitmapSize(region, opts.width)
   const frames = scene.frames.filter((f) => overlapsFrame(boxCorners({ ...f, angle: 0 }, f), rectBox(region)))
-  return renderRegion(scene, region, size, opts, { backdrop: opts.background ?? DEFAULT_BOARD_STYLE.background, frames, paintFrames: true })
+  return renderRegion(scene, region, size, opts, { backdrop: opts.boardStyle?.background ?? opts.background ?? DEFAULT_BOARD_STYLE.background, frames, paintFrames: opts.paintFrames ?? true })
 }
 
 /**
@@ -780,11 +797,35 @@ export async function renderFrameToCanvas(scene: Scene, frameId: string, opts: F
   return canvas
 }
 
+export function bitmapCardHost(): HTMLDivElement {
+  const host = document.createElement('div')
+  host.setAttribute('aria-hidden', 'true')
+  host.style.cssText = 'position:absolute;left:-100000px;top:0;visibility:hidden;contain:layout style'
+  document.body.append(host)
+  return host
+}
+
+/** Layout and SVG painting must agree on the word box inside the sheet, before any Rows scale. */
+export function layoutBitmapCard(host: HTMLElement, rec: TextRecord, measurer: CardMeasurer) {
+  const doc = host.ownerDocument
+  const body = doc.createElement('div')
+  body.className = 'scene-text-body'
+  const pad = paperPad(rec)
+  const inner = innerText(rec)
+  const width = paperWidth(rec, doc, effectiveCardWidth)
+  const innerWidth = width - 2 * pad.x
+  body.style.width = `${innerWidth}px`
+  host.append(body)
+  renderCardBody(body, inner)
+  const size = { width, height: measurer.measureHeight(body, inner) + 2 * pad.y }
+  return { body, size, innerWidth }
+}
+
 async function renderRegion(
   scene: Scene,
   region: Rect,
   { width, height }: Size,
-  opts: FrameBitmapOptions,
+  opts: RegionPictureOptions,
   how: { backdrop: string; frames: readonly FrameRecord[]; paintFrames: boolean },
 ): Promise<{ canvas: HTMLCanvasElement; boxes: PictureBox[] }> {
   const area = rectBox(region)
@@ -797,10 +838,7 @@ async function renderRegion(
   const boxes: PictureBox[] = how.frames.map((f) => ({ id: f.id, ...(f.code !== undefined && { code: f.code }), kind: 'frame', rect: pictureBox(boxCorners({ ...f, angle: 0 }, f), area, scale) }))
 
   // Lay every card out first, in one hidden host, then decode their SVGs together.
-  const host = doc.createElement('div')
-  host.setAttribute('aria-hidden', 'true')
-  host.style.cssText = 'position:absolute;left:-100000px;top:0;visibility:hidden;contain:layout style'
-  doc.body.append(host)
+  const host = bitmapCardHost()
   const pending: Array<Promise<[string, DecodedCard] | null>> = []
   const images = new Map<string, Point2[]>()
   // Rule L5: a card of a frame that keeps it arranged wraps as a drawn box, as on the canvas.
@@ -825,17 +863,7 @@ async function renderRegion(
       const sheetBleed = rec.surface === 'card' ? PAPER_BLEED : 0
       if (known && !overlapsFrame(boxCorners(rec, scaledSize(known, s), s * Math.max(cardBleed(rec), numberReach(rec), sheetBleed)), area)) continue
       try {
-        const body = doc.createElement('div')
-        body.className = 'scene-text-body'
-        // On paper the words are laid out as their own box, inside the sheet's padding.
-        const pad = paperPad(rec)
-        const inner = innerText(rec)
-        const cardWidth = paperWidth(rec, doc, effectiveCardWidth)
-        const innerWidth = cardWidth - 2 * pad.x
-        body.style.width = `${innerWidth}px`
-        host.append(body)
-        renderCardBody(body, inner)
-        const size = { width: cardWidth, height: measurer.measureHeight(body, inner) + 2 * pad.y }
+        const { body, innerWidth, size } = layoutBitmapCard(host, rec, measurer)
         const bleed = Math.max(cardBleed(rec), Math.ceil(body.scrollWidth - innerWidth) + 2, Math.ceil(numberOverhang(body)) + 2, sheetBleed)
         if (!overlapsFrame(boxCorners(rec, scaledSize(size, s), s * bleed), area)) {
           body.remove()
@@ -859,6 +887,7 @@ async function renderRegion(
   if (!ctx) throw new Error('The frame cannot be rendered: no 2D canvas.')
   ctx.fillStyle = how.backdrop
   ctx.fillRect(0, 0, width, height)
+  if (opts.boardStyle) drawBoardPattern(ctx, opts.boardStyle, region, scale)
   ctx.setTransform(scaleX, 0, 0, scaleY, -area.left * scaleX, -area.top * scaleY)
   if (how.paintFrames) {
     for (const f of how.frames) {
@@ -886,7 +915,74 @@ async function renderRegion(
     ctx.restore()
     boxes.push({ id: rec.id, ...(rec.code !== undefined && { code: rec.code }), kind: rec.type === 'video' ? 'image' : rec.type, rect: pictureBox(corners, area, scale) })
   }
+  if (opts.paintWires && scene.wires?.length) {
+    // Like the live overlay, curves and arrows are in screen pixels. A wire can cross
+    // the crop even when one or both of its endpoints are outside the picture.
+    const ends = new Map(boxes.map(({ id, rect }) => [id, rectBox(rect)]))
+    for (const frame of scene.frames) {
+      ends.set(frame.id, rectBox(pictureBox(boxCorners({ ...frame, angle: 0 }, frame), area, scale)))
+    }
+    for (const rec of scene.objects) {
+      if (ends.has(rec.id)) continue
+      const size = rec.type === 'text' ? opts.cardSize?.(rec)
+        : rec.sourceWidth && rec.sourceHeight ? imageSize(rec, { width: rec.sourceWidth, height: rec.sourceHeight }) : undefined
+      if (!size) continue
+      const corners = boxCorners(rec, rec.type === 'text' ? scaledSize(size, textScaleOf(rec)) : size)
+      ends.set(rec.id, rectBox(pictureBox(corners, area, scale)))
+    }
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    drawFrameWires(ctx, scene.wires.flatMap((w) => {
+      const from = ends.get(w.fromFrameId)
+      const to = ends.get(w.toFrameId)
+      if (!from || !to) return []
+      return [{ id: w.id, curve: wireCurve(from, w.fromEdge, to, w.toEdge), arrow: w.arrow === true, selected: false, hovered: false }]
+    }))
+    ctx.restore()
+  }
+  if (how.paintFrames && opts.paintFrameNames) {
+    for (const f of how.frames) {
+      ctx.save()
+      ctx.font = '600 18px system-ui, sans-serif'
+      ctx.textBaseline = 'middle'
+      const tab = Math.min(f.width, Math.ceil(ctx.measureText(f.name).width) + 20)
+      ctx.beginPath()
+      ctx.rect(f.left, f.top - 32, tab, 32)
+      ctx.clip()
+      ctx.fillStyle = '#273344'
+      ctx.fillRect(f.left, f.top - 32, tab, 32)
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText(f.name, f.left + 10, f.top - 16)
+      ctx.restore()
+    }
+  }
   return { canvas, boxes }
+}
+
+/** The workspace's 24-unit tile follows the scene origin. As in App, double it
+ * when zoomed out so grid lines and dot radii stay one screen pixel wide. */
+function drawBoardPattern(ctx: CanvasRenderingContext2D, style: BoardStyle, region: Rect, scale: Point2) {
+  if (style.pattern === 'none') return
+  const { width, height } = ctx.canvas
+  let gap = 24 * scale.x
+  if (gap <= 0) return
+  while (gap < 14) gap *= 2
+  const x0 = (-region.left * scale.x) % gap
+  const y0 = (-region.top * scale.y) % gap
+  ctx.fillStyle = style.patternColor
+  if (style.pattern === 'grid') {
+    for (let x = x0; x < width; x += gap) ctx.fillRect(x, 0, 1, height)
+    for (let y = y0; y < height; y += gap) ctx.fillRect(0, y, width, 1)
+  } else {
+    ctx.beginPath()
+    for (let x = x0 - gap / 2; x < width + 2; x += gap) {
+      for (let y = y0 - gap / 2; y < height + 2; y += gap) {
+        ctx.moveTo(x + 1.25, y)
+        ctx.arc(x, y, 1.25, 0, 2 * Math.PI)
+      }
+    }
+    ctx.fill()
+  }
 }
 
 /** A size `s` times larger. */

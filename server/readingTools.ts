@@ -116,8 +116,8 @@ const ARGUMENTS = {
   query: { type: 'string', what: 'the words to look for', schema: 'The words to look for, separated by spaces. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together.' },
   target: {
     type: 'string',
-    what: '“viewport”, “selection”, a frame, or item ids and codes separated by commas',
-    schema: '“viewport” for what the open tab shows, “selection” for what is selected there, a frame (its name, label code or id), or ids and label codes of frames and cards separated by commas.',
+    what: '“viewport”, “selection”, “board”, a frame, or item ids and codes separated by commas',
+    schema: '“viewport” for what the open tab shows, “selection” for what is selected there, “board” for the whole saved board when no tab is open, a frame (its name, label code or id), or ids and label codes of frames and cards separated by commas.',
   },
   labels: { type: 'boolean', what: 'true or false', schema: 'Whether to draw each frame’s and card’s label code on the picture. True when not given.' },
   width: {
@@ -321,7 +321,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'read_picture',
-    lead: 'Gives a picture of a board as an image: the current view, the selection, a frame, or a set of frames and cards, drawn now by the open Yuriful tab, with each label code drawn on it and listed. When no tab has the board open, a frame’s picture comes from the one saved with the board, with how old it is.',
+    lead: 'Draws a picture with label codes and a legend. The current view and selection need an open tab. With no tab open, Yuriful draws frames, cards or the whole board from the saved board. When Yuriful is offline, only saved frame pictures are available.',
     args: ['target'],
     optional: ['board', 'labels', 'width'],
     readOnly: true,
@@ -377,7 +377,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'preview_board',
-    lead: `Render a draft outline and optional style as an image without saving. Inspect what draws the eye first, then check text, contrast, spacing, image placement and captions. Revise and preview again if needed. Text layout is approximate. Pictures come from ${localOutline}. For a saved board use read_picture.`,
+    lead: `Render a draft outline and optional style as an image without saving. Needs Yuriful running on the folder. Inspect what draws the eye first, then check text, contrast, spacing, image placement and captions. Revise and preview again if needed. Pictures come from ${localOutline}. For a saved board use read_picture.`,
     args: ['outline'],
     optional: ['style'],
     readOnly: true,
@@ -565,7 +565,7 @@ export function remoteTools(mac = false): Tool[] {
       if (mac) fields.images = { type: 'array', items: { type: 'string' }, description: 'Absolute Mac image paths in order. Use mac-1, mac-2, etc. in the outline. Up to 32 MB total.' }
     }
     if (tool.name === 'claim_images') {
-      tool.description = tool.description.replace(localClaim, 'Each comes with its board, item and asset. Videos include poster and keyframe images. For pictures use read_picture with the board open.')
+      tool.description = tool.description.replace(localClaim, 'Each comes with its board, item and asset. Videos include poster and keyframe images. For pictures use read_picture.')
     }
     if (tool.name === 'capture') {
       if (mac) {
