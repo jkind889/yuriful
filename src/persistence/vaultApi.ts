@@ -69,6 +69,8 @@ export interface BoardRow {
   state: 'ok' | 'newer' | 'unreadable' | 'busy'
   /** P11: how many proposals of this board still have an undecided item (0 for none). */
   pending: number
+  /** True only on an agent-created board whose owner enabled direct agent edits. */
+  directEdits?: boolean
 }
 
 /** A board in this computer's bin (step 3b). `bin` is the bin file's name. */
@@ -124,7 +126,7 @@ export type LoadAnswer =
   /** Another program held the board file for the whole wait, so it could not be read (rule 24). */
   | { state: 'busy'; device: string; file: string }
   /** `text` is the board file as it is on disk; `images` pairs each image the board names with its file in `assets/`, or null when it has none. */
-  | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]> }
+  | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]>; directEdits?: boolean }
 
 /** One line of this computer's history of a board (rules 20 to 23), with its operations in full. On disk they are in the small form. */
 export interface HistoryLine {
@@ -196,7 +198,19 @@ export type ActionAnswer =
 export interface ActionRequest {
   id: string | null
   title?: string
+  /** Optional agent session run id for agent-initiated renames. */
+  run?: string
 }
+
+/** Body of `POST /api/boards/<file>/direct-edits`. */
+export interface DirectEditsRequest {
+  id: string | null
+  enabled: boolean
+}
+
+export type DirectEditsAnswer =
+  | { ok: true; directEdits: boolean }
+  | Exclude<ActionAnswer, { ok: true }>
 
 /**
  * Rule W2: what stopped a write, told apart by the code the system gave: `permission` for `EACCES`,
@@ -286,6 +300,8 @@ export interface LiveContext {
   canvasSize: { width: number; height: number }
   /** The tab's window has the focus and the page is shown. */
   active: boolean
+  /** True while the tab has unsaved edits, a save in flight, or an open gesture/text/crop/field edit. */
+  busy?: boolean
   /** When the tab took this, milliseconds since the epoch. */
   at: number
 }
@@ -323,6 +339,17 @@ export type LiveNoteMessage =
   | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
   | { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }
 
+/** Sent to open tabs when an agent or another view changes a board directly (direct edits, rename, or toggle). */
+export interface LiveBoardMessage {
+  type: 'board-changed'
+  boardId: string
+  boardFile: string
+  rev?: string
+  title?: string
+  directEdits?: boolean
+  agent?: string
+}
+
 export type LiveServerMessage =
   | { type: 'agents'; agents: Array<{ id: string; name: string }> }
   | { type: 'pulse'; agent: string; what: 'context' | 'picture'; at: number }
@@ -330,6 +357,7 @@ export type LiveServerMessage =
   | { type: 'requests'; boardFile: string }
   | { type: 'inbox' }
   | { type: 'proposals'; boardFile: string }
+  | LiveBoardMessage
   | LiveNoteMessage
 
 // ---- Notes (Slice 5 plan, N12 and N13, T1 and T5 to T10) -----------------------------------------
