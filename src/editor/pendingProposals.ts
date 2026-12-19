@@ -62,7 +62,7 @@ export interface AcceptPlan {
 
 /** What the editor gives the proposals of its board. */
 export interface PendingHost {
-  fonts?: ImportedFonts
+  fonts?: Pick<ImportedFonts, 'load' | 'ready' | 'refresh' | 'snapshot'>
   api: ProposalsApi
   /** The note routes, to read a note a proposal names that the board does not show (T42). */
   notes: NoteApi | null
@@ -97,6 +97,11 @@ interface Kept {
   dropped: boolean
 }
 
+function libraryFontOf(item: ProposalItem): `font-${string}` | null {
+  const font = item.kind === 'style' ? item.style.font : item.kind === 'add-text' ? item.font : undefined
+  return isLibraryFontId(font) ? font : null
+}
+
 /** A note a proposal's row needs for its words or its size. */
 function notesOf(item: ProposalItem, board: BoardState): string[] {
   if (item.kind === 'add-text' && item.note !== undefined) return [item.note]
@@ -121,6 +126,10 @@ export class PendingProposals {
   private readonly reading = new Map<string, Promise<void>>()
   /** Words of notes read here: null for one that could not be read (T42). */
   private readonly read = new Map<string, string | null>()
+  /** Per-note generation counter bumped on every live note change so stale reads cannot overwrite fresh state. */
+  private readonly noteGen = new Map<string, number>()
+  /** True when the latest vault font catalog check failed, so cached entries cannot authorize Accept. */
+  private fontCatalogStale = false
   /** Changes to anything but the board: a list answered, a decision, an image or a note in. */
   private version = 0
   private shownKey: unknown[] | null = null
@@ -142,6 +151,19 @@ export class PendingProposals {
   /** T30: the live link said a board's proposals changed; asks when it is this board's. */
   changedFor(boardFile: string) {
     if (boardFile === this.host.boardFile()) this.ask()
+  }
+
+  /** A note file changed, was deleted or was renamed on disk; drop any cached or in-flight copy and re-read it. */
+  noteChanged(file: string) {
+    if (this.disposed) return
+    this.noteGen.set(file, (this.noteGen.get(file) ?? 0) + 1)
+    const had = this.read.delete(file)
+    const inflight = this.reading.delete(file)
+    if (had || inflight) {
+      this.version++
+      this.readNotes()
+      this.refresh()
+    }
   }
 
   /** T30: asks for the board's proposals; the last asked wins, and a failure keeps what the tab had. */
@@ -276,7 +298,7 @@ export class PendingProposals {
     return { proposal: p, rows }
   }
 
-  // ---- images and notes the proposals need -------------------------------------------------------
+  // ---- fonts, images and notes the proposals need ------------------------------------------------
 
   /** Resolve the preview with the actual face, including fonts imported by another tab. */
   private fetchFonts() {
@@ -284,7 +306,9 @@ export class PendingProposals {
     if (!fonts) return
     const ids = new Set<`font-${string}`>()
     for (const p of this.served) for (const item of p.items) {
-      if (!item.outcome && item.kind === 'style' && isLibraryFontId(item.style.font) && !fonts.ready(item.style.font)) ids.add(item.style.font)
+      if (item.outcome) continue
+      const id = libraryFontOf(item)
+      if (id && !fonts.ready(id)) ids.add(id)
     }
     if (!ids.size) return
     if ([...ids].some(id => !fonts.snapshot().some(entry => entry.id === id))) void fonts.refresh().catch(() => {})
@@ -331,6 +355,7 @@ export class PendingProposals {
         if (item.outcome) continue
         for (const file of notesOf(item, board)) {
           if (this.host.noteWords(file) !== undefined || this.read.has(file) || this.reading.has(file)) continue
+          const gen = this.noteGen.get(file) ?? 0
           const job = (async () => {
             let words: string | null
             try {
@@ -339,9 +364,9 @@ export class PendingProposals {
             } catch {
               words = null
             }
-            this.read.set(file, words)
+            if (!this.disposed && (this.noteGen.get(file) ?? 0) === gen) this.read.set(file, words)
           })().then(() => {
-            this.reading.delete(file)
+            if (this.reading.get(file) === job) this.reading.delete(file)
             if (this.disposed) return
             this.version++
             this.refresh()
@@ -352,28 +377,80 @@ export class PendingProposals {
     }
   }
 
-  /** T39, T42: waits for the images and notes the proposal `id` needs. */
+  private fontAvailable(id: `font-${string}`): boolean {
+    const fonts = this.host.fonts
+    return !!fonts && !this.fontCatalogStale && fonts.ready(id) && fonts.snapshot().some(entry => entry.id === id)
+  }
+
+  /** T39, T42: waits for the fonts, images and notes the proposal `id` needs, rechecking live files. */
   async settled(id: string): Promise<void> {
     const p = this.served.find((x) => x.id === id)
     if (!p) return
-    this.readNotes()
     const { board } = this.host.board()
+    const fonts = this.host.fonts
+    const fontIds = new Set<`font-${string}`>()
+    const noteFiles = new Set<string>()
     const jobs: Array<Promise<void>> = []
     for (const item of p.items) {
       if (item.outcome) continue
-      if (item.kind === 'style' && isLibraryFontId(item.style.font) && this.host.fonts) {
-        jobs.push(this.host.fonts.load(item.style.font).catch(() => {}))
-      }
+      const font = libraryFontOf(item)
+      if (font) fontIds.add(font)
       if (item.kind === 'add-image') {
         const job = this.fetching.get(item.asset)
         if (job) jobs.push(job)
       }
-      for (const file of notesOf(item, board)) {
-        const job = this.reading.get(file)
-        if (job) jobs.push(job)
+      for (const file of notesOf(item, board)) noteFiles.add(file)
+    }
+    if (fontIds.size > 0 && fonts) {
+      jobs.push((async () => {
+        try {
+          await fonts.refresh()
+          this.fontCatalogStale = false
+        } catch {
+          this.fontCatalogStale = true
+          return
+        }
+        if (this.disposed) return
+        const present = new Set(fonts.snapshot().map(entry => entry.id))
+        await Promise.all([...fontIds].filter(fid => present.has(fid)).map(fid => fonts.load(fid).catch(() => {})))
+      })())
+    }
+    const api = this.host.notes
+    if (api && noteFiles.size > 0) {
+      for (const file of noteFiles) {
+        if (this.host.noteWords(file) !== undefined) continue
+        // Always perform a fresh read that starts after any prior live noteChanged event.
+        const freshRead = async () => {
+          for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
+            const gen = this.noteGen.get(file) ?? 0
+            let words: string | null
+            try {
+              const answer = await api.read(file)
+              words = answer.ok ? answer.content : null
+            } catch {
+              words = null
+            }
+            if (this.disposed) return
+            if ((this.noteGen.get(file) ?? 0) === gen) {
+              this.read.set(file, words)
+              return
+            }
+          }
+        }
+        const job = freshRead().finally(() => {
+          if (this.reading.get(file) === job) this.reading.delete(file)
+        })
+        this.reading.set(file, job)
+        jobs.push(job)
       }
     }
-    if (jobs.length > 0) await Promise.all(jobs)
+    if (jobs.length > 0) {
+      await Promise.all(jobs)
+      if (!this.disposed) {
+        this.version++
+        this.refresh()
+      }
+    }
   }
 
   // ---- deciding ----------------------------------------------------------------------------------
@@ -404,20 +481,31 @@ export class PendingProposals {
     const { open, notApplied } = this.asked_(p, rows)
     const imageFiles = this.host.imageFiles()
     const wanted: number[] = []
-    const gone = new Set<number>()
-    for (const item of p.items) if (!item.outcome && item.kind === 'add-image' && !this.host.hasImage(item.asset)) gone.add(item.n)
+    // Check dependencies too: accepting another row must never pull in an out-of-date or unavailable addition.
+    const statuses = new Map<number, ItemStatus>()
+    const unavailable = new Map<number, string>()
+    for (const item of p.items) {
+      if (item.outcome) continue
+      const st = statusOf(item, p, board, this.noteWords, imageFiles)
+      statuses.set(item.n, st)
+      if (st.state === 'out-of-date') {
+        unavailable.set(item.n, st.why)
+        continue
+      }
+      const font = libraryFontOf(item)
+      if (font && !this.fontAvailable(font)) unavailable.set(item.n, 'The proposed font is unavailable.')
+      if (item.kind === 'add-image' && !this.host.hasImage(item.asset)) unavailable.set(item.n, IMAGE_GONE)
+    }
     for (const item of open) {
-      const status = statusOf(item, p, board, this.noteWords, imageFiles)
+      const status = statuses.get(item.n) ?? statusOf(item, p, board, this.noteWords, imageFiles)
       if (status.state === 'out-of-date') notApplied.push({ n: item.n, why: status.why })
       else if (status.state !== 'pending') notApplied.push({ n: item.n, why: alreadyDecided(item.n) })
-      else if (item.kind === 'style' && isLibraryFontId(item.style.font) && !this.host.fonts?.ready(item.style.font)) {
-        notApplied.push({ n: item.n, why: 'The proposed font is unavailable.' })
-      } else if (gone.has(item.n)) notApplied.push({ n: item.n, why: IMAGE_GONE })
+      else if (unavailable.has(item.n)) notApplied.push({ n: item.n, why: unavailable.get(item.n)! })
       else wanted.push(item.n)
     }
     if (wanted.length === 0) return { result: null, notApplied: sorted(notApplied), deleting: false }
-    // A picture that cannot be put on the board is treated as one not added, so what depends on it falls back (A9, A26).
-    const usable: Proposal = gone.size === 0 ? p : { ...p, items: p.items.map((i) => (gone.has(i.n) ? { ...i, outcome: { state: 'rejected' as const, at: 0 } } : i)) }
+    // Treat an unavailable addition as absent for this plan only, so its dependants fall back (A9, A26).
+    const usable: Proposal = unavailable.size === 0 ? p : { ...p, items: p.items.map((i) => (unavailable.has(i.n) ? { ...i, outcome: { state: 'rejected' as const, at: 0 } } : i)) }
     const result = acceptRows(board, usable, wanted, this.host.sizer, newId, this.noteWords)
     if (result.applied.length > 0 && writeBoardFile(result.board, { id: 'check', savedBy: '' }) === null) {
       // T12: a result the loader would refuse is reported and not committed.

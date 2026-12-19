@@ -62,20 +62,23 @@ export function parseStyle(raw: unknown, target: StyleTarget, snapshot = false):
   return out
 }
 
+const FONT_CONFLICT = 'That font would remove inline formatting from the linked note. Choose another font.'
+
+export function noteFileFontProblem(words: string, font: FontId, previous?: FontId): string | null {
+  if (!words.includes('data-font')) return null
+  const note = readNoteMarkdown(words)
+  return valuesEqual(noteDocToBlocks(note, previous), noteDocToBlocks(note, font)) ? null : FONT_CONFLICT
+}
+
 /** Matching inline faces disappear when the editor normalizes a box font. Never let
  * that rewrite shared Markdown, including edits not yet reflected in the saved card. */
 export function noteFontProblem(rec: FrameRecord | TextRecord, patch: StylePatch, read: (file: string) => string | null): string | null {
   if (!('type' in rec) || !rec.noteFile || !patch.font || patch.font === (rec.font ?? DEFAULT_FONT)) return null
   const words = read(rec.noteFile)
   if (words === null) return 'The linked note is unavailable. Its font cannot be changed.'
-  const conflict = 'That font would remove inline formatting from the linked note. Choose another font.'
   const runs = blocksOfText(rec)
-  if (!valuesEqual(blocksToNoteDoc(runs, rec.font), blocksToNoteDoc(runs, patch.font))) return conflict
-  if (words.includes('data-font')) {
-    const note = readNoteMarkdown(words)
-    if (!valuesEqual(noteDocToBlocks(note, rec.font), noteDocToBlocks(note, patch.font))) return conflict
-  }
-  return null
+  if (!valuesEqual(blocksToNoteDoc(runs, rec.font), blocksToNoteDoc(runs, patch.font))) return FONT_CONFLICT
+  return noteFileFontProblem(words, patch.font, rec.font)
 }
 
 /** Font metrics and paper padding can reflow neighboring cards on the next open. */

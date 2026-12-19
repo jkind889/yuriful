@@ -7194,6 +7194,11 @@ export class Editor {
       return
     }
     const heard = this.notes?.heard(message)
+    if (message.type === 'note-changed' || message.type === 'note-deleted') this.pending?.noteChanged(message.path)
+    else if (message.type === 'note-renamed') {
+      this.pending?.noteChanged(message.from)
+      this.pending?.noteChanged(message.to)
+    }
     if (heard?.renamed) void this.followNoteRename(heard.renamed.from, heard.renamed.to, heard.renamed.updatedBoards)
   }
 

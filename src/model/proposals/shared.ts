@@ -5,6 +5,7 @@ import { blocksOfText, blocksToMarkdown } from '../reading/blocksToMarkdown.ts'
 import { frameNameOf } from '../reading/boardToMarkdown.ts'
 import { captionPlacement } from '../captions.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
+import { paperPad } from '../paper.ts'
 import { lcsStringMatches } from '../notes/noteMerge.ts'
 import { STAND_IN_IMAGE } from '../sizes.ts'
 import { plainTextOf, withBlocks } from '../textDoc.ts'
@@ -186,6 +187,14 @@ export const shownWidthOf = (rec: MediaRecord): number => ((rec.type === 'image'
 
 /** The font size of a new text and a new caption at 100% zoom (`Editor.newTextFontSize`). */
 export const NEW_TEXT_FONT_SIZE = 24
+
+/** Draft validation and placement use the same minimum wrap width, including any paper. */
+export function newTextSize(item: Pick<AddTextItem, 'fontSize' | 'surface' | 'background'>) {
+  const fontSize = item.fontSize ?? NEW_TEXT_FONT_SIZE
+  const surface = item.surface === 'bare' || item.background === 'transparent' ? undefined : 'card' as const
+  const padding = 2 * paperPad({ fontSize, surface }).x
+  return { fontSize, surface, padding, minWidth: fontSize + padding }
+}
 
 /** A new caption of an image, as `Editor.editCaption` makes one: below it, the image's width, no paper; `words` are Markdown (A5). */
 export function newCaption(id: string, image: MediaRecord, imageBounds: Rect, words: string, frames: readonly Pick<FrameRecord, 'id'>[]): TextRecord {

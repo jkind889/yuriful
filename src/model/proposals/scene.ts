@@ -493,11 +493,12 @@ export class Scene {
 
   // ---- operations: each returns null when done, or why it could not be ----------------------------
 
-  addText(rec: TextRecord, height: number, placedIn: string | undefined): string | null {
+  /** Absolute canvas coordinates (null) keep the card loose even over a frame. */
+  addText(rec: TextRecord, height: number, placedIn: string | undefined | null): string | null {
     if (this.taken(rec.id)) return 'It is already on the board.'
     const draft = this.withOwner(copyJson(rec), undefined)
     this.heights.set(draft.id, height)
-    const owned = this.withOwner(draft, this.ownerFor(undefined, this.boxOf(draft), placedIn))
+    const owned = placedIn === null ? draft : this.withOwner(draft, this.ownerFor(undefined, this.boxOf(draft), placedIn))
     // The initial height was measured as a loose card. Its width can stay the same even when wrapping changes.
     if (this.arranges(owned.frameId)) this.setHeight(owned)
     this.objects.push(owned)

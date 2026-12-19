@@ -12,6 +12,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ItemStatus, Proposal, ProposalItem, ResolvedItem } from '../model/proposals/index.ts'
+import type { TextRecord } from '../model/types.ts'
 import type { Rect } from '../model/viewport.ts'
 import { wireCurve } from '../model/wires.ts'
 import { framesAfter, PendingLayer, rowBox } from './pendingLayer.ts'
@@ -76,6 +77,51 @@ function wireEnds(): { from: { x: number; y: number }; to: { x: number; y: numbe
 }
 
 const wireRow = { n: 9, resolved: WIRE, item: { kind: 'add-wire' as const, from: 'f-notes', to: 'f-sleeves' } }
+
+describe('pending additions', () => {
+  it('tints the frame behind its label and clears the tint when the same row changes', () => {
+    const frame = (fill?: string) => {
+      const record = { id: 'f', name: 'After rain', left: 40, top: 60, width: 420, height: 320, fill }
+      draw([proposalOf([{ n: 1, item: { kind: 'add-frame' }, resolved: { n: 1, kind: 'add-frame', record, box: SLEEVES } }])])
+      return host.querySelector<HTMLElement>('.pending-ghost.pending-frame')!
+    }
+    const el = frame('#102030')
+    expect(el.textContent).toBe('After rain')
+    expect(el.querySelector('span')!.style.backgroundColor).toBe('var(--surface)')
+    expect(el.style.backgroundColor).toMatch(/^rgba\(16, 32, 48, 0\.\d+\)$/)
+    expect(frame('transparent')).toBe(el)
+    expect(el.style.backgroundColor).toBe('transparent')
+    expect(frame().style.backgroundColor).toBe('')
+  })
+
+  it('draws resolved type at the row scale and zoom, then resets the reused card to paper or bare text', () => {
+    const card = (style: Partial<TextRecord>) => {
+      const record: TextRecord = { id: 't', type: 'text', text: 'After rain', width: 300, angle: 0, left: 10, top: 20, fontSize: 18, ...style }
+      const resolved = { n: 1, kind: 'add-text' as const, record, box: rect(10, 20, 300, 110) }
+      draw([proposalOf([{ n: 1, item: { kind: 'add-text' }, resolved }])], [2, 0, 0, 2, 0, 0])
+      return host.querySelector<HTMLElement>('.pending-ghost.pending-card')!
+    }
+    const font = `font-${'a'.repeat(64)}` as const
+    const el = card({ font, fontSize: 32, scale: 0.75, color: '#fedcba', align: 'right', captionBackground: '#102030' })
+    expect(el.style.fontFamily).toContain(font)
+    expect(el.style.fontSize).toBe('48px')
+    expect(el.style.color).toBe('rgb(254, 220, 186)')
+    expect(el.style.textAlign).toBe('right')
+    expect(el.style.backgroundColor).toBe('rgb(16, 32, 48)')
+    expect(el.style.padding).toBe('0px')
+    expect(card({ surface: 'card', color: '#ffffff', font: 'serif' })).toBe(el)
+    expect(el.style.fontFamily).toContain('Georgia')
+    expect(el.style.backgroundColor).toContain('--paper-fill-dark')
+    expect(el.style.padding).toBe('')
+    expect(card({ surface: 'card' }).style.backgroundColor).toBe('var(--paper-fill)')
+    expect(card({})).toBe(el)
+    expect(el.style.backgroundColor).toBe('transparent')
+    expect(el.style.fontFamily).toContain('system-ui')
+    expect(el.style.fontSize).toBe('36px')
+    expect(el.style.color).toBe('rgb(29, 34, 48)')
+    expect(el.style.textAlign).toBe('left')
+  })
+})
 
 describe('W1: an end of a proposed wire follows its own proposal', () => {
   it('W1: a frame the same proposal moves is wired at its moved box, also when the move comes after the wire', () => {

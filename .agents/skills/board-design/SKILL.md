@@ -58,6 +58,14 @@ Use `style` to realize the composition. With no positions, frames line up horizo
 - Within a frame, `cards` follows outline order. Use {} to skip a type override. An image and caption share one entry. Its type settings apply to the caption. A text card shares one base style across its heading and body, so separate them when their roles need different treatments.
 - For precise placement set `freeform` to true, omit the layout line and give every card a frame-relative `left`, `top` and `width`. Allow for image height (placed width × source height ÷ source width), captions and text wrapping. Freeform positions stay fixed as text grows. Prefer automatic layout for changing notes.
 
+## Add to an existing board
+
+In `preview_proposal`, `propose_changes` and `follow_up`, put styling directly on each addition. For a title on a dark ground, try `{"kind":"add-frame","name":"cover","title":"Cover","left":1200,"top":80,"width":720,"height":360,"fill":"#132955"}` followed by `{"kind":"add-text","words":"First pressing","place":{"in":"#cover"},"left":32,"top":48,"width":656,"font":"serif","fontSize":64,"color":"#ffebbf","align":"center","background":"transparent"}`.
+
+- Give `left` and `top` together. Omit `place` for absolute canvas coordinates. For text inside a freeform frame, use `"place":{"in":frame}` and measure from its top-left corner.
+- For an automatic frame, set `layout` to `column`, `grid`, `masonry` or `rows` on `add-frame` and leave card positions to the frame. Only masonry accepts `columns` (1 to 8). Set `fill` to #rrggbb or `transparent`.
+- On `add-text`, use Markdown `words` or a `note` file. Choose a built-in font or an ID from `list_fonts`, a size from 6 to 400 and left, center or right alignment. Set `surface` to `card` for margins or `bare` for type set flush. Use a hex `background` for a color block or `transparent` to show the frame.
+
 ## Restyle an existing board
 
 Read the board and identify the text, caption or frame you want. Keep its ID and use a `style` row in `propose_changes` or `follow_up`. For example, `{"kind":"style","item":"GQ","style":{"font":"serif","fontSize":48,"color":"#142b66","align":"center","background":"transparent"}}` changes the box without rewriting its words. Use a caption's own ID. Choose a built-in font or a vault ID from `list_fonts`. Inline font choices survive. A standalone box can set `surface` to `card` or `bare`. Transparent backgrounds remove paper. Use `default` to clear only a custom background.

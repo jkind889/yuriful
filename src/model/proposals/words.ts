@@ -5,7 +5,7 @@
  */
 import { escapeWords } from '../reading/blocksToMarkdown.ts'
 import { anchorId } from '../vaultNames.ts'
-import type { Place, Proposal, ProposalItem } from './types.ts'
+import type { AddFrameItem, AddTextItem, Place, Proposal, ProposalItem } from './types.ts'
 
 /** How a sentence writes a `#name` of its own proposal: as written, for the agent (T56). */
 const asWritten = (ref: string): string => ref
@@ -34,6 +34,27 @@ function placeWords(item: ProposalItem, place: Place | undefined, hash: Hash): s
   return ` beside ${nameIn(item, place.beside, hash)}`
 }
 
+function additionWords(item: AddFrameItem | AddTextItem, hash: Hash): string {
+  const at = item.left !== undefined && item.top !== undefined ? ` at (${item.left}, ${item.top})` : ''
+  const where = at && !item.place ? at : at + placeWords(item, item.place, hash)
+  const details: string[] = []
+  if (item.kind === 'add-frame') {
+    if (item.layout) details.push(`${item.layout} layout`)
+    if (item.columns) details.push(`${item.columns} ${item.columns === 1 ? 'column' : 'columns'}`)
+    if (item.fill) details.push(`${item.fill} fill`)
+    return `adds the frame “${escapeWords(item.title)}”${where}${details.length ? ', ' + details.join(', ') : ''}`
+  }
+  if (item.width) details.push(`${item.width} wide`)
+  if (item.font) details.push(`font ${escapeWords(item.fontName ?? item.font)}`)
+  if (item.fontSize) details.push(`size ${item.fontSize}`)
+  if (item.color) details.push(`color ${item.color}`)
+  if (item.align) details.push(`align ${item.align}`)
+  if (item.background) details.push(`${item.background} background`)
+  if (item.surface) details.push(item.surface === 'bare' ? 'bare text' : 'on a card')
+  const what = item.note === undefined ? 'a text' : `a card of notes/${at || details.length ? escapeWords(item.note) : item.note}`
+  return `adds ${what}${where}${details.length ? ', ' + details.join(', ') : ''}`
+}
+
 /**
  * One line saying what an item does. `hash` writes a `#name` of the item's own proposal: as written by
  * default (what an agent reads, T56); the panel passes `changeRefs(proposal)` (T67).
@@ -43,11 +64,10 @@ export function itemWords(item: ProposalItem, hash: Hash = asWritten): string {
   const place = (p: Place | undefined) => placeWords(item, p, hash)
   switch (item.kind) {
     case 'add-text':
-      return item.note !== undefined ? `adds a card of notes/${item.note}${place(item.place)}` : `adds a text${place(item.place)}`
+    case 'add-frame':
+      return additionWords(item, hash)
     case 'add-image':
       return `adds an image${item.caption !== undefined ? ' with a caption' : ''}${place(item.place)}`
-    case 'add-frame':
-      return `adds the frame “${escapeWords(item.title)}”${place(item.place)}`
     case 'add-wire':
       return `joins ${name(item.from)} to ${name(item.to)} with a wire${item.arrow ? ' that ends in an arrow' : ''}`
     case 'move':

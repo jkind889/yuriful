@@ -1,4 +1,4 @@
-import { noteFontProblem, styleOf, targetOf } from './style.ts'
+import { noteFileFontProblem, noteFontProblem, styleOf, targetOf } from './style.ts'
 import { valuesEqual } from '../doc.ts'
 import type { BoardState } from '../ops.ts'
 import { cardOfNote } from '../notes/index.ts'
@@ -139,6 +139,10 @@ export function statusOf(
     case 'add-frame': {
       // N4: a board shows a note on one card at most.
       if (item.kind === 'add-text' && item.note !== undefined && cardOfNote(board.objects, item.note)) return outOfDate(`${item.note} was added to this board since.`)
+      if (item.kind === 'add-text' && item.note && item.font) {
+        const problem = noteFileFontProblem(safeNoteWords(noteWords, item.note) ?? '', item.font)
+        if (problem) return outOfDate(problem)
+      }
       if (!item.place) return { state: 'pending' }
       const st = refState(placeTarget(item.place).ref, item, proposal, board, imageFiles)
       if (st.kind === 'gone') return { state: 'pending', note: fallbackNote(st.name) }

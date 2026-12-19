@@ -1,7 +1,7 @@
-import { noteFontProblem, parseStyle, styleOf, targetOf } from './style.ts'
+import { noteFileFontProblem, noteFontProblem, parseStyle, styleOf, targetOf } from './style.ts'
 import { isLibraryFontId } from '../fontLibrary.ts'
 import { isCaptureId } from '../inboxPlacement.ts'
-import { MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFrameName, parseObject, roundPositive, valuesEqual } from '../doc.ts'
+import { MAX_FONT_SIZE, MIN_FONT_SIZE, frameFill, isFrameLayout, isLayoutColumns, normalizeFrameName, parseObject, roundPositive, valuesEqual } from '../doc.ts'
 import { arrangedLayout } from '../frameLayout.ts'
 import { MIN_FRAME_SIZE } from '../frames.ts'
 import { paperPad } from '../paper.ts'
@@ -12,7 +12,8 @@ import { MAX_TEXT_LENGTH, isBlankTextDoc, isValidNoteFile, strictContentOfBlocks
 import type { BoardDoc, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
 import { cardOfNote } from '../notes/index.ts'
 import { foldCase } from '../vaultNames.ts'
-import { copyJson, isFrameRecord, markdownOfText, nameOf, placeTarget, positionSawOf, shownWidthOf, wordsBlocks } from './shared.ts'
+import { copyJson, isAddition, isFrameRecord, markdownOfText, nameOf, newTextSize, placeTarget, positionSawOf, shownWidthOf, wordsBlocks } from './shared.ts'
+import type { Addition } from './shared.ts'
 import type {
   AddFrameItem,
   AddImageItem,
@@ -57,6 +58,7 @@ export type ReadDraftResult = { ok: true; items: ProposalItem[] } | { ok: false;
 export const MAX_PROPOSAL_ITEMS = 100
 /** The longest side, in board units, a proposal may ask for (a frame's size, a resize to a width). */
 export const MAX_PROPOSED_SIDE = 1_000_000
+const MAX_COORD = 1_000_000
 const MIN_TIMES = 0.1
 const MAX_TIMES = 10
 const MAX_REASON = 200
@@ -64,10 +66,14 @@ const MAX_REASON = 200
 const KINDS = ['add-text', 'add-image', 'add-frame', 'add-wire', 'move', 'resize', 'style', 'words', 'delete', 'caption'] as const
 type Kind = (typeof KINDS)[number]
 
+const TEXT_STYLE_FIELDS = ['font', 'fontSize', 'color', 'align', 'background', 'surface']
+const TEXT_FIELDS = ['words', 'note', 'place', 'name', 'left', 'top', 'width', ...TEXT_STYLE_FIELDS]
+const FRAME_FIELDS = ['title', 'width', 'height', 'place', 'name', 'left', 'top', 'fill', 'layout', 'columns']
+
 const DRAFT_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
-  'add-text': ['kind', 'words', 'note', 'place', 'name'],
+  'add-text': ['kind', ...TEXT_FIELDS],
   'add-image': ['kind', 'file', 'caption', 'place', 'name'],
-  'add-frame': ['kind', 'title', 'width', 'height', 'place', 'name'],
+  'add-frame': ['kind', ...FRAME_FIELDS],
   'add-wire': ['kind', 'from', 'to', 'arrow'],
   move: ['kind', 'items', 'place'],
   resize: ['kind', 'item', 'times', 'width'],
@@ -78,9 +84,9 @@ const DRAFT_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
 }
 
 const STORED_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
-  'add-text': ['words', 'note', 'place', 'name'],
+  'add-text': [...TEXT_FIELDS, 'fontName'],
   'add-image': ['asset', 'sourceWidth', 'sourceHeight', 'caption', 'place', 'name'],
-  'add-frame': ['title', 'width', 'height', 'place', 'name'],
+  'add-frame': FRAME_FIELDS,
   'add-wire': ['from', 'to', 'arrow'],
   move: ['items', 'place', 'saw'],
   resize: ['item', 'times', 'width', 'saw'],
@@ -136,7 +142,9 @@ interface DraftState {
   ctx: DraftContext
   items: ReadingItem[]
   /** Each `name` given by an earlier change, with its kind and where it goes. */
-  names: Map<string, { kind: 'add-text' | 'add-image' | 'add-frame'; place?: Place }>
+  names: Map<string, Addition>
+  /** Existing card id -> frame id (or undefined for canvas) after an earlier `move` in this proposal. */
+  moved: Map<string, string | undefined>
   /** Wires proposed so far, as `from\u0000to`. */
   wires: Set<string>
   /** N4: the notes earlier changes add, case folded, with the number of the change that adds each. */
@@ -256,25 +264,91 @@ function readFrameRef(r: Reading, v: unknown, field: string): Ref {
   return ref
 }
 
-/**
- * Whether an earlier addition goes into the existing frame `frameId` (T5, A19): placed in it, or, when the frame
- * keeps its contents arranged, below or beside one of its cards (or an addition that goes into it), since such a
- * card joins the frame next after that card.
- */
-function addedInto(r: Reading, named: { kind: string; place?: Place }, frameId: string, seen = new Set<string>()): boolean {
-  if (named.kind === 'add-frame' || !named.place) return false
-  const p = named.place
-  if ('in' in p) return p.in === frameId
-  if (!arrangedLayout(r.state.ctx.board.frames.find((f) => f.id === frameId)?.layout)) return false
-  const ref = 'below' in p ? p.below : p.beside
-  if (ref.startsWith('#')) {
-    const next = r.state.names.get(ref.slice(1))
-    if (!next || seen.has(ref)) return false
-    seen.add(ref)
-    return addedInto(r, next, frameId, seen)
+/** A19: below/beside inherits only an arranged owner. Every #ref points backwards.
+ * Stored proposals know their own frames, but have no snapshot of the existing board. */
+function placementFrame(
+  place: Place,
+  names: DraftState['names'],
+  board?: BoardDoc,
+  moved?: ReadonlyMap<string, string | undefined>,
+): { id: string; arranged: boolean } | undefined {
+  const frame = (id: string) => {
+    const named = id.startsWith('#') ? names.get(id.slice(1)) : undefined
+    const layout = named?.kind === 'add-frame' ? named.layout : board?.frames.find(f => f.id === id)?.layout
+    return { id, arranged: !!arrangedLayout(layout) }
   }
-  const rec = r.state.ctx.board.objects.find((o) => o.id === ref)
-  return rec !== undefined && rec.frameId === frameId
+  if ('in' in place) return frame(place.in)
+  const ref = placeTarget(place).ref
+  if (ref.startsWith('#')) {
+    const named = names.get(ref.slice(1))
+    if (!named || named.kind === 'add-frame') return undefined
+    const owner = moved?.has(ref) ? moved.get(ref) : named.place ? placementFrame(named.place, names, board, moved)?.id : undefined
+    const parent = owner === undefined ? undefined : frame(owner)
+    return parent?.arranged ? parent : undefined
+  }
+  const owner = moved?.has(ref) ? moved.get(ref) : board?.objects.find(o => o.id === ref)?.frameId
+  const parent = owner === undefined ? undefined : frame(owner)
+  return parent?.arranged ? parent : undefined
+}
+
+function readCoordinates(raw: Rec) {
+  const { left, top } = raw
+  if (left === undefined && top === undefined) return {}
+  if (!isNum(left) || !isNum(top) || Math.abs(left) > MAX_COORD || Math.abs(top) > MAX_COORD) {
+    return refuse(`Give both “left” and “top” as numbers from -${MAX_COORD} to ${MAX_COORD}.`)
+  }
+  return { left, top }
+}
+
+/** Shared by the draft and stored readers. parseProposal catches a refusal as an unreadable file. */
+function frameOptions(raw: Rec) {
+  const coords = readCoordinates(raw)
+  if (coords.left !== undefined && has(raw, 'place')) refuse('Cannot give both “place” and “left”/“top”.')
+  const fill = frameFill(raw.fill)
+  if (has(raw, 'fill') && !fill) refuse('Give the frame a fill using #rrggbb or transparent.')
+  const layout = isFrameLayout(raw.layout) ? arrangedLayout(raw.layout) : undefined
+  if (has(raw, 'layout') && !layout) refuse('“layout” must be column, grid, masonry or rows.')
+  const columns = raw.columns
+  if (columns !== undefined && (layout !== 'masonry' || !isLayoutColumns(columns))) {
+    return refuse('Use “columns” (1 to 8) only when “layout” is masonry.')
+  }
+  return { ...coords, ...(fill && { fill }), ...(layout && { layout }), ...(columns !== undefined && { columns }) }
+}
+
+function checkedFontName(font: unknown, raw: Rec, ctx?: DraftContext): string | undefined {
+  if (!isLibraryFontId(font)) {
+    if (has(raw, 'fontName')) refuse('Only library fonts have a font name.')
+    return undefined
+  }
+  const name = ctx ? ctx.fontName?.(font) : raw.fontName
+  if (!isId(name) || name.length > 255 || /[\p{Cc}\p{Cf}]/u.test(name)) return refuse('That font is unavailable. Choose a font from list_fonts.')
+  return name
+}
+
+function textOptions(
+  raw: Rec,
+  place: Place | undefined,
+  names: DraftState['names'],
+  ctx?: DraftContext,
+  moved?: ReadonlyMap<string, string | undefined>,
+) {
+  const coords = readCoordinates(raw)
+  const width = readSide(raw, 'width')
+  if (place && (coords.left !== undefined || width !== undefined)) {
+    const arranged = placementFrame(place, names, ctx?.board, moved)?.arranged
+    if (coords.left !== undefined && (!('in' in place) || place.after !== undefined || arranged)) {
+      refuse('Use “left” and “top” on the canvas or in a freeform frame without “after”.')
+    }
+    if (arranged && width !== undefined) refuse('Omit “width” when the frame arranges its cards.')
+  }
+  if (raw.surface === 'card' && raw.background === 'transparent') refuse('Use bare text for a transparent background.')
+  const keys = TEXT_STYLE_FIELDS.filter(k => has(raw, k))
+  const style = keys.length ? parseStyle(Object.fromEntries(keys.map(k => [k, raw[k]])), 'text') : {}
+  if (!style || style.background === 'default') return refuse('Check the font, size (6 to 400), alignment, color, background and surface.')
+  const fontName = checkedFontName(style.font, raw, ctx)
+  const { minWidth } = newTextSize(style)
+  if (width !== undefined && width < minWidth) refuse(`“width” must be at least ${minWidth} for this text.`)
+  return { ...coords, ...style, ...(fontName && { fontName }), ...(width !== undefined && { width }) }
 }
 
 /** A place (A2, T5), with every reference resolved to a stored id or kept as `#name`. */
@@ -292,10 +366,8 @@ function readPlace(r: Reading, v: unknown, opts: { frame: boolean }): Place {
     if (!has(v, 'after')) return { in: refId(frame) }
     const after = readRef(r, v.after, 'after')
     const inFrame = 'hash' in after
-      ? 'hash' in frame
-        ? after.kind !== 'add-frame' && after.place !== undefined && 'in' in after.place && after.place.in === frame.hash
-        : addedInto(r, after, frame.rec.id)
-      : !isFrameRecord(after.rec) && !('hash' in frame) && after.rec.frameId === frame.rec.id
+      ? after.kind !== 'add-frame' && (r.state.moved.has(after.hash) ? r.state.moved.get(after.hash) === refId(frame) : after.place !== undefined && placementFrame(after.place, r.state.names, r.state.ctx.board, r.state.moved)?.id === refId(frame))
+      : !isFrameRecord(after.rec) && (r.state.moved.has(after.rec.id) ? r.state.moved.get(after.rec.id) === refId(frame) : !('hash' in frame) && after.rec.frameId === frame.rec.id)
     if (!inFrame) {
       const what = 'hash' in after ? quoted(after.hash) : nameIt(r, after.rec)
       const where = 'hash' in frame ? quoted(frame.hash) : nameIt(r, frame.rec)
@@ -307,12 +379,11 @@ function readPlace(r: Reading, v: unknown, opts: { frame: boolean }): Place {
   return way === 'below' ? { below: refId(ref) } : { beside: refId(ref) }
 }
 
-function readName(r: Reading, raw: Rec, kind: 'add-text' | 'add-image' | 'add-frame', place: Place | undefined): string | undefined {
+function readName(r: Reading, raw: Rec): string | undefined {
   if (!has(raw, 'name')) return undefined
   const name = raw.name
   if (!isName(name)) return refuse('“name” must be 1 to 64 letters, digits, “-” or “_”.')
   if (r.state.names.has(name)) refuse(`the name ${quoted(name)} is used by an earlier change.`)
-  r.state.names.set(name, { kind, ...(place && { place }) })
   return name
 }
 
@@ -325,6 +396,13 @@ function readChange(raw: unknown, n: number, state: DraftState): ProposalItem {
   if (unknown !== undefined) refuse(`${quoted(unknown)} is not a field of ${kind}.`)
   const r: Reading = { state, kind, labels: {} }
   const item = readKind(r, kind, raw, n)
+  if (isAddition(item) && item.name) {
+    state.names.set(item.name, item)
+    if (item.kind !== 'add-frame') {
+      const owner = item.place ? placementFrame(item.place, state.names, state.ctx.board, state.moved)?.id : undefined
+      state.moved.set(`#${item.name}`, owner)
+    }
+  }
   return Object.keys(r.labels).length > 0 ? { ...item, labels: r.labels } : item
 }
 
@@ -343,12 +421,17 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
   switch (kind) {
     case 'add-text': {
       if (has(raw, 'words') === has(raw, 'note')) refuse('an add-text gives either “words” or “note”.')
+      const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
+      const options = textOptions(raw, place, r.state.names, ctx, r.state.moved)
       let body: { words: string } | { note: string }
-      if (has(raw, 'words')) body = { words: ctx.literalCapture ? readString(raw, 'words') : readWords(r, raw, 'words') }
+      if (has(raw, 'words')) body = { words: ctx.literalCapture ? readString(raw, 'words') : readWords(r, raw, 'words', { font: options.font }) }
       else {
         const note = readString(raw, 'note')
         if (!isValidNoteFile(note)) refuse(`${quoted(note)} is not a note file under notes/.`)
-        if (safeNoteWords(ctx, note) === null) refuse(`${note} is missing.`)
+        const fileWords = safeNoteWords(ctx, note)
+        if (fileWords === null) return refuse(`${note} is missing.`)
+        const problem = options.font && noteFileFontProblem(fileWords, options.font)
+        if (problem) refuse(problem)
         // N4: a board shows a note on one card at most.
         if (cardOfNote(board.objects, note)) refuse(`${note} is already on this board.`)
         const twice = r.state.notes.get(foldCase(note))
@@ -356,9 +439,8 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
         r.state.notes.set(foldCase(note), n)
         body = { note }
       }
-      const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
-      const name = readName(r, raw, 'add-text', place)
-      return { n, kind, ...body, ...(place && { place }), ...(name !== undefined && { name }) } as AddTextItem
+      const name = readName(r, raw)
+      return { n, kind, ...body, ...options, ...(place && { place }), ...(name !== undefined && { name }) } satisfies AddTextItem
     }
     case 'add-image': {
       const file = readString(raw, 'file')
@@ -371,7 +453,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       const image = got as { asset: string; width: number; height: number }
       const caption = has(raw, 'caption') ? readWords(r, raw, 'caption') : undefined
       const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
-      const name = readName(r, raw, 'add-image', place)
+      const name = readName(r, raw)
       const item: AddImageItem = { n, kind, asset: image.asset, sourceWidth: image.width, sourceHeight: image.height }
       return { ...item, ...(caption !== undefined && { caption }), ...(place && { place }), ...(name !== undefined && { name }) }
     }
@@ -379,9 +461,10 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       const title = normalizeFrameName(readString(raw, 'title'))
       const width = readSide(raw, 'width')
       const height = readSide(raw, 'height')
+      const options = frameOptions(raw)
       const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: true }) : undefined
-      const name = readName(r, raw, 'add-frame', place)
-      const item: AddFrameItem = { n, kind, title }
+      const name = readName(r, raw)
+      const item: AddFrameItem = { n, kind, title, ...options }
       return { ...item, ...(width !== undefined && { width }), ...(height !== undefined && { height }), ...(place && { place }), ...(name !== undefined && { name }) }
     }
     case 'add-wire': {
@@ -419,6 +502,10 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       for (const id of [target.ref, ...(target.after !== undefined ? [target.after] : [])]) {
         const moved = recs.find((rec) => rec.id === id)
         if (moved) refuse(`${nameIt(r, moved)} cannot be placed against itself.`)
+      }
+      if (!movesFrame) {
+        const dest = placementFrame(place, r.state.names, board, r.state.moved)?.id
+        for (const rec of recs) r.state.moved.set(rec.id, dest)
       }
       return { n, kind, items, place, saw } satisfies MoveItem
     }
@@ -458,11 +545,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
         'Check the style. Use font, fontSize (6 to 400), align, color or background. Only standalone text can have a surface.')
       const problem = noteFontProblem(rec, style, file => safeNoteWords(ctx, file))
       if (problem) refuse(problem)
-      let fontName
-      if (isLibraryFontId(style.font)) {
-        fontName = ctx.fontName?.(style.font)
-        if (!fontName) return refuse('That font is unavailable. Choose a font from list_fonts.')
-      }
+      const fontName = checkedFontName(style.font, raw, ctx)
       return { n, kind, item: rec.id, target, style, saw: styleOf(rec), ...(fontName && { fontName }) }
     }
     case 'words': {
@@ -659,7 +742,7 @@ export function readDraft(draft: unknown, ctx: DraftContext): ReadDraftResult {
     if (!Array.isArray(draft)) return { ok: false, refusals: ['The changes must be a list.'] }
     if (draft.length === 0) return { ok: false, refusals: ['There are no changes.'] }
     if (draft.length > MAX_PROPOSAL_ITEMS) return { ok: false, refusals: [`There are ${draft.length} changes; a proposal holds at most ${MAX_PROPOSAL_ITEMS}.`] }
-    const state: DraftState = { ctx, items: readingItems(ctx.board, (ids) => [...ids]), names: new Map(), wires: new Set(), notes: new Map() }
+    const state: DraftState = { ctx, items: readingItems(ctx.board, (ids) => [...ids]), names: new Map(), moved: new Map(), wires: new Set(), notes: new Map() }
     const items: ProposalItem[] = []
     const refused: Array<{ n: number; why: string }> = []
     draft.forEach((raw: unknown, i) => {
@@ -761,7 +844,7 @@ function parseOutcome(v: unknown, kind: Kind): ProposalOutcome | null {
 const isWords = (v: unknown): v is string => isStr(v) && v.length <= MAX_TEXT_LENGTH
 
 /** One stored item, copied, or null (A1, A2). `names` holds the names of the additions before it. */
-function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalItem | null {
+function parseItem(v: unknown, n: number, names: DraftState['names'], moved: Map<string, string | undefined>): ProposalItem | null {
   if (!isObj(v) || v.n !== n || !isKind(v.kind)) return null
   const kind = v.kind
   const allowed = ['n', 'kind', 'outcome', 'labels', ...STORED_FIELDS[kind]]
@@ -781,7 +864,7 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
     if (!isId(r)) return false
     if (!r.startsWith('#')) return true
     const named = names.get(r.slice(1))
-    return named !== undefined && (!frame || named === 'add-frame')
+    return named !== undefined && (!frame || named.kind === 'add-frame')
   }
   const placeOk = (p: Place | undefined): boolean => {
     if (!p) return true
@@ -798,9 +881,6 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
     if (!isName(v.name) || names.has(v.name)) return { ok: false }
     return { ok: true, name: v.name }
   }
-  const add = (name: string | undefined) => {
-    if (name !== undefined) names.set(name, kind)
-  }
   switch (kind) {
     case 'add-text': {
       const hasWords = v.words !== undefined
@@ -809,8 +889,8 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
       const p = optPlace()
       const nm = optName()
       if (!p.ok || !nm.ok) return null
-      add(nm.name)
-      return { ...base, kind, ...(hasWords ? { words: v.words as string } : { note: v.note as string }), ...(p.place && { place: p.place }), ...(nm.name !== undefined && { name: nm.name }) } as AddTextItem
+      const options = textOptions(v, p.place, names, undefined, moved)
+      return { ...base, kind, ...options, ...(hasWords ? { words: v.words as string } : { note: v.note as string }), ...(p.place && { place: p.place }), ...(nm.name !== undefined && { name: nm.name }) } satisfies AddTextItem
     }
     case 'add-image': {
       if (!isId(v.asset) || !isNum(v.sourceWidth) || !isNum(v.sourceHeight) || v.sourceWidth <= 0 || v.sourceHeight <= 0) return null
@@ -818,7 +898,6 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
       const p = optPlace()
       const nm = optName()
       if (!p.ok || !nm.ok) return null
-      add(nm.name)
       return {
         ...base,
         kind,
@@ -837,11 +916,11 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
       const p = optPlace()
       const nm = optName()
       if (!p.ok || !nm.ok || (p.place && 'in' in p.place)) return null
-      add(nm.name)
       return {
         ...base,
         kind,
         title: v.title,
+        ...frameOptions(v),
         ...(v.width !== undefined && { width: v.width as number }),
         ...(v.height !== undefined && { height: v.height as number }),
         ...(p.place && { place: p.place }),
@@ -888,10 +967,7 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
       const style = parseStyle(v.style, target)
       const saw = parseStyle(v.saw, target, true)
       if (!style || !saw) return null
-      const fontName = v.fontName
-      if (isLibraryFontId(style.font)) {
-        if (!isId(fontName) || fontName.length > 255 || /[\p{Cc}\p{Cf}]/u.test(fontName)) return null
-      } else if (fontName !== undefined) return null
+      const fontName = checkedFontName(style.font, v)
       return { ...base, kind, item: v.item, target, style, saw, ...(isStr(fontName) && { fontName }) }
     }
     case 'words': {
@@ -941,11 +1017,23 @@ export function parseProposal(raw: unknown): Proposal | null {
     if (!isObj(author) || Object.keys(author).some((k) => k !== 'kind' && k !== 'name') || author.kind !== 'agent' || !isStr(author.name) || author.name.trim() === '') return null
     if (!isStr(reason) || reason.trim() === '' || /[\r\n]/.test(reason) || reason.length > MAX_REASON) return null
     if (!Array.isArray(items) || items.length === 0 || items.length > MAX_PROPOSAL_ITEMS) return null
-    const names = new Map<string, Kind>()
+    const names = new Map<string, Addition>()
+    const moved = new Map<string, string | undefined>()
     const out: ProposalItem[] = []
     for (let i = 0; i < items.length; i++) {
-      const item = parseItem(items[i], i + 1, names)
+      const item = parseItem(items[i], i + 1, names, moved)
       if (!item) return null
+      if (isAddition(item) && item.name) {
+        names.set(item.name, item)
+        if (item.kind !== 'add-frame') {
+          const owner = item.place ? placementFrame(item.place, names, undefined, moved)?.id : undefined
+          moved.set(`#${item.name}`, owner)
+        }
+      }
+      if (item.kind === 'move' && !Object.values(item.saw).some(s => s.kind === 'frame')) {
+        const dest = placementFrame(item.place, names, undefined, moved)?.id
+        for (const id of item.items) moved.set(id, dest)
+      }
       out.push(item)
     }
     // T15: a stored file can hold what readDraft refuses; it is skipped like any other unreadable one.
