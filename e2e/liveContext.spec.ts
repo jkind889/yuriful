@@ -294,15 +294,25 @@ test('L11, spec rules 32 and 33: read_picture draws a frame, the selection and t
 
     await close()
     await expect.poll(async () => (await callTool(vault.folder, 'live_context', {})).text).toBe(`${CONTENT_NOTICE}\n\nNo Yuriful tab is open on a board right now.`)
+    // While Yuriful is running with no tab open, read_picture draws fresh from disk in the hidden browser with labels.
+    const headless = await callTool(vault.folder, 'read_picture', { target: 'Covers' })
+    expect(headless.isError, headless.text).toBe(false)
+    expect(webpOf(headless.image!.data)?.type).toBe('image/webp')
+    expect(headless.text).toBe(
+      `${CONTENT_NOTICE}\n\nPicture of “Covers” on “Live board” (\`${FILE}\`), 1024 × 768 pixels, drawn now by Yuriful from the saved board.\n\nLabels drawn on it:\n- K4: frame “Covers” [K4] (^f-covers)\n- Q7: text [Q7] (^t-note): Warm grain\n`,
+    )
+    const view2 = await callTool(vault.folder, 'read_picture', { target: 'viewport' })
+    expect(view2).toEqual({ isError: true, text: `${CONTENT_NOTICE}\n\nNo Yuriful tab is open on a board right now. A picture of the current view needs a Yuriful tab open on the board.` })
+
+    // Once Yuriful stops, read_picture falls back to the saved frame preview with its age and no labels.
+    await vault.stop()
     const saved = await callTool(vault.folder, 'read_picture', { target: 'Covers' })
     expect(saved.isError).toBe(false)
     expect(webpOf(saved.image!.data)?.type).toBe('image/webp')
     const entry = (JSON.parse(fs.readFileSync(index, 'utf8')) as Record<string, { updatedAt: number; width: number; height: number }>)['f-covers']!
     expect(saved.text).toBe(
-      `${CONTENT_NOTICE}\n\nSaved picture of the frame “Covers” [K4] on “Live board” (\`${FILE}\`), ${entry.width} × ${entry.height} pixels, drawn ${new Date(entry.updatedAt).toISOString()} (less than a minute ago). The board has not changed since.\n\nNo Yuriful tab is open on a board right now. This is the picture saved with the board; saved pictures have no labels drawn on them.\n`,
+      `${CONTENT_NOTICE}\n\nSaved picture of the frame “Covers” [K4] on “Live board” (\`${FILE}\`), ${entry.width} × ${entry.height} pixels, drawn ${new Date(entry.updatedAt).toISOString()} (less than a minute ago). The board has not changed since.\n\nYuriful is not running on ${vault.folderName}. This is the picture saved with the board; saved pictures have no labels drawn on them.\n`,
     )
-    const view2 = await callTool(vault.folder, 'read_picture', { target: 'viewport' })
-    expect(view2).toEqual({ isError: true, text: `${CONTENT_NOTICE}\n\nNo Yuriful tab is open on a board right now. A picture of the current view needs a Yuriful tab open on the board.` })
   })
 })
 
