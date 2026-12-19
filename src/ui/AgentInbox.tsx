@@ -105,12 +105,18 @@ export function AgentInbox({ vault, signal, currentBoardFile, onOpenProposals, o
   }, [vault, signal, revision, currentBoardFile])
 
   useEffect(() => {
+    if (!open || editingText()) return
+    // Restore focus inside the open dialog if a focused row disappears on refresh/cross-tab read.
+    if (!wrapper.current?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true })
+  }, [open, feed])
+
+  useEffect(() => {
     if (!open) return
     if (!editingText()) panel.current?.focus({ preventScroll: true })
     const outside = (e: Event) => {
       if (e.target instanceof Node && !wrapper.current?.contains(e.target)) setOpen(false)
     }
-    // Keep keyboard shortcuts off the canvas while the popover is open, even if focus sits on body.
+    // Keep keyboard shortcuts and clipboard actions off the canvas while the popover is open, even if focus sits on body.
     const keys = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.isComposing) {
         const active = document.activeElement
@@ -127,13 +133,22 @@ export function AgentInbox({ vault, signal, currentBoardFile, onOpenProposals, o
         e.stopPropagation()
       }
     }
+    const clipboard = (e: Event) => {
+      if (e.target === document.body) e.stopPropagation()
+    }
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
     document.addEventListener('keydown', keys, true)
+    document.addEventListener('copy', clipboard, true)
+    document.addEventListener('cut', clipboard, true)
+    document.addEventListener('paste', clipboard, true)
     return () => {
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
       document.removeEventListener('keydown', keys, true)
+      document.removeEventListener('copy', clipboard, true)
+      document.removeEventListener('cut', clipboard, true)
+      document.removeEventListener('paste', clipboard, true)
     }
   }, [open])
 

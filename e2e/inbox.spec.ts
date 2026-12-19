@@ -248,6 +248,9 @@ test('Stash migrates legacy inbox/ silently with no count badge while Inbox surf
     await expect(panel).toContainText('Agent Spread')
     await expect(panel).toContainText('Spacing looks balanced.')
 
+    // Focus the unread Agent Spread row before tab 2 clears it, then confirm Ctrl+X still cannot cut the selected card.
+    await panel.getByRole('link', { name: /Agent Spread/ }).focus()
+
     // In a second tab on /boards: Mark all read syncs badge/rows back to tab 1, and renaming Target updates tab 1's link.
     const page2 = await page.context().newPage()
     try {
@@ -259,6 +262,9 @@ test('Stash migrates legacy inbox/ silently with no count badge while Inbox surf
       await expect(panel).not.toContainText('Spacing looks balanced.')
       await expect(panel).toContainText('Add layout note')
       await expect(panel).toContainText('Keep serif or sans?')
+      await page.keyboard.press('Control+x')
+      await expect(panel).toBeVisible()
+      await expect(homeCard).toBeVisible()
 
       // Rename Target from /boards in tab 2 and confirm Home's open Inbox refreshes its link live.
       await page2.getByRole('button', { name: 'Actions for Target', exact: true }).click()

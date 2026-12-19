@@ -162,6 +162,9 @@ it('syncs badge and open rows when another tab marks Inbox items read', async ()
   await render()
   await click(trigger())
   expect(count()).toBe('4')
+  const unreadRow = row('New board')
+  unreadRow.focus()
+  expect(document.activeElement).toBe(unreadRow)
   localStorage.setItem('yuriful.opened.v1.' + other.boardId, '1')
   localStorage.setItem('yuriful.seen-answers.v1', JSON.stringify({ [completed.requestId]: completed.at }))
   await act(async () => {
@@ -170,6 +173,15 @@ it('syncs badge and open rows when another tab marks Inbox items read', async ()
   expect(count()).toBe('2')
   expect(row('New board')).toBeUndefined()
   expect(row('Answered')).toBeUndefined()
+  expect(document.activeElement).toBe(panel())
+  const cut = vi.fn()
+  document.addEventListener('cut', cut)
+  try {
+    document.body.dispatchEvent(new Event('cut', { bubbles: true }))
+    expect(cut).not.toHaveBeenCalled()
+  } finally {
+    document.removeEventListener('cut', cut)
+  }
   expect(read).toHaveBeenCalledOnce()
 })
 
