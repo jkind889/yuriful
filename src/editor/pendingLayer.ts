@@ -15,11 +15,13 @@
  * still on the board, with nothing else (T40).
  */
 import { textScaleOf } from '../model/doc.ts'
-import type { TextRecord } from '../model/types.ts'
+import { DEFAULT_FONT, DEFAULT_TEXT_COLOR } from '../model/richText.ts'
+import type { FrameRecord, TextRecord } from '../model/types.ts'
 import type { ProposalItem, ResolvedItem } from '../model/proposals/index.ts'
 import type { Rect } from '../model/viewport.ts'
 import { wireCurve } from '../model/wires.ts'
 import type { WireCurve } from '../model/wires.ts'
+import { fontStack } from './fonts.ts'
 import type { PendingProposal, PendingRow } from './pendingProposals.ts'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -248,20 +250,16 @@ export class PendingLayer {
   private drawResolved(key: string, r: ResolvedItem, scene: PendingScene, frames: ReadonlyMap<string, Rect>): Pt | null {
     switch (r.kind) {
       case 'add-text':
-        this.ghostText(`${key}:card`, r.box, r.record.text, r.record.fontSize * textScaleOf(r.record))
+        this.ghostText(`${key}:card`, r.box, r.record)
         return { x: r.box.left, y: r.box.top }
       case 'add-image': {
         // `box` is the picture's own box (`captionImageBounds`); its caption is drawn below it.
         this.ghostImage(`${key}:img`, r.box, scene.imageSrc(r.record.assetId))
-        if (r.caption) {
-          const cap = r.caption
-          const capBox = captionBox(cap)
-          this.ghostText(`${key}:cap`, capBox, cap.text, cap.fontSize * textScaleOf(cap), true)
-        }
+        if (r.caption) this.ghostText(`${key}:cap`, captionBox(r.caption), r.caption)
         return { x: r.box.left, y: r.box.top }
       }
       case 'add-frame':
-        this.outline(`${key}:frame`, r.box, 'pending-ghost pending-frame', r.record.name)
+        this.ghostFrame(`${key}:frame`, r.box, r.record)
         return { x: r.box.left, y: r.box.top }
       case 'add-wire': {
         // W1 (T18, A37): an end is drawn where accepting the shown rows of this proposal together puts its
@@ -366,13 +364,32 @@ export class PendingLayer {
     el.style.transform = `translate(${x}px, ${y}px)`
   }
 
-  private ghostText(key: string, box: Rect, text: string, fontSize: number, caption = false) {
+  private ghostFrame(key: string, box: Rect, frame: FrameRecord) {
+    const el = this.outline(key, box, 'pending-ghost pending-frame')
+    // Tint only the fill. Give the name its own ground even on a transparent frame.
+    const { fill, name } = frame
+    el.style.backgroundColor = fill && fill !== 'transparent' ? `${fill}99` : fill ?? ''
+    const label = this.part(`${key}:label`, () => {
+      const span = document.createElement('span')
+      span.style.backgroundColor = 'var(--surface)'
+      span.style.padding = '0 3px'
+      return span
+    }, el)
+    if (label.textContent !== name) label.textContent = name
+  }
+
+  private ghostText(key: string, box: Rect, rec: TextRecord) {
     const el = this.part(key, () => document.createElement('div'))
     el.className = 'pending-ghost pending-card'
-    // A caption has no paper margins. Card padding alone can exceed its measured height.
-    if (caption) el.style.padding = '0'
-    if (el.textContent !== text) el.textContent = text
+    if (el.textContent !== rec.text) el.textContent = rec.text
+    const fontSize = rec.fontSize * textScaleOf(rec)
+    el.style.fontFamily = fontStack(rec.font ?? DEFAULT_FONT)
     el.style.fontSize = `${Math.max(1, fontSize * Math.hypot(this.vpt[0]!, this.vpt[1]!))}px`
+    el.style.color = rec.color ?? DEFAULT_TEXT_COLOR
+    el.style.textAlign = rec.align ?? 'left'
+    const paper = rec.color === '#ffffff' ? 'var(--paper-fill-dark)' : 'var(--paper-fill)'
+    el.style.backgroundColor = rec.captionBackground ?? (rec.surface === 'card' ? paper : 'transparent')
+    el.style.padding = rec.surface === 'card' ? '' : '0'
     this.place(el, box)
   }
 
@@ -394,12 +411,11 @@ export class PendingLayer {
     this.place(el, box)
   }
 
-  private outline(key: string, box: Rect, className: string, label?: string) {
+  private outline(key: string, box: Rect, className: string) {
     const el = this.part(key, () => document.createElement('div'))
     el.className = className
-    const text = label ?? ''
-    if (el.textContent !== text) el.textContent = text
     this.place(el, box)
+    return el
   }
 
   private line(key: string, from: Pt, to: Pt) {

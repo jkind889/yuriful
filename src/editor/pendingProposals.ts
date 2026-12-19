@@ -62,7 +62,7 @@ export interface AcceptPlan {
 
 /** What the editor gives the proposals of its board. */
 export interface PendingHost {
-  fonts?: ImportedFonts
+  fonts?: Pick<ImportedFonts, 'load' | 'ready' | 'refresh' | 'snapshot'>
   api: ProposalsApi
   /** The note routes, to read a note a proposal names that the board does not show (T42). */
   notes: NoteApi | null
@@ -95,6 +95,11 @@ interface Kept {
   sending: boolean
   /** Yuriful refused it for good: no longer sent, and dropped at the next answer of a list. */
   dropped: boolean
+}
+
+function libraryFontOf(item: ProposalItem): `font-${string}` | null {
+  const font = item.kind === 'style' ? item.style.font : item.kind === 'add-text' ? item.font : undefined
+  return isLibraryFontId(font) ? font : null
 }
 
 /** A note a proposal's row needs for its words or its size. */
@@ -276,7 +281,7 @@ export class PendingProposals {
     return { proposal: p, rows }
   }
 
-  // ---- images and notes the proposals need -------------------------------------------------------
+  // ---- fonts, images and notes the proposals need ------------------------------------------------
 
   /** Resolve the preview with the actual face, including fonts imported by another tab. */
   private fetchFonts() {
@@ -284,7 +289,9 @@ export class PendingProposals {
     if (!fonts) return
     const ids = new Set<`font-${string}`>()
     for (const p of this.served) for (const item of p.items) {
-      if (!item.outcome && item.kind === 'style' && isLibraryFontId(item.style.font) && !fonts.ready(item.style.font)) ids.add(item.style.font)
+      if (item.outcome) continue
+      const id = libraryFontOf(item)
+      if (id && !fonts.ready(id)) ids.add(id)
     }
     if (!ids.size) return
     if ([...ids].some(id => !fonts.snapshot().some(entry => entry.id === id))) void fonts.refresh().catch(() => {})
@@ -352,7 +359,7 @@ export class PendingProposals {
     }
   }
 
-  /** T39, T42: waits for the images and notes the proposal `id` needs. */
+  /** T39, T42: waits for the fonts, images and notes the proposal `id` needs. */
   async settled(id: string): Promise<void> {
     const p = this.served.find((x) => x.id === id)
     if (!p) return
@@ -361,9 +368,8 @@ export class PendingProposals {
     const jobs: Array<Promise<void>> = []
     for (const item of p.items) {
       if (item.outcome) continue
-      if (item.kind === 'style' && isLibraryFontId(item.style.font) && this.host.fonts) {
-        jobs.push(this.host.fonts.load(item.style.font).catch(() => {}))
-      }
+      const font = libraryFontOf(item)
+      if (font && this.host.fonts) jobs.push(this.host.fonts.load(font).catch(() => {}))
       if (item.kind === 'add-image') {
         const job = this.fetching.get(item.asset)
         if (job) jobs.push(job)
@@ -404,20 +410,24 @@ export class PendingProposals {
     const { open, notApplied } = this.asked_(p, rows)
     const imageFiles = this.host.imageFiles()
     const wanted: number[] = []
-    const gone = new Set<number>()
-    for (const item of p.items) if (!item.outcome && item.kind === 'add-image' && !this.host.hasImage(item.asset)) gone.add(item.n)
+    // Check dependencies too: accepting another row can bring along a named addition.
+    const unavailable = new Map<number, string>()
+    for (const item of p.items) {
+      if (item.outcome) continue
+      const font = libraryFontOf(item)
+      if (font && !this.host.fonts?.ready(font)) unavailable.set(item.n, 'The proposed font is unavailable.')
+      if (item.kind === 'add-image' && !this.host.hasImage(item.asset)) unavailable.set(item.n, IMAGE_GONE)
+    }
     for (const item of open) {
       const status = statusOf(item, p, board, this.noteWords, imageFiles)
       if (status.state === 'out-of-date') notApplied.push({ n: item.n, why: status.why })
       else if (status.state !== 'pending') notApplied.push({ n: item.n, why: alreadyDecided(item.n) })
-      else if (item.kind === 'style' && isLibraryFontId(item.style.font) && !this.host.fonts?.ready(item.style.font)) {
-        notApplied.push({ n: item.n, why: 'The proposed font is unavailable.' })
-      } else if (gone.has(item.n)) notApplied.push({ n: item.n, why: IMAGE_GONE })
+      else if (unavailable.has(item.n)) notApplied.push({ n: item.n, why: unavailable.get(item.n)! })
       else wanted.push(item.n)
     }
     if (wanted.length === 0) return { result: null, notApplied: sorted(notApplied), deleting: false }
-    // A picture that cannot be put on the board is treated as one not added, so what depends on it falls back (A9, A26).
-    const usable: Proposal = gone.size === 0 ? p : { ...p, items: p.items.map((i) => (gone.has(i.n) ? { ...i, outcome: { state: 'rejected' as const, at: 0 } } : i)) }
+    // Treat an unavailable addition as absent for this plan only, so its dependants fall back (A9, A26).
+    const usable: Proposal = unavailable.size === 0 ? p : { ...p, items: p.items.map((i) => (unavailable.has(i.n) ? { ...i, outcome: { state: 'rejected' as const, at: 0 } } : i)) }
     const result = acceptRows(board, usable, wanted, this.host.sizer, newId, this.noteWords)
     if (result.applied.length > 0 && writeBoardFile(result.board, { id: 'check', savedBy: '' }) === null) {
       // T12: a result the loader would refuse is reported and not committed.

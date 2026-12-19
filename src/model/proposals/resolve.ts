@@ -4,9 +4,8 @@ import { LAYOUT_PAD } from '../frameLayout.ts'
 import { DEFAULT_FRAME_SCREEN, MIN_FRAME_SIZE } from '../frames.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
 import type { BoardState } from '../ops.ts'
-import { paperPad } from '../paper.ts'
 import { blocksOfText } from '../reading/blocksToMarkdown.ts'
-import { withBlocks } from '../textDoc.ts'
+import { contentOfBlocks } from '../textDoc.ts'
 import type { FrameRecord, ImageRecord, TextRecord } from '../types.ts'
 import type { Point, Rect, Size } from '../viewport.ts'
 import { fitImageScale } from '../viewport.ts'
@@ -23,6 +22,7 @@ import {
   labelOf,
   nameOf,
   newCaption,
+  newTextSize,
   placeTarget,
   referencesOf,
   shownWidthOf,
@@ -69,15 +69,6 @@ type Target =
   | { kind: 'live'; id: string; box: Rect; frameId?: string; isFrame: boolean }
   | { kind: 'fallback'; name: string }
   | { kind: 'unavailable' }
-
-/** A new text box on paper, as the Text tool makes one (A24), with `blocks` as its words. */
-function newText(id: string, width: number, blocks: Parameters<typeof withBlocks>[1], extra: Partial<TextRecord> = {}): TextRecord {
-  const base: TextRecord = { id, type: 'text', text: '', fontSize: NEW_TEXT_FONT_SIZE, width: roundPositive(width), angle: 0, left: 0, top: 0, surface: 'card', ...extra }
-  return withBlocks(base, blocks)
-}
-
-/** The smallest width a new text is given: one font size of words between its paper's sides. */
-const minTextWidth = () => NEW_TEXT_FONT_SIZE + 2 * paperPad({ fontSize: NEW_TEXT_FONT_SIZE, surface: 'card' }).x
 
 interface Context {
   proposal: Proposal
@@ -182,7 +173,9 @@ function position(
 ): { at: Point; note?: string; owner?: string; order?: OrderSpot } | null {
   const { scene } = ctx
   const anywhere = () => placeAnywhere(size, scene.obstacles(true, opts.except))
-  if (!place) return { at: anywhere() }
+  const point = (item.kind === 'add-frame' || item.kind === 'add-text') && item.left !== undefined && item.top !== undefined
+    ? { x: item.left, y: item.top } : undefined
+  if (!place) return { at: point ?? anywhere() }
   const t = placeTarget(place)
   const where = target(ctx, item, t.ref)
   if (where.kind !== 'live') {
@@ -194,6 +187,10 @@ function position(
   if (spot) {
     const frame = scene.box(spot.frameId)!
     return { at: { x: frame.left + LAYOUT_PAD, y: frame.top + LAYOUT_PAD }, owner: spot.frameId, order: spot }
+  }
+  // A frame may have disappeared or started arranging its cards since the draft.
+  if (point && t.how === 'in' && where.isFrame) {
+    return { at: { x: where.box.left + point.x, y: where.box.top + point.y }, owner: where.id }
   }
   const others = scene.obstacles(opts.isFrame, opts.except)
   if (t.how === 'below') return { at: placeBelow(where.box, size, others) }
@@ -255,8 +252,9 @@ type Unresolved = { why: string }
 
 function resolveAddText(ctx: Context, item: Extract<ProposalItem, { kind: 'add-text' }>, base: Base): ResolvedAddText {
   const note = item.note !== undefined
-  const fallbackWidth = (note ? NEW_NOTE_EMS : NEW_TEXT_EMS) * NEW_TEXT_FONT_SIZE + 2 * paperPad({ fontSize: NEW_TEXT_FONT_SIZE, surface: 'card' }).x
-  const width = Math.max(minTextWidth(), widthFor(ctx, item, item.place, fallbackWidth))
+  const { fontSize, surface, padding, minWidth } = newTextSize(item)
+  const fallbackWidth = (note ? NEW_NOTE_EMS : NEW_TEXT_EMS) * fontSize + padding
+  const width = Math.max(minWidth, item.width ?? widthFor(ctx, item, item.place, fallbackWidth))
   // T6: a note card carries its file's words, converted as `Editor.addNote` converts them.
   let blocks: ReturnType<typeof cardBlocks>
   if (note) {
@@ -266,15 +264,22 @@ function resolveAddText(ctx: Context, item: Extract<ProposalItem, { kind: 'add-t
     } catch {
       fileWords = null
     }
-    blocks = noteDocToBlocks(readNoteMarkdown(typeof fileWords === 'string' ? fileWords : ''))
+    blocks = noteDocToBlocks(readNoteMarkdown(typeof fileWords === 'string' ? fileWords : ''), item.font)
   } else {
-    blocks = ctx.proposal.literalCapture ? blocksOfText({ text: item.words! }) : cardBlocks(item.words!, undefined, ctx.scene.frames)
+    blocks = ctx.proposal.literalCapture ? blocksOfText({ text: item.words! }) : cardBlocks(item.words!, item.font, ctx.scene.frames)
   }
-  const draft = newText(ctx.newId(), width, blocks, note ? { noteFile: item.note } : {})
+  const draft: TextRecord = {
+    id: ctx.newId(), type: 'text', fontSize, width: roundPositive(width), angle: 0, left: 0, top: 0,
+    ...contentOfBlocks(blocks, { font: item.font, color: item.color, align: item.align === 'left' ? undefined : item.align }),
+    ...(surface && { surface }),
+    ...(item.background && item.background !== 'transparent' && { captionBackground: item.background }),
+    ...(note && { noteFile: item.note }),
+  }
   const size = { width: draft.width, height: ctx.scene.measure(draft) }
   const placed = position(ctx, item, item.place, size, { isFrame: false, fallBack: true })!
   const record: TextRecord = { ...draft, left: round(placed.at.x), top: round(placed.at.y) }
-  ctx.scene.addText(record, size.height, placed.owner)
+  const absolute = !item.place && item.left !== undefined && item.top !== undefined
+  ctx.scene.addText(record, size.height, absolute ? null : placed.owner)
   takeOrder(ctx, record.id, placed.order)
   if (item.name !== undefined) ctx.made.set(`#${item.name}`, record.id)
   return {
@@ -326,7 +331,12 @@ function resolveAddFrame(ctx: Context, item: Extract<ProposalItem, { kind: 'add-
     height: roundPositive(Math.max(MIN_FRAME_SIZE, item.height ?? DEFAULT_FRAME_SCREEN.height)),
   }
   const placed = position(ctx, item, item.place, size, { isFrame: true, fallBack: true })!
-  const record: FrameRecord = { id: ctx.newId(), name: normalizeFrameName(item.title), left: round(placed.at.x), top: round(placed.at.y), ...size }
+  const record: FrameRecord = {
+    id: ctx.newId(), name: normalizeFrameName(item.title), left: round(placed.at.x), top: round(placed.at.y), ...size,
+    ...(item.fill && { fill: item.fill }),
+    ...(item.layout && { layout: item.layout }),
+    ...(item.columns !== undefined && { columns: item.columns }),
+  }
   ctx.scene.addFrame(record)
   if (item.name !== undefined) ctx.made.set(`#${item.name}`, record.id)
   return { ...base, kind: 'add-frame', record, box: rectAt(record.left, record.top, size), ...(placed.note !== undefined && { fallbackNote: placed.note }) }

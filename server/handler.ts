@@ -1062,9 +1062,8 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
     const check = resolveRows(read.items, proposal, doc, { textHeight: rec => rec.drawnHeight ?? oneLineHeight(rec) }, newId, context.noteWords)
     if (check.unresolved.length) return invalid(check.unresolved.map(r => `${r.n}. ${r.why}`))
     for (const item of read.items) {
-      if (item.kind === 'style' && typeof item.style.font === 'string' && isLibraryFontId(item.style.font)) {
-        fontIds.add(item.style.font)
-      }
+      const font = item.kind === 'style' ? item.style.font : item.kind === 'add-text' ? item.font : undefined
+      if (isLibraryFontId(font)) fontIds.add(font)
       if (item.kind === 'add-text' && item.note) {
         const words = context.noteWords?.(item.note)
         if (typeof words === 'string') (noteWords ??= Object.create(null))[item.note] = words

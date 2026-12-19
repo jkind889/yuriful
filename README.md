@@ -583,7 +583,7 @@ Add a `style` object alongside `outline` in either MCP call or the creation JSON
 }
 ```
 
-Use `list_fonts` to see the names and IDs of imported faces in the current vault. Pass an ID as `font` for the whole board or a card, including a `style` change to an existing text box or caption. Agents can use imported fonts without receiving the files. They cannot import a new font through MCP.
+Use `list_fonts` to see the names and IDs of imported faces in the current vault. Pass an ID as `font` for the whole board, a new text card or a `style` change to an existing text box or caption. Agents can use imported fonts without receiving the files. They cannot import a new font through MCP.
 
 Use `fill` on a frame and `background` on a card or caption. Both take `#rrggbb` or `transparent`. For example, set a frame's `fill` to `"#142033"` and give its title `{"background":"transparent","color":"#ffffff"}`. A text card with `"surface":"bare"` has no paper margins even when it has a custom color behind the words. Omit these options to keep the original defaults.
 
@@ -726,6 +726,21 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 - **Other boards.** A dot on the Boards button means another board in the folder has proposals waiting. The Boards menu and the Boards page show how many after that board's name.
 - Accept and Reject are off on a read-only board, while you crop a picture and while you hold a drag. The panel never takes the focus or changes what is selected when a proposal arrives; when you decide a change with the keyboard, the focus moves to the same button of the next change.
 - **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row or button that has the focus and nothing else, Space ticks a tick box, and Escape only closes the panel. A held key presses once, and the second click of a double-click presses nothing. Words you select in the panel are what Copy takes; otherwise Copy, Cut and Paste act on the board, even after you used the panel.
+
+### Add a styled frame and text
+
+An agent can propose a complete spread on an existing board. These two changes put a title 32 units from the left and 48 units from the top of a new frame. The faded preview on the canvas shows the frame tint, type and paper before you accept.
+
+```json
+[
+  { "kind": "add-frame", "name": "cover", "title": "Cover", "left": 1200, "top": 80, "width": 720, "height": 360, "fill": "#132955" },
+  { "kind": "add-text", "words": "First pressing", "place": { "in": "#cover" }, "left": 32, "top": 48, "width": 656, "font": "serif", "fontSize": 64, "color": "#ffebbf", "align": "center", "background": "transparent" }
+]
+```
+
+- Set `left` and `top` together. Without `place`, they measure from the canvas origin. For text in a freeform frame, use `place` as above to measure from the frame's top-left corner.
+- For a frame that arranges its cards, set `layout` to `column`, `grid`, `masonry` or `rows` and let the frame position the text. Only `masonry` takes `columns` from 1 to 8. The frame's `fill` can be a six-digit hex color or `transparent`.
+- For text, give Markdown `words` or a `note` file. Set the width, font, size (6 to 400), ink color, alignment and background on the same change. Use `surface` of `card` for paper margins or `bare` to remove them. A transparent background removes paper. If a font can't load, that change stays pending.
 
 ### Restyle an existing board
 
