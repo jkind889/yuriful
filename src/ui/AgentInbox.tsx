@@ -1,7 +1,7 @@
-import { useEffect, useId, useReducer, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react'
 import { addressOf } from '../model/boardAddress.ts'
 import { VAULT_HEADER, type AgentInboxAnswer } from '../persistence/vaultApi.ts'
-import { agentBoardUnread, isAnswerSeen, markAllAgentBoardsOpened, markAllAnswersSeen, markAnswerSeen, seenAnswers } from '../persistence/viewStore.ts'
+import { agentBoardUnread, isAnswerSeen, isInboxReadStorageKey, markAllAgentBoardsOpened, markAllAnswersSeen, markAnswerSeen, seenAnswers } from '../persistence/viewStore.ts'
 import { InboxTrayIcon } from './icons.tsx'
 import './agentInbox.css'
 
@@ -43,22 +43,42 @@ function preview(item: Activity) {
   return { kind: 'New board', summary: item.boardTitle, context: item.request }
 }
 
+const editingText = () => document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable
+
 export function AgentInbox({ vault, signal, currentBoardFile, onOpenProposals, onJumpToItem, onReadChange }: AgentInboxProps) {
   const wrapper = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const readChange = useRef(onReadChange)
+  useEffect(() => { readChange.current = onReadChange }, [onReadChange])
   const id = useId()
   const [open, setOpen] = useState(false)
-  const [feed, setFeed] = useState<AgentInboxAnswer | null>(null)
+  const [rawFeed, setRawFeed] = useState<AgentInboxAnswer | null>(null)
   const [now, setNow] = useState(0)
   const [failed, setFailed] = useState(false)
   const [revision, refresh] = useReducer(n => n + 1, 0)
+  const [readTick, bumpRead] = useReducer(n => n + 1, 0)
+
+  const feed = useMemo(() => {
+    void readTick
+    return rawFeed ? unread(rawFeed) : null
+  }, [rawFeed, readTick])
 
   useEffect(() => {
     const shown = () => {
       if (document.visibilityState === 'visible') refresh()
     }
+    const stored = (e: StorageEvent) => {
+      if (!isInboxReadStorageKey(e.key)) return
+      bumpRead()
+      readChange.current?.()
+    }
     document.addEventListener('visibilitychange', shown)
-    return () => document.removeEventListener('visibilitychange', shown)
+    window.addEventListener('storage', stored)
+    return () => {
+      document.removeEventListener('visibilitychange', shown)
+      window.removeEventListener('storage', stored)
+    }
   }, [])
 
   useEffect(() => {
@@ -73,7 +93,7 @@ export function AgentInbox({ vault, signal, currentBoardFile, onOpenProposals, o
         const data: AgentInboxAnswer = await response.json()
         if (request.signal.aborted) return
         if (!data.ok || ![data.proposals, data.questions, data.boards, data.completed].every(Array.isArray)) throw Error()
-        setFeed(unread(data))
+        setRawFeed(data)
         setNow(Date.now())
         setFailed(false)
       } catch {
@@ -86,21 +106,26 @@ export function AgentInbox({ vault, signal, currentBoardFile, onOpenProposals, o
 
   useEffect(() => {
     if (!open) return
+    if (!editingText()) panel.current?.focus({ preventScroll: true })
     const outside = (e: Event) => {
       if (e.target instanceof Node && !wrapper.current?.contains(e.target)) setOpen(false)
     }
-    // A mouse press leaves the keyboard on the canvas. Catch Escape there too.
+    // Keep keyboard shortcuts off the canvas while the popover is open, even if focus sits on body.
     const keys = (e: KeyboardEvent) => {
-      if (e.key === ' ' && e.target === document.body) {
+      if (e.key === 'Escape' && !e.isComposing) {
+        const active = document.activeElement
+        const inside = active instanceof Node && !!wrapper.current?.contains(active)
+        if (!inside && active instanceof HTMLElement && active !== document.body && !active.isContentEditable) return
         e.preventDefault()
         e.stopPropagation()
+        setOpen(false)
+        trigger.current?.focus()
         return
       }
-      if (e.key !== 'Escape' || e.isComposing) return
-      e.preventDefault()
-      e.stopPropagation()
-      setOpen(false)
-      trigger.current?.focus()
+      if (e.target === document.body) {
+        if (e.key === ' ') e.preventDefault()
+        e.stopPropagation()
+      }
     }
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
@@ -117,7 +142,7 @@ export function AgentInbox({ vault, signal, currentBoardFile, onOpenProposals, o
     if (!feed) return
     markAllAgentBoardsOpened(feed.boards.map(b => b.boardId))
     markAllAnswersSeen(feed.completed)
-    setFeed({ ...feed, boards: [], completed: [] })
+    bumpRead()
     if (wrapper.current?.contains(document.activeElement)) trigger.current?.focus()
     onReadChange?.()
   }
@@ -131,7 +156,7 @@ export function AgentInbox({ vault, signal, currentBoardFile, onOpenProposals, o
       setOpen(false)
       if ('answer' in item) {
         markAnswerSeen(item.requestId, item.at)
-        setFeed(was => was && { ...was, completed: was.completed.filter(c => c !== item) })
+        bumpRead()
         onReadChange?.()
       }
     }
@@ -171,7 +196,7 @@ export function AgentInbox({ vault, signal, currentBoardFile, onOpenProposals, o
         {count > 0 && <span className="agent-inbox-count" data-testid="agent-inbox-count">{count}</span>}
       </button>
       {open && (
-        <section id={id} className="agent-inbox-panel" role="dialog" aria-label="Inbox">
+        <section ref={panel} id={id} className="agent-inbox-panel" role="dialog" aria-label="Inbox" tabIndex={-1}>
           <header>
             <h2>Inbox</h2>
             {feed && (feed.boards.length > 0 || feed.completed.length > 0) && (

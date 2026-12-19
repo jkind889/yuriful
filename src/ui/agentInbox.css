@@ -48,6 +48,10 @@
   overflow: hidden;
 }
 
+.agent-inbox-panel:focus {
+  outline: none;
+}
+
 .agent-inbox-panel > header,
 .agent-inbox-meta,
 .agent-inbox-origin {

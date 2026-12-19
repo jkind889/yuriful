@@ -502,7 +502,9 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (e instanceof TooLarge) return tooLarge(res, 'This save is too large.')
       return send(res, 400, { ok: false, error: 'bad-request', detail: 'A save is JSON.' })
     }
-    sendAnswer(res, await vault.save(name, body, event => live?.broadcastNote(event)))
+    const answer = await vault.save(name, body, event => live?.broadcastNote(event))
+    if (answer.ok && name !== NEW_BOARD && answer.file !== name) live?.broadcastAgentInbox?.()
+    sendAnswer(res, answer)
   } else if (parts.length >= 3 && parts[0] === 'boards' && ACTIONS.has(parts[parts.length - 1]!)) {
     // `/api/boards/<file>/rename`, `/duplicate` and `/delete` (Slice 3 plan, "Fixed for the tests").
     if (!only('POST')) return
@@ -525,13 +527,19 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if ((id !== null && typeof id !== 'string') || (action === 'rename' && typeof title !== 'string')) {
       return send(res, 400, { ok: false, error: 'bad-request', detail: ACTION_BODY[action] })
     }
-    sendAnswer(res, await (action === 'rename' ? vault.rename(name, title as string, id) : action === 'duplicate' ? vault.duplicate(name, id) : vault.delete(name, id)))
+    const answer = await (action === 'rename' ? vault.rename(name, title as string, id) : action === 'duplicate' ? vault.duplicate(name, id) : vault.delete(name, id))
+    if (answer.ok && action !== 'duplicate') live?.broadcastAgentInbox?.()
+    sendAnswer(res, answer)
   } else if (parts.length >= 3 && parts[0] === 'bin' && parts[parts.length - 1] === 'restore') {
     // `/api/bin/<bin>/restore`: the entry of this computer's bin by its whole name, which is a board file's name.
     if (!only('POST')) return
     req.resume()
     const name = boardName(parts.slice(1, -1).join('/'), false)
-    if (name !== null) sendAnswer(res, await vault.restore(name))
+    if (name !== null) {
+      const answer = await vault.restore(name)
+      if (answer.ok) live?.broadcastAgentInbox?.()
+      sendAnswer(res, answer)
+    }
   } else if (parts.length >= 2 && parts[0] === 'boards') {
     if (!only('GET')) return
     const name = boardName(parts.slice(1).join('/'), false)

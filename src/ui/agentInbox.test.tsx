@@ -143,16 +143,34 @@ it('keeps mouse focus, contains Space, returns focus on Escape and closes on out
   try {
     trigger().dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+    panel()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
     await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     expect(canvas).not.toHaveBeenCalled()
     expect(panel()).toBeNull()
     expect(document.activeElement).toBe(trigger())
     await click(trigger())
+    expect(document.activeElement).toBe(panel())
     await act(async () => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })) })
     expect(panel()).toBeNull()
   } finally {
     window.removeEventListener('keydown', canvas)
   }
+})
+
+it('syncs badge and open rows when another tab marks Inbox items read', async () => {
+  await render()
+  await click(trigger())
+  expect(count()).toBe('4')
+  localStorage.setItem('yuriful.opened.v1.' + other.boardId, '1')
+  localStorage.setItem('yuriful.seen-answers.v1', JSON.stringify({ [completed.requestId]: completed.at }))
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'yuriful.opened.v1.' + other.boardId }))
+  })
+  expect(count()).toBe('2')
+  expect(row('New board')).toBeUndefined()
+  expect(row('Answered')).toBeUndefined()
+  expect(read).toHaveBeenCalledOnce()
 })
 
 it('ignores a late response and distinguishes an unavailable Inbox from an empty one', async () => {

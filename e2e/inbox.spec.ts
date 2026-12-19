@@ -232,28 +232,50 @@ test('Stash migrates legacy inbox/ silently with no count badge while Inbox surf
     expect(fs.existsSync(path.join(vault.folder, 'inbox'))).toBe(false)
     await page.getByRole('button', { name: 'Close Stash' }).click()
 
-    // Open Agent Inbox popover: shows all 4 activity types, zero Stash captures.
+    // Open Agent Inbox popover with a card selected: Delete must not remove the selected card.
+    const homeCard = page.locator('.scene-layer [data-id="txt-board-home"]')
+    const cardBox = (await homeCard.boundingBox())!
+    await page.mouse.click(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2)
     await inboxBtn.click()
     const panel = page.getByRole('dialog', { name: 'Inbox' })
     await expect(panel).toBeVisible()
+    await page.keyboard.press('Delete')
+    await expect(panel).toBeVisible()
+    await expect(homeCard).toBeVisible()
     await expect(panel).not.toContainText('Legacy reference note')
     await expect(panel).toContainText('Add layout note')
     await expect(panel).toContainText('Keep serif or sans?')
     await expect(panel).toContainText('Agent Spread')
     await expect(panel).toContainText('Spacing looks balanced.')
 
-    // Mark all read clears the completed request and new agent board, leaving pending proposal & open question (2 left).
-    await panel.getByRole('button', { name: 'Mark all read' }).click()
-    await expect(page.getByTestId('agent-inbox-count')).toHaveText('2')
-    await expect(panel).not.toContainText('Agent Spread')
-    await expect(panel).not.toContainText('Spacing looks balanced.')
-    await expect(panel).toContainText('Add layout note')
-    await expect(panel).toContainText('Keep serif or sans?')
+    // In a second tab on /boards: Mark all read syncs badge/rows back to tab 1, and renaming Target updates tab 1's link.
+    const page2 = await page.context().newPage()
+    try {
+      await page2.goto(vault.url + '/boards')
+      await page2.getByRole('button', { name: /Inbox, 4 items/ }).click()
+      await page2.getByRole('dialog', { name: 'Inbox' }).getByRole('button', { name: 'Mark all read' }).click()
+      await expect(page.getByTestId('agent-inbox-count')).toHaveText('2')
+      await expect(panel).not.toContainText('Agent Spread')
+      await expect(panel).not.toContainText('Spacing looks balanced.')
+      await expect(panel).toContainText('Add layout note')
+      await expect(panel).toContainText('Keep serif or sans?')
 
-    // Clicking the proposal for Target jumps directly to /b/Target with the Proposals panel open and strips ?proposals=1.
+      // Rename Target from /boards in tab 2 and confirm Home's open Inbox refreshes its link live.
+      await page2.getByRole('button', { name: 'Actions for Target', exact: true }).click()
+      await page2.getByRole('menuitem', { name: 'Rename' }).click()
+      const renameInput = page2.getByRole('textbox', { name: 'Board title' })
+      await renameInput.fill('Renamed Target')
+      await renameInput.press('Enter')
+      await expect(page2.getByRole('link', { name: 'Renamed Target', exact: true })).toBeVisible()
+      await expect(panel.getByRole('link', { name: /Add layout note/ })).toHaveAttribute('href', '/b/Renamed%20Target?proposals=1')
+    } finally {
+      await page2.close()
+    }
+
+    // Clicking the proposal for Renamed Target jumps directly to /b/Renamed%20Target with Proposals open and strips ?proposals=1.
     await panel.getByText('Add layout note').click()
-    await waitForBoardReady(page, 'Target')
-    await expect(page).toHaveURL(/\/b\/Target$/)
+    await waitForBoardReady(page, 'Renamed Target')
+    await expect(page).toHaveURL(/\/b\/Renamed%20Target$/)
     await expect(page.getByRole('complementary', { name: 'Proposals' })).toBeVisible()
     expect(errors).toEqual([])
   })
