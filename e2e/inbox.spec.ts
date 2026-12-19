@@ -206,7 +206,7 @@ test('Stash migrates legacy inbox/ silently with no count badge while Inbox surf
     if (!homeRead.ok) throw Error(homeRead.detail)
     const createdReq = requests(vault.folder, {
       id: 'board-home',
-      doc: { ...homeRead.board, version: 5, viewport: { zoom: 1, panX: 0, panY: 0 } },
+      doc: { ...homeRead.board, version: 3, viewport: { zoom: 1, panX: 0, panY: 0 } },
     }, null, {
       action: 'create', target: { ids: ['txt-board-home'] }, words: 'Check spacing', x: 300, y: 120,
     })
