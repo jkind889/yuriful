@@ -603,6 +603,7 @@ function expectedOutOfDateByEdit(item: ProposalItem, edit: RandomEditResult, boa
   switch (item.kind) {
     case 'add-text':
     case 'add-image':
+    case 'add-video':
     case 'add-frame':
     case 'add-wire':
       return false

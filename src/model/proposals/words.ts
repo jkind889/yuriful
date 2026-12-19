@@ -68,6 +68,8 @@ export function itemWords(item: ProposalItem, hash: Hash = asWritten): string {
       return additionWords(item, hash)
     case 'add-image':
       return `adds an image${item.caption !== undefined ? ' with a caption' : ''}${place(item.place)}`
+    case 'add-video':
+      return `adds a video${item.caption !== undefined ? ' with a caption' : ''}${place(item.place)}`
     case 'add-wire':
       return `joins ${name(item.from)} to ${name(item.to)} with a wire${item.arrow ? ' that ends in an arrow' : ''}`
     case 'move':

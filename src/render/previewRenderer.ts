@@ -74,6 +74,7 @@ function highlight(row: ResolvedItem, before: Scene, after: Scene): ProposalHigh
     case 'add-text':
       return { n, ids: [row.record.id] }
     case 'add-image':
+    case 'add-video':
       return { n, ids: row.caption ? [row.record.id, row.caption.id] : [row.record.id] }
     case 'add-wire': {
       const { fromFrameId, toFrameId } = row.record
@@ -549,5 +550,6 @@ export function createPreviewBridge(): YurifulPreviewBridge {
     renderDraft: request => run(() => renderDraft(request)),
     renderTarget: request => run(() => renderTarget(request)),
     renderProposal: request => run(() => renderProposal(request)),
+    extractVideo: () => run(async () => ({ ok: false as const, error: 'Video extraction not implemented yet.' })),
   }
 }

@@ -475,6 +475,12 @@ function atTheEnd(scene: Scene, r: ResolvedItem): ResolvedItem {
       const cap = r.caption ? scene.object(r.caption.id) : undefined
       return { ...r, record: rec, box: scene.boxOf(rec), ...(cap?.type === 'text' && { caption: scene.stored(cap) }) }
     }
+    case 'add-video': {
+      const rec = scene.object(r.record.id)
+      if (rec?.type !== 'video') return r
+      const cap = r.caption ? scene.object(r.caption.id) : undefined
+      return { ...r, record: rec, box: scene.boxOf(rec), ...(cap?.type === 'text' && { caption: scene.stored(cap) }) }
+    }
     case 'add-frame': {
       const rec = scene.record(r.record.id)
       return rec && isFrameRecord(rec) ? { ...r, record: rec, box: scene.boxOf(rec) } : r
@@ -572,6 +578,9 @@ export function resolveRows(
         break
       case 'delete':
         r = resolveDelete(ctx, item, base)
+        break
+      case 'add-video':
+        r = { why: 'Video proposals are not resolved yet.' }
         break
       case 'caption':
         r = resolveCaption(ctx, item, base)
