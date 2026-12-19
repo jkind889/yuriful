@@ -1,5 +1,6 @@
 import type { StylePatch, StyleTarget } from './style.ts'
-import type { CropRect, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
+import type { FrameLayout } from '../frameLayout.ts'
+import type { CropRect, FontId, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
 import type { Rect } from '../viewport.ts'
 
 /**
@@ -70,6 +71,16 @@ export type AddTextItem = ProposalItemBase &
     kind: 'add-text'
     place?: Place
     name?: string
+    left?: number
+    top?: number
+    width?: number
+    font?: FontId
+    fontName?: string
+    fontSize?: number
+    color?: string
+    align?: 'left' | 'center' | 'right'
+    background?: string
+    surface?: 'card' | 'bare'
   }
 
 export interface AddImageItem extends ProposalItemBase {
@@ -88,6 +99,11 @@ export interface AddFrameItem extends ProposalItemBase {
   title: string
   width?: number
   height?: number
+  left?: number
+  top?: number
+  fill?: string
+  layout?: FrameLayout
+  columns?: number
   place?: Place
   name?: string
 }
@@ -206,9 +222,34 @@ export type ItemStatus =
 
 /** Shape of one change sent by an agent to `readDraft` before ids are resolved and `saw` is captured (rules A2, A4). */
 export type DraftChange =
-  | ({ kind: 'add-text'; place?: Place; name?: string } & ({ words: string; note?: undefined } | { note: string; words?: undefined }))
+  | ({
+      kind: 'add-text'
+      place?: Place
+      name?: string
+      left?: number
+      top?: number
+      width?: number
+      font?: FontId
+      fontSize?: number
+      color?: string
+      align?: 'left' | 'center' | 'right'
+      background?: string
+      surface?: 'card' | 'bare'
+    } & ({ words: string; note?: undefined } | { note: string; words?: undefined }))
   | { kind: 'add-image'; file: string; caption?: string; place?: Place; name?: string }
-  | { kind: 'add-frame'; title: string; width?: number; height?: number; place?: Place; name?: string }
+  | {
+      kind: 'add-frame'
+      title: string
+      width?: number
+      height?: number
+      left?: number
+      top?: number
+      fill?: string
+      layout?: FrameLayout
+      columns?: number
+      place?: Place
+      name?: string
+    }
   | { kind: 'add-wire'; from: string; to: string; arrow?: true }
   | { kind: 'move'; items: string[]; place: Place }
   | ({ kind: 'resize'; item: string } & ({ times: number; width?: undefined } | { width: number; times?: undefined }))
