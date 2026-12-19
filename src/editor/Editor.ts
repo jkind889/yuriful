@@ -4743,7 +4743,7 @@ export class Editor {
       if (this.disposed || !this.canDecide()) return unavailable
       await Promise.all([poster, ...keyframes].map(still => this.assets.load(still)))
       await this.assets.loadVideo({
-        id: asset, name, type, bytes: new ArrayBuffer(0), url: '/api/inbox/video/' + encodeURIComponent(item.id),
+        id: asset, name, type, bytes: new ArrayBuffer(0), url: '/api/stash/video/' + encodeURIComponent(item.id),
       })
       const scale = fitImageScale(sourceWidth, sourceHeight, 480 / viewport.zoom)
       objects.push({
@@ -4774,7 +4774,7 @@ export class Editor {
     const placed = objects.length
       ? this.addCopies({ scene: { frames: [], objects }, selected: new Set([id]) }, { at, pointed: true, capture: true })
       : this.pasteExternalText(item.text, at, item)
-    return placed ? null : 'Could not place this capture. It is still in the inbox.'
+    return placed ? null : 'Could not place this capture. It is still in your Stash.'
   }
 
   // ---- editing ----------------------------------------------------------------------------

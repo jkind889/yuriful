@@ -190,7 +190,7 @@ To read without opening files, from Yuriful's own folder:
 
 With Yuriful running, create_board makes a board from a Markdown outline and rename_board changes a board’s title and file name. By default, propose_changes waits for approval and follow_up can edit untouched cards on a closed agent-created board. With Allow direct edits enabled, both tools apply eligible changes immediately, even to cards the owner edited. Changes to file-backed notes and changes sent while a tab is busy wait for approval.
 
-Use capture to save a picture, a web link or words for later. list_inbox shows what is waiting. sort_inbox groups items in the inbox. Use propose_capture to suggest a place on a board. The owner decides whether to place it.
+Use capture to save a picture, video, web link or words to Stash. list_stash shows what is waiting. sort_stash groups items. Use propose_capture to suggest a place on a board. The owner decides whether to place it.
 
 Use list_undescribed for the standing image request. Take a batch with claim_images, open each image locally and use describe_image with its asset id. Leave a picture undescribed if you cannot see it. find_similar returns related pictures across boards.
 

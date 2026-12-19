@@ -11,7 +11,7 @@ import { imageInfo } from './imageInfo.ts'
 // A separate loopback listener behind Tailscale Serve. Never pass through
 // remote requests, headers, paths or replies to/from the vault.
 const asset = (name: string) => readFileSync(new URL('./phone/' + name, import.meta.url), 'utf8')
-const unknownSave = 'Could not confirm the save. Check Inbox before sending again.'
+const unknownSave = 'Could not confirm the save. Check Stash before sending again.'
 
 async function capture(req: IncomingMessage): Promise<Capture | null> {
   const type = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase()
@@ -73,12 +73,12 @@ export function phoneServer(folder: string, host: string, login: string) {
       if (!running) return send(503, 'Open this folder in Yuriful on your PC, then try again.')
       const result = video
         ? await sendVideo(running, req.iterator({ destroyOnReturn: false }), video.type, video.name, 'Phone')
-        : await ask(running, 'POST', '/api/inbox', JSON.stringify({ action: 'capture', ...item }), 'application/json', 'Phone')
+        : await ask(running, 'POST', '/api/stash', JSON.stringify({ action: 'capture', ...item }), 'application/json', 'Phone')
       if (!result) return send(502, unknownSave)
       if (result.status !== 200 || result.json.ok !== true) {
         return send(400, 'Yuriful couldn’t save this reference. Check the link, text length or file format.')
       }
-      send(200, 'Saved to Inbox.')
+      send(200, 'Saved to Stash.')
     } catch (error) {
       if (error instanceof VideoRefusal) return send(error.status, 'Choose an MP4 or WebM video up to 100 MB.')
       if (!res.destroyed) send(502, unknownSave)

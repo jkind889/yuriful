@@ -82,38 +82,39 @@ button:disabled {
   position: relative;
   z-index: 2;
 }
-/* Folder tools need room for the board name, agent and save status together. */
-.header:has(.inbox-toggle) {
-  grid-template-columns: minmax(max-content, 1fr) minmax(90px, 320px) minmax(max-content, 1fr);
+/* A folder board can show Return to start, proposal and Inbox counts, two statuses
+   and Retry together. Keep the controls whole and let the status text truncate. */
+.header:has(.board-menu) {
+  grid-template-columns: max-content minmax(128px, 1fr) minmax(0, max-content);
 }
-.header:has(.inbox-toggle) :is(.text-btn, .save-status) {
+.header:has(.board-menu) > .title-field {
+  width: min(100%, 320px);
+  margin-inline: auto;
+}
+.header:has(.board-menu) > .save-area {
+  max-width: 100%;
+  min-width: 0;
+}
+.header:has(.board-menu) :is(.text-btn, .save-status) {
   white-space: nowrap;
 }
-.header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
+.header:has(.board-menu) :is(.save-status, .agent-status) {
+  min-width: 0;
+}
+.header:has(.board-menu) :is(.save-status, .agent-status) > span:last-child {
   max-width: min(12vw, 152px);
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@media (max-width: 1120px) {
-  .header:has(.inbox-toggle) {
-    grid-template-columns: max-content minmax(90px, 1fr) max-content;
-    gap: 8px;
-    padding-inline: 10px;
-  }
-  .header:has(.inbox-toggle) .text-btn { padding-inline: 6px; }
-  .header:has(.inbox-toggle) .save-area { gap: 6px; }
-  .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child { max-width: 96px; }
-}
-@media (max-width: 1024px) {
-  .app:has(.inbox-toggle) { --header-h: 80px; }
-  .header:has(.inbox-toggle) {
+@media (max-width: 1360px) {
+  .app:has(.board-menu) { --header-h: 80px; }
+  .header:has(.board-menu) {
     grid-template-columns: max-content 1fr;
     row-gap: 0;
     padding-block: 4px;
   }
-  .header:has(.inbox-toggle) .save-area { grid-column: 1 / -1; justify-self: stretch; }
-  .header:has(.inbox-toggle) .save-status { margin-left: auto; }
-  .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child { max-width: 144px; }
+  .header:has(.board-menu) .save-area { grid-column: 1 / -1; justify-self: stretch; }
+  .header:has(.board-menu) .save-status { margin-left: auto; }
 }
 .wordmark {
   font-size: 15px;
@@ -2537,7 +2538,7 @@ button.note-pill {
   align-items: center;
   gap: 6px;
 }
-.inbox-toggle.on,
+:is(.stash-toggle, .agent-inbox-toggle).on,
 .proposals-button.on {
   background: var(--accent-soft);
   border-color: var(--accent);

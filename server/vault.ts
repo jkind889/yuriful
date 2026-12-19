@@ -535,7 +535,8 @@ export class Vault {
       fs.mkdirSync(root, { recursive: true }) // rule 2: a folder that does not exist is created
       fs.mkdirSync(path.join(root, 'boards'), { recursive: true })
       fs.mkdirSync(path.join(root, 'assets'), { recursive: true })
-      if (!fs.existsSync(path.join(root, 'inbox'))) fs.mkdirSync(path.join(root, 'inbox'))
+      // Leave legacy captures in place until the first stash access can migrate them.
+      if (!fs.existsSync(path.join(root, 'stash')) && !fs.existsSync(path.join(root, 'inbox'))) fs.mkdirSync(path.join(root, 'stash'))
       ;({ dir, token } = openLocal(root, device))
       running = await markRunning(dir, path.basename(root))
     } catch (e) {

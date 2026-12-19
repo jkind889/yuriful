@@ -357,11 +357,66 @@ export type LiveServerMessage =
   | { type: 'render-request'; requestId: string; target: string; labels: boolean; width: number }
   | { type: 'requests'; boardFile: string }
   | { type: 'inbox' }
+  | { type: 'agent-inbox' }
   | { type: 'proposals'; boardFile: string }
   | LiveBoardMessage
   | LiveNoteMessage
 
 // ---- Notes (Slice 5 plan, N12 and N13, T1 and T5 to T10) -----------------------------------------
+
+/** Vault-wide agent activity surfaced in Inbox (`GET /api/agent-inbox`). */
+export interface AgentInboxProposal {
+  boardId: string
+  boardFile: string
+  boardTitle: string
+  proposalId: string
+  agent: string
+  reason: string
+  waiting: number
+  at: number
+}
+
+export interface AgentInboxQuestion {
+  boardId: string
+  boardFile: string
+  boardTitle: string
+  requestId: string
+  targetId: string
+  agent: string
+  words: string
+  choices: string[]
+  at: number
+}
+
+export interface AgentInboxBoard {
+  boardId: string
+  boardFile: string
+  boardTitle: string
+  agent: string
+  request: string
+  at: number
+}
+
+export interface AgentInboxCompleted {
+  boardId: string
+  boardFile: string
+  boardTitle: string
+  requestId: string
+  targetId: string
+  question: string
+  agent: string
+  answer: string
+  at: number
+  hasProposal: boolean
+}
+
+export interface AgentInboxAnswer {
+  ok: true
+  proposals: AgentInboxProposal[]
+  questions: AgentInboxQuestion[]
+  boards: AgentInboxBoard[]
+  completed: AgentInboxCompleted[]
+}
 
 /** A note in `notes/` (`GET /api/notes`): its path relative to `notes/`, its first line, when it last changed. */
 export interface NoteRow {

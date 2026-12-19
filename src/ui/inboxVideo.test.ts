@@ -40,16 +40,16 @@ beforeEach(() => {
   items = []
   ask.mockImplementation(async (url, init) => {
     if (init?.method === 'PUT') return json({ file: 'still.webp' })
-    if (url === '/api/inbox/video') {
+    if (url === '/api/stash/video') {
       items = [clip]
       return json({ item: clip })
     }
-    if (url === '/api/inbox' && init?.method === 'POST') {
+    if (url === '/api/stash' && init?.method === 'POST') {
       items = [ready]
       return json({ item: ready })
     }
-    if (url === '/api/inbox?board=board' || url === '/api/inbox') return json({ items })
-    if (url === '/api/inbox/video/clip' || String(url).startsWith('/api/assets/')) return new Response('media')
+    if (url === '/api/stash?board=board' || url === '/api/stash') return json({ items })
+    if (url === '/api/stash/video/clip' || String(url).startsWith('/api/assets/')) return new Response('media')
     throw Error(String(url))
   })
   vi.mocked(probeAndExtractVideo).mockResolvedValue(probe)
@@ -83,7 +83,7 @@ it('processes a phone capture on board open, uploads binary frames before metada
   expect(probeAndExtractVideo).toHaveBeenCalledTimes(1)
   const ids = ['poster', 'kf1', 'kf2', 'kf3']
   expect(ask.mock.calls.map(([url]) => url)).toEqual([
-    '/api/inbox?board=board', '/api/inbox/video/clip', ...ids.map(id => '/api/assets/' + id + '?board=new'), '/api/inbox',
+    '/api/stash?board=board', '/api/stash/video/clip', ...ids.map(id => '/api/assets/' + id + '?board=new'), '/api/stash',
   ])
   for (const [, init] of ask.mock.calls) expect(init?.headers).toMatchObject({ [VAULT_HEADER]: 'folder' })
   const upload = ask.mock.calls[2]![1]!
@@ -122,7 +122,7 @@ it('refreshes immediately on a live signal and shares an in-flight extraction wi
   expect(ask.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
 })
 
-it('listens for captures in the standalone Inbox without reporting a canvas to agents', async () => {
+it('listens for captures in the standalone Stash without reporting a canvas to agents', async () => {
   const send = vi.fn()
   const close = vi.fn()
   let socket!: WebSocket
@@ -147,7 +147,7 @@ it('listens for captures in the standalone Inbox without reporting a canvas to a
   expect(close).toHaveBeenCalledOnce()
 })
 
-it('can place a clip whose stills use another naming scheme without replacing its Inbox metadata', async () => {
+it('can place a clip whose stills use another naming scheme without replacing its Stash metadata', async () => {
   items = [ready]
   const normal = ask.getMockImplementation()!
   ask.mockImplementation((url, init) => String(url).startsWith('/api/assets/')
@@ -198,7 +198,7 @@ it.each(['change', 'drop', 'paste'])('streams the original File on %s, skips ove
   const input = new Event(event, { bubbles: true, cancelable: true })
   Object.assign(input, { dataTransfer: transfer, clipboardData: transfer })
   await act(async () => { picker.dispatchEvent(input) })
-  const posts = ask.mock.calls.filter(([url]) => url === '/api/inbox/video')
+  const posts = ask.mock.calls.filter(([url]) => url === '/api/stash/video')
   expect(posts).toHaveLength(1)
   const init = posts[0]![1]!
   expect(init.body).toBe(file)

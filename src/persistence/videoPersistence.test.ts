@@ -304,12 +304,12 @@ describe('HttpBoardStore: videos', () => {
     expect([...(put.body as Uint8Array).slice(-2)]).toEqual([4, 4])
   })
 
-  it('placing a streamed Inbox video uploads nothing and a later closing save can use the verified assets', async () => {
+  it('placing a streamed Stash video uploads nothing and a later closing save can use the verified assets', async () => {
     const seen = fakeVault([text()], {})
     const store = vaultStore()
     const loaded = (await store.load())!
     const clip = { ...rec, id: 'inbox-vid' }
-    const streamed: StoredAsset = { id: 'vid', name: 'Clip.mp4', type: 'video/mp4', bytes: new ArrayBuffer(0), url: '/api/inbox/video/vid' }
+    const streamed: StoredAsset = { id: 'vid', name: 'Clip.mp4', type: 'video/mp4', bytes: new ArrayBuffer(0), url: '/api/stash/video/vid' }
     const placed = { ...loaded.doc, objects: [text(), clip] }
     const token = await store.save(placed, loaded.token, having(streamed, png('poster'), png('k1')))
     expect(seen.filter(r => r.method === 'PUT')).toEqual([])

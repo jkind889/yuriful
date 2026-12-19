@@ -14,7 +14,7 @@ import type { StoreChoice } from './persistence/chooseStore.ts'
 import { BoardList } from './ui/BoardList.tsx'
 import { createBoardsWaiting } from './ui/boardsWaiting.ts'
 import type { BoardsWaiting } from './ui/boardsWaiting.ts'
-import { Inbox } from './ui/Inbox.tsx'
+import { Stash } from './ui/Inbox.tsx'
 import type { InboxProps } from './ui/Inbox.tsx'
 import { VAULT_HEADER } from './persistence/vaultApi.ts'
 import { Header } from './ui/Header.tsx'
@@ -43,8 +43,9 @@ export default function App() {
     if (!editor || !requestBoard) return
     setVersions({ ids, selection: editor.annotationSelection() })
   }
-  const [inboxOpen, setInboxOpen] = useState(false)
-  const [inboxSignal, setInboxSignal] = useState(0)
+  const [stashOpen, setStashOpen] = useState(false)
+  const [stashSignal, setStashSignal] = useState(0)
+  const [agentInboxSignal, setAgentInboxSignal] = useState(0)
   const [proposalsOpen, setProposalsOpen] = useState(false)
   const [focusButton, setFocusButton] = useState(0)
   const proposalsButton = useRef<HTMLButtonElement>(null)
@@ -57,12 +58,12 @@ export default function App() {
     editor?.setStudioTheme(activeTheme, canvasDark)
   }, [editor, activeTheme, canvasDark])
 
-  const closeInbox = useCallback(() => setInboxOpen(false), [])
+  const closeStash = useCallback(() => setStashOpen(false), [])
   const place = useCallback<InboxProps['place']>(async (item, client, fetchVideo) => {
     if (!folder || !editor) return 'Open a board to place this.'
     try {
       return await editor.placeCapture(item, client, async () => {
-        const response = await fetch('/api/inbox/image/' + encodeURIComponent(item.id), { headers: folder.vault ? { [VAULT_HEADER]: folder.vault } : {} })
+        const response = await fetch('/api/stash/image/' + encodeURIComponent(item.id), { headers: folder.vault ? { [VAULT_HEADER]: folder.vault } : {} })
         if (!response.ok) throw Error()
         return response.blob()
       }, fetchVideo)
@@ -105,6 +106,10 @@ export default function App() {
     // Started on a folder, the address says which board, or the list (step 3c); the browser's own storage ignores it.
     const place = placeOf(window.location.pathname)
     const target = idOfHash(window.location.hash)
+    const showProposals = new URLSearchParams(window.location.search).get('proposals') === '1'
+    const refreshAgentInbox = () => {
+      if (!gone) setAgentInboxSignal(n => n + 1)
+    }
     // Where the board is kept is asked once, before anything is opened (a vault, or this browser).
     void chooseStore({
       place,
@@ -144,12 +149,15 @@ export default function App() {
             onNote: (message) => opened.noteEvent(message),
             onBoard: (message) => opened.externalBoardChanged(message),
             onInbox: () => {
-              if (!gone) setInboxSignal(n => n + 1)
+              if (!gone) setStashSignal(n => n + 1)
             },
+            onAgentInbox: refreshAgentInbox,
             onRequests: (file) => {
+              refreshAgentInbox()
               if (!gone && board?.file === file) setRequestRevision(n => n + 1)
             },
             onProposals: (boardFile) => {
+              refreshAgentInbox()
               opened.proposalsChanged(boardFile)
               // T63: another board's proposals changed: the Boards list is asked again for the dot.
               if (boardFile !== board?.file) asking.ask()
@@ -163,6 +171,12 @@ export default function App() {
         // Step 4e (R43): in a folder, a board opened at `…#<id>` brings that card or frame to the middle, selected; then the `#…` goes, in place.
         // The same when only the `#…` changes under an open board, which does not load the page again.
         if (gone || choice.kind !== 'vault') return
+        if (showProposals) {
+          setProposalsOpen(true)
+          const url = new URL(window.location.href)
+          url.searchParams.delete('proposals')
+          window.history.replaceState(window.history.state, '', url)
+        }
         boards?.ask() // T63: the Boards list, once the board has loaded
         const reveal = async (id: string | null) => {
           if (id !== null) await opened.openAt(id)
@@ -197,7 +211,16 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header editor={editor} versions={requestBoard ? openVersions : undefined} inbox={{ open: inboxOpen, toggle: () => setInboxOpen(open => !open) }} nameNew={nameNew} folder={folder} agents={agents} waiting={waiting} proposals={folder !== null ? proposals : null} proposalsButton={proposalsButton} />
+      <Header editor={editor} versions={requestBoard ? openVersions : undefined}
+        stash={{ open: stashOpen, toggle: () => setStashOpen(open => !open) }}
+        agentInbox={{
+          signal: agentInboxSignal, currentBoardFile: requestBoard?.file,
+          onOpenProposals: () => setProposalsOpen(true),
+          onJumpToItem: id => void editor?.openAt(id),
+        }}
+        nameNew={nameNew} folder={folder} agents={agents} waiting={waiting}
+        proposals={folder !== null ? proposals : null} proposalsButton={proposalsButton}
+      />
       <main
         className={`workspace${state?.handActive ? ' is-hand' : ''}`}
         data-board-pattern={style.pattern}
@@ -210,8 +233,8 @@ export default function App() {
         } as CSSProperties}
       >
         <div ref={host} className="canvas-host" />
-        {folder && state && <Inbox open={inboxOpen} inboxSignal={inboxSignal}
-          vault={folder.vault} onClose={closeInbox} placed={placed} board={requestBoard?.id}
+        {folder && state && <Stash open={stashOpen} inboxSignal={stashSignal}
+          vault={folder.vault} onClose={closeStash} placed={placed} board={requestBoard?.id}
           canPlace={state.ready && state.readOnly === null && !state.cropping && !state.gesturing}
           place={place} preview={at => editor?.previewFileDrop(at)}
         />}

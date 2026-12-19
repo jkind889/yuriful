@@ -82,6 +82,7 @@ export interface LiveHub {
   /** Tells every open tab that the proposals of the board in `boardFile` changed, and nothing else about them (Slice 7, A29). */
   broadcastProposals(boardFile: string): void
   broadcastInbox?(): void
+  broadcastAgentInbox?(): void
   broadcastRequests?(boardFile: string): void
   /** Ends every link; for a server that stops. */
   close(): void
@@ -159,7 +160,7 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
   /** Increasing even when two moments share a millisecond, so the last one used always wins. */
   const tick = () => (clock = Math.max(clock + 1, Date.now()))
 
-  const send = (socket: WebSocket, message: LiveServerMessage | LiveNoteMessage | { type: 'inbox' }) => {
+  const send = (socket: WebSocket, message: LiveServerMessage) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
   const agentList = () => [...agents.values()].map((a) => ({ ...a }))
@@ -305,6 +306,10 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
 
     broadcastInbox() {
       for (const tab of tabs.values()) send(tab.socket, { type: 'inbox' })
+    },
+
+    broadcastAgentInbox() {
+      for (const tab of tabs.values()) send(tab.socket, { type: 'agent-inbox' })
     },
 
     broadcastRequests(boardFile) {

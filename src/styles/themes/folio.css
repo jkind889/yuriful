@@ -201,7 +201,7 @@
   background: var(--folio-on-ink);
   color: var(--folio-proposal-ink);
 }
-:root[data-studio-theme='folio'] .inbox-toggle.on,
+:root[data-studio-theme='folio'] :is(.stash-toggle, .agent-inbox-toggle).on,
 :root[data-studio-theme='folio'] .proposals-button.on {
   border-color: var(--accent);
   background: var(--accent);
@@ -1175,31 +1175,31 @@
 
 /* ---- narrow windows ---- */
 /* A folder board's masthead carries the most: the links tighten first, then it takes two rows */
-@media (max-width: 1260px) {
-  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) {
+@media (max-width: 1500px) {
+  :root[data-studio-theme='folio'] .header:has(.board-menu) {
     padding-inline: 12px;
   }
-  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .text-btn {
+  :root[data-studio-theme='folio'] .header:has(.board-menu) .text-btn {
     padding-inline: 8px;
   }
-  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .frame-nav > .text-btn {
+  :root[data-studio-theme='folio'] .header:has(.board-menu) .frame-nav > .text-btn {
     padding-right: 10px;
   }
-  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .theme-switcher-btn {
+  :root[data-studio-theme='folio'] .header:has(.board-menu) .theme-switcher-btn {
     padding-inline: 7px;
   }
 }
-@media (max-width: 1120px) {
-  :root[data-studio-theme='folio'] .app:has(.inbox-toggle) {
+@media (max-width: 1360px) {
+  :root[data-studio-theme='folio'] .app:has(.board-menu) {
     --header-h: 84px;
   }
-  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) {
+  :root[data-studio-theme='folio'] .header:has(.board-menu) {
     padding-inline: 10px;
   }
-  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .text-btn {
+  :root[data-studio-theme='folio'] .header:has(.board-menu) .text-btn {
     padding-inline: 7px;
   }
-  :root[data-studio-theme='folio'] .header:has(.inbox-toggle) .frame-nav > .text-btn {
+  :root[data-studio-theme='folio'] .header:has(.board-menu) .frame-nav > .text-btn {
     padding-right: 9px;
   }
 }

@@ -161,6 +161,21 @@ export interface LiveTab {
   onProposals?(boardFile: string): void
   onRequests?(boardFile: string): void
   onInbox?(): void
+  onAgentInbox?(): void
+}
+
+/** Listen from All boards or Stash without advertising a canvas. The hub requires a
+ * tab name, so use one that can never be a board file, and never send a view. */
+export function startFolderLink(vault: string | undefined, listeners: Pick<LiveTab, 'onInbox' | 'onAgentInbox' | 'onRequests' | 'onProposals'>) {
+  return startLiveLink({
+    vault, tab: {
+      board: () => ({ file: 'inbox', id: 'inbox' }),
+      view: () => null,
+      subscribe: () => () => {},
+      render: async () => { throw Error('Open a board to draw a picture.') },
+      ...listeners,
+    },
+  })
 }
 
 /** The page the link lives on; the browser's own by default. */
@@ -289,6 +304,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     else if (m.type === 'render-request' && typeof m.requestId === 'string') void draw(m)
     else if (m.type === 'note-changed' || m.type === 'note-deleted' || m.type === 'note-renamed' || (m.type === 'links-renamed' && typeof m.source === 'string' && Array.isArray(m.changes) && Array.isArray(m.updatedBoards))) opts.tab.onNote?.(m)
     else if (m.type === 'inbox') opts.tab.onInbox?.()
+    else if (m.type === 'agent-inbox') opts.tab.onAgentInbox?.()
     else if (m.type === 'board-changed' && typeof m.boardId === 'string' && typeof m.boardFile === 'string'
       && (m.base === undefined || typeof m.base === 'string')
       && (m.rev === undefined || typeof m.rev === 'string') && (m.directEdits === undefined || typeof m.directEdits === 'boolean')) opts.tab.onBoard?.(m)
@@ -318,6 +334,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
       // while the link was down was missed, so the tab asks for its board's proposals again.
       if (broken) {
         broken = false
+        opts.tab.onAgentInbox?.()
         const file = opts.tab.board()?.file
         if (file !== undefined) {
           opts.tab.onProposals?.(file)

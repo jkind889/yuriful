@@ -50,10 +50,18 @@ function list(dir: string) {
 
 export class CardRefusal extends Error {}
 
+const requestsDir = (folder: string, boardId: string) => path.join(folder, '.yuriful', 'requests', previewStem(boardId))
+
+/** Read the saved cards without opening the board. An inaccessible folder belongs to this board alone. */
+export function readBoardRequests(folder: string, boardId: string): RequestCard[] {
+  try { return list(requestsDir(folder, boardId)) }
+  catch { return [] }
+}
+
 // After the vault has checked the board id, the entire read/decide/replace runs in one
 // synchronous turn. Even two simultaneous claims on the same server have one winner.
 export function requests(folder: string, board: {id:string; doc:BoardDoc}, agent: string | null, action?: CardAction | AgentAction) {
-  const dir = path.join(folder, '.yuriful', 'requests', previewStem(board.id))
+  const dir = requestsDir(folder, board.id)
   if (action === undefined) return { cards: list(dir) }
   if (!action || typeof action !== 'object') throw new CardRefusal('Choose a request action.')
   const isAgent = ['ask', 'claim', 'answer'].includes(action.action)

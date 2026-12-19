@@ -49,7 +49,7 @@ export async function* checkedVideo(chunks: AsyncIterable<Buffer>, type: VideoMi
 /** A phone or agent sends only the checked stream and its base name to the running writer. */
 export async function sendVideo(running: { port: number; token: string }, chunks: AsyncIterable<Buffer>, type: VideoMime, name: string, agent: string) {
   const request = http.request({
-    hostname: '127.0.0.1', port: running.port, path: '/api/inbox/video', method: 'POST', agent: false,
+    hostname: '127.0.0.1', port: running.port, path: '/api/stash/video', method: 'POST', agent: false,
     headers: { Authorization: 'Bearer ' + running.token, 'Content-Type': type, 'X-Yuriful-Name': encodeURIComponent(name), [AGENT_HEADER]: headerAgent(agent) },
   })
   request.setTimeout(120_000, () => request.destroy(Error('Video upload timed out.')))
