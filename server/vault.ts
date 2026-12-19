@@ -58,7 +58,8 @@ import type { BoardDoc } from '../src/model/types.ts'
 import { followWikiLinks, frameRenames, noteRename } from '../src/model/wikiIndex.ts'
 import type { WikiRename } from '../src/model/wikiLinks.ts'
 import { companionPath, ensureCompanion, proposalCompanion } from './imageCompanion.ts'
-import type { Proposal } from '../src/model/proposals/index.ts'
+import type { DraftImage, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
+import { noBoardPass, noProposalPass, PASS_TTL_MS } from './previewGate.ts'
 import { rememberUpload, settleUploads } from './rejectedImages.ts'
 import { imageInfo } from './imageInfo.ts'
 import { boardFileName, findImageFile, findImageFiles, foldCase, idPartOf, imageFileName, isNamedAfter, reducedId } from '../src/model/vaultNames.ts'
@@ -237,7 +238,8 @@ type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
 type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRename[] }
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
 type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean }
-type DraftResult = ProposalDraftAnswer & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
+type ConsumeProposalPass = (boardId: string, rev: string) => boolean
+type DraftResult = (ProposalDraftAnswer | typeof noProposalPass) & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
 type RenameResult = Exclude<ActionAnswer, { ok: true }> | { ok: true; file: string; changed: false }
   | { ok: true; file: string; changed: true; boardId: string; base: string; rev: string; title: string }
 type ToggleResult = Exclude<DirectEditsAnswer, { ok: true }> | { ok: true; directEdits: boolean; boardId: string; boardFile: string }
@@ -250,7 +252,7 @@ function stopWhen(check: () => boolean): () => boolean {
 }
 
 /** What an image or video upload says about itself. */
-type AssetMeta = { id: string; name: string; type: string; source?: string; agentDescription?: string; proposalUpload?: boolean }
+type AssetMeta = { id: string; name: string; type: string; source?: string; agentDescription?: string; proposalUpload?: boolean; draftAgent?: string }
 /** An upload's bytes: held in memory, or already streamed to a temporary file in `assets/` (`beginAssetStream`). */
 type AssetInput = AssetMeta & ({ bytes: Uint8Array } | { tempFile: string; size: number })
 
@@ -483,6 +485,7 @@ export class Vault {
   private readonly proposalStore: ProposalStore
   private readonly directEdits: DirectEditsStore
   private readonly drafting = new Set<Proposal>()
+  private readonly freshDrafts = new Map<string, { agent: string; at: number; file: string; description?: string }>()
 
   private constructor(
     readonly folder: string,
@@ -921,7 +924,7 @@ export class Vault {
   }
 
   /** Only this path can stamp the first operation as an agent. A tab's SaveRequest cannot do so. */
-  createAgentBoard(doc: BoardDoc, agent: string, request: string, run: string): Promise<SaveAnswer> {
+  createAgentBoard(doc: BoardDoc, agent: string, request: string, run: string, consumePass?: () => boolean): Promise<SaveAnswer | typeof noBoardPass> {
     return this.serialNew(async () => {
       const at = this.now()
       const meta = { id: this.freeId(), savedBy: this.device, origin: { agent, request, run, at } }
@@ -931,6 +934,7 @@ export class Vault {
       if (!text || !back || !back.ok || diffBoards(doc, back.board).length) {
         return { ok: false, error: 'unstorable', detail: 'Check the outline. Saving would change its contents.' } as const
       }
+      if (consumePass && !consumePass()) return noBoardPass
       return this.saveNow(null, { base: null, text, rev: sha256(text), at }, undefined, undefined, { author: { kind: 'agent', name: agent, run } })
     })
   }
@@ -957,16 +961,16 @@ export class Vault {
     })
   }
 
-  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean, isBusy: (id: string) => boolean = isOpen): Promise<DraftResult> {
-    return this.tryDirect(file, id, draft, agent, isBusy, isOpen)
+  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean, isBusy: (id: string) => boolean = isOpen, consumePass?: ConsumeProposalPass): Promise<DraftResult> {
+    return this.tryDirect(file, id, draft, agent, isBusy, isOpen, consumePass)
   }
 
   /** Check permission and write in the same per-board queue as a tab save. Only follow-ups
    * supply isOpen, allowing the original closed-board ownership rules when the toggle is off. */
-  private tryDirect(file: string, id: string, draft: ProposalDraftRequest, agent: string, isBusy: (id: string) => boolean, isOpen?: () => boolean): Promise<DraftResult> {
+  private tryDirect(file: string, id: string, draft: ProposalDraftRequest, agent: string, isBusy: (id: string) => boolean, isOpen?: () => boolean, consumePass?: ConsumeProposalPass): Promise<DraftResult> {
     const slot = this.slot(file)
     return this.serial(slot, async (): Promise<DraftResult> => {
-      const pending = () => this.pendingProposal(slot.file, draft, agent)
+      const pending = () => this.pendingProposal(slot.file, draft, agent, undefined, consumePass)
       const cur = await this.refresh(slot, id)
       if (cur.kind === 'other' || cur.kind === 'none') return { ok: false, error: 'not-found', detail: 'The board changed. Read it again.' }
       if (cur.kind === 'busy' || !cur.read.ok || !cur.read.meta.origin) return pending()
@@ -991,9 +995,13 @@ export class Vault {
       if (!direct || blocked()) return pending()
       const text = writeBoardFile(direct.board, { ...meta, savedBy: this.device })
       if (!text) return pending()
+      if (consumePass && !consumePass(meta.id, cur.rev)) return noProposalPass
       const { proposal } = direct
       const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, blocked })
-      if (!saved.ok && saved.error === 'conflict' && blocked()) return pending()
+      if (!saved.ok && saved.error === 'conflict' && blocked()) {
+        // A tab became busy during the save. The same submission may still wait on that revision.
+        return this.pendingProposal(slot.file, draft, agent, undefined, consumePass && ((id, rev) => id === meta.id && rev === cur.rev))
+      }
       if (!saved.ok) return { ok: false, error: 'bad-request', detail: saved.error === 'bad-request' ? saved.detail : 'The board could not be updated. Check it before trying again.' }
       const changedBoard = { boardId: meta.id, boardFile: saved.file, base: cur.rev, rev: saved.rev }
       try {
@@ -1007,18 +1015,21 @@ export class Vault {
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
-  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, isBusy: (id: string) => boolean = () => false): Promise<DraftResult> {
+  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, isBusy: (id: string) => boolean = () => false, consumePass?: ConsumeProposalPass): Promise<DraftResult> {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
-    if (!inbox && board.agentCreated && this.isDirectEditsEnabled(board.id)) return this.tryDirect(file, board.id, draft, agent, isBusy)
-    return this.pendingProposal(file, draft, agent, inbox, board)
+    if (!inbox && board.agentCreated && this.isDirectEditsEnabled(board.id)) return this.tryDirect(file, board.id, draft, agent, isBusy, undefined, consumePass)
+    if (!consumePass) return this.pendingProposal(file, draft, agent, inbox, undefined, board)
+    const slot = this.slot(file)
+    return this.serial(slot, () => this.pendingProposal(slot.file, draft, agent, inbox, consumePass))
   }
 
-  private async pendingProposal(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, known?: { id: string; rev: string; doc: BoardDoc }): Promise<ProposalDraftAnswer> {
+  private async pendingProposal(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, consumePass?: ConsumeProposalPass, known?: { id: string; rev: string; doc: BoardDoc }): Promise<DraftResult> {
     const board = known ?? await this.proposalBoard(file)
     if ('ok' in board) return board
     const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox)
     if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
+    if (consumePass && !consumePass(board.id, board.rev)) return noProposalPass
     this.drafting.add(drafted.proposal)
     try {
       const stored = await this.proposalStore.create(drafted.proposal)
@@ -1028,6 +1039,32 @@ export class Vault {
       throw e
     } finally {
       this.drafting.delete(drafted.proposal)
+    }
+  }
+
+  /** Reuse the receipt and reference checks for rejected pictures. A client-supplied asset id
+   * alone never authorizes deletion. A created board no longer needs its upload receipts. */
+  async settleDraftUploads(agent: string, images: ReadonlyMap<string, DraftImage>, state: 'accepted' | 'rejected' | 'pending') {
+    if (!images.size) return
+    const rows: ProposalItem[] = []
+    for (const image of images.values()) {
+      if (!('asset' in image)) continue
+      const upload = this.freshDrafts.get(image.asset)
+      if (upload?.agent !== agent) continue
+      this.freshDrafts.delete(image.asset)
+      if (state === 'pending') continue // The proposal now owns its receipt until the owner decides.
+      if (state === 'accepted' && upload.description) {
+        await ensureCompanion(this.folder, upload.file, undefined, upload.description).catch(() => null)
+      }
+      rows.push({ kind: 'add-image', n: rows.length + 1, asset: image.asset, sourceWidth: image.width, sourceHeight: image.height, outcome: { state, at: this.now() } })
+    }
+    if (!rows.length) return
+    try {
+      await this.serialAllBoards(async () => {
+        settleUploads(this.folder, this.local, rows, this.drafting, file => replay(file).lines)
+      })
+    } catch {
+      // Never risk removing a picture when we cannot verify every reference.
     }
   }
 
@@ -1689,8 +1726,17 @@ export class Vault {
     if (bytes && imageInfo(bytes)) {
       const source = asset.source || path.basename(asset.name)
       const fresh = asset.proposalUpload && !fs.existsSync(companionPath(this.folder, file))
-      const details = await ensureCompanion(this.folder, file, source, asset.agentDescription).catch(() => null)
-      if (fresh && details) rememberUpload(this.folder, this.local, asset.id, file, bytes, proposalCompanion(file, source, details.colours))
+      // Defer a new board's description until it saves. Until then the companion must match
+      // the exact generated receipt for safe cleanup if a pass expires during the upload.
+      const details = await ensureCompanion(this.folder, file, source, fresh && asset.draftAgent ? undefined : asset.agentDescription).catch(() => null)
+      if (fresh && details) {
+        rememberUpload(this.folder, this.local, asset.id, file, bytes, proposalCompanion(file, source, details.colours))
+        if (asset.draftAgent) {
+          const at = this.now()
+          for (const [id, draft] of this.freshDrafts) if (draft.at + PASS_TTL_MS <= at) this.freshDrafts.delete(id)
+          this.freshDrafts.set(asset.id, { agent: asset.draftAgent, at, file, description: asset.agentDescription })
+        }
+      }
     }
     await this.step('image')
     return { ok: true, file }

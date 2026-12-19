@@ -21,7 +21,15 @@ import path from 'node:path'
 import { z } from 'zod'
 import { parseDoc, referencedAssetIds } from '../src/model/doc.ts'
 import { FONT_MAX_BYTES, isLibraryFontId, referencedFontIds } from '../src/model/fontLibrary.ts'
-import type { RenderDraftRequest } from '../src/render/protocol.ts'
+import { noteDocToBlocks, readNoteMarkdown } from '../src/model/notes/index.ts'
+import { withBlocks } from '../src/model/textDoc.ts'
+import { findImageFile, findImageFiles } from '../src/model/vaultNames.ts'
+import { readDraft, type DraftImage, type Proposal, type ResolvedItem } from '../src/model/proposals/index.ts'
+import { resolveRows } from '../src/model/proposals/resolve.ts'
+import { Scene } from '../src/model/proposals/scene.ts'
+import { oneLineHeight } from '../src/model/sizes.ts'
+import { withItemCodes } from '../src/model/itemCodes.ts'
+import type { ProposalHighlight, RenderDraftRequest, RenderProposalRequest } from '../src/render/protocol.ts'
 import { imageInfo } from './imageInfo.ts'
 import { pictureFromDisk } from './liveReading.ts'
 import { NO_BROWSER, previewUnavailable, type PreviewRenderer } from './previewBrowser.ts'
@@ -29,7 +37,7 @@ import { newId } from '../src/model/id.ts'
 import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import { agentName } from './liveHub.ts'
-import { errorCode } from './files.ts'
+import { errorCode, listNames } from './files.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
@@ -38,9 +46,10 @@ import { boardVersions, BoardVersionsError } from './boardVersions.ts'
 import { VideoRefusal, videoHeaders } from './videoCapture.ts'
 import { inboxAction, inboxImage, inboxVideoStat, saveVideo } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
-import { readAgentBoard } from './agentBoards.ts'
-import { readDraftBody, readOutcomesBody } from './proposals.ts'
-import { findInFolder } from './readingFolder.ts'
+import { boardDraftFingerprint, noBoardPass, noProposalPass, proposalChangesFingerprint, sha256Hex, type PreviewGate } from './previewGate.ts'
+import { previewBoardFromOutline, readAgentBoard } from './agentBoards.ts'
+import { draftContextOf, readDraftBody, readOutcomesBody } from './proposals.ts'
+import { docOf, findInFolder, noteContentsOf } from './readingFolder.ts'
 import { wikiIndex } from './wikiIndex.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
@@ -72,6 +81,7 @@ const PROPOSAL_STATUS: Record<string, number> = {
   newer: 409,
   unreadable: 409,
   'invalid-draft': 422,
+  'no-pass': 409,
   'invalid-outcomes': 422,
   busy: 503,
   'cannot-write': 507,
@@ -229,15 +239,18 @@ const sendAnswer = (res: ServerResponse, answer: SaveAnswer | ActionAnswer) => s
 const sendPreviewAnswer = (res: ServerResponse, answer: PreviewAnswer) => send(res, answer.ok ? 200 : answer.error === 'no-frame' ? 404 : STATUS[answer.error], answer)
 
 const draftBody = z.object({
+  outline: z.string().optional(),
+  style: z.unknown().optional(),
   doc: z.unknown(),
   assets: z.array(z.object({ id: z.string().min(1), mimeType: z.string(), dataBase64: z.string().min(1) })).max(1000),
   fonts: z.array(z.object({ id: z.string(), dataBase64: z.string().min(1) })).max(1001),
 })
 
-function readPreviewDraft(input: unknown): RenderDraftRequest | null {
+function readPreviewDraft(input: unknown, gated: boolean): { draft: RenderDraftRequest; fingerprint?: string } | null {
   const parsed = draftBody.safeParse(input)
   if (!parsed.success) return null
-  const { assets, fonts } = parsed.data
+  const { assets, fonts, outline, style } = parsed.data
+  const pictures = []
   const doc = parseDoc(parsed.data.doc)
   if (!doc) return null
   const needed = referencedAssetIds(doc.objects)
@@ -246,7 +259,9 @@ function readPreviewDraft(input: unknown): RenderDraftRequest | null {
     if (!needed.delete(id) || dataBase64.length > 4 * Math.ceil(remaining / 3)) return null
     const bytes = Buffer.from(dataBase64, 'base64')
     remaining -= bytes.length
-    if (remaining < 0 || bytes.toString('base64') !== dataBase64 || imageInfo(bytes)?.type !== mimeType) return null
+    const info = imageInfo(bytes)
+    if (remaining < 0 || bytes.toString('base64') !== dataBase64 || !info || info.type !== mimeType) return null
+    if (gated) pictures.push({ id, width: info.width, height: info.height, hash: sha256Hex(bytes) })
   }
   if (needed.size) return null
   const supplied = new Set<string>()
@@ -256,11 +271,13 @@ function readPreviewDraft(input: unknown): RenderDraftRequest | null {
     if (bytes.length > FONT_MAX_BYTES || bytes.toString('base64') !== dataBase64 || id !== 'font-' + createHash('sha256').update(bytes).digest('hex')) return null
     supplied.add(id)
   }
-  for (const id of referencedFontIds(doc.objects)) if (!supplied.has(id)) return null
-  return { doc, assets, fonts }
+  if (gated && outline === undefined) return null
+  const preview = gated && outline !== undefined ? previewBoardFromOutline(outline, style, pictures) : { doc, fingerprint: undefined }
+  for (const id of referencedFontIds(preview.doc.objects)) if (!supplied.has(id)) return null
+  return { draft: { doc: preview.doc, assets, fonts }, fingerprint: preview.fingerprint }
 }
 
-async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined, renderer?: PreviewRenderer): Promise<void> {
+async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined, renderer?: PreviewRenderer, gate?: PreviewGate): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
   const stash = parts[0] === 'stash' || parts[0] === 'inbox'
   const method = req.method ?? 'GET'
@@ -404,8 +421,20 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (e instanceof TooLarge) return tooLarge(res, 'The outline is too large.')
       return send(res, 400, { ok: false, error: 'bad-request', detail: e instanceof Error ? e.message : 'Check the board outline.' })
     }
-    const answer = await vault.createAgentBoard(input.doc, agentName(req.headers[AGENT_HEADER.toLowerCase()]), input.request, input.run)
-    if (answer.ok) live?.broadcastAgentInbox?.()
+    const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
+    const consume = gate && (() => {
+      const hashes = uploadedHashes(vault.folder, input.images)
+      return hashes !== null && gate.consumeBoardPass(agent, boardDraftFingerprint(input.outline, input.style, hashes))
+    })
+    const answer = await vault.createAgentBoard(input.doc, agent, input.request, input.run, consume)
+    if (!answer.ok && answer.error === 'no-pass') {
+      await vault.settleDraftUploads(agent, input.images, 'rejected')
+      return send(res, 409, answer)
+    }
+    if (answer.ok) {
+      if (gate) await vault.settleDraftUploads(agent, input.images, 'accepted')
+      live?.broadcastAgentInbox?.()
+    }
     send(res, answer.ok ? 201 : 422, answer)
   } else if (parts.length === 1 && parts[0] === 'boards') {
     if (only('GET')) send(res, 200, await vault.list())
@@ -414,18 +443,42 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!only('GET')) return
     const found = await findInFolder(vault.folder, url.searchParams.get('q') ?? '', FIND_PAGE_LIMIT)
     send(res, 200, { ok: true, ...found } satisfies FindAnswer)
+  } else if (url.pathname === '/api/preview/check') {
+    if (!only('POST')) return void req.resume()
+    if (!gate) return send(res, 200, { ok: true })
+    const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
+    let check
+    try {
+      check = z.object({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/), board: z.string().optional() }).parse(JSON.parse((await readBody(req, 4096)).toString('utf8')))
+    } catch {
+      return send(res, 400, { ok: false, detail: 'Check the preview request.' })
+    }
+    if (check.board === undefined) {
+      if (!gate.hasBoardPass(agent, check.fingerprint)) return send(res, 409, noBoardPass)
+    } else {
+      const file = boardName(encodeURIComponent(check.board), false)
+      if (!file) return
+      const board = await vault.proposalBoard(file)
+      if ('ok' in board) return send(res, PROPOSAL_STATUS[board.error] ?? 400, board)
+      if (!gate.hasProposalPass(agent, board.id, board.rev, check.fingerprint)) return send(res, 409, noProposalPass)
+    }
+    send(res, 200, { ok: true })
   } else if (url.pathname === '/api/preview/board') {
     if (!only('POST')) return void req.resume()
-    let draft: RenderDraftRequest | null = null
+    let preview
     try {
-      draft = readPreviewDraft(JSON.parse((await readBody(req, limits.draft ?? DRAFT_LIMIT)).toString('utf8')))
+      preview = readPreviewDraft(JSON.parse((await readBody(req, limits.draft ?? DRAFT_LIMIT)).toString('utf8')), !!gate)
     } catch (e) {
       if (e instanceof TooLarge) return tooLarge(res, 'This draft is too large to preview.')
     }
-    if (!draft) return send(res, 400, { ok: false, detail: 'Check the draft board, pictures and fonts.' })
+    if (!preview) return send(res, 400, { ok: false, detail: 'Check the draft board, pictures and fonts.' })
     if (!renderer) return send(res, 503, { ok: false, detail: NO_BROWSER })
+    const { draft, fingerprint } = preview
     const result = await renderer.renderDraft(draft)
-    if (result.ok) return send(res, 200, result)
+    if (result.ok) {
+      if (fingerprint) gate?.grantBoardPass(agentName(req.headers[AGENT_HEADER.toLowerCase()]), fingerprint)
+      return send(res, 200, result)
+    }
     send(res, previewUnavailable(result.error) ? 503 : 422, { ok: false, detail: result.error })
   } else if (live && parts.length === 2 && parts[0] === 'live' && (parts[1] === 'context' || parts[1] === 'picture')) {
     // Rules L8 and L11 of the Slice 6 plan: what an open tab shows, and a picture it draws; `AGENT_HEADER` pulses the headers (V1).
@@ -540,8 +593,13 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       const detail = e instanceof CardRefusal ? e.message : 'Yuriful could not read or save the request. Check the folder.'
       send(res, 400, { ok: false, detail })
     }
+  } else if (parts.length === 3 && parts[0] === 'boards' && parts[2] === 'preview-proposal') {
+    if (!only('POST')) return void req.resume()
+    const file = boardName(parts[1]!, false)
+    if (!file) return void req.resume()
+    await previewProposalRoute(vault, req, res, file, limits, renderer, gate)
   } else if ((parts.length === 3 || parts.length === 5) && parts[0] === 'boards' && parts[2] === 'proposals' && (parts.length === 3 || parts[4] === 'outcomes')) {
-    await proposalRoute(vault, req, res, url, parts, limits, live, method, boardName)
+    await proposalRoute(vault, req, res, url, parts, limits, live, method, boardName, gate)
   } else if (parts.length >= 3 && parts[0] === 'boards' && parts[parts.length - 1] === 'save') {
     // `/api/boards/<file>/save`; a raw slash in the name makes it more than one segment, and is refused as a name.
     if (!only('POST')) return
@@ -648,7 +706,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       req.resume()
       return send(res, 400, { ok: false, error: 'bad-request', detail: boardRefused })
     }
-    await putAsset(vault, name, board!, req, res, url, limits)
+    await putAsset(vault, name, board!, req, res, url, limits, !!gate)
   } else {
     send(res, 404, { ok: false, error: 'bad-request', detail: 'No such route.' })
   }
@@ -736,7 +794,7 @@ async function streamTo(chunks: Chunks, first: Buffer, handle: fs.promises.FileH
  * read into memory as before; a video (Video V1-B) is streamed into a temporary file in `assets/`, flushed,
  * and placed there, so 250 MB never sits in memory. The temporary file never stays behind.
  */
-async function putAsset(vault: Vault, id: string, board: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits): Promise<void> {
+async function putAsset(vault: Vault, id: string, board: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, gated: boolean): Promise<void> {
   const chunks = (req as AsyncIterable<Buffer>)[Symbol.asyncIterator]()
   const found = await headLine(chunks, Math.min(HEAD_LINE_LIMIT, limits.image))
   if (found === 'long' && limits.image <= HEAD_LINE_LIMIT) {
@@ -757,12 +815,15 @@ async function putAsset(vault: Vault, id: string, board: string, req: IncomingMe
   const room = limits.image - line.length - 1
   const mine = Array.isArray(head.mine) ? head.mine.filter((m) => typeof m === 'string') : []
   const upload = { base: head.base, mine, ids: head.ids, id: head.id }
+  const draftUpload = board === NEW_BOARD && (url.searchParams.get('proposal') === '1' || (gated && url.searchParams.get('agentBoard') === '1')) &&
+    sameToken(/^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '')?.[1] ?? '', vault.token)
   const asset = {
     id,
     name: head.name,
     type: head.type,
     source: typeof head.source === 'string' ? head.source : undefined,
-    proposalUpload: board === NEW_BOARD && url.searchParams.get('proposal') === '1' && sameToken(/^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '')?.[1] ?? '', vault.token),
+    proposalUpload: draftUpload,
+    draftAgent: gated && draftUpload ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : undefined,
     agentDescription: req.headers.authorization && typeof head.agentDescription === 'string' ? head.agentDescription : undefined,
   }
   if (!isVideoMime(head.type)) {
@@ -886,6 +947,128 @@ async function serveAsset(stat: ReturnType<Vault['statAsset']>, req: IncomingMes
   stream.pipe(res)
 }
 
+/** Hash stored bytes under the write lock, independently of the caller's upload check. */
+function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>) {
+  const hashes = new Map<string, string>()
+  if (!images.size) return hashes
+  const dir = path.join(folder, 'assets')
+  const names = listNames(dir)
+  let remaining = 128 * 1024 * 1024
+  for (const [file, image] of images) {
+    const stored = 'asset' in image && typeof image.asset === 'string' && findImageFile(image.asset, names)
+    if (!stored) return null
+    try {
+      const full = path.join(dir, stored)
+      const stat = fs.lstatSync(full)
+      remaining -= stat.size
+      if (!stat.isFile() || remaining < 0) return null
+      hashes.set(file, sha256Hex(fs.readFileSync(full)))
+    } catch {
+      return null
+    }
+  }
+  return hashes
+}
+
+const proposalPreviewBody = z.object({
+  changes: z.array(z.unknown()).default([]),
+  assets: z.array(z.object({ file: z.string().min(1), mimeType: z.string(), dataBase64: z.string().min(1) })).max(100).default([]),
+})
+
+function highlight(row: ResolvedItem, before: Scene, after: Scene): ProposalHighlight {
+  const { n } = row
+  switch (row.kind) {
+    case 'add-frame':
+    case 'add-text':
+      return { n, ids: [row.record.id] }
+    case 'add-image':
+      return { n, ids: row.caption ? [row.record.id, row.caption.id] : [row.record.id] }
+    case 'add-wire': {
+      const { fromFrameId, toFrameId } = row.record
+      return { n, ids: [], rects: [fromFrameId, toFrameId].flatMap(id => after.box(id) ?? []) }
+    }
+    case 'delete':
+      return { n, ids: [], rects: [row.id].flatMap(id => before.box(id) ?? []) }
+    case 'move':
+      return { n, ids: row.moves.map(m => m.id) }
+    case 'caption':
+      return { n, ids: [after.captionOf(row.imageId)?.id ?? row.imageId] }
+    default:
+      return { n, ids: [row.id] }
+  }
+}
+
+async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: ServerResponse, file: string, limits: Limits, renderer?: PreviewRenderer, gate?: PreviewGate) {
+  let input
+  try {
+    input = proposalPreviewBody.parse(JSON.parse((await readBody(req, limits.draft ?? DRAFT_LIMIT)).toString('utf8')))
+  } catch (e) {
+    if (e instanceof TooLarge) return tooLarge(res, 'This draft is too large to preview.')
+    return send(res, 400, { ok: false, detail: 'Check the list of changes and pictures.' })
+  }
+  const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
+  const board = await vault.proposalBoard(file)
+  if ('ok' in board) return send(res, PROPOSAL_STATUS[board.error] ?? 400, board)
+  const { changes } = input
+  if (changes.length && gate && !gate.hasLooked(agent, board.id, board.rev)) {
+    return send(res, 409, { ok: false, error: 'look-first', detail: 'Look at this board first with preview_proposal (without changes) before previewing changes.' })
+  }
+  if (!renderer) return send(res, 503, { ok: false, detail: NO_BROWSER })
+
+  const notes = noteContentsOf(vault.folder, [board.doc])
+  let doc = { ...board.doc, objects: board.doc.objects.map(o => {
+    if (o.type !== 'text' || !o.noteFile) return o
+    const md = notes.get(o.noteFile)
+    return md === undefined ? o : withBlocks(o, noteDocToBlocks(readNoteMarkdown(md)))
+  }) }
+  const assetUrls: Record<string, string> = Object.create(null)
+  const existing = findImageFiles(referencedAssetIds(doc.objects), listNames(path.join(vault.folder, 'assets')))
+  for (const [id, name] of existing) if (name) assetUrls[id] = `/api/assets/${encodeURIComponent(name)}`
+  const assets: RenderProposalRequest['assets'] = []
+  const hashes = new Map<string, string>()
+  let highlights: ProposalHighlight[] = []
+  if (changes.length) {
+    const invalid = (refusals: string[]) => send(res, 422, { ok: false, error: 'invalid-draft', refusals })
+    const images = new Map<string, DraftImage>()
+    let remaining = 128 * 1024 * 1024
+    for (const { file, mimeType, dataBase64 } of input.assets) {
+      const bytes = Buffer.from(dataBase64, 'base64')
+      remaining -= bytes.length
+      const info = imageInfo(bytes)
+      if (remaining < 0 || !info || info.type !== mimeType || bytes.toString('base64') !== dataBase64 || images.has(file)) {
+        return invalid(['Check the draft pictures. Preview up to 128 MB at a time.'])
+      }
+      const id = newId()
+      assets.push({ id, mimeType, dataBase64 })
+      hashes.set(file, sha256Hex(bytes))
+      images.set(file, { asset: id, width: info.width, height: info.height })
+    }
+    const context = draftContextOf(vault.folder, board.doc, images)
+    const read = readDraft(changes, context)
+    if (!read.ok) return invalid(read.refusals)
+    const proposal: Proposal = {
+      v: 1, board: board.id, base: board.rev, author: { kind: 'agent', name: agent },
+      id: newId(), run: newId(), reason: 'Preview', at: Date.now(), items: read.items,
+    }
+    const scene = new Scene(doc)
+    const result = resolveRows(read.items, proposal, doc, { textHeight: rec => rec.drawnHeight ?? oneLineHeight(rec) }, newId, context.noteWords)
+    if (result.unresolved.length) return invalid(result.unresolved.map(r => `${r.n}. ${r.why}`))
+    doc = withItemCodes(doc, docOf(result.board))
+    const after = new Scene(doc)
+    highlights = result.resolved.map(row => highlight(row, scene, after))
+  }
+  const result = await renderer.renderProposal({ doc, assets, assetUrls, fontIds: [...referencedFontIds(doc.objects)], highlights })
+  if (!result.ok) return send(res, previewUnavailable(result.error) ? 503 : 422, { ok: false, detail: result.error })
+  const base = { ok: true, boardFile: file, rev: board.rev, overview: result.overview }
+  if (!changes.length) {
+    gate?.recordLook(agent, board.id, board.rev)
+    return send(res, 200, { ...base, mode: 'look' })
+  }
+  if (!result.close) return send(res, 422, { ok: false, detail: 'Yuriful could not draw the close view.' })
+  gate?.grantProposalPass(agent, board.id, board.rev, proposalChangesFingerprint(changes, hashes))
+  send(res, 200, { ...base, mode: 'changes', close: result.close, boxes: result.boxes })
+}
+
 function proposalsChanged(live: LiveHub | undefined, file: string) {
   live?.broadcastProposals(file)
   live?.broadcastAgentInbox?.()
@@ -911,6 +1094,7 @@ async function proposalRoute(
   live: LiveHub | undefined,
   method: string,
   boardName: (raw: string, allowNew: boolean) => string | null,
+  gate?: PreviewGate,
 ): Promise<void> {
   const answer = (body: { ok: boolean; error?: string }, okStatus = 200) => send(res, body.ok ? okStatus : (PROPOSAL_STATUS[body.error ?? ''] ?? 500), body)
   const allowed = parts.length === 3 ? 'GET, POST' : 'POST'
@@ -940,9 +1124,19 @@ async function proposalRoute(
     const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
     const follow = url.searchParams.get('followUp')
     const isBusy = (boardId: string) => live?.hasBusyBoard(name, boardId) ?? false
+    const images = new Map<string, DraftImage>()
+    for (const change of draft.changes) {
+      if (change?.kind !== 'add-image' || typeof change.file !== 'string' || !draft.images || !Object.hasOwn(draft.images, change.file)) continue
+      images.set(change.file, draft.images[change.file]!)
+    }
+    const consume = gate && ((boardId: string, rev: string) => {
+      const hashes = uploadedHashes(vault.folder, images)
+      return hashes !== null && gate.consumeProposalPass(agent, boardId, rev, proposalChangesFingerprint(draft.changes, hashes))
+    })
     const { changedBoard, ...proposed } = follow
-      ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy)
-      : await vault.propose(name, draft, agent, undefined, isBusy)
+      ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy, consume)
+      : await vault.propose(name, draft, agent, undefined, isBusy, consume)
+    if (gate && (proposed.ok || proposed.error === 'no-pass')) await vault.settleDraftUploads(agent, images, proposed.ok ? 'pending' : 'rejected')
     if (changedBoard) live?.broadcastBoard({ type: 'board-changed', ...changedBoard, agent })
     if (proposed.ok) proposalsChanged(live, name)
     return answer(proposed, 201)
@@ -1117,7 +1311,7 @@ export interface Limits {
 }
 
 /** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */
-export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }, live?: LiveHub, renderer?: PreviewRenderer): VaultHandler {
+export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }, live?: LiveHub, renderer?: PreviewRenderer, gate?: PreviewGate): VaultHandler {
   const key = vaultKey(vault.folder, vault.token)
   return (req, res, next) => {
     let url: URL
@@ -1151,7 +1345,7 @@ export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_L
       send(res, 409, { ok: false, error: 'other-vault', folder: vault.name, detail: `Yuriful is running on ${vault.name}, not on the folder this tab opened.` } satisfies OtherVaultAnswer)
       return
     }
-    route(vault, key, req, res, url, limits, live, renderer).catch((e: unknown) => {
+    route(vault, key, req, res, url, limits, live, renderer, gate).catch((e: unknown) => {
       if (res.headersSent) res.destroy()
       else send(res, 500, { ok: false, error: 'internal', detail: e instanceof Error ? e.message : String(e) })
     })

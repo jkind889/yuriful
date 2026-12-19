@@ -32,6 +32,7 @@ import type { ViteDevServer } from 'vite'
 import { cannotWriteSentence } from '../src/persistence/cannotWrite.ts'
 import { CannotWriteError } from './files.ts'
 import { addressedToSelf, createVaultHandler, tokenCookie, vaultKey, vaultTokenCookie } from './handler.ts'
+import { createPreviewGate } from './previewGate.ts'
 import { createPreviewBrowser } from './previewBrowser.ts'
 import { createLiveHub, linkNotes } from './liveHub.ts'
 import { deviceName, findRunning, rememberDevice, rememberedDevice, VaultError } from './local.ts'
@@ -226,7 +227,7 @@ export async function main(argv: readonly string[], opts: CommandOptions): Promi
   linkNotes(vault, live)
   const port = (server.address() as net.AddressInfo).port
   const previews = createPreviewBrowser({ pageUrl: () => `http://127.0.0.1:${port}/render.html`, token: vault.token })
-  const handler = createVaultHandler(vault, undefined, live, previews)
+  const handler = createVaultHandler(vault, undefined, live, previews, createPreviewGate())
   // Rule 28e: the token also goes in a cookie named after this folder's key, which another folder's page does not replace.
   const cookies = [tokenCookie(vault.token), vaultTokenCookie(vaultKey(vault.folder, vault.token), vault.token)]
   app = (req, res) =>

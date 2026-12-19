@@ -28,7 +28,7 @@ it('leaves MCP disabled for an ordinary Mac editor', async () => {
 
 it('requires both the Mac and agent credential for the whole session and refuses host file paths', async () => {
   const token = randomBytes(32).toString('hex')
-  const vault = await startProposalServer()
+  const vault = await startProposalServer({ previewGate: true })
   const mcp = createRemoteMcp(vault.dir, createHash('sha256').update(token).digest('hex'))
   const server = macEditor(vault.dir, access, new Map(), mcp)
   server.listen(0, '127.0.0.1')
@@ -82,12 +82,17 @@ it('requires both the Mac and agent credential for the whole session and refuses
     const board = vault.boardFile
     expect((await call('list_boards')).text).toContain(board)
     const request = { board, reason: 'A study', changes: [{ kind: 'add-image', file: 'local.png' }] }
-    for (const name of ['propose_changes', 'follow_up']) expect((await call(name, request)).text).toContain('Remote proposals')
+    for (const name of ['preview_proposal', 'propose_changes', 'follow_up']) expect((await call(name, request)).text).toContain('Remote proposals')
     expect((await call('capture', { image: 'local.png' })).text).toContain('Remote capture')
     expect((await call('capture')).text).toContain('either “text” or “url”')
     expect((await call('preview_board', { outline: '## One\n![pic](local.png)' })).text).toContain('Remote outlines')
     expect((await call('create_board', { title: 'New', request: 'A study', outline: '## One\n\n![pic](local.png)' })).text).toContain('Remote outlines')
-    const result = await call('propose_changes', { ...request, changes: [{ kind: 'add-text', words: 'New idea' }] })
+    const changes = [{ kind: 'add-text', words: 'New idea' }]
+    expect((await call('preview_proposal', { board })).json?.result).toMatchObject({ isError: false })
+    const preview = await call('preview_proposal', { board, changes })
+    expect(preview.text).toContain('Overview')
+    expect(preview.text).toContain('Close view')
+    const result = await call('propose_changes', { ...request, changes })
     expect(result.json?.result).toMatchObject({ isError: false })
     const rename = await call('rename_board', { board, title: 'Remote studio' })
     expect(rename.json?.result).toMatchObject({ isError: false })

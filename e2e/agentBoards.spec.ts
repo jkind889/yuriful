@@ -12,9 +12,11 @@ test('an answer arrives unread, fits the actual words on open and keeps its orig
   await withBoardsVault(browser, {}, async ({ vault, page, errors }) => {
     const image = path.join(vault.folder, 'sun.png')
     fs.writeFileSync(image, pngBuffer(120, 80))
+    const outline = `## Light\nlayout: column\n\n### Amber\n${'Warm tones and soft light. '.repeat(6)}\n\n![Sunlit room](<${image.replaceAll('\\', '/')}>)\n*Morning sun*`
+    const previewed = await callTool(vault.folder, 'preview_board', { outline }, { agent: 'Studio', run: 'study' })
+    expect(previewed.isError, previewed.text).toBe(false)
     const result = await callTool(vault.folder, 'create_board', {
-      title: 'Sleeve study', request: 'Show me a warm palette',
-      outline: `## Light\nlayout: column\n\n### Amber\n${'Warm tones and soft light. '.repeat(6)}\n\n![Sunlit room](<${image.replaceAll('\\', '/')}>)\n*Morning sun*`,
+      title: 'Sleeve study', request: 'Show me a warm palette', outline,
     }, { agent: 'Studio', run: 'study' })
     expect(result.isError, result.text).toBe(false)
     await page.goto(`${vault.url}/boards`)
@@ -38,9 +40,15 @@ test('an answer arrives unread, fits the actual words on open and keeps its orig
     const picture = (await tile(photo!.id).boundingBox())!
     expect(picture.y).toBeGreaterThan(words.y + words.height)
     expect((await tile(caption!.id).boundingBox())!.y).toBeGreaterThan(picture.y + picture.height)
-    const follow = (board: string, words: string) => callTool(vault.folder, 'follow_up', {
-      board, reason: 'Shorten the note', changes: [{ kind: 'words', item: text!.id, words }],
-    }, { agent: 'Studio', run: 'next' })
+    const follow = async (board: string, words: string) => {
+      const who = { agent: 'Studio', run: 'next' }
+      const changes = [{ kind: 'words', item: text!.id, words }]
+      const looked = await callTool(vault.folder, 'preview_proposal', { board }, who)
+      expect(looked.isError, looked.text).toBe(false)
+      const shown = await callTool(vault.folder, 'preview_proposal', { board, changes }, who)
+      expect(shown.isError, shown.text).toBe(false)
+      return callTool(vault.folder, 'follow_up', { board, reason: 'Shorten the note', changes }, who)
+    }
     expect((await follow('Sleeve study', 'Unaccepted')).text).toContain('waits')
     await expect(page.getByRole('button', { name: /Proposals/i })).toBeVisible()
     await retitleBoardInPage(page, 'Sleeve print')
@@ -70,6 +78,8 @@ test('a styled freeform draft keeps its geometry after opening, saving and reloa
           cards: [{ left: 40, top: 130, width: 280, fontSize: 32 }, { left: 360, top: 35, width: 450, fontSize: 16 }] }],
       },
     }
+    const previewed = await callTool(vault.folder, 'preview_board', draft)
+    expect(previewed.isError, previewed.text).toBe(false)
     const result = await callTool(vault.folder, 'create_board', { ...draft, title: 'Platform', request: 'Plan the shot' })
     expect(result.isError, result.text).toBe(false)
     await page.goto(`${vault.url}/boards`)
@@ -366,7 +376,10 @@ test('live updates lock against stale edits while loading, protect another tabâ€
 test('a style follow-up waits while open, previews the imported font, and accepts as one undoable edit', { tag: '@vault-process' }, async ({ browser }) => {
   await withBoardsVault(browser, {}, async ({ vault, page, errors }) => {
     const board = 'Signal'
-    const created = await callTool(vault.folder, 'create_board', { title: board, request: 'Try a type treatment', outline: '## Cover\nNight service' })
+    const outline = '## Cover\nNight service'
+    const previewed = await callTool(vault.folder, 'preview_board', { outline })
+    expect(previewed.isError, previewed.text).toBe(false)
+    const created = await callTool(vault.folder, 'create_board', { title: board, request: 'Try a type treatment', outline })
     expect(created.isError, created.text).toBe(false)
     const saved = () => {
       const read = readBoardFile(fs.readFileSync(path.join(vault.folder, 'boards', board + '.board.jsonl'), 'utf8'))
@@ -383,6 +396,10 @@ test('a style follow-up waits while open, previews the imported font, and accept
       { kind: 'style', item, style: { font: font.id, align: 'right', color: '#ffddbb', background: 'transparent', fontSize: 41 } },
       { kind: 'style', item: 'Cover', style: { fill: '#172839' } },
     ]
+    const looked = await callTool(vault.folder, 'preview_proposal', { board })
+    expect(looked.isError, looked.text).toBe(false)
+    const shown = await callTool(vault.folder, 'preview_proposal', { board, changes })
+    expect(shown.isError, shown.text).toBe(false)
     const answer = await callTool(vault.folder, 'follow_up', { board, reason: 'Match the sign', changes })
     expect(answer.text).toContain('waits')
     await page.getByRole('button', { name: /Proposals, 2 waiting/ }).click()

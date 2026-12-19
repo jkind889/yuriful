@@ -61,7 +61,9 @@ it('switches to a proposal if a tab connects while the direct save is staged', a
     if (!created.ok) throw Error(created.error)
     const row = (await vault.list()).boards.find(r => r.file === created.file)!
     opening = true
-    const result = await vault.followUp(row.file, row.id!, { reason: 'One more', changes: [{ kind: 'add-text', words: 'Extra' }] }, who.agent, () => open)
+    const consume = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
+    const result = await vault.followUp(row.file, row.id!, { reason: 'One more', changes: [{ kind: 'add-text', words: 'Extra' }] }, who.agent, () => open, undefined, consume)
+    expect(consume).toHaveBeenCalledExactlyOnceWith(row.id, created.rev)
     expect(result).toMatchObject({ ok: true })
     expect(await vault.load(row.file)).toMatchObject({ rev: created.rev })
     expect((await vault.list()).boards.find(r => r.file === created.file)?.pending).toBe(1)

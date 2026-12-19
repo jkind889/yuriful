@@ -16,7 +16,8 @@ import type { BoardDoc, TextRecord } from '../model/types.ts'
 import type { Rect, Size } from '../model/viewport.ts'
 import { pictureRegion, type RegionItem } from '../persistence/liveClient.ts'
 import type {
-  MeasuredBox, RenderDraftRequest, RenderDraftResult, RenderTargetRequest, RenderTargetResult, YurifulPreviewBridge,
+  MeasuredBox, PreviewAssetPayload, PreviewImageResult, ProposalHighlight, RenderDraftRequest, RenderDraftResult,
+  RenderProposalRequest, RenderProposalResult, RenderTargetRequest, RenderTargetResult, YurifulPreviewBridge,
 } from './protocol.ts'
 
 function bytes(base64: string) {
@@ -54,6 +55,10 @@ async function withFonts<T>(sources: { id: string; dataBase64?: string }[], draw
     fonts.dispose()
     resetTypography()
   }
+}
+
+function withVaultFonts<T>(ids: string[], draw: () => Promise<T>) {
+  return withFonts(ids.map(id => ({ id })), draw)
 }
 
 function layout(doc: BoardDoc, images: ReadonlyMap<string, PictureSource>) {
@@ -106,14 +111,99 @@ function layout(doc: BoardDoc, images: ReadonlyMap<string, PictureSource>) {
   }
 }
 
-function boardRegion(boxes: MeasuredBox[]): Rect {
-  if (!boxes.length) return { left: -40, top: -40, right: 40, bottom: 40 }
+function withTitle(box: MeasuredBox): Rect {
+  return box.kind === 'frame' ? { ...box, top: box.top - 36 } : box
+}
+
+function bounds(rects: Rect[]): Rect {
   return {
-    left: Math.min(...boxes.map(b => b.left)) - 40,
-    top: Math.min(...boxes.map(b => b.top - (b.kind === 'frame' ? 36 : 0))) - 40,
-    right: Math.max(...boxes.map(b => b.right)) + 40,
-    bottom: Math.max(...boxes.map(b => b.bottom)) + 40,
+    left: Math.min(...rects.map(r => r.left)), top: Math.min(...rects.map(r => r.top)),
+    right: Math.max(...rects.map(r => r.right)), bottom: Math.max(...rects.map(r => r.bottom)),
   }
+}
+
+function pad(r: Rect, x: number, y = x): Rect {
+  return { left: r.left - x, top: r.top - y, right: r.right + x, bottom: r.bottom + y }
+}
+
+function boardRegion(boxes: MeasuredBox[], changed?: Rect): Rect {
+  const rects = boxes.map(withTitle)
+  // A removed item can lie outside the remaining board, or be its last item.
+  if (changed) rects.push(changed)
+  return pad(rects.length ? bounds(rects) : { left: 0, top: 0, right: 0, bottom: 0 }, 40)
+}
+
+type Badge = { n: number; rect: Rect }
+
+function changeBadges(boxes: MeasuredBox[], highlights: ProposalHighlight[]): Badge[] {
+  const byId = new Map(boxes.map(box => [box.id, withTitle(box)]))
+  const badges: Badge[] = []
+  for (const { n, ids, rects } of highlights) {
+    for (const id of ids) {
+      const rect = byId.get(id)
+      if (rect) badges.push({ n, rect })
+    }
+    for (const rect of rects ?? []) badges.push({ n, rect })
+  }
+  return badges
+}
+
+function closeRegion(boxes: MeasuredBox[], changed: Rect): Rect {
+  const near = pad(changed, 120)
+  const frames = boxes.filter(b => b.kind === 'frame').map(withTitle).filter(f =>
+    f.left <= near.right && f.right >= near.left && f.top <= near.bottom && f.bottom >= near.top)
+  const r = bounds([changed, ...frames])
+  return pad(r, Math.max(60, (240 - (r.right - r.left)) / 2), Math.max(60, (160 - (r.bottom - r.top)) / 2))
+}
+
+function drawChanges(canvas: HTMLCanvasElement, region: Rect, badges: Badge[], outline?: Rect) {
+  const ctx = canvas.getContext('2d')!
+  const x = (left: number) => (left - region.left) * canvas.width / (region.right - region.left)
+  const y = (top: number) => (top - region.top) * canvas.height / (region.bottom - region.top)
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  if (outline) {
+    const left = Math.round(x(outline.left))
+    const top = Math.round(y(outline.top))
+    const width = Math.max(1, Math.round(x(outline.right)) - left)
+    const height = Math.max(1, Math.round(y(outline.bottom)) - top)
+    ctx.setLineDash([10, 6])
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = 6
+    ctx.strokeRect(left, top, width, height)
+    ctx.strokeStyle = '#2563eb'
+    ctx.lineWidth = 2
+    ctx.strokeRect(left, top, width, height)
+    ctx.setLineDash([])
+  }
+
+  // Keep the numbers upright and the same pixel size across views, shrinking
+  // only when the whole bitmap is too small to fit the pill and its halo.
+  ctx.font = 'bold 16px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.lineWidth = 2
+  ctx.strokeStyle = '#ffffff'
+  for (const { n, rect } of badges) {
+    const label = String(n)
+    const width = Math.max(28, Math.ceil(ctx.measureText(label).width) + 14)
+    const scale = Math.min(1, canvas.width / (width + 4), canvas.height / 32)
+    const place = (at: number, length: number, room: number) =>
+      Math.max(2, Math.min(Math.round(at / scale - length / 2), room / scale - length - 2))
+    const left = place(x(rect.left), width, canvas.width)
+    const top = place(y(rect.top), 28, canvas.height)
+    ctx.save()
+    ctx.scale(scale, scale)
+    ctx.beginPath()
+    ctx.roundRect(left, top, width, 28, 14)
+    ctx.fillStyle = '#1e40af'
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#ffffff'
+    ctx.fillText(label, left + width / 2, top + 14)
+    ctx.restore()
+  }
+  ctx.restore()
 }
 
 function targetRegion(target: string | null, board: BoardDoc, boxes: MeasuredBox[]): Rect {
@@ -145,7 +235,7 @@ async function decodeImage(blob: Blob, source: Size | undefined, target: Size): 
 
 async function paint(
   doc: BoardDoc, targetName: string | null, sizeOf: (region: Rect) => Size,
-  load: (id: string) => Promise<Blob>,
+  load: (id: string) => Promise<Blob>, highlights: ProposalHighlight[] = [],
 ) {
   const images = new Map<string, PictureSource>()
   try {
@@ -167,19 +257,43 @@ async function paint(
         region = targetRegion(targetName, scene.board, scene.boxes)
       }
     }
-    const { board, measurer } = scene
-    const size = sizeOf(region)
-    const scale = size.width / (region.right - region.left)
-    for (const [id, { source, target }] of regionImageSizes(board, region, scale).wanted) {
+    const { board, boxes, measurer } = scene
+    const badges = highlights.length ? changeBadges(boxes, highlights) : []
+    const changed = badges.length ? bounds(badges.map(b => b.rect)) : undefined
+    if (changed) region = boardRegion(boxes, changed)
+    const view = (region: Rect) => ({ region, size: sizeOf(region) })
+    const overview = view(region)
+    const close = highlights.length ? view(changed ? closeRegion(boxes, changed) : region) : undefined
+    // Decode once, at the larger of the two views' needs for each asset.
+    function imageSizes({ region, size }: typeof overview) {
+      return regionImageSizes(board, region, size.width / (region.right - region.left)).wanted
+    }
+    const wanted = imageSizes(overview)
+    if (close) {
+      for (const [id, image] of imageSizes(close)) {
+        const existing = wanted.get(id)
+        if (!existing) wanted.set(id, image)
+        else {
+          existing.target.width = Math.max(existing.target.width, image.target.width)
+          existing.target.height = Math.max(existing.target.height, image.target.height)
+        }
+      }
+    }
+    for (const [id, { source, target }] of wanted) {
       if (!images.has(id)) images.set(id, await decodeImage(await load(id), source, target))
     }
-    const picture = await renderSceneRegionToCanvas(board, region, {
-      size, measurer, getImage: id => images.get(id),
-      cardSize: rec => rec.drawnHeight === undefined ? undefined : { width: rec.width, height: rec.drawnHeight },
-      boardStyle: board.appearance?.style ?? DEFAULT_BOARD_STYLE,
-      paintFrames: true, paintFrameNames: true, paintWires: true,
-    })
-    return { ...picture, size, measured: scene.boxes }
+    async function draw({ region, size }: typeof overview, outline?: Rect) {
+      const picture = await renderSceneRegionToCanvas(board, region, {
+        size, measurer, getImage: id => images.get(id),
+        cardSize: rec => rec.drawnHeight === undefined ? undefined : { width: rec.width, height: rec.drawnHeight },
+        boardStyle: board.appearance?.style ?? DEFAULT_BOARD_STYLE,
+        paintFrames: true, paintFrameNames: true, paintWires: true,
+      })
+      if (badges.length) drawChanges(picture.canvas, region, badges, outline)
+      return { ...picture, size }
+    }
+    const picture = await draw(overview, changed && pad(changed, 12))
+    return { ...picture, measured: boxes, close: close && await draw(close) }
   } finally {
     for (const src of images.values()) if ('sourceWidth' in src && 'close' in src.image) src.image.close()
   }
@@ -194,20 +308,42 @@ function base64(blob: Blob): Promise<string> {
   })
 }
 
+function previewSize(maxSide?: number) {
+  const limit = Number.isFinite(maxSide) ? Math.max(1, Math.floor(maxSide!)) : 1600
+  return (r: Rect) => frameBitmapSize({ width: r.right - r.left, height: r.bottom - r.top }, limit)
+}
+
+function imageLoader(payloads: PreviewAssetPayload[], urls?: Record<string, string>) {
+  const assets = new Map(payloads.map(a => [a.id, a]))
+  return async (id: string) => {
+    const asset = assets.get(id)
+    if (asset) return new Blob([bytes(asset.dataBase64)], { type: asset.mimeType })
+    const url = urls?.[id]
+    if (!url) throw Error(`Missing ${urls ? 'board' : 'preview'} image ${id}.`)
+    return (await fetchLocal(url)).blob()
+  }
+}
+
+async function png({ canvas, size }: { canvas: HTMLCanvasElement; size: Size }): Promise<PreviewImageResult> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('The picture could not be encoded.')), 'image/png')
+  })
+  return { mimeType: 'image/png', dataBase64: await base64(blob), ...size }
+}
+
 async function renderDraft(request: RenderDraftRequest): Promise<RenderDraftResult> {
   return withFonts(request.fonts, async () => {
-    const limit = Number.isFinite(request.maxSide) ? Math.max(1, Math.floor(request.maxSide!)) : 1600
-    const sizeOf = (r: Rect) => frameBitmapSize({ width: r.right - r.left, height: r.bottom - r.top }, limit)
-    const assets = new Map(request.assets.map(a => [a.id, a]))
-    const { canvas, size, measured } = await paint(request.doc, null, sizeOf, async id => {
-      const asset = assets.get(id)
-      if (!asset) throw Error(`Missing preview image ${id}.`)
-      return new Blob([bytes(asset.dataBase64)], { type: asset.mimeType })
-    })
-    const png = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('The picture could not be encoded.')), 'image/png')
-    })
-    return { ok: true, mimeType: 'image/png', dataBase64: await base64(png), ...size, boxes: measured }
+    const picture = await paint(request.doc, null, previewSize(request.maxSide), imageLoader(request.assets))
+    return { ok: true, ...await png(picture), boxes: picture.measured }
+  })
+}
+
+async function renderProposal(request: RenderProposalRequest): Promise<RenderProposalResult> {
+  return withVaultFonts(request.fontIds, async () => {
+    const picture = await paint(request.doc, null, previewSize(request.maxSide),
+      imageLoader(request.assets, request.assetUrls), request.highlights)
+    const overview = await png(picture)
+    return { ok: true, overview, ...(picture.close && { close: await png(picture.close) }), boxes: picture.measured }
   })
 }
 
@@ -216,13 +352,9 @@ async function renderTarget(request: RenderTargetRequest): Promise<RenderTargetR
   if (/^(viewport|selection)$/i.test(target)) {
     return { ok: false, error: 'A picture of the current view/selection needs a Yuriful tab open on the board.' }
   }
-  return withFonts(request.fontIds.map(id => ({ id })), async () => {
+  return withVaultFonts(request.fontIds, async () => {
     const sizeOf = (r: Rect) => regionBitmapSize(r, request.width)
-    const { canvas, boxes, size } = await paint(withItemCodes(null, request.doc), target, sizeOf, async id => {
-      const url = request.assetUrls[id]
-      if (!url) throw Error(`Missing board image ${id}.`)
-      return (await fetchLocal(url)).blob()
-    })
+    const { canvas, boxes, size } = await paint(withItemCodes(null, request.doc), target, sizeOf, imageLoader([], request.assetUrls))
     const ctx = canvas.getContext('2d')
     if (request.labels && ctx) drawItemLabels(ctx, boxes, size)
     const legend = boxes.flatMap(b => b.code ? [{ id: b.id, code: b.code, kind: b.kind }] : [])
@@ -244,5 +376,6 @@ export function createPreviewBridge(): YurifulPreviewBridge {
   return {
     renderDraft: request => run(() => renderDraft(request)),
     renderTarget: request => run(() => renderTarget(request)),
+    renderProposal: request => run(() => renderProposal(request)),
   }
 }

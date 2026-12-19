@@ -26,7 +26,7 @@ import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { readFileSync } from 'node:fs'
 import { styleSchema } from './boardDesign.ts'
 import { createAgentBoard, previewAgentBoard, renameAgentBoard } from './agentBoards.ts'
-import { listProposals, proposeChanges } from './agentProposals.ts'
+import { listProposals, previewProposal, proposeChanges } from './agentProposals.ts'
 import { pinPictures, type PinPicture } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
 import { agentInbox, type TakeVideo } from './agentInbox.ts'
@@ -330,8 +330,17 @@ const SPECS: readonly ToolSpec[] = [
       livePicture(folder, { target: str(g.target), ...(g.board !== undefined && { board: str(g.board) }), labels: g.labels !== false, width: typeof g.width === 'number' ? g.width : PICTURE_WIDTH.default }, agent),
   },
   {
+    name: 'preview_proposal',
+    lead: `First call with board alone to inspect the saved board. Then pass board and the exact changes to see an overview and a close view of the numbered changes. This gives you a one-time 30-minute pass for propose_changes or follow_up. If the board changes, start again. Pictures stay in memory during preview. Needs Yuriful running on the folder.`,
+    args: ['board'],
+    optional: ['changes'],
+    readOnly: true,
+    openWorld: false,
+    proposal: (folder, g, context) => previewProposal(folder, { board: str(g.board), changes: g.changes as unknown[] | undefined }, context),
+  },
+  {
     name: 'propose_changes',
-    lead: `Proposes changes to a board. By default, nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled, eligible changes apply immediately, including to cards the owner edited. File-backed notes and changes sent while a tab is busy wait for approval. Give one line saying why and a list of changes. ${localProposal} Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
+    lead: `Proposes changes to a board. First get a one-time 30-minute pass from preview_proposal for these exact changes on the current board. By default, nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled, eligible changes apply immediately, including to cards the owner edited. File-backed notes and changes sent while a tab is busy wait for approval. Give one line saying why and a list of changes. ${localProposal} Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -348,7 +357,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'follow_up',
-    lead: 'Adds cards and updates untouched items directly on closed agent-created boards. With Allow direct edits enabled, eligible changes also apply to cards the owner edited and boards open in idle tabs. Personal boards, busy tabs and file-backed notes require approval. Needs Yuriful running on the folder.',
+    lead: 'Requires a one-time 30-minute pass from preview_proposal for these exact changes on the current board, even with Allow direct edits. Adds cards and updates untouched items directly on closed agent-created boards. With Allow direct edits enabled, eligible changes also apply to cards the owner edited and boards open in idle tabs. Personal boards, busy tabs and file-backed notes require approval. Needs Yuriful running on the folder.',
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -377,7 +386,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'preview_board',
-    lead: `Render a draft outline and optional style as an image without saving. Needs Yuriful running on the folder. Inspect what draws the eye first, then check text, contrast, spacing, image placement and captions. Revise and preview again if needed. Pictures come from ${localOutline}. For a saved board use read_picture.`,
+    lead: `Render a draft outline and optional style as an image without saving. This gives you a one-time 30-minute pass for create_board with the same outline, style and pictures. Needs Yuriful running on the folder. Inspect what draws the eye first, then check text, contrast, spacing, image placement and captions. Revise and preview again if needed. Pictures come from ${localOutline}. For a saved board use read_picture.`,
     args: ['outline'],
     optional: ['style'],
     readOnly: true,
@@ -386,7 +395,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'create_board',
-    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Preserve any alternatives the owner requested. Each ## heading makes a frame. Use style for frame fills, card backgrounds, typography, spacing and precise placement. Use list_fonts for imported faces. Inspect the image from preview_board and refine the draft before saving each requested board. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
+    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Preserve any alternatives the owner requested. Each ## heading makes a frame. Use style for frame fills, card backgrounds, typography, spacing and precise placement. Use list_fonts for imported faces. Inspect the image from preview_board and refine the draft before saving each requested board. Requires a one-time 30-minute pass from preview_board for the exact outline, style and pictures. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
     args: ['title', 'request', 'outline'],
     optional: ['style'],
     readOnly: false,

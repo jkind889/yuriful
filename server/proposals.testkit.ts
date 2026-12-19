@@ -21,6 +21,7 @@ import type { Limits } from './handler.ts'
 import { createLiveHub } from './liveHub.ts'
 import type { LiveHub } from './liveHub.ts'
 import type { McpProcess } from './mcp.testkit.ts'
+import { createPreviewGate } from './previewGate.ts'
 import type { PreviewRenderer } from './previewBrowser.ts'
 import { removeDir, sha, tempDir, wholeSave } from './testing.ts'
 import { Vault } from './vault.ts'
@@ -223,6 +224,7 @@ export interface ProposalServer {
 
 export interface StartServerOptions {
   limits?: Limits
+  previewGate?: boolean
   previewRenderer?: PreviewRenderer | null
   startClockMs?: number
   withSecondBoard?: boolean
@@ -234,6 +236,10 @@ export function stubPreviewRenderer(): PreviewRenderer {
   return {
     async renderDraft() {
       return { ok: true, mimeType: 'image/png', dataBase64: makePng(2, 1).toString('base64'), width: 2, height: 1, boxes: [] }
+    },
+    async renderProposal({ highlights }) {
+      const overview = { mimeType: 'image/png' as const, dataBase64: makePng(2, 1).toString('base64'), width: 2, height: 1 }
+      return { ok: true, overview, ...(highlights.length && { close: overview }), boxes: [] }
     },
     async renderTarget({ width }) {
       return { ok: true, mimeType: 'image/webp', dataBase64: makeWebp(width, 100).toString('base64'), width, height: 100, legend: [] }
@@ -271,7 +277,7 @@ export async function startProposalServer(opts: StartServerOptions = {}): Promis
   const key = vaultKey(vault.folder, vault.token)
   const hub = createLiveHub({ token: vault.token, key })
   const renderer = opts.previewRenderer === undefined ? stubPreviewRenderer() : opts.previewRenderer ?? undefined
-  const handler = createVaultHandler(vault, opts.limits, hub, renderer)
+  const handler = createVaultHandler(vault, opts.limits, hub, renderer, opts.previewGate ? createPreviewGate({ now: () => clock }) : undefined)
   const server = http.createServer((req, res) => handler(req, res))
   server.on('upgrade', (req, socket, head) => {
     if (!hub.upgrade(req, socket, head)) socket.destroy()

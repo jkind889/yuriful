@@ -200,6 +200,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       find: ['query'],
       live_context: [],
       read_picture: ['target'],
+      preview_proposal: ['board'],
       propose_changes: ['board', 'reason', 'changes'],
       list_proposals: [],
       follow_up: ['board', 'reason', 'changes'],
@@ -225,6 +226,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     // L11: arguments a tool may be given, and the kind of each (every required one is a string but
     // propose_changes's changes, which is a list).
     const optionalSpecs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+      preview_proposal: { changes: 'array' },
       preview_board: { style: 'object' },
       create_board: { style: 'object' },
       read_picture: { board: 'string', labels: 'boolean', width: 'integer' },
@@ -315,7 +317,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
 
 describe('Hints: each tool declares write and web access', () => {
   it('marks draft previews as read-only with web access and the guide as read-only and local', () => {
-    expect(TOOLS).toHaveLength(28)
+    expect(TOOLS).toHaveLength(29)
     for (const tool of TOOLS) {
       // B11: propose_changes is not read-only; it still reaches nothing outside the folder. Slice 9:
       // create_board is not read-only either, and may fetch a picture from a web address.

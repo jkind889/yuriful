@@ -96,7 +96,7 @@ describe('preview browser', () => {
     await fallbackRenderer.close()
   })
 
-  it('starts lazily, serializes both tools on one authenticated page and resets idle shutdown', async () => {
+  it('starts lazily, serializes the three render methods on one authenticated page and resets idle shutdown', async () => {
     const { renderer, launch, page, browser, bridge } = browserHarness()
     const first = vi.spyOn(bridge, 'renderDraft')
     const second = vi.spyOn(bridge, 'renderTarget')
@@ -108,14 +108,19 @@ describe('preview browser', () => {
     expect(launch).not.toHaveBeenCalled()
     const a = renderer.renderDraft(draft)
     const b = renderer.renderTarget(target)
+    const third = vi.spyOn(bridge, 'renderProposal')
+    const c = renderer.renderProposal({ doc: draft.doc, assets: [], assetUrls: {}, fontIds: [], highlights: [{ n: 1, ids: ['a'] }] })
     await vi.advanceTimersByTimeAsync(200)
     expect(first).toHaveBeenCalledWith(draft)
     expect(second).not.toHaveBeenCalled()
+    expect(third).not.toHaveBeenCalled()
     expect(browser.close).not.toHaveBeenCalled()
     finish()
     expect(await a).toMatchObject({ ok: true, mimeType: 'image/png' })
     expect(await b).toMatchObject({ ok: true, mimeType: 'image/webp' })
     expect(second).toHaveBeenCalledWith(target)
+    expect(await c).toMatchObject({ ok: true, close: { mimeType: 'image/png' } })
+    expect(third).toHaveBeenCalledOnce()
     expect(browser.newPage).toHaveBeenCalledWith(expect.objectContaining({ extraHTTPHeaders: { Authorization: 'Bearer vault-token' } }))
     expect(page.goto).toHaveBeenCalledWith(pageUrl())
     await vi.advanceTimersByTimeAsync(90)
