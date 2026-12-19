@@ -76,13 +76,13 @@ function key(el: Element, key: string, repeat = false) {
 it('starts with the close view and switches the encoded URL and pressed state for just that proposal', () => {
   list.push({ ...list[0]!, proposal: { ...proposal, id: 'other' } })
   render()
-  expect(image()?.getAttribute('src')).toBe(path + 'close')
+  expect(image()?.getAttribute('src')).toBe(path + 'close?id=b')
   expect(button('Close view').getAttribute('aria-pressed')).toBe('true')
   act(() => button('Overview').click())
-  expect(image()?.getAttribute('src')).toBe(path + 'overview')
+  expect(image()?.getAttribute('src')).toBe(path + 'overview?id=b')
   expect(button('Overview').getAttribute('aria-pressed')).toBe('true')
   expect(button('Close view').getAttribute('aria-pressed')).toBe('false')
-  expect(host.querySelectorAll('img')[1]?.src).toMatch(/other\/preview\/close$/)
+  expect(host.querySelectorAll('img')[1]?.src).toMatch(/other\/preview\/close\?id=b$/)
 })
 
 it('needs a folder file and a saved overview, and omits the switch for one picture', () => {
@@ -93,26 +93,29 @@ it('needs a folder file and a saved overview, and omits the switch for one pictu
   expect(image()).toBeNull()
   list = [{ ...list[0]!, proposal: { ...proposal, preview: { overview: true } } }]
   render()
-  expect(image()?.getAttribute('src')).toBe(path + 'overview')
+  expect(image()?.getAttribute('src')).toBe(path + 'overview?id=b')
   act(() => opener().click())
-  expect(image(dialog()!)?.getAttribute('src')).toBe(path + 'overview')
+  expect(image(dialog()!)?.getAttribute('src')).toBe(path + 'overview?id=b')
   expect(host.querySelector('[aria-pressed]')).toBeNull()
 })
 
-it('removes a failed picture with its controls and retries on a different board file', () => {
+it('falls back to overview if close view fails, hides only when every view fails, and retries on a different board file', () => {
   render()
   const row = host.querySelector<HTMLElement>('.proposal-row')!
   row.focus()
   act(() => { image()!.dispatchEvent(new Event('error')) })
+  expect(image()?.getAttribute('src')).toBe(path + 'overview?id=b')
+  expect(host.querySelector('[aria-pressed]')).toBeNull()
+  act(() => { image()!.dispatchEvent(new Event('error')) })
   expect(image()).toBeNull()
   expect(document.activeElement).toBe(row)
-  expect(host.querySelector('[aria-pressed]')).toBeNull()
   expect(host.querySelectorAll('.proposal-row')).toHaveLength(2)
   render('New.board.jsonl')
   expect(image()?.src).toContain('/New.board.jsonl/')
 })
 
-it('keeps focus in Proposals if the expanded picture fails and its opener disappears', () => {
+it('keeps focus in Proposals if the expanded picture fails and no fallback remains', () => {
+  list = [{ ...list[0]!, proposal: { ...proposal, preview: { overview: true } } }]
   render()
   act(() => opener().click())
   act(() => { image(dialog()!)!.dispatchEvent(new Event('error')) })
@@ -135,13 +138,13 @@ it('keeps the chosen view, consumes Escape in the lightbox and returns focus for
   expect(modal.getAttribute('aria-modal')).toBe('true')
   expect(modal.contains(document.activeElement)).toBe(true)
   act(() => button('Overview', modal).click())
-  expect(image(modal)?.getAttribute('src')).toBe(path + 'overview')
+  expect(image(modal)?.getAttribute('src')).toBe(path + 'overview?id=b')
   key(document.activeElement!, 'Delete')
   expect(key(document.activeElement!, 'Escape').defaultPrevented).toBe(true)
   expect(dialog()).toBeNull()
   expect(onClose).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(trigger)
-  expect(image()?.getAttribute('src')).toBe(path + 'overview')
+  expect(image()?.getAttribute('src')).toBe(path + 'overview?id=b')
   key(trigger, 'Escape', true)
   expect(onClose).not.toHaveBeenCalled()
   key(trigger, 'Escape')

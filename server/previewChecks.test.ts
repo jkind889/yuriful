@@ -152,7 +152,15 @@ it('checks a Stash picture in one call with live notes and the original bytes, s
   const place = () => tool('propose_capture', { board, id })
   draw.mockResolvedValueOnce({ ok: false, error: 'Rendering failed.' })
   expect(await place()).toMatchObject({ isError: true, text: expect.stringContaining('Rendering failed.') })
-  expect(await place()).toMatchObject({ isError: true, text: expect.stringContaining(refusals[0]!) })
+  const refusedStash = await place()
+  expect(refusedStash).toMatchObject({
+    isError: true,
+    text: expect.stringContaining(refusals[0]!),
+    stills: [
+      { label: 'Overview', data: overview.dataBase64, mimeType: 'image/png' },
+      { label: 'Close view', data: close.dataBase64, mimeType: 'image/png' },
+    ],
+  })
   expect(stored()).toEqual([])
   expect(fs.existsSync(dir)).toBe(false)
   checks.refusals = []
@@ -193,4 +201,24 @@ it('keeps literal Stash placement available without a renderer and omits preview
   expect(stored).toMatchObject({ literalCapture: true, inbox: items[0]!.id })
   expect(stored).not.toHaveProperty('warnings')
   expect(stored).not.toHaveProperty('preview')
+})
+
+it('stores more than 100 warnings without blocking submission and serves previews by board id after rename', async () => {
+  const { s, board, tool, stored, checks, base, preview, submit } = await fixture()
+  checks.refusals = []
+  checks.warnings = Array.from({ length: 120 }, (_, i) => `Warning ${i + 1}. Fine if intended.`)
+  await tool('preview_proposal', { board })
+  expect((await preview()).status).toBe(200)
+  expect((await submit()).status).toBe(201)
+  const saved = stored()[0]!
+  expect(saved.warnings).toHaveLength(100)
+  expect(saved.warnings![99]).toBe('…and 21 more warnings. Fine if intended.')
+
+  // Rename board through vault -> old board URL with ?id=<boardId> still serves the overview PNG.
+  const renamed = await s.vault.rename(board, 'Renamed Studio', s.boardId)
+  expect(renamed.ok).toBe(true)
+  const oldUrl = `${base}/proposals/${saved.id}/preview/overview?id=${encodeURIComponent(s.boardId)}`
+  const res = await fetch(`http://127.0.0.1:${s.port}${oldUrl}`, { headers: { Authorization: 'Bearer ' + s.vault.token } })
+  expect(res.status).toBe(200)
+  expect(Buffer.from(await res.arrayBuffer())).toEqual(makePng(4, 2))
 })

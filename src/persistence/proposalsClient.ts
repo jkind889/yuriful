@@ -29,8 +29,9 @@ export class ProposalRequestError extends Error {
 
 const boardPath = (file: string) => `/api/boards/${encodeURIComponent(file)}/proposals`
 
-export function proposalPreviewUrl(boardFile: string, proposalId: string, view: 'overview' | 'close'): string {
-  return `${boardPath(boardFile)}/${encodeURIComponent(proposalId)}/preview/${view}`
+export function proposalPreviewUrl(boardFile: string, proposalId: string, view: 'overview' | 'close', boardId?: string): string {
+  const query = boardId ? `?id=${encodeURIComponent(boardId)}` : ''
+  return `${boardPath(boardFile)}/${encodeURIComponent(proposalId)}/preview/${view}${query}`
 }
 
 /**

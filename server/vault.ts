@@ -927,9 +927,12 @@ export class Vault {
     return { ok: true, proposals, images }
   }
 
-  async proposalPreview(file: string, id: string, view: 'overview' | 'close'): Promise<Buffer | null> {
+  async proposalPreview(file: string, id: string, view: 'overview' | 'close', boardId?: string): Promise<Buffer | null> {
     const board = await this.proposalBoard(file)
-    return 'ok' in board ? null : this.proposalStore.preview(board.id, id, view)
+    if (!('ok' in board)) return this.proposalStore.preview(board.id, id, view)
+    // Follow a board renamed from All boards while an open tab still holds its previous file name.
+    if (boardId && this.fileHolding(boardId) !== null) return this.proposalStore.preview(boardId, id, view)
+    return null
   }
 
   /** Only this path can stamp the first operation as an agent. A tab's SaveRequest cannot do so. */

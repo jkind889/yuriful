@@ -72,6 +72,30 @@ test('real hidden browser enforces Refused/Warned checks on preview_board, previ
     expect(lowContrastOnPhoto.text).toMatch(/contrast/i)
     expect(lowContrastOnPhoto.image?.mimeType).toBe('image/png')
 
+    // Split photo (dark left third, white right two-thirds): short dark words over dark third MUST be refused!
+    const splitPhoto = path.join(folder, 'split.png')
+    const splitCanvas = createCanvas(300, 120)
+    const splitCtx = splitCanvas.getContext('2d')
+    splitCtx.fillStyle = '#111111'
+    splitCtx.fillRect(0, 0, 100, 120)
+    splitCtx.fillStyle = '#ffffff'
+    splitCtx.fillRect(100, 0, 200, 120)
+    fs.writeFileSync(splitPhoto, splitCanvas.toBuffer('image/png'))
+    const splitLowContrast = await callTool(folder, 'preview_board', {
+      outline: `## Split\n![Split](<${splitPhoto.replaceAll('\\', '/')}>)\n\nHidden`,
+      style: {
+        frames: [{
+          name: 'Split', freeform: true, left: 60, top: 80, width: 400, height: 220,
+          cards: [
+            { left: 20, top: 20, width: 300 },
+            { left: 24, top: 40, width: 290, surface: 'bare', color: '#151515', fontSize: 16 },
+          ],
+        }],
+      },
+    }, agent)
+    expect(splitLowContrast.isError).toBe(true)
+    expect(splitLowContrast.text).toMatch(/contrast/i)
+
     const readableOnPhoto = await callTool(folder, 'preview_board', {
       outline: `## Photo\n![Dark](<${darkPhotoPath}>)\n\nCrisp light ink on dark photo`,
       style: {

@@ -40,7 +40,7 @@ import { requests, CardRefusal } from './requests.ts'
 import { agentInbox } from './agentActivity.ts'
 import { boardVersions, BoardVersionsError } from './boardVersions.ts'
 import { VideoRefusal, videoHeaders } from './videoCapture.ts'
-import { inboxAction, inboxImage, inboxVideoStat, saveVideo } from './inbox.ts'
+import { inboxAction, inboxImage, inboxVideoStat, saveVideo, StashCheckRefusal } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
 import { boardDraftFingerprint, canonicalImageName, noBoardPass, noProposalPass, passArtifacts, proposalChangesFingerprint, proposalImageHash, sha256Hex, type PreviewGate } from './previewGate.ts'
 import { previewBoardFromOutline, readAgentBoard } from './agentBoards.ts'
@@ -386,6 +386,12 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       send(res, 200, { ok: true, ...answer })
     } catch (e) {
       if (e instanceof TooLarge) return tooLarge(res, 'Choose a picture up to 32 MB.')
+      if (e instanceof StashCheckRefusal) {
+        return send(res, 422, {
+          ok: false, error: 'check-failed', detail: e.message, refusals: e.refusals, warnings: e.warnings,
+          overview: e.overview, ...(e.close && { close: e.close }),
+        })
+      }
       send(res, 400, { ok: false, detail: e instanceof Error ? e.message : 'Could not open the stash.' })
     }
   } else if (parts.length === 2 && parts[0] === 'images') {
@@ -621,7 +627,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!PROPOSAL_ID.test(id) || (view !== 'overview' && view !== 'close')) {
       return send(res, 400, { ok: false, error: 'bad-request', detail: 'Use a proposal id and choose overview or close.' })
     }
-    const bytes = await vault.proposalPreview(file, id, view)
+    const bytes = await vault.proposalPreview(file, id, view, url.searchParams.get('id') ?? undefined)
     if (!bytes) return send(res, 404, { ok: false, error: 'not-found', detail: 'This preview is missing.' })
     res.writeHead(200, {
       'Content-Type': 'image/png', 'Content-Length': bytes.length,

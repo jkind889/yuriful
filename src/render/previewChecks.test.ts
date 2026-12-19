@@ -69,8 +69,8 @@ describe('measured geometry', () => {
   })
 
   it.each([
-    [198, 0, 'overlaps'], [199, 0, 'for its name'], [234.99, 398, 'for its name'],
-    [235, 0, ''], [200, 399, ''], [20, 399, ''],
+    [198, 0, 'overlaps'], [199, 0, 'for its name'], [235.99, 398, 'for its name'],
+    [236, 0, ''], [200, 399, ''], [20, 399, ''],
   ] as const)('checks lower title clearance at top %d and left %d in either paint order', async (top, left, problem) => {
     const lower = { ...detail, top, left }
     for (const frames of [[frame, lower], [lower, frame]]) {
@@ -90,6 +90,32 @@ describe('measured geometry', () => {
     const objects = [photo, { ...video, left: 205, sourceHeight: 75 }].map(o => ({ ...o, frameId: frame.id }))
     expect(await check(board(objects, [frame]))).toEqual(clear)
     expect(await check(board([{ ...text, color: '#501042' }], [{ ...frame, fill: '#ddff00' }]))).toEqual(clear)
+  })
+
+  it('does not refuse or warn about pre-existing overlap or edge offset on a color-only restyle', async () => {
+    const a = { ...text, id: 'a', text: 'First', left: 20, top: 20 }
+    const b = { ...other, id: 'b', text: 'Second', left: 30, top: 24 }
+    const before = board([a, b], [frame])
+    const after = board([{ ...a, color: '#112233' }, b], [frame])
+    const res = await check(after, { ids: new Set(['a']), before, restyled: new Set(['a']) })
+    expect(res.refusals).toEqual([])
+    expect(res.warnings.some(w => w.includes('edge is'))).toBe(false)
+  })
+
+  it('refuses when deleting a dark picture leaves white bare text unreadable against a light board', async () => {
+    const white = { ...text, id: 'w', text: 'Caption over dark', color: '#ffffff' }
+    const before = board([photo, white], [], '#ffffff')
+    const after = board([white], [], '#ffffff')
+    const read = vi.fn(() => ({ data: new Uint8ClampedArray(96 * 96 * 4).fill(0) }))
+    const ctx = {
+      setTransform: vi.fn(), fillRect: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(),
+      drawImage: vi.fn(), scale: vi.fn(), getImageData: read,
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+    const image = new Image()
+    Object.defineProperties(image, { naturalWidth: { value: 160 }, naturalHeight: { value: 40 } })
+    const res = await check(after, { ids: new Set(), before }, [], new Map([['file', image]]))
+    expect(res.refusals).toEqual(['Text “Caption over dark” has contrast 1.0:1. It needs 4.5:1.'])
   })
 })
 

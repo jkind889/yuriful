@@ -19,7 +19,8 @@ import type { InboxItem } from '../src/model/inbox.ts'
 import { utc } from '../src/model/reading/readingViews.ts'
 import { ask, type Proposer } from './agentProposals.ts'
 import { imageInfo } from './imageInfo.ts'
-import type { LiveAnswer } from './liveReading.ts'
+import type { PreviewImageResult } from '../src/render/protocol.ts'
+import type { LiveAnswer, VideoStill } from './liveReading.ts'
 import { findRunningVault } from './local.ts'
 import { checkFolder } from './readingFolder.ts'
 
@@ -221,7 +222,27 @@ export async function agentInbox(folder: string, input: InboxInput, context: Pro
     } else response = await ask(running, 'POST', '/api/stash', JSON.stringify(body), 'application/json', agent)
     const json = response?.json
     if (!json) throw new InboxRefusal('Check that Yuriful is still running.')
-    if (json.ok !== true) throw new InboxRefusal(typeof json.detail === 'string' && json.detail !== '' ? json.detail : 'Yuriful could not do that in the stash.')
+    if (json.ok !== true) {
+      const sentence = typeof json.detail === 'string' && json.detail !== '' ? json.detail : 'Yuriful could not do that in the stash.'
+      if (json.error === 'check-failed' && json.overview && typeof json.overview === 'object') {
+        const readPng = (value: unknown) => {
+          const img = value as PreviewImageResult
+          return img?.mimeType === 'image/png' && typeof img.dataBase64 === 'string'
+            ? { data: img.dataBase64, mimeType: img.mimeType }
+            : null
+        }
+        const overview = readPng(json.overview)
+        const close = readPng(json.close)
+        if (overview) {
+          const stills: VideoStill[] = [
+            { label: 'Overview', ...overview },
+            ...(close ? [{ label: 'Close view', ...close }] : []),
+          ]
+          return { ok: false, sentence, stills }
+        }
+      }
+      throw new InboxRefusal(sentence)
+    }
     return { ok: true, text: `${answerText(input, json)}\n` }
   } catch (e) {
     return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not open the stash.' }

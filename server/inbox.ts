@@ -16,6 +16,7 @@ import type { ProposalDraftRequest } from '../src/persistence/vaultApi.ts'
 import { captureLink, CAPTURE_SIZE_LIMIT } from './captureLink.ts'
 import { flushDir, listNames, placeNew, replaceWithRetry, tempPath, writeFlushed } from './files.ts'
 import { imageInfo } from './imageInfo.ts'
+import type { PreviewImageResult } from '../src/render/protocol.ts'
 import type { PreviewRenderer } from './previewBrowser.ts'
 import { passArtifacts } from './previewGate.ts'
 import { draftProposal, proposalRenderBase } from './proposals.ts'
@@ -333,6 +334,18 @@ async function list(vault: Vault, root: string, localBoard?: string) {
   }
 }
 
+export class StashCheckRefusal extends Error {
+  constructor(
+    message: string,
+    readonly refusals: string[],
+    readonly warnings: string[],
+    readonly overview: PreviewImageResult,
+    readonly close?: PreviewImageResult,
+  ) {
+    super(message)
+  }
+}
+
 export function inboxAction(vault: Vault, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, localBoard?: string, renderer?: PreviewRenderer) {
   if (input.action === 'list') return withStash(vault, root => list(vault, root, localBoard))
   return withStash(vault, root => changeCapture(vault, captureDir(root), input, agent, notify, renderer))
@@ -381,7 +394,15 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
     }
     const result = await renderer.renderProposal({ ...request, proposal: drafted.proposal })
     if (!result.ok) throw Error(result.refusals?.join('\n') || result.error)
-    if (result.checks?.refusals.length) throw Error(result.checks.refusals.join('\n'))
+    if (result.checks?.refusals.length) {
+      const refusals = result.checks.refusals
+      const warnings = result.checks.warnings
+      const lines = [
+        'Refused:', ...refusals.map(r => `- ${r}`),
+        ...(warnings.length ? ['Warned:', ...warnings.map(w => `- ${w}`)] : []),
+      ]
+      throw new StashCheckRefusal(lines.join('\n'), refusals, warnings, result.overview, result.close)
+    }
     preview = { base: board.rev, artifacts: passArtifacts(result) }
   }
   const answer = await vault.propose(file, draft, agent, { ...inbox, preview })

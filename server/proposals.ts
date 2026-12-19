@@ -249,16 +249,29 @@ export function decideOutcomes(proposal: Proposal, entries: readonly unknown[], 
 /** What a draft turned into: the stored proposal, or every refusal sentence. */
 export type Drafted = { ok: true; proposal: Proposal } | { ok: false; refusals: string[] }
 
+/** Warnings are never blocking; fit within parseProposal's bounds so large boards never fail to store. */
+function storableWarnings(warnings?: readonly string[]): string[] | undefined {
+  if (!warnings?.length) return undefined
+  const clean = warnings
+    .map(w => w.trim())
+    .filter(w => w !== '')
+    .map(w => (w.length > 500 ? `${w.slice(0, 499)}…` : w))
+  if (!clean.length) return undefined
+  if (clean.length <= 100) return clean
+  return [...clean.slice(0, 99), `…and ${clean.length - 99} more warnings. Fine if intended.`]
+}
+
 /** B1 to B3: the proposal a draft makes on the board `board` at revision `base`, by `agent`, or every sentence that refuses it. Writes nothing. */
 export function draftProposal(folder: string, board: { id: string; rev: string; doc: BoardDoc }, draft: ProposalDraftRequest, agent: string, at: number, inbox?: { id: string; literal: boolean }, artifacts?: PassArtifacts): Drafted {
   const context = draftContextOf(folder, board.doc, confirmImages(folder, draft.images))
   const read = readDraft(draft.changes, { ...context, literalCapture: inbox?.literal })
   if (!read.ok) return read
+  const warnings = storableWarnings(artifacts?.warnings)
   const proposal = parseProposal(JSON.parse(JSON.stringify({
     v: 1, id: newId(), board: board.id, author: { kind: 'agent', name: agent },
     run: draft.run ?? newId(), at, reason: draft.reason, base: board.rev, items: read.items,
     ...(inbox && { inbox: inbox.id }), ...(inbox?.literal && { literalCapture: true }),
-    ...(artifacts?.warnings?.length && { warnings: artifacts.warnings }),
+    ...(warnings && { warnings }),
     ...(artifacts?.overviewPng && { preview: { overview: true, ...(artifacts.closePng && { close: true }) } }),
   })))
   return proposal ? { ok: true, proposal } : { ok: false, refusals: ['This proposal could not be stored in a form Yuriful can read back.'] }

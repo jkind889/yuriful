@@ -197,7 +197,7 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions, boardF
                 </div>
                 <p className="proposal-reason">{p.proposal.reason}</p>
                 {boardFile && p.proposal.preview?.overview && (
-                  <ProposalPreview key={boardFile} boardFile={boardFile} pid={pid} hasClose={!!p.proposal.preview.close} />
+                  <ProposalPreview key={boardFile} boardFile={boardFile} boardId={p.proposal.board} pid={pid} hasClose={!!p.proposal.preview.close} />
                 )}
                 {!!p.proposal.warnings?.length && (
                   <ul className="proposal-warnings" aria-label="Warnings">
@@ -255,22 +255,29 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions, boardF
   )
 }
 
-function ProposalPreview({ boardFile, pid, hasClose }: { boardFile: string; pid: string; hasClose: boolean }) {
+function ProposalPreview({ boardFile, boardId, pid, hasClose }: { boardFile: string; boardId: string; pid: string; hasClose: boolean }) {
   const [view, setView] = useState<'close' | 'overview'>(hasClose ? 'close' : 'overview')
-  const [mode, setMode] = useState<'inline' | 'expanded' | 'failed'>('inline')
+  const [mode, setMode] = useState<'inline' | 'expanded'>('inline')
+  const [failedViews, setFailedViews] = useState<ReadonlySet<'close' | 'overview'>>(() => new Set())
   const opener = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
 
+  const closeAvailable = hasClose && !failedViews.has('close')
+  const overviewAvailable = !failedViews.has('overview')
+  const activeView: 'close' | 'overview' | null =
+    view === 'close' ? (closeAvailable ? 'close' : overviewAvailable ? 'overview' : null)
+      : (overviewAvailable ? 'overview' : closeAvailable ? 'close' : null)
+
   useLayoutEffect(() => {
-    if (mode !== 'expanded') return
+    if (mode !== 'expanded' || !activeView) return
     const el = dialog.current!
     el.showModal()
     closeButton.current?.focus({ preventScroll: true })
     return () => { if (el.open) el.close() }
-  }, [mode])
+  }, [mode, activeView])
 
-  if (mode === 'failed') return null
+  if (!activeView) return null
   const close = () => {
     dialog.current?.close()
     setMode('inline')
@@ -278,23 +285,31 @@ function ProposalPreview({ boardFile, pid, hasClose }: { boardFile: string; pid:
     opener.current?.focus({ preventScroll: true })
   }
   const failed = () => {
-    // Only move focus if the control that has it is about to disappear with this picture.
-    const preview = opener.current?.closest('.proposal-preview')
-    if (preview?.contains(document.activeElement)) {
-      dialog.current?.close()
-      preview.closest('aside')?.focus({ preventScroll: true })
+    const next = new Set(failedViews)
+    next.add(activeView)
+    const fallback = activeView === 'close' ? (next.has('overview') ? null : 'overview') : (hasClose && !next.has('close') ? 'close' : null)
+    if (!fallback) {
+      // Only move focus if the control that has it is about to disappear with this picture.
+      const preview = opener.current?.closest('.proposal-preview')
+      if (preview?.contains(document.activeElement)) {
+        dialog.current?.close()
+        preview.closest('aside')?.focus({ preventScroll: true })
+      }
+      setMode('inline')
+    } else {
+      setView(fallback)
     }
-    setMode('failed')
+    setFailedViews(next)
   }
-  const views = hasClose && (
+  const views = closeAvailable && overviewAvailable && (
     <div className="proposal-preview-views" role="group" aria-label="Preview">
-      <button type="button" aria-pressed={view === 'close'} onClick={() => setView('close')}>Close view</button>
-      <button type="button" aria-pressed={view === 'overview'} onClick={() => setView('overview')}>Overview</button>
+      <button type="button" aria-pressed={activeView === 'close'} onClick={() => setView('close')}>Close view</button>
+      <button type="button" aria-pressed={activeView === 'overview'} onClick={() => setView('overview')}>Overview</button>
     </div>
   )
   const picture = (
-    <img key={view} src={proposalPreviewUrl(boardFile, pid, view)} draggable={false}
-      alt={view === 'close' ? 'Close view of proposed changes' : 'Overview of proposed changes'}
+    <img key={activeView} src={proposalPreviewUrl(boardFile, pid, activeView, boardId)} draggable={false}
+      alt={activeView === 'close' ? 'Close view of proposed changes' : 'Overview of proposed changes'}
       onError={failed} />
   )
   return (
