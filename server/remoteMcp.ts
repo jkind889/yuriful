@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { VideoUpload } from './agentInbox.ts'
 import { checkedVideo, videoHeaders, VideoRefusal } from './videoCapture.ts'
+import { MAX_PROPOSAL_VIDEOS } from './previewVideos.ts'
 import { toolSession } from './mcp.ts'
 
 const require = createRequire(import.meta.url)
@@ -14,30 +15,24 @@ const idleMs = 30 * 60_000
 
 export type RemoteMcp = ReturnType<typeof createRemoteMcp>
 
-// The bridge does not own the vault. Stage one attachment per session, then stream
-// that same open file to the running writer only when capture consumes its handle.
+// Only a tool call in this session can take an attachment, once. Keep the same open file through upload.
 function videoSlot() {
-  let pending: (VideoUpload & { id: string }) | undefined
-  let timer: NodeJS.Timeout | undefined
+  const pending = new Map<string, VideoUpload & { timer: NodeJS.Timeout }>()
   let busy = false
   let closed = false
 
   function take(id: string) {
-    if (!pending || pending.id !== id) return
-    clearTimeout(timer)
-    const upload = pending
-    pending = undefined
+    const upload = pending.get(id)
+    if (!upload) return
+    clearTimeout(upload.timer)
+    pending.delete(id)
     return upload
   }
-  async function discard() {
-    if (pending) await take(pending.id)?.dispose()
-  }
   async function receive(req: IncomingMessage) {
-    if (busy || closed) throw new VideoRefusal('Upload unavailable.', 409)
+    if (busy || closed || pending.size >= MAX_PROPOSAL_VIDEOS) throw new VideoRefusal('Upload unavailable.', 409)
     const { type, name } = videoHeaders(req)
     busy = true
     try {
-      await discard()
       const file = join(tmpdir(), 'yuriful-' + randomUUID() + '.tmp')
       const handle = await open(file, 'wx+', 0o600)
       const dispose = async () => {
@@ -47,8 +42,8 @@ function videoSlot() {
         for await (const chunk of checkedVideo(req.iterator({ destroyOnReturn: false }), type)) await handle.writeFile(chunk)
         if (closed) throw new VideoRefusal('Session expired.', 404)
         const id = randomUUID()
-        pending = { id, handle, type, name, dispose }
-        timer = setTimeout(() => void discard().catch(() => {}), 5 * 60_000).unref()
+        const timer = setTimeout(() => void take(id)?.dispose().catch(() => {}), 5 * 60_000).unref()
+        pending.set(id, { handle, type, name, dispose, timer })
         return id
       } catch (e) {
         await dispose()
@@ -56,7 +51,7 @@ function videoSlot() {
       }
     } finally { busy = false }
   }
-  return { receive, take, close() { closed = true; return discard() } }
+  return { receive, take, close() { closed = true; return Promise.all([...pending.keys()].map(id => take(id)!.dispose())) } }
 }
 
 /** Mounted only behind the named Mac check. Never use an editor cookie or the vault token here. */

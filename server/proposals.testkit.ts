@@ -234,6 +234,11 @@ export interface StartServerOptions {
 /** Keep route and tool tests independent of any installed browser. */
 export function stubPreviewRenderer(): PreviewRenderer {
   return {
+    async extractVideo() {
+      return { ok: true, sourceWidth: 320, sourceHeight: 180, posterTimeSec: 0, durationSec: 3,
+        poster: { mimeType: 'image/png', dataBase64: makePng(32, 18).toString('base64') },
+        keyframes: [{ mimeType: 'image/png', dataBase64: makePng(16, 9).toString('base64') }] }
+    },
     async renderDraft() {
       return { ok: true, mimeType: 'image/png', dataBase64: makePng(2, 1).toString('base64'), width: 2, height: 1, boxes: [] }
     },

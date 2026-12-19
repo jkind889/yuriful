@@ -9,6 +9,7 @@ import { readingItems } from '../reading/boardToMarkdown.ts'
 import type { ReadingItem } from '../reading/boardToMarkdown.ts'
 import { findReadingItem } from '../reading/readingViews.ts'
 import { MAX_TEXT_LENGTH, isBlankTextDoc, isValidNoteFile, strictContentOfBlocks } from '../textDoc.ts'
+import { MAX_VIDEO_KEYFRAMES } from '../types.ts'
 import type { BoardDoc, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
 import { cardOfNote } from '../notes/index.ts'
 import { foldCase } from '../vaultNames.ts'
@@ -18,9 +19,11 @@ import type {
   AddFrameItem,
   AddImageItem,
   AddTextItem,
+  AddVideoItem,
   AddWireItem,
   CaptionItem,
   DeleteItem,
+  DraftVideo,
   MoveItem,
   Place,
   PositionSaw,
@@ -48,6 +51,7 @@ export interface DraftContext {
   fontName?(id: `font-${string}`): string | null
   noteWords(file: string): string | null
   images: ReadonlyMap<string, DraftImage>
+  videos?: ReadonlyMap<string, DraftVideo>
   /** The reading tools' map from an image's asset to its file in `assets/` (T2), for naming. */
   imageFiles?: ReadonlyMap<string, string | null>
 }
@@ -63,7 +67,7 @@ const MIN_TIMES = 0.1
 const MAX_TIMES = 10
 const MAX_REASON = 200
 
-const KINDS = ['add-text', 'add-image', 'add-frame', 'add-wire', 'move', 'resize', 'style', 'words', 'delete', 'caption'] as const
+const KINDS = ['add-text', 'add-image', 'add-video', 'add-frame', 'add-wire', 'move', 'resize', 'style', 'words', 'delete', 'caption'] as const
 type Kind = (typeof KINDS)[number]
 
 const TEXT_STYLE_FIELDS = ['font', 'fontSize', 'color', 'align', 'background', 'surface']
@@ -73,6 +77,7 @@ const FRAME_FIELDS = ['title', 'width', 'height', 'place', 'name', 'left', 'top'
 const DRAFT_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
   'add-text': ['kind', ...TEXT_FIELDS],
   'add-image': ['kind', 'file', 'caption', 'place', 'name'],
+  'add-video': ['kind', 'file', 'caption', 'place', 'name'],
   'add-frame': ['kind', ...FRAME_FIELDS],
   'add-wire': ['kind', 'from', 'to', 'arrow'],
   move: ['kind', 'items', 'place'],
@@ -86,6 +91,7 @@ const DRAFT_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
 const STORED_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
   'add-text': [...TEXT_FIELDS, 'fontName'],
   'add-image': ['asset', 'sourceWidth', 'sourceHeight', 'caption', 'place', 'name'],
+  'add-video': ['asset', 'posterAsset', 'keyframeAssets', 'sourceWidth', 'sourceHeight', 'durationSec', 'posterTimeSec', 'caption', 'place', 'name'],
   'add-frame': FRAME_FIELDS,
   'add-wire': ['from', 'to', 'arrow'],
   move: ['items', 'place', 'saw'],
@@ -220,7 +226,7 @@ function readSide(raw: Rec, field: string): number | undefined {
 }
 
 /** A `#name` of an earlier change, or a stored id, code or frame name of the board. */
-type Ref = { hash: string; kind: 'add-text' | 'add-image' | 'add-frame'; place?: Place } | { rec: FrameRecord | ObjectRecord; isCaption: boolean }
+type Ref = { hash: string; kind: Addition['kind']; place?: Place } | { rec: FrameRecord | ObjectRecord; isCaption: boolean }
 
 function readRef(r: Reading, v: unknown, field: string): Ref {
   if (!isId(v)) refuse(`${quoted(field)} must name something on the board.`)
@@ -415,6 +421,34 @@ const FRAME_TOO_SMALL = (name: string) => `${name} cannot be made that small: a 
 const PICTURE_TOO_SMALL = (name: string) => `${name} cannot be made that small: a picture that small could not be saved.`
 const storableScale = (scale: number) => Number.isFinite(scale) && roundPositive(Math.abs(scale), 5) > 0
 
+/** Drafts may supply no keyframes as an empty list. Stored proposals omit the field in that case. */
+function mediaItem(raw: Rec, kind: 'add-image' | 'add-video', n: number, from: 'draft' | 'stored'): AddImageItem | AddVideoItem | null {
+  const { asset } = raw
+  const sourceWidth = from === 'draft' ? raw.width : raw.sourceWidth
+  const sourceHeight = from === 'draft' ? raw.height : raw.sourceHeight
+  if (!isId(asset) || !isNum(sourceWidth) || sourceWidth <= 0 || !isNum(sourceHeight) || sourceHeight <= 0) return null
+  if (kind === 'add-image') return { n, kind, asset, sourceWidth, sourceHeight }
+
+  const { posterAsset, keyframeAssets, durationSec, posterTimeSec } = raw
+  if (!isId(posterAsset)) return null
+  if (durationSec !== undefined && (!isNum(durationSec) || durationSec <= 0)) return null
+  if (posterTimeSec !== undefined && (!isNum(posterTimeSec) || posterTimeSec < 0)) return null
+  const keys: string[] = []
+  if (keyframeAssets !== undefined) {
+    if (!Array.isArray(keyframeAssets) || keyframeAssets.length > MAX_VIDEO_KEYFRAMES || (from === 'stored' && !keyframeAssets.length)) return null
+    for (const key of keyframeAssets) {
+      if (!isId(key) || key === asset || keys.includes(key)) return null
+      keys.push(key)
+    }
+  }
+  return {
+    n, kind, asset, posterAsset, sourceWidth, sourceHeight,
+    ...(keys.length > 0 && { keyframeAssets: keys }),
+    ...(durationSec !== undefined && { durationSec }),
+    ...(posterTimeSec !== undefined && { posterTimeSec }),
+  }
+}
+
 function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
   const { ctx } = r.state
   const board = ctx.board
@@ -442,19 +476,17 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       const name = readName(r, raw)
       return { n, kind, ...body, ...options, ...(place && { place }), ...(name !== undefined && { name }) } satisfies AddTextItem
     }
+    case 'add-video':
     case 'add-image': {
       const file = readString(raw, 'file')
-      const got: unknown = ctx.images.get(file)
+      const got: unknown = kind === 'add-video' ? ctx.videos?.get(file) : ctx.images.get(file)
       if (got === undefined) refuse(`${file} was not found.`)
       if (isObj(got) && isStr(got.refusal)) refuse(got.refusal)
-      if (!isObj(got) || !isId(got.asset) || !isNum(got.width) || !isNum(got.height) || got.width <= 0 || got.height <= 0) {
-        refuse(`${file} is not an image Yuriful can add.`)
-      }
-      const image = got as { asset: string; width: number; height: number }
+      const item = isObj(got) && mediaItem(got, kind, n, 'draft')
+      if (!item) return refuse(`${file} is not ${kind === 'add-video' ? 'a video' : 'an image'} Yuriful can add.`)
       const caption = has(raw, 'caption') ? readWords(r, raw, 'caption') : undefined
       const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
       const name = readName(r, raw)
-      const item: AddImageItem = { n, kind, asset: image.asset, sourceWidth: image.width, sourceHeight: image.height }
       return { ...item, ...(caption !== undefined && { caption }), ...(place && { place }), ...(name !== undefined && { name }) }
     }
     case 'add-frame': {
@@ -837,7 +869,7 @@ function parseOutcome(v: unknown, kind: Kind): ProposalOutcome | null {
   if (!isObj(v) || !Object.keys(v).every((k) => ['state', 'at', 'made'].includes(k))) return null
   if ((v.state !== 'accepted' && v.state !== 'rejected') || !isNum(v.at)) return null
   if (v.made === undefined) return { state: v.state, at: v.at }
-  if (!isId(v.made) || v.state !== 'accepted' || (kind !== 'add-text' && kind !== 'add-image' && kind !== 'add-frame')) return null
+  if (!isId(v.made) || v.state !== 'accepted' || (kind !== 'add-text' && kind !== 'add-image' && kind !== 'add-video' && kind !== 'add-frame')) return null
   return { state: v.state, at: v.at, made: v.made }
 }
 
@@ -892,18 +924,17 @@ function parseItem(v: unknown, n: number, names: DraftState['names'], moved: Map
       const options = textOptions(v, p.place, names, undefined, moved)
       return { ...base, kind, ...options, ...(hasWords ? { words: v.words as string } : { note: v.note as string }), ...(p.place && { place: p.place }), ...(nm.name !== undefined && { name: nm.name }) } satisfies AddTextItem
     }
+    case 'add-video':
     case 'add-image': {
-      if (!isId(v.asset) || !isNum(v.sourceWidth) || !isNum(v.sourceHeight) || v.sourceWidth <= 0 || v.sourceHeight <= 0) return null
+      const item = mediaItem(v, kind, n, 'stored')
+      if (!item) return null
       if (v.caption !== undefined && !isWords(v.caption)) return null
       const p = optPlace()
       const nm = optName()
       if (!p.ok || !nm.ok) return null
       return {
         ...base,
-        kind,
-        asset: v.asset,
-        sourceWidth: v.sourceWidth,
-        sourceHeight: v.sourceHeight,
+        ...item,
         ...(v.caption !== undefined && { caption: v.caption as string }),
         ...(p.place && { place: p.place }),
         ...(nm.name !== undefined && { name: nm.name }),
@@ -1039,7 +1070,7 @@ export function parseProposal(raw: unknown): Proposal | null {
     // T15: a stored file can hold what readDraft refuses; it is skipped like any other unreadable one.
     if (oneChangeProblems(out, storedLook(out)).length > 0) return null
     const { inbox } = raw
-    if (inbox !== undefined && (!isCaptureId(inbox) || out.length !== 1 || !['add-image', 'add-text'].includes(out[0]!.kind))) return null
+    if (inbox !== undefined && (!isCaptureId(inbox) || out.length !== 1 || !['add-image', 'add-video', 'add-text'].includes(out[0]!.kind))) return null
     const { literalCapture } = raw
     if (literalCapture !== undefined && (!inbox || literalCapture !== true || out[0]?.kind !== 'add-text' || !out[0].words?.trim())) return null
     const { warnings: rawWarnings, preview: rawPreview } = raw

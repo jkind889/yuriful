@@ -1,12 +1,13 @@
 import { captionGap, captionImageBounds } from '../captions.ts'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, clamp, normalizeFrameName, round, roundPositive } from '../doc.ts'
+import type { MediaRecord } from '../doc.ts'
 import { LAYOUT_PAD } from '../frameLayout.ts'
 import { DEFAULT_FRAME_SCREEN, MIN_FRAME_SIZE } from '../frames.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
 import type { BoardState } from '../ops.ts'
 import { blocksOfText } from '../reading/blocksToMarkdown.ts'
 import { contentOfBlocks } from '../textDoc.ts'
-import type { FrameRecord, ImageRecord, TextRecord } from '../types.ts'
+import type { FrameRecord, ImageRecord, TextRecord, VideoRecord } from '../types.ts'
 import type { Point, Rect, Size } from '../viewport.ts'
 import { fitImageScale } from '../viewport.ts'
 import { PLACE_GAP, placeAnywhere, placeBelow, placeBeside, placeInFrame, wireEdges } from './placement.ts'
@@ -29,6 +30,8 @@ import {
 } from './shared.ts'
 import type { Addition } from './shared.ts'
 import type {
+  AddImageItem,
+  AddVideoItem,
   Place,
   Proposal,
   ProposalItem,
@@ -36,6 +39,7 @@ import type {
   ResolvedAddFrame,
   ResolvedAddImage,
   ResolvedAddText,
+  ResolvedAddVideo,
   ResolvedAddWire,
   ResolvedCaption,
   ResolvedDelete,
@@ -291,7 +295,7 @@ function resolveAddText(ctx: Context, item: Extract<ProposalItem, { kind: 'add-t
   }
 }
 
-function resolveAddImage(ctx: Context, item: Extract<ProposalItem, { kind: 'add-image' }>, base: Base): ResolvedAddImage {
+function mediaGeometry(ctx: Context, item: AddImageItem | AddVideoItem) {
   const source = { width: item.sourceWidth, height: item.sourceHeight }
   let scale: number
   if (item.place && 'below' in item.place && target(ctx, item, item.place.below).kind === 'live') {
@@ -302,26 +306,44 @@ function resolveAddImage(ctx: Context, item: Extract<ProposalItem, { kind: 'add-
     const inside = frame ? frame.right - frame.left - 2 * PLACE_GAP : Infinity
     if (inside > 0 && source.width * scale > inside) scale = inside / source.width
   }
-  const id = ctx.newId()
-  const image: ImageRecord = { id, type: 'image', assetId: item.asset, left: 0, top: 0, angle: 0, scaleX: scale, scaleY: scale, sourceWidth: item.sourceWidth, sourceHeight: item.sourceHeight }
-  const imageSize = { width: source.width * scale, height: source.height * scale }
-  // A captioned image is placed with its caption under it, so the caption lands clear too.
-  const caption = item.caption !== undefined ? newCaption(ctx.newId(), image, rectAt(0, 0, imageSize), item.caption, ctx.scene.frames) : undefined
-  const captionHeight = caption ? ctx.scene.measure(caption) : undefined
-  const footprint = caption ? { width: imageSize.width, height: imageSize.height + captionGap(NEW_TEXT_FONT_SIZE) + captionHeight! } : imageSize
+  return { id: ctx.newId(), assetId: item.asset, left: 0, top: 0, angle: 0, scaleX: scale, scaleY: scale, sourceWidth: source.width, sourceHeight: source.height }
+}
+
+function placeMedia<T extends MediaRecord>(ctx: Context, item: AddImageItem | AddVideoItem, media: T) {
+  const { id } = media
+  const source = { width: item.sourceWidth, height: item.sourceHeight }
+  const size = { width: source.width * media.scaleX, height: source.height * media.scaleY }
+  // Leave room for the caption below the card when finding a clear spot.
+  const caption = item.caption !== undefined ? newCaption(ctx.newId(), media, rectAt(0, 0, size), item.caption, ctx.scene.frames) : undefined
+  const footprint = caption ? { width: size.width, height: size.height + captionGap(NEW_TEXT_FONT_SIZE) + ctx.scene.measure(caption) } : size
   const placed = position(ctx, item, item.place, footprint, { isFrame: false, fallBack: true })!
-  const record: ImageRecord = { ...image, left: round(placed.at.x), top: round(placed.at.y) }
-  ctx.scene.addImage(record, caption, placed.owner)
+  const record = { ...media, left: round(placed.at.x), top: round(placed.at.y) }
+  if (record.type === 'video') ctx.scene.addVideo(record, caption, placed.owner)
+  else ctx.scene.addImage(record, caption, placed.owner)
   takeOrder(ctx, id, placed.order)
   if (item.name !== undefined) ctx.made.set(`#${item.name}`, id)
   return {
-    ...base,
-    kind: 'add-image',
-    record: ctx.scene.object(id) as ImageRecord,
+    record: ctx.scene.object(id) as T,
     ...(caption && { caption: ctx.scene.object(caption.id) as TextRecord }),
     box: captionImageBounds(record, source),
     ...(placed.note !== undefined && { fallbackNote: placed.note }),
   }
+}
+
+function resolveAddImage(ctx: Context, item: AddImageItem, base: Base): ResolvedAddImage {
+  const image: ImageRecord = { type: 'image', ...mediaGeometry(ctx, item) }
+  return { ...base, kind: 'add-image', ...placeMedia(ctx, item, image) }
+}
+
+function resolveAddVideo(ctx: Context, item: AddVideoItem, base: Base): ResolvedAddVideo {
+  const video: VideoRecord = {
+    type: 'video', ...mediaGeometry(ctx, item),
+    posterAssetId: item.posterAsset,
+    ...(item.keyframeAssets?.length && { keyframeAssetIds: [...item.keyframeAssets] }),
+    ...(item.durationSec !== undefined && { durationSec: item.durationSec }),
+    ...(item.posterTimeSec !== undefined && { posterTimeSec: item.posterTimeSec }),
+  }
+  return { ...base, kind: 'add-video', ...placeMedia(ctx, item, video) }
 }
 
 function resolveAddFrame(ctx: Context, item: Extract<ProposalItem, { kind: 'add-frame' }>, base: Base): ResolvedAddFrame {
@@ -556,6 +578,9 @@ export function resolveRows(
       case 'add-image':
         r = resolveAddImage(ctx, item, base)
         break
+      case 'add-video':
+        r = resolveAddVideo(ctx, item, base)
+        break
       case 'add-frame':
         r = resolveAddFrame(ctx, item, base)
         break
@@ -578,9 +603,6 @@ export function resolveRows(
         break
       case 'delete':
         r = resolveDelete(ctx, item, base)
-        break
-      case 'add-video':
-        r = { why: 'Video proposals are not resolved yet.' }
         break
       case 'caption':
         r = resolveCaption(ctx, item, base)

@@ -29,7 +29,7 @@ import { createAgentBoard, previewAgentBoard, renameAgentBoard } from './agentBo
 import { listProposals, previewProposal, proposeChanges } from './agentProposals.ts'
 import { pinPictures, type PinPicture } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
-import { agentInbox, type TakeVideo } from './agentInbox.ts'
+import { agentInbox, type TakeVideo, type VideoUpload } from './agentInbox.ts'
 import type { MacImage } from './macImages.ts'
 import { agentRequest } from './agentRequests.ts'
 import { liveContext, livePicture } from './liveReading.ts'
@@ -93,6 +93,7 @@ export interface ToolResult {
 export interface CallContext {
   remote?: boolean
   takeVideo?: TakeVideo
+  videoUploads?: ReadonlyMap<string, VideoUpload>
   uploads?: ReadonlyMap<string, MacImage>
   agent?: string
   /** The id of the agent's session, which every proposal it makes carries; each call is a run of its own when absent. */
@@ -100,6 +101,7 @@ export interface CallContext {
 }
 
 /** What each argument is, in the words its refusal and its schema use. */
+const localVideo = '{ "kind": "add-video", "file": a path to an MP4 or WebM on this computer (up to 250 MB), "caption"?: Markdown, "place"?: placement, "name"?: string }. Preview up to 20 videos at a time.'
 const localImage = '{ "kind": "add-image", "file": a path to an image on this computer, "caption"?: Markdown };'
 const localOutline = 'a file on this computer (a full path, or one relative to the folder the command was started in) or a public web address'
 const localProposal = 'An image is given as a file on this computer, which is read and added to the folder’s images first.'
@@ -149,6 +151,7 @@ const ARGUMENTS = {
       '{ "kind": "add-text", "words": Markdown or "note": a file under notes/, "width"?: number, "font"?: built-in or list_fonts ID, "fontSize"?: 6 to 400, "color"?: #rrggbb, "align"?: "left" | "center" | "right", "background"?: #rrggbb | "transparent", "surface"?: "card" | "bare" }.',
       'Set "left" and "top" together for absolute canvas coordinates without "place", or offsets from a freeform frame with "place": { "in": frame }.',
       localImage,
+      localVideo,
       '{ "kind": "add-frame", "title": …, "width"?: number, "height"?: number, "fill"?: #rrggbb | "transparent", "layout"?: "column" | "grid" | "masonry" | "rows", "columns"?: 1 to 8 only with "layout": "masonry" }.',
       'For absolute canvas coordinates, give both "left" and "top" and omit "place".',
       '{ "kind": "add-wire", "from": a frame, "to": a frame, "arrow"?: true };',
@@ -530,7 +533,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'propose_capture',
-    lead: 'Suggests placing a capture on a board, optionally in a named frame. The capture stays in Stash until the owner accepts. Only the owner can place videos. Needs Yuriful running on the folder.',
+    lead: 'Suggests placing a capture on a board, optionally in a named frame. The capture stays in Stash until the owner accepts. Videos use their saved poster and keyframes or generate them during preview. Needs Yuriful running on the folder.',
     args: ['id', 'board'],
     optional: ['frame', 'reason'],
     readOnly: false,
@@ -566,7 +569,8 @@ export function remoteTools(mac = false): Tool[] {
     const fields = tool.inputSchema.properties
     if (fields.changes) {
       fields.changes.description = fields.changes.description.replace(localImage, mac ? localImage.replace('a path to an image on this computer', 'an absolute Mac image path') : '')
-      tool.description = tool.description.replace(localProposal, mac ? 'Use absolute Mac paths for image files.' : 'For new pictures use capture with a public URL, then propose_capture.')
+      fields.changes.description = fields.changes.description.replace(localVideo, mac ? localVideo.replace('a path to an MP4 or WebM on this computer (up to 250 MB)', 'an absolute Mac path to an MP4 or WebM (up to 100 MB)') : '')
+      tool.description = tool.description.replace(localProposal, mac ? 'Use absolute Mac paths for images and videos.' : 'For new pictures use capture with a public URL, then propose_capture.')
       if (mac) tool.description += ' Send up to 32 MB of images per call.'
     }
     if (fields.outline) {
@@ -638,6 +642,24 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
  * called, and as the author of a proposal; `context.run` is the run a proposal belongs to (A33).
  */
 export async function callTool(folder: string, name: string, args?: unknown, context: CallContext = {}): Promise<ToolResult> {
+  if (context.remote && context.takeVideo && ['preview_proposal', 'propose_changes', 'follow_up'].includes(name)
+    && args && typeof args === 'object' && 'changes' in args && Array.isArray(args.changes)) {
+    const videoUploads = new Map<string, VideoUpload>()
+    try {
+      for (const change of args.changes) {
+        if (change?.kind !== 'add-video' || typeof change.file !== 'string' || videoUploads.has(change.file)) continue
+        const upload = context.takeVideo(change.file)
+        if (upload) videoUploads.set(change.file, upload)
+      }
+      return await dispatchTool(folder, name, args, { ...context, videoUploads })
+    } finally {
+      await Promise.all([...videoUploads.values()].map(video => video.dispose().catch(() => {})))
+    }
+  }
+  return dispatchTool(folder, name, args, context)
+}
+
+async function dispatchTool(folder: string, name: string, args: unknown, context: CallContext): Promise<ToolResult> {
   const spec = SPECS.find((s) => s.name === name)
   if (!spec) return wrapped(`Yuriful has no tool named “${name}”; its tools are ${TOOL_NAMES}.`, true)
   const given = argumentsOf(spec, args)

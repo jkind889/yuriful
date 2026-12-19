@@ -25,18 +25,35 @@ function receipts(folder: string, local: string): string {
   return path.join(local, 'proposal-uploads')
 }
 
-// Bind the receipt to the exact name, bytes and generated Markdown. Never take a path from a receipt.
-function fingerprint(file: string, picture: Uint8Array, companion: string | Buffer): string {
-  return createHash('sha256').update(file).update('\0').update(createHash('sha256').update(picture).digest()).update(companion).digest('hex')
+// Receipt checks and removal run together under the board queues. Bound memory even for a 250 MB original.
+function fileDigest(full: string) {
+  if (!fs.lstatSync(full).isFile()) throw Error('Unexpected file or link')
+  const fd = fs.openSync(full, 'r')
+  try {
+    const hash = createHash('sha256')
+    const block = Buffer.allocUnsafe(256 * 1024)
+    for (;;) {
+      const size = fs.readSync(fd, block)
+      if (!size) return hash.digest()
+      hash.update(block.subarray(0, size))
+    }
+  } finally { fs.closeSync(fd) }
 }
 
-export function rememberUpload(folder: string, local: string, id: string, file: string, picture: Uint8Array, companion: string): void {
+// Bind the receipt to the exact name, bytes and generated Markdown. Never take a path from a receipt.
+function fingerprint(file: string, digest: Buffer, companion: string | Buffer | null): string {
+  return createHash('sha256').update(file).update('\0').update(digest).update(companion ?? '\0video').digest('hex')
+}
+
+export function rememberUpload(folder: string, local: string, id: string, file: string, picture: Uint8Array | { digest: Buffer } | null, companion: string | null): void {
   try {
     const key = reducedId(id)
     if (!/^[a-f0-9]{32}$/.test(key)) return
     const dir = receipts(folder, local)
     if (!plainDir(dir)) fs.mkdirSync(dir)
-    fs.writeFileSync(path.join(dir, key), fingerprint(file, picture, companion), { flag: 'wx' })
+    const digest = picture === null ? fileDigest(path.join(folder, 'assets', file))
+      : 'digest' in picture ? picture.digest : createHash('sha256').update(picture).digest()
+    fs.writeFileSync(path.join(dir, key), fingerprint(file, digest, companion), { flag: 'wx' })
   } catch {
     // No trustworthy receipt means keeping the picture.
   }
@@ -52,9 +69,16 @@ function* files(dir: string, pattern: RegExp): Generator<string> {
   }
 }
 
+export function proposalAssets(row: ProposalItem): string[] {
+  if (row.kind === 'add-video') return [row.asset, row.posterAsset, ...row.keyframeAssets ?? []]
+  return row.kind === 'add-image' ? [row.asset] : []
+}
+
 function protectProposal(p: Proposal, candidates: Set<string>): void {
   for (const row of p.items) {
-    if (row.kind === 'add-image' && (p.inbox || row.outcome?.state !== 'rejected')) candidates.delete(reducedId(row.asset))
+    if (p.inbox || row.outcome?.state !== 'rejected') {
+      for (const id of proposalAssets(row)) candidates.delete(reducedId(id))
+    }
   }
 }
 
@@ -81,7 +105,7 @@ function protectReferences(folder: string, candidates: Set<string>, replay: (fil
       if (!line.trim()) continue
       const record = JSON.parse(line)
       // Plain operations carry the entire id. Only a compact set of assetId may split it.
-      if (history && record.ops.some((op: { d?: object }) => op.d && Object.hasOwn(op.d, 'assetId'))) {
+      if (history && record.ops.some((op: { d?: object }) => op.d && ['assetId', 'posterAssetId', 'keyframeAssetIds'].some(k => Object.hasOwn(op.d!, k)))) {
         return protect(JSON.stringify(replay(file)))
       }
       protect(JSON.stringify(record))
@@ -108,19 +132,22 @@ function protectReferences(folder: string, candidates: Set<string>, replay: (fil
 
 /** Called after durable outcomes, inside the board queues. No awaits between checking and unlinking. */
 export function settleUploads(folder: string, local: string, rows: ProposalItem[], drafting: Iterable<Proposal>, replay: (file: string) => unknown): void {
+  settleReceipts(folder, local, rows.flatMap(row => proposalAssets(row).map(id => ({ id, state: row.outcome?.state }))), drafting, replay)
+}
+
+export function settleReceipts(folder: string, local: string, uploads: { id: string; state?: string }[], drafting: Iterable<Proposal>, replay: (file: string) => unknown): void {
   const dir = receipts(folder, local)
   if (!plainDir(dir)) return
   const candidates = new Set<string>()
-  for (const row of rows) {
-    if (row.kind !== 'add-image') continue
-    const key = reducedId(row.asset)
+  for (const { id, state } of uploads) {
+    const key = reducedId(id)
     if (!/^[a-f0-9]{32}$/.test(key)) continue
     const receipt = path.join(dir, key)
     if (!fs.existsSync(receipt)) continue
-    if (row.outcome?.state === 'accepted') {
+    if (state === 'accepted') {
       if (/^[a-f0-9]{64}$/.test(read(receipt).toString())) fs.unlinkSync(receipt)
       candidates.delete(key)
-    } else if (row.outcome?.state === 'rejected') candidates.add(key)
+    } else if (state === 'rejected') candidates.add(key)
   }
   for (const p of drafting) protectProposal(p, candidates)
   if (!candidates.size) return
@@ -133,9 +160,11 @@ export function settleUploads(folder: string, local: string, rows: ProposalItem[
     const receipt = path.join(dir, key)
     const picture = path.join(assets, file)
     const companion = companionPath(folder, file)
-    if (read(receipt).toString() !== fingerprint(file, read(picture), read(companion))) continue
+    const video = /\.(mp4|webm)$/i.test(file)
+    if (video && fs.lstatSync(companion, { throwIfNoEntry: false })) continue
+    if (read(receipt).toString() !== fingerprint(file, fileDigest(picture), video ? null : read(companion))) continue
     fs.unlinkSync(picture)
-    fs.unlinkSync(companion)
+    if (!video) fs.unlinkSync(companion)
     fs.unlinkSync(receipt)
   }
 }

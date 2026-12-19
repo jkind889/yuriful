@@ -6993,6 +6993,12 @@ export class Editor {
       },
       hasImage: (id) => this.assets.get(id) !== undefined,
       takeImage: (asset) => this.assets.load(asset),
+      hasVideo: (id) => this.assets.videoUrl(id) !== undefined,
+      takeVideo: (asset) => this.assets.loadVideo(asset),
+      hasKeyframe: (id) => this.storedKeyframes.has(id),
+      takeKeyframe: (asset) => {
+        if (!this.assets.get(asset.id)) this.storedKeyframes.set(asset.id, asset)
+      },
       changed: () => {
         this.renderPending()
         for (const l of this.listeners) l()

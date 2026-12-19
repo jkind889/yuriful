@@ -58,10 +58,10 @@ import type { BoardDoc } from '../src/model/types.ts'
 import { followWikiLinks, frameRenames, noteRename } from '../src/model/wikiIndex.ts'
 import type { WikiRename } from '../src/model/wikiLinks.ts'
 import { companionPath, ensureCompanion, proposalCompanion } from './imageCompanion.ts'
-import type { DraftImage, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
+import type { Proposal } from '../src/model/proposals/index.ts'
 import type { PassArtifacts } from './previewGate.ts'
 import { noBoardPass, noProposalPass, PASS_TTL_MS } from './previewGate.ts'
-import { rememberUpload, settleUploads } from './rejectedImages.ts'
+import { rememberUpload, settleReceipts, settleUploads } from './rejectedImages.ts'
 import { imageInfo } from './imageInfo.ts'
 import { boardFileName, findImageFile, findImageFiles, foldCase, idPartOf, imageFileName, isNamedAfter, reducedId } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
@@ -240,7 +240,8 @@ type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRe
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
 type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean }
 type ConsumeProposalPass = (boardId: string, rev: string) => boolean
-type ProposalArtifacts = (boardId: string, rev: string) => PassArtifacts | undefined
+export type ProposalArtifacts = (boardId: string, rev: string, writeStill: (asset: AssetMeta & { bytes: Buffer }) => Promise<ImageAnswer>) =>
+  PassArtifacts | undefined | Promise<PassArtifacts | undefined>
 type InboxPlacement = { id: string; literal: boolean; preview?: { base: string; artifacts: PassArtifacts } }
 type DraftResult = (ProposalDraftAnswer | typeof noProposalPass) & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
 type RenameResult = Exclude<ActionAnswer, { ok: true }> | { ok: true; file: string; changed: false }
@@ -255,7 +256,7 @@ function stopWhen(check: () => boolean): () => boolean {
 }
 
 /** What an image or video upload says about itself. */
-type AssetMeta = { id: string; name: string; type: string; source?: string; agentDescription?: string; proposalUpload?: boolean; draftAgent?: string }
+type AssetMeta = { id: string; name: string; type: string; source?: string; agentDescription?: string; proposalUpload?: boolean; draftAgent?: string; uploadDigest?: Buffer }
 /** An upload's bytes: held in memory, or already streamed to a temporary file in `assets/` (`beginAssetStream`). */
 type AssetInput = AssetMeta & ({ bytes: Uint8Array } | { tempFile: string; size: number })
 
@@ -922,9 +923,18 @@ export class Vault {
     if ('ok' in board) return board
     const proposals = this.proposalStore.list(board.id, state)
     const ids = new Set<string>()
-    for (const p of proposals) for (const item of p.items) if (item.kind === 'add-image') ids.add(item.asset)
-    const images = ids.size === 0 ? [] : [...findImageFiles(ids, listNames(this.assets))]
-    return { ok: true, proposals, images }
+    const videos = new Set<string>()
+    for (const p of proposals) for (const item of p.items) {
+      if (item.kind === 'add-image') ids.add(item.asset)
+      if (item.kind === 'add-video') {
+        videos.add(item.asset)
+        ids.add(item.posterAsset)
+        for (const keyframe of item.keyframeAssets ?? []) ids.add(keyframe)
+      }
+    }
+    const names = ids.size || videos.size ? listNames(this.assets) : []
+    const images = [...findImageFiles(ids, names)]
+    return { ok: true, proposals, images, ...(videos.size && { videos: [...findImageFiles(videos, names)] }) }
   }
 
   async proposalPreview(file: string, id: string, view: 'overview' | 'close', boardId?: string): Promise<Buffer | null> {
@@ -993,7 +1003,8 @@ export class Vault {
         : isOpen
       if (!blocked || blocked()) return pending()
       const doc = docOf(board)
-      const artifacts = artifactsFor?.(meta.id, cur.rev)
+      const artifacts = await artifactsFor?.(meta.id, cur.rev, this.writeProposalStill)
+      if (consumePass && !artifacts && draft.changes.some(c => c?.kind === 'add-video')) return noProposalPass
       const checked = draftProposal(this.folder, { id, doc, rev: cur.rev }, draft, agent, this.now(), undefined, artifacts)
       if (!checked.ok) return { ok: false, error: 'invalid-draft', refusals: checked.refusals }
       let direct
@@ -1041,7 +1052,8 @@ export class Vault {
     const board = known ?? await this.proposalBoard(file)
     if ('ok' in board) return board
     if (inbox?.preview && inbox.preview.base !== board.rev) return { ok: false, error: 'bad-request', detail: 'The board changed during the preview. Propose this capture again.' }
-    const artifacts = inbox?.preview?.artifacts ?? artifactsFor?.(board.id, board.rev)
+    const artifacts = inbox?.preview?.artifacts ?? await artifactsFor?.(board.id, board.rev, this.writeProposalStill)
+    if (consumePass && !artifacts && draft.changes.some(c => c?.kind === 'add-video')) return noProposalPass
     const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox, artifacts)
     if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
     if (consumePass && !consumePass(board.id, board.rev)) return noProposalPass
@@ -1057,26 +1069,27 @@ export class Vault {
     }
   }
 
+  // Already inside a board queue. Re-entering the new-board queue here could deadlock a concurrent serialAllBoards.
+  private writeProposalStill = (asset: AssetMeta & { bytes: Buffer }) => this.writeImage(asset, { ids: [asset.id] })
+
   /** Reuse the receipt and reference checks for rejected pictures. A client-supplied asset id
    * alone never authorizes deletion. A created board no longer needs its upload receipts. */
-  async settleDraftUploads(agent: string, images: ReadonlyMap<string, DraftImage>, state: 'accepted' | 'rejected' | 'pending') {
-    if (!images.size) return
-    const rows: ProposalItem[] = []
-    for (const image of images.values()) {
-      if (!('asset' in image)) continue
-      const upload = this.freshDrafts.get(image.asset)
+  async settleDraftUploads(agent: string, ids: Iterable<string>, state: 'accepted' | 'rejected' | 'pending') {
+    const rows: { id: string; state: string }[] = []
+    for (const id of ids) {
+      const upload = this.freshDrafts.get(id)
       if (upload?.agent !== agent) continue
-      this.freshDrafts.delete(image.asset)
+      this.freshDrafts.delete(id)
       if (state === 'pending') continue // The proposal now owns its receipt until the owner decides.
       if (state === 'accepted' && upload.description) {
         await ensureCompanion(this.folder, upload.file, undefined, upload.description).catch(() => null)
       }
-      rows.push({ kind: 'add-image', n: rows.length + 1, asset: image.asset, sourceWidth: image.width, sourceHeight: image.height, outcome: { state, at: this.now() } })
+      rows.push({ id, state })
     }
     if (!rows.length) return
     try {
       await this.serialAllBoards(async () => {
-        settleUploads(this.folder, this.local, rows, this.drafting, file => replay(file).lines)
+        settleReceipts(this.folder, this.local, rows, this.drafting, file => replay(file).lines)
       })
     } catch {
       // Never risk removing a picture when we cannot verify every reference.
@@ -1093,7 +1106,7 @@ export class Vault {
       const proposal = decided.value
       // decide validated every entry. Only this decision can trigger removal, never a later unrelated edit.
       const rows = (entries as readonly ProposalOutcomeEntry[]).map(({ n }) => proposal.items[n - 1]!)
-      if (!proposal.inbox && rows.some(row => row.kind === 'add-image')) {
+      if (!proposal.inbox && rows.some(row => row.kind === 'add-image' || row.kind === 'add-video')) {
         try {
           await this.serialAllBoards(async () => {
             settleUploads(this.folder, this.local, rows, this.drafting, file => replay(file).lines)
@@ -1742,20 +1755,24 @@ export class Vault {
     flushDir(this.assets)
     // An unavailable companion must never block saving the original. Only a later agent description creates a video companion.
     const bytes = video ? null : 'bytes' in asset ? asset.bytes : readOrNull(path.join(this.assets, file))
+    const fresh = asset.proposalUpload && !fs.existsSync(companionPath(this.folder, file))
+    if (video && fresh) {
+      const source = asset.uploadDigest ? { digest: asset.uploadDigest } : 'bytes' in asset ? asset.bytes : null
+      rememberUpload(this.folder, this.local, asset.id, file, source, null)
+    }
     if (bytes && imageInfo(bytes)) {
       const source = asset.source || path.basename(asset.name)
-      const fresh = asset.proposalUpload && !fs.existsSync(companionPath(this.folder, file))
       // Defer a new board's description until it saves. Until then the companion must match
       // the exact generated receipt for safe cleanup if a pass expires during the upload.
       const details = await ensureCompanion(this.folder, file, source, fresh && asset.draftAgent ? undefined : asset.agentDescription).catch(() => null)
       if (fresh && details) {
         rememberUpload(this.folder, this.local, asset.id, file, bytes, proposalCompanion(file, source, details.colours))
-        if (asset.draftAgent) {
-          const at = this.now()
-          for (const [id, draft] of this.freshDrafts) if (draft.at + PASS_TTL_MS <= at) this.freshDrafts.delete(id)
-          this.freshDrafts.set(asset.id, { agent: asset.draftAgent, at, file, description: asset.agentDescription })
-        }
       }
+    }
+    if (fresh && asset.draftAgent) {
+      const at = this.now()
+      for (const [id, draft] of this.freshDrafts) if (draft.at + PASS_TTL_MS <= at) this.freshDrafts.delete(id)
+      this.freshDrafts.set(asset.id, { agent: asset.draftAgent, at, file, description: asset.agentDescription })
     }
     await this.step('image')
     return { ok: true, file }
@@ -1868,8 +1885,17 @@ export class Vault {
     // can survive a partial download, leaving the board read-only on its first open.
     if (agent && found.size) {
       const existing = referencedAssetIds(baseBoard?.objects ?? [])
+      const videos = new Set(board.objects.flatMap(o => o.type === 'video' ? [o.assetId] : []))
       for (const [id, file] of found) {
         if (!file || existing.has(id)) continue
+        // The hidden browser decoded the matching video during preview. Still decode every new poster and frame below.
+        if (videos.has(id)) {
+          const type = assetContentType(file)
+          if (!isVideoMime(type) || detectVideoContainer(headOf(path.join(this.assets, file), 64)) !== type) {
+            return bad('Check the MP4 or WebM file ' + file + '.')
+          }
+          continue
+        }
         try {
           // The vault command's Vite runner closes after startup. Load the native decoder through Node.
           const { loadImage } = createRequire(import.meta.url)('@napi-rs/canvas') as typeof import('@napi-rs/canvas')

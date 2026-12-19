@@ -261,6 +261,13 @@ export class PendingLayer {
       }
       case 'add-video': {
         this.ghostImage(`${key}:img`, r.box, r.record.posterAssetId ? scene.imageSrc(r.record.posterAssetId) : null)
+        const badge = this.part(`${key}:play`, () => {
+          const span = document.createElement('span')
+          span.className = 'pending-video-badge'
+          span.setAttribute('aria-hidden', 'true')
+          return span
+        })
+        this.place(badge, r.box)
         if (r.caption) this.ghostText(`${key}:cap`, captionBox(r.caption), r.caption)
         return { x: r.box.left, y: r.box.top }
       }

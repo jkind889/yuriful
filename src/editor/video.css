@@ -31,3 +31,23 @@
 .scene-image[data-animated="true"] {
   container-type: inline-size;
 }
+.pending-video-badge {
+  container-type: size;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 1;
+}
+.pending-video-badge::before,
+.pending-video-badge::after {
+  content: '';
+  grid-area: 1 / 1;
+  width: min(17cqmin, 40px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgb(14 18 25 / 64%);
+}
+.pending-video-badge::after {
+  background: white;
+  clip-path: polygon(35% 25%, 78% 50%, 35% 75%);
+}

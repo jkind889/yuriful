@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createEmptyDoc, referencedAssetIds } from '../model/doc.ts'
+import { createEmptyDoc, referencedAssetIds, serializeDoc } from '../model/doc.ts'
+import * as resolution from '../model/proposals/resolve.ts'
+import type { Proposal } from '../model/proposals/types.ts'
 import type { BoardDoc, StoredAsset, VideoRecord } from '../model/types.ts'
 import { Editor } from './Editor.ts'
+import { VaultSpyStore } from './Editor.proposals.testkit.ts'
 import { decodeRegionImages, renderFrameToCanvas } from './renderFrameBitmap.ts'
 import { canvasOf, dragBy, press, release, scaleBy, tick } from './testing/drive.ts'
 import { insertText } from './testing/editing.ts'
@@ -48,8 +51,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function open(place?: string, framed = false) {
-  store = new SpyStore(framed ? { doc: { ...createEmptyDoc(), frames: [frame] }, assets: new Map() } : null)
+async function open(place?: string, framed = false, vault?: VaultSpyStore) {
+  store = vault ?? new SpyStore(framed ? { doc: { ...createEmptyDoc(), frames: [frame] }, assets: new Map() } : null)
   store.holdLoad = false
   assets = new FakeAssets()
   const load = assets.load.bind(assets)
@@ -60,6 +63,47 @@ async function open(place?: string, framed = false) {
 }
 const doc = () => (editor as unknown as { getDoc(): BoardDoc }).getDoc()
 const record = () => doc().objects.find((rec) => rec.type === 'video')!
+
+it('accepts a resolved video with a ready poster, playable URL and copyable keyframes through Undo and Redo', async () => {
+  const url = '/api/assets/shot-clip.webm'
+  const proposal: Proposal = {
+    v: 1, id: 'p', board: 'b', base: 'rev', run: 'run', at: 1, author: { kind: 'agent', name: 'A' }, reason: 'Add shot',
+    items: [{ n: 1, kind: 'add-video', asset: 'clip', posterAsset: 'poster', keyframeAssets: ['kf1'], sourceWidth: 640, sourceHeight: 360 }],
+  }
+  const vault = new VaultSpyStore({ doc: createEmptyDoc(), assets: new Map() }, { proposals: {
+    list: async () => ({ ok: true, proposals: [proposal], images: [['poster', 'poster.webp'], ['kf1', 'kf1.webp']], videos: [['clip', 'shot-clip.webm']] }),
+    image: async id => still(id),
+    video: async id => ({ id, url, type: 'video/webm', name: 'shot.webm', bytes: new ArrayBuffer(0) }),
+    decide: async () => ({ ok: false, error: 'busy', detail: 'Try again' }),
+  } })
+  const canvas = await open('vault', false, vault)
+  // Isolate the editor from proposal placement. The model supplies the resolved board at Accept.
+  const video: VideoRecord = {
+    type: 'video', id: 'v', assetId: 'clip', posterAssetId: 'poster', keyframeAssetIds: ['kf1'], sourceWidth: 640, sourceHeight: 360,
+    left: 20, top: 20, angle: 0, scaleX: 1, scaleY: 1,
+  }
+  vi.spyOn(resolution, 'resolveRows').mockReturnValueOnce({
+    board: { ...createEmptyDoc(), objects: [video] }, unresolved: [],
+    resolved: [{ kind: 'add-video', n: 1, record: video, box: { left: 20, top: 20, right: 660, bottom: 380 } }],
+  })
+  expect(await editor.acceptProposal('p')).toEqual({ applied: [1], notApplied: [] })
+  canvas.renderAll()
+  expect(host.querySelector('.scene-video img')?.getAttribute('src')).toBe('blob:poster')
+  expect(assets.get('kf1')).toBeUndefined()
+  editor.toggleVideoPlay('v')
+  expect(host.querySelector('video')?.getAttribute('src')).toBe(url)
+  expect(editor.videoPlayback('v').playing).toBe(true)
+  await flush()
+  expect(store.saves.at(-1)?.assets).toEqual(['clip', 'poster', 'kf1'])
+  expect(serializeDoc(store.saves.at(-1)!.doc).version).toBe(5)
+  editor.undo()
+  expect(doc().objects).toEqual([])
+  editor.redo()
+  expect(record()).toMatchObject(video)
+  editor.selectLayer('v')
+  editor.duplicateSelection()
+  expect(doc().objects).toHaveLength(2)
+})
 
 const capture = {
   id: 'clip', text: 'shot.webm', created: 123, group: '', source: 'Phone',

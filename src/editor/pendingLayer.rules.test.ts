@@ -79,6 +79,30 @@ function wireEnds(): { from: { x: number; y: number }; to: { x: number; y: numbe
 const wireRow = { n: 9, resolved: WIRE, item: { kind: 'add-wire' as const, from: 'f-notes', to: 'f-sleeves' } }
 
 describe('pending additions', () => {
+  it('keeps the play badge on the proposed poster as it loads and removes it with the caption', () => {
+    const resolved: ResolvedItem = {
+      n: 1, kind: 'add-video', box: SLEEVES,
+      record: { type: 'video', id: 'v', assetId: 'clip', posterAssetId: 'cover', left: 40, top: 60, angle: 0, scaleX: 1, scaleY: 1 },
+      caption: { type: 'text', id: 'c', captionOf: 'v', text: 'After rain', left: 40, top: 390, width: 420, fontSize: 18, angle: 0 },
+    }
+    const proposals = [proposalOf([{ n: 1, item: { kind: 'add-video' }, resolved }])]
+    draw(proposals)
+    expect(host.querySelector('.pending-picture-gone')).toBeTruthy()
+    layer.render(true, { proposals, boxOf: () => null, imageSrc: id => 'blob:' + id, vpt: [2, 0, 0, 2, 5, 10] })
+    const poster = host.querySelector<HTMLElement>('img.pending-picture')!
+    expect(poster.getAttribute('src')).toBe('blob:cover')
+    expect(host.querySelector('.pending-picture-gone')).toBeNull()
+    const badge = host.querySelector<HTMLElement>('.pending-video-badge')!
+    expect(badge.getAttribute('aria-hidden')).toBe('true')
+    expect(badge.style.transform).toBe(poster.style.transform)
+    expect(badge.style.width).toBe('840px')
+    const caption = host.querySelector<HTMLElement>('.pending-card')!
+    expect(caption.textContent).toBe('After rain')
+    expect(caption.style.transform).toBe('translate(85px, 790px)')
+    draw([])
+    expect(host.querySelector('.pending-picture, .pending-video-badge, .pending-card')).toBeNull()
+  })
+
   it('tints the frame behind its label and clears the tint when the same row changes', () => {
     const frame = (fill?: string) => {
       const record = { id: 'f', name: 'After rain', left: 40, top: 60, width: 420, height: 320, fill }

@@ -4,7 +4,7 @@
  * store's own request as the note calls are (`noteApi.ts`), so each carries the folder's key and the token
  * cookie. Only a board kept in a folder has one; the browser's own storage never asks for a proposal (T29).
  */
-import type { StoredAsset } from '../model/types.ts'
+import { isVideoMime, type StoredAsset } from '../model/types.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import type { ProposalListAnswer, ProposalOutcomeEntry, ProposalOutcomesAnswer } from './vaultApi.ts'
 
@@ -17,6 +17,8 @@ export interface ProposalsApi {
   decide(boardFile: string, id: string, outcomes: readonly ProposalOutcomeEntry[]): Promise<ProposalOutcomesAnswer>
   /** `GET /api/assets/<file>`: a proposed image's bytes, kept under its id (T39); null when the file is gone. */
   image(id: string, file: string): Promise<StoredAsset | null>
+  /** Verify the original without downloading it. The player streams it only when needed. */
+  video(id: string, file: string): Promise<StoredAsset | null>
 }
 
 /** Thrown when the server answered something that is not a proposal answer (it is not Yuriful, or it failed). */
@@ -37,7 +39,7 @@ export function proposalPreviewUrl(boardFile: string, proposalId: string, view: 
 /**
  * The proposal calls over `request`, which throws `VaultUnreachableError` when Yuriful cannot be reached (the
  * board store's own). An answer in JSON is given whatever its status: a refusal is an answer. `held` is told
- * the id of every image fetched, so the store that made the calls knows that file is already in `assets/` and
+ * the id of every image fetched and video verified, so the store knows that file is already in `assets/` and
  * never uploads it a second time (T39).
  */
 export function createProposalsApi(request: (path: string, init?: RequestInit) => Promise<Response>, opts: { held?(id: string): void } = {}): ProposalsApi {
@@ -62,6 +64,16 @@ export function createProposalsApi(request: (path: string, init?: RequestInit) =
       const asset: StoredAsset = { id, name: imageNameOfFile(file), type: imageTypeOfFileName(file), bytes: await res.arrayBuffer() }
       opts.held?.(id)
       return asset
+    },
+    video: async (id, file) => {
+      const path = `/api/assets/${encodeURIComponent(file)}`
+      const res = await request(path, { method: 'HEAD' })
+      if (res.status === 404) return null
+      if (!res.ok) throw new ProposalRequestError(res.status)
+      const type = imageTypeOfFileName(file)
+      if (!isVideoMime(type) || !isVideoMime(res.headers.get('Content-Type') ?? type)) return null
+      opts.held?.(id)
+      return { id, name: imageNameOfFile(file), type, bytes: new ArrayBuffer(0), url: res.url || path }
     },
   }
 }

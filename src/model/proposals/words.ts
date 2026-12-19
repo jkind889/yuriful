@@ -5,6 +5,7 @@
  */
 import { escapeWords } from '../reading/blocksToMarkdown.ts'
 import { anchorId } from '../vaultNames.ts'
+import { additionNamed } from './shared.ts'
 import type { AddFrameItem, AddTextItem, Place, Proposal, ProposalItem } from './types.ts'
 
 /** How a sentence writes a `#name` of its own proposal: as written, for the agent (T56). */
@@ -16,8 +17,7 @@ const asWritten = (ref: string): string => ref
  */
 export function changeRefs(proposal: Proposal): (ref: string) => string {
   return (ref) => {
-    const name = ref.slice(1)
-    const adds = proposal.items.find((i) => (i.kind === 'add-text' || i.kind === 'add-image' || i.kind === 'add-frame') && i.name === name)
+    const adds = additionNamed(proposal, ref)
     return adds ? `change ${adds.n}` : ref
   }
 }
@@ -97,7 +97,7 @@ export function itemWords(item: ProposalItem, hash: Hash = asWritten): string {
 /** The words an item proposes, when it proposes any, shown as text and never as anything else (A35). */
 export function proposedWords(item: ProposalItem): string | undefined {
   if (item.kind === 'add-text') return item.words
-  if (item.kind === 'add-image') return item.caption
+  if (item.kind === 'add-image' || item.kind === 'add-video') return item.caption
   if (item.kind === 'words' || item.kind === 'caption') return item.words
   return undefined
 }

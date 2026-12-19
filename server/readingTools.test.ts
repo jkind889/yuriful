@@ -1,11 +1,15 @@
 import { expect, it, vi } from 'vitest'
 import * as proposals from '../src/model/proposals/index.ts'
 import { apiRequest, startProposalServer, stubPreviewRenderer } from './proposals.testkit.ts'
-import { TOOLS } from './readingTools.ts'
+import { remoteTools, TOOLS } from './readingTools.ts'
 
 it('describes placement and styling directly on additions in every proposal tool', () => {
   for (const name of ['preview_proposal', 'propose_changes', 'follow_up']) {
     const changes = TOOLS.find(t => t.name === name)!.inputSchema.properties.changes!.description
+    expect(changes).toMatch(/"add-video".*MP4 or WebM.*250 MB.*"caption".*"place".*"name"/)
+    const mac = remoteTools(true).find(t => t.name === name)!.inputSchema.properties.changes!.description
+    expect(mac).toMatch(/"add-video".*absolute Mac path.*100 MB/)
+    expect(remoteTools().find(t => t.name === name)!.inputSchema.properties.changes!.description).not.toContain('add-video')
     const text = changes.slice(changes.indexOf('"add-text"'), changes.indexOf('"add-image"'))
     const frame = changes.slice(changes.indexOf('"add-frame"'), changes.indexOf('"add-wire"'))
     for (const field of ['words', 'note', 'width', 'font', 'fontSize', 'color', 'align', 'background', 'surface']) {

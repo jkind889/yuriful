@@ -1,11 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { findImageFile } from '../src/model/vaultNames.ts'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { InboxItem } from '../src/model/inbox.ts'
 import { acceptRows, parseProposal } from '../src/model/proposals/index.ts'
-import { apiRequest, makePng, startProposalServer } from './proposals.testkit.ts'
+import { apiRequest, makePng, startProposalServer, stubPreviewRenderer } from './proposals.testkit.ts'
 import http from 'node:http'
 import { once } from 'node:events'
 import { mp4, webm } from './video.testkit.ts'
@@ -84,7 +84,9 @@ it('retains link targets without a preview and refuses malformed captures withou
 })
 
 it('streams video to Stash, serves ranges and attaches only uploaded stills', async () => {
-  const s = await startProposalServer({ limits: { image: 32_768, save: 32_768, inboxVideo: mp4.length } })
+  const renderer = stubPreviewRenderer()
+  const extract = vi.spyOn(renderer, 'extractVideo')
+  const s = await startProposalServer({ previewRenderer: renderer, limits: { image: 32_768, save: 32_768, inboxVideo: mp4.length } })
   try {
     const assets = path.join(s.dir, 'assets')
     const original = fs.readdirSync(assets)
@@ -122,7 +124,12 @@ it('streams video to Stash, serves ranges and attaches only uploaded stills', as
     expect((await apiRequest(s, 'GET', '/api/stash')).json?.items).toEqual([item])
     expect((await update()).json?.item).toMatchObject({ video: { asset: id, posterAsset: 'poster', keyframeAssets: ['frame1'], durationSec: 3.2 } })
     expect((await callTool(s.dir, 'list_stash')).text).toContain('640 × 480')
-    expect(await callTool(s.dir, 'propose_capture', { id, board: s.boardFile })).toMatchObject({ isError: true, text: expect.stringContaining('Video placement') })
+    const placed = await callTool(s.dir, 'propose_capture', { id, board: s.boardFile })
+    expect(extract).not.toHaveBeenCalled()
+    expect(placed.isError, placed.text).toBe(false)
+    expect(await s.vault.proposals(s.boardFile, 'pending')).toMatchObject({
+      proposals: [{ inbox: id, items: [{ kind: 'add-video', asset: id, posterAsset: 'poster', keyframeAssets: ['frame1'], sourceWidth: 640 }] }],
+    })
   } finally { await s.close() }
 })
 

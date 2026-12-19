@@ -82,7 +82,17 @@ async function prepare(message) {
     args.image = attach(args.image)
   }
   if ((name === 'preview_proposal' || name === 'propose_changes' || name === 'follow_up') && Array.isArray(args.changes)) {
-    for (const change of args.changes) if (change?.kind === 'add-image') change.file = attach(change.file)
+    const videos = new Map()
+    for (const change of args.changes) {
+      if (change?.kind === 'add-image') change.file = attach(change.file)
+      if (change?.kind === 'add-video') {
+        if (!videos.has(change.file)) {
+          if (videos.size >= 20) throw new ClientError('Send at most 20 videos per call.')
+          videos.set(change.file, await attachVideo(change.file))
+        }
+        change.file = videos.get(change.file)
+      }
+    }
   }
   if ((name === 'create_board' || name === 'preview_board') && args.images !== undefined) {
     if (!Array.isArray(args.images)) throw new ClientError('Give images as a list of absolute Mac paths.')

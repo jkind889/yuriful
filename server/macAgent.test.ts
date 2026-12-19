@@ -78,6 +78,7 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
     const listed = JSON.stringify((await request('tools/list')).result)
     expect(listed).toContain('absolute Mac image path')
+    expect(listed).toContain('absolute Mac path to an MP4 or WebM')
     expect(listed).toContain('mac-1')
     const before = posts
     expect((await call('capture', { image: bad })).error.message).toContain('supported picture')
@@ -114,6 +115,16 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     const stored = readdirSync(assets).filter(n => n.endsWith('.png')).map(n => readFileSync(join(assets, n)))
     expect(stored.some(data => data.equals(one))).toBe(true)
     expect(stored.some(data => data.equals(two))).toBe(true)
+    const secondVideo = join(home, 'Study 3.mp4')
+    writeFileSync(secondVideo, bytes)
+    const clips = [video, secondVideo, video].map(file => ({ kind: 'add-video', file }))
+    const beforeClips = posts
+    const clipPreview = await call('preview_proposal', { board, changes: clips })
+    expect(posts).toBe(beforeClips + 3) // Two distinct handles and a single tool call.
+    expect(clipPreview.result?.isError, JSON.stringify(clipPreview)).toBe(false)
+    const submitted = await call('follow_up', { board, changes: clips, reason: 'Study the motion' })
+    expect(submitted.result?.isError, JSON.stringify(submitted)).toBe(false)
+    expect(posts).toBe(beforeClips + 6)
     for (const text of ['lost', 'ambiguous']) {
       const count = posts
       expect((await call('capture', { text })).error).toBeTruthy()

@@ -5,7 +5,7 @@ import {
 } from '../editor/renderFrameBitmap.ts'
 import type { PictureSource } from '../editor/renderFrameBitmap.ts'
 import { DomCardMeasurer, inArrangedFrame, resetTypography } from '../editor/sceneLayer.ts'
-import { videoSize } from '../editor/videoMedia.ts'
+import { probeAndExtractVideoUrl, videoSize } from '../editor/videoMedia.ts'
 import { DEFAULT_BOARD_STYLE } from '../model/appearance.ts'
 import { isLibraryFontId, type FontLibrary } from '../model/fontLibrary.ts'
 import { arrangedLayout, reachOf } from '../model/frameLayout.ts'
@@ -15,12 +15,13 @@ import { resolveRows } from '../model/proposals/resolve.ts'
 import { Scene } from '../model/proposals/scene.ts'
 import type { Proposal, ResolvedItem } from '../model/proposals/types.ts'
 import { boxOf, STAND_IN_IMAGE } from '../model/sizes.ts'
-import type { BoardDoc, TextRecord } from '../model/types.ts'
+import type { BoardDoc, StoredAsset, TextRecord } from '../model/types.ts'
 import type { Rect, Size } from '../model/viewport.ts'
 import { pictureRegion, type RegionItem } from '../persistence/liveClient.ts'
 import { checkPreview, type ProposalScope } from './previewChecks.ts'
 import {
   textMeasureKey,
+  type ExtractVideoRequest, type ExtractVideoResult,
   type MeasuredBox, type MeasuredLayout, type PreviewAssetPayload, type PreviewImageResult, type ProposalHighlight,
   type RenderDraftRequest, type RenderDraftResult, type RenderProposalRequest, type RenderProposalResult,
   type RenderTargetRequest, type RenderTargetResult, type YurifulPreviewBridge,
@@ -464,6 +465,21 @@ function base64(blob: Blob): Promise<string> {
   })
 }
 
+async function extractVideo(request: ExtractVideoRequest): Promise<ExtractVideoResult> {
+  const encode = async ({ type, bytes }: StoredAsset) => ({
+    mimeType: type, dataBase64: await base64(new Blob([bytes], { type })),
+  })
+  try {
+    const { sourceWidth, sourceHeight, durationSec, posterTimeSec, poster, keyframes } = await probeAndExtractVideoUrl(request.url, request.name)
+    return {
+      ok: true, sourceWidth, sourceHeight, ...(durationSec !== undefined && { durationSec }), posterTimeSec,
+      poster: await encode(poster), keyframes: await Promise.all(keyframes.map(encode)),
+    }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Could not read video.' }
+  }
+}
+
 function previewSize(maxSide?: number) {
   const limit = Number.isFinite(maxSide) ? Math.max(1, Math.floor(maxSide!)) : 1600
   return (r: Rect) => frameBitmapSize({ width: r.right - r.left, height: r.bottom - r.top }, limit)
@@ -498,7 +514,10 @@ async function renderDraft(request: RenderDraftRequest): Promise<RenderDraftResu
 async function renderProposal(request: RenderProposalRequest): Promise<RenderProposalResult> {
   return withVaultFonts(request.fontIds, async () => {
     const draftAssets = new Set(request.assets.map(a => a.id))
-    for (const item of request.proposal?.items ?? []) if (item.kind === 'add-image') draftAssets.add(item.asset)
+    for (const item of request.proposal?.items ?? []) {
+      if (item.kind === 'add-image') draftAssets.add(item.asset)
+      if (item.kind === 'add-video') draftAssets.add(item.posterAsset)
+    }
     const picture = await paint(request.doc, null, previewSize(request.maxSide),
       imageLoader(request.assets, request.assetUrls), {
         highlights: request.highlights,
@@ -550,6 +569,6 @@ export function createPreviewBridge(): YurifulPreviewBridge {
     renderDraft: request => run(() => renderDraft(request)),
     renderTarget: request => run(() => renderTarget(request)),
     renderProposal: request => run(() => renderProposal(request)),
-    extractVideo: () => run(async () => ({ ok: false as const, error: 'Video extraction not implemented yet.' })),
+    extractVideo: request => run(() => extractVideo(request)),
   }
 }

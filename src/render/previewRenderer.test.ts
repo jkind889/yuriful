@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderSceneRegionToCanvas } from '../editor/renderFrameBitmap.ts'
 import { DomCardMeasurer } from '../editor/sceneLayer.ts'
+import * as videoMedia from '../editor/videoMedia.ts'
+import * as resolution from '../model/proposals/resolve.ts'
 import { DOC_VERSION, type BoardDoc, type FrameRecord, type ImageRecord, type TextRecord } from '../model/types.ts'
 import { createPreviewBridge } from './previewRenderer.ts'
 import type { RenderDraftRequest, RenderProposalRequest, RenderTargetRequest } from './protocol.ts'
@@ -63,6 +65,33 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+describe('video extraction', () => {
+  const request = { url: '/api/preview/video/clip', name: 'Cut.webm' }
+
+  it.each([12, undefined])('encodes only the poster and ordered stills for duration %s', async durationSec => {
+    const frame = (id: string, type: string) => ({ id, name: id, type, bytes: new TextEncoder().encode(id).buffer })
+    const probe = vi.spyOn(videoMedia, 'probeAndExtractVideoUrl').mockResolvedValue({
+      sourceWidth: 640, sourceHeight: 360, durationSec, posterTimeSec: 0.5,
+      poster: frame('cover', 'image/webp'), keyframes: [frame('first', 'image/png'), frame('last', 'image/webp')],
+    })
+    const result = await createPreviewBridge().extractVideo(request)
+    expect(probe).toHaveBeenCalledWith(request.url, request.name)
+    expect(result).toStrictEqual({
+      ok: true, sourceWidth: 640, sourceHeight: 360, ...(durationSec !== undefined && { durationSec }), posterTimeSec: 0.5,
+      poster: { mimeType: 'image/webp', dataBase64: btoa('cover') },
+      keyframes: [{ mimeType: 'image/png', dataBase64: btoa('first') }, { mimeType: 'image/webp', dataBase64: btoa('last') }],
+    })
+  })
+
+  it('reports probe failures and keeps the bridge usable', async () => {
+    const bridge = createPreviewBridge()
+    vi.spyOn(videoMedia, 'probeAndExtractVideoUrl').mockRejectedValueOnce(Error('Unreadable clip')).mockRejectedValueOnce(null)
+    expect(await bridge.extractVideo(request)).toEqual({ ok: false, error: 'Unreadable clip' })
+    expect(await bridge.extractVideo(request)).toEqual({ ok: false, error: 'Could not read video.' })
+    expect((await bridge.renderDraft(draft(board()))).ok).toBe(true)
+  })
 })
 
 describe('headless drafts', () => {
@@ -174,6 +203,39 @@ describe('headless drafts', () => {
 })
 
 describe('proposal previews', () => {
+  it.each(['payload', 'url', 'missing'])('checks a resolved video poster from %s and draws both views without fetching the clip', async source => {
+    const doc = board({ frames: [] })
+    const record = {
+      type: 'video' as const, id: 'clip', assetId: 'movie', posterAssetId: 'poster', sourceWidth: 640, sourceHeight: 360,
+      left: 0, top: 0, angle: 0, scaleX: 1, scaleY: 1,
+    }
+    vi.spyOn(resolution, 'resolveRows').mockReturnValueOnce({
+      resolved: [{ n: 1, kind: 'add-video', record, box: { left: 0, top: 0, right: 640, bottom: 360 } }],
+      board: { ...doc, objects: [record] }, unresolved: [],
+    })
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      proposal: {
+        v: 1, id: 'p', board: 'b', base: 'rev', run: 'run', at: 1, author: { kind: 'agent', name: 'A' }, reason: 'Add a clip',
+        items: [{ n: 1, kind: 'add-video', asset: 'movie', posterAsset: 'poster', sourceWidth: 640, sourceHeight: 360 }],
+      },
+      assets: source === 'payload' ? [{ id: 'poster', mimeType: 'image/webp', dataBase64: 'AQ==' }] : [],
+      assetUrls: { movie: '/api/assets/movie.webm', ...(source !== 'missing' && { poster: '/api/assets/cover.webp' }) },
+    })
+    expect(result).toMatchObject({
+      ok: true, overview: { mimeType: 'image/png' }, close: { mimeType: 'image/png' },
+      boxes: [{ kind: 'video', right: 640, bottom: 360 }],
+      checks: { refusals: source === 'missing' ? [expect.stringContaining('did not load')] : [] },
+    })
+    expect(fetchImage).toHaveBeenCalledTimes(source === 'url' ? 1 : 0)
+    if (source === 'url') expect(fetchImage).toHaveBeenCalledWith('/api/assets/cover.webp', expect.anything())
+    if (source !== 'missing') {
+      expect(ctx.drawImage).toHaveBeenCalledTimes(2)
+      expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 640, 360)
+      expect(close).toHaveBeenCalledOnce()
+    }
+  })
+
   it('looks first with just the whole unmarked board and its settled scene boxes', async () => {
     const doc = board({ frames: [{ ...frame, width: 1800 }], objects: [{ ...card, height: 50 }] })
     const result = await createPreviewBridge().renderProposal(proposal(doc))

@@ -603,7 +603,7 @@ Every board in the folder shares this Stash. Drop pictures up to 32 MB, MP4 or W
 
 For a web address, including one on its own in a text file, Yuriful requests the public page and its preview picture. The linked page title becomes the picture's caption. With no preview you get just the linked title. If the page is unavailable, the address itself stays clickable.
 
-With Yuriful running, an agent can group references in Stash. It can save a video with the `capture` tool’s `video` argument. Place videos yourself from the tray. For pictures, links and words the agent can suggest a destination on one of your boards. The item stays in Stash until you accept that suggestion or place it yourself.
+With Yuriful running, an agent can group references in Stash. It can save a video with the `capture` tool’s `video` argument. It can suggest a destination for a video, picture, link or text with `propose_capture`. Yuriful previews the placement in that call and reuses the video’s saved poster and keyframes, generating them if needed. The item stays in Stash until you accept that suggestion or place it yourself.
 
 | Action | Agent tool | Command after the folder |
 | --- | --- | --- |
@@ -653,7 +653,7 @@ For a client that launches local commands, [macAgent.mjs](server/macAgent.mjs) w
 An agent can see the active tab's selection, read boards, make proposals and use the usual writing tools, including creating boards and updating untouched agent items on closed boards. Only enable this for agents you trust. The Mac client can send pictures it can read on your Mac to the host. Give it regular image files, up to 100 pictures and 32 MB total per call. It sends the names and bytes, keeping the folders private. The host checks each picture again.
 
 - Ask the agent to save a Mac image to Stash with `capture`. Give `image` as an absolute Mac path. For a video up to 100 MB, give its absolute path as `video` instead.
-- To place a picture on an existing board, use the same path as `file` in an `add-image` change for `propose_changes` or `follow_up`.
+- To add a picture or video to an existing board, give its absolute Mac path as `file` in an `add-image` or `add-video` change. Send the same changes to `preview_proposal` and then `propose_changes` or `follow_up`. Each Mac video can be up to 100 MB.
 - For `preview_board` and `create_board`, give `images` as a list of absolute Mac paths. Write `![First study](mac-1)` on its own line in the outline, then `![Second study](mac-2)` for the second picture. A path written only in Markdown never triggers a Mac file read. Public image URLs still work.
 
 ### Find pictures by description or resemblance
@@ -703,7 +703,7 @@ Reading a picture with `read_item` includes the pinned details cut from the orig
 
 ### Changes an agent proposes
 
-An agent can suggest changes to a board without making them. It sends a proposal: one line saying why, and a numbered list of changes. A change adds a text, a picture or a frame, joins two frames with a wire, moves, resizes or deletes a card, styles a frame or text, or rewrites a text's words or a picture's caption. With **Allow direct edits** off, proposals wait for you to accept them.
+An agent can suggest changes to a board without making them. It sends a proposal: one line saying why, and a numbered list of changes. A change adds a text, picture, video or frame, joins two frames with a wire, moves, resizes or deletes a card, styles a frame or text, or rewrites a text's words or a picture's caption. With **Allow direct edits** off, proposals wait for you to accept them.
 
 ```sh
 npm run --silent yuriful -- "D:\Yuriful" propose "Blonde review" --reason "Group the sleeve photos" --file changes.json
@@ -711,8 +711,9 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 ```
 
 - **Sending** (`propose`, the tool `propose_changes`) needs Yuriful running on the folder. A picture is given as a file on this computer and is added to `assets/` first. A proposal with a mistake in it is refused whole, with every mistake named, and nothing is kept. A board shows a note on one card at most, so a change that adds a card of a note the board already shows is refused (`Change 1: Pressing notes.md is already on this board.`), and so is a second change adding the same note.
+- **Adding a video** works like adding a picture. For example, `{"kind":"add-video","file":"dusk.webm","caption":"Watch the light cross the wall.","place":{"in":"After rain"},"name":"dusk"}` puts a captioned clip in a frame. Only `kind` and `file` are required. Preview up to 20 MP4 or WebM files at a time, up to 250 MB each locally or 100 MB each from a Mac. The preview shows the poster. Submit the same changes and files to keep that poster and the sampled keyframes. If the hidden browser can’t play a clip, the agent must replace it or leave it out and preview again.
 - **In a frame that arranges its cards**, “below B” and “beside B” both mean the next spot after B. A photo and its caption take one spot. “In the frame” puts the card last unless the agent names a card to follow. In Masonry a new card goes to the shortest column when its turn comes, so it can land in a different column from B. A card moved within the same frame keeps its column. If the layout keeps a card at its current size, Accept explains why the resize had no effect. You can still accept the other changes.
-- **Rejecting an uploaded picture** removes the unused copy in `assets/` and its generated Markdown file once you reject the last change that needs it. Yuriful keeps both if a board, saved version, note, Stash item or another pending or accepted change uses the picture, if you edited either file, or if it can’t check safely. The original file you sent stays where it was.
+- **Rejecting an uploaded picture or video** removes unused copies in `assets/` once you reject the last change that needs them. This includes video posters, keyframes and their generated Markdown files. Yuriful keeps files used by boards, saved versions, notes, Stash or another pending or accepted change. It also keeps files you edited or that it can’t check safely. The original file you sent stays where it was.
 - **Reading back** (`proposals`, the tool `list_proposals`) works whether or not Yuriful is running, and gives each change's state: pending, accepted, rejected, or out of date with the reason. There is nowhere to write why you rejected something.
 - **On the canvas** each change is drawn over the board with its number: a new card faded where it would go, a move as an outline where the card would go with a line from it, a resize as the new outline, a deletion crossed out, a wire as a dashed curve, new words or a new caption as the number on the card. Nothing drawn is part of the board: a click goes to what is under it, and it is not saved, copied, selected or in an agent's picture. A proposal that arrives while you drag, type or crop shows when you finish.
 - **Out of date.** If you change something a proposal wanted to change, its change turns grey and says why: `“Gatefold stock” (X9) was moved since.` A proposed card of a note you have placed on the board since says `Tracklist.md was added to this board since.` It can only be rejected; the rest of the proposal still can be accepted. A card proposed below something you deleted goes beside everything else, and says so.

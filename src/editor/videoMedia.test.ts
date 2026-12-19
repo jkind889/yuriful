@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { captureCanvasImage, formatDuration, isSupportedMediaFile, isVideoFile, probeAndExtractVideo, VideoUnsupportedError } from './videoMedia.ts'
+import { captureCanvasImage, formatDuration, isSupportedMediaFile, isVideoFile, probeAndExtractVideo, probeAndExtractVideoUrl, VideoUnsupportedError } from './videoMedia.ts'
 import { createProxy, toRecord } from './objects.ts'
 import type { VideoRecord } from '../model/types.ts'
 
@@ -80,6 +80,35 @@ describe('browser extraction', () => {
     expect(durationSec).toBe(Number.isFinite(duration) ? duration : undefined)
     if (duration === 10) expect(times).toEqual([0.5, 1.5, 4, 6.5, 8.5])
     released()
+  })
+
+  it('samples a vault URL at the requested sizes and releases only its player', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'duration', 'get').mockReturnValue(3)
+    const sizes: number[] = []
+    vi.mocked(HTMLCanvasElement.prototype.toBlob).mockImplementation(function (this: HTMLCanvasElement, cb, type) {
+      sizes.push(this.width)
+      cb(new Blob(['frame'], { type }))
+    })
+    const url = '/api/preview/video/clip'
+    const result = probeAndExtractVideoUrl(url, 'cut.mp4', { maxPosterSide: 640, maxKeyframeSide: 160 })
+    expect(video.getAttribute('src')).toBe(url)
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(await result).toMatchObject({ sourceWidth: 1920, sourceHeight: 1080, durationSec: 3, poster: { name: 'cut-poster.webp' } })
+    expect(sizes).toEqual([640, 160, 160, 160])
+    expect(video.hasAttribute('src')).toBe(false)
+    expect(video.load).toHaveBeenCalledOnce()
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('releases a stalled URL probe when aborted and names the clip', async () => {
+    const controller = new AbortController()
+    const result = probeAndExtractVideoUrl('/api/preview/video/clip', 'cut.mp4', { signal: controller.signal })
+    controller.abort()
+    await expect(result).rejects.toThrow(new VideoUnsupportedError('cut.mp4'))
+    expect(video.hasAttribute('src')).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
   })
 
   it('scales proportionally and falls back to PNG when WebP encoding fails', async () => {
