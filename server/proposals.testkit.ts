@@ -237,9 +237,9 @@ export function stubPreviewRenderer(): PreviewRenderer {
     async renderDraft() {
       return { ok: true, mimeType: 'image/png', dataBase64: makePng(2, 1).toString('base64'), width: 2, height: 1, boxes: [] }
     },
-    async renderProposal({ highlights }) {
+    async renderProposal({ highlights, proposal }) {
       const overview = { mimeType: 'image/png' as const, dataBase64: makePng(2, 1).toString('base64'), width: 2, height: 1 }
-      return { ok: true, overview, ...(highlights.length && { close: overview }), boxes: [] }
+      return { ok: true, overview, ...((highlights.length || proposal) && { close: overview }), boxes: [] }
     },
     async renderTarget({ width }) {
       return { ok: true, mimeType: 'image/webp', dataBase64: makeWebp(width, 100).toString('base64'), width, height: 100, legend: [] }

@@ -28,7 +28,7 @@ import { findImageFiles } from '../src/model/vaultNames.ts'
 import type { ProposalDraftAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, NEW_BOARD } from '../src/persistence/vaultApi.ts'
 import { listNames } from './files.ts'
-import { proposalChangesFingerprint, sha256Hex } from './previewGate.ts'
+import { canonicalImageName, proposalChangesFingerprint, proposalImageHash } from './previewGate.ts'
 import type { PreviewImageResult } from '../src/render/protocol.ts'
 import { imageInfo } from './imageInfo.ts'
 import type { ImageInfo } from './imageInfo.ts'
@@ -185,7 +185,9 @@ export async function previewProposal(folder: string, given: { board: string; ch
     const { good, refused } = readImages(changes, who)
     if (refused.size) throw new Refusal([...refused.values()].join('\n'))
     if (good.reduce((sum, g) => sum + g.bytes.length, 0) > 128 * 1024 * 1024) throw new Refusal('Preview up to 128 MB of pictures at a time.')
-    const assets = good.map(({ file, bytes, info }) => ({ file, mimeType: info.type, dataBase64: bytes.toString('base64') }))
+    const assets = good.map(({ file, name, bytes, info }) => ({
+      file, name: name ?? path.basename(file), mimeType: info.type, dataBase64: bytes.toString('base64'),
+    }))
     const reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets }), 'application/json', who.agent)
     const result = reply?.json
     if (!result?.ok) throw new Refusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'))
@@ -223,7 +225,7 @@ async function propose(folder: string, given: { board: string; reason: string; c
   checkDraft(folder, board.doc, given.changes, standIns())
 
   if (good.length) {
-    const hashes = new Map(good.map(g => [g.file, sha256Hex(g.bytes)]))
+    const hashes = new Map(good.map(g => [g.file, proposalImageHash(g.bytes, canonicalImageName(g.name ?? path.basename(g.file), g.info.type))]))
     await checkBeforeUpload(running, who.agent, proposalChangesFingerprint(given.changes, hashes), board.file)
   }
 

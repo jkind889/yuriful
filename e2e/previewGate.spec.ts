@@ -2,6 +2,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { loadImage } from '@napi-rs/canvas'
+import { DOC_VERSION, type BoardDoc } from '../src/model/types.ts'
+import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
+import { findRunningVault } from '../server/local.ts'
 import { callTool } from '../server/readingTools.ts'
 import { getFreePort, launchVault } from '../server/vaultCommand.testkit.ts'
 import { expect, test } from './fixtures.ts'
@@ -107,6 +110,80 @@ test('real hidden browser enforces look-first, preview_proposal overview + close
     expect(capId).toBeTruthy()
     const filed = await callTool(folder, 'propose_capture', { id: capId!, board: 'Editorial', frame: 'Hero' }, agentB)
     expect(filed.isError, filed.text).toBe(false)
+
+    // 5. Real-DOM proposal layout parity: previewing `place: { below }` a narrow wrapped freeform text card
+    //    matches the accepted card's Y coordinate (no overlap with the wrapped anchor).
+    const wrappedBoard = path.join(folder, 'boards', 'Wrapped.board.jsonl')
+    const anchorWords = Array.from({ length: 18 }, (_, i) => `Wrapped line segment ${i + 1} with plenty of text`).join(' ')
+    const wrappedDoc: BoardDoc = {
+      version: DOC_VERSION,
+      title: 'Wrapped',
+      frames: [],
+      objects: [{
+        id: 'tx-anchor',
+        type: 'text',
+        code: 'T1',
+        text: anchorWords,
+        width: 160,
+        fontSize: 16,
+        left: 80,
+        top: 60,
+        angle: 0,
+      }],
+      viewport: { zoom: 1, panX: 0, panY: 0 },
+    }
+    const wrappedText = writeBoardFile(wrappedDoc, { id: 'wrapped-board-id', savedBy: 'test' })
+    expect(wrappedText).toBeTruthy()
+    fs.writeFileSync(wrappedBoard, wrappedText!)
+
+    const lookWrapped = await callTool(folder, 'preview_proposal', { board: 'Wrapped' }, agentA)
+    expect(lookWrapped.isError, lookWrapped.text).toBe(false)
+    const running = await findRunningVault(folder)
+    expect(running).toBeTruthy()
+    const belowChanges = [{ kind: 'add-text', words: 'Placed cleanly below', place: { below: 'tx-anchor' } }]
+    const previewRes = await fetch(`${proc.url}/api/boards/${encodeURIComponent('Wrapped.board.jsonl')}/preview-proposal`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${running!.token}`,
+        'Content-Type': 'application/json',
+        'X-Yuriful-Agent': 'AgentA',
+      },
+      body: JSON.stringify({ changes: belowChanges }),
+    })
+    const previewJson = await previewRes.json() as {
+      ok: boolean
+      detail?: string
+      refusals?: string[]
+      boxes: Array<{ id: string; top: number; bottom: number }>
+    }
+    expect(previewRes.status, JSON.stringify(previewJson)).toBe(200)
+    expect(previewJson.ok).toBe(true)
+    const previewAnchor = previewJson.boxes.find(b => b.id === 'tx-anchor')!
+    const previewAdded = previewJson.boxes.find(b => b.id !== 'tx-anchor')!
+    expect(previewAnchor.bottom).toBeGreaterThan(250)
+    expect(previewAdded.top).toBeCloseTo(previewAnchor.bottom + 24, 0)
+
+    const proposedWrapped = await callTool(folder, 'propose_changes', {
+      board: 'Wrapped', reason: 'Place below wrapped card', changes: belowChanges,
+    }, agentA)
+    expect(proposedWrapped.isError, proposedWrapped.text).toBe(false)
+
+    // Accept in real Chromium and verify accepted top matches the preview top.
+    const ctx2 = await browser.newContext()
+    try {
+      const page = await ctx2.newPage()
+      await page.goto(`${proc.url}/b/Wrapped`)
+      await page.getByRole('button', { name: /Proposals/i }).click()
+      await page.getByRole('button', { name: 'Accept all' }).click()
+      await expect.poll(() => fs.readFileSync(wrappedBoard, 'utf8')).toContain('Placed cleanly below')
+      const read = readBoardFile(fs.readFileSync(wrappedBoard, 'utf8'))
+      expect(read.ok).toBe(true)
+      const acceptedAdded = read.ok ? read.board.objects.find(o => o.id !== 'tx-anchor') : undefined
+      expect(acceptedAdded?.top).toBeDefined()
+      expect(Math.abs(acceptedAdded!.top - previewAdded.top)).toBeLessThan(2)
+    } finally {
+      await ctx2.close()
+    }
   } finally {
     await proc.stop().catch(() => proc.kill())
     cache.release()

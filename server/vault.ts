@@ -480,6 +480,7 @@ export class Vault {
   /** N14: the watcher of `notes/`, started when the first listener comes (`onNoteEvent`) and closed with the vault. */
   private noteWatcher: NoteWatcher | null = null
   private readonly noteListeners = new Set<(event: NoteWatchEvent) => void>()
+  private readonly boardListeners = new Set<(boardId: string) => void>()
   private closed = false
   /** The proposals of the folder's boards (Slice 7, A1, A28). */
   private readonly proposalStore: ProposalStore
@@ -1463,7 +1464,10 @@ export class Vault {
       removeReading(this.boards, file, this.device) // point 6 of 4c: Yuriful's, and not into the bin
       // Rule L7: its frame pictures go too (not into the bin); a restored board draws them again at its next save.
       const boardId = found.cur.read.ok ? found.cur.read.meta.id : idInText(found.cur.text)
-      if (boardId !== null) removeBoardPreviews(this.folder, boardId)
+      if (boardId !== null) {
+        removeBoardPreviews(this.folder, boardId)
+        this.notifyBoardMutated(boardId)
+      }
       flushDir(bin)
       flushDir(this.boards)
       return { ok: true, file: entry }
@@ -1520,6 +1524,7 @@ export class Vault {
         }
       }
       this.putReadingRight(file, read) // point 6 of 4c: under the name it comes back with
+      if (read.ok) this.notifyBoardMutated(read.meta.id)
       return { ok: true, file }
     })
   }
@@ -1931,6 +1936,7 @@ export class Vault {
       target = this.slot(placed)
     }
     flushDir(this.boards)
+    this.notifyBoardMutated(meta.id)
     const hist = this.historyOf(target, meta.id)
     const end = this.endOf(hist)
     target.cur = { kind: 'file', rev: req.rev, text, read: { ok: true, board, meta } }
@@ -2010,6 +2016,18 @@ export class Vault {
   }
 
   // ----- notes (Slice 5, N12 to N14, T7 to T10) ---------------------------------------------------
+
+  /** Fires whenever a board changes on disk (save, rename, delete, restore, direct edit). */
+  onBoardMutated(listener: (boardId: string) => void): () => void {
+    this.boardListeners.add(listener)
+    return () => {
+      this.boardListeners.delete(listener)
+    }
+  }
+
+  private notifyBoardMutated(boardId: string): void {
+    for (const listener of [...this.boardListeners]) listener(boardId)
+  }
 
   /**
    * N14: `listener` hears every change made to `notes/` outside Yuriful (Yuriful's own writes are not

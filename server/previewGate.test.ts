@@ -32,14 +32,15 @@ async function fixture(opts: StartServerOptions = {}) {
   return { s, board, preview, submit, tool }
 }
 
-it('canonicalizes object keys at every depth, preserves array order and matches pictures by bytes', () => {
+it('canonicalizes object keys at every depth, preserves array order and matches pictures by bytes and stored name', () => {
   expect(canonicalJson([{ b: 1, a: { z: undefined, d: 2, c: 1 } }])).toBe('[{"a":{"c":1,"d":2},"b":1}]')
   const hash = sha256Hex(Buffer.from('abc'))
   expect(hash).toBe(sha256Hex('abc'))
   const pic = (file: string) => ({ kind: 'add-image', file })
-  const local = proposalChangesFingerprint([pic('local'), ...addition], new Map([['local', hash]]))
-  expect(proposalChangesFingerprint([pic('mac-1'), ...addition], new Map([['mac-1', hash]]))).toBe(local)
-  expect(proposalChangesFingerprint([...addition, pic('local')], new Map([['local', hash]]))).not.toBe(local)
+  const local = proposalChangesFingerprint([pic('local'), ...addition], new Map([['local', `${hash}:photo.png`]]))
+  expect(proposalChangesFingerprint([pic('mac-1'), ...addition], new Map([['mac-1', `${hash}:photo.png`]]))).toBe(local)
+  expect(proposalChangesFingerprint([pic('other.png'), ...addition], new Map([['other.png', `${hash}:other.png`]]))).not.toBe(local)
+  expect(proposalChangesFingerprint([...addition, pic('local')], new Map([['local', `${hash}:photo.png`]]))).not.toBe(local)
   const images = new Map([['b', hash], ['a', hash]])
   expect(boardDraftFingerprint('## A', undefined, images)).toBe(boardDraftFingerprint('## A', null, new Map([...images].reverse())))
 })
@@ -108,13 +109,11 @@ it('renders hydrated notes, new pictures and numbered changes entirely in memory
   expect(preview.stills?.map(s => s.label)).toEqual(['Overview', 'Close view'])
   const after = draw.mock.calls[1]![0]
   expect(after.assets).toHaveLength(1)
-  expect(after.doc.objects.some(o => o.id === 'tx-front')).toBe(false)
-  expect(after.doc.objects).toContainEqual(expect.objectContaining({ assetId: after.assets[0]!.id, sourceWidth: 50 }))
-  expect(after.highlights).toMatchObject([
-    { n: 1, ids: [expect.any(String), expect.any(String)] },
-    { n: 2, ids: [], rects: [{ left: 20, top: 320 }] },
-    { n: 3, rects: [{ left: 0 }, { left: 600 }] },
-    { n: 4, ids: ['f-sleeves'] },
+  expect(after.proposal?.items).toMatchObject([
+    { n: 1, kind: 'add-image', asset: after.assets[0]!.id, sourceWidth: 50, caption: 'Shade' },
+    { n: 2, kind: 'delete', item: 'tx-front' },
+    { n: 3, kind: 'add-wire', from: 'f-sleeves', to: 'f-notes' },
+    { n: 4, kind: 'style', item: 'f-sleeves', style: { fill: '#222222' } },
   ])
   expect(snapshotFolderWithMtimes(s.dir)).toEqual(before)
 })
@@ -252,4 +251,62 @@ it('allows a single Stash placement with no look or pass', async () => {
   fs.writeFileSync(path.join(s.dir, 'stash', 'idea.txt'), 'A new idea')
   const items = (await apiRequest(s, 'GET', '/api/stash')).json?.items as { id: string }[]
   expect((await tool('propose_capture', { board, id: items[0]!.id })).isError).toBe(false)
+})
+
+it('invalidates looks and passes even when a board returns to identical bytes via A -> B -> A', async () => {
+  const { s, preview, submit } = await fixture()
+  expect((await preview()).status).toBe(200)
+  expect((await preview(addition)).status).toBe(200)
+  const renamedB = await s.vault.rename(s.boardFile, 'Temporary Name', s.boardId)
+  if (!renamedB.ok) throw Error('rename B failed')
+  const renamedA = await s.vault.rename(renamedB.file, s.boardDoc.title, s.boardId)
+  if (!renamedA.ok) throw Error('rename A failed')
+  expect((await postDraft(s, renamedA.file, draft, { agent: 'A' })).json).toEqual(noProposalPass)
+  expect((await preview(addition, 'A', renamedA.file)).json?.error).toBe('look-first')
+  expect((await submit()).json).toEqual(noProposalPass)
+})
+
+it('refuses a pass when add-image changes filename even with identical picture bytes', async () => {
+  const { s, tool, board } = await fixture()
+  const bytes = makePng(32, 48)
+  const fileA = path.join(s.dir, 'alpha.png')
+  const fileB = path.join(s.dir, 'beta.png')
+  fs.writeFileSync(fileA, bytes)
+  fs.writeFileSync(fileB, bytes)
+  expect((await tool('preview_proposal', { board })).isError).toBe(false)
+  expect((await tool('preview_proposal', { board, changes: [{ kind: 'add-image', file: fileA }] })).isError).toBe(false)
+  const renamedSubmit = await tool('propose_changes', { board, reason: 'Try rename', changes: [{ kind: 'add-image', file: fileB }] })
+  expect(renamedSubmit.isError).toBe(true)
+  expect(renamedSubmit.text).toContain(noProposalPass.detail)
+})
+
+it('cleans up uploaded images when submission fails for non-pass reasons (404 after rename or failed create_board)', async () => {
+  const { s, tool, board } = await fixture()
+  const file = path.join(s.dir, 'orphan.png')
+  const bytes = makePng(32, 48)
+  fs.writeFileSync(file, bytes)
+  const names = () => fs.readdirSync(path.join(s.dir, 'assets'))
+  const before = names()
+
+  // 1. Proposal upload followed by board rename -> POST to old filename returns 404 and removes the upload.
+  expect((await tool('preview_proposal', { board })).isError).toBe(false)
+  expect((await tool('preview_proposal', { board, changes: [{ kind: 'add-image', file }] })).isError).toBe(false)
+  const id1 = newId()
+  const body1 = Buffer.concat([Buffer.from(JSON.stringify({ name: 'orphan.png', type: 'image/png', base: null, ids: [id1] }) + '\n'), bytes])
+  expect((await apiRequest(s, 'PUT', `/api/assets/${id1}?board=new&proposal=1`, body1, { [AGENT_HEADER]: 'A' })).status).toBe(200)
+  expect(names()).not.toEqual(before)
+  const renamed = await s.vault.rename(board, 'Renamed Studio', s.boardId)
+  if (!renamed.ok) throw Error('rename failed')
+  const stalePost = await postDraft(s, board, { reason: 'Stale target', changes: [{ kind: 'add-image', file }], images: { [file]: { asset: id1 } } }, { agent: 'A' })
+  expect(stalePost.status).toBe(404)
+  expect(names()).toEqual(before)
+
+  // 2. create_board upload followed by a non-pass createAgentBoard refusal removes the upload.
+  const fileSlash = file.replaceAll('\\', '/')
+  const outline = `## Study\n![Orphan](<${fileSlash}>)`
+  expect((await tool('preview_board', { outline })).isError).toBe(false)
+  vi.spyOn(s.vault, 'createAgentBoard').mockResolvedValueOnce({ ok: false, error: 'cannot-write', reason: 'other', place: 'boards', code: 'EACCES' })
+  const failedCreate = await tool('create_board', { title: 'Blocked', request: 'Try create', outline })
+  expect(failedCreate.isError).toBe(true)
+  expect(names()).toEqual(before)
 })

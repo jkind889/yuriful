@@ -1,3 +1,4 @@
+import type { Proposal } from '../model/proposals/types.ts'
 import type { BoardDoc } from '../model/types.ts'
 import type { LiveLegendEntry } from '../persistence/vaultApi.ts'
 
@@ -100,6 +101,10 @@ export interface RenderProposalRequest {
   fontIds: string[]
   /** Empty for the look-first overview; non-empty to outline the changed area, number changes and return a close view. */
   highlights: ProposalHighlight[]
+  /** When given, Chromium measures existing cards first, resolves the proposal in real layout and derives highlights. */
+  proposal?: Proposal
+  /** Linked note Markdown contents (`noteFile -> text`) needed when `proposal` adds linked note cards. */
+  noteWords?: Record<string, string>
   /** Maximum width/height in pixels for each returned picture (default 1600). */
   maxSide?: number
 }
@@ -111,7 +116,7 @@ export type RenderProposalResult =
       close?: PreviewImageResult
       boxes: MeasuredBox[]
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; refusals?: string[] }
 
 export interface YurifulPreviewBridge {
   renderDraft(request: RenderDraftRequest): Promise<RenderDraftResult>

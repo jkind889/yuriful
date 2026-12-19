@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { imageFileName, imageNameOfFile } from '../src/model/vaultNames.ts'
 
 export const PASS_TTL_MS = 30 * 60_000
 
@@ -11,6 +12,16 @@ export function canonicalJson(value: unknown): string {
 }
 
 export const sha256Hex = (input: string | Buffer): string => createHash('sha256').update(input).digest('hex')
+
+/** Canonical name an uploaded picture gets in `assets/` (stripped of its id), so a rename invalidates its pass. */
+export function canonicalImageName(name: string, mimeType: string): string {
+  return imageNameOfFile(imageFileName({ id: '0', name, type: mimeType }))
+}
+
+/** Combine a picture's content hash and its stored name for proposal pass matching. */
+export function proposalImageHash(bytes: Buffer, storedName: string): string {
+  return `${sha256Hex(bytes)}:${storedName}`
+}
 
 export function proposalChangesFingerprint(changes: readonly unknown[], imageHashes: ReadonlyMap<string, string>): string {
   return sha256Hex(canonicalJson(changes.map(change => {
@@ -38,14 +49,14 @@ export type PreviewGate = ReturnType<typeof createPreviewGate>
 
 /** One instance per running vault. No draft content or picture bytes survive a render here. */
 export function createPreviewGate({ ttlMs = PASS_TTL_MS, now = Date.now } = {}) {
-  const entries = new Map<string, number>()
+  const entries = new Map<string, { until: number; boardId?: string }>()
   function current() {
     const time = now()
-    for (const [key, until] of entries) if (until <= time) entries.delete(key)
+    for (const [key, entry] of entries) if (entry.until <= time) entries.delete(key)
     return time
   }
-  function record(...parts: string[]) {
-    entries.set(JSON.stringify(parts), current() + ttlMs)
+  function record(boardId: string | undefined, ...parts: string[]) {
+    entries.set(JSON.stringify(parts), { until: current() + ttlMs, boardId })
   }
   function check(consume: boolean, ...parts: string[]) {
     current()
@@ -56,13 +67,16 @@ export function createPreviewGate({ ttlMs = PASS_TTL_MS, now = Date.now } = {}) 
   type Changes = [...Look, fingerprint: string]
   type Creation = [agent: string, fingerprint: string]
   return {
-    recordLook: (...key: Look) => record('look', ...key),
+    recordLook: (...key: Look) => record(key[1], 'look', ...key),
     hasLooked: (...key: Look) => check(false, 'look', ...key),
-    grantProposalPass: (...key: Changes) => record('proposal', ...key),
+    grantProposalPass: (...key: Changes) => record(key[1], 'proposal', ...key),
     hasProposalPass: (...key: Changes) => check(false, 'proposal', ...key),
     consumeProposalPass: (...key: Changes) => check(true, 'proposal', ...key),
-    grantBoardPass: (...key: Creation) => record('board', ...key),
+    grantBoardPass: (...key: Creation) => record(undefined, 'board', ...key),
     hasBoardPass: (...key: Creation) => check(false, 'board', ...key),
     consumeBoardPass: (...key: Creation) => check(true, 'board', ...key),
+    invalidateBoard(boardId: string) {
+      for (const [key, entry] of entries) if (entry.boardId === boardId) entries.delete(key)
+    },
   }
 }

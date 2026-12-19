@@ -266,6 +266,68 @@ describe('proposal previews', () => {
     expect(close).toHaveBeenCalledTimes(2)
     expect((await bridge.renderProposal(proposal(board()))).ok).toBe(true)
   })
+
+  it('resolves proposal placement after measuring wrapped text cards in the DOM', async () => {
+    const anchor: TextRecord = {
+      type: 'text', id: 'anchor', code: 'T1', text: 'Long wrapped paragraph on a freeform board',
+      width: 140, fontSize: 16, left: 40, top: 20, angle: 0,
+    }
+    vi.spyOn(DomCardMeasurer.prototype, 'measureHeight').mockImplementation(el =>
+      el.textContent?.includes('Long wrapped') ? 400 : 24,
+    )
+    const doc = board({ frames: [], objects: [anchor] })
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      proposal: {
+        v: 1, board: 'b1', base: 'r1', author: { kind: 'agent', name: 'A' },
+        id: 'p1', run: 'run1', reason: 'Preview', at: 1,
+        items: [{ kind: 'add-text', n: 1, words: 'Follow-up card', place: { below: 'anchor' } }],
+      },
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw Error(result.error)
+    const anchorBox = result.boxes.find(b => b.id === 'anchor')!
+    const addedBox = result.boxes.find(b => b.id !== 'anchor')!
+    expect(anchorBox.bottom).toBe(420)
+    expect(addedBox.top).toBe(444)
+    expect(result.close).toBeDefined()
+  })
+
+  it('offsets coincident change badges so earlier numbers stay visible', async () => {
+    const doc = board({ frames: [frame], objects: [] })
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      highlights: [
+        { n: 1, ids: [], rects: [{ left: 10, top: 10, right: 60, bottom: 40 }] },
+        { n: 2, ids: [], rects: [{ left: 10, top: 10, right: 60, bottom: 40 }] },
+      ],
+    })
+    expect(result.ok).toBe(true)
+    const one = ctx.roundRect.mock.calls[0]!
+    const two = ctx.roundRect.mock.calls[1]!
+    expect(two[0]).toBeGreaterThanOrEqual(one[0] + one[2])
+  })
+
+  it('tolerates a missing saved vault image during look-first while still failing on a bad draft image', async () => {
+    const doc = board({ frames: [], objects: [photo, card] })
+    const look = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      assetUrls: {},
+    })
+    expect(look.ok).toBe(true)
+
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => null))
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: async () => { throw Error('bad draft image') },
+    })
+    const badDraft = await createPreviewBridge().renderProposal({
+      ...proposal(doc),
+      assets: [{ id: photo.assetId, mimeType: 'image/png', dataBase64: 'AQ==' }],
+      highlights: [{ n: 1, ids: [photo.id] }],
+    })
+    expect(badDraft).toMatchObject({ ok: false, error: expect.stringContaining('bad draft image') })
+  })
 })
 
 describe('saved board pictures', () => {

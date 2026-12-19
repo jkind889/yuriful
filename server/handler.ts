@@ -23,13 +23,11 @@ import { parseDoc, referencedAssetIds } from '../src/model/doc.ts'
 import { FONT_MAX_BYTES, isLibraryFontId, referencedFontIds } from '../src/model/fontLibrary.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../src/model/notes/index.ts'
 import { withBlocks } from '../src/model/textDoc.ts'
-import { findImageFile, findImageFiles } from '../src/model/vaultNames.ts'
-import { readDraft, type DraftImage, type Proposal, type ResolvedItem } from '../src/model/proposals/index.ts'
+import { findImageFile, findImageFiles, imageNameOfFile } from '../src/model/vaultNames.ts'
+import { readDraft, type DraftImage, type Proposal } from '../src/model/proposals/index.ts'
 import { resolveRows } from '../src/model/proposals/resolve.ts'
-import { Scene } from '../src/model/proposals/scene.ts'
 import { oneLineHeight } from '../src/model/sizes.ts'
-import { withItemCodes } from '../src/model/itemCodes.ts'
-import type { ProposalHighlight, RenderDraftRequest, RenderProposalRequest } from '../src/render/protocol.ts'
+import type { RenderDraftRequest, RenderProposalRequest } from '../src/render/protocol.ts'
 import { imageInfo } from './imageInfo.ts'
 import { pictureFromDisk } from './liveReading.ts'
 import { NO_BROWSER, previewUnavailable, type PreviewRenderer } from './previewBrowser.ts'
@@ -46,10 +44,10 @@ import { boardVersions, BoardVersionsError } from './boardVersions.ts'
 import { VideoRefusal, videoHeaders } from './videoCapture.ts'
 import { inboxAction, inboxImage, inboxVideoStat, saveVideo } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
-import { boardDraftFingerprint, noBoardPass, noProposalPass, proposalChangesFingerprint, sha256Hex, type PreviewGate } from './previewGate.ts'
+import { boardDraftFingerprint, canonicalImageName, noBoardPass, noProposalPass, proposalChangesFingerprint, proposalImageHash, sha256Hex, type PreviewGate } from './previewGate.ts'
 import { previewBoardFromOutline, readAgentBoard } from './agentBoards.ts'
 import { draftContextOf, readDraftBody, readOutcomesBody } from './proposals.ts'
-import { docOf, findInFolder, noteContentsOf } from './readingFolder.ts'
+import { findInFolder, noteContentsOf } from './readingFolder.ts'
 import { wikiIndex } from './wikiIndex.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
@@ -412,30 +410,36 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
   } else if (parts.length === 1 && parts[0] === 'agent-boards') {
     if (!only('POST')) return void req.resume()
+    const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
+    let body: unknown
     let input
     try {
-      const body = JSON.parse((await readBody(req, limits.save)).toString('utf8'))
-      input = readAgentBoard(vault.folder, body)
+      body = JSON.parse((await readBody(req, limits.save)).toString('utf8'))
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Check the board outline.')
+      input = readAgentBoard(vault.folder, body as Record<string, unknown>)
       for (const id of referencedFontIds(input.doc.objects)) await vaultFonts(vault.folder).read(id)
     } catch (e) {
+      if (gate && body && typeof body === 'object' && !Array.isArray(body) && 'images' in body && body.images && typeof body.images === 'object' && !Array.isArray(body.images)) {
+        const uploaded = new Map<string, DraftImage>()
+        for (const [k, v] of Object.entries(body.images as Record<string, unknown>)) {
+          if (v && typeof v === 'object' && 'asset' in v && typeof v.asset === 'string') {
+            uploaded.set(k, { asset: v.asset, width: 1, height: 1 })
+          }
+        }
+        await vault.settleDraftUploads(agent, uploaded, 'rejected')
+      }
       if (e instanceof TooLarge) return tooLarge(res, 'The outline is too large.')
       return send(res, 400, { ok: false, error: 'bad-request', detail: e instanceof Error ? e.message : 'Check the board outline.' })
     }
-    const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
     const consume = gate && (() => {
-      const hashes = uploadedHashes(vault.folder, input.images)
+      const hashes = uploadedHashes(vault.folder, input.images, false)
       return hashes !== null && gate.consumeBoardPass(agent, boardDraftFingerprint(input.outline, input.style, hashes))
     })
     const answer = await vault.createAgentBoard(input.doc, agent, input.request, input.run, consume)
-    if (!answer.ok && answer.error === 'no-pass') {
-      await vault.settleDraftUploads(agent, input.images, 'rejected')
-      return send(res, 409, answer)
-    }
-    if (answer.ok) {
-      if (gate) await vault.settleDraftUploads(agent, input.images, 'accepted')
-      live?.broadcastAgentInbox?.()
-    }
-    send(res, answer.ok ? 201 : 422, answer)
+    if (gate) await vault.settleDraftUploads(agent, input.images, answer.ok ? 'accepted' : 'rejected')
+    if (!answer.ok) return send(res, answer.error === 'no-pass' ? 409 : 422, answer)
+    live?.broadcastAgentInbox?.()
+    send(res, 201, answer)
   } else if (parts.length === 1 && parts[0] === 'boards') {
     if (only('GET')) send(res, 200, await vault.list())
   } else if (parts.length === 1 && parts[0] === 'find') {
@@ -948,7 +952,7 @@ async function serveAsset(stat: ReturnType<Vault['statAsset']>, req: IncomingMes
 }
 
 /** Hash stored bytes under the write lock, independently of the caller's upload check. */
-function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>) {
+function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>, includeName: boolean) {
   const hashes = new Map<string, string>()
   if (!images.size) return hashes
   const dir = path.join(folder, 'assets')
@@ -962,7 +966,8 @@ function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>)
       const stat = fs.lstatSync(full)
       remaining -= stat.size
       if (!stat.isFile() || remaining < 0) return null
-      hashes.set(file, sha256Hex(fs.readFileSync(full)))
+      const bytes = fs.readFileSync(full)
+      hashes.set(file, includeName ? proposalImageHash(bytes, imageNameOfFile(stored)) : sha256Hex(bytes))
     } catch {
       return null
     }
@@ -972,31 +977,8 @@ function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>)
 
 const proposalPreviewBody = z.object({
   changes: z.array(z.unknown()).default([]),
-  assets: z.array(z.object({ file: z.string().min(1), mimeType: z.string(), dataBase64: z.string().min(1) })).max(100).default([]),
+  assets: z.array(z.object({ file: z.string().min(1), name: z.string().min(1).optional(), mimeType: z.string(), dataBase64: z.string().min(1) })).max(100).default([]),
 })
-
-function highlight(row: ResolvedItem, before: Scene, after: Scene): ProposalHighlight {
-  const { n } = row
-  switch (row.kind) {
-    case 'add-frame':
-    case 'add-text':
-      return { n, ids: [row.record.id] }
-    case 'add-image':
-      return { n, ids: row.caption ? [row.record.id, row.caption.id] : [row.record.id] }
-    case 'add-wire': {
-      const { fromFrameId, toFrameId } = row.record
-      return { n, ids: [], rects: [fromFrameId, toFrameId].flatMap(id => after.box(id) ?? []) }
-    }
-    case 'delete':
-      return { n, ids: [], rects: [row.id].flatMap(id => before.box(id) ?? []) }
-    case 'move':
-      return { n, ids: row.moves.map(m => m.id) }
-    case 'caption':
-      return { n, ids: [after.captionOf(row.imageId)?.id ?? row.imageId] }
-    default:
-      return { n, ids: [row.id] }
-  }
-}
 
 async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: ServerResponse, file: string, limits: Limits, renderer?: PreviewRenderer, gate?: PreviewGate) {
   let input
@@ -1016,7 +998,7 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
   if (!renderer) return send(res, 503, { ok: false, detail: NO_BROWSER })
 
   const notes = noteContentsOf(vault.folder, [board.doc])
-  let doc = { ...board.doc, objects: board.doc.objects.map(o => {
+  const doc = { ...board.doc, objects: board.doc.objects.map(o => {
     if (o.type !== 'text' || !o.noteFile) return o
     const md = notes.get(o.noteFile)
     return md === undefined ? o : withBlocks(o, noteDocToBlocks(readNoteMarkdown(md)))
@@ -1026,12 +1008,14 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
   for (const [id, name] of existing) if (name) assetUrls[id] = `/api/assets/${encodeURIComponent(name)}`
   const assets: RenderProposalRequest['assets'] = []
   const hashes = new Map<string, string>()
-  let highlights: ProposalHighlight[] = []
+  const fontIds = new Set(referencedFontIds(doc.objects))
+  let proposal: Proposal | undefined
+  let noteWords: Record<string, string> | undefined
   if (changes.length) {
     const invalid = (refusals: string[]) => send(res, 422, { ok: false, error: 'invalid-draft', refusals })
     const images = new Map<string, DraftImage>()
     let remaining = 128 * 1024 * 1024
-    for (const { file, mimeType, dataBase64 } of input.assets) {
+    for (const { file, name, mimeType, dataBase64 } of input.assets) {
       const bytes = Buffer.from(dataBase64, 'base64')
       remaining -= bytes.length
       const info = imageInfo(bytes)
@@ -1040,25 +1024,38 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
       }
       const id = newId()
       assets.push({ id, mimeType, dataBase64 })
-      hashes.set(file, sha256Hex(bytes))
+      hashes.set(file, proposalImageHash(bytes, canonicalImageName(name ?? path.basename(file), mimeType)))
       images.set(file, { asset: id, width: info.width, height: info.height })
     }
     const context = draftContextOf(vault.folder, board.doc, images)
     const read = readDraft(changes, context)
     if (!read.ok) return invalid(read.refusals)
-    const proposal: Proposal = {
+    proposal = {
       v: 1, board: board.id, base: board.rev, author: { kind: 'agent', name: agent },
       id: newId(), run: newId(), reason: 'Preview', at: Date.now(), items: read.items,
     }
-    const scene = new Scene(doc)
-    const result = resolveRows(read.items, proposal, doc, { textHeight: rec => rec.drawnHeight ?? oneLineHeight(rec) }, newId, context.noteWords)
-    if (result.unresolved.length) return invalid(result.unresolved.map(r => `${r.n}. ${r.why}`))
-    doc = withItemCodes(doc, docOf(result.board))
-    const after = new Scene(doc)
-    highlights = result.resolved.map(row => highlight(row, scene, after))
+    // Check targets before launching Chromium; Chromium re-resolves after measuring real card heights.
+    const check = resolveRows(read.items, proposal, doc, { textHeight: rec => rec.drawnHeight ?? oneLineHeight(rec) }, newId, context.noteWords)
+    if (check.unresolved.length) return invalid(check.unresolved.map(r => `${r.n}. ${r.why}`))
+    for (const item of read.items) {
+      if (item.kind === 'style' && typeof item.style.font === 'string' && isLibraryFontId(item.style.font)) {
+        fontIds.add(item.style.font)
+      }
+      if (item.kind === 'add-text' && item.note) {
+        const words = context.noteWords?.(item.note)
+        if (typeof words === 'string') (noteWords ??= Object.create(null))[item.note] = words
+      }
+    }
   }
-  const result = await renderer.renderProposal({ doc, assets, assetUrls, fontIds: [...referencedFontIds(doc.objects)], highlights })
-  if (!result.ok) return send(res, previewUnavailable(result.error) ? 503 : 422, { ok: false, detail: result.error })
+  const result = await renderer.renderProposal({
+    doc, assets, assetUrls, fontIds: [...fontIds], highlights: [],
+    ...(proposal && { proposal }),
+    ...(noteWords && { noteWords }),
+  })
+  if (!result.ok) {
+    if (result.refusals) return send(res, 422, { ok: false, error: 'invalid-draft', refusals: result.refusals })
+    return send(res, previewUnavailable(result.error) ? 503 : 422, { ok: false, detail: result.error })
+  }
   const base = { ok: true, boardFile: file, rev: board.rev, overview: result.overview }
   if (!changes.length) {
     gate?.recordLook(agent, board.id, board.rev)
@@ -1130,13 +1127,13 @@ async function proposalRoute(
       images.set(change.file, draft.images[change.file]!)
     }
     const consume = gate && ((boardId: string, rev: string) => {
-      const hashes = uploadedHashes(vault.folder, images)
+      const hashes = uploadedHashes(vault.folder, images, true)
       return hashes !== null && gate.consumeProposalPass(agent, boardId, rev, proposalChangesFingerprint(draft.changes, hashes))
     })
     const { changedBoard, ...proposed } = follow
       ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy, consume)
       : await vault.propose(name, draft, agent, undefined, isBusy, consume)
-    if (gate && (proposed.ok || proposed.error === 'no-pass')) await vault.settleDraftUploads(agent, images, proposed.ok ? 'pending' : 'rejected')
+    if (gate) await vault.settleDraftUploads(agent, images, !proposed.ok ? 'rejected' : changedBoard ? 'accepted' : 'pending')
     if (changedBoard) live?.broadcastBoard({ type: 'board-changed', ...changedBoard, agent })
     if (proposed.ok) proposalsChanged(live, name)
     return answer(proposed, 201)
@@ -1313,6 +1310,7 @@ export interface Limits {
 /** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */
 export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }, live?: LiveHub, renderer?: PreviewRenderer, gate?: PreviewGate): VaultHandler {
   const key = vaultKey(vault.folder, vault.token)
+  if (gate) vault.onBoardMutated(boardId => gate.invalidateBoard(boardId))
   return (req, res, next) => {
     let url: URL
     try {
