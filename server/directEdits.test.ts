@@ -105,6 +105,7 @@ it('applies both tools to a human-edited card in a clean tab while notes and inb
   await toggle(true)
   await tab.next(m => m.type === 'board-changed')
   for (const [tool, label] of [['propose_changes', 'Applied'], ['follow_up', 'Follow-up']] as const) {
+    const prevRev = (await read()).rev
     const result = await send(tool, label)
     expect(result.isError, result.text).toBe(false)
     expect(result.text).toContain(label + ' ')
@@ -114,7 +115,7 @@ it('applies both tools to a human-edited card in a clean tab while notes and inb
     expect(saved.board.objects.find(o => o.id === 'tx-loose')).toMatchObject({ text: label })
     expect(saved.board.objects.find(o => o.id === 'nt-pressing')).toEqual(board.objects.find(o => o.id === 'nt-pressing'))
     expect(fs.readFileSync(path.join(server.dir, 'notes', EXISTING_NOTE_FILE), 'utf8')).toBe(EXISTING_NOTE_WORDS)
-    expect(await tab.next(m => m.type === 'board-changed')).toEqual({ type: 'board-changed', boardId: id, boardFile: file, rev: saved.rev, agent: who.agent })
+    expect(await tab.next(m => m.type === 'board-changed')).toEqual({ type: 'board-changed', boardId: id, boardFile: file, base: prevRev, rev: saved.rev, agent: who.agent })
     expect(await tab.next(m => m.type === 'proposals')).toMatchObject({ boardFile: file })
   }
   const before = await read()
@@ -202,7 +203,7 @@ it('renames personal and agent boards, attributes history and broadcasts only ac
   const last = (await vault.history(row.file)).at(-1)!
   expect(last.author).toEqual({ kind: 'agent', name: who.agent, run: who.run })
   expect(await tab.next(m => m.type === 'board-changed')).toEqual({
-    type: 'board-changed', boardId, boardFile: row.file, rev: last.rev, title: 'Cover art', agent: who.agent,
+    type: 'board-changed', boardId, boardFile: row.file, base: server.boardRev, rev: last.rev, title: 'Cover art', agent: who.agent,
   })
   await toggle(true)
   expect(await runInProcess(run, [dir, 'rename-board', file, '--title', 'Fresh study'])).toMatchObject({ code: 0, out: expect.stringContaining('Renamed “Study”') })

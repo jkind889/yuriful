@@ -344,6 +344,7 @@ export interface LiveBoardMessage {
   type: 'board-changed'
   boardId: string
   boardFile: string
+  base?: string
   rev?: string
   title?: string
   directEdits?: boolean

@@ -60,8 +60,11 @@ export function CanvasOptionsMenu({ editor }: { editor: Editor | null }) {
                 <input
                   type="checkbox"
                   checked={state.directEdits}
-                  disabled={boardLocked(state) || state.directEditsBusy}
-                  onChange={(e) => void editor?.setDirectEdits(e.currentTarget.checked)}
+                  disabled={boardLocked(state)}
+                  aria-disabled={state.directEditsBusy || undefined}
+                  onChange={(e) => {
+                    if (!state.directEditsBusy) void editor?.setDirectEdits(e.currentTarget.checked)
+                  }}
                 />
                 Allow direct edits
               </label>

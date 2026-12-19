@@ -237,9 +237,9 @@ type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
 type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRename[] }
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
 type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean }
-type DraftResult = ProposalDraftAnswer & { changedBoard?: { boardId: string; boardFile: string; rev: string } }
+type DraftResult = ProposalDraftAnswer & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
 type RenameResult = Exclude<ActionAnswer, { ok: true }> | { ok: true; file: string; changed: false }
-  | { ok: true; file: string; changed: true; boardId: string; rev: string; title: string }
+  | { ok: true; file: string; changed: true; boardId: string; base: string; rev: string; title: string }
 type ToggleResult = Exclude<DirectEditsAnswer, { ok: true }> | { ok: true; directEdits: boolean; boardId: string; boardFile: string }
 
 /** A tab can finish saving while the rejected write refreshes the file. Keep the reason
@@ -994,7 +994,7 @@ export class Vault {
       const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, blocked })
       if (!saved.ok && saved.error === 'conflict' && blocked()) return pending()
       if (!saved.ok) return { ok: false, error: 'bad-request', detail: saved.error === 'bad-request' ? saved.detail : 'The board could not be updated. Check it before trying again.' }
-      const changedBoard = { boardId: meta.id, boardFile: saved.file, rev: saved.rev }
+      const changedBoard = { boardId: meta.id, boardFile: saved.file, base: cur.rev, rev: saved.rev }
       try {
         const stored = await this.proposalStore.create(proposal)
         if (stored.ok) return { ok: true, proposal, changedBoard }
@@ -1280,7 +1280,7 @@ export class Vault {
       if (text === null) return { ok: false, error: 'unstorable', detail: 'This title cannot be stored.' }
       const agent = opts && { author: opts.author, blocked }
       const answer = await this.saveNow(slot, { base: rev, rev: sha256(text), text }, found.cur, undefined, agent)
-      if (answer.ok) return { ok: true, file: answer.file, boardId: read.meta.id, rev: answer.rev, title: next, changed: true }
+      if (answer.ok) return { ok: true, file: answer.file, boardId: read.meta.id, base: rev, rev: answer.rev, title: next, changed: true }
       if (answer.error === 'conflict' && blocked?.()) return busy
       // A board naming an image that is not in assets/ cannot be saved, so neither can its new title.
       return answer.error === 'missing' || answer.error === 'need-board' ? { ok: false, error: 'unstorable', detail: 'An image on this board is not in assets.' } : answer

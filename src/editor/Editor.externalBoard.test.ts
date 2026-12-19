@@ -104,7 +104,7 @@ it('serializes reads, coalesces bursts and keeps a later toggle while decoding',
   await settle()
   expect(reload.mock.calls.map(([name]) => name)).toEqual([change.boardFile, 'Latest'])
   expect(editor.getState().title).toBe('Latest')
-  reload.mockResolvedValueOnce(board('New'))
+  reload.mockResolvedValueOnce(board('New', [text('keep')]))
   editor.externalBoardChanged(change)
   editor.externalBoardChanged({ ...change, rev: undefined, directEdits: true })
   await settle()
@@ -120,16 +120,26 @@ it('reports field focus and gestures immediately, and skips other boards, dirty,
   field.focus()
   editor.externalBoardChanged(change)
   await settle()
+  expect(reload).not.toHaveBeenCalled()
+  reload.mockResolvedValueOnce(board('New', [text('keep')]))
   field.blur()
-  expect(busy).toEqual([true, false])
+  await settle()
+  expect(busy).toContain(true)
+  expect(busy.at(-1)).toBe(false)
+  expect(reload).toHaveBeenCalledTimes(1)
+  expect(editor.getState().title).toBe('New')
+  reload.mockReset().mockResolvedValue(null)
   editor.externalBoardChanged({ ...change, boardId: 'other' })
   const canvas = canvasOf(editor)
   const drag = press(canvas, canvas.objects[0]!)
   expect(editor.liveView()?.busy).toBe(true)
   editor.externalBoardChanged(change)
   await settle()
+  expect(reload).not.toHaveBeenCalled()
   release(canvas, drag)
   await settle()
+  expect(reload).toHaveBeenCalledTimes(1)
+  reload.mockReset().mockResolvedValue(null)
   const gate = deferred<never>()
   save.mockReturnValueOnce(gate.promise)
   editor.setTitle('Mine')
@@ -145,7 +155,7 @@ it('reports field focus and gestures immediately, and skips other boards, dirty,
   expect(editor.getState().title).toBe('Mine')
 })
 
-it('leaves the scene and save base intact on failed decode or when an edit starts during decode', async () => {
+it('leaves the scene intact on failed decode, locks edits while an external update loads, and rejects unreachable agent revisions', async () => {
   const bad = board('Broken', [{ ...pic, assetId: 'broken' }])
   bad.assets.set('broken', asset('broken'))
   const next = board('New', [pic])
@@ -153,15 +163,48 @@ it('leaves the scene and save base intact on failed decode or when an edit start
   reload.mockResolvedValueOnce(bad).mockResolvedValueOnce(next)
   editor.externalBoardChanged(change)
   await settle()
-  expect(editor.getState()).toMatchObject({ title: 'Old', objectCount: 2, canUndo: false, readOnly: null })
+  expect(editor.getState()).toMatchObject({ title: 'Old', objectCount: 2, canUndo: false, readOnly: null, syncingExternal: false })
   const gate = assets.hold('photo')
   editor.externalBoardChanged(change)
   await settle()
+  expect(editor.getState().syncingExternal).toBe(true)
+  expect(editor.liveView()?.busy).toBe(true)
+  // Edits started while a live update is downloading cannot race against the old revision.
   editor.setTitle('Mine')
+  expect(editor.getState().title).toBe('Old')
   gate.resolve()
   await vi.advanceTimersByTimeAsync(600)
-  expect(editor.getState()).toMatchObject({ title: 'Mine', objectCount: 2, canUndo: false, readOnly: null })
-  expect(save.mock.calls[0]?.[1]).toEqual({ kind: 'rev', rev: 'Old' })
+  expect(editor.getState()).toMatchObject({ title: 'New', objectCount: 1, canUndo: true, readOnly: null, syncingExternal: false })
+  expect(save).not.toHaveBeenCalled()
+
+  // A notification whose base is not reachable from this tab's revision (e.g. another tab saved a human edit) is ignored.
+  let current = 'Old'
+  const storeWithRev: BoardStore = {
+    load: async () => board('Old', [text('keep')]),
+    isBoard: id => id === 'a',
+    currentRev: () => current,
+    reloadExternal: reload.mockReset().mockImplementation(async (_f, _p, expectedRev) => {
+      const res = board(expectedRev ?? 'Next')
+      current = expectedRev ?? 'Next'
+      return res
+    }),
+    save: vi.fn().mockResolvedValue({ kind: 'rev', rev: 'saved' }),
+    saveView: vi.fn(),
+    pruneAssets: vi.fn().mockResolvedValue(undefined),
+  }
+  const host2 = document.createElement('div')
+  document.body.append(host2)
+  const ed2 = new Editor(host2, storeWithRev, new FakeAssets(), undefined, { measurer: new FakeCardMeasurer() })
+  await ed2.init()
+  ed2.externalBoardChanged({ type: 'board-changed', boardId: 'a', boardFile: 'New.board.jsonl', base: 'human-other-tab', rev: 'agent-after-human' })
+  await settle()
+  expect(reload).not.toHaveBeenCalled()
+  expect(ed2.getState().title).toBe('Old')
+  ed2.externalBoardChanged({ type: 'board-changed', boardId: 'a', boardFile: 'New.board.jsonl', base: 'Old', rev: 'agent-1' })
+  await settle()
+  expect(reload).toHaveBeenCalledWith('New.board.jsonl', expect.any(Function), 'agent-1')
+  expect(ed2.getState().title).toBe('agent-1')
+  ed2.dispose()
 })
 
 it('synchronizes toggles while editing and clears the busy flag after a refusal', async () => {

@@ -243,3 +243,106 @@ test('Allow direct edits toggles in Canvas options and All boards, updates an op
     expect(errors).toEqual([])
   })
 })
+
+test('live updates lock against stale edits while loading, protect another tab’s human edits from Undo, and keep Canvas options focus on Space', async ({ browser }) => {
+  await withBoardsVault(browser, {}, async ({ vault, context, page: tabA, errors }) => {
+    const image = path.join(vault.folder, 'slow.png')
+    fs.writeFileSync(image, pngBuffer(120, 80))
+    const created = await callTool(vault.folder, 'create_board', {
+      title: 'Sync lab',
+      request: 'Verify live sync safety',
+      outline: '## Notes\nlayout: column\n\nStart card',
+    }, { agent: 'Studio', run: 'sync-1' })
+    expect(created.isError, created.text).toBe(false)
+
+    await tabA.goto(`${vault.url}/b/Sync%20lab`)
+    await waitForBoardReady(tabA, 'Sync lab')
+
+    // Finding 3: keyboard Space on Allow direct edits keeps focus so Escape closes Canvas options cleanly.
+    const optionsBtn = tabA.getByRole('button', { name: 'Canvas options' })
+    await optionsBtn.focus()
+    await tabA.keyboard.press('Enter')
+    const directBox = tabA.getByRole('checkbox', { name: 'Allow direct edits' })
+    await directBox.focus()
+    await tabA.keyboard.press('Space')
+    await expect(directBox).toBeChecked()
+    await expect(directBox).toBeFocused()
+    await tabA.keyboard.press('Escape')
+    await expect(directBox).toHaveCount(0)
+    await expect(optionsBtn).toBeFocused()
+
+    // Finding 1a: delay the new image asset; attempts to edit during load cannot lose work to a 409.
+    let releaseAsset!: () => void
+    const assetBlocked = new Promise<void>((r) => { releaseAsset = r })
+    let sawAsset = false
+    await tabA.route('**/api/assets/*', async (route) => {
+      sawAsset = true
+      await assetBlocked
+      await route.continue()
+    }, { times: 1 })
+    const imgReply = await callTool(vault.folder, 'propose_changes', {
+      board: 'Sync lab',
+      reason: 'Add image',
+      changes: [{ kind: 'add-image', file: image, place: { in: 'Notes' } }],
+    }, { agent: 'Studio', run: 'sync-img' })
+    expect(imgReply.isError, imgReply.text).toBe(false)
+    await expect.poll(() => sawAsset).toBe(true)
+    await expect(tabA.getByLabel('Board title')).toBeDisabled()
+    releaseAsset()
+    await expect(tabA.getByLabel('Board title')).toBeEnabled()
+    await expect(tabA.locator('.scene-image')).toHaveCount(1)
+
+    // Subsequent edit saves cleanly with no 409 / read-only banner.
+    await tabA.getByRole('button', { name: 'Text' }).click()
+    const box = (await tabA.locator('.canvas-host').boundingBox())!
+    await tabA.mouse.click(box.x + 620, box.y + 220)
+    await tabA.keyboard.type('After image')
+    await tabA.keyboard.press('Escape')
+    await waitVaultSaved(tabA, vault.folderName)
+    await expect(tabA.locator('.scene-layer')).toContainText('After image')
+
+    // Finding 2: open Tab B on the same board; delay Tab B's board fetch while Tab A adopts and saves a human card.
+    const tabB = await context.newPage()
+    tabB.on('pageerror', (e) => errors.push(e.message))
+    await tabB.goto(`${vault.url}/b/Sync%20lab`)
+    await waitForBoardReady(tabB, 'Sync lab')
+
+    let releaseBoardB!: () => void
+    const boardBBlocked = new Promise<void>((r) => { releaseBoardB = r })
+    let sawBoardB = false
+    await tabB.route('**/api/boards/Sync%20lab.board.jsonl', async (route) => {
+      sawBoardB = true
+      await boardBBlocked
+      await route.continue()
+    }, { times: 1 })
+
+    const agentCard = await callTool(vault.folder, 'propose_changes', {
+      board: 'Sync lab',
+      reason: 'Add agent card',
+      changes: [{ kind: 'add-text', words: 'Agent shared card', place: { in: 'Notes' } }],
+    }, { agent: 'Studio', run: 'sync-2' })
+    expect(agentCard.isError, agentCard.text).toBe(false)
+    await expect(tabA.locator('.scene-layer')).toContainText('Agent shared card')
+    await expect.poll(() => sawBoardB).toBe(true)
+
+    // Human adds and saves a card in Tab A before Tab B's delayed fetch resolves.
+    await tabA.getByRole('button', { name: 'Text' }).click()
+    await tabA.mouse.click(box.x + 620, box.y + 340)
+    await tabA.keyboard.type('Tab A human card')
+    await tabA.keyboard.press('Escape')
+    await waitVaultSaved(tabA, vault.folderName)
+
+    releaseBoardB()
+    // Tab B refuses the mismatched revision and Ctrl+Z never removes Tab A's saved human card.
+    await tabB.waitForTimeout(200)
+    await tabB.keyboard.press('ControlOrMeta+z')
+    await tabB.waitForTimeout(200)
+    const onDisk = readBoardFile(fs.readFileSync(path.join(vault.folder, 'boards', 'Sync lab.board.jsonl'), 'utf8'))
+    expect(onDisk.ok).toBe(true)
+    if (onDisk.ok) {
+      expect(onDisk.board.objects.some((o) => o.type === 'text' && o.text.includes('Tab A human card'))).toBe(true)
+    }
+    await tabB.close()
+    expect(errors).toEqual([])
+  })
+})

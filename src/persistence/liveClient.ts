@@ -290,6 +290,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     else if (m.type === 'note-changed' || m.type === 'note-deleted' || m.type === 'note-renamed' || (m.type === 'links-renamed' && typeof m.source === 'string' && Array.isArray(m.changes) && Array.isArray(m.updatedBoards))) opts.tab.onNote?.(m)
     else if (m.type === 'inbox') opts.tab.onInbox?.()
     else if (m.type === 'board-changed' && typeof m.boardId === 'string' && typeof m.boardFile === 'string'
+      && (m.base === undefined || typeof m.base === 'string')
       && (m.rev === undefined || typeof m.rev === 'string') && (m.directEdits === undefined || typeof m.directEdits === 'boolean')) opts.tab.onBoard?.(m)
     else if (m.type === 'requests' && typeof m.boardFile === 'string') opts.tab.onRequests?.(m.boardFile)
     else if (m.type === 'proposals' && typeof m.boardFile === 'string' && m.boardFile !== '') opts.tab.onProposals?.(m.boardFile)

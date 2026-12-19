@@ -222,12 +222,15 @@ export interface BoardStore {
   isBoard?(id: string): boolean
   /** Present only on a vault's store: toggles direct agent edits for this agent-created board. */
   setDirectEdits?(enabled: boolean): Promise<boolean>
+  /** Present only on a vault's store: the board revision this store currently holds, or null. */
+  currentRev?(): string | null
   /**
    * Present only on a vault's store: reloads the current board after an external direct edit or
    * rename (by `boardFile` or board id), adopting its revision and file name only while no local
-   * save is pending or lost. Returns null if skipped or unavailable.
+   * save is pending or lost and (when given) the loaded revision matches `expectedRev`.
+   * Returns null if skipped or unavailable.
    */
-  reloadExternal?(boardFile?: string): Promise<LoadedBoard | null>
+  reloadExternal?(boardFile?: string, prepare?: (loaded: LoadedBoard) => Promise<boolean>, expectedRev?: string): Promise<LoadedBoard | null>
 }
 
 const DB_NAME = 'yuriful'

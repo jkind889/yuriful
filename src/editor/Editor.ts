@@ -386,6 +386,8 @@ export interface EditorState {
   agentBoard: boolean
   directEdits: boolean
   directEditsBusy: boolean
+  /** True while an external agent direct edit or rename is being fetched and prepared for display. */
+  syncingExternal: boolean
   /**
    * Non-null when the board is shown read-only (it could not be loaded in full, so
    * nothing may be edited or saved). Holds the user-visible reason.
@@ -430,8 +432,8 @@ export interface EditorState {
   notePicker: 'place' | 'relink' | null
 }
 
-/** Nothing on the board may be changed: it is read-only, or the offered copy is running (rule O5). */
-export const boardLocked = (state: EditorState): boolean => state.readOnly !== null || state.copyOffer?.copying === true
+/** Nothing on the board may be changed: it is read-only, the offered copy is running (rule O5), or an external live update is loading. */
+export const boardLocked = (state: EditorState): boolean => state.readOnly !== null || state.copyOffer?.copying === true || state.syncingExternal
 
 /**
  * A22, A39: a proposal can be decided: the board has loaded, can be changed, and no gesture or crop is open. The
@@ -559,9 +561,7 @@ interface ReplaceJob {
 }
 
 /** The folder store can wait for decoding before moving the address and save base. */
-interface EditingStore extends BoardStore {
-  reloadExternal?(boardFile?: string, prepare?: (loaded: LoadedBoard) => Promise<boolean>): Promise<LoadedBoard | null>
-}
+type EditingStore = BoardStore
 
 /** How the editor is built: `measurer` sizes text cards (tests inject one; jsdom lays nothing out). */
 export interface EditorOptions {
@@ -711,6 +711,8 @@ export class Editor {
   private state: EditorState
   private externalSync: Promise<void> | null = null
   private pendingExternal: LiveBoardMessage | null = null
+  private deferredExternal: LiveBoardMessage | null = null
+  private readonly agentRevEdges = new Map<string, string>()
   private directEditsVersion = 0
   private jumpReturn: Viewport | null = null
   private destinationScene: Scene | null = null
@@ -945,6 +947,7 @@ export class Editor {
       agentBoard: false,
       directEdits: false,
       directEditsBusy: false,
+      syncingExternal: false,
       readOnly: null,
       reloadSuggested: false,
       tool: 'select',
@@ -1036,6 +1039,9 @@ export class Editor {
       this.state.videoOverlay = this.videoOverlayBox()
     }
     for (const l of this.listeners) l()
+    if (this.deferredExternal && !this.externalSync && !this.isLiveBusy()) {
+      queueMicrotask(() => this.flushDeferredExternal())
+    }
   }
 
   // ---- lifecycle ------------------------------------------------------------
@@ -3637,7 +3643,16 @@ export class Editor {
       this.keyRepeating = false
     }
     const onFieldFocus = (e: FocusEvent) => {
-      if (e.target instanceof HTMLInputElement && e.target.hasAttribute(SETTLE_ON_LEAVE)) this.setState({})
+      if (e.target instanceof HTMLInputElement && e.target.hasAttribute(SETTLE_ON_LEAVE)) {
+        this.setState({})
+        if (e.type === 'focusout') {
+          queueMicrotask(() => {
+            if (this.disposed) return
+            this.setState({})
+            this.flushDeferredExternal()
+          })
+        }
+      }
     }
     document.addEventListener('focusin', onFieldFocus)
     document.addEventListener('focusout', onFieldFocus)
@@ -6579,12 +6594,45 @@ export class Editor {
 
   private isLiveBusy(): boolean {
     const field = document.activeElement
-    return !this.editable || this.autosaver.hasUnsavedChanges || this.state.gesturing || this.state.editingText || this.state.cropping ||
+    return !this.live || this.state.readOnly !== null || this.state.copyOffer?.copying === true ||
+      this.autosaver.hasUnsavedChanges || this.state.gesturing || this.state.editingText || this.state.cropping ||
       (field instanceof HTMLInputElement && field.hasAttribute(SETTLE_ON_LEAVE))
   }
 
+  private recordAgentRevEdge(base: string, rev: string): void {
+    this.agentRevEdges.delete(base)
+    this.agentRevEdges.set(base, rev)
+    if (this.agentRevEdges.size > 64) {
+      const oldest = this.agentRevEdges.keys().next().value
+      if (oldest !== undefined) this.agentRevEdges.delete(oldest)
+    }
+  }
+
+  /** True when `targetRev` is reachable from this tab's current revision via recorded agent updates only. */
+  private isAgentChainReachable(targetRev: string, base?: string): boolean {
+    const start = this.store.currentRev?.()
+    if (start === undefined) return true
+    if (start === null || start === targetRev) return false
+    if (base === undefined) return true
+    if (base === start) return true
+    let cur: string | undefined = start
+    for (let hops = 0; hops < 64 && cur !== undefined; hops++) {
+      cur = this.agentRevEdges.get(cur)
+      if (cur === targetRev) return true
+    }
+    return false
+  }
+
+  private flushDeferredExternal(): void {
+    if (this.disposed || this.externalSync || !this.deferredExternal || this.isLiveBusy()) return
+    const next = this.deferredExternal
+    this.deferredExternal = null
+    this.pendingExternal = next
+    this.externalSync = this.syncExternalBoards()
+  }
+
   externalBoardChanged(message: LiveBoardMessage): void {
-    if (!this.editable || !this.store.isBoard?.(message.boardId)) return
+    if (!this.live || this.state.readOnly !== null || this.state.copyOffer?.copying === true || !this.store.isBoard?.(message.boardId)) return
     if (message.rev === undefined) {
       if (message.directEdits !== undefined) {
         this.directEditsVersion++
@@ -6592,6 +6640,8 @@ export class Editor {
       }
       return
     }
+    if (message.base) this.recordAgentRevEdge(message.base, message.rev)
+    this.deferredExternal = null
     this.pendingExternal = message
     if (!this.externalSync) this.externalSync = this.syncExternalBoards()
   }
@@ -6605,15 +6655,27 @@ export class Editor {
       }
     } finally {
       this.externalSync = null
+      if (!this.disposed && this.state.syncingExternal) this.setState({ syncingExternal: false })
+      this.flushDeferredExternal()
     }
   }
 
   private async takeExternalBoard(message: LiveBoardMessage) {
+    if (!message.rev) return
     const before = this.state.save
     const version = this.directEditsVersion
     // Even a save that started and finished during the read invalidates that read.
     const current = () => this.state.save === before && !this.isLiveBusy() && this.autosaver.canAdopt && !this.notes?.hasLocalChanges()
-    if (!current()) return
+    if (!current()) {
+      // Retain the update when the tab is only transiently busy (e.g. title focused, drag/crop) so
+      // cancelling or blurring without saving still adopts the live revision instead of leaving a stale base.
+      if (!this.autosaver.hasUnsavedChanges && !this.notes?.hasLocalChanges() && this.isAgentChainReachable(message.rev, message.base)) {
+        this.deferredExternal = message
+      }
+      return
+    }
+    if (!this.isAgentChainReachable(message.rev, message.base)) return
+    if (!this.state.syncingExternal) this.setState({ syncingExternal: true })
     let prepared = false
     const prepare = async (board: LoadedBoard) => {
       if (!current()) return false
@@ -6621,7 +6683,7 @@ export class Editor {
       prepared = outcome.kind === 'restored' && current()
       return prepared
     }
-    const loaded = await this.store.reloadExternal?.(message.boardFile, prepare).catch(() => null)
+    const loaded = await this.store.reloadExternal?.(message.boardFile, prepare, message.rev).catch(() => null)
     if (!loaded || (!prepared && !(await prepare(loaded))) || !current()) return
     if (!this.autosaver.adopt(loaded.doc, loaded.token)) return
     this.rememberCodes(loaded.doc)
@@ -6649,7 +6711,7 @@ export class Editor {
     const visibleIds = this.liveItems()
       .filter(({ box }) => box.right >= view.left && box.left <= view.right && box.bottom >= view.top && box.top <= view.bottom)
       .map(({ id }) => id)
-    return { selectedIds: this.selectedIds(), visibleIds, viewport: { ...this.getViewport() }, canvasSize: { ...this.state.canvasSize }, busy: this.isLiveBusy() }
+    return { selectedIds: this.selectedIds(), visibleIds, viewport: { ...this.getViewport() }, canvasSize: { ...this.state.canvasSize }, busy: this.isLiveBusy() || this.state.syncingExternal }
   }
 
   /**
@@ -6828,6 +6890,9 @@ export class Editor {
     this.pendingOn = shown
     this.renderPending()
     for (const l of this.listeners) l()
+    if (this.deferredExternal && !this.externalSync && !this.isLiveBusy()) {
+      queueMicrotask(() => this.flushDeferredExternal())
+    }
   }
 
   /**

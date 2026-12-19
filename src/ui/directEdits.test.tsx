@@ -42,12 +42,18 @@ it.each([true, false, undefined])('only offers direct edits in Canvas options on
   expect(Boolean(checkbox())).toBe(Boolean(agentBoard))
   expect(Boolean(document.querySelector('[role="separator"]'))).toBe(Boolean(agentBoard))
   if (!agentBoard) return
+  act(() => checkbox()!.focus())
   act(() => checkbox()!.click())
   expect(setDirectEdits).toHaveBeenCalledExactlyOnceWith(true)
-  expect(checkbox()!.disabled).toBe(true)
+  expect(checkbox()!.disabled).toBe(false)
+  expect(checkbox()!.getAttribute('aria-disabled')).toBe('true')
+  expect(document.activeElement).toBe(checkbox())
+  act(() => checkbox()!.click())
+  expect(setDirectEdits).toHaveBeenCalledTimes(1)
   await act(async () => gate.resolve(true))
   expect(checkbox()!.checked).toBe(true)
-  expect(checkbox()!.disabled).toBe(false)
+  expect(checkbox()!.getAttribute('aria-disabled')).toBeNull()
+  expect(document.activeElement).toBe(checkbox())
 })
 
 it('limits the board action to readable agent boards, refreshes the badge, and shows a refusal', async () => {

@@ -399,14 +399,19 @@ export class HttpBoardStore implements BoardStore {
     return loaded
   }
 
+  currentRev(): string | null {
+    return this.last?.rev ?? null
+  }
+
   /** A live read must still be current after fetching media and preparing it for display. */
-  async reloadExternal(boardFile?: string, prepare?: (loaded: LoadedBoard) => Promise<boolean>): Promise<LoadedBoard | null> {
+  async reloadExternal(boardFile?: string, prepare?: (loaded: LoadedBoard) => Promise<boolean>, expectedRev?: string): Promise<LoadedBoard | null> {
     const before = this.last
     const available = () => this.last === before && this.pending === null && this.lost.size === 0
     if (!this.boardId || !available()) return null
     try {
       const answer = await this.followBoard(await this.getJson<LoadAnswer>(boardPath(boardFile ?? this.file ?? '')))
       if (answer.state !== 'ok' || !available()) return null
+      if (expectedRev !== undefined && answer.rev !== expectedRev) return null
       const read = readBoardFile(answer.text)
       if (!read.ok || read.meta.id !== this.boardId || answer.images.some(([, file]) => file === null)) return null
       const assets = await this.loadAssets(answer)
