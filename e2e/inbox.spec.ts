@@ -204,10 +204,13 @@ test('Stash migrates legacy inbox/ silently with no count badge while Inbox surf
     // 4. Completed request on Home (owner creates request, agent answers)
     const homeRead = readBoardFile(fs.readFileSync(path.join(vault.folder, 'boards', 'Home.board.jsonl'), 'utf8'))
     if (!homeRead.ok) throw Error(homeRead.detail)
-    const createdReq = requests(vault.folder, { id: 'board-home', doc: homeRead.board }, null, {
+    const createdReq = requests(vault.folder, {
+      id: 'board-home',
+      doc: { ...homeRead.board, version: 5, viewport: { zoom: 1, panX: 0, panY: 0 } },
+    }, null, {
       action: 'create', target: { ids: ['txt-board-home'] }, words: 'Check spacing', x: 300, y: 120,
     })
-    if (!('card' in createdReq)) throw Error('Expected created request card')
+    if (!('card' in createdReq) || !createdReq.card) throw Error('Expected created request card')
     const ans = await callTool(vault.folder, 'answer_request', {
       board: 'Home', id: createdReq.card.id, words: 'Spacing looks balanced.',
     }, { agent: 'Studio' })
