@@ -213,7 +213,7 @@ it('renames personal and agent boards, attributes history and broadcasts only ac
   expect(await renameAgentBoard(dir, { board: 'Unknown board', title: 'New' })).toMatchObject({ ok: false })
 })
 
-it('keeps UI rename responses small and broadcasts a changed title without an agent', async () => {
+it('keeps UI rename responses small and does not broadcast live board-changed for human renames', async () => {
   const { server, file, id } = await fixture()
   const observer = await connectTab(server, server.boardFile)
   const rename = (title: string) => apiRequest(server, 'POST', `/api/boards/${encodeURIComponent(file)}/rename`, { id, title })
@@ -221,7 +221,5 @@ it('keeps UI rename responses small and broadcasts a changed title without an ag
   const changed = await rename('New study')
   const row = (await server.vault.list()).boards.find(b => b.id === id)!
   expect(changed.json).toEqual({ ok: true, file: row.file })
-  expect(await observer.next(m => m.type === 'board-changed')).toEqual({
-    type: 'board-changed', boardId: id, boardFile: row.file, rev: expect.any(String), title: 'New study',
-  })
+  await expect(observer.next(m => m.type === 'board-changed', 150)).rejects.toThrow(/no matching live message/)
 })

@@ -534,8 +534,8 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
         isBusy: () => live?.hasBusyBoard(name, id ?? '') ?? false,
       } : undefined)
       if (!answer.ok) return sendAnswer(res, answer)
-      if (answer.changed) live?.broadcastBoard({
-        type: 'board-changed', boardId: answer.boardId, boardFile: answer.file, rev: answer.rev, title: answer.title, ...(agent && { agent }),
+      if (agent && answer.changed) live?.broadcastBoard({
+        type: 'board-changed', boardId: answer.boardId, boardFile: answer.file, rev: answer.rev, title: answer.title, agent,
       })
       return sendAnswer(res, { ok: true, file: answer.file })
     }
