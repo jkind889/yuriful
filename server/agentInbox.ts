@@ -1,11 +1,11 @@
 /// <reference types="node" />
 /**
- * The inbox as agents and the command use it (agent canvas Slice 12, rules 77, 77a, 77b, 78 and 83):
- * the one copy the agent tools (`list_inbox`, `capture`, `sort_inbox`, `propose_capture` in
- * `readingTools.ts`) and the commands (`inbox`, `capture`, `sort-inbox`, `propose-capture` in
+ * The stash as agents and the command use it (agent canvas Slice 12, rules 77, 77a, 77b, 78 and 83):
+ * the one copy the agent tools (`list_stash`, `capture`, `sort_stash`, `propose_capture` in
+ * `readingTools.ts`) and the commands (`stash`, `capture`, `sort-stash`, `propose-capture` in
  * `readingCommand.ts`) both go through. Node only.
  *
- * Videos stream to POST /api/inbox/video. Other actions go through POST /api/inbox.
+ * Videos stream to POST /api/stash/video. Other actions go through POST /api/stash.
  * Without a running vault nothing is written. A captured picture is a file on
  * this computer: it is read and checked here (a regular file, at most `CAPTURE_IMAGE_MAX_BYTES`, an image
  * Yuriful can add) and sent as base64 with its file name only, never its path. A captured address is sent
@@ -26,7 +26,7 @@ import { checkFolder } from './readingFolder.ts'
 /** The largest picture file a capture sends. */
 export const CAPTURE_IMAGE_MAX_BYTES = 32 * 1024 * 1024
 
-/** What one inbox call asks for. A captured image is the path of a file on this computer; it is read here. */
+/** What one stash call asks for. A captured image is the path of a file on this computer; it is read here. */
 export type InboxInput =
   | { action: 'list' }
   | { action: 'capture'; text: string }
@@ -73,7 +73,7 @@ function webAddress(url: string): boolean {
   }
 }
 
-/** The JSON body for `POST /api/inbox`, checked first; a refusal names what is wrong. */
+/** The JSON body for `POST /api/stash`, checked first; a refusal names what is wrong. */
 function bodyOf(input: Exclude<InboxInput, { video: string }>, context: Proposer): Record<string, unknown> {
   switch (input.action) {
     case 'list':
@@ -97,10 +97,10 @@ function bodyOf(input: Exclude<InboxInput, { video: string }>, context: Proposer
       return { action: 'capture', image: readCaptureImage(input.image) }
     }
     case 'sort':
-      if (input.id.trim() === '') throw new InboxRefusal('Name the inbox item by its id, as the inbox lists it.')
+      if (input.id.trim() === '') throw new InboxRefusal('Give the item id from list_stash.')
       return { action: 'sort', id: input.id, group: input.group.trim() }
     case 'propose':
-      if (input.id.trim() === '') throw new InboxRefusal('Name the inbox item by its id, as the inbox lists it.')
+      if (input.id.trim() === '') throw new InboxRefusal('Give the item id from list_stash.')
       if (input.board.trim() === '') throw new InboxRefusal('Name the board: its file or its title.')
       return {
         action: 'propose',
@@ -114,7 +114,7 @@ function bodyOf(input: Exclude<InboxInput, { video: string }>, context: Proposer
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** Whether the server's answer holds an inbox item as `InboxItem` describes it. */
+/** Whether the server's answer holds a stash item as `InboxItem` describes it. */
 function isItem(v: unknown): v is InboxItem {
   if (!isRecord(v)) return false
   if (typeof v.id !== 'string' || typeof v.text !== 'string' || typeof v.source !== 'string' || typeof v.created !== 'number' || typeof v.group !== 'string') return false
@@ -130,9 +130,9 @@ function isItem(v: unknown): v is InboxItem {
   return isRecord(image) && typeof image.asset === 'string' && typeof image.name === 'string' && typeof image.width === 'number' && typeof image.height === 'number'
 }
 
-const unreadable = () => new InboxRefusal('Yuriful gave an answer the inbox could not read. Check that it is up to date.')
+const unreadable = () => new InboxRefusal('Could not read the stash response. Check that Yuriful is up to date.')
 
-/** One inbox item in words: its id, group, source and time, then its words, link and picture. */
+/** One stash item in words: its id, group, source and time, then its words, link and picture. */
 export function itemText(item: InboxItem): string {
   const lines = [`${item.id} · ${item.group === '' ? 'no group' : `group “${item.group}”`} · from ${item.source} · ${utc(item.created)}`]
   if (item.text !== '' && item.text !== item.video?.name) lines.push(...item.text.split(/\r?\n/).map((line) => `> ${line}`))
@@ -153,7 +153,7 @@ function answerText(input: InboxInput, json: Record<string, unknown>): string {
       const { items, warnings } = json
       if (!Array.isArray(items) || !items.every(isItem)) throw unreadable()
       const notes = Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === 'string') : []
-      const listed = items.length === 0 ? 'The inbox is empty.' : items.map(itemText).join('\n\n')
+      const listed = items.length === 0 ? 'The stash is empty.' : items.map(itemText).join('\n\n')
       return [listed, ...notes.map((w) => `Warning: ${w}`)].join('\n\n')
     }
     case 'capture':
@@ -161,7 +161,7 @@ function answerText(input: InboxInput, json: Record<string, unknown>): string {
       const { item } = json
       if (!isItem(item)) throw unreadable()
       const lead =
-        input.action === 'capture' ? `Captured ${item.id} in the inbox.`
+        input.action === 'capture' ? `Saved to the stash as ${item.id}.`
         : item.group === '' ? `${item.id} is in no group now.`
         : `${item.id} is in the group “${item.group}” now.`
       return `${lead}\n\n${itemText(item)}`
@@ -169,7 +169,7 @@ function answerText(input: InboxInput, json: Record<string, unknown>): string {
     case 'propose': {
       const { proposal } = json
       if (typeof proposal !== 'string' || proposal === '') throw unreadable()
-      return `Proposal ${proposal} to place ${input.id} on ${input.board} waits for the owner to accept or reject. The item stays in the inbox, and nothing on the board changes until they accept it.`
+      return `Proposal ${proposal} to place ${input.id} on ${input.board} waits for the owner to accept or reject. The item stays in the stash, and nothing on the board changes until they accept it.`
     }
   }
 }
@@ -199,7 +199,7 @@ async function localVideo(file: string): Promise<VideoUpload> {
 }
 
 /**
- * Lists, captures, sorts or proposes one inbox item through the Yuriful running on the folder. Never
+ * Lists, captures, sorts or proposes one stash item through the Yuriful running on the folder. Never
  * throws: a refusal is one sentence. `context.agent` names the caller to the server, as the other agent
  * calls do.
  */
@@ -208,7 +208,7 @@ export async function agentInbox(folder: string, input: InboxInput, context: Pro
     const root = checkFolder(folder)
     const body = 'video' in input ? null : bodyOf(input, context)
     const running = await findRunningVault(root)
-    if (!running) throw new InboxRefusal('Start Yuriful on this folder to use the inbox.')
+    if (!running) throw new InboxRefusal('Start Yuriful on this folder to use the stash.')
     const agent = context.agent ?? 'Agent'
     let response
     if ('video' in input) {
@@ -218,12 +218,12 @@ export async function agentInbox(folder: string, input: InboxInput, context: Pro
         const stream = upload.handle.createReadStream({ start: 0, autoClose: false })
         response = await sendVideo(running, stream, upload.type, upload.name, agent)
       } finally { await upload.dispose() }
-    } else response = await ask(running, 'POST', '/api/inbox', JSON.stringify(body), 'application/json', agent)
+    } else response = await ask(running, 'POST', '/api/stash', JSON.stringify(body), 'application/json', agent)
     const json = response?.json
     if (!json) throw new InboxRefusal('Check that Yuriful is still running.')
-    if (json.ok !== true) throw new InboxRefusal(typeof json.detail === 'string' && json.detail !== '' ? json.detail : 'Yuriful could not do that in the inbox.')
+    if (json.ok !== true) throw new InboxRefusal(typeof json.detail === 'string' && json.detail !== '' ? json.detail : 'Yuriful could not do that in the stash.')
     return { ok: true, text: `${answerText(input, json)}\n` }
   } catch (e) {
-    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not open the inbox.' }
+    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not open the stash.' }
   }
 }

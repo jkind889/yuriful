@@ -56,7 +56,7 @@ export function describeLoadFailure(e: unknown, place?: string): string {
  * test passes a smaller one to stand for a build that does not know a field yet).
  */
 export async function hydrateBoard(
-  store: BoardStore,
+  store: Pick<BoardStore, 'load'>,
   decode: (asset: StoredAsset) => Promise<unknown>,
   editable: ReadonlySet<RichField> = EDITABLE_RICH_FIELDS,
   place?: string,

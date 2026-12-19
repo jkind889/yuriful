@@ -1,5 +1,5 @@
 /**
- * One waiting list per vault (77–78). Each capture has a small record in inbox/.captures.
+ * One waiting list per vault (77–78). Each capture has a small record in stash/.captures.
  * An imported file is left alone. A card with the capture's id on a saved board takes it
  * out of the list. That makes placement, Undo, Redo and a failed save a single board write.
  */
@@ -32,13 +32,13 @@ const validWords = (t: unknown): t is string => typeof t === 'string' && t.lengt
 
 function directory(dir: string) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir)
-  if (!fs.lstatSync(dir).isDirectory()) throw Error('The inbox needs a folder here. Check ' + path.basename(dir) + '.')
+  if (!fs.lstatSync(dir).isDirectory()) throw Error('Stash needs a folder. Check ' + path.basename(dir) + '.')
 }
 
 function regular(file: string, limit: number) {
   const stat = fs.lstatSync(file)
-  if (!stat.isFile()) throw Error('Only ordinary files can go in the inbox.')
-  if (stat.size > limit) throw Error('This file is too large for the inbox.')
+  if (!stat.isFile()) throw Error('Only ordinary files can go in the stash.')
+  if (stat.size > limit) throw Error('This file is too large for the stash.')
   return stat
 }
 
@@ -54,7 +54,7 @@ function validVideo(v: InboxVideo, id: string) {
 }
 
 function record(dir: string, id: string): { item: InboxItem; raw: string } {
-  if (!isCaptureId(id)) throw Error('Choose a capture from the inbox.')
+  if (!isCaptureId(id)) throw Error('Choose a capture from the stash.')
   const file = path.join(dir, id + '.json')
   regular(file, recordLimit)
   const raw = fs.readFileSync(file, 'utf8')
@@ -72,13 +72,13 @@ function record(dir: string, id: string): { item: InboxItem; raw: string } {
 
 async function write(dir: string, item: InboxItem, before?: string) {
   const file = path.join(dir, item.id + '.json')
-  const temp = tempPath(dir, 'inbox')
+  const temp = tempPath(dir, 'stash')
   try {
     writeFlushed(temp, JSON.stringify(item) + '\n')
     if (before === undefined) {
       if (!placeNew(temp, file)) return record(dir, item.id).item
     } else if (await replaceWithRetry(temp, file, 2000, () => record(dir, item.id).raw === before) !== 'moved') {
-      throw Error('This capture changed or is busy. Read the inbox again.')
+      throw Error('This capture changed or is busy. Read the stash again.')
     }
     flushDir(dir)
     return item
@@ -90,7 +90,7 @@ async function write(dir: string, item: InboxItem, before?: string) {
 type Capture = { text: string } | { url: string } | { image: { name: string; bytes: Buffer } }
 
 function inputOf(input: Record<string, unknown>): Capture {
-  if ('video' in input) throw Error('Send video bytes to /api/inbox/video.')
+  if ('video' in input) throw Error('Send video bytes to /api/stash/video.')
   if (['text', 'image', 'url'].filter(k => k in input).length !== 1) throw Error('Send one picture, web link or piece of text.')
   if (typeof input.text === 'string') return { text: input.text }
   if (typeof input.url === 'string') return { url: input.url }
@@ -121,9 +121,12 @@ async function saveCapture(vault: Vault, dir: string, capture: Capture, source: 
   return write(dir, item)
 }
 
+export function saveVideo(vault: Vault, chunks: AsyncIterable<Buffer>, name: string, type: VideoMime, limit: number, source: string) {
+  return withStash(vault, root => writeVideo(vault, captureDir(root), chunks, name, type, limit, source))
+}
+
 /** Hash drops while copying, so the id describes exactly the bytes we install. */
-export async function saveVideo(vault: Vault, chunks: AsyncIterable<Buffer>, name: string, type: VideoMime, limit: number, source: string, drop?: fs.Stats) {
-  const { dir } = folders(vault)
+async function writeVideo(vault: Vault, dir: string, chunks: AsyncIterable<Buffer>, name: string, type: VideoMime, limit: number, source: string, drop?: fs.Stats) {
   const hash = drop && createHash('sha256').update(name).update('\0')
   const begun = await vault.beginAssetStream()
   if ('ok' in begun) throw new VideoRefusal('Could not write the video in assets.', 507)
@@ -156,7 +159,7 @@ export async function saveVideo(vault: Vault, chunks: AsyncIterable<Buffer>, nam
 
 export function inboxVideoStat(vault: Vault, id: string) {
   try {
-    const { video } = record(folders(vault).dir, id).item
+    const { video } = record(captureDir(stashRoot(vault)), id).item
     if (!video) return null
     const assets = path.join(vault.folder, 'assets')
     const file = findImageFile(video.asset, listNames(assets))
@@ -187,6 +190,7 @@ async function importDrop(vault: Vault, root: string, dir: string, name: string)
   const video = videoFile.test(name)
   if (!video && !textFile.test(name) && !imageFile.test(name)) throw Error('Use a picture, MP4, WebM, .txt, .md or .url file.')
   const file = path.join(root, name)
+  const source = path.basename(root) + '/' + name
   const stat = regular(file, video ? VIDEO_VAULT_MAX_BYTES : textFile.test(name) ? recordLimit : CAPTURE_SIZE_LIMIT)
   const stamp = [stat.size, stat.mtimeMs, stat.ctimeMs].join(':')
   const known = imported.get(vault) ?? new Map()
@@ -197,7 +201,7 @@ async function importDrop(vault: Vault, root: string, dir: string, name: string)
     const type = /\.mp4$/i.test(name) ? 'video/mp4' : 'video/webm'
     // Open only as the consumer starts reading. A vanished drop then fails inside list's per-file catch.
     async function* contents() { yield* fs.createReadStream(file) }
-    const { id } = await saveVideo(vault, contents(), name, type, VIDEO_VAULT_MAX_BYTES, 'inbox/' + name, stat)
+    const { id } = await writeVideo(vault, dir, contents(), name, type, VIDEO_VAULT_MAX_BYTES, source, stat)
     known.set(name, { stamp, id })
     return
   }
@@ -210,21 +214,47 @@ async function importDrop(vault: Vault, root: string, dir: string, name: string)
       if (/\.url$/i.test(name)) capture = { url: /^URL=(.+)$/im.exec(text)?.[1]?.trim() ?? text.trim() }
       else capture = isWebUrl(text.trim()) ? { url: text.trim() } : { text }
     } else capture = { image: { name, bytes } }
-    await saveCapture(vault, dir, capture, 'inbox/' + name, id, Math.round(stat.mtimeMs))
+    await saveCapture(vault, dir, capture, source, id, Math.round(stat.mtimeMs))
   }
   known.set(name, { stamp, id })
 }
 
-function folders(vault: Vault) {
-  const root = path.join(vault.folder, 'inbox')
+// A poll must not retry a blocked rename while a capture is still using the old path.
+const legacyUsers = new WeakMap<Vault, number>()
+
+function stashRoot(vault: Vault) {
+  const legacy = path.join(vault.folder, 'inbox')
+  if (legacyUsers.has(vault)) return legacy
+  const stash = path.join(vault.folder, 'stash')
+  if (fs.lstatSync(stash, { throwIfNoEntry: false })) return stash
+  if (fs.lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory()) {
+    try { fs.renameSync(legacy, stash) }
+    catch { return legacy }
+  }
+  return stash
+}
+
+async function withStash<T>(vault: Vault, work: (root: string) => Promise<T>): Promise<T> {
+  const root = stashRoot(vault)
+  if (path.basename(root) !== 'inbox') return work(root)
+  legacyUsers.set(vault, (legacyUsers.get(vault) ?? 0) + 1)
+  try { return await work(root) }
+  finally {
+    const remaining = legacyUsers.get(vault)! - 1
+    if (remaining) legacyUsers.set(vault, remaining)
+    else legacyUsers.delete(vault)
+  }
+}
+
+function captureDir(root: string) {
   const dir = path.join(root, '.captures')
   directory(root)
   directory(dir)
-  return { root, dir }
+  return dir
 }
 
 export function inboxImage(vault: Vault, id: string) {
-  const { dir } = folders(vault)
+  const dir = captureDir(stashRoot(vault))
   const { item } = record(dir, id)
   if (!item.image) throw Error('Choose a picture.')
   const assets = path.join(vault.folder, 'assets')
@@ -260,10 +290,9 @@ async function savedPlacements(vault: Vault) {
   return boards
 }
 
-async function list(vault: Vault, localBoard?: string) {
-  const root = path.join(vault.folder, 'inbox')
+async function list(vault: Vault, root: string, localBoard?: string) {
   if (!fs.existsSync(root)) return { items: [], warnings: [] }
-  if (!fs.lstatSync(root).isDirectory()) throw Error('The inbox needs a folder here. Check ' + path.basename(root) + '.')
+  if (!fs.lstatSync(root).isDirectory()) throw Error('Stash needs a folder. Check ' + path.basename(root) + '.')
   const dir = path.join(root, '.captures')
   const warnings: string[] = []
   const files = listNames(root).filter(name => !name.startsWith('.') && !name.endsWith('.tmp'))
@@ -277,11 +306,11 @@ async function list(vault: Vault, localBoard?: string) {
   }
   const items: InboxItem[] = []
   if (fs.existsSync(dir)) {
-    if (!fs.lstatSync(dir).isDirectory()) throw Error('The inbox needs a folder here. Check ' + path.basename(dir) + '.')
+    if (!fs.lstatSync(dir).isDirectory()) throw Error('Stash needs a folder. Check ' + path.basename(dir) + '.')
     for (const file of listNames(dir)) {
       if (!file.endsWith('.json')) continue
       try { items.push(record(dir, file.slice(0, -5)).item) }
-      catch { warnings.push('Could not read ' + file + ' in inbox/.captures.') }
+      catch { warnings.push('Could not read ' + file + ' in ' + path.basename(root) + '/.captures.') }
     }
   }
   // For the open board the tab uses live ids, even while a save is in flight.
@@ -297,10 +326,13 @@ async function list(vault: Vault, localBoard?: string) {
   }
 }
 
-export async function inboxAction(vault: Vault, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, localBoard?: string) {
+export function inboxAction(vault: Vault, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, localBoard?: string) {
+  if (input.action === 'list') return withStash(vault, root => list(vault, root, localBoard))
+  return withStash(vault, root => changeCapture(vault, captureDir(root), input, agent, notify))
+}
+
+async function changeCapture(vault: Vault, dir: string, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void) {
   const { action, id } = input
-  if (action === 'list') return list(vault, localBoard)
-  const { dir } = folders(vault)
   if (action === 'capture') return { item: await saveCapture(vault, dir, inputOf(input), agent ?? 'Yuriful') }
   if (action === 'video-meta' && isCaptureId(id)) {
     const { item, raw } = record(dir, id)
@@ -308,7 +340,7 @@ export async function inboxAction(vault: Vault, input: Record<string, unknown>, 
     const video = { ...item.video, ...videoMeta(vault, input) }
     return { item: await write(dir, { ...item, video }, raw) }
   }
-  if (!agent || !isCaptureId(id)) throw Error('Choose a capture from the inbox.')
+  if (!agent || !isCaptureId(id)) throw Error('Choose a capture from the stash.')
   const { item, raw } = record(dir, id)
   const boards = await readableBoards(vault.folder)
   if (boards.some(b => b.doc.objects.some(o => o.id === captureCardId(id)))) throw Error('This capture has already been placed.')
@@ -317,12 +349,12 @@ export async function inboxAction(vault: Vault, input: Record<string, unknown>, 
     return { item: await write(dir, { ...item, group: input.group.trim() }, raw) }
   }
   if (action !== 'propose' || typeof input.board !== 'string') throw Error('Choose a board to propose this capture on.')
-  if (item.video) throw Error('Video placement proposals are unavailable. Place the video from Inbox in Yuriful.')
+  if (item.video) throw Error('Video placement proposals are unavailable. Place the video from Stash in Yuriful.')
   const { file } = await chooseBoard(vault.folder, input.board)
   const where = typeof input.frame === 'string' ? { place: { in: input.frame } } : {}
   const words = captureMarkdown(item)
   const draft: ProposalDraftRequest = {
-    reason: typeof input.reason === 'string' ? input.reason : 'Place this inbox capture on the board.',
+    reason: typeof input.reason === 'string' ? input.reason : 'Place this capture on the board.',
     changes: item.image
       ? [{ kind: 'add-image', file: id, ...(item.url && { caption: words }), ...where }]
       : [{ kind: 'add-text', words, ...where }],

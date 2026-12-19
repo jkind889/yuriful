@@ -6,19 +6,19 @@ import { captureCardId } from '../model/inboxPlacement.ts'
 import type { StoredAsset } from '../model/types.ts'
 import { imageFileName } from '../model/vaultNames.ts'
 import { formatDuration, isVideoFile, probeAndExtractVideo, type ProbedVideo } from '../editor/videoMedia.ts'
-import { startLiveLink } from '../persistence/liveClient.ts'
+import { startFolderLink } from '../persistence/liveClient.ts'
 import { NEW_BOARD, VAULT_HEADER, type ImageUpload } from '../persistence/vaultApi.ts'
-import { CloseIcon, ImageIcon } from './icons.tsx'
+import { CloseIcon, ImageIcon, StashIcon } from './icons.tsx'
 import './inbox.css'
 
 /**
- * The inbox (agent canvas Slice 12, rules 77 to 78, I1 and I2 in docs/agent-canvas-spec.md): a tray
- * beside the toolbar, the same whichever board is open, and the inbox board as a full view. It reads
- * `GET /api/inbox` on board open and while shown, captures words, links, pictures and videos, and hands a capture to `place`
+ * Stash (agent canvas Slice 12, rules 77 to 78, I1 and I2 in docs/agent-canvas-spec.md): a tray
+ * beside the toolbar and a full contact sheet shared by every board. It reads
+ * `GET /api/stash` on board open and while shown, captures words, links, pictures and videos, and hands a capture to `place`
  * when it is dragged onto the canvas or placed in the middle of the view. Unsent words stay in this tab.
  */
 
-/** How often an open inbox asks again, for captures from files, agents and other devices. */
+/** How often an open Stash asks again, for captures from files, agents and other devices. */
 export const INBOX_POLL_MS = 4000
 
 /** The drag type of a capture leaving the tray; nothing else is put on the drag, so no text or address drops. */
@@ -31,7 +31,7 @@ export interface InboxProps {
   vault?: string
   inboxSignal?: number
   onClose: () => void
-  /** The board list: the inbox board alone, nothing to place on. */
+  /** The board list: the full shelf alone, nothing to place on. */
   boardOnly?: boolean
   /** Whether the open board takes a capture now. */
   canPlace: boolean
@@ -59,7 +59,7 @@ interface InboxAnswer {
 /** The waiting captures, or null when there was no answer that could be read. */
 export async function loadInbox(vault: string | undefined, board?: string, signal?: AbortSignal, fetchFn: Fetch = (input, init) => globalThis.fetch(input, init)): Promise<InboxAnswer | null> {
   try {
-    const res = await fetchFn('/api/inbox' + (board ? '?board=' + encodeURIComponent(board) : ''), { headers: headersOf(vault), cache: 'no-store', signal })
+    const res = await fetchFn('/api/stash' + (board ? '?board=' + encodeURIComponent(board) : ''), { headers: headersOf(vault), cache: 'no-store', signal })
     if (!res.ok) return null
     const body = (await res.json()) as { ok?: unknown; items?: unknown; warnings?: unknown } | null
     if (body?.ok !== true || !Array.isArray(body.items)) return null
@@ -75,12 +75,12 @@ export async function sendCapture(capture: Capture | File, vault: string | undef
   try {
     if (capture instanceof File) {
       const type = capture.type.split(';')[0]?.trim().toLowerCase() || (/\.webm$/i.test(capture.name) ? 'video/webm' : 'video/mp4')
-      res = await fetchFn('/api/inbox/video', {
+      res = await fetchFn('/api/stash/video', {
         method: 'POST', body: capture, cache: 'no-store',
         headers: { ...headersOf(vault), 'Content-Type': type, 'X-Yuriful-Name': encodeURIComponent(capture.name) },
       })
     } else {
-      res = await fetchFn('/api/inbox', { method: 'POST', headers: headersOf(vault, true), cache: 'no-store', body: JSON.stringify({ action: 'capture', ...capture }) })
+      res = await fetchFn('/api/stash', { method: 'POST', headers: headersOf(vault, true), cache: 'no-store', body: JSON.stringify({ action: 'capture', ...capture }) })
     }
   } catch {
     return { refused: UNREACHABLE }
@@ -119,7 +119,7 @@ async function readStill(video: InboxVideo, id: string, suffix: string, vault?: 
 }
 
 async function readVideo(id: string, vault?: string) {
-  const res = await fetch('/api/inbox/video/' + encodeURIComponent(id), { headers: headersOf(vault) })
+  const res = await fetch('/api/stash/video/' + encodeURIComponent(id), { headers: headersOf(vault) })
   if (!res.ok) throw Error('Could not load this video.')
   return res.blob()
 }
@@ -141,15 +141,15 @@ async function extractVideo(id: string, video: InboxVideo, vault?: string, file?
     if (!res.ok || !(await res.json()).ok) throw Error('Could not save this frame.')
   }
   const meta = { posterAsset: poster.id, keyframeAssets: keyframes.map(k => k.id), width, height, durationSec }
-  const saved = await fetch('/api/inbox', {
+  const saved = await fetch('/api/stash', {
     method: 'POST', headers: headersOf(vault, true), body: JSON.stringify({ action: 'video-meta', id, ...meta }),
   })
   if (!saved.ok || !(await saved.json()).ok) throw Error('Could not save the video preview.')
   return { result, meta }
 }
 
-/** One background decoder per Inbox. Place can jump the queue or join a running extraction.
- * Keep only the ids and dimensions after completion, never an Inbox full of decoded clips. */
+/** One background decoder per Stash. Place can jump the queue or join a running extraction.
+ * Keep only the ids and dimensions after completion, never a Stash full of decoded clips. */
 function inboxVideos(vault: string | undefined, updated: (id: string, video: InboxVideo) => void) {
   const attempted = new Set<string>()
   const running = new Map<string, Promise<PreparedVideo>>()
@@ -162,7 +162,7 @@ function inboxVideos(vault: string | undefined, updated: (id: string, video: Inb
     const current = completed.get(id) ?? video
     const { posterAsset, keyframeAssets, width, height, durationSec } = current
     if (posterAsset && keyframeAssets?.length && width && height && durationSec) {
-      const check = await fetch('/api/inbox/video/' + encodeURIComponent(id), { method: 'HEAD', headers: headersOf(vault) })
+      const check = await fetch('/api/stash/video/' + encodeURIComponent(id), { method: 'HEAD', headers: headersOf(vault) })
       if (!check.ok) throw Error('Could not load this video.')
       try {
         const [poster, ...keyframes] = await Promise.all([
@@ -254,7 +254,7 @@ function usePictures(items: readonly InboxItem[] | null, vault: string | undefin
             const still = await readStill(item.video, item.video.posterAsset, 'poster', vault)
             url = URL.createObjectURL(new Blob([still.bytes], { type: still.type }))
           } else {
-            const res = await fetch(`/api/inbox/image/${encodeURIComponent(item.id)}`, { headers: vault !== undefined ? { [VAULT_HEADER]: vault } : {}, cache: 'no-store' })
+            const res = await fetch(`/api/stash/image/${encodeURIComponent(item.id)}`, { headers: vault !== undefined ? { [VAULT_HEADER]: vault } : {}, cache: 'no-store' })
             if (res.ok) url = URL.createObjectURL(await res.blob())
           }
         } catch {
@@ -288,7 +288,7 @@ function usePictures(items: readonly InboxItem[] | null, vault: string | undefin
 }
 
 /** A board checks once for unprocessed clips even with the tray closed. Only a visible
- * Inbox polls for folder drops. Live notifications can arrive in either state. */
+ * Stash polls for folder drops. Live notifications can arrive in either state. */
 function useInboxItems(open: boolean, { inboxSignal, boardOnly, vault, board }: InboxProps) {
   const [items, setItems] = useState<InboxItem[] | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])
@@ -315,22 +315,12 @@ function useInboxItems(open: boolean, { inboxSignal, boardOnly, vault, board }: 
     videos.scan(answer.items)
   }, [vault, board, videos])
 
-  // On All boards or before the first save, the open Inbox has no board link
-  // to borrow. The hub requires a tab name. "inbox" cannot match a board file,
-  // and the null view keeps this subscription out of agents' canvas context.
+  // A standalone shelf or a new, unsaved board has no live link to borrow.
+  const hasLink = !!board || (boardOnly && inboxSignal !== undefined)
   useEffect(() => {
-    if (!open || board) return
-    const link = startLiveLink({
-      vault, tab: {
-        board: () => ({ file: 'inbox', id: 'inbox' }),
-        view: () => null,
-        subscribe: () => () => {},
-        render: async () => { throw Error('Open a board to draw a picture.') },
-        onInbox: () => void load(),
-      },
-    })
-    return link.close
-  }, [board, load, open, vault])
+    if (!open || hasLink) return
+    return startFolderLink(vault, { onInbox: () => void load() }).close
+  }, [hasLink, load, open, vault])
 
   // Asked at once on opening, then every few seconds while the tab is shown.
   useEffect(() => {
@@ -389,6 +379,17 @@ function useCaptures(vault: string | undefined, { videos, load }: ReturnType<typ
   }, [vault, videos, load])
   return { draft, setDraft, sending, said, setSaid, capture }
 }
+
+export function StashToggle({ open, toggle }: { open: boolean; toggle: () => void }) {
+  return (
+    <button type="button" className={`text-btn stash-toggle${open ? ' on' : ''}`} aria-expanded={open}
+      onKeyDown={e => { if (e.key === ' ') e.stopPropagation() }} onClick={toggle}>
+      <StashIcon /><span>Stash</span>
+    </button>
+  )
+}
+
+export { Inbox as Stash }
 
 export function Inbox({ open, ...props }: InboxProps & { open: boolean }) {
   const inbox = useInboxItems(open, props)
@@ -530,7 +531,7 @@ function InboxView({ vault, onClose, boardOnly = false, canPlace, place, placed,
     void capture(c, words)
   }
 
-  // Files dropped on the inbox are captured here and never reach the canvas's drop underneath, which listens
+  // Files dropped on the shelf are captured here and never reach the canvas's drop underneath, which listens
   // on the workspace before React would see the event.
   useEffect(() => {
     const el = root.current
@@ -583,7 +584,7 @@ function InboxView({ vault, onClose, boardOnly = false, canPlace, place, placed,
     }
   }, [captureFiles, view])
 
-  // When the inbox covers the canvas, a selection underneath it must not receive
+  // When Stash covers the canvas, a selection underneath it must not receive
   // Delete or paste. Tab can focus the browser itself, leaving the page body active.
   useLayoutEffect(() => {
     const panel = root.current
@@ -614,7 +615,7 @@ function InboxView({ vault, onClose, boardOnly = false, canPlace, place, placed,
     }
   }, [view, boardOnly, onClose])
 
-  // Keys typed in the inbox stay in it: no canvas shortcut acts on them. Escape steps back: out of words being
+  // Keys typed in Stash stay in it: no canvas shortcut acts on them. Escape steps back: out of words being
   // typed, from the board to the tray, then closed.
   const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
     e.stopPropagation()
@@ -663,7 +664,7 @@ function InboxView({ vault, onClose, boardOnly = false, canPlace, place, placed,
     <>
       {items === null && !failed && <p className="inbox-quiet">Loading…</p>}
       {items === null && failed && <p className="inbox-quiet">{UNREACHABLE}</p>}
-      {items !== null && count === 0 && <p className="inbox-empty">Nothing waiting.</p>}
+      {items !== null && count === 0 && <p className="inbox-empty">Nothing in your Stash yet.</p>}
       {groups.map((group) => (
         <section key={group.name || '\n'} className={group.name ? 'inbox-group is-frame' : 'inbox-group'} aria-label={group.name || 'Not sorted'}>
           {group.name && <h3 className="inbox-group-name">{group.name}</h3>}
@@ -690,7 +691,7 @@ function InboxView({ vault, onClose, boardOnly = false, canPlace, place, placed,
     <section
       ref={root}
       className={`inbox inbox-${view}${boardOnly ? ' is-alone' : ''}${fileOver ? ' is-file-over' : ''}`}
-      aria-label="Inbox"
+      aria-label="Stash"
       data-clipboard="own"
       tabIndex={-1}
       onKeyDown={onKeyDown}
@@ -701,16 +702,13 @@ function InboxView({ vault, onClose, boardOnly = false, canPlace, place, placed,
       }}
     >
       <header className="inbox-head">
-        <h2 className="inbox-title">
-          Inbox
-          {count > 0 && <span className="inbox-count">{count}</span>}
-        </h2>
+        <h2 className="inbox-title">Stash</h2>
         {!boardOnly && (
           <button type="button" className="text-btn inbox-switch" onClick={() => setView(view === 'tray' ? 'board' : 'tray')}>
-            {view === 'tray' ? 'Open board' : 'Show as tray'}
+            {view === 'tray' ? 'Open Stash' : 'Back to tray'}
           </button>
         )}
-        <button type="button" className="toast-close inbox-close" aria-label="Close inbox" onClick={onClose}>
+        <button type="button" className="toast-close inbox-close" aria-label="Close Stash" onClick={onClose}>
           <CloseIcon />
         </button>
       </header>
@@ -828,7 +826,7 @@ function Card({ item, picture, placeable, showPlace, placing, dragging, onPlace,
           <div className="inbox-picture inbox-video" style={{ aspectRatio: String(ratio) }}>
             {picture && picture !== 'failed'
               ? <img src={picture} alt="" draggable={false} />
-              : (!item.video.posterAsset || picture === 'failed') && <video src={`/api/inbox/video/${encodeURIComponent(item.id)}#t=0.1`} muted playsInline preload="metadata" draggable={false} aria-hidden="true" />}
+              : (!item.video.posterAsset || picture === 'failed') && <video src={`/api/stash/video/${encodeURIComponent(item.id)}#t=0.1`} muted playsInline preload="metadata" draggable={false} aria-hidden="true" />}
             <span className="inbox-video-badge">{videoBadge(item.video)}</span>
           </div>
           <p className="inbox-caption" title={item.video.name}>{item.video.name}</p>

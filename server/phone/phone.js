@@ -23,7 +23,7 @@ function update() {
   video.hidden = !videoType
   choose.disabled = remove.disabled = words.readOnly = sending
   save.disabled = sending || (!media && !words.value.trim())
-  save.textContent = sending ? 'Saving…' : 'Save to Inbox'
+  save.textContent = sending ? 'Saving…' : 'Save to Stash'
 }
 
 function select(file) {
@@ -86,17 +86,17 @@ form.onsubmit = async event => {
       body: media || words.value,
     })
     const result = await response.text()
-    if (response.ok && result === 'Saved to Inbox.') {
+    if (response.ok && result === 'Saved to Stash.') {
       if (media) select(null)
       else words.value = ''
       report(result)
     } else if (!response.ok && response.headers.get('content-type')?.startsWith('text/plain')) {
       report(result, true)
     } else {
-      report('Could not confirm the save. Check Inbox before sending again.', true)
+      report('Could not confirm the save. Check Stash before sending again.', true)
     }
   } catch {
-    report('Connection lost. Check Inbox before sending again.', true)
+    report('Connection lost. Check Stash before sending again.', true)
   } finally {
     sending = false
     update()

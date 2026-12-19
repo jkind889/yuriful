@@ -80,6 +80,10 @@ it('saves through the existing vault, keeps stale-write checks and only connects
     expect(info.json?.vault).toBe(vault.key)
     expect(info.headers['set-cookie']).toBeUndefined()
     expect(info.text).not.toContain(vault.vault.token)
+    const toggle = JSON.stringify({ id: vault.boardId, enabled: true })
+    expect((await sendHttp(editor.port, 'POST', board + '/direct-edits', headers, toggle)).json).toMatchObject({
+      ok: false, detail: 'Only agent-created boards can allow direct edits.',
+    })
     const save = JSON.stringify(wholeSave({ ...vault.boardDoc, title: 'Posters' }, vault.boardRev, 'naky', vault.boardId))
     const post = (key: string) => sendHttp(editor.port, 'POST', board + '/save', { ...headers, 'x-yuriful-vault': key }, save)
     expect((await post('other')).status).toBe(409)
@@ -149,13 +153,14 @@ it('lets a video play through the editor: HEAD and ranges of an asset, and media
     }
 
     const upload = { ...identity, origin, 'content-type': 'video/mp4', 'x-yuriful-name': 'Mac%20clip.mp4', 'x-yuriful-agent': 'Phone' }
-    const route = '/api/inbox/video'
-    expect((await sendHttp(editor.port, 'POST', route, upload, clip)).status).toBe(403)
-    const saved = await sendHttp(editor.port, 'POST', route, { ...upload, 'x-yuriful-vault': vault.key }, clip)
-    expect(saved.json?.item).toMatchObject({ source: 'Yuriful', video: { name: 'Mac clip.mp4' } })
-    const captured = route + '/' + (saved.json?.item as { id: string }).id
-    expect((await sendHttp(editor.port, 'HEAD', captured, identity)).status).toBe(200)
-    expect((await sendHttp(editor.port, 'GET', captured, { ...identity, Range: 'bytes=4-7' })).text).toBe('ftyp')
+    for (const route of ['/api/stash/video', '/api/inbox/video']) {
+      expect((await sendHttp(editor.port, 'POST', route, upload, clip)).status).toBe(403)
+      const saved = await sendHttp(editor.port, 'POST', route, { ...upload, 'x-yuriful-vault': vault.key }, clip)
+      expect(saved.json?.item).toMatchObject({ source: 'Yuriful', video: { name: 'Mac clip.mp4' } })
+      const captured = route + '/' + (saved.json?.item as { id: string }).id
+      expect((await sendHttp(editor.port, 'HEAD', captured, identity)).status).toBe(200)
+      expect(await sendHttp(editor.port, 'GET', captured, { ...identity, Range: 'bytes=4-7' })).toMatchObject({ status: 206, text: 'ftyp' })
+    }
 
     const probe = await sendHttp(editor.port, 'GET', asset, { ...identity, Range: 'bytes=4-7' })
     expect(probe.status).toBe(206)

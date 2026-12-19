@@ -151,7 +151,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
     const wireTools = listRes.result.tools
     expect(Array.isArray(wireTools)).toBe(true)
     if (!Array.isArray(wireTools)) return
-    expect(wireTools).toHaveLength(27)
+    expect(wireTools).toHaveLength(28)
     expect(wireTools.map((t: unknown) => (isRecord(t) ? t.name : undefined))).toEqual(TOOLS.map((t) => t.name))
 
     for (const [i, expected] of TOOLS.entries()) {
@@ -160,7 +160,7 @@ describe('MCP protocol: node server/yuriful.mjs <folder> mcp', () => {
         name: expected.name,
         description: expected.description,
         inputSchema: expected.inputSchema,
-        annotations: { readOnlyHint: !['propose_changes', 'follow_up', 'create_board', 'claim_request', 'answer_request', 'ask_question', 'claim_images', 'describe_image', 'list_inbox', 'capture', 'sort_inbox', 'propose_capture'].includes(expected.name), openWorldHint: expected.name === 'preview_board' || expected.name === 'create_board' || expected.name === 'capture' || expected.name === 'list_inbox' },
+        annotations: { readOnlyHint: !['propose_changes', 'follow_up', 'create_board', 'rename_board', 'claim_request', 'answer_request', 'ask_question', 'claim_images', 'describe_image', 'list_stash', 'capture', 'sort_stash', 'propose_capture'].includes(expected.name), openWorldHint: expected.name === 'preview_board' || expected.name === 'create_board' || expected.name === 'capture' || expected.name === 'list_stash' },
       })
     }
 

@@ -2,7 +2,7 @@
 
 Yuriful is a desktop canvas for arranging pictures, videos and text. Pan and zoom across the board, or group a spread in a named **frame**. Boards live in a folder on your computer or in this browser. You don’t need an account.
 
-Saving a [web link to the inbox](#save-something-for-later) or using a web picture in an [agent outline](#an-agent-can-answer-with-a-board) contacts the public site to fetch the page or image. A [connected agent](#reading-a-folder-from-the-command-line-or-with-an-agent) can read material from your folder. If the agent uses a hosted service, its provider may receive that material.
+Saving a [web link to Stash](#save-something-for-later) or using a web picture in an [agent outline](#an-agent-can-answer-with-a-board) contacts the public site to fetch the page or image. A [connected agent](#reading-a-folder-from-the-command-line-or-with-an-agent) can read material from your folder. If the agent uses a hosted service, its provider may receive that material.
 
 ## Run it
 
@@ -25,7 +25,7 @@ There are two ways to start Yuriful:
 ### Try a folder board
 
 1. Start Yuriful on an empty folder. Create a board, give it a name and add a picture.
-2. Save a second picture to the [Inbox](#save-something-for-later). Drag it onto the canvas, try Undo and Redo, then close the tray.
+2. Save a second picture to [Stash](#save-something-for-later). Drag it onto the canvas, try Undo and Redo, then close the tray.
 3. Press **W** and drag from one picture to the other. Press **Esc**, then select the second picture to see **Linked from**. You can also [link a note](#links-across-the-folder) by typing `[[Sleeve ideas]]` on a text card and Ctrl-clicking or Cmd-clicking the words after editing.
 4. Once the board has saved, move a picture and let it save again. Open [Versions](#compare-versions) and slide back through **History**. With a connected agent, try **Ask for 3 arrangements** on a selection.
 
@@ -72,7 +72,7 @@ You can change the sound and looping in the panel. To play just part of a clip, 
 
 Animated GIFs (and multi-frame animated WebP/APNG images) keep their first frame frozen at rest with a small **GIF** or **ANIM** badge. Hover or select one and click **Play** — or use **Play GIF** in the Image panel — to play it until you click **Pause**. Crop, pins and other picture tools continue to work on them as usual.
 
-Use MP4 or WebM files your browser can play. A folder board takes videos up to **250 MB** each. The [Inbox](#save-something-for-later) takes uploads up to **100 MB** each from the desktop, phone or Mac. A board kept in this browser takes **50 MB** each. If the browser cannot decode a clip, Yuriful names it and leaves the other cards alone.
+Use MP4 or WebM files your browser can play. A folder board takes videos up to **250 MB** each. [Stash](#save-something-for-later) takes uploads up to **100 MB** each from the desktop, phone or Mac. A board kept in this browser takes **50 MB** each. If the browser cannot decode a clip, Yuriful names it and leaves the other cards alone.
 
 ## Image captions
 
@@ -511,7 +511,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide`, `list_fonts` and `preview_board` to plan a board, `create_board` to save it, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
+The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide`, `list_fonts` and `preview_board` to plan a board, `create_board` to save it, `rename_board` to rename a board, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
 
 - For a video, `read_board` and `read_item` give the file, dimensions, length, trim and links to the poster and sampled stills (keyframes) when available. An agent can inspect those stills with `claim_images` and save a description with `describe_image`.
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
@@ -589,26 +589,32 @@ Use `fill` on a frame and `background` on a card or caption. Both take `#rrggbb`
 
 Frame positions use absolute `left` and `top` coordinates. For precise placement inside a frame, set `freeform` to true and give every card a `left`, `top` and `width` relative to that frame. Cards follow outline order. An attached caption shares its picture's entry. Leave room for text to wrap.
 
-**Follow-ups.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. On a closed agent board, an addition or a change to an untouched item can go straight onto the board. Renaming a board leaves its cards available for follow-ups. A change affecting your work waits for approval, including moving a frame that would move your note. Open boards and personal boards always get proposals. If the local history is missing or incomplete, changes wait too. Use `propose_changes` or `propose` to make every change wait.
+**Follow-ups and direct edits.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. By default, on a closed agent board, an addition or a change to an untouched item can go straight onto the board; a change affecting your work waits for approval, and open boards, personal boards and explicit `propose_changes` calls wait for approval. On any individual agent-created board, you can turn on **Allow direct edits** (in **Canvas options** or the board’s Actions menu on **All boards**) so `propose_changes` and `follow_up` apply directly to all cards on that board even while it is open (the canvas updates in place without moving your view, and `Ctrl+Z` undoes it). File-backed `notes/*.md` edits still wait for approval, and if you have unsaved edits or are actively typing or dragging when an edit arrives, it falls back safely to a proposal. Turn the toggle off to restore the default review rules. User-created boards never offer direct edits.
+
+**Renaming boards.** `rename_board` (and `rename-board <board> --title "<title>"`) renames any readable board in the folder, updates its file name, records the agent in history, and updates an idle open tab’s title and address live. If the open tab has unsaved or active edits, the rename is refused until it saves.
 
 ### Save something for later
 
-Open **Inbox** on a folder board. Save a thought, picture, video or web link while you work. Opening the Inbox on a computer makes the poster and keyframes for videos that arrived without them. Drag a waiting reference onto the canvas, or into a frame. An arranged frame makes room where you drop it. **Undo** returns the reference to the inbox. **Redo** puts it back on the board. You can also open the full inbox from **All boards**.
+Open **Stash** on the left side of a folder board (or from **All boards**). Save a thought, picture, video or web link while you work. Opening Stash on a computer makes the poster and keyframes for videos that arrived without them. Drag a waiting reference onto the canvas, or into a frame. An arranged frame makes room where you drop it. **Undo** returns the reference to Stash. **Redo** puts it back on the board. Stash shows no unread badge so you can collect references freely.
 
-The full inbox keeps keyboard shortcuts off the canvas behind it. Press **Escape** to return to the tray. If a capture fails, reopen the tray in the same tab to recover your words. If you started a second draft, choose **Edit** beside the unsent one to switch between them.
+The full Stash view keeps keyboard shortcuts off the canvas behind it. Press **Escape** to return to the tray. If a capture fails, reopen the tray in the same tab to recover your words. If you started a second draft, choose **Edit** beside the unsent one to switch between them.
 
-Every board in the folder shares this inbox. Drop pictures up to 32 MB, MP4 or WebM files up to 250 MB, UTF-8 `.txt` or `.md` files or `.url` shortcuts into `inbox/`. Yuriful picks them up when the inbox is read. It leaves your originals there. It remembers each file by name and contents, so replacing it with different contents adds a new capture.
+Every board in the folder shares this Stash. Drop pictures up to 32 MB, MP4 or WebM files up to 250 MB, UTF-8 `.txt` or `.md` files or `.url` shortcuts into `stash/`. Existing folders with `inbox/` migrate to `stash/` automatically on first access. Yuriful picks dropped files up when Stash is read, leaves your originals there, and remembers each file by name and contents.
 
 For a web address, including one on its own in a text file, Yuriful requests the public page and its preview picture. The linked page title becomes the picture's caption. With no preview you get just the linked title. If the page is unavailable, the address itself stays clickable.
 
-With Yuriful running, an agent can group references in the inbox. It can save a video with the `capture` tool’s `video` argument. Place videos yourself from the tray. For pictures, links and words the agent can suggest a destination on one of your boards. The item stays in the inbox until you accept that suggestion or place it yourself.
+With Yuriful running, an agent can group references in Stash. It can save a video with the `capture` tool’s `video` argument. Place videos yourself from the tray. For pictures, links and words the agent can suggest a destination on one of your boards. The item stays in Stash until you accept that suggestion or place it yourself.
 
 | Action | Agent tool | Command after the folder |
 | --- | --- | --- |
-| See waiting items | `list_inbox` | `inbox` |
+| See waiting items | `list_stash` | `stash` |
 | Save a reference | `capture` | `capture --text "Try a silver sleeve"`, `capture --url <address>` or `capture --image <file>` |
-| Group an item | `sort_inbox` | `sort-inbox <id> "Sleeves"` |
+| Group an item | `sort_stash` | `sort-stash <id> "Sleeves"` |
 | Suggest a destination | `propose_capture` | `propose-capture <id> <board> [--frame <frame>] [--reason <words>]` |
+
+### Agent Inbox
+
+**Inbox** sits on the right side of the header beside agent status (and on **All boards**) and shows agent activity across the entire folder: pending proposals, unanswered agent questions, newly created unread agent boards, and completed requests. A badge count appears only when items need attention. Clicking an item jumps straight to that board, card, or Proposals panel; clicking a completed request marks it read, and **Mark all read** clears unread boards and completed requests while keeping pending proposals and open questions actionable.
 
 ### Save from your phone
 
@@ -620,9 +626,9 @@ Start Yuriful on your folder as usual. From a second terminal on the same comput
 npm run phone -- "D:\Yuriful" studio.example.ts.net
 ```
 
-Open the printed HTTPS address (port 8443) on your phone with Tailscale connected. Enter words or a single web link, or choose one photo up to 32 MB or one MP4 or WebM video up to 100 MB. Tap **Save to Inbox**. On the computer, open **Inbox** and look for **Phone**. A link fetches the public page and its preview as above. If a photo format is refused, try a JPEG or PNG.
+Open the printed HTTPS address (port 8443) on your phone with Tailscale connected. Enter words or a single web link, or choose one photo up to 32 MB or one MP4 or WebM video up to 100 MB. Tap **Save to Stash**. On the computer, open **Stash** and look for **Phone**. A link fetches the public page and its preview as above. If a photo format is refused, try a JPEG or PNG.
 
-Keep the computer awake and both commands running. Stop the phone page with Ctrl+C in the second terminal. It uses private Tailscale Serve and does not share the editor, board list or agent tools. Text over 50,000 characters or 2,000 lines stays in the box for you to shorten. Leave the page open until you see **Saved to Inbox**. If the connection drops, check Inbox before sending again. Unsaved drafts live only on that page.
+Keep the computer awake and both commands running. Stop the phone page with Ctrl+C in the second terminal. It uses private Tailscale Serve and does not share the editor, board list or agent tools. Text over 50,000 characters or 2,000 lines stays in the box for you to shorten. Leave the page open until you see **Saved to Stash**. If the connection drops, check Stash before sending again. Unsaved drafts live only on that page.
 
 ### Edit from a Mac
 
@@ -646,7 +652,7 @@ For a client that launches local commands, [macAgent.mjs](server/macAgent.mjs) w
 
 An agent can see the active tab's selection, read boards, make proposals and use the usual writing tools, including creating boards and updating untouched agent items on closed boards. Only enable this for agents you trust. The Mac client can send pictures it can read on your Mac to the host. Give it regular image files, up to 100 pictures and 32 MB total per call. It sends the names and bytes, keeping the folders private. The host checks each picture again.
 
-- Ask the agent to save a Mac image to the Inbox with `capture`. Give `image` as an absolute Mac path. For a video up to 100 MB, give its absolute path as `video` instead.
+- Ask the agent to save a Mac image to Stash with `capture`. Give `image` as an absolute Mac path. For a video up to 100 MB, give its absolute path as `video` instead.
 - To place a picture on an existing board, use the same path as `file` in an `add-image` change for `propose_changes` or `follow_up`.
 - For `preview_board` and `create_board`, give `images` as a list of absolute Mac paths. Write `![First study](mac-1)` on its own line in the outline, then `![Second study](mac-2)` for the second picture. A path written only in Markdown never triggers a Mac file read. Public image URLs still work.
 
@@ -697,7 +703,7 @@ Reading a picture with `read_item` includes the pinned details cut from the orig
 
 ### Changes an agent proposes
 
-An agent can suggest changes to a board without making them. It sends a proposal: one line saying why, and a numbered list of changes. A change adds a text, a picture or a frame, joins two frames with a wire, moves, resizes or deletes a card, styles a frame or text, or rewrites a text's words or a picture's caption. Nothing on the board changes until you accept.
+An agent can suggest changes to a board without making them. It sends a proposal: one line saying why, and a numbered list of changes. A change adds a text, a picture or a frame, joins two frames with a wire, moves, resizes or deletes a card, styles a frame or text, or rewrites a text's words or a picture's caption. With **Allow direct edits** off, proposals wait for you to accept them.
 
 ```sh
 npm run --silent yuriful -- "D:\Yuriful" propose "Blonde review" --reason "Group the sleeve photos" --file changes.json
@@ -706,7 +712,7 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 
 - **Sending** (`propose`, the tool `propose_changes`) needs Yuriful running on the folder. A picture is given as a file on this computer and is added to `assets/` first. A proposal with a mistake in it is refused whole, with every mistake named, and nothing is kept. A board shows a note on one card at most, so a change that adds a card of a note the board already shows is refused (`Change 1: Pressing notes.md is already on this board.`), and so is a second change adding the same note.
 - **In a frame that arranges its cards**, “below B” and “beside B” both mean the next spot after B. A photo and its caption take one spot. “In the frame” puts the card last unless the agent names a card to follow. In Masonry a new card goes to the shortest column when its turn comes, so it can land in a different column from B. A card moved within the same frame keeps its column. If the layout keeps a card at its current size, Accept explains why the resize had no effect. You can still accept the other changes.
-- **Rejecting an uploaded picture** removes the unused copy in `assets/` and its generated Markdown file once you reject the last change that needs it. Yuriful keeps both if a board, saved version, note, Inbox item or another pending or accepted change uses the picture, if you edited either file, or if it can’t check safely. The original file you sent stays where it was.
+- **Rejecting an uploaded picture** removes the unused copy in `assets/` and its generated Markdown file once you reject the last change that needs it. Yuriful keeps both if a board, saved version, note, Stash item or another pending or accepted change uses the picture, if you edited either file, or if it can’t check safely. The original file you sent stays where it was.
 - **Reading back** (`proposals`, the tool `list_proposals`) works whether or not Yuriful is running, and gives each change's state: pending, accepted, rejected, or out of date with the reason. There is nowhere to write why you rejected something.
 - **On the canvas** each change is drawn over the board with its number: a new card faded where it would go, a move as an outline where the card would go with a line from it, a resize as the new outline, a deletion crossed out, a wire as a dashed curve, new words or a new caption as the number on the card. Nothing drawn is part of the board: a click goes to what is under it, and it is not saved, copied, selected or in an agent's picture. A proposal that arrives while you drag, type or crop shows when you finish.
 - **Out of date.** If you change something a proposal wanted to change, its change turns grey and says why: `“Gatefold stock” (X9) was moved since.` A proposed card of a note you have placed on the board since says `Tracklist.md was added to this board since.` It can only be rejected; the rest of the proposal still can be accepted. A card proposed below something you deleted goes beside everything else, and says so.
@@ -723,7 +729,7 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 
 ### Restyle an existing board
 
-Use `propose_changes` to preview a new look before accepting it, or `follow_up` for the usual mix of direct edits and proposals. For example, send these two rows in `changes` to restyle text GQ and the frame named Cover.
+To preview a new look before accepting it, leave **Allow direct edits** off and use `propose_changes`. With the toggle on, both `propose_changes` and `follow_up` can apply styles immediately. For example, send these two rows in `changes` to restyle text GQ and the frame named Cover.
 
 ```json
 [
@@ -736,7 +742,7 @@ Use `propose_changes` to preview a new look before accepting it, or `follow_up` 
 - Choose a built-in font or an ID from `list_fonts`, a size from 6 to 400, and `left`, `center` or `right` alignment. The font sets the box default. Words with their own font keep it.
 - Use six-digit hex colors. Frame `fill` and text `background` also accept `default` or `transparent`. Default clears the custom color. Transparent text backgrounds turn Paper off. A standalone text box can also set `surface` to `card` or `bare`.
 - Choose **View version** to see the result. If you restyle or lock the target before accepting, the row goes out of date. An unavailable font leaves its row pending.
-- In an automatic layout, font and Paper changes wait for approval if the frame or another card in it has personal edits. Yuriful refuses a linked note's font change if it would remove inline formatting from the shared file.
+- By default, font and Paper changes in an automatic layout wait for approval if the frame or another card in it has personal edits. Yuriful refuses a linked note's font change if it would remove inline formatting from the shared file.
 
 ### Compare versions
 
@@ -771,7 +777,7 @@ When started with `npm run dev` (without a folder), everything is stored in this
 - Use the current build to edit boards with wires between cards. Older builds can drop those wires when saving.
 - Use distinct names for frames you link to. A link names a board and a frame, so it can’t distinguish two frames with the same name on one board. Names that contain brackets, `|` or (in a note or board name) `#` don’t round-trip as link targets. Renaming a file outside Yuriful doesn’t rewrite its links.
 
-- A capture stays filed while a board contains the original card. Removing its last placement brings the original capture back to the inbox. A second tab sees the change after the board saves. The inbox is local to the folder.
+- A capture stays filed while a board contains the original card. Removing its last placement brings the original capture back to Stash. A second tab sees the change after the board saves. Stash is local to the folder.
 
 - **Visual matches** use the middle of the original picture, even if you cropped it on the board. They can miss a detail near an edge or pick up a similar pattern in a different subject. Older pictures get their companion when you open Image details or an agent describes them. If you edit a companion in another app, reopen Image details to see the change. **Try again** after a conflict replaces the other edit with your draft.
 - Saving a pinned picture in a build from before pins were added can remove its pins. Use the current build to edit boards with pins.

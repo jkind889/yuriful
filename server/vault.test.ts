@@ -63,15 +63,24 @@ const historyOf = (dir: string) => ownHistory(dir, 'naky')
 const local = (dir: string, ...rest: string[]) => path.join(dir, '.yuriful', 'local', 'naky', ...rest)
 
 describe('opening a folder (rules 2, 6, 6a, 22b)', () => {
-  it('creates a folder that does not exist, with boards/, assets/, inbox/, this computer’s folder and the .gitignore of rule 6a', async () => {
+  it('creates a folder that does not exist, with boards/, assets/, stash/, this computer’s folder and the .gitignore of rule 6a', async () => {
     const dir = path.join(folder(), 'new vault')
     const v = await openVault(dir)
-    expect(fs.readdirSync(dir).sort()).toEqual(['.yuriful', 'AGENTS.md', 'assets', 'boards', 'inbox'])
+    expect(fs.readdirSync(dir).sort()).toEqual(['.yuriful', 'AGENTS.md', 'assets', 'boards', 'stash'])
     expect(fs.readFileSync(path.join(dir, '.yuriful', 'local', '.gitignore'), 'utf8')).toBe('*\n')
     expect(JSON.parse(fs.readFileSync(local(dir, 'state.json'), 'utf8'))).toEqual({ format: 1, device: 'naky' })
     expect(fs.readFileSync(local(dir, 'token'), 'utf8').trim()).toBe(v.token)
     expect(v.token).toMatch(/^[0-9a-f]{64}$/)
     expect(JSON.parse(fs.readFileSync(local(dir, 'running.json'), 'utf8'))).toMatchObject({ pid: process.pid })
+  })
+
+  it('does not create a new stash over a legacy capture folder on startup', async () => {
+    const dir = folder()
+    fs.mkdirSync(path.join(dir, 'boards'))
+    fs.mkdirSync(path.join(dir, 'inbox'))
+    await openVault(dir)
+    expect(fs.existsSync(path.join(dir, 'stash'))).toBe(false)
+    expect(fs.existsSync(path.join(dir, 'inbox'))).toBe(true)
   })
 
   it('refuses a folder that holds other files, writing nothing, and opens it with init', async () => {

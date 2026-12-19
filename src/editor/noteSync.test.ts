@@ -186,6 +186,30 @@ afterEach(() => {
 })
 
 describe('S1: a board that opens reads its notes', () => {
+  it('keeps saved note edits and their history through live board changes, without binning removed notes', async () => {
+    files.put('N.md', 'One\n')
+    files.put('Removed.md', 'Keep me\n')
+    files.put('Added.md', 'Added\n')
+    const card = cardOf('a', 'N.md')
+    cardOf('b', 'Removed.md')
+    sync.opened()
+    await settle()
+    card.blocks = [para('Two')]
+    expect(sync.hasLocalChanges()).toBe(true)
+    await sync.flush()
+    expect(sync.hasLocalChanges()).toBe(false)
+    const incoming = sync.currentWords(rec('a', 'N.md', [para('Old cache')]))
+    expect(incoming.text).toBe('Two')
+    expect(host.history[0]?.text).toBe('One')
+    host.cardsNow = [{ ...card, blocks: blocksOfText(incoming) }]
+    const added = cardOf('c', 'Added.md')
+    sync.opened()
+    await settle()
+    expect(added.blocks).toEqual([para('Added')])
+    expect(files.ops('remove')).toEqual([])
+    expect(files.ops('save')).toHaveLength(1)
+  })
+
   it('shows the file’s words on its card, in history too, and saves nothing back (rule 66)', async () => {
     files.put('Pressing notes.md', RICH)
     const a = cardOf('a', 'Pressing notes.md')

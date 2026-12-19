@@ -18,7 +18,7 @@
  * has gone since this store held it is looked for by its id ("For step 3c").
  */
 import type { TabBoard } from '../model/boardAddress.ts'
-import type { BoardOrigin } from '../model/boardFile.ts'
+import type { BoardOrigin, ReadBoardFile } from '../model/boardFile.ts'
 import { markAgentBoardOpened } from './viewStore.ts'
 import { readBoardFile, writeBoardFile } from '../model/boardFile.ts'
 import { referencedAssetIds } from '../model/doc.ts'
@@ -46,6 +46,7 @@ import {
 } from './boardStore.ts'
 import type { AssetBytes, BoardStore, LoadedBoard, OpEntry, RevisionToken } from './boardStore.ts'
 import { cannotWriteMessage, heldSentence } from './cannotWrite.ts'
+import { actionRefusal, setBoardDirectEdits } from './listActions.ts'
 import { createNoteApi } from './noteApi.ts'
 import type { NoteApi } from './noteApi.ts'
 import { createProposalsApi } from './proposalsClient.ts'
@@ -82,12 +83,12 @@ export interface HttpBoardStoreOptions {
   /**
    * Told the board's id and file each time either becomes known or changes (point 4), and at which
    * moment: `opened` when a board has loaded or a new board's first save is answered; `renamed` when a
-   * later save's answer names another file.
+   * later save or live update names another file.
    */
   onBoard?: (board: TabBoard, moment: BoardMoment) => void
 }
 
-/** When a store tells the page its board (point 4): a board opened (loaded, or a new board's first save answered), or a later save renamed it. */
+/** When a store tells the page its board (point 4): opened, or renamed after opening. */
 export type BoardMoment = 'opened' | 'renamed'
 
 /** Chooses the board a store holds from the folder's list, or null for a new board. */
@@ -104,6 +105,7 @@ const sendable = (asset: StoredAsset | undefined): StoredAsset | undefined =>
   asset && asset.bytes.byteLength === 0 && !asset.blob && Boolean(asset.url) ? undefined : asset
 
 const boardPath = (file: string | null) => `/api/boards/${encodeURIComponent(file ?? NEW_BOARD)}`
+type OpenFile = Extract<LoadAnswer, { state: 'ok' }>
 
 const isOtherVault = (v: unknown): v is OtherVaultAnswer =>
   typeof v === 'object' && v !== null && (v as Record<string, unknown>).error === 'other-vault' && typeof (v as Record<string, unknown>).folder === 'string'
@@ -154,6 +156,7 @@ export class HttpBoardStore implements BoardStore {
   private readonly headers: Record<string, string>
   private device: string | null = null
   private origin?: BoardOrigin
+  private directEdits = false
   private boardId: string | null = null
   /** The id a new board is given; kept until a save of it succeeds, so a retry writes the same text. */
   private newBoardId: string | null = null
@@ -257,6 +260,18 @@ export class HttpBoardStore implements BoardStore {
     return this.boardId === id
   }
 
+  async setDirectEdits(enabled: boolean): Promise<boolean> {
+    const file = this.file
+    if (file === null || this.boardId === null) throw new Error('Save this board first.')
+    const answer = await setBoardDirectEdits(file, this.boardId, enabled, undefined, (path, init) => this.request(path, init))
+    if (!answer?.ok) {
+      const shown = { action: 'direct-edits' as const, file, name: this.lastBoard?.title ?? file }
+      throw new Error(actionRefusal(answer, shown, this.vault?.folder ?? 'this folder'))
+    }
+    this.directEdits = answer.directEdits
+    return this.directEdits
+  }
+
   async followLinkRename(changes: readonly WikiRename[], updatedBoards: readonly string[]): Promise<RevisionToken | null> {
     const file = this.file
     if (file === null || !updatedBoards.includes(file) || !this.last || !this.lastBoard || this.boardId === null || this.pending || this.lost.size > 0) return null
@@ -337,6 +352,13 @@ export class HttpBoardStore implements BoardStore {
     this.choice = null
   }
 
+  private async followBoard(answer: LoadAnswer): Promise<LoadAnswer> {
+    const id = this.boardId
+    if (answer.state !== 'gone' || !id) return answer
+    const row = (await this.getJson<BoardList>('/api/boards')).boards.find(r => r.id === id)
+    return row ? this.getJson<LoadAnswer>(boardPath(row.file)) : answer
+  }
+
   async load(): Promise<LoadedBoard | null> {
     if (this.file === null && this.chooser) this.choice = this.chooser
     const chosen = this.choice
@@ -349,11 +371,7 @@ export class HttpBoardStore implements BoardStore {
       answer = this.file === null ? null : await this.getJson<LoadAnswer>(boardPath(this.file))
     }
     // "For step 3c": the board this store held has another name now, and is found by its id.
-    if (answer?.state === 'gone' && this.boardId !== null) {
-      const id = this.boardId
-      const row = (await this.getJson<BoardList>('/api/boards')).boards.find((r) => r.id === id)
-      if (row) answer = await this.getJson<LoadAnswer>(boardPath((this.file = row.file)))
-    }
+    if (answer?.state === 'gone') answer = await this.followBoard(answer)
     if (answer) this.device = answer.device
     if (answer?.state === 'busy') throw new StorageBusyError(heldSentence(answer.file, 'Reload'))
     if (answer?.state === 'gone') throw new BoardConflictError('This board was changed outside Yuriful.', true)
@@ -366,24 +384,82 @@ export class HttpBoardStore implements BoardStore {
       this.last = null
       this.lastBoard = null
       this.origin = undefined
+      this.directEdits = false
       this.boardId = null
       return null
     }
     if (answer.state !== 'ok') throw answer.state === 'newer' ? new NewerBoardError() : new UnreadableBoardError()
     const read = readBoardFile(answer.text)
     if (!read.ok) throw read.reason === 'newer' ? new NewerBoardError() : new UnreadableBoardError()
+    const assets = await this.loadAssets(answer)
+    const loaded = this.loadedBoard(answer, read, assets)
+    this.takeBoard(answer, read, loaded)
+    if (this.origin && assets.size === answer.images.length) markAgentBoardOpened(read.meta.id)
+    this.tell('opened')
+    return loaded
+  }
+
+  currentRev(): string | null {
+    return this.last?.rev ?? null
+  }
+
+  /** A live read must still be current after fetching media and preparing it for display. */
+  async reloadExternal(boardFile?: string, prepare?: (loaded: LoadedBoard) => Promise<boolean>, expectedRev?: string): Promise<LoadedBoard | null> {
+    const before = this.last
+    const available = () => this.last === before && this.pending === null && this.lost.size === 0
+    if (!this.boardId || !available()) return null
+    let answer: LoadAnswer
+    try {
+      answer = await this.followBoard(await this.getJson<LoadAnswer>(boardPath(boardFile ?? this.file ?? '')))
+    } catch {
+      return null
+    }
+    if (answer.state !== 'ok' || !available()) return null
+    if (expectedRev !== undefined && answer.rev !== expectedRev) return null
+    const read = readBoardFile(answer.text)
+    if (!read.ok || read.meta.id !== this.boardId) return null
+    if (answer.images.some(([, file]) => file === null)) {
+      throw new Error('This board was updated, but one of its new files is missing. Reload to see the latest version.')
+    }
+    const assets = await this.loadAssets(answer)
+    if (!available()) return null
+    for (const id of referencedAssetIds(read.board.objects)) {
+      if (!this.held.has(id) && !assets.has(id)) {
+        throw new Error('This board was updated, but its new files could not be loaded. Reload to see the latest version.')
+      }
+    }
+    const loaded = this.loadedBoard(answer, read, assets)
+    if (prepare && (!(await prepare(loaded)) || !available())) return null
+    const renamed = this.file !== answer.file
+    this.takeBoard(answer, read, loaded)
+    if (renamed) this.tell('renamed')
+    return loaded
+  }
+
+  private loadedBoard(answer: OpenFile, read: Extract<ReadBoardFile, { ok: true }>, assets: Map<string, StoredAsset>): LoadedBoard {
+    const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
+    return { doc, assets, token: { kind: 'rev', rev: answer.rev }, agentBoard: Boolean(read.meta.origin), directEdits: Boolean(read.meta.origin && answer.directEdits) }
+  }
+
+  private takeBoard(answer: OpenFile, read: Extract<ReadBoardFile, { ok: true }>, loaded: LoadedBoard) {
+    this.device = answer.device
+    this.file = answer.file
     this.boardId = read.meta.id
     this.origin = read.meta.origin
+    this.directEdits = Boolean(loaded.directEdits)
     const canonical = writeBoardFile(read.board, { ...read.meta, savedBy: answer.device })
     this.last = { rev: answer.rev, canonical: canonical === null ? answer.rev : textRevision(canonical) }
     this.lastBoard = read.board
+    for (const id of loaded.assets.keys()) this.held.add(id)
+  }
 
+  private async loadAssets(answer: OpenFile) {
     // An image whose file is missing is left out; the editor then opens the board read-only (rule 24).
     // An image is named after its file without the id, so saving it again writes the same file name.
     const assets = new Map<string, StoredAsset>()
     await Promise.all(
       answer.images.map(async ([id, file]) => {
-        if (file === null) return
+        if (file === null || this.held.has(id)) return
         const type = imageTypeOfFileName(file)
         if (isVideoMime(type)) {
           // A video streams from its file when it plays: only whether it is there is asked now (Slice V1).
@@ -391,21 +467,15 @@ export class HttpBoardStore implements BoardStore {
           if (res.status === 404) return
           if (!res.ok) throw new Error(`Yuriful could not find the video ${file} (${res.status}).`)
           assets.set(id, { id, name: imageNameOfFile(file), type, bytes: new ArrayBuffer(0), url: `${this.base}/api/assets/${encodeURIComponent(file)}` })
-          this.held.add(id)
           return
         }
         const res = await this.request(`/api/assets/${encodeURIComponent(file)}`)
         if (res.status === 404) return
         if (!res.ok) throw new Error(`Yuriful could not send the image ${file} (${res.status}).`)
         assets.set(id, { id, name: imageNameOfFile(file), type, bytes: await res.arrayBuffer() })
-        this.held.add(id)
       }),
     )
-    // Rules 26 and 27: the view is this browser's own for this board, or the default.
-    const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
-    if (this.origin && assets.size === answer.images.length) markAgentBoardOpened(read.meta.id)
-    this.tell('opened')
-    return { doc, assets, token: { kind: 'rev', rev: answer.rev } }
+    return assets
   }
 
   async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken> {

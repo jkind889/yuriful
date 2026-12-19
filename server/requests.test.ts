@@ -192,5 +192,11 @@ it('keeps words-only and single-proposal answers, and reads arrangements from th
     expect(answerOf(single)).toMatchObject({proposal:ids[3]})
     expect(answerOf(single)).not.toHaveProperty('arrangements')
     expect(answerOf(three)).toMatchObject({arrangements:ids.slice(0,3)})
+    const completed = (await apiRequest(s, 'GET', '/api/agent-inbox')).json!.completed
+    expect(completed).toEqual(expect.arrayContaining([
+      expect.objectContaining({ requestId: wordsOnly, hasProposal: false }),
+      expect.objectContaining({ requestId: single, hasProposal: true }),
+      expect.objectContaining({ requestId: three, hasProposal: true }),
+    ]))
   } finally { await s.close() }
 })

@@ -145,7 +145,7 @@
   padding-right: 14px;
 }
 /* Whichever floating capsule has an open menu or pop-over rises above the other capsules (including row 2). */
-:root[data-studio-theme='nocturne'] .header > :is(.header-start, .title-field, .save-area):has(.board-menu-list, .frame-nav-panel, .appearance-panel) {
+:root[data-studio-theme='nocturne'] .header > :is(.header-start, .title-field, .save-area):has(.board-menu-list, .frame-nav-panel, .appearance-panel, .agent-inbox-panel) {
   z-index: 5;
 }
 
@@ -234,7 +234,7 @@
   color: var(--nc-disabled);
 }
 /* A folder header carries the most keys: they sit a little closer at every width. */
-:root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
+:root[data-studio-theme='nocturne'] .header:has(.board-menu) .text-btn:not(:where(.appearance-panel, .board-menu-list, .frame-nav-panel, .theme-switcher-panel, dialog) *) {
   padding-inline: 8px;
 }
 :root[data-studio-theme='nocturne'] .frame-nav kbd {
@@ -283,33 +283,33 @@
 }
 
 /* ---- narrow windows: two floating rows (shared with Studio Light) ----
-   A folder board's header carries the most (with the Theme and Light/Dark keys), so at 1280px and
+   A folder board's header carries the most (with the Theme and Light/Dark keys), so at 1360px and
    below it takes two rows: the tools and the name on the first, status and view options on the
    second. Any canvas header does the same at 960px and below. The rows keep the full 40px capsule,
    and the panels start under them at 110px (--nc-top below). */
-@media (max-width: 1280px) {
-  :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) {
+@media (max-width: 1360px) {
+  :root[data-studio-theme='nocturne'] .header:has(.board-menu) {
     grid-template-columns: max-content minmax(0, 1fr);
     row-gap: 6px;
     column-gap: 10px;
     padding: 4px var(--nc-gutter) 4px;
   }
-  :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) > .title-field {
+  :root[data-studio-theme='nocturne'] .header:has(.board-menu) > .title-field {
     grid-column: 2;
     grid-row: 1;
     justify-self: center;
     width: min(100%, 320px);
   }
-  :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) > .save-area {
+  :root[data-studio-theme='nocturne'] .header:has(.board-menu) > .save-area {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-self: end;
     max-width: 100%;
   }
-  :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) .save-status {
+  :root[data-studio-theme='nocturne'] .header:has(.board-menu) .save-status {
     margin-left: 0;
   }
-  :root[data-studio-theme='nocturne'] .header:has(.inbox-toggle) :is(.save-status, .agent-status) > span:last-child {
+  :root[data-studio-theme='nocturne'] .header:has(.board-menu) :is(.save-status, .agent-status) > span:last-child {
     max-width: 144px;
   }
 }
@@ -1431,7 +1431,7 @@
 /* On, open or pressed: brass tint. In a capsule the pill keeps no edge, so the tint carries it. */
 :root[data-studio-theme='nocturne'] :is(
   .board-menu-button.on,
-  .inbox-toggle.on,
+  :is(.stash-toggle, .agent-inbox-toggle).on,
   .proposals-button.on,
   .appearance-panel [aria-pressed='true'],
   .details-btn[aria-expanded='true']

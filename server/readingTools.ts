@@ -13,12 +13,11 @@ import { vaultFonts } from './vaultFonts.ts'
  * the five request tools through `agentRequests.ts`, as the commands `requests`, `claim`, `answer`, `ask`
  * and `replies` do (Slice 10, rules 73 to 75), and the four image tools through `agentImages.ts`, as the
  * commands `undescribed`, `claim-images`, `describe-image` and `similar` do (Slice 11, rule 76), and the
- * four inbox tools through `agentInbox.ts`, as the commands `inbox`, `capture`, `sort-inbox` and
+ * four stash tools through `agentInbox.ts`, as the commands `stash`, `capture`, `sort-stash` and
  * `propose-capture` do (Slice 12, rules 77 to 78).
- * The write tools create a board, submit proposals, follow up on an agent board, claim, answer and
- * ask beside a board, claim and describe images, or capture, sort and propose inbox items. The request tools change no saved board: words are kept beside it, and every change
- * to a board comes as a proposal of its own.
- * Only create_board, preview_board and capture may load pictures or pages from the web.
+ * The write tools create and rename boards, submit proposals, edit eligible cards, claim, answer and
+ * ask beside a board, claim and describe images, or capture, sort and propose stash items.
+ * Only create_board, preview_board, capture and list_stash may load pictures or pages from the web.
  * Nothing here finds, reads or writes a board in a way of its own. This file needs neither the protocol's library
  * nor a process: `mcp.ts` hands `TOOLS` and `callTool` to the library.
  */
@@ -26,7 +25,7 @@ import { MAX_PROPOSAL_ITEMS } from '../src/model/proposals/index.ts'
 import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { readFileSync } from 'node:fs'
 import { styleSchema } from './boardDesign.ts'
-import { createAgentBoard, previewAgentBoard } from './agentBoards.ts'
+import { createAgentBoard, previewAgentBoard, renameAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures, type PinPicture } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
@@ -204,8 +203,8 @@ const ARGUMENTS = {
   },
   group: {
     type: 'string',
-    what: 'the name of a group on the inbox board, or an empty string for no group',
-    schema: 'The group on the inbox board to put the item in, made if it is new. An empty string takes the item out of its group.',
+    what: 'a group name in Stash, or an empty string for no group',
+    schema: 'A new or existing group in Stash. An empty string removes the item from its group.',
   },
   frame: {
     type: 'string',
@@ -265,8 +264,8 @@ const str = (v: Given[ArgName]) => v as string
 /** The arguments that are lists of strings; every other list holds objects. */
 const STRING_LISTS: ReadonlySet<ArgName> = new Set(['items', 'choices', 'arrangements'])
 
-/** The wording of an inbox item's id in the inbox tools. */
-const INBOX_ID = { what: 'an inbox item’s id, as list_inbox gives it', schema: 'The inbox item’s id, as list_inbox gives it.' }
+/** The wording of a stash item's id in the stash tools. */
+const STASH_ID = { what: 'a stash item’s id, as list_stash gives it', schema: 'The stash item’s id, as list_stash gives it.' }
 
 /** The board, when one is given, for the request tools that take one optionally. */
 const boardIfGiven = (g: Given) => (g.board !== undefined ? { board: str(g.board) } : {})
@@ -332,7 +331,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'propose_changes',
-    lead: `Proposes changes to a board for the owner to accept or reject. It changes nothing on the board until the owner accepts: the proposal waits beside the board, and the open Yuriful tab shows each change with its number. Give one line saying why, and the changes as a list. ${localProposal} Needs Yuriful running on the folder. Answers the proposal’s id and each change’s number, or every reason a change cannot be proposed, in which case nothing is kept.`,
+    lead: `Proposes changes to a board. By default, nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled, eligible changes apply immediately, including to cards the owner edited. File-backed notes and changes sent while a tab is busy wait for approval. Give one line saying why and a list of changes. ${localProposal} Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -349,7 +348,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'follow_up',
-    lead: 'Updates a closed agent-made board directly for additions and changes to untouched items. Changes affecting your work wait as proposals. On an open or personal board all changes wait. Use propose_changes instead to require approval for every change. Needs Yuriful running on the folder.',
+    lead: 'Adds cards and updates untouched items directly on closed agent-created boards. With Allow direct edits enabled, eligible changes also apply to cards the owner edited and boards open in idle tabs. Personal boards, busy tabs and file-backed notes require approval. Needs Yuriful running on the folder.',
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -393,6 +392,15 @@ const SPECS: readonly ToolSpec[] = [
     readOnly: false,
     openWorld: true,
     proposal: (folder, g, context) => createAgentBoard(folder, { title: str(g.title), request: str(g.request), outline: str(g.outline), style: g.style }, context),
+  },
+  {
+    name: 'rename_board',
+    lead: 'Renames any readable board and updates its file name. Use a title of up to 120 characters. Needs Yuriful running on the folder and all open tabs on that board to finish saving.',
+    args: ['board', 'title'],
+    readOnly: false,
+    openWorld: false,
+    words: { title: { what: 'a new title of up to 120 characters', schema: 'The new title, up to 120 characters.' } },
+    proposal: (folder, g, context) => renameAgentBoard(folder, { board: str(g.board), title: str(g.title) }, context),
   },
   {
     name: 'list_requests',
@@ -477,8 +485,8 @@ const SPECS: readonly ToolSpec[] = [
     proposal: (folder, g, context) => agentImages(folder, { action: 'similar', board: str(g.board), item: str(g.item) }, context),
   },
   {
-    name: 'list_inbox',
-    lead: 'Lists the captures waiting in the owner’s inbox, which no board holds yet: each with its id, its group on the inbox board, where it came from and when, and its words, link, picture or video. Imports new files from inbox/ and fetches public previews for web links it finds there. Needs Yuriful running on the folder.',
+    name: 'list_stash',
+    lead: 'Lists unplaced captures in Stash with their ids, groups, sources, times and content. Imports new files from stash/ and fetches public previews for web links it finds there. Needs Yuriful running on the folder.',
     args: [],
     readOnly: false,
     openWorld: true,
@@ -486,7 +494,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'capture',
-    lead: 'Saves words, a web page, a video or a picture file into the owner’s inbox, beside the boards and on none of them; the owner places it later. Give exactly one of text, url, image or video. A web page is kept as its preview picture with its title as the caption, linking to the page; a page with no picture is kept as its title as a link. Needs Yuriful running on the folder.',
+    lead: 'Saves words, a web page, a video or a picture file to Stash for the owner to place later. Give exactly one of text, url, image or video. Web pages keep a linked title and a preview picture when available. Needs Yuriful running on the folder.',
     args: [],
     optional: ['text', 'url', 'image', 'video'],
     readOnly: false,
@@ -500,23 +508,23 @@ const SPECS: readonly ToolSpec[] = [
     },
   },
   {
-    name: 'sort_inbox',
-    lead: 'Puts an inbox item in a group on the inbox board, which Yuriful owns, or takes it out of its group when the group is empty. The owner’s inbox tray shows the same groups, and no board of the owner’s is touched. Needs Yuriful running on the folder.',
+    name: 'sort_stash',
+    lead: 'Groups a capture in Stash. An empty group name removes it from its group. Needs Yuriful running on the folder.',
     args: ['id', 'group'],
     readOnly: false,
     openWorld: false,
-    words: { id: INBOX_ID },
+    words: { id: STASH_ID },
     emptyAllowed: ['group'],
     proposal: (folder, g, context) => agentInbox(folder, { action: 'sort', id: str(g.id), group: str(g.group) }, context),
   },
   {
     name: 'propose_capture',
-    lead: 'Proposes placing an inbox item on one of the owner’s boards, in a frame when one is named. Nothing on the board changes until the owner accepts: the proposal waits beside the board, and the item stays in the inbox until then. Needs Yuriful running on the folder.',
+    lead: 'Suggests placing a capture on a board, optionally in a named frame. The capture stays in Stash until the owner accepts. Only the owner can place videos. Needs Yuriful running on the folder.',
     args: ['id', 'board'],
     optional: ['frame', 'reason'],
     readOnly: false,
     openWorld: false,
-    words: { id: INBOX_ID, reason: { what: 'one line of at most 200 characters saying why', schema: 'Why it belongs there, in one line of at most 200 characters. The owner reads it beside the proposal.' } },
+    words: { id: STASH_ID, reason: { what: 'one line of at most 200 characters saying why', schema: 'Why it belongs there, in one line of at most 200 characters. The owner reads it beside the proposal.' } },
     proposal: (folder, g, context) =>
       agentInbox(folder, { action: 'propose', id: str(g.id), board: str(g.board), ...(g.frame !== undefined && { frame: str(g.frame) }), ...(g.reason !== undefined && { reason: str(g.reason) }) }, context),
   },
@@ -568,7 +576,7 @@ export function remoteTools(mac = false): Tool[] {
       }
       delete fields.video
       delete fields.image
-      tool.description = 'Save words or a public web address to the inbox. Give exactly one of text or url. ' + CONTENT_IN_DESCRIPTION
+      tool.description = 'Save words or a public web address to Stash. Give exactly one of text or url. ' + CONTENT_IN_DESCRIPTION
       for (const field of Object.values(fields)) field.description = field.description.replace('text, url, image or video', 'text or url')
     }
   }

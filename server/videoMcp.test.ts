@@ -44,7 +44,7 @@ it('reads, claims and describes video stills through MCP without changing a boar
     const video = path.join(folder, 'Film.webm')
     fs.writeFileSync(video, webm)
     expect(await tool('capture', { video })).toContain('[video] Film.webm')
-    expect(await tool('list_inbox')).toContain('[video] Film.webm')
+    expect(await tool('list_stash')).toContain('[video] Film.webm')
   } finally {
     await mcp.closeInputAndWait()
     await vault.stop()

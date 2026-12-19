@@ -2,14 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { addressOf, byChange, dayOf, rowActions, rowName, showsFile, whenChanged, WHY } from '../model/boardAddress.ts'
 import type { RowAction } from '../model/boardAddress.ts'
-import { Inbox } from './Inbox.tsx'
+import { AgentInbox } from './AgentInbox.tsx'
+import { Stash, StashToggle } from './Inbox.tsx'
+import { startFolderLink } from '../persistence/liveClient.ts'
 import { normalizeTitle } from '../model/doc.ts'
 import { agentBoardUnread } from '../persistence/viewStore.ts'
 import { boardList } from '../persistence/chooseStore.ts'
 import { BoardSearchField, BoardSearchResults, useBoardSearch } from './BoardSearch.tsx'
 import { WaitingCount } from './BoardMenu.tsx'
 import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
-import { actionRefusal, sendAction } from '../persistence/listActions.ts'
+import { actionRefusal, sendAction, setBoardDirectEdits } from '../persistence/listActions.ts'
 import type { Shown } from '../persistence/listActions.ts'
 import type { BoardList as BoardListAnswer, BoardRow, DeletedRow } from '../persistence/vaultApi.ts'
 import { menuKeyDown, menuPointerMove } from './menuKeys.ts'
@@ -32,7 +34,10 @@ const focusable = (page: HTMLElement | null, key: string): HTMLElement | undefin
 
 /** The board list of a folder (Slice 3 plan, B5, B8 to B15, B23, B27 to B36; steps 3c-1 and 3c-2). */
 export function BoardList(props: Props) {
-  const [inbox, setInbox] = useState(false)
+  const [stashOpen, setStashOpen] = useState(false)
+  const [stashSignal, setStashSignal] = useState(0)
+  const [agentInboxSignal, setAgentInboxSignal] = useState(0)
+  const closeStash = useCallback(() => setStashOpen(false), [])
   // The rows, the bin, and when they were loaded: the moment their times are told from (B8).
   const [{ rows, deleted, now }, setList] = useState<{ rows: BoardRow[] | null; deleted: DeletedRow[]; now: number }>(() => ({
     rows: props.failed ? null : props.rows,
@@ -62,6 +67,15 @@ export function BoardList(props: Props) {
   useEffect(() => {
     document.title = 'Boards · yuriful'
   }, [])
+
+  useEffect(() => {
+    if (props.failed) return
+    const refresh = () => setAgentInboxSignal(n => n + 1)
+    return startFolderLink(vault, {
+      onAgentInbox: refresh, onProposals: refresh, onRequests: refresh,
+      onInbox: () => setStashSignal(n => n + 1),
+    }).close
+  }, [props.failed, vault])
 
   /** Loads the list. `keepOnFailure`: after an action, rows stay when the list cannot be had. */
   const load = useCallback(
@@ -165,11 +179,17 @@ export function BoardList(props: Props) {
     setMenu(null)
     setWaiting(true)
     loads.current++ // a load under way would show the list from before the action
-    const answer = await sendAction(shown, vault, title)
+    const answer = shown.action === 'direct-edits'
+      ? await setBoardDirectEdits(shown.file, shown.id, shown.enabled, vault)
+      : await sendAction(shown, vault, title)
+    if (answer?.ok && shown.action !== 'direct-edits') setAgentInboxSignal(n => n + 1)
     if (answer !== null) await load(true) // after every answer; with none, the rows stay
     const where: FocusTo = shown.action === 'restore' ? { to: 'bin' } : { to: 'actions', file: shown.file }
     if (answer === null || !answer.ok) {
       setFoot({ kind: 'refused', text: actionRefusal(answer, shown, folder) })
+      focusNext(where)
+    } else if ('directEdits' in answer) {
+      setFoot(null)
       focusNext(where)
     } else if (shown.action === 'delete') {
       setFoot({ kind: 'deleted', name: shown.name, bin: answer.file })
@@ -224,13 +244,14 @@ export function BoardList(props: Props) {
       <header className="header">
         <div className="header-start">
           <div className="wordmark">yuriful</div>
-          {!props.failed && <button type="button" className="text-btn proposals-button" aria-expanded={inbox} onClick={() => setInbox(open => !open)}>Inbox</button>}
+          {!props.failed && <StashToggle open={stashOpen} toggle={() => setStashOpen(open => !open)} />}
         </div>
         <div className="save-area">
+          {!props.failed && <AgentInbox vault={vault} signal={agentInboxSignal} onReadChange={() => setList(list => ({ ...list }))} />}
           <ThemeSwitcher />
         </div>
       </header>
-      {!props.failed && <Inbox open={inbox} boardOnly vault={vault} onClose={() => setInbox(false)} canPlace={false} place={async () => 'Open a board to place this.'} />}
+      {!props.failed && <Stash open={stashOpen} inboxSignal={stashSignal} boardOnly vault={vault} onClose={closeStash} canPlace={false} place={async () => 'Open a board to place this.'} />}
       <main className="board-list-page">
         <div className="board-list" ref={pageRef}>
           {!props.failed && props.missing !== undefined && sorted && (
@@ -298,6 +319,7 @@ export function BoardList(props: Props) {
                           {row.origin && (
                             <span className="board-row-origin">
                               Made by <bdi>{row.origin.agent}</bdi> on <time dateTime={new Date(row.origin.at).toISOString()}>{new Date(row.origin.at).toLocaleString()}</time>
+                              {row.directEdits && <span className="board-row-direct">Direct edits</span>}
                               <span dir="auto">{row.origin.request}</span>
                             </span>
                           )}
@@ -328,6 +350,12 @@ export function BoardList(props: Props) {
                               {ACTION_WORDS[action]}
                             </button>
                           ))}
+                          {row.state === 'ok' && row.origin && (
+                            <button type="button" role="menuitem" tabIndex={-1}
+                              onClick={() => void act({ file: row.file, id: row.id, name, action: 'direct-edits', enabled: !row.directEdits })}>
+                              {row.directEdits ? 'Turn off direct edits' : 'Allow direct edits'}
+                            </button>
+                          )}
                         </div>
                       )}
                     </span>

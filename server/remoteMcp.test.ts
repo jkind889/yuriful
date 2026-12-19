@@ -67,7 +67,7 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await upload(webm)).status).toBe(400)
     const video = (await upload(mp4)).json?.uploadId
     expect(typeof video).toBe('string')
-    expect((await call('list_inbox')).text).not.toContain('Surf.mp4')
+    expect((await call('list_stash')).text).not.toContain('Surf.mp4')
     expect((await call('capture', { video })).text).toContain('[video] Surf.mp4')
     expect((await call('capture', { video })).text).toContain('Remote capture')
     expect((await call('capture', { video: vault.dir + '/Surf.mp4' })).text).toContain('Remote capture')
@@ -89,6 +89,9 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await call('create_board', { title: 'New', request: 'A study', outline: '## One\n\n![pic](local.png)' })).text).toContain('Remote outlines')
     const result = await call('propose_changes', { ...request, changes: [{ kind: 'add-text', words: 'New idea' }] })
     expect(result.json?.result).toMatchObject({ isError: false })
+    const rename = await call('rename_board', { board, title: 'Remote studio' })
+    expect(rename.json?.result).toMatchObject({ isError: false })
+    expect(rename.text).toContain('Renamed “Studio” to “Remote studio”')
     expect((await sendHttp(port, 'DELETE', '/mcp', headers)).status).toBe(200)
     expect((await rpc('tools/list')).status).toBe(404)
   } finally {

@@ -26,7 +26,7 @@ import { createRequire } from 'node:module'
 import type { Duplex } from 'node:stream'
 import type * as WsModule from 'ws'
 import type { WebSocket } from 'ws'
-import type { LiveContext, LiveContextAnswer, LiveLegendEntry, LivePictureAnswer, LivePictureRequest, LiveServerMessage } from '../src/persistence/vaultApi.ts'
+import type { LiveBoardMessage, LiveContext, LiveContextAnswer, LiveLegendEntry, LivePictureAnswer, LivePictureRequest, LiveServerMessage } from '../src/persistence/vaultApi.ts'
 import { LIVE_PATH, PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { refusal } from './handler.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
@@ -68,6 +68,8 @@ export function linkNotes(vault: { onNoteEvent(listener: (event: NoteWatchEvent)
 
 export interface LiveHub {
   hasBoard(file: string, id: string): boolean
+  hasBusyBoard(file: string, id: string): boolean
+  broadcastBoard(message: LiveBoardMessage): void
   /** Answers an upgrade to `/api/live`; false for any other address, which is left to whoever else listens. */
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean
   /** What the tab used most recently shows. `agent`: who asks, pulsing every tab's header. */
@@ -80,6 +82,7 @@ export interface LiveHub {
   /** Tells every open tab that the proposals of the board in `boardFile` changed, and nothing else about them (Slice 7, A29). */
   broadcastProposals(boardFile: string): void
   broadcastInbox?(): void
+  broadcastAgentInbox?(): void
   broadcastRequests?(boardFile: string): void
   /** Ends every link; for a server that stops. */
   close(): void
@@ -118,7 +121,9 @@ function contextOf(m: Record<string, unknown>): LiveContext | null {
   if (typeof vp !== 'object' || vp === null || !isNumber(vp.zoom) || !isNumber(vp.panX) || !isNumber(vp.panY)) return null
   if (typeof size !== 'object' || size === null || !isNumber(size.width) || !isNumber(size.height)) return null
   if (typeof m.active !== 'boolean' || !isNumber(m.at)) return null
+  if (m.busy !== undefined && typeof m.busy !== 'boolean') return null
   return {
+    ...(typeof m.busy === 'boolean' && { busy: m.busy }),
     boardFile: m.boardFile,
     boardId: m.boardId,
     selectedIds: m.selectedIds,
@@ -146,6 +151,8 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
   const { WebSocketServer } = require('ws') as typeof WsModule
   const wss = new WebSocketServer({ noServer: true, maxPayload: MESSAGE_LIMIT })
   const tabs = new Map<WebSocket, Tab>()
+  const matches = (tab: Tab, file: string, id: string) =>
+    tab.board === file || tab.context?.boardFile === file || tab.context?.boardId === id
   const agents = new Map<WebSocket, { id: string; name: string }>()
   const pending = new Map<string, Pending>()
   const alive = new WeakSet<WebSocket>()
@@ -153,7 +160,7 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
   /** Increasing even when two moments share a millisecond, so the last one used always wins. */
   const tick = () => (clock = Math.max(clock + 1, Date.now()))
 
-  const send = (socket: WebSocket, message: LiveServerMessage | LiveNoteMessage | { type: 'inbox' }) => {
+  const send = (socket: WebSocket, message: LiveServerMessage) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
   const agentList = () => [...agents.values()].map((a) => ({ ...a }))
@@ -255,7 +262,15 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
     },
 
     hasBoard(file, id) {
-      return [...tabs.values()].some(tab => tab.board === file || tab.context?.boardFile === file || tab.context?.boardId === id)
+      return [...tabs.values()].some(tab => matches(tab, file, id))
+    },
+
+    hasBusyBoard(file, id) {
+      return [...tabs.values()].some(tab => matches(tab, file, id) && tab.context?.busy !== false)
+    },
+
+    broadcastBoard(message) {
+      for (const tab of tabs.values()) send(tab.socket, message)
     },
 
     context(agent) {
@@ -291,6 +306,10 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
 
     broadcastInbox() {
       for (const tab of tabs.values()) send(tab.socket, { type: 'inbox' })
+    },
+
+    broadcastAgentInbox() {
+      for (const tab of tabs.values()) send(tab.socket, { type: 'agent-inbox' })
     },
 
     broadcastRequests(boardFile) {
