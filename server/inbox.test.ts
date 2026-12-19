@@ -1,11 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { findImageFile } from '../src/model/vaultNames.ts'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import type { InboxItem } from '../src/model/inbox.ts'
 import { acceptRows, parseProposal } from '../src/model/proposals/index.ts'
-import { apiRequest, makePng, startProposalServer } from './proposals.testkit.ts'
+import { apiRequest, makePng, startProposalServer, stubPreviewRenderer } from './proposals.testkit.ts'
 import http from 'node:http'
 import { once } from 'node:events'
 import { mp4, webm } from './video.testkit.ts'
@@ -84,7 +84,9 @@ it('retains link targets without a preview and refuses malformed captures withou
 })
 
 it('streams video to Stash, serves ranges and attaches only uploaded stills', async () => {
-  const s = await startProposalServer({ limits: { image: 32_768, save: 32_768, inboxVideo: mp4.length } })
+  const renderer = stubPreviewRenderer()
+  const extract = vi.spyOn(renderer, 'extractVideo')
+  const s = await startProposalServer({ previewRenderer: renderer, limits: { image: 32_768, save: 32_768, inboxVideo: mp4.length } })
   try {
     const assets = path.join(s.dir, 'assets')
     const original = fs.readdirSync(assets)
@@ -122,7 +124,12 @@ it('streams video to Stash, serves ranges and attaches only uploaded stills', as
     expect((await apiRequest(s, 'GET', '/api/stash')).json?.items).toEqual([item])
     expect((await update()).json?.item).toMatchObject({ video: { asset: id, posterAsset: 'poster', keyframeAssets: ['frame1'], durationSec: 3.2 } })
     expect((await callTool(s.dir, 'list_stash')).text).toContain('640 × 480')
-    expect(await callTool(s.dir, 'propose_capture', { id, board: s.boardFile })).toMatchObject({ isError: true, text: expect.stringContaining('Video placement') })
+    const placed = await callTool(s.dir, 'propose_capture', { id, board: s.boardFile })
+    expect(extract).not.toHaveBeenCalled()
+    expect(placed.isError, placed.text).toBe(false)
+    expect(await s.vault.proposals(s.boardFile, 'pending')).toMatchObject({
+      proposals: [{ inbox: id, items: [{ kind: 'add-video', asset: id, posterAsset: 'poster', keyframeAssets: ['frame1'], sourceWidth: 640 }] }],
+    })
   } finally { await s.close() }
 })
 
@@ -172,5 +179,34 @@ it('imports MP4 and WebM drops once per name and content and leaves the original
     expect(fs.readFileSync(file('one.mp4'))).toEqual(mp4)
     fs.appendFileSync(file('one.mp4'), 'changed')
     expect(await list()).toHaveLength(3)
+  } finally { await s.close() }
+})
+
+it('keeps already-saved Stash video stills when a late video-meta request arrives', async () => {
+  const s = await startProposalServer()
+  try {
+    const res = await apiRequest(s, 'POST', '/api/stash/video', mp4, { 'Content-Type': 'video/mp4', 'X-Yuriful-Name': 'race.mp4' })
+    expect(res.status).toBe(200)
+    const id = (res.json!.item as InboxItem).id
+    const putPng = async (assetId: string) => {
+      const saved = await s.vault.putImage({ id: assetId, name: 'still.png', type: 'image/png', bytes: makePng(16, 9) }, { base: null, ids: [assetId] }, 'new')
+      expect(saved.ok).toBe(true)
+    }
+    const firstPoster = '1'.repeat(32)
+    const secondPoster = '2'.repeat(32)
+    await putPng(firstPoster)
+    await putPng(secondPoster)
+    const first = await apiRequest(s, 'POST', '/api/stash', JSON.stringify({
+      action: 'video-meta', id, posterAsset: firstPoster, keyframeAssets: [], width: 320, height: 180, durationSec: 1.2,
+    }), { 'Content-Type': 'application/json' })
+    expect(first.status).toBe(200)
+    expect((first.json!.item as InboxItem).video?.posterAsset).toBe(firstPoster)
+
+    // Late video-meta from another tab must NOT replace firstPoster!
+    const late = await apiRequest(s, 'POST', '/api/stash', JSON.stringify({
+      action: 'video-meta', id, posterAsset: secondPoster, keyframeAssets: [], width: 320, height: 180, durationSec: 1.2,
+    }), { 'Content-Type': 'application/json' })
+    expect(late.status).toBe(200)
+    expect((late.json!.item as InboxItem).video?.posterAsset).toBe(firstPoster)
   } finally { await s.close() }
 })

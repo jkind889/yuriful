@@ -146,10 +146,30 @@ export type RenderProposalResult =
     }
   | { ok: false; error: string; refusals?: string[] }
 
+export interface ExtractVideoRequest {
+  /** Authenticated relative URL on the running vault (e.g. `/api/stash/video/<id>` or `/api/preview/video/<id>`). */
+  url: string
+  /** Display or stem filename for generated stills. */
+  name: string
+}
+
+export type ExtractVideoResult =
+  | {
+      ok: true
+      sourceWidth: number
+      sourceHeight: number
+      durationSec?: number
+      posterTimeSec: number
+      poster: { mimeType: string; dataBase64: string }
+      keyframes: Array<{ mimeType: string; dataBase64: string }>
+    }
+  | { ok: false; error: string }
+
 export interface YurifulPreviewBridge {
   renderDraft(request: RenderDraftRequest): Promise<RenderDraftResult>
   renderTarget(request: RenderTargetRequest): Promise<RenderTargetResult>
   renderProposal(request: RenderProposalRequest): Promise<RenderProposalResult>
+  extractVideo(request: ExtractVideoRequest): Promise<ExtractVideoResult>
 }
 
 declare global {

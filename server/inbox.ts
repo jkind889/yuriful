@@ -17,7 +17,8 @@ import { captureLink, CAPTURE_SIZE_LIMIT } from './captureLink.ts'
 import { flushDir, listNames, placeNew, replaceWithRetry, tempPath, writeFlushed } from './files.ts'
 import { imageInfo } from './imageInfo.ts'
 import type { PreviewImageResult } from '../src/render/protocol.ts'
-import type { PreviewRenderer } from './previewBrowser.ts'
+import { decodedStills, stillAssets, videoData, type VideoData } from './previewVideos.ts'
+import { NO_BROWSER, type PreviewRenderer } from './previewBrowser.ts'
 import { passArtifacts } from './previewGate.ts'
 import { draftProposal, proposalRenderBase } from './proposals.ts'
 import { chooseBoard, readableBoards } from './readingFolder.ts'
@@ -346,19 +347,23 @@ export class StashCheckRefusal extends Error {
   }
 }
 
-export function inboxAction(vault: Vault, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, localBoard?: string, renderer?: PreviewRenderer) {
+export function inboxAction(vault: Vault, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, localBoard?: string, renderer?: PreviewRenderer, videoChanged?: () => void) {
   if (input.action === 'list') return withStash(vault, root => list(vault, root, localBoard))
-  return withStash(vault, root => changeCapture(vault, captureDir(root), input, agent, notify, renderer))
+  return withStash(vault, root => changeCapture(vault, captureDir(root), input, agent, notify, renderer, videoChanged))
 }
 
-async function changeCapture(vault: Vault, dir: string, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, renderer?: PreviewRenderer) {
+async function changeCapture(vault: Vault, dir: string, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, renderer?: PreviewRenderer, videoChanged?: () => void) {
   const { action, id } = input
   if (action === 'capture') return { item: await saveCapture(vault, dir, inputOf(input), agent ?? 'Yuriful') }
   if (action === 'video-meta' && isCaptureId(id)) {
     const { item, raw } = record(dir, id)
     if (!item.video) throw Error('Choose a video capture.')
+    // Keep stills already saved by an earlier tab or propose_capture so Stash and proposals agree on one set.
+    if (item.video.posterAsset && item.video.width && item.video.height) return { item }
     const video = { ...item.video, ...videoMeta(vault, input) }
-    return { item: await write(dir, { ...item, video }, raw) }
+    const updated = await write(dir, { ...item, video }, raw)
+    videoChanged?.()
+    return { item: updated }
   }
   if (!agent || !isCaptureId(id)) throw Error('Choose a capture from the stash.')
   const { item, raw } = record(dir, id)
@@ -369,18 +374,59 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
     return { item: await write(dir, { ...item, group: input.group.trim() }, raw) }
   }
   if (action !== 'propose' || typeof input.board !== 'string') throw Error('Choose a board to propose this capture on.')
-  if (item.video) throw Error('Video placement proposals are unavailable. Place the video from Stash in Yuriful.')
   const { file } = await chooseBoard(vault.folder, input.board)
   const where = typeof input.frame === 'string' ? { place: { in: input.frame } } : {}
+  let video: VideoData | undefined
+  if (item.video) {
+    const existingMeta = (v: InboxVideo) => {
+      if (!v.posterAsset || !v.width || !v.height) return undefined
+      const { posterTimeSec } = v as InboxVideo & { posterTimeSec?: number }
+      return {
+        asset: v.asset, posterAsset: v.posterAsset, keyframeAssets: v.keyframeAssets,
+        width: v.width, height: v.height, durationSec: v.durationSec, posterTimeSec: posterTimeSec ?? 0,
+      }
+    }
+    video = existingMeta(item.video)
+    if (!video) {
+      if (!renderer) throw Error(NO_BROWSER)
+      const result = await renderer.extractVideo({ url: '/api/stash/video/' + encodeURIComponent(id), name: item.video.name })
+      if (!result.ok) throw Error(result.error)
+      // Re-read after extraction: an open tab's Stash auto-keyframing or a group sort may have updated the capture.
+      const latest = record(dir, id)
+      const raced = latest.item.video && existingMeta(latest.item.video)
+      if (raced) {
+        video = raced
+      } else if (latest.item.video) {
+        const stills = decodedStills(result)
+        const fresh = videoData(latest.item.video.asset, stills)
+        for (const still of stillAssets(fresh, stills, latest.item.video.name)) {
+          const saved = await vault.putImage(still, { base: null, ids: [still.id] }, NEW_BOARD)
+          if (!saved.ok) throw Error('detail' in saved ? saved.detail : 'Could not save the video stills.')
+        }
+        try {
+          // Keep the capture's stills even when placement is refused or rejected.
+          await write(dir, { ...latest.item, video: { ...latest.item.video, ...fresh } }, latest.raw)
+          video = fresh
+          videoChanged?.()
+        } catch (err) {
+          const after = record(dir, id)
+          const concurrent = after.item.video && existingMeta(after.item.video)
+          if (!concurrent) throw err
+          video = concurrent
+        }
+      }
+    }
+  }
   const words = captureMarkdown(item)
   const draft: ProposalDraftRequest = {
     reason: typeof input.reason === 'string' ? input.reason : 'Place this capture on the board.',
-    changes: item.image
+    ...(video && { videos: { [id]: video } }),
+    changes: video ? [{ kind: 'add-video', file: id, ...where }] : item.image
       ? [{ kind: 'add-image', file: id, ...(item.url && { caption: words }), ...where }]
       : [{ kind: 'add-text', words, ...where }],
     ...(item.image && { images: { [id]: item.image } }),
   }
-  const inbox = { id, literal: !item.image && !item.url }
+  const inbox = { id, literal: !video && !item.image && !item.url }
   let preview
   if (renderer) {
     const board = await vault.proposalBoard(file)
@@ -388,9 +434,10 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
     const drafted = draftProposal(vault.folder, board, draft, agent, Date.now(), inbox)
     if (!drafted.ok) throw Error(drafted.refusals.join('\n'))
     const request = proposalRenderBase(vault.folder, board.doc)
-    if (item.image) {
-      const { bytes, type } = captureImage(vault, item.image.asset)
-      request.assets.push({ id: item.image.asset, mimeType: type, dataBase64: bytes.toString('base64') })
+    const picture = video?.posterAsset ?? item.image?.asset
+    if (picture) {
+      const { bytes, type } = captureImage(vault, picture)
+      request.assets.push({ id: picture, mimeType: type, dataBase64: bytes.toString('base64') })
     }
     const result = await renderer.renderProposal({ ...request, proposal: drafted.proposal })
     if (!result.ok) throw Error(result.refusals?.join('\n') || result.error)

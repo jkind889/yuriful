@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { imageFileName, imageNameOfFile } from '../src/model/vaultNames.ts'
+import type { CachedVideoExtraction } from './previewVideos.ts'
 import type { MeasuredLayout, RenderProposalResult } from '../src/render/protocol.ts'
 
 export const PASS_TTL_MS = 30 * 60_000
@@ -24,12 +25,12 @@ export function proposalImageHash(bytes: Buffer, storedName: string): string {
   return `${sha256Hex(bytes)}:${storedName}`
 }
 
-export function proposalChangesFingerprint(changes: readonly unknown[], imageHashes: ReadonlyMap<string, string>): string {
+export function proposalChangesFingerprint(changes: readonly unknown[], mediaHashes: ReadonlyMap<string, string>): string {
   return sha256Hex(canonicalJson(changes.map(change => {
-    if (!change || typeof change !== 'object' || !('kind' in change) || change.kind !== 'add-image' ||
+    if (!change || typeof change !== 'object' || !('kind' in change) || (change.kind !== 'add-image' && change.kind !== 'add-video') ||
         !('file' in change) || typeof change.file !== 'string') return change
-    const hash = imageHashes.get(change.file)
-    if (!hash) throw Error('Missing picture bytes for the proposal.')
+    const hash = mediaHashes.get(change.file)
+    if (!hash) throw Error('Missing media bytes for the proposal.')
     return { ...change, file: 'sha256:' + hash }
   })))
 }
@@ -49,6 +50,8 @@ export const noBoardPass = {
 export type PreviewGate = ReturnType<typeof createPreviewGate>
 
 export interface PassArtifacts {
+  /** Keyed by content and stored name. Each Mac attachment gets a fresh handle on submit. */
+  extractedVideos?: Map<string, CachedVideoExtraction>
   layout?: MeasuredLayout
   warnings?: string[]
   overviewPng?: Buffer

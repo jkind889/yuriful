@@ -136,6 +136,7 @@ export function statusOf(
   switch (item.kind) {
     case 'add-text':
     case 'add-image':
+    case 'add-video':
     case 'add-frame': {
       // N4: a board shows a note on one card at most.
       if (item.kind === 'add-text' && item.note !== undefined && cardOfNote(board.objects, item.note)) return outOfDate(`${item.note} was added to this board since.`)

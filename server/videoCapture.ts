@@ -2,10 +2,14 @@ import http, { type IncomingMessage } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 import { AGENT_HEADER } from '../src/persistence/vaultApi.ts'
 import { headerAgent } from './liveReading.ts'
-import { detectVideoContainer, normalMime, VIDEO_REMOTE_MAX_BYTES, type VideoMime } from './videoMedia.ts'
+import { detectVideoContainer, normalMime, VIDEO_REMOTE_MAX_BYTES, VIDEO_VAULT_MAX_BYTES, type VideoMime } from './videoMedia.ts'
 
 export class VideoRefusal extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
+}
+
+export function videoName(raw: string, type: string) {
+  return raw.replace(/^.*[\\/]/s, '').replace(/\p{Cc}/gu, '').trim().slice(0, 120) || 'Video.' + type.slice(6)
 }
 
 export function videoHeaders(req: IncomingMessage, limit = VIDEO_REMOTE_MAX_BYTES) {
@@ -17,8 +21,7 @@ export function videoHeaders(req: IncomingMessage, limit = VIDEO_REMOTE_MAX_BYTE
   if (typeof raw === 'string') {
     try { name = decodeURIComponent(raw) } catch { throw new VideoRefusal('Check the video file name.') }
   }
-  name = name.replace(/^.*[\\/]/s, '').replace(/\p{Cc}/gu, '').trim().slice(0, 120)
-  return { type: type as VideoMime, name: name || 'Video.' + type.slice(6) }
+  return { type: type as VideoMime, name: videoName(name, type) }
 }
 
 /** Hold only the prefix until we can check it, including when split across network packets. */
@@ -47,9 +50,12 @@ export async function* checkedVideo(chunks: AsyncIterable<Buffer>, type: VideoMi
 }
 
 /** A phone or agent sends only the checked stream and its base name to the running writer. */
-export async function sendVideo(running: { port: number; token: string }, chunks: AsyncIterable<Buffer>, type: VideoMime, name: string, agent: string) {
+export async function sendVideo(running: { port: number; token: string }, chunks: AsyncIterable<Buffer>, type: VideoMime, name: string, agent: string, proposal?: { asset?: string }) {
+  const id = proposal?.asset
+  const route = id ? '/api/assets/' + encodeURIComponent(id) + '?board=new&proposal=1'
+    : proposal ? '/api/preview/video' : '/api/stash/video'
   const request = http.request({
-    hostname: '127.0.0.1', port: running.port, path: '/api/stash/video', method: 'POST', agent: false,
+    hostname: '127.0.0.1', port: running.port, path: route, method: id ? 'PUT' : 'POST', agent: false,
     headers: { Authorization: 'Bearer ' + running.token, 'Content-Type': type, 'X-Yuriful-Name': encodeURIComponent(name), [AGENT_HEADER]: headerAgent(agent) },
   })
   request.setTimeout(120_000, () => request.destroy(Error('Video upload timed out.')))
@@ -65,6 +71,11 @@ export async function sendVideo(running: { port: number; token: string }, chunks
       })
     })
   })
-  const [result] = await Promise.all([answer, pipeline(checkedVideo(chunks, type), request)])
+  async function* body() {
+    // The vault asset route expects a JSON line before the original bytes.
+    if (id) yield Buffer.from(JSON.stringify({ name, type, base: null, ids: [id] }) + '\n')
+    yield* checkedVideo(chunks, type, proposal ? VIDEO_VAULT_MAX_BYTES : VIDEO_REMOTE_MAX_BYTES)
+  }
+  const [result] = await Promise.all([answer, pipeline(body(), request)])
   return result
 }

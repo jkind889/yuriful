@@ -53,6 +53,15 @@ afterEach(async () => {
 })
 
 describe('preview browser', () => {
+  it('extracts stills through the authenticated page bridge', async () => {
+    const { renderer, bridge } = browserHarness()
+    const extract = vi.spyOn(bridge, 'extractVideo')
+    const input = { url: '/api/preview/video/abc', name: 'Surf.mp4' }
+    expect(await renderer.extractVideo(input)).toMatchObject({ ok: true, sourceWidth: 320 })
+    expect(extract).toHaveBeenCalledWith(input)
+    await renderer.close()
+  })
+
   it('probes Chrome, Edge and the bundled Chromium in order, honoring explicit overrides', () => {
     vi.stubEnv('YURIFUL_PREVIEW_BROWSER', undefined)
     const bundled = vi.fn(() => 'bundled')

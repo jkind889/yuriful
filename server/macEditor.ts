@@ -175,7 +175,7 @@ export function macEditor(folder: string, access: EditorAccess, files: EditorFil
       const url = targetOf(req, access.host)
       if (!url) return refuse(req, res, 400)
       const path = url.pathname
-      if (mcp && (req.url === '/mcp' || req.url === '/mcp/upload')) {
+      if (mcp && (req.url === '/mcp' || req.url === '/mcp/upload' || (req.method === 'DELETE' && req.url?.startsWith('/mcp/upload/')))) {
         if (!await trustedMac(req, access)) return refuse(req, res, 403)
         await mcp.handle(req, res)
         return

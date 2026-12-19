@@ -32,7 +32,7 @@ export interface AcceptResult {
  * - `sizer` measures texts as the tab draws them; `newId` makes the ids of new records; `noteWords` gives a
  *   proposed note card its file's words (T6).
  * - Every accepted row is either in `applied` or in `notApplied` with a sentence: none is dropped silently.
- *   `made` gives the id of the record each applied `add-text`, `add-image` and `add-frame` made (T20).
+ *   `made` gives the id of each card or frame added (T20).
  *
  * The caller checks first that the proposal is for this board and that every accepted row is still pending
  * (`statusOf`); this function does not. Whatever it is given, the board it returns reads back through
@@ -68,6 +68,6 @@ export function acceptRows(
     else applied.push(row.n)
   }
   notApplied.sort((a, b) => a.n - b.n)
-  const made = resolved.flatMap((r) => (r.kind === 'add-text' || r.kind === 'add-image' || r.kind === 'add-frame' ? [{ n: r.n, id: r.record.id }] : []))
+  const made = resolved.flatMap((r) => (r.kind === 'add-text' || r.kind === 'add-image' || r.kind === 'add-video' || r.kind === 'add-frame' ? [{ n: r.n, id: r.record.id }] : []))
   return { board: next, applied, notApplied, made }
 }

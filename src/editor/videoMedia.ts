@@ -121,15 +121,29 @@ export async function capturePosterAt(src: string, name: string, sec: number, si
   }
 }
 
-export async function probeAndExtractVideo(
-  file: File | Blob,
-  name: string,
-  opts: { maxPosterSide?: number; maxKeyframeSide?: number; signal?: AbortSignal } = {},
-): Promise<ProbedVideo> {
-  const video = document.createElement('video')
+interface ProbeOptions {
+  maxPosterSide?: number
+  maxKeyframeSide?: number
+  signal?: AbortSignal
+}
+
+export async function probeAndExtractVideo(file: File | Blob, name: string, opts?: ProbeOptions): Promise<ProbedVideo> {
   const url = URL.createObjectURL(file)
   try {
-    await openVideo(video, url, opts.signal)
+    return await probeAndExtractVideoUrl(url, name, opts)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+export async function probeAndExtractVideoUrl(
+  src: string,
+  name: string,
+  opts: ProbeOptions = {},
+): Promise<ProbedVideo> {
+  const video = document.createElement('video')
+  try {
+    await openVideo(video, src, opts.signal)
     const { videoWidth: sourceWidth, videoHeight: sourceHeight } = video
     const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
     const posterTimeSec = duration < 0.5 ? 0 : Math.min(0.5, duration * 0.1)
@@ -146,6 +160,5 @@ export async function probeAndExtractVideo(
     throw new VideoUnsupportedError(name)
   } finally {
     releaseVideoElement(video)
-    URL.revokeObjectURL(url)
   }
 }

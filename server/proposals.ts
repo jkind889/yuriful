@@ -21,7 +21,7 @@ import { newId } from '../src/model/id.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../src/model/notes/index.ts'
 import { withBlocks } from '../src/model/textDoc.ts'
 import { parseProposal, readDraft } from '../src/model/proposals/index.ts'
-import type { DraftContext, DraftImage, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
+import type { DraftContext, DraftImage, DraftVideo, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFile, findImageFiles } from '../src/model/vaultNames.ts'
 import type { ProposalDraftRequest, ProposalOutcomeEntry } from '../src/persistence/vaultApi.ts'
@@ -29,6 +29,8 @@ import type { RenderProposalRequest } from '../src/render/protocol.ts'
 import type { PassArtifacts } from './previewGate.ts'
 import { noteContentsOf } from './readingFolder.ts'
 import { asCannotWrite, flushDir, isHeld, listNames, placeNew, readOrNull, readWaiting, replaceWithRetry, tempPath, writeFlushed, writingIn } from './files.ts'
+import { MAX_VIDEO_KEYFRAMES } from '../src/model/types.ts'
+import { assetContentType, detectVideoContainer, VIDEO_VAULT_MAX_BYTES } from './videoMedia.ts'
 import { IMAGE_HEAD_BYTES, imageInfo } from './imageInfo.ts'
 import { readSafeNoteFile, realNotesFolder } from './notes.ts'
 import { previewIdRefusal, previewStem } from './previews.ts'
@@ -69,19 +71,21 @@ export function reasonRefusal(reason: unknown): string | null {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const DRAFT_FORM = 'A proposal is JSON: { "reason": "…", "changes": [ … ], "run"?: "…", "images"?: { "<file>": { … } } }.'
+const DRAFT_FORM = 'A proposal is JSON: { "reason": "…", "changes": [ … ], "run"?: "…", "images"?: { "<file>": { … } }, "videos"?: { "<file>": { … } } }.'
 
 /** The body of `POST …/proposals` (A28, T22) read, or the sentence that refuses it. Says nothing about the changes themselves: `readDraft` does. */
 export function readDraftBody(body: unknown): ProposalDraftRequest | string {
   if (!isObj(body)) return DRAFT_FORM
-  const unknown = Object.keys(body).filter((k) => !['reason', 'changes', 'run', 'images'].includes(k))
+  const unknown = Object.keys(body).filter((k) => !['reason', 'changes', 'run', 'images', 'videos'].includes(k))
   if (unknown.length > 0) return `A proposal holds no “${unknown[0]}”. ${DRAFT_FORM}`
   const refused = reasonRefusal(body.reason)
   if (refused !== null) return refused
   if (!Array.isArray(body.changes)) return `The changes must be a list. ${DRAFT_FORM}`
   if (body.run !== undefined && (typeof body.run !== 'string' || !PROPOSAL_ID.test(body.run))) return 'A run is named by letters, digits, “_” and “-”.'
   if (body.images !== undefined && (!isObj(body.images) || !Object.values(body.images).every(isObj))) return 'The images are an object naming, for each file, what it was stored as.'
+  if (body.videos !== undefined && (!isObj(body.videos) || !Object.values(body.videos).every(isObj))) return 'Give the stored video for each file.'
   return {
+    ...(body.videos !== undefined && { videos: body.videos as Record<string, DraftVideo> }),
     reason: body.reason as string,
     changes: body.changes as ProposalDraftRequest['changes'],
     ...(body.run !== undefined && { run: body.run as string }),
@@ -101,7 +105,7 @@ export function readOutcomesBody(body: unknown): unknown[] | string {
  * `notes/` now (null for a note that cannot be read, which `readDraft` calls missing), the images
  * named, and each image of the board's file in `assets/`. Writes nothing.
  */
-export function draftContextOf(folder: string, doc: BoardDoc, images: ReadonlyMap<string, DraftImage>): DraftContext {
+export function draftContextOf(folder: string, doc: BoardDoc, images: ReadonlyMap<string, DraftImage>, videos?: ReadonlyMap<string, DraftVideo>): DraftContext {
   const realNotes = realNotesFolder(folder)
   const names = new Map<string, string>()
   return {
@@ -114,16 +118,50 @@ export function draftContextOf(folder: string, doc: BoardDoc, images: ReadonlyMa
     },
     noteWords: (file) => (realNotes === null ? null : readSafeNoteFile(realNotes, file)),
     images,
+    ...(videos && { videos }),
     imageFiles: findImageFiles(referencedAssetIds(doc.objects), listNames(path.join(folder, 'assets'))),
   }
 }
 
+export function confirmVideos(folder: string, given?: Readonly<Record<string, DraftVideo>>): Map<string, DraftVideo> {
+  const out = new Map<string, DraftVideo>()
+  if (!given) return out
+  const dir = path.join(folder, 'assets')
+  const names = listNames(dir)
+  function stored(id: string, video = false) {
+    const name = typeof id === 'string' && findImageFile(id, names)
+    if (!name) return false
+    const file = path.join(dir, name)
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!stat?.isFile() || (video && stat.size > VIDEO_VAULT_MAX_BYTES)) return false
+    const head = headOf(file, video ? 64 : IMAGE_HEAD_BYTES)
+    return head && (video ? detectVideoContainer(head) === assetContentType(name) : !!imageInfo(head))
+  }
+  for (const [file, video] of Object.entries(given)) {
+    if ('refusal' in video) {
+      out.set(file, { refusal: typeof video.refusal === 'string' ? video.refusal : 'Check the video.' })
+      continue
+    }
+    const { asset, posterAsset, keyframeAssets, width, height, durationSec, posterTimeSec } = video
+    if (!stored(asset, true)) out.set(file, { refusal: file + ' is missing or is not an MP4 or WebM video.' })
+    else if (![width, height].every(n => Number.isFinite(n) && n > 0)
+      || (durationSec !== undefined && (!Number.isFinite(durationSec) || durationSec <= 0))
+      || (posterTimeSec !== undefined && (!Number.isFinite(posterTimeSec) || posterTimeSec < 0))) {
+      out.set(file, { refusal: 'Check the dimensions and timing of ' + file + '.' })
+    } else if (!stored(posterAsset) || (keyframeAssets !== undefined && (!Array.isArray(keyframeAssets)
+      || keyframeAssets.length > MAX_VIDEO_KEYFRAMES || !keyframeAssets.every(id => stored(id))))) {
+      out.set(file, { refusal: 'Check the poster and keyframes for ' + file + '.' })
+    } else out.set(file, { asset, posterAsset, keyframeAssets, width, height, durationSec, posterTimeSec })
+  }
+  return out
+}
+
 /** The first bytes of a file, enough for `imageInfo`; null when it cannot be read. */
-function headOf(file: string): Buffer | null {
+function headOf(file: string, limit = IMAGE_HEAD_BYTES): Buffer | null {
   let fd: number | undefined
   try {
     fd = fs.openSync(file, 'r')
-    const buf = Buffer.alloc(IMAGE_HEAD_BYTES)
+    const buf = Buffer.alloc(Math.min(limit, fs.fstatSync(fd).size))
     return buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0))
   } catch {
     return null
@@ -206,7 +244,7 @@ function proposalOf(bytes: Buffer, boardId: string, id: string): Proposal | null
 /** Whether a proposal still has an item you have not decided (A30, B5). */
 export const isPending = (p: Proposal): boolean => p.items.some((item) => item.outcome === undefined)
 
-const MAKES = new Set<ProposalItem['kind']>(['add-text', 'add-image', 'add-frame'])
+const MAKES = new Set<ProposalItem['kind']>(['add-text', 'add-image', 'add-video', 'add-frame'])
 const OUTCOME_KEYS = new Set(['n', 'state', 'made'])
 
 /**
@@ -263,7 +301,7 @@ function storableWarnings(warnings?: readonly string[]): string[] | undefined {
 
 /** B1 to B3: the proposal a draft makes on the board `board` at revision `base`, by `agent`, or every sentence that refuses it. Writes nothing. */
 export function draftProposal(folder: string, board: { id: string; rev: string; doc: BoardDoc }, draft: ProposalDraftRequest, agent: string, at: number, inbox?: { id: string; literal: boolean }, artifacts?: PassArtifacts): Drafted {
-  const context = draftContextOf(folder, board.doc, confirmImages(folder, draft.images))
+  const context = draftContextOf(folder, board.doc, confirmImages(folder, draft.images), confirmVideos(folder, draft.videos))
   const read = readDraft(draft.changes, { ...context, literalCapture: inbox?.literal })
   if (!read.ok) return read
   const warnings = storableWarnings(artifacts?.warnings)

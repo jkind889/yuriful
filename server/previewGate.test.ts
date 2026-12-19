@@ -70,7 +70,13 @@ it('retains pictures, warnings and measurements only for the lifetime of their e
   let t = 0
   const gate = createPreviewGate({ now: () => t })
   const key = ['a', 'b', 'r', 'p'] as const
-  const artifacts = { warnings: ['Tight spacing'], overviewPng: makePng(3, 2), closePng: makePng(2, 1), layout: { before: {}, byKey: {} } }
+  const artifacts = {
+    warnings: ['Tight spacing'], overviewPng: makePng(3, 2), closePng: makePng(2, 1), layout: { before: {}, byKey: {} },
+    extractedVideos: new Map([['hash', {
+      hash: 'hash', name: 'Clip.webm', type: 'video/webm' as const, sourceWidth: 30, sourceHeight: 20, posterTimeSec: 0,
+      poster: { mimeType: 'image/png', bytes: makePng(3, 2) }, keyframes: [{ mimeType: 'image/png', bytes: makePng(2, 1) }],
+    }]]),
+  }
   const read = () => gate.proposalPassArtifacts(...key)
   gate.grantProposalPass(...key, artifacts)
   expect(read()).toEqual(artifacts)

@@ -357,6 +357,7 @@ export class FakeProposalsApi {
   }
 
   readonly api: ProposalsApi = {
+    video: async () => null,
     list: async (boardFile, state) => {
       this.listCalls.push({ boardFile, ...(state !== undefined && { state }) })
       const next = this.listQueue.shift()

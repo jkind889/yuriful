@@ -22,7 +22,7 @@ import { z } from 'zod'
 import { parseDoc, referencedAssetIds } from '../src/model/doc.ts'
 import { FONT_MAX_BYTES, isLibraryFontId, referencedFontIds } from '../src/model/fontLibrary.ts'
 import { findImageFile, imageNameOfFile } from '../src/model/vaultNames.ts'
-import { readDraft, type DraftImage, type Proposal } from '../src/model/proposals/index.ts'
+import { readDraft, type DraftImage, type DraftVideo, type Proposal } from '../src/model/proposals/index.ts'
 import { resolveRows } from '../src/model/proposals/resolve.ts'
 import { oneLineHeight } from '../src/model/sizes.ts'
 import type { RenderDraftRequest } from '../src/render/protocol.ts'
@@ -39,18 +39,20 @@ import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from 
 import { requests, CardRefusal } from './requests.ts'
 import { agentInbox } from './agentActivity.ts'
 import { boardVersions, BoardVersionsError } from './boardVersions.ts'
+import { decodedStills, MAX_PROPOSAL_VIDEOS, previewVideos, proposalVideoHash, stillAssets, videoData, type CachedVideoExtraction } from './previewVideos.ts'
+import { proposalAssets } from './rejectedImages.ts'
 import { VideoRefusal, videoHeaders } from './videoCapture.ts'
 import { inboxAction, inboxImage, inboxVideoStat, saveVideo, StashCheckRefusal } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
-import { boardDraftFingerprint, canonicalImageName, noBoardPass, noProposalPass, passArtifacts, proposalChangesFingerprint, proposalImageHash, sha256Hex, type PreviewGate } from './previewGate.ts'
+import { boardDraftFingerprint, canonicalImageName, noBoardPass, noProposalPass, passArtifacts, proposalChangesFingerprint, proposalImageHash, sha256Hex, type PassArtifacts, type PreviewGate } from './previewGate.ts'
 import { previewBoardFromOutline, readAgentBoard } from './agentBoards.ts'
 import { draftContextOf, PROPOSAL_ID, proposalRenderBase, readDraftBody, readOutcomesBody } from './proposals.ts'
 import { findInFolder } from './readingFolder.ts'
 import { wikiIndex } from './wikiIndex.ts'
 import { boardNameRefusal } from './vault.ts'
-import type { Vault } from './vault.ts'
+import type { ProposalArtifacts, Vault } from './vault.ts'
 import { vaultFonts } from './vaultFonts.ts'
-import { isVideoMime, parseRangeHeader, VIDEO_REMOTE_MAX_BYTES, VIDEO_VAULT_MAX_BYTES } from './videoMedia.ts'
+import { assetContentType, isVideoMime, parseRangeHeader, VIDEO_REMOTE_MAX_BYTES, VIDEO_VAULT_MAX_BYTES } from './videoMedia.ts'
 
 /** A whole board, with long texts, stays far below this; an image may be large. */
 const SAVE_LIMIT = 64 * 1024 * 1024
@@ -273,7 +275,7 @@ function readPreviewDraft(input: unknown, gated: boolean): { draft: RenderDraftR
   return { draft: { doc: preview.doc, assets, fonts }, fingerprint: preview.fingerprint }
 }
 
-async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined, renderer?: PreviewRenderer, gate?: PreviewGate): Promise<void> {
+async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined, staging: ReturnType<typeof previewVideos>, renderer?: PreviewRenderer, gate?: PreviewGate): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
   const stash = parts[0] === 'stash' || parts[0] === 'inbox'
   const method = req.method ?? 'GET'
@@ -336,6 +338,41 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   } else if (parts.length === 1 && parts[0] === 'agent-inbox') {
     req.resume()
     if (only('GET')) send(res, 200, await agentInbox(vault))
+  } else if (parts[0] === 'preview' && parts[1] === 'video' && parts.length === 2) {
+    if (!only('POST')) return void req.resume()
+    try {
+      const staged = await staging.stage(req, limits.video)
+      if (res.destroyed) return staging.discard(staged.id)
+      res.once('close', () => { if (!res.writableFinished) staging.discard(staged.id) })
+      send(res, 200, { ok: true, ...staged })
+    } catch (e) {
+      req.resume()
+      if (res.destroyed) return
+      if (e instanceof VideoRefusal) return send(res, e.status, { ok: false, detail: e.message })
+      throw e
+    }
+  } else if (parts[0] === 'preview' && parts[1] === 'video' && parts.length === 3) {
+    req.resume()
+    if (method === 'DELETE') {
+      staging.discard(parts[2]!)
+      return send(res, 200, { ok: true })
+    }
+    if (method !== 'HEAD' && !only('GET')) return
+    return serveAsset(staging.stat(parts[2]!), req, res, method === 'HEAD')
+  } else if (parts[0] === 'proposals' && parts[1] === 'abort-uploads' && parts.length === 2) {
+    if (!only('POST')) return void req.resume()
+    let ids: string[]
+    try {
+      const body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8')) as { ids?: unknown }
+      if (!Array.isArray(body?.ids) || body.ids.length > 200 || !body.ids.every((id): id is string => typeof id === 'string' && id !== '')) {
+        return send(res, 400, { ok: false, detail: 'Expected a list of upload ids.' })
+      }
+      ids = body.ids
+    } catch {
+      return send(res, 400, { ok: false, detail: 'Expected a list of upload ids.' })
+    }
+    await vault.settleDraftUploads(agentName(req.headers[AGENT_HEADER.toLowerCase()]), ids, 'rejected')
+    send(res, 200, { ok: true })
   } else if (stash && parts[1] === 'video' && parts.length === 3) {
     req.resume()
     if (method !== 'HEAD' && !only('GET')) return
@@ -381,8 +418,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Choose a stash action.')
       const agent = req.headers.authorization ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : null
       const localBoard = method === 'GET' ? url.searchParams.get('board') ?? undefined : undefined
-      const answer = await inboxAction(vault, input, agent, file => proposalsChanged(live, file), localBoard, renderer)
-      if (input.action === 'video-meta') live?.broadcastInbox?.()
+      const answer = await inboxAction(vault, input, agent, file => proposalsChanged(live, file), localBoard, renderer, () => live?.broadcastInbox?.())
       send(res, 200, { ok: true, ...answer })
     } catch (e) {
       if (e instanceof TooLarge) return tooLarge(res, 'Choose a picture up to 32 MB.')
@@ -423,15 +459,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       input = readAgentBoard(vault.folder, body as Record<string, unknown>)
       for (const id of referencedFontIds(input.doc.objects)) await vaultFonts(vault.folder).read(id)
     } catch (e) {
-      if (gate && body && typeof body === 'object' && !Array.isArray(body) && 'images' in body && body.images && typeof body.images === 'object' && !Array.isArray(body.images)) {
-        const uploaded = new Map<string, DraftImage>()
-        for (const [k, v] of Object.entries(body.images as Record<string, unknown>)) {
-          if (v && typeof v === 'object' && 'asset' in v && typeof v.asset === 'string') {
-            uploaded.set(k, { asset: v.asset, width: 1, height: 1 })
-          }
-        }
-        await vault.settleDraftUploads(agent, uploaded, 'rejected')
-      }
+      if (gate) await vault.settleDraftUploads(agent, draftUploads(body), 'rejected')
       if (e instanceof TooLarge) return tooLarge(res, 'The outline is too large.')
       return send(res, 400, { ok: false, error: 'bad-request', detail: e instanceof Error ? e.message : 'Check the board outline.' })
     }
@@ -440,7 +468,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       return hashes !== null && gate.consumeBoardPass(agent, boardDraftFingerprint(input.outline, input.style, hashes))
     })
     const answer = await vault.createAgentBoard(input.doc, agent, input.request, input.run, consume)
-    if (gate) await vault.settleDraftUploads(agent, input.images, answer.ok ? 'accepted' : 'rejected')
+    if (gate) await vault.settleDraftUploads(agent, draftUploads(body), answer.ok ? 'accepted' : 'rejected')
     if (!answer.ok) return send(res, answer.error === 'no-pass' ? 409 : 422, answer)
     live?.broadcastAgentInbox?.()
     send(res, 201, answer)
@@ -612,7 +640,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     if (!only('POST')) return void req.resume()
     const file = boardName(parts[1]!, false)
     if (!file) return void req.resume()
-    await previewProposalRoute(vault, req, res, file, limits, renderer, gate)
+    await previewProposalRoute(vault, req, res, file, limits, staging, renderer, gate)
   } else if (parts.length === 6 && parts[0] === 'boards' && parts[2] === 'proposals' && parts[4] === 'preview') {
     req.resume()
     if (!only('GET')) return
@@ -807,7 +835,7 @@ async function restOf(chunks: Chunks, first: Buffer, limit: number): Promise<Buf
  * at the end. `too-large` once it passes `limit` (the request is still read to its end); a failure of the
  * request or of the disk is thrown. The caller closes the file.
  */
-async function streamTo(chunks: Chunks, first: Buffer, handle: fs.promises.FileHandle, limit: number): Promise<number | 'too-large'> {
+async function streamTo(chunks: Chunks, first: Buffer, handle: fs.promises.FileHandle, limit: number, digest?: ReturnType<typeof createHash>): Promise<number | 'too-large'> {
   let size = 0
   let chunk: Buffer = first
   for (;;) {
@@ -816,6 +844,7 @@ async function streamTo(chunks: Chunks, first: Buffer, handle: fs.promises.FileH
       void drain(chunks)
       return 'too-large'
     }
+    digest?.update(chunk)
     for (let at = 0; at < chunk.length; ) at += (await handle.write(chunk, at, chunk.length - at)).bytesWritten
     const next = await chunks.next()
     if (next.done) break
@@ -876,7 +905,8 @@ async function putAsset(vault: Vault, id: string, board: string, req: IncomingMe
   let handleClosed = false
   let handedOff = false
   try {
-    const size = await streamTo(chunks, rest, begun.handle, Math.min(videoLimit, room))
+    const digest = draftUpload ? createHash('sha256') : undefined
+    const size = await streamTo(chunks, rest, begun.handle, Math.min(videoLimit, room), digest)
     handleClosed = true
     await begun.handle.close()
     if (size === 'too-large') {
@@ -884,7 +914,7 @@ async function putAsset(vault: Vault, id: string, board: string, req: IncomingMe
       return tooLarge(res, 'This video is too large.', videoLimit)
     }
     handedOff = true
-    return sendAnswer(res, await vault.putImageFromTemp({ ...asset, tempFile: begun.temp, size }, upload, board))
+    return sendAnswer(res, await vault.putImageFromTemp({ ...asset, tempFile: begun.temp, size, uploadDigest: digest?.digest() }, upload, board))
   } catch (e) {
     if (!handleClosed) await begun.handle.close().catch(() => undefined)
     await fs.promises.rm(begun.temp, { force: true }).catch(() => undefined)
@@ -983,6 +1013,21 @@ async function serveAsset(stat: ReturnType<Vault['statAsset']>, req: IncomingMes
   stream.pipe(res)
 }
 
+/** Only the agent's own fresh receipts authorize cleanup, including on a malformed draft. */
+function draftUploads(body: unknown) {
+  const ids = new Set<string>()
+  if (body && typeof body === 'object') {
+    for (const field of ['images', 'videos'] as const) {
+      const files = (body as Record<string, unknown>)[field]
+      if (!files || typeof files !== 'object' || Array.isArray(files)) continue
+      for (const item of Object.values(files)) {
+        if (typeof item?.asset === 'string') ids.add(item.asset)
+      }
+    }
+  }
+  return ids
+}
+
 /** Hash stored bytes under the write lock, independently of the caller's upload check. */
 function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>, includeName: boolean) {
   const hashes = new Map<string, string>()
@@ -1008,18 +1053,45 @@ function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>,
 }
 
 const proposalPreviewBody = z.object({
+  videos: z.array(z.object({ file: z.string().min(1), name: z.string().min(1).optional(), previewVideoId: z.string().min(1) })).max(MAX_PROPOSAL_VIDEOS).default([]),
   changes: z.array(z.unknown()).default([]),
   assets: z.array(z.object({ file: z.string().min(1), name: z.string().min(1).optional(), mimeType: z.string(), dataBase64: z.string().min(1) })).max(100).default([]),
 })
 
-async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: ServerResponse, file: string, limits: Limits, renderer?: PreviewRenderer, gate?: PreviewGate) {
+async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: ServerResponse, file: string, limits: Limits, staging: ReturnType<typeof previewVideos>, renderer?: PreviewRenderer, gate?: PreviewGate) {
   let input
+  let body: unknown
   try {
-    input = proposalPreviewBody.parse(JSON.parse((await readBody(req, limits.draft ?? DRAFT_LIMIT)).toString('utf8')))
+    body = JSON.parse((await readBody(req, limits.draft ?? DRAFT_LIMIT)).toString('utf8'))
+    input = proposalPreviewBody.parse(body)
   } catch (e) {
+    if (body && typeof body === 'object' && 'videos' in body && Array.isArray(body.videos)) {
+      for (const video of body.videos) {
+        if (typeof video?.previewVideoId === 'string' && staging.claim(video.previewVideoId)) staging.discard(video.previewVideoId)
+      }
+    }
     if (e instanceof TooLarge) return tooLarge(res, 'This draft is too large to preview.')
-    return send(res, 400, { ok: false, detail: 'Check the list of changes and pictures.' })
+    return send(res, 400, { ok: false, detail: 'Check the list of changes, pictures and videos.' })
   }
+  const claimed = new Set<string>()
+  const release = () => { for (const id of claimed) staging.discard(id) }
+  res.once('close', release)
+  try {
+    for (const { previewVideoId } of input.videos) {
+      if (staging.claim(previewVideoId)) claimed.add(previewVideoId)
+    }
+    if (claimed.size !== input.videos.length) {
+      return send(res, 422, { ok: false, error: 'invalid-draft', refusals: ['A video preview is missing or expired. Attach the videos again.'] })
+    }
+    await renderProposalPreview(vault, req, res, file, input, staging, renderer, gate)
+  } finally {
+    res.off('close', release)
+    release()
+  }
+}
+
+async function renderProposalPreview(vault: Vault, req: IncomingMessage, res: ServerResponse, file: string,
+  input: z.infer<typeof proposalPreviewBody>, staging: ReturnType<typeof previewVideos>, renderer?: PreviewRenderer, gate?: PreviewGate) {
   const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
   const board = await vault.proposalBoard(file)
   if ('ok' in board) return send(res, PROPOSAL_STATUS[board.error] ?? 400, board)
@@ -1029,6 +1101,8 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
   }
   if (!renderer) return send(res, 503, { ok: false, detail: NO_BROWSER })
 
+  const boardVer = gate?.boardVersion(board.id)
+  const extractedVideos = new Map<string, CachedVideoExtraction>()
   const request = proposalRenderBase(vault.folder, board.doc)
   const { doc, assets } = request
   const hashes = new Map<string, string>()
@@ -1051,7 +1125,31 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
       hashes.set(file, proposalImageHash(bytes, canonicalImageName(name ?? path.basename(file), mimeType)))
       images.set(file, { asset: id, width: info.width, height: info.height })
     }
-    const context = draftContextOf(vault.folder, board.doc, images)
+    const videos = new Map<string, DraftVideo>()
+    const files = new Set(changes.flatMap(change => change && typeof change === 'object' && 'kind' in change &&
+      change.kind === 'add-video' && 'file' in change ? [change.file] : []))
+    for (const { file, name: givenName, previewVideoId } of input.videos) {
+      const staged = staging.stat(previewVideoId)
+      if (!staged || !files.has(file) || hashes.has(file)) return invalid(['Check the video attachments. Each file needs a separate name.'])
+      const { hash, type } = staged
+      const name = givenName ?? staged.name
+      try {
+        let stills = extractedVideos.get(hash)
+        if (!stills) {
+          const result = await renderer.extractVideo({ url: '/api/preview/video/' + encodeURIComponent(previewVideoId), name })
+          if (!result.ok) return invalid([name + ': ' + result.error])
+          stills = { hash, name, type, ...decodedStills(result) }
+          extractedVideos.set(hash, stills)
+        }
+        const video = videoData(newId(), stills)
+        assets.push({ id: video.posterAsset, mimeType: stills.poster.mimeType, dataBase64: stills.poster.bytes.toString('base64') })
+        hashes.set(file, hash)
+        videos.set(file, video)
+      } catch (e) {
+        return invalid([name + ': ' + (e instanceof Error ? e.message : 'Could not decode this video.')])
+      } finally { staging.discard(previewVideoId) }
+    }
+    const context = draftContextOf(vault.folder, board.doc, images, videos)
     const read = readDraft(changes, context)
     if (!read.ok) return invalid(read.refusals)
     proposal = {
@@ -1070,12 +1168,12 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
       }
     }
   }
-  const boardVer = gate?.boardVersion(board.id)
   const result = await renderer.renderProposal({
     ...request, fontIds: [...fontIds],
     ...(proposal && { proposal }),
     ...(noteWords && { noteWords }),
   })
+  if (res.destroyed) return
   if (!result.ok) {
     if (result.refusals) return send(res, 422, { ok: false, error: 'invalid-draft', refusals: result.refusals })
     return send(res, previewUnavailable(result.error) ? 503 : 422, { ok: false, detail: result.error })
@@ -1094,7 +1192,7 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
     return send(res, 422, { ok: false, error: 'check-failed', ...result.checks, overview: result.overview, ...(result.close && { close: result.close }) })
   }
   if (!result.close) return send(res, 422, { ok: false, detail: 'Yuriful could not draw the close view.' })
-  gate?.grantProposalPass(agent, board.id, board.rev, fingerprint, passArtifacts(result))
+  gate?.grantProposalPass(agent, board.id, board.rev, fingerprint, { ...passArtifacts(result), ...(extractedVideos.size && { extractedVideos }) })
   send(res, 200, { ...base, mode: 'changes', close: result.close, boxes: result.boxes, warnings: result.checks?.warnings ?? [] })
 }
 
@@ -1149,58 +1247,78 @@ async function proposalRoute(
   }
   if (parts.length === 3) {
     const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
+    const uploads = draftUploads(body)
     const draft = readDraftBody(body)
     if (typeof draft === 'string') {
-      if (gate && body && typeof body === 'object' && !Array.isArray(body) && 'images' in body && body.images && typeof body.images === 'object' && !Array.isArray(body.images)) {
-        const uploaded = new Map<string, DraftImage>()
-        for (const [k, v] of Object.entries(body.images as Record<string, unknown>)) {
-          if (v && typeof v === 'object' && 'asset' in v && typeof v.asset === 'string') {
-            uploaded.set(k, { asset: v.asset, width: 1, height: 1 })
-          }
-        }
-        await vault.settleDraftUploads(agent, uploaded, 'rejected')
-      }
+      if (gate) await vault.settleDraftUploads(agent, uploads, 'rejected')
       return send(res, 400, { ok: false, error: 'bad-request', detail: draft })
     }
     const follow = url.searchParams.get('followUp')
     const isBusy = (boardId: string) => live?.hasBusyBoard(name, boardId) ?? false
     const images = new Map<string, DraftImage>()
+    const videos = new Map<string, string>()
     for (const change of draft.changes) {
-      if (change?.kind !== 'add-image' || typeof change.file !== 'string' || !draft.images || !Object.hasOwn(draft.images, change.file)) continue
-      images.set(change.file, draft.images[change.file]!)
-    }
-    // Match once under the board lock. The pass consumed must be the one that supplied the pictures.
-    let fingerprint: string | undefined
-    const artifactsFor = gate && ((boardId: string, rev: string) => {
-      const missing = draft.changes.some(c => c?.kind === 'add-image' && !images.has(c.file))
-      const hashes = missing ? null : uploadedHashes(vault.folder, images, true)
-      fingerprint = hashes ? proposalChangesFingerprint(draft.changes, hashes) : undefined
-      return fingerprint ? gate.proposalPassArtifacts(agent, boardId, rev, fingerprint) : undefined
-    })
-    const consume = gate && ((boardId: string, rev: string) =>
-      !!fingerprint && gate.consumeProposalPass(agent, boardId, rev, fingerprint))
-    const { changedBoard, ...proposed } = follow
-      ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy, consume, artifactsFor)
-      : await vault.propose(name, draft, agent, undefined, isBusy, consume, artifactsFor)
-    if (gate && images.size) {
-      if (!proposed.ok) {
-        await vault.settleDraftUploads(agent, images, 'rejected')
-      } else {
-        const byAsset = new Map<string, string>()
-        for (const item of proposed.proposal.items) {
-          if (item.kind === 'add-image') byAsset.set(item.asset, item.outcome?.state ?? 'pending')
-        }
-        const accepted = new Map<string, DraftImage>()
-        const pending = new Map<string, DraftImage>()
-        for (const [file, img] of images) {
-          if (!('asset' in img)) continue
-          if (byAsset.get(img.asset) === 'accepted') accepted.set(file, img)
-          else pending.set(file, img)
-        }
-        if (accepted.size) await vault.settleDraftUploads(agent, accepted, 'accepted')
-        if (pending.size) await vault.settleDraftUploads(agent, pending, 'pending')
+      if ((change?.kind !== 'add-image' && change?.kind !== 'add-video') || typeof change.file !== 'string') continue
+      if (change.kind === 'add-image' && draft.images && Object.hasOwn(draft.images, change.file)) {
+        images.set(change.file, draft.images[change.file]!)
+      }
+      if (change.kind === 'add-video' && draft.videos && Object.hasOwn(draft.videos, change.file)) {
+        const video = draft.videos[change.file]!
+        if ('asset' in video && typeof video.asset === 'string') videos.set(change.file, video.asset)
       }
     }
+    // A direct edit may fall back to pending after checking the draft. Materialize only once.
+    let fingerprint: string | undefined
+    let matched: PassArtifacts | undefined
+    const artifactsFor: ProposalArtifacts | undefined = gate && (async (boardId, rev, writeStill) => {
+      if (matched) return matched
+      if (draft.changes.some(c => (c?.kind === 'add-image' && !images.has(c.file)) || (c?.kind === 'add-video' && !videos.has(c.file)))) return
+      const hashes = uploadedHashes(vault.folder, images, true)
+      if (!hashes || videos.size > MAX_PROPOSAL_VIDEOS) return
+      const names = videos.size ? listNames(path.join(vault.folder, 'assets')) : []
+      for (const [file, id] of videos) {
+        const stored = findImageFile(id, names)
+        if (!stored || hashes.has(file)) return
+        const full = path.join(vault.folder, 'assets', stored)
+        const stat = fs.lstatSync(full, { throwIfNoEntry: false })
+        if (!stat?.isFile() || stat.size > VIDEO_VAULT_MAX_BYTES || !isVideoMime(assetContentType(stored))) return
+        hashes.set(file, await proposalVideoHash(fs.createReadStream(full), imageNameOfFile(stored)))
+      }
+      fingerprint = proposalChangesFingerprint(draft.changes, hashes)
+      matched = gate.proposalPassArtifacts(agent, boardId, rev, fingerprint)
+      if (!matched) return
+      for (const [file, id] of videos) {
+        const stills = matched.extractedVideos?.get(hashes.get(file)!)
+        if (!stills) return
+        const video = videoData(id, stills)
+        draft.videos![file] = video
+        for (const asset of stillAssets(video, stills, stills.name)) {
+          uploads.add(asset.id)
+          const written = await writeStill({ ...asset, proposalUpload: true, draftAgent: agent })
+          if (!written.ok) throw Error('detail' in written ? written.detail : 'Could not save the video stills.')
+        }
+      }
+      return matched
+    })
+    const consume = gate && ((boardId: string, rev: string) =>
+      !!fingerprint && !!matched && gate.proposalPassArtifacts(agent, boardId, rev, fingerprint) === matched &&
+      gate.consumeProposalPass(agent, boardId, rev, fingerprint))
+    let result
+    try {
+      result = follow
+        ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy, consume, artifactsFor)
+        : await vault.propose(name, draft, agent, undefined, isBusy, consume, artifactsFor)
+    } finally {
+      if (gate && uploads.size) {
+        if (!result?.ok) await vault.settleDraftUploads(agent, uploads, 'rejected')
+        else {
+          const accepted = result.proposal.items.filter(item => item.outcome?.state === 'accepted').flatMap(proposalAssets)
+          await vault.settleDraftUploads(agent, accepted, 'accepted')
+          await vault.settleDraftUploads(agent, uploads, 'pending')
+        }
+      }
+    }
+    const { changedBoard, ...proposed } = result
     if (changedBoard) live?.broadcastBoard({ type: 'board-changed', ...changedBoard, agent })
     if (proposed.ok) proposalsChanged(live, name)
     return answer(proposed, 201)
@@ -1377,6 +1495,7 @@ export interface Limits {
 /** `live`: the live link of open tabs (Slice 6 plan, L8), whose two routes answer only when it is given. */
 export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_LIMIT, image: IMAGE_LIMIT }, live?: LiveHub, renderer?: PreviewRenderer, gate?: PreviewGate): VaultHandler {
   const key = vaultKey(vault.folder, vault.token)
+  const staging = previewVideos(path.join(vault.folder, '.yuriful', 'local', vault.device))
   if (gate) vault.onBoardMutated(boardId => gate.invalidateBoard(boardId))
   return (req, res, next) => {
     let url: URL
@@ -1410,7 +1529,7 @@ export function createVaultHandler(vault: Vault, limits: Limits = { save: SAVE_L
       send(res, 409, { ok: false, error: 'other-vault', folder: vault.name, detail: `Yuriful is running on ${vault.name}, not on the folder this tab opened.` } satisfies OtherVaultAnswer)
       return
     }
-    route(vault, key, req, res, url, limits, live, renderer, gate).catch((e: unknown) => {
+    route(vault, key, req, res, url, limits, live, staging, renderer, gate).catch((e: unknown) => {
       if (res.headersSent) res.destroy()
       else send(res, 500, { ok: false, error: 'internal', detail: e instanceof Error ? e.message : String(e) })
     })

@@ -39,9 +39,19 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
   const mcp = createRemoteMcp(vault.dir, createHash('sha256').update(key).digest('hex'))
   const proxy = macEditor(vault.dir, { host, login: 'owner', allows: async ip => ip === '100.64.1.1' }, new Map(), mcp)
   let posts = 0
-  proxy.prependListener('request', req => {
+  const deleteStatuses: number[] = []
+  let failUploadAt = 0
+  let uploadCount = 0
+  proxy.prependListener('request', (req, res) => {
     if (req.method === 'POST') posts++
+    if (req.method === 'DELETE' && req.url?.startsWith('/mcp/upload/')) {
+      res.once('finish', () => deleteStatuses.push(res.statusCode))
+    }
     Object.assign(req.headers, { host, 'tailscale-user-login': 'owner', 'x-forwarded-for': '100.64.1.1', 'x-forwarded-proto': 'https' })
+    if (failUploadAt > 0 && req.method === 'POST' && req.url === '/mcp/upload' && ++uploadCount === failUploadAt) {
+      failUploadAt = 0
+      req.socket.destroy()
+    }
   })
   proxy.listen(0, '127.0.0.1')
   await once(proxy, 'listening')
@@ -49,7 +59,8 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
   const shim = [
     'const send = globalThis.fetch',
     'globalThis.fetch = async (url, opts) => {',
-    '  if (url.endsWith("/upload")) return send("http://127.0.0.1:' + port + '/mcp/upload", opts)',
+    '  const pathname = new URL(url).pathname',
+    '  if (pathname.startsWith("/mcp/upload")) return send("http://127.0.0.1:' + port + '" + pathname, opts)',
     '  if (opts.body?.includes("mock-Mac")) throw Error("Path leaked")',
     '  const response = await send("http://127.0.0.1:' + port + '/mcp", opts)',
     '  const text = opts.body && JSON.parse(opts.body).params?.arguments?.text',
@@ -78,6 +89,7 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
     const listed = JSON.stringify((await request('tools/list')).result)
     expect(listed).toContain('absolute Mac image path')
+    expect(listed).toContain('absolute Mac path to an MP4 or WebM')
     expect(listed).toContain('mac-1')
     const before = posts
     expect((await call('capture', { image: bad })).error.message).toContain('supported picture')
@@ -114,6 +126,38 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     const stored = readdirSync(assets).filter(n => n.endsWith('.png')).map(n => readFileSync(join(assets, n)))
     expect(stored.some(data => data.equals(one))).toBe(true)
     expect(stored.some(data => data.equals(two))).toBe(true)
+    const secondVideo = join(home, 'Study 3.mp4')
+    writeFileSync(secondVideo, bytes)
+    const clips = [video, secondVideo, video].map(file => ({ kind: 'add-video', file }))
+    const beforeClips = posts
+    const clipPreview = await call('preview_proposal', { board, changes: clips })
+    expect(posts).toBe(beforeClips + 3) // Two distinct handles and a single tool call.
+    expect(clipPreview.result?.isError, JSON.stringify(clipPreview)).toBe(false)
+    const submitted = await call('follow_up', { board, changes: clips, reason: 'Study the motion' })
+    expect(submitted.result?.isError, JSON.stringify(submitted)).toBe(false)
+    expect(posts).toBe(beforeClips + 6)
+    // A bad second video must be refused BEFORE uploading the first video.
+    const badSecond = join(home, 'Bad 2.mp4')
+    writeFileSync(badSecond, Buffer.from('not a video file at all'))
+    const beforeBadSecond = posts
+    const rejectedBatch = await call('preview_proposal', {
+      board, changes: [{ kind: 'add-video', file: video }, { kind: 'add-video', file: badSecond }],
+    })
+    expect(rejectedBatch.error?.message ?? rejectedBatch.result?.content?.[0]?.text).toMatch(/valid MP4 or WebM/i)
+    expect(posts).toBe(beforeBadSecond)
+    // Mid-upload TCP interruption on the second video must send DELETE /mcp/upload/<firstId> through macEditor and get 200.
+    const beforeDeletes = deleteStatuses.length
+    uploadCount = 0
+    failUploadAt = 2
+    try {
+      const failedMidBatch = await call('preview_proposal', {
+        board, changes: [{ kind: 'add-video', file: video }, { kind: 'add-video', file: secondVideo }],
+      })
+      expect(failedMidBatch.error).toBeTruthy()
+      expect(deleteStatuses.slice(beforeDeletes)).toEqual([200])
+    } finally {
+      failUploadAt = 0
+    }
     for (const text of ['lost', 'ambiguous']) {
       const count = posts
       expect((await call('capture', { text })).error).toBeTruthy()

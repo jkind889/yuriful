@@ -5,8 +5,8 @@
  *
  * - It asks Yuriful for the board's proposals when told (T30); when answers arrive out of order the last
  *   asked wins, and an ask that fails keeps what the tab had.
- * - It fetches each proposed image it does not have (T39) and reads each note a proposal names that the
- *   tab has not read (T42).
+ * - It fetches missing pictures, checks video URLs (T39) and reads each note a proposal names that
+ *   the tab has not read (T42).
  * - It works out each undecided row's state on the board as the tab has it, and what the layer draws for
  *   the rows still pending, each proposal on its own (T31, T40), with the model's rules (`statusOf`,
  *   `resolveItems`, `acceptRows`); it holds no rule of its own.
@@ -63,7 +63,7 @@ export interface AcceptPlan {
 /** What the editor gives the proposals of its board. */
 export interface PendingHost {
   fonts?: Pick<ImportedFonts, 'load' | 'ready' | 'refresh' | 'snapshot'>
-  api: ProposalsApi
+  api: Omit<ProposalsApi, 'video'> & Partial<Pick<ProposalsApi, 'video'>>
   /** The note routes, to read a note a proposal names that the board does not show (T42). */
   notes: NoteApi | null
   boardFile(): string | null
@@ -82,6 +82,11 @@ export interface PendingHost {
   hasImage(id: string): boolean
   /** Decodes and keeps a fetched image (T39). */
   takeImage(asset: StoredAsset): Promise<unknown>
+  hasVideo?(id: string): boolean
+  takeVideo?(asset: StoredAsset): Promise<unknown>
+  /** Keyframes need bytes for copying, but no decoded image on the canvas. */
+  hasKeyframe?(id: string): boolean
+  takeKeyframe?(asset: StoredAsset): void
   /** What is shown changed: tell listeners and draw the layer again. */
   changed(): void
   /** Only the drawing changed (an image the layer draws has arrived): draw the layer again. */
@@ -117,17 +122,21 @@ export class PendingProposals {
   private served: Proposal[] = []
   /** Where each proposed image is kept in `assets/`, from the last answer (T39). */
   private files = new Map<string, string | null>()
+  private videoFiles = new Map<string, string | null>()
   private asked = 0
   private answered = 0
   /** Per proposal id, by row number: what the tab decided and Yuriful has not taken (T35). */
   private readonly kept = new Map<string, Map<number, Kept>>()
-  /** Images being fetched, and notes being read, so Accept can wait for them (T39, T42). */
+  /** Media and notes in flight, so Accept can wait for them (T39, T42). */
   private readonly fetching = new Map<string, Promise<void>>()
+  private readonly fetchingVideos = new Map<string, Promise<void>>()
   private readonly reading = new Map<string, Promise<void>>()
   /** Words of notes read here: null for one that could not be read (T42). */
   private readonly read = new Map<string, string | null>()
   /** Per-note generation counter bumped on every live note change so stale reads cannot overwrite fresh state. */
   private readonly noteGen = new Map<string, number>()
+  /** Asset ids found missing on disk during the latest live check in `settled()`. */
+  private readonly missingAssets = new Set<string>()
   /** True when the latest vault font catalog check failed, so cached entries cannot authorize Accept. */
   private fontCatalogStale = false
   /** Changes to anything but the board: a list answered, a decision, an image or a note in. */
@@ -183,9 +192,12 @@ export class PendingProposals {
         this.answered = seq
         this.served = a.proposals
         this.files = new Map(Array.isArray(a.images) ? a.images : [])
+        this.videoFiles = new Map(Array.isArray(a.videos) ? a.videos : [])
+        this.missingAssets.clear()
         this.forgetTaken()
         this.version++
         this.fetchImages()
+        this.fetchVideos()
         this.fetchFonts()
         this.readNotes()
         this.refresh()
@@ -320,13 +332,26 @@ export class PendingProposals {
 
   /** T39: fetches each proposed image the tab does not have yet. */
   private fetchImages() {
+    // A still used as a poster or a picture must be decoded even if it is also a keyframe.
+    const visible = new Set<string>()
+    const keyframes = new Set<string>()
+    for (const p of this.served) for (const item of p.items) {
+      if (item.kind === 'add-image') visible.add(item.asset)
+      if (item.kind === 'add-video') {
+        visible.add(item.posterAsset)
+        for (const id of item.keyframeAssets ?? []) keyframes.add(id)
+      }
+    }
     for (const [id, file] of this.files) {
       if (file === null || this.host.hasImage(id) || this.fetching.has(id)) continue
+      const keyframe = keyframes.has(id) && !visible.has(id)
+      if (keyframe && this.host.hasKeyframe?.(id)) continue
       let took = false
       const job = (async () => {
         try {
           const asset = await this.host.api.image(id, file)
           if (asset && !this.disposed) {
+            if (keyframe && this.host.takeKeyframe) return this.host.takeKeyframe(asset)
             await this.host.takeImage(asset)
             took = true
           }
@@ -335,13 +360,28 @@ export class PendingProposals {
         }
       })().then(() => {
         this.fetching.delete(id)
-        if (this.disposed) return
+        if (this.disposed || keyframe) return
         this.version++
         this.refresh()
         // T39: the rows do not change when a picture arrives, but its faded picture is drawn now.
         if (took) this.host.redraw()
       })
       this.fetching.set(id, job)
+    }
+  }
+
+  private fetchVideos() {
+    for (const [id, file] of this.videoFiles) {
+      if (file === null || this.host.hasVideo?.(id) || this.fetchingVideos.has(id)) continue
+      const job = (async () => {
+        try {
+          const asset = await this.host.api.video?.(id, file)
+          if (asset && !this.disposed) await this.host.takeVideo?.(asset)
+        } catch {
+          // Accept will report the unavailable file. The poster can still be drawn.
+        }
+      })().finally(() => this.fetchingVideos.delete(id))
+      this.fetchingVideos.set(id, job)
     }
   }
 
@@ -382,7 +422,7 @@ export class PendingProposals {
     return !!fonts && !this.fontCatalogStale && fonts.ready(id) && fonts.snapshot().some(entry => entry.id === id)
   }
 
-  /** T39, T42: waits for the fonts, images and notes the proposal `id` needs, rechecking live files. */
+  /** T39, T42: waits for the fonts, media and notes the proposal `id` needs, rechecking live files. */
   async settled(id: string): Promise<void> {
     const p = this.served.find((x) => x.id === id)
     if (!p) return
@@ -398,6 +438,60 @@ export class PendingProposals {
       if (item.kind === 'add-image') {
         const job = this.fetching.get(item.asset)
         if (job) jobs.push(job)
+      }
+      if (item.kind === 'add-video') {
+        const video = this.fetchingVideos.get(item.asset)
+        const vFile = this.videoFiles.get(item.asset)
+        const probeVideo = this.host.api.video
+        if (vFile === null) {
+          this.missingAssets.add(item.asset)
+          if (video) jobs.push(video)
+        } else if (vFile !== undefined && probeVideo) {
+          // Always re-verify the original video file on disk after any in-flight initial probe so a held 200 cannot mask a deletion.
+          jobs.push((async () => {
+            if (video) await video
+            if (this.disposed) return
+            try {
+              const found = await probeVideo(item.asset, vFile)
+              if (this.disposed) return
+              if (found) {
+                this.missingAssets.delete(item.asset)
+                if (!this.host.hasVideo?.(item.asset)) await this.host.takeVideo?.(found)
+              } else {
+                this.missingAssets.add(item.asset)
+              }
+            } catch {
+              if (!this.disposed) this.missingAssets.add(item.asset)
+            }
+          })())
+        } else if (video) {
+          jobs.push(video)
+        }
+        for (const asset of [item.posterAsset, ...(item.keyframeAssets ?? [])]) {
+          const job = this.fetching.get(asset)
+          const aFile = this.files.get(asset)
+          if (aFile === null) {
+            this.missingAssets.add(asset)
+            if (job) jobs.push(job)
+          } else if (aFile !== undefined && this.host.api.exists) {
+            // Re-verify poster and optional keyframes on disk after any in-flight fetch so a deleted still is never recreated from cache.
+            const exists = this.host.api.exists
+            jobs.push((async () => {
+              if (job) await job
+              if (this.disposed) return
+              try {
+                const ok = await exists(aFile)
+                if (this.disposed) return
+                if (ok) this.missingAssets.delete(asset)
+                else this.missingAssets.add(asset)
+              } catch {
+                if (!this.disposed) this.missingAssets.add(asset)
+              }
+            })())
+          } else if (job) {
+            jobs.push(job)
+          }
+        }
       }
       for (const file of notesOf(item, board)) noteFiles.add(file)
     }
@@ -495,6 +589,14 @@ export class PendingProposals {
       const font = libraryFontOf(item)
       if (font && !this.fontAvailable(font)) unavailable.set(item.n, 'The proposed font is unavailable.')
       if (item.kind === 'add-image' && !this.host.hasImage(item.asset)) unavailable.set(item.n, IMAGE_GONE)
+      if (item.kind === 'add-video') {
+        // A later list or live HEAD check can report a deletion even while the old URL or poster bytes are cached.
+        const missing = this.videoFiles.get(item.asset) === null || this.files.get(item.posterAsset) === null ||
+          this.missingAssets.has(item.asset) || this.missingAssets.has(item.posterAsset)
+        if (missing || this.host.hasVideo?.(item.asset) === false || !this.host.hasImage(item.posterAsset)) {
+          unavailable.set(item.n, 'The video’s file is gone.')
+        }
+      }
     }
     for (const item of open) {
       const status = statuses.get(item.n) ?? statusOf(item, p, board, this.noteWords, imageFiles)
@@ -505,7 +607,17 @@ export class PendingProposals {
     }
     if (wanted.length === 0) return { result: null, notApplied: sorted(notApplied), deleting: false }
     // Treat an unavailable addition as absent for this plan only, so its dependants fall back (A9, A26).
-    const usable: Proposal = unavailable.size === 0 ? p : { ...p, items: p.items.map((i) => (unavailable.has(i.n) ? { ...i, outcome: { state: 'rejected' as const, at: 0 } } : i)) }
+    const items = p.items.map((item): ProposalItem => {
+      if (unavailable.has(item.n)) return { ...item, outcome: { state: 'rejected', at: 0 } }
+      // Optional stills must not leave the saved board referring to a missing file or resurrect a deleted still.
+      if (item.outcome || item.kind !== 'add-video' || !item.keyframeAssets) return item
+      const { keyframeAssets, ...clip } = item
+      const kept = keyframeAssets.filter(id =>
+        this.files.get(id) !== null && !this.missingAssets.has(id) &&
+        (!this.host.hasKeyframe || this.host.hasImage(id) || this.host.hasKeyframe(id)))
+      return kept.length ? { ...clip, keyframeAssets: kept } : clip
+    })
+    const usable = { ...p, items }
     const result = acceptRows(board, usable, wanted, this.host.sizer, newId, this.noteWords)
     if (result.applied.length > 0 && writeBoardFile(result.board, { id: 'check', savedBy: '' }) === null) {
       // T12: a result the loader would refuse is reported and not committed.

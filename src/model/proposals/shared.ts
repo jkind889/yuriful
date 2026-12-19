@@ -12,7 +12,7 @@ import { plainTextOf, withBlocks } from '../textDoc.ts'
 import type { BlockNode, FontId, FrameRecord, ObjectRecord, TextRecord } from '../types.ts'
 import { anchorId } from '../vaultNames.ts'
 import type { Rect } from '../viewport.ts'
-import type { AddFrameItem, AddImageItem, AddTextItem, Place, PositionSaw, Proposal, ProposalItem } from './types.ts'
+import type { AddFrameItem, AddImageItem, AddTextItem, AddVideoItem, Place, PositionSaw, Proposal, ProposalItem } from './types.ts'
 import { carryLooks } from './carry.ts'
 
 /**
@@ -20,9 +20,9 @@ import { carryLooks } from './carry.ts'
  * Fabric, Node or server.
  */
 
-export type Addition = AddTextItem | AddImageItem | AddFrameItem
+export type Addition = AddTextItem | AddImageItem | AddVideoItem | AddFrameItem
 
-export const isAddition = (item: ProposalItem): item is Addition => item.kind === 'add-text' || item.kind === 'add-image' || item.kind === 'add-frame'
+export const isAddition = (item: ProposalItem): item is Addition => item.kind === 'add-text' || item.kind === 'add-image' || item.kind === 'add-video' || item.kind === 'add-frame'
 
 /** A frame or a card of the board by its stored id. */
 export function findRecord(board: Pick<BoardState, 'frames' | 'objects'>, id: string): FrameRecord | ObjectRecord | undefined {
@@ -117,6 +117,7 @@ function firstLineOfMarkdown(words: string): string {
 
 /** How an addition of a proposal is named before it is on the board (A9, A26): as the record it would make. */
 export function additionName(item: Addition): string {
+  if (item.kind === 'add-video') return 'the video'
   if (item.kind === 'add-frame') return `“${item.title.trim() === '' ? 'Frame' : item.title}”`
   if (item.kind === 'add-image') {
     const line = item.caption !== undefined ? firstLineOfMarkdown(item.caption) : ''
@@ -153,6 +154,7 @@ export function referencesOf(item: ProposalItem): string[] {
   switch (item.kind) {
     case 'add-text':
     case 'add-image':
+    case 'add-video':
     case 'add-frame':
       place(item.place)
       break
@@ -196,7 +198,7 @@ export function newTextSize(item: Pick<AddTextItem, 'fontSize' | 'surface' | 'ba
   return { fontSize, surface, padding, minWidth: fontSize + padding }
 }
 
-/** A new caption of an image, as `Editor.editCaption` makes one: below it, the image's width, no paper; `words` are Markdown (A5). */
+/** A new caption below a picture or video, at its width, with no paper. `words` are Markdown (A5). */
 export function newCaption(id: string, image: MediaRecord, imageBounds: Rect, words: string, frames: readonly Pick<FrameRecord, 'id'>[]): TextRecord {
   const placement = captionPlacement(imageBounds, undefined, { fontSize: NEW_TEXT_FONT_SIZE, width: 0, height: 0 })
   const base: TextRecord = {

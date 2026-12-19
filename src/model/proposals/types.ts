@@ -1,6 +1,6 @@
 import type { StylePatch, StyleTarget } from './style.ts'
 import type { FrameLayout } from '../frameLayout.ts'
-import type { CropRect, FontId, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
+import type { CropRect, FontId, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, TextRecord, VideoRecord } from '../types.ts'
 import type { Rect } from '../viewport.ts'
 
 /**
@@ -94,6 +94,36 @@ export interface AddImageItem extends ProposalItemBase {
   name?: string
 }
 
+export interface AddVideoItem extends ProposalItemBase {
+  kind: 'add-video'
+  /** The video's asset id (`VideoRecord.assetId`); its file in `assets/` is found with `findImageFile`. */
+  asset: string
+  /** Extracted cover image asset id (`VideoRecord.posterAssetId`). */
+  posterAsset: string
+  /** Up to 8 extracted scrub keyframe asset ids (`VideoRecord.keyframeAssetIds`). */
+  keyframeAssets?: string[]
+  sourceWidth: number
+  sourceHeight: number
+  durationSec?: number
+  posterTimeSec?: number
+  caption?: string
+  place?: Place
+  name?: string
+}
+
+/** What a video file the agent named turned into on the server, or why the server would not take it. */
+export type DraftVideo =
+  | {
+      asset: string
+      posterAsset: string
+      keyframeAssets?: string[]
+      width: number
+      height: number
+      durationSec?: number
+      posterTimeSec?: number
+    }
+  | { refusal: string }
+
 export interface AddFrameItem extends ProposalItemBase {
   kind: 'add-frame'
   title: string
@@ -179,6 +209,7 @@ export interface CaptionItem extends ProposalItemBase {
 export type ProposalItem =
   | AddTextItem
   | AddImageItem
+  | AddVideoItem
   | AddFrameItem
   | AddWireItem
   | MoveItem
@@ -237,6 +268,7 @@ export type DraftChange =
       surface?: 'card' | 'bare'
     } & ({ words: string; note?: undefined } | { note: string; words?: undefined }))
   | { kind: 'add-image'; file: string; caption?: string; place?: Place; name?: string }
+  | { kind: 'add-video'; file: string; caption?: string; place?: Place; name?: string }
   | {
       kind: 'add-frame'
       title: string
@@ -299,6 +331,13 @@ export interface ResolvedAddImage extends ResolvedItemBase {
   box: Rect
 }
 
+export interface ResolvedAddVideo extends ResolvedItemBase {
+  kind: 'add-video'
+  record: VideoRecord
+  caption?: TextRecord
+  box: Rect
+}
+
 export interface ResolvedAddFrame extends ResolvedItemBase {
   kind: 'add-frame'
   record: FrameRecord
@@ -350,6 +389,7 @@ export interface ResolvedCaption extends ResolvedItemBase {
 export type ResolvedItem =
   | ResolvedAddText
   | ResolvedAddImage
+  | ResolvedAddVideo
   | ResolvedAddFrame
   | ResolvedAddWire
   | ResolvedMove

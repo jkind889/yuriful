@@ -39,7 +39,7 @@ import type { WikiRename } from '../model/wikiLinks.ts'
 import type { EntryAuthor } from './boardStore.ts'
 import type { Op } from '../model/ops.ts'
 import type { CompactOp } from '../model/opsCompact.ts'
-import type { DraftChange, DraftImage, Proposal } from '../model/proposals/index.ts'
+import type { DraftChange, DraftImage, DraftVideo, Proposal } from '../model/proposals/index.ts'
 import type { Hit } from '../model/reading/find.ts'
 
 export const VAULT_API_FORMAT = 1
@@ -478,6 +478,7 @@ export interface ProposalDraftRequest {
   changes: DraftChange[]
   run?: string
   images?: Record<string, DraftImage>
+  videos?: Record<string, DraftVideo>
 }
 
 /** Route-level refusals shared by the proposal endpoints. */
@@ -497,7 +498,7 @@ export type ProposalDraftAnswer =
  * is gone, in the form `LoadAnswer.images` uses.
  */
 export type ProposalListAnswer =
-  | { ok: true; proposals: Proposal[]; images: Array<[id: string, file: string | null]> }
+  | { ok: true; proposals: Proposal[]; images: Array<[id: string, file: string | null]>; videos?: Array<[id: string, file: string | null]> }
   | ProposalRefusal
 
 /** One item decision sent by the tab to `POST /api/boards/<file>/proposals/<id>/outcomes` (A28, T3). */

@@ -19,7 +19,7 @@ import path from 'node:path'
 import { referencedAssetIds } from '../src/model/doc.ts'
 import { newId } from '../src/model/id.ts'
 import { itemWords, proposedWords, readDraft, statusOf } from '../src/model/proposals/index.ts'
-import type { DraftImage, ItemStatus, Proposal } from '../src/model/proposals/index.ts'
+import type { DraftImage, DraftVideo, ItemStatus, Proposal } from '../src/model/proposals/index.ts'
 import { escapeWords } from '../src/model/reading/blocksToMarkdown.ts'
 import { titleOf } from '../src/model/reading/boardToMarkdown.ts'
 import { utc } from '../src/model/reading/readingViews.ts'
@@ -27,6 +27,10 @@ import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFiles } from '../src/model/vaultNames.ts'
 import type { ProposalDraftAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, NEW_BOARD } from '../src/persistence/vaultApi.ts'
+import type { VideoUpload } from './agentInbox.ts'
+import { sendVideo, videoName } from './videoCapture.ts'
+import { detectVideoContainer, VIDEO_VAULT_MAX_BYTES, type VideoMime } from './videoMedia.ts'
+import { MAX_PROPOSAL_VIDEOS, proposalVideoHash } from './previewVideos.ts'
 import { listNames } from './files.ts'
 import { canonicalImageName, proposalChangesFingerprint, proposalImageHash } from './previewGate.ts'
 import type { PreviewImageResult } from '../src/render/protocol.ts'
@@ -46,6 +50,7 @@ export interface Proposer {
   run?: string
   remote?: boolean
   uploads?: ReadonlyMap<string, MacImage>
+  videoUploads?: ReadonlyMap<string, VideoUpload>
 }
 
 const notRunning = (folder: string) => new Refusal(`Yuriful is not running on ${path.basename(folder)}. Start it to propose changes.`)
@@ -153,9 +158,42 @@ export function readImages(changes: readonly unknown[], who: Proposer = {}): { g
   return { good, refused }
 }
 
+interface LocalVideo {
+  file: string
+  name: string
+  type: VideoMime
+  hash: string
+  stream(): fs.ReadStream
+}
+
+export async function readVideos(changes: readonly unknown[], who: Proposer = {}) {
+  const files = new Set(changes.flatMap(c => isObj(c) && c.kind === 'add-video' && typeof c.file === 'string' && c.file ? [c.file] : []))
+  if (files.size > MAX_PROPOSAL_VIDEOS) throw new Refusal('Preview up to 20 videos at a time.')
+  const videos: LocalVideo[] = []
+  for (const file of files) {
+    const upload = who.remote ? who.videoUploads?.get(file) : undefined
+    if (who.remote && !upload) throw new Refusal('Remote proposals require a video attached by the Mac client.')
+    const handle = upload?.handle ?? await fs.promises.open(file, 'r').catch(() => { throw new Refusal(file + ' could not be opened.') })
+    try {
+      const stat = await handle.stat()
+      if (!stat.isFile() || stat.size > VIDEO_VAULT_MAX_BYTES) throw new Refusal('Choose a video file up to 250 MB.')
+      const head = Buffer.alloc(64)
+      const { bytesRead } = await handle.read(head, 0, head.length, 0)
+      const type = detectVideoContainer(head.subarray(0, bytesRead))
+      if (!type || (upload && upload.type !== type)) throw new Refusal('Choose a valid MP4 or WebM video.')
+      const name = videoName(upload?.name ?? path.basename(file), type)
+      const stream = () => upload ? upload.handle.createReadStream({ start: 0, autoClose: false }) : fs.createReadStream(file)
+      const hash = await proposalVideoHash(handle.createReadStream({ start: 0, autoClose: false }), canonicalImageName(name, type))
+      videos.push({ file, name, type, hash, stream })
+    } finally { if (!upload) await handle.close() }
+  }
+  return videos
+}
+
 /** The changes checked against the board as saved, with `images` standing for the image files; throws every refusal as one. */
-function checkDraft(folder: string, doc: BoardDoc, changes: readonly unknown[], images: ReadonlyMap<string, DraftImage>): void {
-  const read = readDraft(changes, draftContextOf(folder, doc, images))
+function checkDraft(folder: string, doc: BoardDoc, changes: readonly unknown[], images: ReadonlyMap<string, DraftImage>, videos: LocalVideo[]): void {
+  const pending = new Map<string, DraftVideo>(videos.map(v => [v.file, { asset: 'not-stored-yet', posterAsset: 'pending-poster', width: 1, height: 1 }]))
+  const read = readDraft(changes, draftContextOf(folder, doc, images, pending))
   if (!read.ok) throw new Refusal(read.refusals.join('\n'))
 }
 
@@ -197,7 +235,19 @@ export async function previewProposal(folder: string, given: { board: string; ch
     const assets = good.map(({ file, name, bytes, info }) => ({
       file, name: name ?? path.basename(file), mimeType: info.type, dataBase64: bytes.toString('base64'),
     }))
-    const reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets }), 'application/json', who.agent)
+    const videos: Array<{ file: string; name: string; previewVideoId: string }> = []
+    let reply
+    try {
+      for (const video of await readVideos(changes, who)) {
+        const { json } = await sendVideo(running, video.stream(), video.type, video.name, who.agent ?? 'Agent', {})
+        if (!json.ok || typeof json.id !== 'string') throw new Refusal(String(json.detail ?? 'Could not stage the video.'))
+        videos.push({ file: video.file, name: video.name, previewVideoId: json.id })
+      }
+      reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets, videos }), 'application/json', who.agent)
+    } catch (e) {
+      await Promise.all(videos.map(v => ask(running, 'DELETE', `/api/preview/video/${encodeURIComponent(v.previewVideoId)}`, '', 'application/json', who.agent).catch(() => null)))
+      throw e
+    }
     const result = reply?.json
     if (!result?.ok && result?.error !== 'check-failed') throw new Refusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'))
     const picture = (value: unknown) => {
@@ -234,43 +284,62 @@ async function propose(folder: string, given: { board: string; reason: string; c
       ...good.map((g): [string, DraftImage] => [g.file, over.has(g.file) ? { refusal: over.get(g.file)! } : { asset: 'not-stored-yet', width: g.info.width, height: g.info.height }]),
       ...[...refused].map(([file, refusal]): [string, DraftImage] => [file, { refusal }]),
     ])
-  checkDraft(folder, board.doc, given.changes, standIns())
+  const videos = await readVideos(given.changes, who)
+  checkDraft(folder, board.doc, given.changes, standIns(), videos)
 
-  if (good.length) {
+  if (good.length || videos.length) {
     const hashes = new Map(good.map(g => [g.file, proposalImageHash(g.bytes, canonicalImageName(g.name ?? path.basename(g.file), g.info.type))]))
+    for (const video of videos) hashes.set(video.file, video.hash)
     await checkBeforeUpload(running, who.agent, proposalChangesFingerprint(given.changes, hashes), board.file)
   }
 
   // The largest goes first: if the server finds it too large, nothing has been stored, and the limit it names judges the rest.
   const stored = new Map<string, DraftImage>()
+  const uploaded = new Map<string, { asset: string }>()
+  const uploadedIds: string[] = []
   const ids = new Map(good.map((g) => [g.file, newId()]))
   const order = [...good].sort((a, b) => uploadBody(b, ids.get(b.file)!).length - uploadBody(a, ids.get(a.file)!).length)
-  for (const image of order) {
-    const id = ids.get(image.file)!
-    const body = uploadBody(image, id)
-    const answer = await ask(running, 'PUT', `/api/assets/${encodeURIComponent(id)}?board=${NEW_BOARD}&proposal=1`, body, 'application/octet-stream', who.agent)
-    if (answer === null) throw notRunning(folder)
-    if (answer.status === 413) {
-      const limit = typeof answer.json.limit === 'number' ? answer.json.limit : body.length - 1
-      const over = new Map(good.filter((g) => uploadBody(g, ids.get(g.file)!).length > limit).map((g) => [g.file, `${g.file} is larger than the ${bytesWords(limit)} an image can be.`]))
-      checkDraft(folder, board.doc, given.changes, standIns(over))
-      throw new Refusal(`${image.file} is larger than the ${bytesWords(limit)} an image can be.`)
+  try {
+    for (const image of order) {
+      const id = ids.get(image.file)!
+      const body = uploadBody(image, id)
+      const answer = await ask(running, 'PUT', `/api/assets/${encodeURIComponent(id)}?board=${NEW_BOARD}&proposal=1`, body, 'application/octet-stream', who.agent)
+      if (answer === null) throw notRunning(folder)
+      if (answer.status === 413) {
+        const limit = typeof answer.json.limit === 'number' ? answer.json.limit : body.length - 1
+        const over = new Map(good.filter((g) => uploadBody(g, ids.get(g.file)!).length > limit).map((g) => [g.file, `${g.file} is larger than the ${bytesWords(limit)} an image can be.`]))
+        checkDraft(folder, board.doc, given.changes, standIns(over), videos)
+        throw new Refusal(`${image.file} is larger than the ${bytesWords(limit)} an image can be.`)
+      }
+      if (answer.json.ok !== true) throw new Refusal(`${image.file} could not be stored: ${typeof answer.json.detail === 'string' ? answer.json.detail : `Yuriful answered ${answer.status}.`}`)
+      uploadedIds.push(id)
+      stored.set(image.file, { asset: id, width: image.info.width, height: image.info.height })
     }
-    if (answer.json.ok !== true) throw new Refusal(`${image.file} could not be stored: ${typeof answer.json.detail === 'string' ? answer.json.detail : `Yuriful answered ${answer.status}.`}`)
-    stored.set(image.file, { asset: id, width: image.info.width, height: image.info.height })
-  }
 
-  const draft = { reason: given.reason, changes: given.changes, ...(who.run !== undefined && { run: who.run }), ...(stored.size > 0 && { images: Object.fromEntries(stored) }) }
-  const answer = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/proposals${followUp ? `?followUp=${encodeURIComponent(board.id)}` : ''}`, JSON.stringify(draft), 'application/json', who.agent)
-  if (answer === null) throw notRunning(folder)
-  const json = answer.json as ProposalDraftAnswer
-  if (json.ok && json.proposal.items.some(i => i.outcome)) {
-    const rows = json.proposal.items.map(i => `- ${i.n} (${i.outcome ? 'applied' : 'pending'}): ${itemWords(i)}`)
-    return [`${followUp ? 'Follow-up' : 'Applied'} ${json.proposal.id} on ${board.file}`, ...rows, ''].join('\n')
+    for (const video of videos) {
+      const asset = newId()
+      const { json } = await sendVideo(running, video.stream(), video.type, video.name, who.agent ?? 'Agent', { asset })
+      if (!json.ok) throw new Refusal(String(json.detail ?? 'Could not upload the video.'))
+      uploadedIds.push(asset)
+      uploaded.set(video.file, { asset })
+    }
+    const draft = { ...(uploaded.size && { videos: Object.fromEntries(uploaded) }), reason: given.reason, changes: given.changes, ...(who.run !== undefined && { run: who.run }), ...(stored.size > 0 && { images: Object.fromEntries(stored) }) }
+    const answer = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/proposals${followUp ? `?followUp=${encodeURIComponent(board.id)}` : ''}`, JSON.stringify(draft), 'application/json', who.agent)
+    if (answer === null) throw notRunning(folder)
+    const json = answer.json as ProposalDraftAnswer
+    if (json.ok && json.proposal.items.some(i => i.outcome)) {
+      const rows = json.proposal.items.map(i => `- ${i.n} (${i.outcome ? 'applied' : 'pending'}): ${itemWords(i)}`)
+      return [`${followUp ? 'Follow-up' : 'Applied'} ${json.proposal.id} on ${board.file}`, ...rows, ''].join('\n')
+    }
+    if (json.ok) return proposedText(json.proposal, board)
+    if (json.error === 'invalid-draft') throw new Refusal(json.refusals.join('\n'))
+    throw new Refusal('detail' in json && typeof json.detail === 'string' ? json.detail : `Yuriful could not take the proposal: it answered ${answer.status}.`)
+  } catch (e) {
+    if (uploadedIds.length) {
+      await ask(running, 'POST', '/api/proposals/abort-uploads', JSON.stringify({ ids: uploadedIds }), 'application/json', who.agent).catch(() => null)
+    }
+    throw e
   }
-  if (json.ok) return proposedText(json.proposal, board)
-  if (json.error === 'invalid-draft') throw new Refusal(json.refusals.join('\n'))
-  throw new Refusal('detail' in json && typeof json.detail === 'string' ? json.detail : `Yuriful could not take the proposal: it answered ${answer.status}.`)
 }
 
 /**

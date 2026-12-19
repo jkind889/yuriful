@@ -144,7 +144,8 @@ export function rowBox(item: ProposalItem, row: PendingRow, scene: Pick<PendingS
     case 'style':
     case 'resize':
       return r.box
-    case 'add-image': {
+    case 'add-image':
+    case 'add-video': {
       const cap = r.caption
       return cap ? union(r.box, captionBox(cap)) : r.box
     }
@@ -255,6 +256,18 @@ export class PendingLayer {
       case 'add-image': {
         // `box` is the picture's own box (`captionImageBounds`); its caption is drawn below it.
         this.ghostImage(`${key}:img`, r.box, scene.imageSrc(r.record.assetId))
+        if (r.caption) this.ghostText(`${key}:cap`, captionBox(r.caption), r.caption)
+        return { x: r.box.left, y: r.box.top }
+      }
+      case 'add-video': {
+        this.ghostImage(`${key}:img`, r.box, r.record.posterAssetId ? scene.imageSrc(r.record.posterAssetId) : null)
+        const badge = this.part(`${key}:play`, () => {
+          const span = document.createElement('span')
+          span.className = 'pending-video-badge'
+          span.setAttribute('aria-hidden', 'true')
+          return span
+        })
+        this.place(badge, r.box)
         if (r.caption) this.ghostText(`${key}:cap`, captionBox(r.caption), r.caption)
         return { x: r.box.left, y: r.box.top }
       }

@@ -10,7 +10,7 @@ import type { BoardState } from '../ops.ts'
 import { STAND_IN_IMAGE, boxOf, oneLineHeight } from '../sizes.ts'
 import { isBlankTextDoc } from '../textDoc.ts'
 import { DOC_VERSION } from '../types.ts'
-import type { BoardDoc, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
+import type { BoardDoc, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, TextRecord, VideoRecord } from '../types.ts'
 import type { Point, Rect, Size } from '../viewport.ts'
 import { wiresWithout } from '../wires.ts'
 import { TURNED_FIT_TRIES, cornerFor, fitPicture, fitSideCaption, fitsTurned, isTurned, scaledText, turnedHeight, turnedWidth } from '../layoutFit.ts'
@@ -506,8 +506,16 @@ export class Scene {
     return null
   }
 
-  /** A new picture, with its caption under it (a new caption, as `Editor.editCaption` places one, laid out by T17). */
   addImage(rec: ImageRecord, caption: TextRecord | undefined, placedIn: string | undefined): string | null {
+    return this.addMedia(rec, caption, placedIn)
+  }
+
+  addVideo(rec: VideoRecord, caption: TextRecord | undefined, owner: string | undefined): void {
+    this.addMedia(rec, caption, owner)
+  }
+
+  /** A picture or video and its caption join the same frame and form a single tile (T17, Y3). */
+  private addMedia(rec: MediaRecord, caption: TextRecord | undefined, placedIn: string | undefined): string | null {
     if (this.taken(rec.id) || (caption && this.taken(caption.id))) return 'It is already on the board.'
     const draft = this.withOwner(copyJson(rec), undefined)
     const image = this.withOwner(draft, this.ownerFor(undefined, this.boxOf(draft), placedIn))
