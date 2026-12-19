@@ -98,17 +98,24 @@ async function sendProposal(vault: VaultProcess, body: ProposalDraftRequest): Pr
     headers: { Authorization: `Bearer ${running.token}` },
   })
   const vaultInfo = (await vaultRes.json()) as { vault: string }
-  const res = await fetch(`http://127.0.0.1:${running.port}/api/boards/${encodeURIComponent(BOARD_FILE)}/proposals`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${running.token}`,
-      [VAULT_HEADER]: vaultInfo.vault,
-      [AGENT_HEADER]: 'Codex',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  })
-  const ans = (await res.json()) as ProposalDraftAnswer
+  const headers = {
+    Authorization: `Bearer ${running.token}`,
+    [VAULT_HEADER]: vaultInfo.vault,
+    [AGENT_HEADER]: 'Codex',
+    'Content-Type': 'application/json',
+  }
+  const boardUrl = `http://127.0.0.1:${running.port}/api/boards/${encodeURIComponent(BOARD_FILE)}`
+  const submit = () => fetch(`${boardUrl}/proposals`, { method: 'POST', headers, body: JSON.stringify(body) })
+  let res = await submit()
+  let ans = (await res.json()) as ProposalDraftAnswer
+  if (res.status === 409 && !ans.ok && (ans as { error?: string }).error === 'no-pass') {
+    const look = await fetch(`${boardUrl}/preview-proposal`, { method: 'POST', headers, body: JSON.stringify({}) })
+    if (!look.ok) throw new Error(`POST preview-proposal (look) failed (${look.status}): ${await look.text()}`)
+    const preview = await fetch(`${boardUrl}/preview-proposal`, { method: 'POST', headers, body: JSON.stringify({ changes: body.changes }) })
+    if (!preview.ok) throw new Error(`POST preview-proposal (changes) failed (${preview.status}): ${await preview.text()}`)
+    res = await submit()
+    ans = (await res.json()) as ProposalDraftAnswer
+  }
   if (res.status !== 201 || !ans.ok) {
     throw new Error(`POST proposals failed (${res.status}): ${JSON.stringify(ans)}`)
   }
