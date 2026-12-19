@@ -309,4 +309,108 @@ it('cleans up uploaded images when submission fails for non-pass reasons (404 af
   const failedCreate = await tool('create_board', { title: 'Blocked', request: 'Try create', outline })
   expect(failedCreate.isError).toBe(true)
   expect(names()).toEqual(before)
+
+  // 3. Proposal with empty reason (400 bad-request) cleans up uploaded image + companion.
+  const id2 = newId()
+  const body2 = Buffer.concat([Buffer.from(JSON.stringify({ name: 'orphan.png', type: 'image/png', base: null, ids: [id2] }) + '\n'), bytes])
+  expect((await apiRequest(s, 'PUT', `/api/assets/${id2}?board=new&proposal=1`, body2, { [AGENT_HEADER]: 'A' })).status).toBe(200)
+  expect(names()).not.toEqual(before)
+  const emptyReason = await postDraft(s, renamed.file, { reason: '', changes: [{ kind: 'add-image', file }], images: { [file]: { asset: id2 } } }, { agent: 'A' })
+  expect(emptyReason.status).toBe(400)
+  expect(names()).toEqual(before)
+})
+
+it('refuses to mint a pass if the board mutates A -> B -> A while a preview render is in flight', async () => {
+  const renderer = stubPreviewRenderer()
+  let release!: () => void
+  const paused = new Promise<void>(resolve => { release = resolve })
+  let renderStarted!: () => void
+  const started = new Promise<void>(resolve => { renderStarted = resolve })
+  const baseRender = renderer.renderProposal.bind(renderer)
+  let count = 0
+  vi.spyOn(renderer, 'renderProposal').mockImplementation(async req => {
+    count++
+    if (count === 2) {
+      renderStarted()
+      await paused
+    }
+    return baseRender(req)
+  })
+  const { s, preview, submit } = await fixture({ previewRenderer: renderer })
+  expect((await preview()).status).toBe(200)
+  const inflight = preview(addition)
+  await started
+  const renamedB = await s.vault.rename(s.boardFile, 'Mid-render', s.boardId)
+  if (!renamedB.ok) throw Error('rename B failed')
+  const renamedA = await s.vault.rename(renamedB.file, s.boardDoc.title, s.boardId)
+  if (!renamedA.ok) throw Error('rename A failed')
+  release()
+  expect((await inflight).status).toBe(409)
+  expect((await submit()).json).toEqual(noProposalPass)
+})
+
+it('keeps pending picture upload receipt when another row applies directly, and applies measuredLayout on direct edits', async () => {
+  const renderer = stubPreviewRenderer()
+  const baseRender = renderer.renderProposal.bind(renderer)
+  vi.spyOn(renderer, 'renderProposal').mockImplementation(async req => {
+    const res = await baseRender(req)
+    if (res.ok && req.proposal) {
+      return {
+        ...res,
+        measuredLayout: {
+          before: { 'tx-front': { width: 160, height: 900 } },
+          byKey: {},
+        },
+      }
+    }
+    return res
+  })
+  const { s, tool } = await fixture({ previewRenderer: renderer })
+  const saved = await s.vault.createAgentBoard({
+    ...s.boardDoc,
+    title: 'DirectStudy',
+    frames: s.boardDoc.frames.map(f => f.id === 'f-notes' ? { ...f, layout: 'column' as const } : f),
+  }, 'A', 'Test', 'initial')
+  if (!saved.ok) throw Error(saved.error)
+  const board = saved.file
+  const row = (await s.vault.list()).boards.find(r => r.file === board)!
+  expect((await s.vault.setDirectEdits(board, row.id!, true)).ok).toBe(true)
+
+  // 1. Direct edit places a card below a wrapped text card using the pass's measuredLayout height.
+  const placeChanges = [{ kind: 'add-text', words: 'Below tall card', place: { below: 'tx-front' } }]
+  expect((await tool('preview_proposal', { board })).isError).toBe(false)
+  expect((await tool('preview_proposal', { board, changes: placeChanges })).isError).toBe(false)
+  const applied = await tool('propose_changes', { board, reason: 'Place below tall', changes: placeChanges })
+  expect(applied.isError, applied.text).toBe(false)
+  const loaded = await s.vault.proposalBoard(board)
+  expect('ok' in loaded).toBe(false)
+  if (!('ok' in loaded)) {
+    const added = loaded.doc.objects.find(o => o.type === 'text' && o.text === 'Below tall card')
+    expect(added?.top).toBe(320 + 900 + 24)
+  }
+
+  // 2. Mixed direct-edit + pending picture (blocked by linked note in column frame): rejecting the picture deletes its PNG & companion.
+  const file = path.join(s.dir, 'mixed.png')
+  fs.writeFileSync(file, makePng(40, 30))
+  const names = () => fs.readdirSync(path.join(s.dir, 'assets'))
+  const before = names()
+  const mixed = [
+    { kind: 'add-text', words: 'Applies directly', place: { in: 'f-sleeves' } },
+    { kind: 'add-image', file, place: { in: 'f-notes' } },
+  ]
+  expect((await tool('preview_proposal', { board })).isError).toBe(false)
+  const mixedPreview = await tool('preview_proposal', { board, changes: mixed })
+  expect(mixedPreview.isError, mixedPreview.text).toBe(false)
+  const mixedRes = await tool('propose_changes', { board, reason: 'Mixed direct and pending', changes: mixed })
+  expect(mixedRes.isError, mixedRes.text).toBe(false)
+  expect(mixedRes.text).toContain('applied')
+  expect(mixedRes.text).toContain('pending')
+  expect(names().length).toBeGreaterThan(before.length)
+
+  const list = await s.vault.proposals(board, 'pending')
+  expect(list.ok && list.proposals.length).toBe(1)
+  const pid = list.ok ? list.proposals[0]!.id : ''
+  const decided = await s.vault.decideProposal(board, pid, [{ n: 2, state: 'rejected' }])
+  expect(decided.ok).toBe(true)
+  expect(names()).toEqual(before)
 })

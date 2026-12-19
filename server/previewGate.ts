@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { imageFileName, imageNameOfFile } from '../src/model/vaultNames.ts'
+import type { MeasuredLayout } from '../src/render/protocol.ts'
 
 export const PASS_TTL_MS = 30 * 60_000
 
@@ -49,14 +50,15 @@ export type PreviewGate = ReturnType<typeof createPreviewGate>
 
 /** One instance per running vault. No draft content or picture bytes survive a render here. */
 export function createPreviewGate({ ttlMs = PASS_TTL_MS, now = Date.now } = {}) {
-  const entries = new Map<string, { until: number; boardId?: string }>()
+  const entries = new Map<string, { until: number; boardId?: string; layout?: MeasuredLayout }>()
+  const versions = new Map<string, number>()
   function current() {
     const time = now()
     for (const [key, entry] of entries) if (entry.until <= time) entries.delete(key)
     return time
   }
-  function record(boardId: string | undefined, ...parts: string[]) {
-    entries.set(JSON.stringify(parts), { until: current() + ttlMs, boardId })
+  function record(boardId: string | undefined, layout: MeasuredLayout | undefined, ...parts: string[]) {
+    entries.set(JSON.stringify(parts), { until: current() + ttlMs, boardId, layout })
   }
   function check(consume: boolean, ...parts: string[]) {
     current()
@@ -67,15 +69,22 @@ export function createPreviewGate({ ttlMs = PASS_TTL_MS, now = Date.now } = {}) 
   type Changes = [...Look, fingerprint: string]
   type Creation = [agent: string, fingerprint: string]
   return {
-    recordLook: (...key: Look) => record(key[1], 'look', ...key),
+    recordLook: (...key: Look) => record(key[1], undefined, 'look', ...key),
     hasLooked: (...key: Look) => check(false, 'look', ...key),
-    grantProposalPass: (...key: Changes) => record(key[1], 'proposal', ...key),
+    grantProposalPass: (agent: string, boardId: string, rev: string, fingerprint: string, layout?: MeasuredLayout) =>
+      record(boardId, layout, 'proposal', agent, boardId, rev, fingerprint),
     hasProposalPass: (...key: Changes) => check(false, 'proposal', ...key),
+    proposalPassLayout: (...key: Changes): MeasuredLayout | undefined => {
+      current()
+      return entries.get(JSON.stringify(['proposal', ...key]))?.layout
+    },
     consumeProposalPass: (...key: Changes) => check(true, 'proposal', ...key),
-    grantBoardPass: (...key: Creation) => record(undefined, 'board', ...key),
+    grantBoardPass: (...key: Creation) => record(undefined, undefined, 'board', ...key),
     hasBoardPass: (...key: Creation) => check(false, 'board', ...key),
     consumeBoardPass: (...key: Creation) => check(true, 'board', ...key),
+    boardVersion: (boardId: string) => versions.get(boardId) ?? 0,
     invalidateBoard(boardId: string) {
+      versions.set(boardId, (versions.get(boardId) ?? 0) + 1)
       for (const [key, entry] of entries) if (entry.boardId === boardId) entries.delete(key)
     },
   }

@@ -184,6 +184,55 @@ test('real hidden browser enforces look-first, preview_proposal overview + close
     } finally {
       await ctx2.close()
     }
+
+    // 6. Real-DOM direct-edit parity: on an agent board with Allow direct edits ON,
+    //    submitting `place: { below }` a narrow wrapped text card saves at the preview's Y coordinate (no overlap).
+    const directOutline = `## Free\n${anchorWords}`
+    const directStyle = { frames: [{ name: 'Free', freeform: true, cards: [{ width: 160, left: 20, top: 20 }] }] }
+    const directBoardPreview = await callTool(folder, 'preview_board', { outline: directOutline, style: directStyle }, agentA)
+    expect(directBoardPreview.isError, directBoardPreview.text).toBe(false)
+    const directCreated = await callTool(folder, 'create_board', {
+      title: 'Wrapped Direct',
+      request: 'Direct wrapped test',
+      outline: directOutline,
+      style: directStyle,
+    }, agentA)
+    expect(directCreated.isError, directCreated.text).toBe(false)
+    const directFile = path.join(folder, 'boards', 'Wrapped Direct.board.jsonl')
+    const directReadBefore = readBoardFile(fs.readFileSync(directFile, 'utf8'))
+    expect(directReadBefore.ok).toBe(true)
+    const directAnchorId = directReadBefore.ok ? directReadBefore.board.objects[0]!.id : ''
+    const directBoardId = directReadBefore.ok ? directReadBefore.meta.id : ''
+    const enableRes = await fetch(`${proc.url}/api/boards/${encodeURIComponent('Wrapped Direct.board.jsonl')}/direct-edits`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${running!.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: directBoardId, enabled: true }),
+    })
+    expect(enableRes.status).toBe(200)
+
+    expect((await callTool(folder, 'preview_proposal', { board: 'Wrapped Direct' }, agentA)).isError).toBe(false)
+    const directBelow = [{ kind: 'add-text', words: 'Direct below wrapped', place: { below: directAnchorId } }]
+    const directPreviewRes = await fetch(`${proc.url}/api/boards/${encodeURIComponent('Wrapped Direct.board.jsonl')}/preview-proposal`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${running!.token}`, 'Content-Type': 'application/json', 'X-Yuriful-Agent': 'AgentA' },
+      body: JSON.stringify({ changes: directBelow }),
+    })
+    const directPreviewJson = await directPreviewRes.json() as { ok: boolean; boxes: Array<{ id: string; top: number; bottom: number }> }
+    expect(directPreviewRes.status, JSON.stringify(directPreviewJson)).toBe(200)
+    const directPreviewAnchor = directPreviewJson.boxes.find(b => b.id === directAnchorId)!
+    const directPreviewAdded = directPreviewJson.boxes.find(b => b.id !== directAnchorId && b.top >= directPreviewAnchor.bottom)!
+    expect(directPreviewAnchor.bottom).toBeGreaterThan(250)
+
+    const directSubmitted = await callTool(folder, 'propose_changes', {
+      board: 'Wrapped Direct', reason: 'Direct below wrapped card', changes: directBelow,
+    }, agentA)
+    expect(directSubmitted.isError, directSubmitted.text).toBe(false)
+    expect(directSubmitted.text).toContain('applied')
+    const directReadAfter = readBoardFile(fs.readFileSync(directFile, 'utf8'))
+    expect(directReadAfter.ok).toBe(true)
+    const directSavedAdded = directReadAfter.ok ? directReadAfter.board.objects.find(o => o.id !== directAnchorId) : undefined
+    expect(directSavedAdded?.top).toBeDefined()
+    expect(Math.abs(directSavedAdded!.top - directPreviewAdded.top)).toBeLessThan(2)
   } finally {
     await proc.stop().catch(() => proc.kill())
     cache.release()

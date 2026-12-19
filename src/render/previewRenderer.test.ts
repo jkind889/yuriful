@@ -306,6 +306,21 @@ describe('proposal previews', () => {
     const one = ctx.roundRect.mock.calls[0]!
     const two = ctx.roundRect.mock.calls[1]!
     expect(two[0]).toBeGreaterThanOrEqual(one[0] + one[2])
+
+    // Extreme right edge on a thin wide overview still separates coincident badges (shifts left).
+    ctx.roundRect.mockClear()
+    const wide = await createPreviewBridge().renderProposal({
+      ...proposal(board({ frames: [], objects: [] })),
+      maxSide: 1600,
+      highlights: [
+        { n: 1, ids: [], rects: [{ left: 0, top: 0, right: 20, bottom: 20 }, { left: 30000, top: 0, right: 30020, bottom: 20 }] },
+        { n: 2, ids: [], rects: [{ left: 30000, top: 0, right: 30020, bottom: 20 }] },
+      ],
+    })
+    expect(wide.ok).toBe(true)
+    const rightOne = ctx.roundRect.mock.calls[1]!
+    const rightTwo = ctx.roundRect.mock.calls[2]!
+    expect(rightTwo[0] + rightTwo[2]).toBeLessThanOrEqual(rightOne[0])
   })
 
   it('tolerates a missing saved vault image during look-first while still failing on a bad draft image', async () => {

@@ -18,9 +18,11 @@ import { boxOf, STAND_IN_IMAGE } from '../model/sizes.ts'
 import type { BoardDoc, TextRecord } from '../model/types.ts'
 import type { Rect, Size } from '../model/viewport.ts'
 import { pictureRegion, type RegionItem } from '../persistence/liveClient.ts'
-import type {
-  MeasuredBox, PreviewAssetPayload, PreviewImageResult, ProposalHighlight, RenderDraftRequest, RenderDraftResult,
-  RenderProposalRequest, RenderProposalResult, RenderTargetRequest, RenderTargetResult, YurifulPreviewBridge,
+import {
+  textMeasureKey,
+  type MeasuredBox, type MeasuredLayout, type PreviewAssetPayload, type PreviewImageResult, type ProposalHighlight,
+  type RenderDraftRequest, type RenderDraftResult, type RenderProposalRequest, type RenderProposalResult,
+  type RenderTargetRequest, type RenderTargetResult, type YurifulPreviewBridge,
 } from './protocol.ts'
 
 function bytes(base64: string) {
@@ -107,18 +109,26 @@ function measureObjects(
 function resolveProposal(
   doc: BoardDoc, proposal: Proposal, noteWords: Record<string, string> | undefined,
   images: ReadonlyMap<string, PictureSource>,
-): { ok: true; doc: BoardDoc; highlights: ProposalHighlight[] } | { ok: false; refusals: string[] } {
+): { ok: true; doc: BoardDoc; highlights: ProposalHighlight[]; measuredLayout: MeasuredLayout } | { ok: false; refusals: string[] } {
   const arranged = new Set(doc.frames.filter(f => arrangedLayout(f.layout)).map(f => f.id))
   const host = bitmapCardHost()
   const measurer = new DomCardMeasurer()
-  function measure(rec: TextRecord) {
-    const { body, size } = layoutBitmapCard(host, inArrangedFrame(rec, arranged), measurer)
+  const before: Record<string, { width: number; height: number }> = Object.create(null)
+  const byKey: Record<string, { width: number; height: number }> = Object.create(null)
+  function measure(rec: TextRecord & { inLayout?: boolean }) {
+    const input = rec.inLayout !== undefined ? rec : inArrangedFrame(rec, arranged)
+    const { body, size } = layoutBitmapCard(host, input, measurer)
     body.remove()
+    byKey[textMeasureKey(input)] = size
     return size
   }
   try {
     const sizer = { textHeight: (rec: TextRecord) => measure(rec).height, looseWidth: (rec: TextRecord) => measure(rec).width }
-    const objects = measureObjects(doc, images, measure)
+    const objects = measureObjects(doc, images, rec => {
+      const size = measure(rec)
+      before[rec.id] = size
+      return size
+    })
     const beforeScene = new Scene({ ...doc, objects }, sizer)
     beforeScene.settle(true)
     const settledBefore: BoardDoc = { ...doc, ...beforeScene.state(doc) }
@@ -132,7 +142,7 @@ function resolveProposal(
     const afterScene = new Scene(afterDoc, sizer)
     afterScene.settle(true)
     const highlights = resolved.resolved.map(row => highlight(row, beforeScene, afterScene))
-    return { ok: true, doc: afterDoc, highlights }
+    return { ok: true, doc: afterDoc, highlights, measuredLayout: { before, byKey } }
   } finally {
     host.remove()
   }
@@ -262,18 +272,28 @@ function drawChanges(canvas: HTMLCanvasElement, region: Rect, badges: Badge[], o
     const maxLeft = canvas.width / scale - width - 2
     const maxTop = canvas.height / scale - 28 - 2
     // Offset coincident badges so an earlier change number is never hidden under a later one.
-    for (let guard = 0; guard < placed.length; guard++) {
-      const l = left * scale
-      const t = top * scale
-      const r = (left + width) * scale
-      const b = (top + 28) * scale
-      const hit = placed.find(p => l < p.right + 2 && r > p.left - 2 && t < p.bottom + 2 && b > p.top - 2)
+    const overlaps = (l: number, t: number) => {
+      const lx = l * scale, ty = t * scale, rx = (l + width) * scale, by = (t + 28) * scale
+      return placed.find(p => lx < p.right + 2 && rx > p.left - 2 && ty < p.bottom + 2 && by > p.top - 2)
+    }
+    let dir: 'right' | 'left' = 'right'
+    for (let guard = 0; guard <= placed.length; guard++) {
+      const hit = overlaps(left, top)
       if (!hit) break
       const rightSlot = Math.round(hit.right / scale + 4)
+      const leftSlot = Math.round(hit.left / scale - width - 4)
       const downSlot = Math.round(hit.bottom / scale + 4)
-      if (rightSlot <= maxLeft) left = rightSlot
-      else if (downSlot <= maxTop) top = downSlot
-      else break
+      if (dir === 'right' && rightSlot <= maxLeft) {
+        left = rightSlot
+      } else if (leftSlot >= 2) {
+        dir = 'left'
+        left = leftSlot
+      } else if (downSlot <= maxTop) {
+        dir = 'right'
+        top = downSlot
+      } else {
+        break
+      }
     }
     placed.push({ left: left * scale, top: top * scale, right: (left + width) * scale, bottom: (top + 28) * scale })
     ctx.save()
@@ -331,6 +351,7 @@ async function paint(
   const { proposal, noteWords, tolerateMissing } = options
   let activeDoc = doc
   let highlights = options.highlights ?? []
+  let measuredLayout: MeasuredLayout | undefined
   const images = new Map<string, PictureSource>()
   try {
     // Older boards can lack original dimensions. Decode every such asset up front so
@@ -348,6 +369,7 @@ async function paint(
       if (!resolved.ok) return { ok: false as const, refusals: resolved.refusals }
       activeDoc = resolved.doc
       highlights = resolved.highlights
+      measuredLayout = resolved.measuredLayout
     }
     const scene = layout(activeDoc, images)
     let region = targetRegion(targetName, scene.board, scene.boxes)
@@ -389,7 +411,7 @@ async function paint(
       return { ...picture, size }
     }
     const picture = await draw(overview, changed && pad(changed, 12))
-    return { ok: true as const, ...picture, measured: boxes, close: close && await draw(close) }
+    return { ok: true as const, ...picture, measured: boxes, measuredLayout, close: close && await draw(close) }
   } finally {
     for (const src of images.values()) if ('sourceWidth' in src && 'close' in src.image) src.image.close()
   }
@@ -447,7 +469,12 @@ async function renderProposal(request: RenderProposalRequest): Promise<RenderPro
       })
     if (!picture.ok) return { ok: false, error: 'invalid-draft', refusals: picture.refusals }
     const overview = await png(picture)
-    return { ok: true, overview, ...(picture.close && { close: await png(picture.close) }), boxes: picture.measured }
+    return {
+      ok: true, overview,
+      ...(picture.close && { close: await png(picture.close) }),
+      boxes: picture.measured,
+      ...(picture.measuredLayout && { measuredLayout: picture.measuredLayout }),
+    }
   })
 }
 

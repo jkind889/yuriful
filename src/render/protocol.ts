@@ -1,5 +1,5 @@
 import type { Proposal } from '../model/proposals/types.ts'
-import type { BoardDoc } from '../model/types.ts'
+import type { BoardDoc, TextRecord } from '../model/types.ts'
 import type { LiveLegendEntry } from '../persistence/vaultApi.ts'
 
 /**
@@ -109,12 +109,32 @@ export interface RenderProposalRequest {
   maxSide?: number
 }
 
+/** Real-DOM text measurements captured during a Chromium proposal preview for direct-edit parity. */
+export interface MeasuredLayout {
+  before: Record<string, { width: number; height: number }>
+  byKey: Record<string, { width: number; height: number }>
+}
+
+/** Stable key matching a text card's measurable layout properties across preview and direct-apply. */
+export function textMeasureKey(rec: Pick<
+  TextRecord,
+  'text' | 'blocks' | 'spans' | 'headings' | 'width' | 'fontSize' | 'font' | 'align' | 'minHeight' | 'height' | 'surface' | 'captionBackground'
+> & { inLayout?: boolean }): string {
+  return JSON.stringify([
+    rec.text, rec.blocks ?? null, rec.spans ?? null, rec.headings ?? null,
+    rec.width, rec.fontSize, rec.font ?? null, rec.align ?? null,
+    rec.minHeight ?? null, rec.height ?? null, rec.surface ?? null,
+    rec.captionBackground ?? null, rec.inLayout === true,
+  ])
+}
+
 export type RenderProposalResult =
   | {
       ok: true
       overview: PreviewImageResult
       close?: PreviewImageResult
       boxes: MeasuredBox[]
+      measuredLayout?: MeasuredLayout
     }
   | { ok: false; error: string; refusals?: string[] }
 

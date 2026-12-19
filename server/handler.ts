@@ -1047,6 +1047,7 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
       }
     }
   }
+  const boardVer = gate?.boardVersion(board.id)
   const result = await renderer.renderProposal({
     doc, assets, assetUrls, fontIds: [...fontIds], highlights: [],
     ...(proposal && { proposal }),
@@ -1056,13 +1057,16 @@ async function previewProposalRoute(vault: Vault, req: IncomingMessage, res: Ser
     if (result.refusals) return send(res, 422, { ok: false, error: 'invalid-draft', refusals: result.refusals })
     return send(res, previewUnavailable(result.error) ? 503 : 422, { ok: false, detail: result.error })
   }
+  if (gate && gate.boardVersion(board.id) !== boardVer) {
+    return send(res, 409, { ok: false, error: 'conflict', detail: 'The board changed while drawing the preview. Look at the board again.' })
+  }
   const base = { ok: true, boardFile: file, rev: board.rev, overview: result.overview }
   if (!changes.length) {
     gate?.recordLook(agent, board.id, board.rev)
     return send(res, 200, { ...base, mode: 'look' })
   }
   if (!result.close) return send(res, 422, { ok: false, detail: 'Yuriful could not draw the close view.' })
-  gate?.grantProposalPass(agent, board.id, board.rev, proposalChangesFingerprint(changes, hashes))
+  gate?.grantProposalPass(agent, board.id, board.rev, proposalChangesFingerprint(changes, hashes), result.measuredLayout)
   send(res, 200, { ...base, mode: 'changes', close: result.close, boxes: result.boxes })
 }
 
@@ -1116,9 +1120,20 @@ async function proposalRoute(
     body = undefined
   }
   if (parts.length === 3) {
-    const draft = readDraftBody(body)
-    if (typeof draft === 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: draft })
     const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
+    const draft = readDraftBody(body)
+    if (typeof draft === 'string') {
+      if (gate && body && typeof body === 'object' && !Array.isArray(body) && 'images' in body && body.images && typeof body.images === 'object' && !Array.isArray(body.images)) {
+        const uploaded = new Map<string, DraftImage>()
+        for (const [k, v] of Object.entries(body.images as Record<string, unknown>)) {
+          if (v && typeof v === 'object' && 'asset' in v && typeof v.asset === 'string') {
+            uploaded.set(k, { asset: v.asset, width: 1, height: 1 })
+          }
+        }
+        await vault.settleDraftUploads(agent, uploaded, 'rejected')
+      }
+      return send(res, 400, { ok: false, error: 'bad-request', detail: draft })
+    }
     const follow = url.searchParams.get('followUp')
     const isBusy = (boardId: string) => live?.hasBusyBoard(name, boardId) ?? false
     const images = new Map<string, DraftImage>()
@@ -1126,14 +1141,36 @@ async function proposalRoute(
       if (change?.kind !== 'add-image' || typeof change.file !== 'string' || !draft.images || !Object.hasOwn(draft.images, change.file)) continue
       images.set(change.file, draft.images[change.file]!)
     }
+    const passLayout = gate && ((boardId: string, rev: string) => {
+      const hashes = uploadedHashes(vault.folder, images, true)
+      return hashes !== null ? gate.proposalPassLayout(agent, boardId, rev, proposalChangesFingerprint(draft.changes, hashes)) : undefined
+    })
     const consume = gate && ((boardId: string, rev: string) => {
       const hashes = uploadedHashes(vault.folder, images, true)
       return hashes !== null && gate.consumeProposalPass(agent, boardId, rev, proposalChangesFingerprint(draft.changes, hashes))
     })
     const { changedBoard, ...proposed } = follow
-      ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy, consume)
-      : await vault.propose(name, draft, agent, undefined, isBusy, consume)
-    if (gate) await vault.settleDraftUploads(agent, images, !proposed.ok ? 'rejected' : changedBoard ? 'accepted' : 'pending')
+      ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy, consume, passLayout)
+      : await vault.propose(name, draft, agent, undefined, isBusy, consume, passLayout)
+    if (gate && images.size) {
+      if (!proposed.ok) {
+        await vault.settleDraftUploads(agent, images, 'rejected')
+      } else {
+        const byAsset = new Map<string, string>()
+        for (const item of proposed.proposal.items) {
+          if (item.kind === 'add-image') byAsset.set(item.asset, item.outcome?.state ?? 'pending')
+        }
+        const accepted = new Map<string, DraftImage>()
+        const pending = new Map<string, DraftImage>()
+        for (const [file, img] of images) {
+          if (!('asset' in img)) continue
+          if (byAsset.get(img.asset) === 'accepted') accepted.set(file, img)
+          else pending.set(file, img)
+        }
+        if (accepted.size) await vault.settleDraftUploads(agent, accepted, 'accepted')
+        if (pending.size) await vault.settleDraftUploads(agent, pending, 'pending')
+      }
+    }
     if (changedBoard) live?.broadcastBoard({ type: 'board-changed', ...changedBoard, agent })
     if (proposed.ok) proposalsChanged(live, name)
     return answer(proposed, 201)

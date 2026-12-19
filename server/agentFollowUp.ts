@@ -10,7 +10,9 @@ import { Scene } from '../src/model/proposals/scene.ts'
 import { acceptRows, withDependencies } from '../src/model/proposals/index.ts'
 import type { Proposal, ProposalItem } from '../src/model/proposals/index.ts'
 import { oneLineHeight } from '../src/model/sizes.ts'
-import type { BoardDoc } from '../src/model/types.ts'
+import type { BoardDoc, TextRecord } from '../src/model/types.ts'
+import type { Sizer } from '../src/model/proposals/placement.ts'
+import { textMeasureKey, type MeasuredLayout } from '../src/render/protocol.ts'
 import type { HistoryLine } from '../src/persistence/vaultApi.ts'
 import { decideOutcomes, draftContextOf } from './proposals.ts'
 import { docOf } from './readingFolder.ts'
@@ -61,7 +63,7 @@ function completeHistory(origin: BoardOrigin, history: HistoryLine[], rev: strin
   return last === rev
 }
 
-export function directChanges(folder: string, doc: BoardDoc, origin: BoardOrigin, history: HistoryLine[], proposal: Proposal, touched: Set<string>, options?: { allowAllCards?: boolean }) {
+export function directChanges(folder: string, doc: BoardDoc, origin: BoardOrigin, history: HistoryLine[], proposal: Proposal, touched: Set<string>, options?: { allowAllCards?: boolean; layout?: MeasuredLayout }) {
   if (options?.allowAllCards) touched = new Set()
   else if (!completeHistory(origin, history, proposal.base)) return null
   // A file-backed note may have been edited outside Yuriful. Never write it on an agent's behalf.
@@ -72,9 +74,38 @@ export function directChanges(folder: string, doc: BoardDoc, origin: BoardOrigin
   for (const o of doc.objects) if (o.frameId && touched.has(o.id)) protectedFrames.add(o.frameId)
   const protectedLayouts = new Set(doc.frames.filter(f => protectedFrames.has(f.id) && arrangedLayout(f.layout)).map(f => f.id))
   const { noteWords } = draftContextOf(folder, doc, new Map())
-  const apply = (items: ProposalItem[]) => acceptRows(doc, proposal, items.map(i => i.n), {
-    textHeight: rec => rec.drawnHeight ?? oneLineHeight(rec),
-  }, newId, noteWords)
+  const layout = options?.layout
+  const arranged = new Set(doc.frames.filter(f => arrangedLayout(f.layout)).map(f => f.id))
+  const lookup = (rec: TextRecord & { inLayout?: boolean }) => {
+    if (!layout) return undefined
+    const input = rec.inLayout !== undefined ? rec : (rec.frameId && arranged.has(rec.frameId) ? { ...rec, inLayout: true } : rec)
+    return layout.byKey[textMeasureKey(input)] ?? layout.before[rec.id]
+  }
+  const sizer: Sizer = {
+    textHeight: rec => lookup(rec)?.height ?? rec.drawnHeight ?? oneLineHeight(rec),
+    ...(layout && { looseWidth: rec => lookup(rec)?.width ?? rec.width }),
+  }
+  const measuredDoc: BoardDoc = layout ? {
+    ...doc,
+    objects: doc.objects.map(o => {
+      if (o.type !== 'text' || o.height !== undefined) return o
+      const size = layout.before[o.id]
+      return size ? { ...o, width: size.width, drawnHeight: size.height } : o
+    }),
+  } : doc
+  const origById = new Map(doc.objects.map(o => [o.id, o]))
+  const baseById = new Map(measuredDoc.objects.map(o => [o.id, o]))
+  const apply = (items: ProposalItem[]) => {
+    const res = acceptRows(measuredDoc, proposal, items.map(i => i.n), sizer, newId, noteWords)
+    if (!layout) return res
+    return {
+      ...res,
+      board: {
+        ...res.board,
+        objects: res.board.objects.map(o => valuesEqual(o, baseById.get(o.id)) ? (origById.get(o.id) ?? o) : o),
+      },
+    }
+  }
   const eligible: ProposalItem[] = []
   const blocked = new Set<number>()
   for (const item of proposal.items) {

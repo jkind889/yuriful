@@ -59,6 +59,7 @@ import { followWikiLinks, frameRenames, noteRename } from '../src/model/wikiInde
 import type { WikiRename } from '../src/model/wikiLinks.ts'
 import { companionPath, ensureCompanion, proposalCompanion } from './imageCompanion.ts'
 import type { DraftImage, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
+import type { MeasuredLayout } from '../src/render/protocol.ts'
 import { noBoardPass, noProposalPass, PASS_TTL_MS } from './previewGate.ts'
 import { rememberUpload, settleUploads } from './rejectedImages.ts'
 import { imageInfo } from './imageInfo.ts'
@@ -239,6 +240,7 @@ type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRe
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
 type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean }
 type ConsumeProposalPass = (boardId: string, rev: string) => boolean
+type ProposalPassLayout = (boardId: string, rev: string) => MeasuredLayout | undefined
 type DraftResult = (ProposalDraftAnswer | typeof noProposalPass) & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
 type RenameResult = Exclude<ActionAnswer, { ok: true }> | { ok: true; file: string; changed: false }
   | { ok: true; file: string; changed: true; boardId: string; base: string; rev: string; title: string }
@@ -962,13 +964,13 @@ export class Vault {
     })
   }
 
-  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean, isBusy: (id: string) => boolean = isOpen, consumePass?: ConsumeProposalPass): Promise<DraftResult> {
-    return this.tryDirect(file, id, draft, agent, isBusy, isOpen, consumePass)
+  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean, isBusy: (id: string) => boolean = isOpen, consumePass?: ConsumeProposalPass, passLayout?: ProposalPassLayout): Promise<DraftResult> {
+    return this.tryDirect(file, id, draft, agent, isBusy, isOpen, consumePass, passLayout)
   }
 
   /** Check permission and write in the same per-board queue as a tab save. Only follow-ups
    * supply isOpen, allowing the original closed-board ownership rules when the toggle is off. */
-  private tryDirect(file: string, id: string, draft: ProposalDraftRequest, agent: string, isBusy: (id: string) => boolean, isOpen?: () => boolean, consumePass?: ConsumeProposalPass): Promise<DraftResult> {
+  private tryDirect(file: string, id: string, draft: ProposalDraftRequest, agent: string, isBusy: (id: string) => boolean, isOpen?: () => boolean, consumePass?: ConsumeProposalPass, passLayout?: ProposalPassLayout): Promise<DraftResult> {
     const slot = this.slot(file)
     return this.serial(slot, async (): Promise<DraftResult> => {
       const pending = () => this.pendingProposal(slot.file, draft, agent, undefined, consumePass)
@@ -988,7 +990,8 @@ export class Vault {
       try {
         const touched = new Set<string>()
         const history = allowAllCards ? [] : readHistory(this.folder, this.device, file, touched)
-        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal, touched, { allowAllCards })
+        const layout = passLayout?.(meta.id, cur.rev)
+        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal, touched, { allowAllCards, layout })
       } catch {
         // A missing or damaged history grants no direct editing rights.
         return pending()
@@ -1016,10 +1019,10 @@ export class Vault {
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
-  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, isBusy: (id: string) => boolean = () => false, consumePass?: ConsumeProposalPass): Promise<DraftResult> {
+  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, isBusy: (id: string) => boolean = () => false, consumePass?: ConsumeProposalPass, passLayout?: ProposalPassLayout): Promise<DraftResult> {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
-    if (!inbox && board.agentCreated && this.isDirectEditsEnabled(board.id)) return this.tryDirect(file, board.id, draft, agent, isBusy, undefined, consumePass)
+    if (!inbox && board.agentCreated && this.isDirectEditsEnabled(board.id)) return this.tryDirect(file, board.id, draft, agent, isBusy, undefined, consumePass, passLayout)
     if (!consumePass) return this.pendingProposal(file, draft, agent, inbox, undefined, board)
     const slot = this.slot(file)
     return this.serial(slot, () => this.pendingProposal(slot.file, draft, agent, inbox, consumePass))
