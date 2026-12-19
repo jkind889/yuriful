@@ -1073,7 +1073,7 @@ export class Editor {
         try {
           await this.importedFonts?.restore(loaded.doc.objects)
         } catch {
-          if (!this.disposed) this.notify('error', 'Some fonts are unavailable. Import the original files to restore them.')
+          if (!this.disposed) this.notify('error', 'Some fonts are unavailable. Import missing fonts or restore damaged files from a backup.')
         }
         for (const rec of loaded.doc.objects) {
           if (rec.type !== 'video') continue

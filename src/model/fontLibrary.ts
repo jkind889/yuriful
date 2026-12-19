@@ -1,4 +1,4 @@
-import type { BlockNode, ObjectRecord } from './types.ts'
+import type { BlockNode, ObjectRecord, TextRecord } from './types.ts'
 
 export type LibraryFont = { id: `font-${string}`; name: string }
 
@@ -58,6 +58,11 @@ export function fontFormat(bytes: Uint8Array): 'ttf' | 'otf' {
 
 export function referencedFontIds(objects: readonly ObjectRecord[]): Set<LibraryFont['id']> {
   const ids = new Set<LibraryFont['id']>()
+  for (const card of objects) if (card.type === 'text') collectTextFonts(ids, card)
+  return ids
+}
+
+export function collectTextFonts(ids: Set<LibraryFont['id']>, card: Pick<TextRecord, 'font' | 'spans' | 'blocks'>) {
   function add(font: unknown) {
     if (isLibraryFontId(font)) ids.add(font)
   }
@@ -68,11 +73,7 @@ export function referencedFontIds(objects: readonly ObjectRecord[]): Set<Library
       if ('items' in block) for (const item of block.items) walk(item.blocks)
     }
   }
-  for (const card of objects) {
-    if (card.type !== 'text') continue
-    add(card.font)
-    for (const span of card.spans ?? []) add(span.font)
-    if (card.blocks) walk(card.blocks)
-  }
-  return ids
+  add(card.font)
+  for (const span of card.spans ?? []) add(span.font)
+  if (card.blocks) walk(card.blocks)
 }

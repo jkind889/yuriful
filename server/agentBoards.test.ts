@@ -261,6 +261,16 @@ it('applies optional frame spacing, stacked frames, wire edges and card type ove
   expect(doc.wires?.[0]).toMatchObject({ fromEdge: 'bottom', toEdge: 'top' })
 })
 
+it('checks imported fonts in outline text before previewing or reading pictures', async () => {
+  const server = await startProposalServer()
+  running.push(server)
+  const outline = '## Matte\nOne <span data-font="font-' + 'a'.repeat(64) + '">two</span> three.'
+  const proof = await callTool(server.dir, 'preview_board', { outline })
+  expect(proof.text).toContain('font is missing')
+  const creation = await createAgentBoard(server.dir, { ...given, outline: outline + '\n\n![Still](missing.png)' }, who)
+  expect(creation).toMatchObject({ ok: false, sentence: expect.stringContaining('font is missing') })
+})
+
 it('refuses invalid styles before reading a file and at the vault boundary', async () => {
   const outline = '## Matte\n![missing](missing.png)'
   for (const style of [
@@ -268,6 +278,7 @@ it('refuses invalid styles before reading a file and at the vault boundary', asy
     { frames: [{ name: 'Unknown' }] }, { frames: [{ name: 'Matte' }, { name: 'Matte' }] },
     { frames: [{ name: 'Matte', freeform: true, cards: [{ left: 0 }] }] },
     { frames: [{ name: 'Matte', cards: [{ left: 0 }] }] },
+    { frames: [{ name: 'Matte', cards: [{ background: '#ffeedd' }] }] },
   ]) {
     const result = await callTool('.', 'preview_board', { outline, style })
     expect(result.isError).toBe(true)

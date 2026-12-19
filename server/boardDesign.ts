@@ -1,4 +1,4 @@
-import { LIBRARY_FONT_PATTERN } from '../src/model/fontLibrary.ts'
+import { collectTextFonts, LIBRARY_FONT_PATTERN } from '../src/model/fontLibrary.ts'
 import { z } from 'zod'
 import { DEFAULT_BOARD_STYLE } from '../src/model/appearance.ts'
 import type { OutlineFrame } from '../src/model/agentOutline.ts'
@@ -61,7 +61,11 @@ export function boardDesign(raw: unknown, outline: OutlineFrame[]) {
       throw Error(`Check the card count in “${f.name}”. It has ${section.cards.length} cards including pictures. Captions go with their pictures.`)
     }
     for (const [index, c] of cards.entries()) {
-      if (c.surface && section.cards[index]?.kind === 'image') throw Error('Use background to style a caption. Surface is for text cards.')
+      const target = section.cards[index]!
+      if (target.kind === 'image') {
+        if (c.surface) throw Error('Use background to style a caption. Surface is for text cards.')
+        if (c.background && !target.caption) throw Error(`Card ${index + 1} in “${f.name}” needs a caption to use a background.`)
+      }
       if (c.surface === 'card' && c.background === 'transparent') throw Error('Use bare text for a transparent background.')
       if (f.freeform) {
         if (c.left === undefined || c.top === undefined || c.width === undefined) throw Error(`Give each freeform card in “${f.name}” a left, top and width.`)
@@ -78,6 +82,9 @@ export function boardDesign(raw: unknown, outline: OutlineFrame[]) {
     patternColor: patternColor?.toLowerCase() ?? DEFAULT_BOARD_STYLE.patternColor,
   } } : undefined
   const fonts = new Set<`font-${string}`>()
+  for (const section of outline) {
+    for (const card of section.cards) if (card.kind === 'text') collectTextFonts(fonts, card.content)
+  }
   const allCards = base.frames?.flatMap(frame => frame.cards ?? []) ?? []
   for (const { font } of [base, ...allCards]) if (isLibraryFont(font)) fonts.add(font)
   const custom = fonts.size > 0 || allCards.some(c => c.background || c.surface) || base.frames?.some(f => f.fill)
