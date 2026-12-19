@@ -712,7 +712,6 @@ export class Editor {
   private externalSync: Promise<void> | null = null
   private pendingExternal: LiveBoardMessage | null = null
   private deferredExternal: LiveBoardMessage | null = null
-  private readonly agentRevEdges = new Map<string, string>()
   private directEditsVersion = 0
   private jumpReturn: Viewport | null = null
   private destinationScene: Scene | null = null
@@ -6599,28 +6598,12 @@ export class Editor {
       (field instanceof HTMLInputElement && field.hasAttribute(SETTLE_ON_LEAVE))
   }
 
-  private recordAgentRevEdge(base: string, rev: string): void {
-    this.agentRevEdges.delete(base)
-    this.agentRevEdges.set(base, rev)
-    if (this.agentRevEdges.size > 64) {
-      const oldest = this.agentRevEdges.keys().next().value
-      if (oldest !== undefined) this.agentRevEdges.delete(oldest)
-    }
-  }
-
-  /** True when `targetRev` is reachable from this tab's current revision via recorded agent updates only. */
-  private isAgentChainReachable(targetRev: string, base?: string): boolean {
+  /** True when `message` directly advances this tab's current revision without skipping any intermediate write. */
+  private matchesCurrentBase(targetRev: string, base?: string): boolean {
     const start = this.store.currentRev?.()
     if (start === undefined) return true
     if (start === null || start === targetRev) return false
-    if (base === undefined) return true
-    if (base === start) return true
-    let cur: string | undefined = start
-    for (let hops = 0; hops < 64 && cur !== undefined; hops++) {
-      cur = this.agentRevEdges.get(cur)
-      if (cur === targetRev) return true
-    }
-    return false
+    return base === undefined || base === start
   }
 
   private flushDeferredExternal(): void {
@@ -6640,7 +6623,6 @@ export class Editor {
       }
       return
     }
-    if (message.base) this.recordAgentRevEdge(message.base, message.rev)
     this.deferredExternal = null
     this.pendingExternal = message
     if (!this.externalSync) this.externalSync = this.syncExternalBoards()
@@ -6669,22 +6651,46 @@ export class Editor {
     if (!current()) {
       // Retain the update when the tab is only transiently busy (e.g. title focused, drag/crop) so
       // cancelling or blurring without saving still adopts the live revision instead of leaving a stale base.
-      if (!this.autosaver.hasUnsavedChanges && !this.notes?.hasLocalChanges() && this.isAgentChainReachable(message.rev, message.base)) {
+      if (!this.autosaver.hasUnsavedChanges && !this.notes?.hasLocalChanges() && this.matchesCurrentBase(message.rev, message.base)) {
         this.deferredExternal = message
       }
       return
     }
-    if (!this.isAgentChainReachable(message.rev, message.base)) return
+    if (!this.matchesCurrentBase(message.rev, message.base)) return
     if (!this.state.syncingExternal) this.setState({ syncingExternal: true })
     let prepared = false
+    let decodeFailed = false
     const prepare = async (board: LoadedBoard) => {
       if (!current()) return false
       const outcome = await this.hydrateForEditing(board)
-      prepared = outcome.kind === 'restored' && current()
+      if (outcome.kind !== 'restored') {
+        decodeFailed = true
+        return false
+      }
+      prepared = current()
       return prepared
     }
-    const loaded = await this.store.reloadExternal?.(message.boardFile, prepare, message.rev).catch(() => null)
-    if (!loaded || (!prepared && !(await prepare(loaded))) || !current()) return
+    let loaded: LoadedBoard | null
+    try {
+      loaded = (await this.store.reloadExternal?.(message.boardFile, prepare, message.rev)) ?? null
+    } catch {
+      if (current()) {
+        this.enterReadOnly('This board was updated, but its new files could not be loaded. Reload to see the latest version.', true)
+      }
+      return
+    }
+    if (decodeFailed) {
+      if (current()) {
+        this.enterReadOnly('This board was updated, but its new files could not be loaded. Reload to see the latest version.', true)
+      }
+      return
+    }
+    if (!loaded || (!prepared && !(await prepare(loaded))) || !current()) {
+      if (decodeFailed && current()) {
+        this.enterReadOnly('This board was updated, but its new files could not be loaded. Reload to see the latest version.', true)
+      }
+      return
+    }
     if (!this.autosaver.adopt(loaded.doc, loaded.token)) return
     this.rememberCodes(loaded.doc)
     const notes = this.notes

@@ -155,15 +155,12 @@ it('reports field focus and gestures immediately, and skips other boards, dirty,
   expect(editor.getState().title).toBe('Mine')
 })
 
-it('leaves the scene intact on failed decode, locks edits while an external update loads, and rejects unreachable agent revisions', async () => {
-  const bad = board('Broken', [{ ...pic, assetId: 'broken' }])
-  bad.assets.set('broken', asset('broken'))
+it('fails closed on decode failure, locks edits while an external update loads, and enforces strict single-step agent bases', async () => {
   const next = board('New', [pic])
   next.assets.set('photo', asset('photo'))
-  reload.mockResolvedValueOnce(bad).mockResolvedValueOnce(next)
-  editor.externalBoardChanged(change)
-  await settle()
-  expect(editor.getState()).toMatchObject({ title: 'Old', objectCount: 2, canUndo: false, readOnly: null, syncingExternal: false })
+  const bad = board('Broken', [{ ...pic, assetId: 'broken' }])
+  bad.assets.set('broken', asset('broken'))
+  reload.mockResolvedValueOnce(next).mockResolvedValueOnce(bad)
   const gate = assets.hold('photo')
   editor.externalBoardChanged(change)
   await settle()
@@ -177,7 +174,12 @@ it('leaves the scene intact on failed decode, locks edits while an external upda
   expect(editor.getState()).toMatchObject({ title: 'New', objectCount: 1, canUndo: true, readOnly: null, syncingExternal: false })
   expect(save).not.toHaveBeenCalled()
 
-  // A notification whose base is not reachable from this tab's revision (e.g. another tab saved a human edit) is ignored.
+  // A failed decode after disk moved to a newer revision fails closed with Reload instead of leaving edits on a stale base.
+  editor.externalBoardChanged({ ...change, rev: 'Broken' })
+  await settle()
+  expect(editor.getState()).toMatchObject({ title: 'New', readOnly: expect.stringContaining('Reload'), reloadSuggested: true, syncingExternal: false })
+
+  // A notification whose base does not match this tab's exact current revision (even after an earlier skipped agent update) is ignored.
   let current = 'Old'
   const storeWithRev: BoardStore = {
     load: async () => board('Old', [text('keep')]),
@@ -196,14 +198,19 @@ it('leaves the scene intact on failed decode, locks edits while an external upda
   document.body.append(host2)
   const ed2 = new Editor(host2, storeWithRev, new FakeAssets(), undefined, { measurer: new FakeCardMeasurer() })
   await ed2.init()
-  ed2.externalBoardChanged({ type: 'board-changed', boardId: 'a', boardFile: 'New.board.jsonl', base: 'human-other-tab', rev: 'agent-after-human' })
-  await settle()
-  expect(reload).not.toHaveBeenCalled()
-  expect(ed2.getState().title).toBe('Old')
+  // Simulate a skipped R0 -> R1 (e.g. another tab diverged), then R1 -> R2 after another tab restored R1.
+  reload.mockResolvedValueOnce(null)
   ed2.externalBoardChanged({ type: 'board-changed', boardId: 'a', boardFile: 'New.board.jsonl', base: 'Old', rev: 'agent-1' })
   await settle()
-  expect(reload).toHaveBeenCalledWith('New.board.jsonl', expect.any(Function), 'agent-1')
-  expect(ed2.getState().title).toBe('agent-1')
+  expect(ed2.getState().title).toBe('Old')
+  ed2.externalBoardChanged({ type: 'board-changed', boardId: 'a', boardFile: 'New.board.jsonl', base: 'agent-1', rev: 'agent-2' })
+  await settle()
+  expect(ed2.getState().title).toBe('Old')
+  // A direct single-step transition from 'Old' still adopts cleanly.
+  ed2.externalBoardChanged({ type: 'board-changed', boardId: 'a', boardFile: 'New.board.jsonl', base: 'Old', rev: 'agent-direct' })
+  await settle()
+  expect(reload).toHaveBeenLastCalledWith('New.board.jsonl', expect.any(Function), 'agent-direct')
+  expect(ed2.getState().title).toBe('agent-direct')
   ed2.dispose()
 })
 

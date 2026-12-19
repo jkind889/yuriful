@@ -342,7 +342,22 @@ test('live updates lock against stale edits while loading, protect another tabâ€
     if (onDisk.ok) {
       expect(onDisk.board.objects.some((o) => o.type === 'text' && o.text.includes('Tab A human card'))).toBe(true)
     }
+
+    // Round 2 Finding 2: a one-shot 503 asset failure fails closed with Reload instead of unlocking on a stale base.
     await tabB.close()
+    const image2 = path.join(vault.folder, 'fail503.png')
+    fs.writeFileSync(image2, pngBuffer(90, 60))
+    await tabA.route('**/api/assets/*', async (route) => {
+      await route.fulfill({ status: 503, body: 'unavailable' })
+    }, { times: 1 })
+    const failedImg = await callTool(vault.folder, 'propose_changes', {
+      board: 'Sync lab',
+      reason: 'Add second image',
+      changes: [{ kind: 'add-image', file: image2, place: { in: 'Notes' } }],
+    }, { agent: 'Studio', run: 'sync-503' })
+    expect(failedImg.isError, failedImg.text).toBe(false)
+    await expect(tabA.getByRole('button', { name: 'Reload' })).toBeVisible()
+    await expect(tabA.getByLabel('Board title')).toBeDisabled()
     expect(errors).toEqual([])
   })
 })

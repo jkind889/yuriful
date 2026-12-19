@@ -408,24 +408,32 @@ export class HttpBoardStore implements BoardStore {
     const before = this.last
     const available = () => this.last === before && this.pending === null && this.lost.size === 0
     if (!this.boardId || !available()) return null
+    let answer: LoadAnswer
     try {
-      const answer = await this.followBoard(await this.getJson<LoadAnswer>(boardPath(boardFile ?? this.file ?? '')))
-      if (answer.state !== 'ok' || !available()) return null
-      if (expectedRev !== undefined && answer.rev !== expectedRev) return null
-      const read = readBoardFile(answer.text)
-      if (!read.ok || read.meta.id !== this.boardId || answer.images.some(([, file]) => file === null)) return null
-      const assets = await this.loadAssets(answer)
-      if (!available()) return null
-      for (const id of referencedAssetIds(read.board.objects)) if (!this.held.has(id) && !assets.has(id)) return null
-      const loaded = this.loadedBoard(answer, read, assets)
-      if (prepare && (!(await prepare(loaded)) || !available())) return null
-      const renamed = this.file !== answer.file
-      this.takeBoard(answer, read, loaded)
-      if (renamed) this.tell('renamed')
-      return loaded
+      answer = await this.followBoard(await this.getJson<LoadAnswer>(boardPath(boardFile ?? this.file ?? '')))
     } catch {
       return null
     }
+    if (answer.state !== 'ok' || !available()) return null
+    if (expectedRev !== undefined && answer.rev !== expectedRev) return null
+    const read = readBoardFile(answer.text)
+    if (!read.ok || read.meta.id !== this.boardId) return null
+    if (answer.images.some(([, file]) => file === null)) {
+      throw new Error('This board was updated, but one of its new files is missing. Reload to see the latest version.')
+    }
+    const assets = await this.loadAssets(answer)
+    if (!available()) return null
+    for (const id of referencedAssetIds(read.board.objects)) {
+      if (!this.held.has(id) && !assets.has(id)) {
+        throw new Error('This board was updated, but its new files could not be loaded. Reload to see the latest version.')
+      }
+    }
+    const loaded = this.loadedBoard(answer, read, assets)
+    if (prepare && (!(await prepare(loaded)) || !available())) return null
+    const renamed = this.file !== answer.file
+    this.takeBoard(answer, read, loaded)
+    if (renamed) this.tell('renamed')
+    return loaded
   }
 
   private loadedBoard(answer: OpenFile, read: Extract<ReadBoardFile, { ok: true }>, assets: Map<string, StoredAsset>): LoadedBoard {
