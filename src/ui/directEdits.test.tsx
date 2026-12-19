@@ -67,8 +67,17 @@ it('limits the board action to readable agent boards, refreshes the badge, and s
   ]
   const result = deferred<Response>()
   const list = () => Response.json({ boards: [{ ...row, directEdits: false }], deleted: [] })
-  const fetch = vi.fn().mockReturnValueOnce(result.promise).mockResolvedValueOnce(list())
-    .mockResolvedValueOnce(Response.json({ ok: false, error: 'other-board' }, { status: 409 })).mockResolvedValueOnce(list())
+  const queue = [
+    () => result.promise,
+    () => Promise.resolve(list()),
+    () => Promise.resolve(Response.json({ ok: false, error: 'other-board' }, { status: 409 })),
+    () => Promise.resolve(list()),
+  ]
+  const fetch = vi.fn((url: string) =>
+    url === '/api/agent-inbox'
+      ? Promise.resolve(Response.json({ ok: true, proposals: [], questions: [], boards: [], completed: [] }))
+      : queue.shift()!(),
+  )
   vi.stubGlobal('fetch', fetch)
   act(() => root.render(<BoardList folder="Vault" vault="key" rows={rows} />))
   expect(document.querySelectorAll('.board-row-direct')).toHaveLength(1)
