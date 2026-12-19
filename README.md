@@ -511,7 +511,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide`, `list_fonts` and `preview_board` to plan a board, `create_board` to save it, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
+The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide`, `list_fonts` and `preview_board` to plan a board, `create_board` to save it, `rename_board` to rename a board, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
 
 - For a video, `read_board` and `read_item` give the file, dimensions, length, trim and links to the poster and sampled stills (keyframes) when available. An agent can inspect those stills with `claim_images` and save a description with `describe_image`.
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
@@ -589,7 +589,9 @@ Use `fill` on a frame and `background` on a card or caption. Both take `#rrggbb`
 
 Frame positions use absolute `left` and `top` coordinates. For precise placement inside a frame, set `freeform` to true and give every card a `left`, `top` and `width` relative to that frame. Cards follow outline order. An attached caption shares its picture's entry. Leave room for text to wrap.
 
-**Follow-ups.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. On a closed agent board, an addition or a change to an untouched item can go straight onto the board. Renaming a board leaves its cards available for follow-ups. A change affecting your work waits for approval, including moving a frame that would move your note. Open boards and personal boards always get proposals. If the local history is missing or incomplete, changes wait too. Use `propose_changes` or `propose` to make every change wait.
+**Follow-ups and direct edits.** The `follow_up` tool and the `follow-up` command use the same inputs as proposals below. By default, on a closed agent board, an addition or a change to an untouched item can go straight onto the board; a change affecting your work waits for approval, and open boards, personal boards and explicit `propose_changes` calls wait for approval. On any individual agent-created board, you can turn on **Allow direct edits** (in **Canvas options** or the board’s Actions menu on **All boards**) so `propose_changes` and `follow_up` apply directly to all cards on that board even while it is open (the canvas updates in place without moving your view, and `Ctrl+Z` undoes it). File-backed `notes/*.md` edits still wait for approval, and if you have unsaved edits or are actively typing or dragging when an edit arrives, it falls back safely to a proposal. Turn the toggle off to restore the default review rules. User-created boards never offer direct edits.
+
+**Renaming boards.** `rename_board` (and `rename-board <board> --title "<title>"`) renames any readable board in the folder, updates its file name, records the agent in history, and updates an idle open tab’s title and address live. If the open tab has unsaved or active edits, the rename is refused until it saves.
 
 ### Save something for later
 

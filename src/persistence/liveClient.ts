@@ -15,11 +15,12 @@
 import type { Viewport } from '../model/types.ts'
 import type { Rect } from '../model/viewport.ts'
 import { anchorId } from '../model/vaultNames.ts'
-import type { LiveContext, LiveLegendEntry, LiveNoteMessage, LiveServerMessage, LiveTabMessage } from './vaultApi.ts'
+import type { LiveBoardMessage, LiveContext, LiveLegendEntry, LiveNoteMessage, LiveServerMessage, LiveTabMessage } from './vaultApi.ts'
 import { LIVE_PATH } from './vaultApi.ts'
 
 /** What the tab shows, from the editor (`Editor.liveView`). */
 export interface LiveView {
+  busy?: boolean
   selectedIds: string[]
   visibleIds: string[]
   viewport: Viewport
@@ -152,6 +153,7 @@ export interface LiveTab {
   subscribe(listener: () => void): () => void
   /** A note changed, went or was renamed (Slice 5, N14, T9): told as it is heard. */
   onNote?(message: LiveNoteMessage): void
+  onBoard?(message: LiveBoardMessage): void
   /**
    * A board's proposals changed (Slice 7, A29, T30): told for `{ type: 'proposals', boardFile }` whatever
    * board it names, and once each time the link comes back after a break, with the open board's file.
@@ -224,9 +226,9 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
   let wait: number = RETRY_MS.first
   let retry: ReturnType<typeof setTimeout> | null = null
   let throttle: ReturnType<typeof setTimeout> | null = null
-  /** What was last sent, without its time, and its selection. */
+  /** What was last sent, without its time, and the fields that bypass the view throttle. */
   let sent = ''
-  let sentSelection = ''
+  let sentImmediate = ''
   /** The link failed or closed since it was last open: its next open is a coming back (T30, T43). */
   let broken = false
 
@@ -241,15 +243,15 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     return { boardFile: board.file, boardId: board.id, ...view, active: page.active(), at: now() }
   }
 
-  /** Reports what the tab shows: at once when `soon` is false or the selection changed, else once the view has rested for a moment. */
+  /** Board, selection and edit activity changes go out immediately, even mid-pan. */
   const report = (soon: boolean) => {
     if (closed || socket?.readyState !== WebSocket.OPEN) return
     const context = contextNow()
     if (!context) return
     const key = JSON.stringify({ ...context, at: 0 })
-    const selection = JSON.stringify([context.boardFile, context.selectedIds])
+    const immediate = JSON.stringify([context.boardFile, context.selectedIds, context.busy])
     if (key === sent) return
-    if (soon && selection === sentSelection) {
+    if (soon && immediate === sentImmediate) {
       throttle ??= setTimeout(() => {
         throttle = null
         report(false)
@@ -259,7 +261,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     if (throttle) clearTimeout(throttle)
     throttle = null
     sent = key
-    sentSelection = selection
+    sentImmediate = immediate
     send({ type: 'context', ...context })
   }
 
@@ -287,6 +289,8 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     else if (m.type === 'render-request' && typeof m.requestId === 'string') void draw(m)
     else if (m.type === 'note-changed' || m.type === 'note-deleted' || m.type === 'note-renamed' || (m.type === 'links-renamed' && typeof m.source === 'string' && Array.isArray(m.changes) && Array.isArray(m.updatedBoards))) opts.tab.onNote?.(m)
     else if (m.type === 'inbox') opts.tab.onInbox?.()
+    else if (m.type === 'board-changed' && typeof m.boardId === 'string' && typeof m.boardFile === 'string'
+      && (m.rev === undefined || typeof m.rev === 'string') && (m.directEdits === undefined || typeof m.directEdits === 'boolean')) opts.tab.onBoard?.(m)
     else if (m.type === 'requests' && typeof m.boardFile === 'string') opts.tab.onRequests?.(m.boardFile)
     else if (m.type === 'proposals' && typeof m.boardFile === 'string' && m.boardFile !== '') opts.tab.onProposals?.(m.boardFile)
   }
@@ -307,7 +311,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     ws.onopen = () => {
       wait = RETRY_MS.first
       sent = ''
-      sentSelection = ''
+      sentImmediate = ''
       report(false)
       // T30, T43: back after a break (also when the very first try never opened). Anything announced
       // while the link was down was missed, so the tab asks for its board's proposals again.

@@ -19,6 +19,7 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { FONT_MAX_BYTES, isLibraryFontId, referencedFontIds } from '../src/model/fontLibrary.ts'
+import { newId } from '../src/model/id.ts'
 import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import { agentName } from './liveHub.ts'
@@ -90,10 +91,11 @@ const STATUS: Record<Exclude<SaveAnswer | ActionAnswer, { ok: true }>['error'], 
 }
 
 /** The board actions of step 3b, by the last segment of `/api/boards/<file>/<action>`. */
-const ACTIONS = new Set(['rename', 'duplicate', 'delete'])
+const ACTIONS = new Set(['rename', 'duplicate', 'delete', 'direct-edits'])
 
 /** What a board action's body must be (`ActionRequest`), said when it is not. */
 const ACTION_BODY: Record<string, string> = {
+  'direct-edits': 'Give the board’s id and set enabled to true or false.',
   rename: 'A rename is JSON with the board’s id and the new title: { "id": "…", "title": "…" }.',
   duplicate: 'A duplicate is JSON with the board’s id: { "id": "…" }.',
   delete: 'A delete is JSON with the board’s id: { "id": "…" }.',
@@ -495,7 +497,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
     sendAnswer(res, await vault.save(name, body, event => live?.broadcastNote(event)))
   } else if (parts.length >= 3 && parts[0] === 'boards' && ACTIONS.has(parts[parts.length - 1]!)) {
-    // `/api/boards/<file>/rename`, `/duplicate` and `/delete` (Slice 3 plan, "Fixed for the tests").
+    // Board actions require the id from the row the caller saw.
     if (!only('POST')) return
     const action = parts[parts.length - 1]!
     const name = boardName(parts.slice(1, -1).join('/'), false)
@@ -503,8 +505,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       req.resume()
       return
     }
-    // The body is an `ActionRequest`: the id the list's row had (a string, or null for a row without one), and a rename's title.
-    let body: Partial<Record<keyof ActionRequest, unknown>> | null = null
+    let body: Partial<Record<keyof ActionRequest | 'enabled', unknown>> | null = null
     try {
       const parsed: unknown = JSON.parse((await readBody(req, limits.save)).toString('utf8'))
       if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) body = parsed
@@ -513,10 +514,32 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
     const id = body !== null && 'id' in body ? body.id : undefined
     const title = body?.title
-    if ((id !== null && typeof id !== 'string') || (action === 'rename' && typeof title !== 'string')) {
+    if (id !== null && typeof id !== 'string') {
       return send(res, 400, { ok: false, error: 'bad-request', detail: ACTION_BODY[action] })
     }
-    sendAnswer(res, await (action === 'rename' ? vault.rename(name, title as string, id) : action === 'duplicate' ? vault.duplicate(name, id) : vault.delete(name, id)))
+    if (action === 'direct-edits') {
+      if (typeof body?.enabled !== 'boolean') return send(res, 400, { ok: false, error: 'bad-request', detail: ACTION_BODY[action] })
+      const answer = await vault.setDirectEdits(name, id, body.enabled)
+      if (!answer.ok) return sendAnswer(res, answer)
+      const { boardId, boardFile, directEdits } = answer
+      live?.broadcastBoard({ type: 'board-changed', boardId, boardFile, directEdits })
+      return send(res, 200, { ok: true, directEdits })
+    }
+    if (action === 'rename') {
+      if (typeof title !== 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: ACTION_BODY[action] })
+      const header = req.headers[AGENT_HEADER.toLowerCase()]
+      const agent = header === undefined ? undefined : agentName(header)
+      const answer = await vault.rename(name, title, id, agent ? {
+        author: { kind: 'agent', name: agent, run: typeof body?.run === 'string' && /^[\w-]{1,128}$/.test(body.run) ? body.run : newId() },
+        isBusy: () => live?.hasBusyBoard(name, id ?? '') ?? false,
+      } : undefined)
+      if (!answer.ok) return sendAnswer(res, answer)
+      if (answer.changed) live?.broadcastBoard({
+        type: 'board-changed', boardId: answer.boardId, boardFile: answer.file, rev: answer.rev, title: answer.title, ...(agent && { agent }),
+      })
+      return sendAnswer(res, { ok: true, file: answer.file })
+    }
+    sendAnswer(res, await (action === 'duplicate' ? vault.duplicate(name, id) : vault.delete(name, id)))
   } else if (parts.length >= 3 && parts[0] === 'bin' && parts[parts.length - 1] === 'restore') {
     // `/api/bin/<bin>/restore`: the entry of this computer's bin by its whole name, which is a board file's name.
     if (!only('POST')) return
@@ -839,9 +862,11 @@ async function proposalRoute(
     if (typeof draft === 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: draft })
     const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
     const follow = url.searchParams.get('followUp')
-    const proposed = follow && live
-      ? await vault.followUp(name, follow, draft, agent, () => live.hasBoard(name, follow))
-      : await vault.propose(name, draft, agent)
+    const isBusy = (boardId: string) => live?.hasBusyBoard(name, boardId) ?? false
+    const { changedBoard, ...proposed } = follow
+      ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy)
+      : await vault.propose(name, draft, agent, undefined, isBusy)
+    if (changedBoard) live?.broadcastBoard({ type: 'board-changed', ...changedBoard, agent })
     if (proposed.ok) live?.broadcastProposals(name)
     return answer(proposed, 201)
   }

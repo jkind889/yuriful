@@ -48,6 +48,7 @@ function harness(opts: { board?: { file: string; id: string } | null } = {}) {
   let active = true
   const render = vi.fn<LiveTab['render']>()
   const tab: LiveTab = {
+    onBoard: vi.fn(),
     board: () => board,
     view: () => view,
     render,
@@ -68,6 +69,7 @@ function harness(opts: { board?: { file: string; id: string } | null } = {}) {
   const link = startLiveLink({ tab, page, vault: 'key-1', socket: (url) => new FakeSocket(url) as unknown as WebSocket, now: () => 1000 })
   return {
     link,
+    onBoard: tab.onBoard!,
     render,
     socket: () => FakeSocket.all[FakeSocket.all.length - 1]!,
     setBoard: (b: typeof board) => (board = b),
@@ -94,6 +96,24 @@ afterEach(() => {
 })
 
 describe('L8: the tab tells the server what it shows', () => {
+  it('immediately reports either busy transition even during a pan, and forwards only identified board changes', () => {
+    const h = harness()
+    const socket = h.socket()
+    socket.open()
+    h.change({ viewport: { zoom: 1, panX: 30, panY: 0 } })
+    h.change({ busy: true })
+    h.change({ busy: false })
+    expect(contexts(socket).slice(1).map(m => m.busy)).toEqual([true, false])
+    vi.advanceTimersByTime(VIEW_THROTTLE_MS)
+    expect(contexts(socket)).toHaveLength(3)
+    const change = { type: 'board-changed', boardFile: 'B.board.jsonl', boardId: 'b-a', rev: 'next' }
+    socket.receive({ ...change, boardId: null })
+    socket.receive({ ...change, boardFile: 42 })
+    socket.receive(change)
+    expect(h.onBoard).toHaveBeenCalledExactlyOnceWith(change)
+    h.link.close()
+  })
+
   it('links as a tab of its board with this folder’s key, once it has a board, and tells its context as the link opens', () => {
     const h = harness({ board: null })
     expect(FakeSocket.all).toHaveLength(0)

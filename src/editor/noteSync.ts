@@ -301,6 +301,20 @@ export class NoteSync {
     this.reconcileNow('edit')
   }
 
+  /** The board can finish saving before a note file does. Keep those words on the canvas. */
+  hasLocalChanges() {
+    return this.pending.size > 0 || (this.named.size > 0 && this.host.cards().some(card => {
+      const note = this.notes.get(card.noteFile)
+      return note && note.content !== null && !note.missing && this.markdownOf(card, note) !== note.content
+    }))
+  }
+
+  /** Replace the incoming board's cached words only. Earlier local note edits must remain undoable. */
+  currentWords(card: TextRecord): TextRecord {
+    const note = card.noteFile && this.notes.get(card.noteFile)
+    return note && note.doc && !note.missing ? withBlocks(card, noteDocToBlocks(note.doc, card.font)) : card
+  }
+
   dispose() {
     this.disposed = true
     if (this.lookTimer) clearTimeout(this.lookTimer)
