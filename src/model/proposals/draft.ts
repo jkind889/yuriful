@@ -934,7 +934,7 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
 export function parseProposal(raw: unknown): Proposal | null {
   try {
     if (!isObj(raw)) return null
-    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items', 'inbox', 'literalCapture']
+    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items', 'inbox', 'literalCapture', 'warnings', 'preview']
     if (Object.keys(raw).some((k) => !allowed.includes(k))) return null
     const { v, id, board, author, run, at, reason, base, items } = raw
     if (v !== 1 || !isId(id) || !isId(board) || !isId(run) || !isNum(at) || !isStr(base)) return null
@@ -954,7 +954,24 @@ export function parseProposal(raw: unknown): Proposal | null {
     if (inbox !== undefined && (!isCaptureId(inbox) || out.length !== 1 || !['add-image', 'add-text'].includes(out[0]!.kind))) return null
     const { literalCapture } = raw
     if (literalCapture !== undefined && (!inbox || literalCapture !== true || out[0]?.kind !== 'add-text' || !out[0].words?.trim())) return null
-    return { v: 1, id, board, ...(inbox && { inbox }), ...(literalCapture && { literalCapture }), author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out }
+    const { warnings: rawWarnings, preview: rawPreview } = raw
+    let warnings: string[] | undefined
+    if (rawWarnings !== undefined) {
+      if (!Array.isArray(rawWarnings) || rawWarnings.length === 0 || rawWarnings.length > 100) return null
+      if (!rawWarnings.every((w) => isStr(w) && w.trim() !== '' && w.length <= 500)) return null
+      warnings = rawWarnings
+    }
+    let preview: Proposal['preview']
+    if (rawPreview !== undefined) {
+      if (!isObj(rawPreview) || Object.keys(rawPreview).some((k) => k !== 'overview' && k !== 'close')) return null
+      if (rawPreview.overview !== true || (rawPreview.close !== undefined && rawPreview.close !== true)) return null
+      preview = rawPreview.close === true ? { overview: true, close: true } : { overview: true }
+    }
+    return {
+      v: 1, id, board, ...(inbox && { inbox }), ...(literalCapture && { literalCapture }),
+      author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out,
+      ...(warnings && { warnings }), ...(preview && { preview }),
+    }
   } catch {
     return null
   }

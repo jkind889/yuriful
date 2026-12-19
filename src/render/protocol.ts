@@ -40,6 +40,12 @@ export interface RenderDraftRequest {
   maxSide?: number
 }
 
+/** Objective faults (blocking) and warnings (non-blocking) measured in Chromium. */
+export interface PreviewCheckResult {
+  refusals: string[]
+  warnings: string[]
+}
+
 export type RenderDraftResult =
   | {
       ok: true
@@ -48,6 +54,7 @@ export type RenderDraftResult =
       width: number
       height: number
       boxes: MeasuredBox[]
+      checks?: PreviewCheckResult
     }
   | { ok: false; error: string }
 
@@ -135,6 +142,7 @@ export type RenderProposalResult =
       close?: PreviewImageResult
       boxes: MeasuredBox[]
       measuredLayout?: MeasuredLayout
+      checks?: PreviewCheckResult
     }
   | { ok: false; error: string; refusals?: string[] }
 
