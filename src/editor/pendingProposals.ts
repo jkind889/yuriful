@@ -149,6 +149,16 @@ export class PendingProposals {
     if (boardFile === this.host.boardFile()) this.ask()
   }
 
+  /** A note file changed, was deleted or was renamed on disk; drop any cached copy and re-read it. */
+  noteChanged(file: string) {
+    if (this.disposed) return
+    if (this.read.delete(file)) {
+      this.version++
+      this.readNotes()
+      this.refresh()
+    }
+  }
+
   /** T30: asks for the board's proposals; the last asked wins, and a failure keeps what the tab had. */
   ask() {
     const file = this.host.boardFile()
@@ -359,27 +369,70 @@ export class PendingProposals {
     }
   }
 
-  /** T39, T42: waits for the fonts, images and notes the proposal `id` needs. */
+  private fontAvailable(id: `font-${string}`): boolean {
+    const fonts = this.host.fonts
+    return !!fonts && fonts.ready(id) && fonts.snapshot().some(entry => entry.id === id)
+  }
+
+  /** T39, T42: waits for the fonts, images and notes the proposal `id` needs, rechecking live files. */
   async settled(id: string): Promise<void> {
     const p = this.served.find((x) => x.id === id)
     if (!p) return
-    this.readNotes()
     const { board } = this.host.board()
+    const fonts = this.host.fonts
+    const fontIds = new Set<`font-${string}`>()
+    const noteFiles = new Set<string>()
     const jobs: Array<Promise<void>> = []
     for (const item of p.items) {
       if (item.outcome) continue
       const font = libraryFontOf(item)
-      if (font && this.host.fonts) jobs.push(this.host.fonts.load(font).catch(() => {}))
+      if (font) fontIds.add(font)
       if (item.kind === 'add-image') {
         const job = this.fetching.get(item.asset)
         if (job) jobs.push(job)
       }
-      for (const file of notesOf(item, board)) {
-        const job = this.reading.get(file)
-        if (job) jobs.push(job)
+      for (const file of notesOf(item, board)) noteFiles.add(file)
+    }
+    if (fontIds.size > 0 && fonts) {
+      jobs.push((async () => {
+        await fonts.refresh().catch(() => {})
+        if (this.disposed) return
+        const present = new Set(fonts.snapshot().map(entry => entry.id))
+        await Promise.all([...fontIds].filter(fid => present.has(fid)).map(fid => fonts.load(fid).catch(() => {})))
+      })())
+    }
+    const api = this.host.notes
+    if (api && noteFiles.size > 0) {
+      for (const file of noteFiles) {
+        if (this.host.noteWords(file) !== undefined) continue
+        const existing = this.reading.get(file)
+        if (existing) {
+          jobs.push(existing)
+          continue
+        }
+        const job = (async () => {
+          let words: string | null
+          try {
+            const answer = await api.read(file)
+            words = answer.ok ? answer.content : null
+          } catch {
+            words = null
+          }
+          if (!this.disposed) this.read.set(file, words)
+        })().finally(() => {
+          this.reading.delete(file)
+        })
+        this.reading.set(file, job)
+        jobs.push(job)
       }
     }
-    if (jobs.length > 0) await Promise.all(jobs)
+    if (jobs.length > 0) {
+      await Promise.all(jobs)
+      if (!this.disposed) {
+        this.version++
+        this.refresh()
+      }
+    }
   }
 
   // ---- deciding ----------------------------------------------------------------------------------
@@ -410,16 +463,23 @@ export class PendingProposals {
     const { open, notApplied } = this.asked_(p, rows)
     const imageFiles = this.host.imageFiles()
     const wanted: number[] = []
-    // Check dependencies too: accepting another row can bring along a named addition.
+    // Check dependencies too: accepting another row must never pull in an out-of-date or unavailable addition.
+    const statuses = new Map<number, ItemStatus>()
     const unavailable = new Map<number, string>()
     for (const item of p.items) {
       if (item.outcome) continue
+      const st = statusOf(item, p, board, this.noteWords, imageFiles)
+      statuses.set(item.n, st)
+      if (st.state === 'out-of-date') {
+        unavailable.set(item.n, st.why)
+        continue
+      }
       const font = libraryFontOf(item)
-      if (font && !this.host.fonts?.ready(font)) unavailable.set(item.n, 'The proposed font is unavailable.')
+      if (font && !this.fontAvailable(font)) unavailable.set(item.n, 'The proposed font is unavailable.')
       if (item.kind === 'add-image' && !this.host.hasImage(item.asset)) unavailable.set(item.n, IMAGE_GONE)
     }
     for (const item of open) {
-      const status = statusOf(item, p, board, this.noteWords, imageFiles)
+      const status = statuses.get(item.n) ?? statusOf(item, p, board, this.noteWords, imageFiles)
       if (status.state === 'out-of-date') notApplied.push({ n: item.n, why: status.why })
       else if (status.state !== 'pending') notApplied.push({ n: item.n, why: alreadyDecided(item.n) })
       else if (unavailable.has(item.n)) notApplied.push({ n: item.n, why: unavailable.get(item.n)! })

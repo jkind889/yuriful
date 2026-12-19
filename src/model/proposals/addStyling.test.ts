@@ -192,3 +192,17 @@ it('does not dodge existing items when a frame has an explicit origin', () => {
   const p = proposal([{ ...frame, left: 100, top: 300 }], makeDraftContext(board))
   expect(accept(p, board).frames[1]).toMatchObject({ left: 100, top: 300 })
 })
+
+it('refuses width on add-text placed below a card moved into an arranged frame by an earlier row', () => {
+  const looseBoard = {
+    ...empty,
+    objects: [{ id: 'loose-1', type: 'text' as const, text: 'Loose card', left: 20, top: 20, width: 160, fontSize: 16, angle: 0 }],
+  }
+  const res = readDraft([
+    { kind: 'add-frame', title: 'Masonry', name: 'm', layout: 'masonry', columns: 2 },
+    { kind: 'move', items: ['loose-1'], place: { in: '#m' } },
+    { kind: 'add-text', words: 'Below moved', place: { below: 'loose-1' }, width: 120 },
+  ], makeDraftContext(looseBoard))
+  expect(res.ok).toBe(false)
+  if (!res.ok) expect(res.refusals.join('\n')).toMatch(/Omit “width”/)
+})

@@ -143,6 +143,8 @@ interface DraftState {
   items: ReadingItem[]
   /** Each `name` given by an earlier change, with its kind and where it goes. */
   names: Map<string, Addition>
+  /** Existing card id -> frame id (or undefined for canvas) after an earlier `move` in this proposal. */
+  moved: Map<string, string | undefined>
   /** Wires proposed so far, as `from\u0000to`. */
   wires: Set<string>
   /** N4: the notes earlier changes add, case folded, with the number of the change that adds each. */
@@ -264,7 +266,12 @@ function readFrameRef(r: Reading, v: unknown, field: string): Ref {
 
 /** A19: below/beside inherits only an arranged owner. Every #ref points backwards.
  * Stored proposals know their own frames, but have no snapshot of the existing board. */
-function placementFrame(place: Place, names: DraftState['names'], board?: BoardDoc): { id: string; arranged: boolean } | undefined {
+function placementFrame(
+  place: Place,
+  names: DraftState['names'],
+  board?: BoardDoc,
+  moved?: ReadonlyMap<string, string | undefined>,
+): { id: string; arranged: boolean } | undefined {
   const frame = (id: string) => {
     const named = id.startsWith('#') ? names.get(id.slice(1)) : undefined
     const layout = named?.kind === 'add-frame' ? named.layout : board?.frames.find(f => f.id === id)?.layout
@@ -275,10 +282,10 @@ function placementFrame(place: Place, names: DraftState['names'], board?: BoardD
   if (ref.startsWith('#')) {
     const named = names.get(ref.slice(1))
     if (!named?.place || named.kind === 'add-frame') return undefined
-    const parent = placementFrame(named.place, names, board)
+    const parent = placementFrame(named.place, names, board, moved)
     return parent?.arranged ? parent : undefined
   }
-  const owner = board?.objects.find(o => o.id === ref)?.frameId
+  const owner = moved?.has(ref) ? moved.get(ref) : board?.objects.find(o => o.id === ref)?.frameId
   const parent = owner === undefined ? undefined : frame(owner)
   return parent?.arranged ? parent : undefined
 }
@@ -317,11 +324,17 @@ function checkedFontName(font: unknown, raw: Rec, ctx?: DraftContext): string | 
   return name
 }
 
-function textOptions(raw: Rec, place: Place | undefined, names: DraftState['names'], ctx?: DraftContext) {
+function textOptions(
+  raw: Rec,
+  place: Place | undefined,
+  names: DraftState['names'],
+  ctx?: DraftContext,
+  moved?: ReadonlyMap<string, string | undefined>,
+) {
   const coords = readCoordinates(raw)
   const width = readSide(raw, 'width')
   if (place && (coords.left !== undefined || width !== undefined)) {
-    const arranged = placementFrame(place, names, ctx?.board)?.arranged
+    const arranged = placementFrame(place, names, ctx?.board, moved)?.arranged
     if (coords.left !== undefined && (!('in' in place) || place.after !== undefined || arranged)) {
       refuse('Use “left” and “top” on the canvas or in a freeform frame without “after”.')
     }
@@ -352,8 +365,8 @@ function readPlace(r: Reading, v: unknown, opts: { frame: boolean }): Place {
     if (!has(v, 'after')) return { in: refId(frame) }
     const after = readRef(r, v.after, 'after')
     const inFrame = 'hash' in after
-      ? after.kind !== 'add-frame' && after.place !== undefined && placementFrame(after.place, r.state.names, r.state.ctx.board)?.id === refId(frame)
-      : !isFrameRecord(after.rec) && !('hash' in frame) && after.rec.frameId === frame.rec.id
+      ? after.kind !== 'add-frame' && after.place !== undefined && placementFrame(after.place, r.state.names, r.state.ctx.board, r.state.moved)?.id === refId(frame)
+      : !isFrameRecord(after.rec) && (r.state.moved.has(after.rec.id) ? r.state.moved.get(after.rec.id) === refId(frame) : !('hash' in frame) && after.rec.frameId === frame.rec.id)
     if (!inFrame) {
       const what = 'hash' in after ? quoted(after.hash) : nameIt(r, after.rec)
       const where = 'hash' in frame ? quoted(frame.hash) : nameIt(r, frame.rec)
@@ -402,7 +415,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
     case 'add-text': {
       if (has(raw, 'words') === has(raw, 'note')) refuse('an add-text gives either “words” or “note”.')
       const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
-      const options = textOptions(raw, place, r.state.names, ctx)
+      const options = textOptions(raw, place, r.state.names, ctx, r.state.moved)
       let body: { words: string } | { note: string }
       if (has(raw, 'words')) body = { words: ctx.literalCapture ? readString(raw, 'words') : readWords(r, raw, 'words', { font: options.font }) }
       else {
@@ -482,6 +495,10 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       for (const id of [target.ref, ...(target.after !== undefined ? [target.after] : [])]) {
         const moved = recs.find((rec) => rec.id === id)
         if (moved) refuse(`${nameIt(r, moved)} cannot be placed against itself.`)
+      }
+      if (!movesFrame) {
+        const dest = placementFrame(place, r.state.names, board, r.state.moved)?.id
+        for (const rec of recs) r.state.moved.set(rec.id, dest)
       }
       return { n, kind, items, place, saw } satisfies MoveItem
     }
@@ -718,7 +735,7 @@ export function readDraft(draft: unknown, ctx: DraftContext): ReadDraftResult {
     if (!Array.isArray(draft)) return { ok: false, refusals: ['The changes must be a list.'] }
     if (draft.length === 0) return { ok: false, refusals: ['There are no changes.'] }
     if (draft.length > MAX_PROPOSAL_ITEMS) return { ok: false, refusals: [`There are ${draft.length} changes; a proposal holds at most ${MAX_PROPOSAL_ITEMS}.`] }
-    const state: DraftState = { ctx, items: readingItems(ctx.board, (ids) => [...ids]), names: new Map(), wires: new Set(), notes: new Map() }
+    const state: DraftState = { ctx, items: readingItems(ctx.board, (ids) => [...ids]), names: new Map(), moved: new Map(), wires: new Set(), notes: new Map() }
     const items: ProposalItem[] = []
     const refused: Array<{ n: number; why: string }> = []
     draft.forEach((raw: unknown, i) => {
@@ -820,7 +837,7 @@ function parseOutcome(v: unknown, kind: Kind): ProposalOutcome | null {
 const isWords = (v: unknown): v is string => isStr(v) && v.length <= MAX_TEXT_LENGTH
 
 /** One stored item, copied, or null (A1, A2). `names` holds the names of the additions before it. */
-function parseItem(v: unknown, n: number, names: DraftState['names']): ProposalItem | null {
+function parseItem(v: unknown, n: number, names: DraftState['names'], moved: Map<string, string | undefined>): ProposalItem | null {
   if (!isObj(v) || v.n !== n || !isKind(v.kind)) return null
   const kind = v.kind
   const allowed = ['n', 'kind', 'outcome', 'labels', ...STORED_FIELDS[kind]]
@@ -865,7 +882,7 @@ function parseItem(v: unknown, n: number, names: DraftState['names']): ProposalI
       const p = optPlace()
       const nm = optName()
       if (!p.ok || !nm.ok) return null
-      const options = textOptions(v, p.place, names)
+      const options = textOptions(v, p.place, names, undefined, moved)
       return { ...base, kind, ...options, ...(hasWords ? { words: v.words as string } : { note: v.note as string }), ...(p.place && { place: p.place }), ...(nm.name !== undefined && { name: nm.name }) } satisfies AddTextItem
     }
     case 'add-image': {
@@ -994,11 +1011,16 @@ export function parseProposal(raw: unknown): Proposal | null {
     if (!isStr(reason) || reason.trim() === '' || /[\r\n]/.test(reason) || reason.length > MAX_REASON) return null
     if (!Array.isArray(items) || items.length === 0 || items.length > MAX_PROPOSAL_ITEMS) return null
     const names = new Map<string, Addition>()
+    const moved = new Map<string, string | undefined>()
     const out: ProposalItem[] = []
     for (let i = 0; i < items.length; i++) {
-      const item = parseItem(items[i], i + 1, names)
+      const item = parseItem(items[i], i + 1, names, moved)
       if (!item) return null
       if (isAddition(item) && item.name) names.set(item.name, item)
+      if (item.kind === 'move' && !Object.values(item.saw).some(s => s.kind === 'frame')) {
+        const dest = placementFrame(item.place, names, undefined, moved)?.id
+        for (const id of item.items) moved.set(id, dest)
+      }
       out.push(item)
     }
     // T15: a stored file can hold what readDraft refuses; it is skipped like any other unreadable one.
