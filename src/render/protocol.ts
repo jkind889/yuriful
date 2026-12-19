@@ -73,9 +73,50 @@ export type RenderTargetResult =
     }
   | { ok: false; error: string }
 
+export interface PreviewImageResult {
+  dataBase64: string
+  mimeType: 'image/png'
+  width: number
+  height: number
+}
+
+/** One numbered change to highlight on a proposal preview (1-based `n`). */
+export interface ProposalHighlight {
+  n: number
+  /** Frame or object ids in `doc` added, moved, resized, edited or restyled by change `n`. */
+  ids: string[]
+  /** Optional scene-space fallback boxes (e.g. where a removed item stood or wire endpoints). */
+  rects?: Array<{ left: number; top: number; right: number; bottom: number }>
+}
+
+export interface RenderProposalRequest {
+  /** Board document as it stands now (look-first) or after applying the proposed changes in memory. */
+  doc: BoardDoc
+  /** In-memory image bytes for `add-image` changes (never written to `assets/`). */
+  assets: PreviewAssetPayload[]
+  /** Existing vault asset id -> relative URL (`/api/assets/<file>`). */
+  assetUrls: Record<string, string>
+  /** Imported vault font ids referenced by existing or added cards. */
+  fontIds: string[]
+  /** Empty for the look-first overview; non-empty to outline the changed area, number changes and return a close view. */
+  highlights: ProposalHighlight[]
+  /** Maximum width/height in pixels for each returned picture (default 1600). */
+  maxSide?: number
+}
+
+export type RenderProposalResult =
+  | {
+      ok: true
+      overview: PreviewImageResult
+      close?: PreviewImageResult
+      boxes: MeasuredBox[]
+    }
+  | { ok: false; error: string }
+
 export interface YurifulPreviewBridge {
   renderDraft(request: RenderDraftRequest): Promise<RenderDraftResult>
   renderTarget(request: RenderTargetRequest): Promise<RenderTargetResult>
+  renderProposal(request: RenderProposalRequest): Promise<RenderProposalResult>
 }
 
 declare global {
