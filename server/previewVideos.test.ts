@@ -6,11 +6,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { newId } from '../src/model/id.ts'
 import type { InboxItem } from '../src/model/inbox.ts'
 import type { AddVideoItem, Proposal } from '../src/model/proposals/index.ts'
-import { findImageFile } from '../src/model/vaultNames.ts'
+import { findImageFile, imageFileName } from '../src/model/vaultNames.ts'
 import { companionPath } from './imageCompanion.ts'
 import { NO_BROWSER } from './previewBrowser.ts'
 import { noProposalPass, proposalChangesFingerprint, sha256Hex } from './previewGate.ts'
-import { previewVideos } from './previewVideos.ts'
+import { previewVideos, stillAssets } from './previewVideos.ts'
 import { confirmVideos, ProposalStore } from './proposals.ts'
 import {
   apiRequest, getProposals, makePng, postDraft, postOutcomes, sendHttp, startProposalServer,
@@ -283,4 +283,17 @@ it('discards staged preview videos on DELETE and cleans aborted proposal uploads
   })
   expect(abort.status).toBe(200)
   expect(findImageFile(assetId, fs.readdirSync(assets()))).toBeNull()
+})
+
+it('preserves dotted video stems in still filenames so Stash readStill finds exact poster and kf assets', () => {
+  const stills = stillAssets(
+    { asset: 'v1', posterAsset: 'p1', keyframeAssets: ['k1', 'k2'], width: 320, height: 180, posterTimeSec: 0 },
+    { sourceWidth: 320, sourceHeight: 180, posterTimeSec: 0, poster: { mimeType: 'image/webp', bytes: Buffer.from('p') }, keyframes: [{ mimeType: 'image/webp', bytes: Buffer.from('1') }, { mimeType: 'image/png', bytes: Buffer.from('2') }] },
+    'Canonical.v2.webm',
+  )
+  expect(stills.map(s => imageFileName(s))).toEqual([
+    'Canonical.v2-poster-p1.webp',
+    'Canonical.v2-kf1-k1.webp',
+    'Canonical.v2-kf2-k2.png',
+  ])
 })
