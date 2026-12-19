@@ -175,6 +175,15 @@ export async function checkBeforeUpload(running: { port: number; token: string }
   if (!answer?.json.ok) throw new Refusal(String(answer?.json.detail ?? 'Yuriful could not check the preview.'))
 }
 
+export function formatChecks(refusals: unknown, warnings: unknown, proposal: boolean): string {
+  const lines: string[] = []
+  const refused = Array.isArray(refusals) && refusals.length > 0
+  if (refused) lines.push('Refused:', ...refusals.map(r => `- ${r}`))
+  if (Array.isArray(warnings) && warnings.length) lines.push('Warned:', ...warnings.map(w => `- ${w}`))
+  if (refused) lines.push(proposal ? 'Revise the changes and preview them again.' : 'Revise the board and preview it again.')
+  return lines.join('\n')
+}
+
 export async function previewProposal(folder: string, given: { board: string; changes?: readonly unknown[] }, who: Proposer = {}): Promise<LiveAnswer> {
   try {
     checkFolder(folder)
@@ -190,7 +199,7 @@ export async function previewProposal(folder: string, given: { board: string; ch
     }))
     const reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets }), 'application/json', who.agent)
     const result = reply?.json
-    if (!result?.ok) throw new Refusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'))
+    if (!result?.ok && result?.error !== 'check-failed') throw new Refusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'))
     const picture = (value: unknown) => {
       const image = value as PreviewImageResult
       if (image?.mimeType !== 'image/png' || typeof image.dataBase64 !== 'string') throw new Refusal('Yuriful could not draw this preview.')
@@ -198,10 +207,13 @@ export async function previewProposal(folder: string, given: { board: string; ch
     }
     const overview = picture(result.overview)
     if (result.mode === 'look') return { ok: true, text: `Saved board ${board.file}. Preview your changes with preview_proposal.`, image: overview }
-    return {
-      ok: true, text: 'Review the numbered changes. Submit them once within 30 minutes, before the board changes.',
-      stills: [{ label: 'Overview', ...overview }, { label: 'Close view', ...picture(result.close) }],
-    }
+    const stills = [{ label: 'Overview', ...overview }]
+    if (result.close) stills.push({ label: 'Close view', ...picture(result.close) })
+    const checks = formatChecks(result.refusals, result.warnings, true)
+    if (result.error === 'check-failed') return { ok: false, sentence: checks, stills }
+    if (!result.close) throw new Refusal('Yuriful could not draw the close view.')
+    const text = 'Review the numbered changes. Submit them once within 30 minutes, before the board changes.'
+    return { ok: true, text: checks ? text + '\n' + checks : text, stills }
   } catch (e) {
     return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview this proposal.' }
   }

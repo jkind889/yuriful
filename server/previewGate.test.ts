@@ -66,6 +66,26 @@ it('forgets looks and both kinds of pass on restart or exactly 30 minutes after 
   checkExpired(gate)
 })
 
+it('retains pictures, warnings and measurements only for the lifetime of their exact pass', () => {
+  let t = 0
+  const gate = createPreviewGate({ now: () => t })
+  const key = ['a', 'b', 'r', 'p'] as const
+  const artifacts = { warnings: ['Tight spacing'], overviewPng: makePng(3, 2), closePng: makePng(2, 1), layout: { before: {}, byKey: {} } }
+  const read = () => gate.proposalPassArtifacts(...key)
+  gate.grantProposalPass(...key, artifacts)
+  expect(read()).toEqual(artifacts)
+  expect(gate.proposalPassArtifacts('other', 'b', 'r', 'p')).toBeUndefined()
+  expect(createPreviewGate().proposalPassArtifacts(...key)).toBeUndefined()
+  expect(gate.consumeProposalPass(...key)).toBe(true)
+  expect(read()).toBeUndefined()
+  gate.grantProposalPass(...key, artifacts)
+  gate.invalidateBoard('b')
+  expect(read()).toBeUndefined()
+  gate.grantProposalPass(...key, artifacts)
+  t += PASS_TTL_MS
+  expect(read()).toBeUndefined()
+})
+
 it('requires authenticated successful renders, validates drafts and enforces the draft limit', async () => {
   const renderer = stubPreviewRenderer()
   const draw = vi.spyOn(renderer, 'renderProposal')
@@ -164,6 +184,10 @@ it.each([['follow_up', false], ['follow_up', true], ['propose_changes', true]] a
   const result = await tool(name, { board, ...draft, reason: 'Changed reason' })
   expect(result.text).toContain('applied')
   expect(await s.vault.load(board)).not.toMatchObject({ rev: saved.rev })
+  const list = await s.vault.proposals(board, 'all')
+  if (!list.ok) throw Error(list.error)
+  expect(list.proposals).toMatchObject([{ preview: { overview: true, close: true } }])
+  expect(await s.vault.proposalPreview(board, list.proposals[0]!.id, 'overview')).toEqual(makePng(2, 1))
   expect((await tool(name, { board, ...draft })).isError).toBe(true)
 })
 

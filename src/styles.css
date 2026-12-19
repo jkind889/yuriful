@@ -2640,6 +2640,106 @@ button.note-pill {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.proposal-preview {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.proposal-preview-views {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.proposal-preview-views button {
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: max(1px, var(--radius) - 2px);
+  background: transparent;
+}
+.proposal-preview-views button:hover {
+  color: var(--text);
+}
+.proposal-preview-views button[aria-pressed='true'] {
+  color: var(--accent-strong);
+  border-color: var(--border);
+  background: var(--surface);
+}
+.proposal-preview-open {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: min(6px, var(--radius));
+  overflow: hidden;
+  cursor: zoom-in;
+  background: var(--bg);
+}
+.proposal-preview-open:hover {
+  border-color: var(--accent);
+}
+.proposal-preview-open img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  max-height: 180px;
+  object-fit: contain;
+}
+.proposal-lightbox {
+  max-width: 94vw;
+  max-height: 94dvh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  overscroll-behavior: contain;
+}
+.proposal-lightbox::backdrop {
+  background: rgb(10 13 20 / 65%);
+}
+.proposal-lightbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.proposal-lightbox-bar .secondary-btn {
+  margin-left: auto;
+}
+.proposal-lightbox img {
+  display: block;
+  margin: auto;
+  max-width: 100%;
+  max-height: calc(94dvh - 56px);
+  object-fit: contain;
+}
+.proposal-warnings {
+  --warning-ink: var(--warn);
+  margin: 0 0 8px;
+  padding: 7px 8px 7px 24px;
+  border-left: 3px solid var(--warning-ink);
+  background: color-mix(in srgb, var(--warning-ink) 9%, var(--surface));
+  color: color-mix(in srgb, var(--warning-ink) 45%, var(--text));
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+:root[data-theme='dark'] .proposal-warnings {
+  --warning-ink: #edb953;
+}
+.proposal-warnings li + li {
+  margin-top: 4px;
+}
 .proposal-rows {
   margin: 0;
   padding: 0;

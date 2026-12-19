@@ -113,7 +113,7 @@ describe('headless drafts', () => {
       assets: [{ id: 'original', mimeType: 'image/png', dataBase64: 'AQ==' }],
     })
     expect(result).toMatchObject({
-      ok: true, width: 1, height: 1,
+      ok: true, width: 1, height: 1, checks: { refusals: [], warnings: [] },
       boxes: [{ id: 'photo', kind: 'image', left: 40, top: 10, right: 70, bottom: 50 }],
     })
     expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(), 10, 40, 20, 30, 0, 0, 20, 30)
@@ -130,7 +130,22 @@ describe('headless drafts', () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
-  it('isolates the DOM faces and SVG sources of overlapping calls and cleans up after failure', async () => {
+  it('keeps the draft PNG and refuses missing photos and unreadable video posters', async () => {
+    const doc = board({ frames: [], objects: [
+      { ...photo, sourceWidth: undefined, sourceHeight: undefined },
+      { type: 'video', id: 'clip', assetId: 'movie', posterAssetId: 'poster', left: 600, top: 0,
+        angle: 0, scaleX: 1, scaleY: 1, sourceWidth: 100, sourceHeight: 100 },
+    ] })
+    const result = await createPreviewBridge().renderDraft({
+      ...draft(doc), assets: [{ id: 'poster', mimeType: 'image/png', dataBase64: '!!!' }],
+    })
+    expect(result).toMatchObject({
+      ok: true, dataBase64: btoa('image'),
+      checks: { refusals: expect.arrayContaining(['Picture “C3” did not load.', 'Picture “clip” did not load.']) },
+    })
+  })
+
+  it('isolates the DOM faces and SVG sources of overlapping calls and cleans up after refusal', async () => {
     const id = `font-${'a'.repeat(64)}` as const
     vi.stubGlobal('FontFace', class {
       async load() { return this }
@@ -150,7 +165,9 @@ describe('headless drafts', () => {
     expect(svgs[1]).toContain('data:font/ttf;base64,AQ==')
     expect(svgs[2]).not.toContain('@font-face')
     expect(sizes).toEqual([1, 1, 1, 1, 0, 0])
-    expect(await bridge.renderDraft({ ...draft(board({ objects: [photo] })), fonts: [{ id, dataBase64: 'AQ==' }] })).toMatchObject({ ok: false })
+    expect(await bridge.renderDraft({ ...draft(board({ objects: [photo] })), fonts: [{ id, dataBase64: 'AQ==' }] })).toMatchObject({
+      ok: true, checks: { refusals: ['Picture “C3” did not load.'] },
+    })
     expect(faces.size).toBe(0)
     expect(document.head.textContent).not.toContain(id)
   })
@@ -165,6 +182,7 @@ describe('proposal previews', () => {
       boxes: [{ id: frame.id, left: -10, top: -20, right: 1790 }, { id: card.id, drawnHeight: 50 }],
     })
     expect(result.ok && result.close).toBeUndefined()
+    expect(result).not.toHaveProperty('checks')
     expect(encoded).toHaveBeenCalledTimes(1)
     expect(ctx.setLineDash).not.toHaveBeenCalled()
     expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual([frame.name])
@@ -291,6 +309,31 @@ describe('proposal previews', () => {
     expect(anchorBox.bottom).toBe(420)
     expect(addedBox.top).toBe(444)
     expect(result.close).toBeDefined()
+    expect(result.checks).toBeDefined()
+  })
+
+  it('checks a resolved fill against existing text without reporting other pre-existing faults', async () => {
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(board({
+        frames: [frame, { ...frame, id: 'right', left: 450, name: 'Right', code: 'K5' }],
+        objects: [
+          { ...card, frameId: frame.id, height: 30 },
+          { ...card, id: 'old', text: 'Old', color: '#ffffff', left: 470, height: 30 },
+        ],
+      })),
+      proposal: {
+        v: 1, board: 'b1', base: 'r1', author: { kind: 'agent', name: 'A' },
+        id: 'p1', run: 'run1', reason: 'Preview', at: 1,
+        items: [{ kind: 'style', n: 1, target: 'frame', item: frame.id, style: { fill: '#1d2230' }, saw: { fill: 'default' } }],
+      },
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      checks: {
+        refusals: ['Text “A title” has contrast 1.0:1. It needs 4.5:1.'],
+        warnings: ['Frame “Still life” uses fill #1d2230, which no other frame on the board uses. Fine if intended.'],
+      },
+    })
   })
 
   it('offsets coincident change badges so earlier numbers stay visible', async () => {
@@ -323,13 +366,17 @@ describe('proposal previews', () => {
     expect(rightTwo[0] + rightTwo[2]).toBeLessThanOrEqual(rightOne[0])
   })
 
-  it('tolerates a missing saved vault image during look-first while still failing on a bad draft image', async () => {
+  it('tolerates a missing saved vault image but refuses a bad draft image alongside both PNGs', async () => {
     const doc = board({ frames: [], objects: [photo, card] })
     const look = await createPreviewBridge().renderProposal({
       ...proposal(doc),
       assetUrls: {},
     })
     expect(look.ok).toBe(true)
+    const moved = await createPreviewBridge().renderProposal({
+      ...proposal(doc), highlights: [{ n: 1, ids: [photo.id] }],
+    })
+    expect(moved).toMatchObject({ ok: true, checks: { refusals: [] } })
 
     vi.stubGlobal('createImageBitmap', vi.fn(async () => null))
     Object.defineProperty(HTMLImageElement.prototype, 'decode', {
@@ -341,7 +388,25 @@ describe('proposal previews', () => {
       assets: [{ id: photo.assetId, mimeType: 'image/png', dataBase64: 'AQ==' }],
       highlights: [{ n: 1, ids: [photo.id] }],
     })
-    expect(badDraft).toMatchObject({ ok: false, error: expect.stringContaining('bad draft image') })
+    expect(badDraft).toMatchObject({
+      ok: true, overview: { dataBase64: btoa('image') }, close: { dataBase64: btoa('image') },
+      checks: { refusals: ['Picture “C3” did not load.'] },
+    })
+  })
+
+  it('refuses a missing add-image asset even without a submitted byte payload', async () => {
+    const result = await createPreviewBridge().renderProposal({
+      ...proposal(board({ frames: [], objects: [photo] })),
+      proposal: {
+        v: 1, board: 'b1', base: 'r1', author: { kind: 'agent', name: 'A' },
+        id: 'p1', run: 'run1', reason: 'Preview', at: 1,
+        items: [{ kind: 'add-image', n: 1, asset: 'new', sourceWidth: 200, sourceHeight: 100 }],
+      },
+    })
+    expect(result).toMatchObject({
+      ok: true, overview: { mimeType: 'image/png' }, close: { mimeType: 'image/png' },
+      checks: { refusals: [expect.stringContaining('did not load')] },
+    })
   })
 })
 

@@ -49,7 +49,10 @@ export interface PictureAsk {
 }
 
 export interface VideoStill { label: string; data: string; mimeType: string }
-export type LiveAnswer = { ok: true; text: string; stills?: VideoStill[]; image?: { data: string; mimeType: string } } | { ok: false; sentence: string }
+export type LiveAnswer = ({ ok: true; text: string } | { ok: false; sentence: string }) & {
+  stills?: VideoStill[]
+  image?: { data: string; mimeType: string }
+}
 
 /** One board file as it is on disk now, or null when it cannot be read. */
 interface DiskBoard {

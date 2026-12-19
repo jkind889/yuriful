@@ -13,7 +13,7 @@ import type { DraftImage } from '../src/model/proposals/index.ts'
 import type { BoardDoc, FrameRecord, ImageRecord, ObjectRecord } from '../src/model/types.ts'
 import { NEW_BOARD } from '../src/persistence/vaultApi.ts'
 import { boardDraftFingerprint, sha256Hex } from './previewGate.ts'
-import { ask, checkBeforeUpload, readImages, uploadBody } from './agentProposals.ts'
+import { ask, checkBeforeUpload, formatChecks, readImages, uploadBody } from './agentProposals.ts'
 import type { Proposer } from './agentProposals.ts'
 import { imageInfo } from './imageInfo.ts'
 import type { LiveAnswer } from './liveReading.ts'
@@ -99,10 +99,13 @@ export async function previewAgentBoard(given: BoardRequest, who: Proposer, fold
     if (!running) throw Error('Start Yuriful on this folder to preview a board.')
     const reply = await ask(running, 'POST', '/api/preview/board', JSON.stringify({ ...draft, outline: given.outline, style: given.style }), 'application/json', who.agent)
     const result = reply?.json
-    if (!result?.ok || typeof result.dataBase64 !== 'string' || result.mimeType !== 'image/png') {
+    if ((!result?.ok && result?.error !== 'check-failed') || typeof result.dataBase64 !== 'string' || result.mimeType !== 'image/png') {
       throw Error(String(result?.detail ?? 'Yuriful could not preview the board.'))
     }
-    return { ok: true, text: 'Draft only.', image: { data: result.dataBase64, mimeType: result.mimeType } }
+    const image = { data: result.dataBase64, mimeType: result.mimeType }
+    const checks = formatChecks(result.refusals, result.warnings, false)
+    if (result.error === 'check-failed') return { ok: false, sentence: checks, image }
+    return { ok: true, text: checks ? 'Draft only.\n' + checks : 'Draft only.', image }
   } catch (e) {
     return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview the board.' }
   }

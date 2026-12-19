@@ -16,12 +16,18 @@ import { vaultFonts } from './vaultFonts.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { referencedAssetIds } from '../src/model/doc.ts'
+import { referencedFontIds } from '../src/model/fontLibrary.ts'
 import { newId } from '../src/model/id.ts'
+import { noteDocToBlocks, readNoteMarkdown } from '../src/model/notes/index.ts'
+import { withBlocks } from '../src/model/textDoc.ts'
 import { parseProposal, readDraft } from '../src/model/proposals/index.ts'
 import type { DraftContext, DraftImage, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFile, findImageFiles } from '../src/model/vaultNames.ts'
 import type { ProposalDraftRequest, ProposalOutcomeEntry } from '../src/persistence/vaultApi.ts'
+import type { RenderProposalRequest } from '../src/render/protocol.ts'
+import type { PassArtifacts } from './previewGate.ts'
+import { noteContentsOf } from './readingFolder.ts'
 import { asCannotWrite, flushDir, isHeld, listNames, placeNew, readOrNull, readWaiting, replaceWithRetry, tempPath, writeFlushed, writingIn } from './files.ts'
 import { IMAGE_HEAD_BYTES, imageInfo } from './imageInfo.ts'
 import { readSafeNoteFile, realNotesFolder } from './notes.ts'
@@ -31,11 +37,25 @@ import { previewIdRefusal, previewStem } from './previews.ts'
 export const MAX_REASON = 200
 
 /** A proposal's id as its file is named: what `newId` makes, and nothing that could leave the folder. */
-const PROPOSAL_ID = /^[A-Za-z0-9_-]{1,128}$/
+export const PROPOSAL_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 /** The folder of a board's proposals, named from its id as its pictures' folder is (`previews.ts`); null when the id cannot name one. */
 export function proposalsDir(folder: string, boardId: string): string | null {
   return previewIdRefusal(boardId) === null ? path.join(folder, '.yuriful', 'proposals', previewStem(boardId)) : null
+}
+
+/** Both manual previews and Stash placements draw the current contents of linked notes. */
+export function proposalRenderBase(folder: string, board: BoardDoc): RenderProposalRequest {
+  const notes = noteContentsOf(folder, [board])
+  const doc = { ...board, objects: board.objects.map(o => {
+    if (o.type !== 'text' || !o.noteFile) return o
+    const md = notes.get(o.noteFile)
+    return md === undefined ? o : withBlocks(o, noteDocToBlocks(readNoteMarkdown(md)))
+  }) }
+  const assetUrls: Record<string, string> = Object.create(null)
+  const existing = findImageFiles(referencedAssetIds(doc.objects), listNames(path.join(folder, 'assets')))
+  for (const [id, name] of existing) if (name) assetUrls[id] = `/api/assets/${encodeURIComponent(name)}`
+  return { doc, assetUrls, fontIds: [...referencedFontIds(doc.objects)], assets: [], highlights: [] }
 }
 
 /** Why `reason` is not one line of 1 to 200 characters (A1), or null when it is. */
@@ -230,11 +250,17 @@ export function decideOutcomes(proposal: Proposal, entries: readonly unknown[], 
 export type Drafted = { ok: true; proposal: Proposal } | { ok: false; refusals: string[] }
 
 /** B1 to B3: the proposal a draft makes on the board `board` at revision `base`, by `agent`, or every sentence that refuses it. Writes nothing. */
-export function draftProposal(folder: string, board: { id: string; rev: string; doc: BoardDoc }, draft: ProposalDraftRequest, agent: string, at: number, inbox?: { id: string; literal: boolean }): Drafted {
+export function draftProposal(folder: string, board: { id: string; rev: string; doc: BoardDoc }, draft: ProposalDraftRequest, agent: string, at: number, inbox?: { id: string; literal: boolean }, artifacts?: PassArtifacts): Drafted {
   const context = draftContextOf(folder, board.doc, confirmImages(folder, draft.images))
   const read = readDraft(draft.changes, { ...context, literalCapture: inbox?.literal })
   if (!read.ok) return read
-  const proposal = parseProposal(JSON.parse(JSON.stringify({ v: 1, id: newId(), board: board.id, author: { kind: 'agent', name: agent }, run: draft.run ?? newId(), at, reason: draft.reason, base: board.rev, items: read.items, ...(inbox && { inbox: inbox.id }), ...(inbox?.literal && { literalCapture: true }) })))
+  const proposal = parseProposal(JSON.parse(JSON.stringify({
+    v: 1, id: newId(), board: board.id, author: { kind: 'agent', name: agent },
+    run: draft.run ?? newId(), at, reason: draft.reason, base: board.rev, items: read.items,
+    ...(inbox && { inbox: inbox.id }), ...(inbox?.literal && { literalCapture: true }),
+    ...(artifacts?.warnings?.length && { warnings: artifacts.warnings }),
+    ...(artifacts?.overviewPng && { preview: { overview: true, ...(artifacts.closePng && { close: true }) } }),
+  })))
   return proposal ? { ok: true, proposal } : { ok: false, refusals: ['This proposal could not be stored in a form Yuriful can read back.'] }
 }
 
@@ -277,18 +303,56 @@ export class ProposalStore {
     return this.list(boardId, 'pending').length
   }
 
-  /** B2: `proposal` written as a new file of its board, whole. */
-  create(proposal: Proposal): Promise<{ ok: true; value: Proposal } | { ok: false; error: 'bad-request'; detail: string }> {
+  preview(boardId: string, id: string, view: 'overview' | 'close'): Buffer | null {
+    const dir = proposalsDir(this.opts.folder, boardId)
+    if (!dir || !PROPOSAL_ID.test(id) || (view !== 'overview' && view !== 'close')) return null
+    try {
+      for (const parent of [path.join(this.opts.folder, '.yuriful'), path.dirname(dir), dir]) {
+        if (!fs.lstatSync(parent).isDirectory()) return null
+      }
+      const file = path.join(dir, `${id}.${view}.png`)
+      return fs.lstatSync(file).isFile() ? fs.readFileSync(file) : null
+    } catch {
+      return null
+    }
+  }
+
+  /** Publish the JSON last, so readers never see a proposal pointing at unfinished pictures. */
+  create(proposal: Proposal, artifacts?: PassArtifacts): Promise<{ ok: true; value: Proposal } | { ok: false; error: 'bad-request'; detail: string }> {
     return this.serial(proposal.board, async () => {
       const dir = proposalsDir(this.opts.folder, proposal.board)
       if (dir === null) return { ok: false, error: 'bad-request', detail: 'This board’s id cannot name a folder of proposals.' }
-      writingIn(path.join(this.opts.folder, '.yuriful'), () => fs.mkdirSync(dir, { recursive: true }))
-      const temp = tempPath(dir, this.opts.device)
+      const root = path.join(this.opts.folder, '.yuriful')
+      for (const parent of [root, path.dirname(dir), dir]) {
+        writingIn(root, () => fs.mkdirSync(parent, { recursive: true }))
+        if (!fs.lstatSync(parent).isDirectory()) return { ok: false, error: 'bad-request', detail: 'Choose a proposals folder without links.' }
+      }
+      const place = (suffix: string, data: string | Buffer) => {
+        const file = path.join(dir, proposal.id + suffix)
+        const temp = tempPath(dir, this.opts.device)
+        try {
+          writingIn(dir, () => writeFlushed(temp, data))
+          if (!writingIn(dir, () => placeNew(temp, file))) throw new Error('A proposal with this id is already stored.')
+          return file
+        } finally {
+          removeQuietly(temp)
+        }
+      }
+      const pictures: string[] = []
       try {
-        writingIn(dir, () => writeFlushed(temp, fileText(proposal)))
-        if (!writingIn(dir, () => placeNew(temp, path.join(dir, `${proposal.id}.json`)))) throw new Error('A proposal with this id is already stored.')
-      } finally {
-        removeQuietly(temp)
+        if (proposal.preview) {
+          if (!artifacts?.overviewPng || (proposal.preview.close && !artifacts.closePng)) throw Error('Missing preview pictures.')
+          pictures.push(place('.overview.png', artifacts.overviewPng))
+          if (proposal.preview.close) pictures.push(place('.close.png', artifacts.closePng!))
+          flushDir(dir)
+        }
+        place('.json', fileText(proposal))
+      } catch (e) {
+        // A hard link may have published the JSON before its temporary name failed to unlink.
+        if (!fs.existsSync(path.join(dir, proposal.id + '.json'))) {
+          for (const file of pictures) removeQuietly(file)
+        }
+        throw e
       }
       flushDir(dir)
       return { ok: true, value: proposal }
