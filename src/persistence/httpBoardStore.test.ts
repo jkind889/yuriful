@@ -4,11 +4,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { diffBoards } from '../model/ops.ts'
+import { writeBoardFile } from '../model/boardFile.ts'
 import { clone, makeCompactText } from '../model/opsRules.testkit.ts'
 import { ABSENT, StorageBusyError, tokensMatch } from './boardStore.ts'
 import type { OpEntry, RevisionToken } from './boardStore.ts'
 import type { BoardDoc, StoredAsset } from '../model/types.ts'
-import { VaultUnreachableError } from './httpBoardStore.ts'
+import { HttpBoardStore, VaultUnreachableError } from './httpBoardStore.ts'
+import { VAULT_HEADER } from './vaultApi.ts'
 import type { VaultHarness } from './testing/vaultHarness.ts'
 import type { SaveRequest } from './vaultApi.ts'
 import { holdExclusively } from '../../server/testing.ts'
@@ -33,6 +35,91 @@ function watchRequests(): Array<{ method: string; url: string; body: SaveRequest
 const entry = (before: BoardDoc, after: BoardDoc, base: RevisionToken): OpEntry => ({ ops: diffBoards(before, after), author: { kind: 'person', device: '' }, at: 1, base })
 
 describe('HttpBoardStore: what it sends', () => {
+  const origin = { agent: 'Iris', run: 'r1', at: 1, request: 'A cover' }
+  const answer = (title: string, id = 'one') => ({
+    state: 'ok', file: title + '.board.jsonl', device: 'here', rev: title, images: [],
+    text: writeBoardFile(plainDoc(title), { id, savedBy: 'here', origin }),
+  })
+
+  it('uses the vault key and stable id for direct edits and reports refusals', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ ...answer('A B'), directEdits: true }))
+      .mockResolvedValueOnce(Response.json({ ok: true, directEdits: false }))
+      .mockResolvedValueOnce(Response.json({ ok: false, error: 'other-board' }, { status: 409 }))
+    const store = new HttpBoardStore({ board: 'A B.board.jsonl', vault: { key: 'key', folder: 'Books' } })
+    expect(await store.load()).toMatchObject({ agentBoard: true, directEdits: true })
+    expect(await store.setDirectEdits(false)).toBe(false)
+    expect(fetch).toHaveBeenLastCalledWith('/api/boards/A%20B.board.jsonl/direct-edits', expect.objectContaining({
+      method: 'POST', headers: expect.objectContaining({ [VAULT_HEADER]: 'key' }), body: JSON.stringify({ id: 'one', enabled: false }),
+    }))
+    await expect(store.setDirectEdits(true)).rejects.toThrow(/different board/i)
+  })
+
+  it('follows a second rename by id and refuses a replacement board or missing assets without changing the address', async () => {
+    const onBoard = vi.fn()
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(answer('A')))
+      .mockResolvedValueOnce(Response.json({ state: 'gone' }))
+      .mockResolvedValueOnce(Response.json({ boards: [{ id: 'one', file: 'C.board.jsonl' }] }))
+      .mockResolvedValueOnce(Response.json({ ...answer('C'), directEdits: true }))
+      .mockResolvedValueOnce(Response.json(answer('D', 'two')))
+      .mockResolvedValueOnce(Response.json({ ...answer('E'), images: [['photo', null]] }))
+    const store = new HttpBoardStore({ board: 'A.board.jsonl', onBoard })
+    await store.load()
+    expect(await store.reloadExternal('B.board.jsonl')).toMatchObject({ doc: { title: 'C' }, token: { rev: 'C' }, agentBoard: true, directEdits: true })
+    expect(fetch).toHaveBeenLastCalledWith('/api/boards/C.board.jsonl', expect.anything())
+    expect(onBoard).toHaveBeenLastCalledWith({ id: 'one', file: 'C.board.jsonl' }, 'renamed')
+    expect(await store.reloadExternal('D.board.jsonl')).toBeNull()
+    await expect(store.reloadExternal('E.board.jsonl')).rejects.toThrow(/Reload/)
+    expect(store.boardFile()).toBe('C.board.jsonl')
+    expect(onBoard).toHaveBeenCalledTimes(2)
+  })
+
+  it('checks new videos with HEAD, retries discarded reads, and reuses held assets', async () => {
+    const file = 'clip-v.webm'
+    const doc = plainDoc('Video', ['photo'])
+    doc.objects.push({ type: 'video', id: 'clip', assetId: 'v', left: 0, top: 0, angle: 0, scaleX: 1, scaleY: 1, sourceWidth: 200, sourceHeight: 100, durationSec: 2 })
+    const video = { ...answer('Video'), text: writeBoardFile(doc, { id: 'one', savedBy: 'here' }), images: [['photo', 'cover-photo.png'], ['v', file]] }
+    const first = { ...answer('A'), text: writeBoardFile(plainDoc('A', ['photo']), { id: 'one', savedBy: 'here' }), images: [['photo', 'cover-photo.png']], directEdits: true }
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(first))
+      .mockResolvedValueOnce(new Response('bytes'))
+      .mockResolvedValueOnce(Response.json(video))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json(video))
+      .mockResolvedValueOnce(new Response())
+      .mockResolvedValueOnce(Response.json(video))
+      .mockResolvedValueOnce(new Response())
+    const store = new HttpBoardStore({ board: first.file })
+    expect(await store.load()).toMatchObject({ agentBoard: false, directEdits: false })
+    await expect(store.reloadExternal(video.file)).rejects.toThrow(/Reload/)
+    expect(await store.reloadExternal(video.file, async () => false)).toBeNull()
+    expect(store.boardFile()).toBe(first.file)
+    const loaded = await store.reloadExternal(video.file)
+    expect([...loaded!.assets.keys()]).toEqual(['v'])
+    expect(loaded!.assets.get('v')?.url).toBe('/api/assets/clip-v.webm')
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes('/api/assets/')).map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'HEAD', 'HEAD', 'HEAD'])
+  })
+
+  it('discards a stale read even if a concurrent save finished while it waited', async () => {
+    let finishRead!: (response: Response) => void
+    const read = new Promise<Response>(resolve => { finishRead = resolve })
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(answer('A')))
+      .mockReturnValueOnce(read)
+      .mockResolvedValueOnce(Response.json({ ok: true, file: 'Mine.board.jsonl', rev: 'mine' }))
+    const store = new HttpBoardStore({ board: 'A.board.jsonl' })
+    const loaded = await store.load()
+    const stale = store.reloadExternal('B.board.jsonl')
+    const saving = store.save(plainDoc('Mine'), loaded!.token, none)
+    expect(await store.reloadExternal()).toBeNull()
+    await saving
+    finishRead(Response.json(answer('B')))
+    expect(await stale).toBeNull()
+    expect(store.boardFile()).toBe('Mine.board.jsonl')
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
   it('rule 14a: an ordinary save sends the change in the small form and the revision, not the board; the first save sends the board', async () => {
     await withVault('yuriful-http-ops-', undefined, async (harness) => {
       const store = harness.store()
@@ -95,6 +182,7 @@ describe('HttpBoardStore: what it sends', () => {
         throw new TypeError('the answer never came')
       })
       await expect(store.save(b2, t1, none, entry(b1, b2, t1))).rejects.toBeInstanceOf(VaultUnreachableError)
+      expect(await store.reloadExternal!()).toBeNull()
       vi.restoreAllMocks()
       const seen = watchRequests()
       const b3 = clone(b2)

@@ -8,6 +8,7 @@
  *                                        | live | picture <target> [--board <board>] [--no-labels] [--width <n>] [--out <file>]
  *                                        | propose <board> --reason <line> --file <changes.json> | proposals [<board>] [--all]
  *                                        | create-board --file <board.json>
+ *                                        | rename-board <board> --title <title>
  *                                        | requests [<board>] | claim <board> <id> | answer <board> <id> --file <answer.json>
  *                                        | ask <board> --file <question.json> | replies [<board>]
  *                                        | undescribed | claim-images [<limit>] | describe-image <asset> --file <answer.json>
@@ -50,7 +51,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
-import { createAgentBoard } from './agentBoards.ts'
+import { createAgentBoard, renameAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
@@ -66,10 +67,10 @@ import type { Reading } from './readingFolder.ts'
 export const USAGE = [
   'Usage: npm run --silent yuriful -- <folder> <command>',
   '',
-  'Reads a Yuriful folder and prints Markdown. Some commands can write. propose asks the',
-  'running Yuriful to keep a proposal, which changes no board until the owner accepts it, and create-board asks',
-  'it to make a new board. follow-up can edit untouched items on closed agent boards directly. claim, answer and',
-  'ask keep their words beside the board and change nothing on it; any change to a board comes as a proposal.',
+  'Reads a Yuriful folder and prints Markdown. Some commands can write. On agent-created boards with',
+  'Allow direct edits enabled, propose and follow-up apply eligible changes directly. Otherwise only',
+  'follow-up can add cards and edit untouched items directly on closed agent-created boards.',
+  'claim, answer and ask keep their words beside the board.',
   'claim-images and describe-image keep claims and agent descriptions with the images. capture, sort-stash',
   'and propose-capture work on Stash. The owner decides what goes on a board.',
   '',
@@ -89,12 +90,13 @@ export const USAGE = [
   '      --no-labels                 without the label codes drawn on it',
   `      --width <n>                 its width in pixels, ${PICTURE_WIDTH.min} to ${PICTURE_WIDTH.max} (${PICTURE_WIDTH.default} otherwise)`,
   '      --out <file>                where to write it (otherwise a new file in the temporary folder)',
-  '  propose <board>                 propose changes for the owner to accept or reject; needs Yuriful running',
+  '  propose <board>                 propose changes or apply them with Allow direct edits. Needs Yuriful running',
   '      --reason <line>             one line saying why, at most 200 characters',
   '      --file <changes.json>       a JSON file holding the list of changes, as the propose_changes tool takes them',
   '  follow-up <board>               same options as propose. Applies eligible changes and proposes the rest',
   '  proposals [<board>]             the proposals waiting on a board, or on every board, with each change\'s state',
   '      --all                       decided ones too',
+  '  rename-board <board> --title <title>  rename a board and its file. Up to 120 characters. Needs Yuriful running',
   '  create-board                    make a new board from a Markdown outline; needs Yuriful running',
   '      --file <board.json>         a JSON file holding title, request, outline and optional style, as create_board',
   '                                  takes them: the request in one line; in the outline each "## " heading is a',
@@ -145,7 +147,7 @@ export interface Io {
   output?: Writable
 }
 
-const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'create-board', 'requests', 'claim', 'answer', 'ask', 'replies', 'undescribed', 'claim-images', 'describe-image', 'similar', 'stash', 'capture', 'sort-stash', 'propose-capture', 'mcp'] as const
+const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'create-board', 'rename-board', 'requests', 'claim', 'answer', 'ask', 'replies', 'undescribed', 'claim-images', 'describe-image', 'similar', 'stash', 'capture', 'sort-stash', 'propose-capture', 'mcp'] as const
 
 type Asked =
   | Reading
@@ -156,6 +158,7 @@ type Asked =
   | { command: 'follow-up'; board: string; reason: string; file: string }
   | { command: 'proposals'; board?: string; all: boolean }
   | { command: 'create-board'; file: string }
+  | { command: 'rename-board'; board: string; title: string }
   | RequestAsked
   | ImageAsked
   | StashAsked
@@ -489,7 +492,7 @@ function changesIn(file: string): unknown[] {
 function parse(rest: readonly string[]): Asked {
   const [command, ...args] = rest
   if (!(COMMANDS as readonly string[]).includes(command!)) {
-    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar, stash, capture, sort-stash, propose-capture and mcp.`)
+    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, rename-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar, stash, capture, sort-stash, propose-capture and mcp.`)
   }
   const c = command as (typeof COMMANDS)[number]
   if ((c === 'boards' || c === 'mcp' || c === 'live') && args.length > 0) throw new Refusal(`${c} takes nothing after it.`)
@@ -511,6 +514,12 @@ function parse(rest: readonly string[]): Asked {
       return proposalsOf(args)
     case 'create-board':
       return createBoardOf(args)
+    case 'rename-board': {
+      const [board, flag, title] = args
+      if (!board || board.startsWith('--')) throw new Refusal('rename-board needs a board: its file or its title.')
+      if (flag !== '--title' || title === undefined || args.length !== 3) throw new Refusal('Use rename-board <board> --title <title>. Put names with spaces in quotes.')
+      return { command: c, board, title }
+    }
     case 'requests':
     case 'replies':
     case 'claim':
@@ -595,7 +604,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     return 0
   }
 
-  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'create-board' || isRequest(asked) || isImage(asked) || isStash(asked)) {
+  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'create-board' || asked.command === 'rename-board' || isRequest(asked) || isImage(asked) || isStash(asked)) {
     let result
     try {
       result = isStash(asked)
@@ -606,6 +615,8 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
         ? await agentRequest(given!, requestInput(asked), { agent: 'Command line' })
         : asked.command === 'proposals'
         ? await listProposals(given!, { ...(asked.board !== undefined && { board: asked.board }), state: asked.all ? 'all' : 'pending' })
+        : asked.command === 'rename-board'
+        ? await renameAgentBoard(given!, asked, { agent: 'Command line' })
         : asked.command === 'create-board'
           ? await createAgentBoard(given!, boardIn(asked.file), { agent: 'Command line' })
           : await proposeChanges(given!, { board: asked.board, reason: asked.reason, changes: changesIn(asked.file) }, { agent: 'Command line' }, asked.command === 'follow-up')

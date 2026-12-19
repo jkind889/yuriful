@@ -1,25 +1,25 @@
 /**
- * The board list's four actions (agent canvas, Slice 3 plan, B23, B27 to B36; "Settled before the
+ * The board list's actions (agent canvas, Slice 3 plan, B23, B27 to B36; "Settled before the
  * tests of 3c-2 were written", points 4 to 9): the requests, sent as the list's own request is, and
  * the one sentence a refused action shows at the foot of the list.
  */
 import { cannotWriteMessage, heldSentence } from './cannotWrite.ts'
 import { STARTUP_UNREACHABLE_MESSAGE } from './hydrate.ts'
-import type { ActionAnswer, ActionRequest } from './vaultApi.ts'
+import type { ActionAnswer, ActionRequest, DirectEditsAnswer, DirectEditsRequest } from './vaultApi.ts'
 import { VAULT_HEADER } from './vaultApi.ts'
 
 export type ListAction = 'rename' | 'duplicate' | 'delete' | 'restore'
 
-/** A refusal of one of the four actions (a save's kinds, or `other-board`). */
+/** A refusal of a list action (a save's kinds, or `other-board`). */
 export type ActionRefusal = Exclude<ActionAnswer, { ok: true }>
 
 /**
  * What the row acted on showed: its file (for a restore, the bin entry), and the name its link or its
  * line had. A rename, duplicate or delete also has the row's board id, null for a row without one.
  */
-export type Shown = { file: string; name: string } & ({ action: 'restore' } | { action: Exclude<ListAction, 'restore'>; id: string | null })
+export type Shown = { name: string } & (Sent | { file: string; action: 'direct-edits'; id: string | null; enabled: boolean })
 
-/** What a request is made from: `Shown` without the name. */
+/** The row actions sent through `sendAction`, without their display name. */
 export type Sent = { file: string } & ({ action: 'restore' } | { action: Exclude<ListAction, 'restore'>; id: string | null })
 
 /** Point 12: an answer the list does not know (a folder changed under the page, rule 28d, say). */
@@ -73,22 +73,33 @@ export async function sendAction(
   fetchFn: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, init),
 ): Promise<ActionAnswer | null> {
   const body: ActionRequest | null = shown.action === 'restore' ? null : { id: shown.id, ...(title !== undefined && { title }) }
-  let res: Response
+  const answer = await postAction(actionPath(shown), body, vault, fetchFn)
+  return answer === null || isAnswer(answer) ? answer : { ok: false, error: 'bad-request', detail: '' }
+}
+
+export async function setBoardDirectEdits(
+  file: string, id: string | null, enabled: boolean, vault?: string,
+  fetchFn: (path: string, init: RequestInit) => Promise<Response> = (path, init) => globalThis.fetch(path, init),
+): Promise<DirectEditsAnswer | null> {
+  const answer = await postAction(`/api/boards/${encodeURIComponent(file)}/direct-edits`, { id, enabled }, vault, fetchFn)
+  if (answer === null || (isAnswer(answer) && !answer.ok)) return answer
+  if (typeof answer === 'object' && 'ok' in answer && answer.ok === true && 'directEdits' in answer && typeof answer.directEdits === 'boolean') {
+    return { ok: true, directEdits: answer.directEdits }
+  }
+  return { ok: false, error: 'bad-request', detail: '' }
+}
+
+async function postAction(path: string, body: ActionRequest | DirectEditsRequest | null, vault: string | undefined, fetchFn: (path: string, init: RequestInit) => Promise<Response>): Promise<unknown> {
   try {
-    res = await fetchFn(actionPath(shown), {
+    const res = await fetchFn(path, {
       method: 'POST',
       keepalive: true,
       cache: 'no-store',
       headers: { Accept: 'application/json', ...(body !== null && { 'Content-Type': 'application/json' }), ...(typeof vault === 'string' && { [VAULT_HEADER]: vault }) },
       ...(body !== null && { body: JSON.stringify(body) }),
     })
+    return await res.json()
   } catch {
     return null
-  }
-  try {
-    const body: unknown = await res.json()
-    return isAnswer(body) ? body : { ok: false, error: 'bad-request', detail: '' }
-  } catch {
-    return null // cut off part way: the server went away
   }
 }

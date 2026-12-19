@@ -11,7 +11,7 @@ import { boardList } from '../persistence/chooseStore.ts'
 import { BoardSearchField, BoardSearchResults, useBoardSearch } from './BoardSearch.tsx'
 import { WaitingCount } from './BoardMenu.tsx'
 import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
-import { actionRefusal, sendAction } from '../persistence/listActions.ts'
+import { actionRefusal, sendAction, setBoardDirectEdits } from '../persistence/listActions.ts'
 import type { Shown } from '../persistence/listActions.ts'
 import type { BoardList as BoardListAnswer, BoardRow, DeletedRow } from '../persistence/vaultApi.ts'
 import { menuKeyDown, menuPointerMove } from './menuKeys.ts'
@@ -179,12 +179,17 @@ export function BoardList(props: Props) {
     setMenu(null)
     setWaiting(true)
     loads.current++ // a load under way would show the list from before the action
-    const answer = await sendAction(shown, vault, title)
-    if (answer?.ok) setAgentInboxSignal(n => n + 1)
+    const answer = shown.action === 'direct-edits'
+      ? await setBoardDirectEdits(shown.file, shown.id, shown.enabled, vault)
+      : await sendAction(shown, vault, title)
+    if (answer?.ok && shown.action !== 'direct-edits') setAgentInboxSignal(n => n + 1)
     if (answer !== null) await load(true) // after every answer; with none, the rows stay
     const where: FocusTo = shown.action === 'restore' ? { to: 'bin' } : { to: 'actions', file: shown.file }
     if (answer === null || !answer.ok) {
       setFoot({ kind: 'refused', text: actionRefusal(answer, shown, folder) })
+      focusNext(where)
+    } else if ('directEdits' in answer) {
+      setFoot(null)
       focusNext(where)
     } else if (shown.action === 'delete') {
       setFoot({ kind: 'deleted', name: shown.name, bin: answer.file })
@@ -314,6 +319,7 @@ export function BoardList(props: Props) {
                           {row.origin && (
                             <span className="board-row-origin">
                               Made by <bdi>{row.origin.agent}</bdi> on <time dateTime={new Date(row.origin.at).toISOString()}>{new Date(row.origin.at).toLocaleString()}</time>
+                              {row.directEdits && <span className="board-row-direct">Direct edits</span>}
                               <span dir="auto">{row.origin.request}</span>
                             </span>
                           )}
@@ -344,6 +350,12 @@ export function BoardList(props: Props) {
                               {ACTION_WORDS[action]}
                             </button>
                           ))}
+                          {row.state === 'ok' && row.origin && (
+                            <button type="button" role="menuitem" tabIndex={-1}
+                              onClick={() => void act({ file: row.file, id: row.id, name, action: 'direct-edits', enabled: !row.directEdits })}>
+                              {row.directEdits ? 'Turn off direct edits' : 'Allow direct edits'}
+                            </button>
+                          )}
                         </div>
                       )}
                     </span>

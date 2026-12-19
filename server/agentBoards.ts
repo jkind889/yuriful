@@ -19,7 +19,7 @@ import type { LiveAnswer } from './liveReading.ts'
 import { findRunningVault } from './local.ts'
 import { fetchOutlineImage } from './outlineImage.ts'
 import { confirmImages } from './proposals.ts'
-import { checkFolder, docOf } from './readingFolder.ts'
+import { checkFolder, chooseBoard, docOf } from './readingFolder.ts'
 
 interface BoardRequest {
   title: string
@@ -118,6 +118,24 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
     return { ok: true, text: `Created ${String(reply.json.file)}. Open it in All boards.\n` }
   } catch (e) {
     return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not create the board.' }
+  }
+}
+
+export async function renameAgentBoard(folder: string, given: { board: string; title: string }, who: Proposer = {}): Promise<LiveAnswer> {
+  try {
+    checkFolder(folder)
+    if (typeof given.title !== 'string' || !given.title.trim() || given.title.length > 120) throw Error('Give the board a title of up to 120 characters.')
+    const board = await chooseBoard(folder, given.board)
+    const running = await findRunningVault(folder)
+    if (!running) throw Error('Start Yuriful on this folder to rename a board.')
+    const title = normalizeTitle(given.title)
+    if (title === board.doc.title) return { ok: true, text: `“${title}” already has that title.\n` }
+    const body = JSON.stringify({ id: board.id, title: given.title, run: who.run ?? newId() })
+    const reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/rename`, body, 'application/json', who.agent ?? 'Agent')
+    if (!reply?.json.ok) throw Error(String(reply?.json.detail ?? 'Check All boards before trying again. Yuriful could not confirm the rename.'))
+    return { ok: true, text: `Renamed “${board.doc.title}” to “${title}” (\`${String(reply.json.file)}\`).\n` }
+  } catch (e) {
+    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not rename the board.' }
   }
 }
 

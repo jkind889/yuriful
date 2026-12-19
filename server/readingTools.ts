@@ -15,9 +15,8 @@ import { vaultFonts } from './vaultFonts.ts'
  * commands `undescribed`, `claim-images`, `describe-image` and `similar` do (Slice 11, rule 76), and the
  * four stash tools through `agentInbox.ts`, as the commands `stash`, `capture`, `sort-stash` and
  * `propose-capture` do (Slice 12, rules 77 to 78).
- * The write tools create a board, submit proposals, follow up on an agent board, claim, answer and
- * ask beside a board, claim and describe images, or capture, sort and propose stash items. The request tools change no saved board: words are kept beside it, and every change
- * to a board comes as a proposal of its own.
+ * The write tools create and rename boards, submit proposals, edit eligible cards, claim, answer and
+ * ask beside a board, claim and describe images, or capture, sort and propose stash items.
  * Only create_board, preview_board, capture and list_stash may load pictures or pages from the web.
  * Nothing here finds, reads or writes a board in a way of its own. This file needs neither the protocol's library
  * nor a process: `mcp.ts` hands `TOOLS` and `callTool` to the library.
@@ -26,7 +25,7 @@ import { MAX_PROPOSAL_ITEMS } from '../src/model/proposals/index.ts'
 import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { readFileSync } from 'node:fs'
 import { styleSchema } from './boardDesign.ts'
-import { createAgentBoard, previewAgentBoard } from './agentBoards.ts'
+import { createAgentBoard, previewAgentBoard, renameAgentBoard } from './agentBoards.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures, type PinPicture } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
@@ -331,7 +330,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'propose_changes',
-    lead: `Proposes changes to a board for the owner to accept or reject. It changes nothing on the board until the owner accepts: the proposal waits beside the board, and the open Yuriful tab shows each change with its number. Give one line saying why, and the changes as a list. ${localProposal} Needs Yuriful running on the folder. Answers the proposal’s id and each change’s number, or every reason a change cannot be proposed, in which case nothing is kept.`,
+    lead: `Proposes changes to a board. By default, nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled, eligible changes apply immediately, including to cards the owner edited. File-backed notes and changes sent while a tab is busy wait for approval. Give one line saying why and a list of changes. ${localProposal} Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -348,7 +347,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'follow_up',
-    lead: 'Updates a closed agent-made board directly for additions and changes to untouched items. Changes affecting your work wait as proposals. On an open or personal board all changes wait. Use propose_changes instead to require approval for every change. Needs Yuriful running on the folder.',
+    lead: 'Adds cards and updates untouched items directly on closed agent-created boards. With Allow direct edits enabled, eligible changes also apply to cards the owner edited and boards open in idle tabs. Personal boards, busy tabs and file-backed notes require approval. Needs Yuriful running on the folder.',
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -392,6 +391,15 @@ const SPECS: readonly ToolSpec[] = [
     readOnly: false,
     openWorld: true,
     proposal: (folder, g, context) => createAgentBoard(folder, { title: str(g.title), request: str(g.request), outline: str(g.outline), style: g.style }, context),
+  },
+  {
+    name: 'rename_board',
+    lead: 'Renames any readable board and updates its file name. Use a title of up to 120 characters. Needs Yuriful running on the folder and all open tabs on that board to finish saving.',
+    args: ['board', 'title'],
+    readOnly: false,
+    openWorld: false,
+    words: { title: { what: 'a new title of up to 120 characters', schema: 'The new title, up to 120 characters.' } },
+    proposal: (folder, g, context) => renameAgentBoard(folder, { board: str(g.board), title: str(g.title) }, context),
   },
   {
     name: 'list_requests',

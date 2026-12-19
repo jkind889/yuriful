@@ -393,6 +393,9 @@ button:disabled {
 .canvas-options-panel input {
   accent-color: var(--accent);
 }
+.canvas-options-divider {
+  border-top: 1px solid var(--line, var(--border));
+}
 .appearance-presets {
   display: flex;
   flex-wrap: wrap;
@@ -2003,7 +2006,17 @@ button:disabled {
   font-size: 12.5px;
   line-height: 1.5;
 }
-.board-row-origin > span {
+.board-row-direct {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.board-row-origin > [dir='auto'] {
   display: block;
   color: var(--text);
   font-size: 14px;
@@ -2067,6 +2080,7 @@ button:disabled {
   bottom: calc(100% + 6px);
 }
 .board-row-menu [role='menuitem'] {
+  white-space: nowrap;
   padding: 6px 10px;
   border: 0;
   border-radius: 5px;

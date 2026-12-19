@@ -40,6 +40,10 @@ export interface LoadedBoard {
    * loaded and should be atomically promoted to database/wire version 4 before editing begins.
    */
   needsWireFence?: boolean
+  /** True when the board was created by an agent (`meta.origin` is present). */
+  agentBoard?: boolean
+  /** True when the owner enabled direct agent edits on this agent-created board. */
+  directEdits?: boolean
 }
 
 /** Supplies the original bytes of an asset this session has seen, if it still has them. */
@@ -216,6 +220,17 @@ export interface BoardStore {
   followNoteRename?(from: string, to: string, updatedBoards: readonly string[]): Promise<RevisionToken | null>
   followLinkRename?(changes: readonly WikiRename[], updatedBoards: readonly string[]): Promise<RevisionToken | null>
   isBoard?(id: string): boolean
+  /** Present only on a vault's store: toggles direct agent edits for this agent-created board. */
+  setDirectEdits?(enabled: boolean): Promise<boolean>
+  /** Present only on a vault's store: the board revision this store currently holds, or null. */
+  currentRev?(): string | null
+  /**
+   * Present only on a vault's store: reloads the current board after an external direct edit or
+   * rename (by `boardFile` or board id), adopting its revision and file name only while no local
+   * save is pending or lost and (when given) the loaded revision matches `expectedRev`.
+   * Returns null if skipped or unavailable.
+   */
+  reloadExternal?(boardFile?: string, prepare?: (loaded: LoadedBoard) => Promise<boolean>, expectedRev?: string): Promise<LoadedBoard | null>
 }
 
 const DB_NAME = 'yuriful'

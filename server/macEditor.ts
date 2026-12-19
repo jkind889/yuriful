@@ -77,7 +77,7 @@ function editorRoute(method: string, path: string) {
     case 'HEAD':
       return /^\/api\/(assets|(stash|inbox)\/video)\/[^/]+$/.test(path)
     case 'POST':
-      return /^\/api\/(fonts|(stash|inbox)(\/video)?|images\/(details|similar)|notes(\/(delete|restore|rename))?|bin\/[^/]+\/restore|boards\/[^/]+\/(save|rename|duplicate|delete|requests|proposals\/[^/]+\/outcomes))$/.test(path)
+      return /^\/api\/(fonts|(stash|inbox)(\/video)?|images\/(details|similar)|notes(\/(delete|restore|rename))?|bin\/[^/]+\/restore|boards\/[^/]+\/(save|rename|direct-edits|duplicate|delete|requests|proposals\/[^/]+\/outcomes))$/.test(path)
     case 'PUT':
       return /^\/api\/(assets\/[^/]+|notes\/.+|boards\/[^/]+\/previews\/[^/]+)$/.test(path)
     default:

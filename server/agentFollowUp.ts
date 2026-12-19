@@ -59,8 +59,9 @@ function completeHistory(origin: BoardOrigin, history: HistoryLine[], rev: strin
   return last === rev
 }
 
-export function directChanges(folder: string, doc: BoardDoc, origin: BoardOrigin, history: HistoryLine[], proposal: Proposal, touched: Set<string>) {
-  if (!completeHistory(origin, history, proposal.base)) return null
+export function directChanges(folder: string, doc: BoardDoc, origin: BoardOrigin, history: HistoryLine[], proposal: Proposal, touched: Set<string>, options?: { allowAllCards?: boolean }) {
+  if (options?.allowAllCards) touched = new Set()
+  else if (!completeHistory(origin, history, proposal.base)) return null
   // A file-backed note may have been edited outside Yuriful. Never write it on an agent's behalf.
   for (const o of doc.objects) if (o.type === 'text' && o.noteFile) touched.add(o.id)
   const { noteWords } = draftContextOf(folder, doc, new Map())

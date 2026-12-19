@@ -147,6 +147,7 @@ export default function App() {
             render: (target, labels, width) => opened.renderLivePicture(target, labels, width),
             subscribe: opened.subscribe,
             onNote: (message) => opened.noteEvent(message),
+            onBoard: (message) => opened.externalBoardChanged(message),
             onInbox: () => {
               if (!gone) setStashSignal(n => n + 1)
             },
