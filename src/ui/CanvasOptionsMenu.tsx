@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import type { Editor } from '../editor/Editor.ts'
+import { boardLocked, type Editor } from '../editor/Editor.ts'
 import { canvasPrefs } from '../persistence/prefsStore.ts'
+import { useEditorState } from './useEditorState.ts'
 
 export function CanvasOptionsMenu({ editor }: { editor: Editor | null }) {
   const [open, setOpen] = useState(false)
+  const state = useEditorState(editor)
   const prefs = useSyncExternalStore(canvasPrefs.subscribe, canvasPrefs.get)
   const wrapper = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -51,6 +53,23 @@ export function CanvasOptionsMenu({ editor }: { editor: Editor | null }) {
             if (editor?.canChangeCaptionSnap() !== false) canvasPrefs.set('captionSnap', e.currentTarget.checked)
           }} /> Snap captions to images</label>
           <label><input type="checkbox" checked={prefs.showLabels} onChange={(e) => canvasPrefs.set('showLabels', e.currentTarget.checked)} /> Show labels</label>
+          {state?.agentBoard && (
+            <>
+              <div className="canvas-options-divider" role="separator" />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={state.directEdits}
+                  disabled={boardLocked(state)}
+                  aria-disabled={state.directEditsBusy || undefined}
+                  onChange={(e) => {
+                    if (!state.directEditsBusy) void editor?.setDirectEdits(e.currentTarget.checked)
+                  }}
+                />
+                Allow direct edits
+              </label>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -69,6 +69,7 @@ import type {
   BoardRow,
   CannotWriteAnswer,
   DeletedRow,
+  DirectEditsAnswer,
   HistoryLine,
   ImageAnswer,
   ImageUpload,
@@ -112,6 +113,7 @@ import type { NoteWatchEvent } from './noteWatcher.ts'
 import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
 import type { PreviewEntry, PreviewType } from './previews.ts'
 import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.ts'
+import { DirectEditsStore } from './directEdits.ts'
 import { draftProposal, ProposalStore } from './proposals.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 import { docOf } from './readingFolder.ts'
@@ -234,7 +236,19 @@ type OtherBoard = { kind: 'other' }
 type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
 type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRename[] }
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
-type DirectAgent = { author: Extract<EntryAuthor, { kind: 'agent' }>; isOpen?: () => boolean }
+type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean }
+type DraftResult = ProposalDraftAnswer & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
+type RenameResult = Exclude<ActionAnswer, { ok: true }> | { ok: true; file: string; changed: false }
+  | { ok: true; file: string; changed: true; boardId: string; base: string; rev: string; title: string }
+type ToggleResult = Exclude<DirectEditsAnswer, { ok: true }> | { ok: true; directEdits: boolean; boardId: string; boardFile: string }
+
+/** A tab can finish saving while the rejected write refreshes the file. Keep the reason
+ * for stopping so the caller still proposes the change or explains the refused rename. */
+function stopWhen(check: () => boolean): () => boolean {
+  let stopped = false
+  return () => stopped ||= check()
+}
+
 /** What an image or video upload says about itself. */
 type AssetMeta = { id: string; name: string; type: string; source?: string; agentDescription?: string; proposalUpload?: boolean }
 /** An upload's bytes: held in memory, or already streamed to a temporary file in `assets/` (`beginAssetStream`). */
@@ -467,6 +481,7 @@ export class Vault {
   private closed = false
   /** The proposals of the folder's boards (Slice 7, A1, A28). */
   private readonly proposalStore: ProposalStore
+  private readonly directEdits: DirectEditsStore
   private readonly drafting = new Set<Proposal>()
 
   private constructor(
@@ -490,6 +505,7 @@ export class Vault {
       onOwnWrite: (relPath, sha) => this.noteWatcher?.recordOwnWrite(relPath, sha),
     })
     this.proposalStore = new ProposalStore({ folder, device, waitMs: opts.busyWaitMs ?? 2000, now: () => this.now() })
+    this.directEdits = new DirectEditsStore(folder, device)
   }
 
   /** The server's clock (`VaultOptions.now`). */
@@ -526,7 +542,7 @@ export class Vault {
       throw asCannotWrite(e, root)
     }
     try {
-      for (const d of [root, path.join(root, 'boards'), path.join(root, 'assets'), path.join(dir, 'boards')]) removeStrayTemps(d, device)
+      for (const d of [root, path.join(root, '.yuriful'), path.join(root, 'boards'), path.join(root, 'assets'), path.join(dir, 'boards')]) removeStrayTemps(d, device)
       writeGuide(root, device) // R38, R39
       const vault = new Vault(root, device, token, dir, running, opts)
       vault.emptyBin() // B31: when Yuriful starts
@@ -871,7 +887,7 @@ export class Vault {
    * outside the board's waiting line and without its history, so that nothing a proposal does reaches
    * the board, its revision, its history or its pictures (A3). Proposals belong to the board's id (B8).
    */
-  async proposalBoard(file: string): Promise<{ id: string; rev: string; doc: BoardDoc } | ProposalRefusal> {
+  async proposalBoard(file: string): Promise<{ id: string; rev: string; doc: BoardDoc; agentCreated: boolean } | ProposalRefusal> {
     const notFound: ProposalRefusal = { ok: false, error: 'not-found', detail: `No board is stored as ${file}.` }
     if (!this.isListed(file)) return notFound
     let bytes: Buffer | null | 'busy'
@@ -885,7 +901,7 @@ export class Vault {
     const text = bytes.toString('utf8')
     const read = readBoardFile(text)
     if (!read.ok) return read.reason === 'newer' ? { ok: false, error: 'newer', detail: `${file} was written by a newer Yuriful than this one.` } : { ok: false, error: 'unreadable', detail: `${file} cannot be read as a board.` }
-    return { id: read.meta.id, rev: sha256(text), doc: docOf(read.board) }
+    return { id: read.meta.id, rev: sha256(text), doc: docOf(read.board), agentCreated: !!read.meta.origin }
   }
 
   /**
@@ -918,46 +934,87 @@ export class Vault {
     })
   }
 
-  /** Check ownership and write in the same per-board queue as a tab save. */
-  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean): Promise<ProposalDraftAnswer> {
+  isDirectEditsEnabled(boardId: string): boolean {
+    return this.directEdits.has(boardId)
+  }
+
+  setDirectEdits(file: string, id: string | null, enabled: boolean): Promise<ToggleResult> {
     const slot = this.slot(file)
-    return this.serial(slot, async (): Promise<ProposalDraftAnswer> => {
+    return this.serial(slot, async (): Promise<ToggleResult> => {
+      const found = await this.actionTarget(slot, false, id)
+      if ('refused' in found) return found.refused
+      const { read } = found.cur
+      if (!read.ok) return Vault.GONE
+      if (!read.meta.origin) return { ok: false, error: 'bad-request', detail: 'Only agent-created boards can allow direct edits.' }
+      try {
+        this.directEdits.set(read.meta.id, enabled)
+      } catch (e) {
+        if (e instanceof CannotWriteError) return this.cannotWrite(e)
+        throw e
+      }
+      return { ok: true, directEdits: enabled, boardId: read.meta.id, boardFile: slot.file }
+    })
+  }
+
+  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean, isBusy: (id: string) => boolean = isOpen): Promise<DraftResult> {
+    return this.tryDirect(file, id, draft, agent, isBusy, isOpen)
+  }
+
+  /** Check permission and write in the same per-board queue as a tab save. Only follow-ups
+   * supply isOpen, allowing the original closed-board ownership rules when the toggle is off. */
+  private tryDirect(file: string, id: string, draft: ProposalDraftRequest, agent: string, isBusy: (id: string) => boolean, isOpen?: () => boolean): Promise<DraftResult> {
+    const slot = this.slot(file)
+    return this.serial(slot, async (): Promise<DraftResult> => {
+      const pending = () => this.pendingProposal(slot.file, draft, agent)
       const cur = await this.refresh(slot, id)
       if (cur.kind === 'other' || cur.kind === 'none') return { ok: false, error: 'not-found', detail: 'The board changed. Read it again.' }
-      if (cur.kind === 'busy' || !cur.read.ok || !cur.read.meta.origin || isOpen()) return this.propose(file, draft, agent)
+      if (cur.kind === 'busy' || !cur.read.ok || !cur.read.meta.origin) return pending()
       const { meta, board } = cur.read
+      const allowAllCards = this.isDirectEditsEnabled(meta.id)
+      const blocked = allowAllCards
+        ? stopWhen(() => isBusy(meta.id) || !this.isDirectEditsEnabled(meta.id))
+        : isOpen
+      if (!blocked || blocked()) return pending()
       const doc = docOf(board)
       const checked = draftProposal(this.folder, { id, doc, rev: cur.rev }, draft, agent, this.now())
       if (!checked.ok) return { ok: false, error: 'invalid-draft', refusals: checked.refusals }
       let direct
       try {
         const touched = new Set<string>()
-        const history = readHistory(this.folder, this.device, file, touched)
-        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal, touched)
+        const history = allowAllCards ? [] : readHistory(this.folder, this.device, file, touched)
+        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal, touched, { allowAllCards })
       } catch {
         // A missing or damaged history grants no direct editing rights.
-        return this.propose(file, draft, agent)
+        return pending()
       }
-      if (!direct || isOpen()) return this.propose(file, draft, agent)
+      if (!direct || blocked()) return pending()
       const text = writeBoardFile(direct.board, { ...meta, savedBy: this.device })
-      if (!text) return this.propose(file, draft, agent)
+      if (!text) return pending()
       const { proposal } = direct
-      const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, isOpen })
-      if (!saved.ok && saved.error === 'conflict' && isOpen()) return this.propose(file, draft, agent)
+      const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, blocked })
+      if (!saved.ok && saved.error === 'conflict' && blocked()) return pending()
       if (!saved.ok) return { ok: false, error: 'bad-request', detail: saved.error === 'bad-request' ? saved.detail : 'The board could not be updated. Check it before trying again.' }
+      const changedBoard = { boardId: meta.id, boardFile: saved.file, base: cur.rev, rev: saved.rev }
       try {
         const stored = await this.proposalStore.create(proposal)
-        if (stored.ok) return { ok: true, proposal }
+        if (stored.ok) return { ok: true, proposal, changedBoard }
       } catch {
         // The board is already saved. Never suggest repeating additions that succeeded.
       }
-      return { ok: false, error: 'bad-request', detail: 'The direct edits were saved, but the proposal record was not. Read the board before sending any remaining changes.' }
+      return { ok: false, error: 'bad-request', detail: 'The direct edits were saved, but the proposal record was not. Read the board before sending any remaining changes.', changedBoard }
     })
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
-  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }): Promise<ProposalDraftAnswer> {
+  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, isBusy: (id: string) => boolean = () => false): Promise<DraftResult> {
     const board = await this.proposalBoard(file)
+    if ('ok' in board) return board
+    if (!inbox && board.agentCreated && this.isDirectEditsEnabled(board.id)) return this.tryDirect(file, board.id, draft, agent, isBusy)
+    return this.pendingProposal(file, draft, agent, inbox, board)
+  }
+
+  private async pendingProposal(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, known?: { id: string; rev: string; doc: BoardDoc }): Promise<ProposalDraftAnswer> {
+    const board = known ?? await this.proposalBoard(file)
     if ('ok' in board) return board
     const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox)
     if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
@@ -1036,7 +1093,11 @@ export class Vault {
       if (!bytes) continue
       const read = readBoardFile(bytes.toString('utf8'))
       // P11: how many of the board's proposals still wait on a decision.
-      rows.push(read.ok ? { file, id: read.meta.id, ...(read.meta.origin && { origin: read.meta.origin }), title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id) } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
+      rows.push(read.ok ? {
+        file, id: read.meta.id, ...(read.meta.origin && { origin: read.meta.origin }),
+        ...(read.meta.origin && this.isDirectEditsEnabled(read.meta.id) && { directEdits: true }),
+        title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id),
+      } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
     }
     rows.sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
     const deleted: DeletedRow[] = this.binEntries().map(({ entry, at, file }) => {
@@ -1122,7 +1183,9 @@ export class Vault {
       this.putReadingRight(slot.file, cur.read) // point 4 of 4c: changed outside or not
       if (!cur.read.ok) return { state: cur.read.reason, device: this.device, detail: cur.read.detail }
       const found = findImageFiles(referencedAssetIds(cur.read.board.objects), listNames(this.assets))
-      return { state: 'ok', device: this.device, file, rev: cur.rev, text: cur.text, images: [...found] }
+      const { meta } = cur.read
+      return { state: 'ok', device: this.device, file, rev: cur.rev, text: cur.text, images: [...found],
+        ...(meta.origin && this.isDirectEditsEnabled(meta.id) && { directEdits: true }) }
     })
   }
 
@@ -1201,19 +1264,24 @@ export class Vault {
    * a new revision, after which the file follows the title (B20). A title the board already has
    * writes nothing. Answers the file's name afterwards. `id`: as for `actionTarget`.
    */
-  rename(file: string, title: string, id: string | null): Promise<ActionAnswer> {
+  rename(file: string, title: string, id: string | null, opts?: { author?: EntryAuthor; isBusy?: () => boolean }): Promise<RenameResult> {
     const slot = this.slot(file)
-    return this.serial(slot, async (): Promise<ActionAnswer> => {
+    return this.serial(slot, async (): Promise<RenameResult> => {
       const found = await this.actionTarget(slot, false, id)
       if ('refused' in found) return found.refused
       const { read, rev } = found.cur
       if (!read.ok) return Vault.GONE
       const next = normalizeTitle(title)
-      if (next === read.board.title) return { ok: true, file: slot.file }
+      if (next === read.board.title) return { ok: true, file: slot.file, changed: false }
+      const busy = { ok: false, error: 'bad-request', detail: 'This board has unsaved edits open in Yuriful. Wait a moment for it to save, then try renaming again.' } as const
+      const blocked = opts?.isBusy && stopWhen(opts.isBusy)
+      if (blocked?.()) return busy
       const text = writeBoardFile({ ...read.board, title: next }, { ...read.meta, savedBy: this.device })
       if (text === null) return { ok: false, error: 'unstorable', detail: 'This title cannot be stored.' }
-      const answer = await this.saveNow(slot, { base: rev, rev: sha256(text), text }, found.cur)
-      if (answer.ok) return { ok: true, file: answer.file }
+      const agent = opts && { author: opts.author, blocked }
+      const answer = await this.saveNow(slot, { base: rev, rev: sha256(text), text }, found.cur, undefined, agent)
+      if (answer.ok) return { ok: true, file: answer.file, boardId: read.meta.id, base: rev, rev: answer.rev, title: next, changed: true }
+      if (answer.error === 'conflict' && blocked?.()) return busy
       // A board naming an image that is not in assets/ cannot be saved, so neither can its new title.
       return answer.error === 'missing' || answer.error === 'need-board' ? { ok: false, error: 'unstorable', detail: 'An image on this board is not in assets.' } : answer
     })
@@ -1774,7 +1842,7 @@ export class Vault {
       // the check (a sync tool holding the file while it writes another computer's version) is never
       // replaced. The save is refused as a conflict and the board that arrived is recorded.
       const unchanged = (): boolean | null => {
-        if (agent?.isOpen?.()) return false
+        if (agent?.blocked?.()) return false
         try {
           const bytes = readOrNull(full)
           return bytes !== null && sha256(bytes) === cur.rev

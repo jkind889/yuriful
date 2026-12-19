@@ -80,6 +80,10 @@ it('saves through the existing vault, keeps stale-write checks and only connects
     expect(info.json?.vault).toBe(vault.key)
     expect(info.headers['set-cookie']).toBeUndefined()
     expect(info.text).not.toContain(vault.vault.token)
+    const toggle = JSON.stringify({ id: vault.boardId, enabled: true })
+    expect((await sendHttp(editor.port, 'POST', board + '/direct-edits', headers, toggle)).json).toMatchObject({
+      ok: false, detail: 'Only agent-created boards can allow direct edits.',
+    })
     const save = JSON.stringify(wholeSave({ ...vault.boardDoc, title: 'Posters' }, vault.boardRev, 'naky', vault.boardId))
     const post = (key: string) => sendHttp(editor.port, 'POST', board + '/save', { ...headers, 'x-yuriful-vault': key }, save)
     expect((await post('other')).status).toBe(409)

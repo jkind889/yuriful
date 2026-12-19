@@ -209,7 +209,7 @@ async function propose(folder: string, given: { board: string; reason: string; c
   const json = answer.json as ProposalDraftAnswer
   if (json.ok && json.proposal.items.some(i => i.outcome)) {
     const rows = json.proposal.items.map(i => `- ${i.n} (${i.outcome ? 'applied' : 'pending'}): ${itemWords(i)}`)
-    return [`Follow-up ${json.proposal.id} on ${board.file}`, ...rows, ''].join('\n')
+    return [`${followUp ? 'Follow-up' : 'Applied'} ${json.proposal.id} on ${board.file}`, ...rows, ''].join('\n')
   }
   if (json.ok) return proposedText(json.proposal, board)
   if (json.error === 'invalid-draft') throw new Refusal(json.refusals.join('\n'))
