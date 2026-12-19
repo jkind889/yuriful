@@ -6,6 +6,7 @@ import { DomCardMeasurer, inArrangedFrame, LINE_PITCH } from '../editor/sceneLay
 import { DEFAULT_BOARD_STYLE } from '../model/appearance.ts'
 import { captionBackground, round, textScaleOf, valuesEqual } from '../model/doc.ts'
 import { arrangedLayout } from '../model/frameLayout.ts'
+import { sourceToScene } from '../model/crop.ts'
 import { paperPad } from '../model/paper.ts'
 import { DEFAULT_FONT, DEFAULT_TEXT_COLOR, HEADING_SCALE, isHeadingLevel } from '../model/richText.ts'
 import { boxOf } from '../model/sizes.ts'
@@ -186,12 +187,20 @@ function typography(rec: TextRecord, arranged: Set<string>, box: Rect, collectWo
         if (!node.textContent?.trim()) continue
         const range = document.createRange()
         range.selectNodeContents(node)
+        const at = { left: rec.left, top: rec.top, angle: rec.angle, scaleX: scale, scaleY: scale }
         for (const r of range.getClientRects()) {
           if (r.width <= 0.5 || r.height <= 0.5) continue
-          const left = Math.max(box.left, Math.min(box.right, box.left + (pad.x + r.left - bodyRect.left) * scale))
-          const top = Math.max(box.top, Math.min(box.bottom, box.top + (pad.y + r.top - bodyRect.top) * scale))
-          const right = Math.max(left, Math.min(box.right, box.left + (pad.x + r.right - bodyRect.left) * scale))
-          const bottom = Math.max(top, Math.min(box.bottom, box.top + (pad.y + r.bottom - bodyRect.top) * scale))
+          const lx0 = pad.x + r.left - bodyRect.left
+          const ly0 = pad.y + r.top - bodyRect.top
+          const lx1 = pad.x + r.right - bodyRect.left
+          const ly1 = pad.y + r.bottom - bodyRect.top
+          const corners = [
+            { x: lx0, y: ly0 }, { x: lx1, y: ly0 }, { x: lx0, y: ly1 }, { x: lx1, y: ly1 },
+          ].map(p => sourceToScene(p, at))
+          const left = Math.max(box.left, Math.min(box.right, Math.min(...corners.map(p => p.x))))
+          const top = Math.max(box.top, Math.min(box.bottom, Math.min(...corners.map(p => p.y))))
+          const right = Math.max(left, Math.min(box.right, Math.max(...corners.map(p => p.x))))
+          const bottom = Math.max(top, Math.min(box.bottom, Math.max(...corners.map(p => p.y))))
           if (right - left > 0.5 && bottom - top > 0.5) wordRects.push({ left, top, right, bottom })
         }
       }
@@ -326,7 +335,8 @@ export async function checkPreview(
     if (frame && (moved.has(rec.id) || moved.has(frame.id)) && outside(box, frame, 1)) {
       const oldBox = oldBoxes.get(rec.id)
       const oldFrame = oldBoxes.get(frame.id)
-      if (!oldBox || !oldFrame || !outside(oldBox, oldFrame, 1)) {
+      const wasMember = oldRec !== undefined && 'frameId' in oldRec && oldRec.frameId === rec.frameId
+      if (!wasMember || !oldBox || !oldFrame || !outside(oldBox, oldFrame, 1)) {
         const kind = rec.type === 'text' ? 'Text' : rec.type === 'video' ? 'Video' : 'Picture'
         refusals.push(`${kind} “${name(rec)}” extends past frame “${names.get(frame.id)}”.`)
       }

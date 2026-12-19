@@ -102,6 +102,15 @@ describe('measured geometry', () => {
     expect(res.warnings.some(w => w.includes('edge is'))).toBe(false)
   })
 
+  it('refuses when moving a loose card into a smaller frame leaves it crossing the frame edge', async () => {
+    const small: FrameRecord = { id: 'small', name: 'Small', left: 0, top: 0, width: 150, height: 150 }
+    const loose: TextRecord = { ...text, id: 'wide', text: 'Wide card', left: 300, top: 20, width: 350 }
+    const before = board([loose], [small])
+    const after = board([{ ...loose, frameId: 'small', left: 20, top: 20 }], [small])
+    const res = await check(after, { ids: new Set(['wide']), before })
+    expect(res.refusals).toEqual(['Text “Wide card” extends past frame “Small”.'])
+  })
+
   it('refuses when deleting a dark picture leaves white bare text unreadable against a light board', async () => {
     const white = { ...text, id: 'w', text: 'Caption over dark', color: '#ffffff' }
     const before = board([photo, white], [], '#ffffff')

@@ -114,6 +114,17 @@ it('falls back to overview if close view fails, hides only when every view fails
   expect(image()?.src).toContain('/New.board.jsonl/')
 })
 
+it('keeps focus on the preview button when a keyboard view switch fails and falls back', () => {
+  render()
+  const overviewBtn = button('Overview')
+  overviewBtn.focus()
+  act(() => overviewBtn.click())
+  expect(document.activeElement).toBe(overviewBtn)
+  act(() => { image()!.dispatchEvent(new Event('error')) })
+  expect(image()?.getAttribute('src')).toBe(path + 'close?id=b')
+  expect(document.activeElement).toBe(opener())
+})
+
 it('keeps focus in Proposals if the expanded picture fails and no fallback remains', () => {
   list = [{ ...list[0]!, proposal: { ...proposal, preview: { overview: true } } }]
   render()

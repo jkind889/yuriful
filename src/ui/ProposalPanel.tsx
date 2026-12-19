@@ -288,15 +288,20 @@ function ProposalPreview({ boardFile, boardId, pid, hasClose }: { boardFile: str
     const next = new Set(failedViews)
     next.add(activeView)
     const fallback = activeView === 'close' ? (next.has('overview') ? null : 'overview') : (hasClose && !next.has('close') ? 'close' : null)
+    const preview = opener.current?.closest('.proposal-preview')
+    const hadFocus = !!preview?.contains(document.activeElement)
     if (!fallback) {
       // Only move focus if the control that has it is about to disappear with this picture.
-      const preview = opener.current?.closest('.proposal-preview')
-      if (preview?.contains(document.activeElement)) {
+      if (hadFocus) {
         dialog.current?.close()
-        preview.closest('aside')?.focus({ preventScroll: true })
+        preview!.closest('aside')?.focus({ preventScroll: true })
       }
       setMode('inline')
     } else {
+      if (hadFocus && document.activeElement?.closest('.proposal-preview-views')) {
+        // The view switch group will unmount once only one view remains; keep focus inside the active container.
+        ;(mode === 'expanded' ? closeButton.current : opener.current)?.focus({ preventScroll: true })
+      }
       setView(fallback)
     }
     setFailedViews(next)

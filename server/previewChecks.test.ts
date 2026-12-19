@@ -214,9 +214,11 @@ it('stores more than 100 warnings without blocking submission and serves preview
   expect(saved.warnings).toHaveLength(100)
   expect(saved.warnings![99]).toBe('…and 21 more warnings. Fine if intended.')
 
-  // Rename board through vault -> old board URL with ?id=<boardId> still serves the overview PNG.
+  // Rename board through vault, then reuse its old filename for another board -> stale ?id=<boardId> URL still serves the original preview.
   const renamed = await s.vault.rename(board, 'Renamed Studio', s.boardId)
   expect(renamed.ok).toBe(true)
+  const reuse = await s.vault.createAgentBoard({ ...s.boardDoc, title: s.boardDoc.title }, 'A', 'Reuse old name', 'run-reuse')
+  expect(reuse.ok).toBe(true)
   const oldUrl = `${base}/proposals/${saved.id}/preview/overview?id=${encodeURIComponent(s.boardId)}`
   const res = await fetch(`http://127.0.0.1:${s.port}${oldUrl}`, { headers: { Authorization: 'Bearer ' + s.vault.token } })
   expect(res.status).toBe(200)

@@ -929,8 +929,8 @@ export class Vault {
 
   async proposalPreview(file: string, id: string, view: 'overview' | 'close', boardId?: string): Promise<Buffer | null> {
     const board = await this.proposalBoard(file)
-    if (!('ok' in board)) return this.proposalStore.preview(board.id, id, view)
-    // Follow a board renamed from All boards while an open tab still holds its previous file name.
+    if (!('ok' in board) && (!boardId || board.id === boardId)) return this.proposalStore.preview(board.id, id, view)
+    // Follow a board renamed from All boards (even if another board reused the old filename).
     if (boardId && this.fileHolding(boardId) !== null) return this.proposalStore.preview(boardId, id, view)
     return null
   }

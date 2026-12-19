@@ -224,6 +224,74 @@ test('real hidden browser enforces Refused/Warned checks on preview_board, previ
     expect(filed.isError, filed.text).toBe(false)
     const propFiles = fs.readdirSync(path.join(folder, '.yuriful', 'proposals', 'checks-board-id'))
     expect(propFiles.filter(f => f.endsWith('.overview.png')).length).toBeGreaterThanOrEqual(2)
+
+    // 5. Deleting a dark photo with saved dimensions behind white bare text on a white board MUST be refused.
+    const darkAssetId = 'darkbg01'
+    fs.mkdirSync(path.join(folder, 'assets'), { recursive: true })
+    fs.copyFileSync(darkPhoto, path.join(folder, 'assets', `dark-${darkAssetId}.png`))
+    const photoBoardPath = path.join(folder, 'boards', 'PhotoContrast.board.jsonl')
+    const photoDoc: BoardDoc = {
+      version: DOC_VERSION,
+      title: 'PhotoContrast',
+      appearance: { style: { background: '#ffffff', pattern: 'none', patternColor: '#e5e7eb' } },
+      frames: [],
+      objects: [
+        {
+          id: 'img-dark', type: 'image', assetId: darkAssetId,
+          left: 40, top: 40, angle: 0, scaleX: 1, scaleY: 1, sourceWidth: 320, sourceHeight: 200,
+        },
+        {
+          id: 'tx-white', type: 'text', text: 'White caption on dark photo',
+          left: 60, top: 80, width: 240, fontSize: 16, angle: 0, color: '#ffffff',
+        },
+      ],
+      viewport: { zoom: 1, panX: 0, panY: 0 },
+    }
+    fs.writeFileSync(photoBoardPath, writeBoardFile(photoDoc, { id: 'photo-contrast-id', savedBy: 'test' })!)
+    expect((await callTool(folder, 'preview_proposal', { board: 'PhotoContrast' }, agent)).isError).toBe(false)
+    const deletedDark = await callTool(folder, 'preview_proposal', {
+      board: 'PhotoContrast',
+      changes: [{ kind: 'delete', item: 'img-dark' }],
+    }, agent)
+    expect(deletedDark.isError).toBe(true)
+    expect(deletedDark.text).toMatch(/contrast/i)
+
+    // 6. A 180-degree rotated text card whose words land on the dark third of a split photo MUST be refused.
+    const splitAssetId = 'splitrt1'
+    const splitRightDark = path.join(folder, 'assets', `splitr-${splitAssetId}.png`)
+    const srCanvas = createCanvas(300, 120)
+    const srCtx = srCanvas.getContext('2d')
+    srCtx.fillStyle = '#ffffff'
+    srCtx.fillRect(0, 0, 200, 120)
+    srCtx.fillStyle = '#111111'
+    srCtx.fillRect(200, 0, 100, 120)
+    fs.writeFileSync(splitRightDark, srCanvas.toBuffer('image/png'))
+    const rotBoardPath = path.join(folder, 'boards', 'RotatedContrast.board.jsonl')
+    const rotDoc: BoardDoc = {
+      version: DOC_VERSION,
+      title: 'RotatedContrast',
+      appearance: { style: { background: '#ffffff', pattern: 'none', patternColor: '#e5e7eb' } },
+      frames: [],
+      objects: [
+        {
+          id: 'img-split', type: 'image', assetId: splitAssetId,
+          left: 40, top: 40, angle: 0, scaleX: 1, scaleY: 1, sourceWidth: 300, sourceHeight: 120,
+        },
+        {
+          id: 'tx-rot', type: 'text', text: 'Hidden',
+          left: 330, top: 110, width: 280, fontSize: 16, angle: 180, color: '#ffffff',
+        },
+      ],
+      viewport: { zoom: 1, panX: 0, panY: 0 },
+    }
+    fs.writeFileSync(rotBoardPath, writeBoardFile(rotDoc, { id: 'rot-contrast-id', savedBy: 'test' })!)
+    expect((await callTool(folder, 'preview_proposal', { board: 'RotatedContrast' }, agent)).isError).toBe(false)
+    const rotLowContrast = await callTool(folder, 'preview_proposal', {
+      board: 'RotatedContrast',
+      changes: [{ kind: 'style', item: 'tx-rot', style: { color: '#151515' } }],
+    }, agent)
+    expect(rotLowContrast.isError).toBe(true)
+    expect(rotLowContrast.text).toMatch(/contrast/i)
   } finally {
     await proc.stop().catch(() => proc.kill())
     cache.release()

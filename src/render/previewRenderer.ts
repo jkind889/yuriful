@@ -415,6 +415,17 @@ async function paint(
         if (!wanted.has(id)) wanted.set(id, { source: undefined, target: STAND_IN_IMAGE })
       }
     }
+    // Decode any deleted pre-change pictures so contrast checks can compare against the old backdrop.
+    if (scope?.before) {
+      const kept = new Set(board.objects.map(o => o.id))
+      for (const o of scope.before.objects) {
+        if (o.type === 'text' || kept.has(o.id)) continue
+        const id = o.type === 'image' ? o.assetId : o.posterAssetId
+        if (!id || wanted.has(id) || images.has(id)) continue
+        const source = o.sourceWidth && o.sourceHeight ? { width: o.sourceWidth, height: o.sourceHeight } : undefined
+        wanted.set(id, { source, target: { width: 128, height: 128 } })
+      }
+    }
     for (const [id, { source, target }] of wanted) {
       if (images.has(id)) continue
       try { images.set(id, await decodeImage(await load(id), source, target)) }
