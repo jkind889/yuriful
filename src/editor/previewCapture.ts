@@ -59,7 +59,7 @@ export function mayReachFrame(rec: ObjectRecord, frame: Pick<FrameRecord, 'left'
  */
 export function frameSignature(scene: Scene, frame: FrameRecord): string {
   // The layout too (rule Y4 of the Slice 8 plan): switching it is a change of the frame even before anything moves.
-  const parts: unknown[] = [frame.left, frame.top, frame.width, frame.height, ...(frame.layout !== undefined ? [frame.layout] : [])]
+  const parts: unknown[] = [frame.left, frame.top, frame.width, frame.height, frame.fill, frame.layout]
   for (const rec of scene.objects) if (rec.frameId === frame.id || mayReachFrame(rec, frame)) parts.push(rec)
   return JSON.stringify(parts)
 }

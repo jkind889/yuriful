@@ -404,7 +404,7 @@ describe('L8: findRunningVault finds the running server of a folder and writes n
   it('gives the port and token of a running vault, null for a folder nothing runs on, and changes no file', async () => {
     const live = await startLive()
     const before = snapshotFolderWithMtimes(live.dir)
-    expect(await findRunningVault(live.dir)).toEqual({ port: live.port, token: live.vault.token, boardDesign: true })
+    expect(await findRunningVault(live.dir)).toEqual({ port: live.port, token: live.vault.token, boardDesign: true, customStyles: true })
     expect(snapshotFolderWithMtimes(live.dir)).toBe(before)
 
     const empty = tempDir('yuriful-live-none-')

@@ -137,7 +137,8 @@ export interface VideoRecord extends RecordBase {
 }
 
 /** A named font choice. The board stores the id, never a font name (see src/editor/fonts.ts). */
-export type FontId = 'sans' | 'serif' | 'mono' | 'hand' | 'display'
+export type BuiltinFont = 'sans' | 'serif' | 'mono' | 'hand' | 'display'
+export type FontId = BuiltinFont | import('./fontLibrary.ts').LibraryFont['id']
 
 /** An attached caption's side. The default (below the image) has no stored value. */
 export type CaptionSide = 'top' | 'left' | 'right'
@@ -281,6 +282,8 @@ export interface FrameRecord {
   /** As on content: the short label code (`RecordBase.code`). */
   code?: string
   name: string
+  /** A six-digit hex colour or 'transparent'. Absent keeps the theme's sheet. */
+  fill?: string
   left: number
   top: number
   width: number

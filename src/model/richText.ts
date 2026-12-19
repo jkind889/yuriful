@@ -1,4 +1,5 @@
-import type { FontId, TextRecord, TextSpan } from './types.ts'
+import { isLibraryFontId as isLibraryFont } from './fontLibrary.ts'
+import type { BuiltinFont, FontId, TextRecord, TextSpan } from './types.ts'
 
 /**
  * Formatting on a text box, as the document stores it. Pure: no Fabric, no DOM.
@@ -20,8 +21,8 @@ import type { FontId, TextRecord, TextSpan } from './types.ts'
  * Absent (undefined) means none.
  */
 
-export const FONT_IDS: readonly FontId[] = ['sans', 'serif', 'mono', 'hand', 'display']
-export const FONT_LABELS: Readonly<Record<FontId, string>> = {
+export const FONT_IDS: readonly BuiltinFont[] = ['sans', 'serif', 'mono', 'hand', 'display']
+export const FONT_LABELS: Readonly<Record<BuiltinFont, string>> = {
   sans: 'Sans',
   serif: 'Serif',
   mono: 'Mono',
@@ -29,7 +30,8 @@ export const FONT_LABELS: Readonly<Record<FontId, string>> = {
   display: 'Display',
 }
 export const DEFAULT_FONT: FontId = 'sans'
-const isFont = (value: unknown): value is FontId => FONT_IDS.includes(value as FontId)
+export { isLibraryFont }
+export const isFont = (value: unknown): value is FontId => FONT_IDS.includes(value as BuiltinFont) || isLibraryFont(value)
 
 /** The longest frame id a link may name. */
 export const MAX_LINK_LENGTH = 64
@@ -133,7 +135,7 @@ export function canonicalSpans(text: string, raw: unknown, headings?: readonly n
   if (raw.length > text.length) return undefined
   // How many valid spans cover each code unit, per mark (a difference array, summed below).
   const cover = MARKS.map(() => new Int32Array(text.length + 1))
-  const fontCover = new Map<FontId, Int32Array>()
+  const fontRanges: { font: FontId; a: number; b: number }[] = []
   // A link on each code unit: the first valid span (in list order) that names one wins.
   const unitLink: Array<string | undefined> = []
   const free = new Int32Array(text.length + 1).map((_, i) => i)
@@ -162,10 +164,7 @@ export function canonicalSpans(text: string, raw: unknown, headings?: readonly n
       any = true
     })
     if (isFont(s.font)) {
-      let counts = fontCover.get(s.font)
-      if (!counts) fontCover.set(s.font, (counts = new Int32Array(text.length + 1)))
-      counts[a] = (counts[a] ?? 0) + 1
-      counts[b] = (counts[b] ?? 0) - 1
+      fontRanges.push({ font: s.font, a, b })
       any = true
     }
     if (isLinkTarget(s.link)) {
@@ -187,15 +186,18 @@ export function canonicalSpans(text: string, raw: unknown, headings?: readonly n
       if (n > 0) unitMask[k] = (unitMask[k] ?? 0) | (1 << i)
     }
   })
-  // Conflicting fonts in malformed records use FONT_IDS order at each code unit.
+  // Preserve built-in precedence. Imported faces follow in source order. Reuse
+  // the link skip table so many distinct faces still take linear space.
   const unitFont: Array<FontId | undefined> = []
-  for (const font of FONT_IDS) {
-    const counts = fontCover.get(font)
-    if (!counts) continue
-    let active = 0
-    for (let k = 0; k < text.length; k++) {
-      active += counts[k] ?? 0
-      if (active > 0) unitFont[k] ??= font
+  if (fontRanges.length) {
+    for (let i = 0; i < free.length; i++) free[i] = i
+    const priority = (id: FontId) => isLibraryFont(id) ? FONT_IDS.length : FONT_IDS.indexOf(id)
+    fontRanges.sort((x, y) => priority(x.font) - priority(y.font))
+    for (const { font, a, b } of fontRanges) {
+      for (let k = nextFree(a); k < b; k = nextFree(k + 1)) {
+        unitFont[k] = font
+        free[k] = k + 1
+      }
     }
   }
   return spansFromCharStyles(text, headings, (a, b) => {

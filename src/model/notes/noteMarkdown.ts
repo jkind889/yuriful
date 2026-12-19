@@ -11,6 +11,7 @@ import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough'
 import { gfmTable } from 'micromark-extension-gfm-table'
 import { gfmTaskListItem } from 'micromark-extension-gfm-task-list-item'
 import { MAX_BLOCK_DEPTH, MAX_LIST_START, MAX_NODES, MAX_TEXT_LENGTH } from '../textDoc.ts'
+import { isLibraryFont } from '../richText.ts'
 import type { FontId } from '../types.ts'
 import { MAX_NOTE_BYTES, isHardBreak } from './types.ts'
 import type { CodeFenceMeta, HardBreakStyle, NoteBlock, NoteDocument, NoteInline, NoteListItem, NoteReadOptions, NoteRun, NoteTaskItem, SourceSpan } from './types.ts'
@@ -27,7 +28,10 @@ const FONT_ATTR_MAP = new Map<string, FontId>([
   ['playfair display', 'display'],
 ])
 
-export const fontIdFromNoteAttr = (attr: string): FontId | undefined => FONT_ATTR_MAP.get(attr.trim().toLowerCase())
+export const fontIdFromNoteAttr = (attr: string): FontId | undefined => {
+  const key = attr.trim().toLowerCase()
+  return isLibraryFont(key) ? key : FONT_ATTR_MAP.get(key)
+}
 export const fontIdToNoteAttr = (font: FontId): string => (font === 'display' ? 'Playfair Display' : font)
 export const isValidWebUrl = (url: string): boolean => /^https?:\/\/[^\s<>]+$/i.test(url)
 

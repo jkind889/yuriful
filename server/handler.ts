@@ -18,9 +18,11 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
+import { FONT_MAX_BYTES, isLibraryFontId, referencedFontIds } from '../src/model/fontLibrary.ts'
 import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
 import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import { agentName } from './liveHub.ts'
+import { errorCode } from './files.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
@@ -34,6 +36,7 @@ import { findInFolder } from './readingFolder.ts'
 import { wikiIndex } from './wikiIndex.ts'
 import { boardNameRefusal } from './vault.ts'
 import type { Vault } from './vault.ts'
+import { vaultFonts } from './vaultFonts.ts'
 import { isVideoMime, parseRangeHeader, VIDEO_REMOTE_MAX_BYTES, VIDEO_VAULT_MAX_BYTES } from './videoMedia.ts'
 
 /** A whole board, with long texts, stays far below this; an image may be large. */
@@ -242,6 +245,35 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
   }
   if (parts.length === 1 && parts[0] === 'vault') {
     if (only('GET')) send(res, 200, { ...(await vault.info()), vault: key } satisfies VaultAnswer)
+  } else if (parts[0] === 'fonts' && parts.length <= 2) {
+    const fonts = vaultFonts(vault.folder)
+    if (parts.length === 1 && method === 'POST') {
+      try {
+        const bytes = await readBody(req, FONT_MAX_BYTES)
+        const name = decodeURIComponent(String(req.headers['x-yuriful-name'] ?? ''))
+        send(res, 200, await fonts.importFont(name, bytes))
+      } catch (e) {
+        if (e instanceof TooLarge) return tooLarge(res, 'This font is larger than 16 MB.', FONT_MAX_BYTES)
+        if (errorCode(e)) return send(res, 500, { ok: false, detail: 'Could not save the font in this folder.' })
+        send(res, 400, { ok: false, detail: e instanceof Error ? e.message : 'Could not import the font.' })
+      }
+      return
+    }
+    req.resume()
+    if (!only('GET')) return
+    if (parts.length === 1) return send(res, 200, await fonts.list())
+    const id = parts[1]
+    if (!isLibraryFontId(id)) return send(res, 400, { ok: false, detail: 'Invalid font id.' })
+    try {
+      const bytes = await fonts.read(id)
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream', 'Content-Length': bytes.byteLength, 'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff',
+      })
+      res.end(bytes)
+    } catch {
+      send(res, 404, { ok: false, detail: 'A saved font is missing or unreadable.' })
+    }
   } else if (parts.length === 1 && parts[0] === 'links') {
     if (only('GET')) send(res, 200, { ok: true, ...await wikiIndex(vault.folder) })
   } else if (parts[0] === 'inbox' && parts[1] === 'video' && parts.length === 3) {
@@ -320,6 +352,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     try {
       const body = JSON.parse((await readBody(req, limits.save)).toString('utf8'))
       input = readAgentBoard(vault.folder, body)
+      for (const id of referencedFontIds(input.doc.objects)) await vaultFonts(vault.folder).read(id)
     } catch (e) {
       if (e instanceof TooLarge) return tooLarge(res, 'The outline is too large.')
       return send(res, 400, { ok: false, error: 'bad-request', detail: e instanceof Error ? e.message : 'Check the board outline.' })

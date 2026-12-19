@@ -5,6 +5,7 @@ import { normalizeFrameName, normalizeTitle } from '../src/model/doc.ts'
 import { newId } from '../src/model/id.ts'
 import { withItemCodes } from '../src/model/itemCodes.ts'
 import { Scene } from '../src/model/proposals/scene.ts'
+import { vaultFonts } from './vaultFonts.ts'
 import { boardDesign } from './boardDesign.ts'
 import { renderDraft } from './boardPreview.ts'
 import { newCaption } from '../src/model/proposals/shared.ts'
@@ -72,11 +73,13 @@ async function outlineImages(frames: OutlineFrame[], who: Proposer, preview: boo
 }
 
 /** Use the creation path up to (but never including) uploads or vault writes. */
-export async function previewAgentBoard(given: BoardRequest, who: Proposer): Promise<LiveAnswer> {
+export async function previewAgentBoard(given: BoardRequest, who: Proposer, folder = '.'): Promise<LiveAnswer> {
   try {
     if (given.outline.length > 100_000) throw Error('Preview up to 100,000 characters at a time.')
     const { frames, title, design } = readOutline({ ...given })
     if (frames.reduce((n, f) => n + f.cards.length + 1, 0) > 1000) throw Error('Preview up to 1,000 frames and cards at a time.')
+    const fonts = new Map<string, Uint8Array>()
+    for (const id of design.fonts) fonts.set(id, await vaultFonts(folder).read(id))
     const ready = await outlineImages(frames, who, true)
     const images = new Map<string, DraftImage>()
     const pictures = new Map<string, Buffer>()
@@ -85,7 +88,7 @@ export async function previewAgentBoard(given: BoardRequest, who: Proposer): Pro
       images.set(source, { asset, width: image.info.width, height: image.info.height })
       pictures.set(asset, image.bytes)
     }
-    return await renderDraft(makeBoard(title, frames, images, design), pictures)
+    return await renderDraft(makeBoard(title, frames, images, design), pictures, fonts)
   } catch (e) {
     return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview the board.' }
   }
@@ -95,10 +98,12 @@ export async function previewAgentBoard(given: BoardRequest, who: Proposer): Pro
 export async function createAgentBoard(folder: string, given: BoardRequest, who: Proposer = {}): Promise<LiveAnswer> {
   try {
     checkFolder(folder)
-    const { frames } = readOutline({ ...given })
+    const { frames, design } = readOutline({ ...given })
     const running = await findRunningVault(folder)
     if (!running) throw new Error('Start Yuriful on this folder to create a board.')
     if (given.style !== undefined && !running.boardDesign) throw Error('Restart Yuriful from the updated installation before creating a styled board.')
+    if (design.custom && !running.customStyles) throw Error('Restart Yuriful from the updated installation before using imported fonts or fills.')
+    for (const id of design.fonts) await vaultFonts(folder).read(id)
     const ready = await outlineImages(frames, who, false)
     const images: Record<string, DraftImage> = Object.create(null)
     for (const { source, image, description } of ready) {
@@ -132,7 +137,7 @@ function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, D
     const width = f?.width ?? (layout === 'column' ? 432 : 720)
     const frame = {
       id: newId(), name, width, height: f?.height ?? 320, left: f?.left ?? left, top: f?.top ?? 96,
-      ...(!f?.freeform && { layout }), ...(f?.columns && { columns: f.columns }),
+      ...(f?.fill && { fill: f.fill.toLowerCase() }), ...(!f?.freeform && { layout }), ...(f?.columns && { columns: f.columns }),
     }
     left = frame.left + width + design.gap
     return frame
@@ -156,9 +161,11 @@ function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, D
     }
     for (const [index, card] of section.cards.entries()) {
       const style = design.frames.get(frame.name)?.cards?.[index]
+      const background = style?.background?.toLowerCase()
+      const paper = background && background !== 'transparent' ? { captionBackground: background } : {}
       const base = { id: newId(), frameId: frame.id, left: frame.left + (style?.left ?? 0), top: frame.top + (style?.top ?? 0), angle: 0 }
       if (card.kind === 'text') {
-        objects.push({ ...base, type: 'text', ...design.typography(style), width: style?.width ?? 400, surface: 'card', ...card.content })
+        objects.push({ ...base, type: 'text', ...design.typography(style), width: style?.width ?? 400, ...(style?.surface !== 'bare' && background !== 'transparent' && { surface: 'card' as const }), ...paper, ...card.content })
         continue
       }
       const pic = images.get(card.source)
@@ -170,7 +177,7 @@ function makeBoard(title: string, outline: OutlineFrame[], images: Map<string, D
         const bounds = { left: base.left, top: base.top, right: base.left + pic.width * scale, bottom: base.top + pic.height * scale }
         const type = design.typography(style)
         const placement = captionPlacement(bounds, undefined, { width: 0, height: 0, fontSize: type.fontSize })
-        objects.push({ ...newCaption(newId(), image, bounds, card.caption, frames), ...type, ...placement })
+        objects.push({ ...newCaption(newId(), image, bounds, card.caption, frames), ...type, ...paper, ...placement })
       }
     }
   }

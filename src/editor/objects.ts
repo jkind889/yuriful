@@ -26,6 +26,7 @@ interface Meta {
   frameId?: string
   /** Frames only. */
   name?: string
+  fill?: string
   /** Locked (content and frames). Absent means unlocked. */
   locked?: true
   /** Frames only: how the frame keeps its contents arranged (absent: freeform), its masonry columns and its row size. */
@@ -52,6 +53,7 @@ export const idOf = (obj: FabricObject): string | undefined => meta.get(obj)?.id
 export const isFrame = (obj: FabricObject): boolean => meta.get(obj)?.kind === 'frame'
 export const ownerOf = (obj: FabricObject): string | undefined => meta.get(obj)?.frameId
 export const frameNameOf = (obj: FabricObject): string | undefined => meta.get(obj)?.name
+export const frameFillOf = (obj: FabricObject): string | undefined => meta.get(obj)?.fill
 export const captionOf = (obj: FabricObject): string | undefined => meta.get(obj)?.captionOf
 export const captionSideOf = (obj: FabricObject): CaptionSide | undefined => meta.get(obj)?.captionSide
 export const captionPositionOf = (obj: FabricObject): number | undefined => meta.get(obj)?.captionPosition
@@ -78,6 +80,13 @@ export function setOwner(obj: FabricObject, frameId: string | undefined) {
 export function setFrameName(obj: FabricObject, name: string) {
   const m = meta.get(obj)
   if (m?.kind === 'frame') m.name = name
+}
+
+export function setFrameFill(obj: FabricObject, fill: string | undefined) {
+  const m = meta.get(obj)
+  if (m?.kind !== 'frame') return
+  if (fill === undefined) delete m.fill
+  else m.fill = fill
 }
 
 export const isLocked = (obj: FabricObject): boolean => meta.get(obj)?.locked === true
@@ -445,7 +454,7 @@ export function createFrameProxy(rec: FrameRecord): FabricObject {
     lockSkewingY: true,
   })
   rect.setControlsVisibility({ mtr: false })
-  meta.set(rect, { id: rec.id, kind: 'frame', name: rec.name, ...lockMeta(rec), ...frameLayoutMeta(rec) })
+  meta.set(rect, { id: rec.id, kind: 'frame', name: rec.name, fill: rec.fill, ...lockMeta(rec), ...frameLayoutMeta(rec) })
   applyLockFlags(rect, 'frame', rec.locked === true)
   return rect
 }
@@ -649,6 +658,7 @@ export function toFrameRecord(obj: FabricObject): FrameRecord | null {
   return {
     id: m.id,
     name: m.name ?? '',
+    ...(m.fill !== undefined && { fill: m.fill }),
     left: round(d.translateX - width / 2),
     top: round(d.translateY - height / 2),
     width: roundPositive(width),

@@ -52,13 +52,16 @@ it('checks device and origin before serving pages, API or a live connection', as
     expect((await get('/api/vault')).json).toMatchObject({ ok: false, error: 'unavailable' })
     for (const headers of [{ Host: 'localhost' }, { 'tailscale-user-login': 'guest' }, { 'x-forwarded-for': '100.64.1.3' },
       { 'x-forwarded-for': ip + ', 100.64.1.3' }, { 'x-forwarded-proto': 'http' }, { origin: 'https://other.test' }, { 'sec-fetch-site': 'cross-site' }]) {
-      for (const path of ['/boards', '/api/vault']) expect((await get(path, headers)).status).toBe(403)
+      for (const path of ['/boards', '/api/vault', '/api/fonts']) expect((await get(path, headers)).status).toBe(403)
     }
     for (const path of ['/@vite/client', '/src/main.tsx', '/api/live/context', '/api/images/claim', '/api/boards/a/../b', '//other/api/vault']) {
       expect([400, 404]).toContain((await get(path)).status)
     }
     const write = (path: string, h = {}) => sendHttp(editor.port, 'POST', path, { ...identity, ...h }, '{}')
     const key = { 'x-yuriful-vault': 'test' }
+    expect((await write('/api/fonts', key)).status).toBe(403)
+    expect((await get('/api/fonts')).status).toBe(503)
+    expect((await get('/api/fonts/not-an-id')).status).toBe(404)
     expect((await write('/api/inbox', key)).status).toBe(403)
     expect((await write('/api/inbox', { origin })).status).toBe(403)
     for (const path of ['/api/agent-boards', '/api/live/picture', '/api/boards/a/proposals']) {

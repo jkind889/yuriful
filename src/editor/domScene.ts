@@ -10,7 +10,7 @@ import { SceneLayer, effectiveCardWidth, isDrawn, liveCardWidth, minCardWidth, p
 import { innerText, paperPad } from '../model/paper.ts'
 import type { CardMeasurer, LayoutWrap } from './sceneLayer.ts'
 import { canAnimate, stillFrame } from './stillImage.ts'
-import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, isTile, ownerOf, setTextData, textDataOf, toRecord, videoDataOf } from './objects.ts'
+import { FIX_HEIGHT_ACTION, ProxyRect, absoluteScaleOf, frameFillOf, frameNameOf, idOf, imageCropOf, imageDataOf, isFrame, isTile, ownerOf, setTextData, textDataOf, toRecord, videoDataOf } from './objects.ts'
 import type { TextData } from './objects.ts'
 
 /** Which point of a text's box stays where it is when its width changes: its alignment edge. */
@@ -46,6 +46,7 @@ export interface DomSceneOptions {
   measurer?: CardMeasurer
   /** A pointer gesture is unsettled: late font loads wait for it (they never change a gesture). */
   gestureActive: () => boolean
+  onTextShown?: (rec: TextRecord) => void
   /** The cards were laid out again and the proxies follow them (a late font load, an item that re-sized by itself). */
   cardsLaidOut?: () => void
   /**
@@ -449,9 +450,9 @@ export class DomScene {
     return changed
   }
 
-  /** What tells whether an item must be drawn again: a text's or image's data object (replaced on every change), a frame's size. */
+  /** Redraw when a card's data is replaced, or a frame's size or fill changes. */
   private shownKey(o: FabricObject): unknown {
-    return textDataOf(o) ?? imageDataOf(o) ?? videoDataOf(o) ?? `${o.width}|${o.height}`
+    return textDataOf(o) ?? imageDataOf(o) ?? videoDataOf(o) ?? `${o.width}|${o.height}|${frameFillOf(o) ?? ''}`
   }
 
   /**
@@ -462,9 +463,13 @@ export class DomScene {
   private layerRecord(o: FabricObject): FrameRecord | ObjectRecord | null {
     const id = idOf(o)
     if (!id) return null
-    if (isFrame(o)) return { id, name: frameNameOf(o) ?? '', left: 0, top: 0, width: o.width, height: o.height }
+    if (isFrame(o)) return { id, name: frameNameOf(o) ?? '', fill: frameFillOf(o), left: 0, top: 0, width: o.width, height: o.height }
     const td = textDataOf(o)
-    if (td) return this.textRecord(o, id, td)
+    if (td) {
+      const rec = this.textRecord(o, id, td)
+      this.opts.onTextShown?.(rec)
+      return rec
+    }
     const video = videoDataOf(o)
     if (video) return { id, type: 'video', ...video, left: 0, top: 0, angle: 0, scaleX: 1, scaleY: 1 }
     const rec = toRecord(o)
@@ -695,7 +700,7 @@ export class DomScene {
    * until it settles, the layer keeps every card as it was laid out (the next render after it
    * applies the font, see `render`).
    */
-  private readonly onFontsLoaded = () => {
+  readonly onFontsLoaded = () => {
     if (this.disposed) return
     if (this.opts.gestureActive()) {
       this.fontsPending = true

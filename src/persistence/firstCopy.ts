@@ -11,6 +11,7 @@
  *
  * Nothing here knows about the page: the stores, the storage for the mark and the decoder are given.
  */
+import { fontFormat, referencedFontIds, type FontLibrary } from '../model/fontLibrary.ts'
 import { diffBoards } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
 import type { RichField } from '../model/textDoc.ts'
@@ -154,6 +155,22 @@ function lookOnly(store: BoardStore, seen: (loaded: LoadedBoard | null) => void)
   }
 }
 
+/** Upload only the fonts the copy will use. No board or mark is written if one is missing. */
+async function copyFonts(doc: BoardDoc, source?: FontLibrary, target?: FontLibrary) {
+  const ids = referencedFontIds(doc.objects)
+  if (!ids.size) return
+  const missing = new Error('A saved font is missing or unreadable.')
+  if (!source || !target) throw missing
+  const names = new Map((await source.list()).map(({ id, name }) => [id, name]))
+  for (const id of ids) {
+    const name = names.get(id)
+    if (!name) throw missing
+    const bytes = await source.read(id)
+    const copied = await target.importFont(`${name}.${fontFormat(bytes)}`, bytes)
+    if (copied.id !== id) throw missing
+  }
+}
+
 /**
  * Rules 30 to 32 for a vault that answered it has no board. Never throws: whatever goes wrong while
  * looking is today's read-only sentence for the browser's board, and whatever goes wrong while
@@ -172,6 +189,7 @@ export async function firstCopy(opts: FirstCopyOptions): Promise<FirstCopyOutcom
   opts.vault.setNewBoardId?.(`copy-${textRevision(JSON.stringify([doc.title, doc.frames, doc.objects])).slice(0, 32)}`)
   let token
   try {
+    await copyFonts(doc, looked.fonts, opts.vault.fonts)
     token = await opts.vault.save(doc, ABSENT, (id) => assets?.get(id), entry)
   } catch (e) {
     // The vault has a board now (another tab's copy landed first, or a newer build's): rule 33.
@@ -195,7 +213,7 @@ type Looked =
   /** A board that opens read-only today (rule 32), with today's sentence for it. */
   | { kind: 'blocked'; message: string; partial: BoardDoc | null }
   /** A complete board, with the history's list from the empty board (null when it cannot be worked out). */
-  | { kind: 'board'; doc: BoardDoc; ops: ReturnType<typeof diffBoards> | null; assets: Map<string, StoredAsset> | undefined }
+  | { kind: 'board'; doc: BoardDoc; ops: ReturnType<typeof diffBoards> | null; assets: Map<string, StoredAsset> | undefined; fonts?: FontLibrary }
 
 /**
  * Looks at the browser's board the way the editor would open it, and only reads (rule 31). Never
@@ -225,7 +243,7 @@ async function lookAtBrowser(opts: Pick<FirstCopyOptions, 'browser' | 'editable'
   }
   // An untitled board with nothing on it is no board to copy: the vault opens new, as in a new browser.
   if (ops !== null && ops.length === 0) return { kind: 'none' }
-  return { kind: 'board', doc, ops, assets: (loaded as LoadedBoard | null)?.assets }
+  return { kind: 'board', doc, ops, assets: (loaded as LoadedBoard | null)?.assets, fonts: browser.fonts }
 }
 
 /**

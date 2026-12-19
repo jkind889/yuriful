@@ -6,6 +6,7 @@ import { FONT_STACKS } from '../editor/fonts.ts'
 import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import { formatDuration } from '../editor/videoMedia.ts'
 import type { Align } from '../model/layout.ts'
+import { FontLibrary } from './FontLibrary.tsx'
 import { FONT_IDS, FONT_LABELS, TEXT_PALETTE } from '../model/richText.ts'
 import type { Mark, MarkState, TextAlign } from '../model/richText.ts'
 import type { FrameDestination } from '../model/frameDestinations.ts'
@@ -80,6 +81,7 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
   const nameId = useId()
   const nameInput = useRef<HTMLInputElement>(null)
   const name = selection.frameName ?? ''
+  const fill = selection.frameFill
   const members = selection.memberCount ?? 0
 
   // Double-clicking a frame's label on the canvas puts the cursor in this field.
@@ -143,6 +145,28 @@ function FramePanel({ editor, selection }: { editor: Editor; selection: Selectio
         <span className="inspector-value" data-testid="frame-item-count">
           {itemCount(members)}
         </span>
+      </div>
+      <div className="appearance-field" onKeyDown={(e) => e.stopPropagation()}>
+        <label htmlFor={`${nameId}-fill`}>Fill</label>
+        <div className="btn-group">
+          <select
+            id={`${nameId}-fill`}
+            aria-label="Frame fill"
+            value={fill === undefined ? 'default' : fill === 'transparent' ? 'transparent' : 'color'}
+            disabled={selection.locked}
+            onChange={(e) => {
+              const mode = e.currentTarget.value
+              editor.setFrameFill(mode === 'default' ? undefined : mode === 'transparent' ? 'transparent' : '#ffffff')
+            }}
+          >
+            <option value="default">Default</option>
+            <option value="transparent">Transparent</option>
+            <option value="color">Color</option>
+          </select>
+          {fill && fill !== 'transparent' && (
+            <input type="color" aria-label="Frame fill color" value={fill} disabled={selection.locked} onChange={(e) => editor.setFrameFill(e.currentTarget.value)} />
+          )}
+        </div>
       </div>
       {selection.frameLayout && <FrameLayoutRows editor={editor} info={selection.frameLayout} locked={selection.locked} />}
       <button
@@ -444,10 +468,7 @@ function TextPanel({ editor, selection, text, blocks, locked, wordsLocked, frame
   const colourName = TEXT_PALETTE.find((p) => p.color === text.color)?.name ?? text.color
   return (
     <>
-      <div className="inspector-row">
-        <span id={`${id}-font`}>Font</span>
-        <span className="inspector-value">{inCode ? 'Mono' : text.font === 'mixed' ? 'Mixed' : FONT_LABELS[text.font]}</span>
-      </div>
+      <FontLibrary editor={editor} id={`${id}-font`} current={inCode ? 'mono' : text.font} disabled={wordsLocked || inCode} />
       <div className="choice-row" role="group" aria-labelledby={`${id}-font`}>
         {FONT_IDS.map((f) => (
           <button
@@ -612,6 +633,8 @@ function TextPanel({ editor, selection, text, blocks, locked, wordsLocked, frame
         </button>
       </div>
 
+      {!selection.caption.attached && <TextBackground editor={editor} caption={selection.caption} />}
+
       {/* A fixed height comes from dragging the bottom handle; this takes the box back to growing with its words. */}
       {selection.textHeight === 'fixed' && (
         <button type="button" className="secondary-btn inspector-btn" disabled={locked} onClick={() => editor.setTextAutoHeight()}>
@@ -619,6 +642,42 @@ function TextPanel({ editor, selection, text, blocks, locked, wordsLocked, frame
         </button>
       )}
     </>
+  )
+}
+
+function TextBackground({ editor, caption }: { editor: Editor; caption: SelectionInfo['caption'] }) {
+  const label = caption.attached ? 'Caption background' : 'Text background'
+  const change = (color?: string) => {
+    editor.setCaptionBackground(color)
+    if (editor.getState().editingText) editor.focusEditedText()
+  }
+  return (
+    <div
+      className="caption-background"
+      onKeyDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        if (editor.getState().editingText) e.preventDefault()
+      }}
+    >
+      <label>
+        <input
+          type="checkbox"
+          checked={caption.background !== undefined}
+          disabled={!caption.canStyle}
+          onChange={(e) => change(e.currentTarget.checked ? '#ffffff' : undefined)}
+        />
+        {label}
+      </label>
+      {caption.background && (
+        <input
+          type="color"
+          aria-label={`${label} color`}
+          value={caption.background}
+          disabled={!caption.canStyle}
+          onChange={(e) => change(e.currentTarget.value)}
+        />
+      )}
+    </div>
   )
 }
 
@@ -861,28 +920,7 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
           Detach caption
         </button>
       )}
-      {(selection.caption.attached || selection.caption.background) && (
-        <div className="caption-background" onKeyDown={(e) => e.stopPropagation()}>
-          <label>
-            <input
-              type="checkbox"
-              checked={selection.caption.background !== undefined}
-              disabled={!selection.caption.canStyle}
-              onChange={(e) => editor.setCaptionBackground(e.currentTarget.checked ? '#ffffff' : undefined)}
-            />
-            Caption background
-          </label>
-          {selection.caption.background && (
-            <input
-              type="color"
-              aria-label="Caption background color"
-              value={selection.caption.background}
-              disabled={!selection.caption.canStyle}
-              onChange={(e) => editor.setCaptionBackground(e.currentTarget.value)}
-            />
-          )}
-        </div>
-      )}
+      {selection.caption.attached && <TextBackground editor={editor} caption={selection.caption} />}
       {selection.caption.canMake && (
         <button type="button" className="secondary-btn inspector-btn" onClick={() => editor.makeCaption()}>
           Make caption

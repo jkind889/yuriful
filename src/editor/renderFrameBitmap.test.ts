@@ -226,6 +226,13 @@ describe('L5: region pictures', () => {
       expect(recorded.calls.some((c) => c.op === 'strokeRect')).toBe(true)
     })
 
+    it('paints each frame over the board in stacking order with its own fill', async () => {
+      stubCanvas()
+      const frames = [{ ...frameA, fill: '#a4d1bc' }, { ...frameA, id: 'fb', fill: 'transparent' }]
+      await renderSceneRegionToCanvas({ frames, objects: [] }, rect(0, 0, 400, 200), { getImage: () => undefined, width: 800 })
+      expect(recorded.calls.filter((c) => c.op === 'fillRect').map((c) => c.fillStyle)).toEqual(['#f1f3f8', '#a4d1bc', 'transparent'])
+    })
+
     it('renderFrameToCanvas keeps the frame tour’s picture: frame paper over the whole bitmap, no frame edge', async () => {
       stubCanvas()
       const canvas = await renderFrameToCanvas(scene, 'fa', { getImage: () => pic(1000, 500, 1000, 500), size: { width: 400, height: 200 } })

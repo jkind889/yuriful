@@ -243,6 +243,10 @@ describe('L7: never in the person’s way', () => {
 })
 
 describe('L7: the frame signature', () => {
+  it('refreshes the picture when only the fill changes', () => {
+    expect(frameSignature(scene(), frameA)).not.toBe(frameSignature(scene(), { ...frameA, fill: 'transparent' }))
+  })
+
   it('counts what may reach the frame, what it owns, and any image of unknown size; not what lies far away', () => {
     expect(mayReachFrame(inA, frameA)).toBe(true)
     expect(mayReachFrame(far, frameA)).toBe(false)

@@ -1,8 +1,9 @@
+import { LIBRARY_FONT_PATTERN } from '../src/model/fontLibrary.ts'
 import { z } from 'zod'
 import { DEFAULT_BOARD_STYLE } from '../src/model/appearance.ts'
 import type { OutlineFrame } from '../src/model/agentOutline.ts'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../src/model/doc.ts'
-import { DEFAULT_TEXT_COLOR, FONT_IDS } from '../src/model/richText.ts'
+import { DEFAULT_TEXT_COLOR, FONT_IDS, isLibraryFont, isFont } from '../src/model/richText.ts'
 import type { TextRecord } from '../src/model/types.ts'
 import { NEW_TEXT_FONT_SIZE } from '../src/model/proposals/shared.ts'
 
@@ -10,16 +11,22 @@ const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/)
 const coordinate = z.number().min(-1_000_000).max(1_000_000)
 const size = z.number().min(1).max(100_000)
 const type = {
-  font: z.enum(FONT_IDS).optional(),
+  font: z.union([z.enum(FONT_IDS), z.string().regex(LIBRARY_FONT_PATTERN)]).optional(),
   fontSize: z.number().min(MIN_FONT_SIZE).max(MAX_FONT_SIZE).optional(),
   color: hex.optional(),
 }
 const position = { left: coordinate.optional(), top: coordinate.optional(), width: size.optional() }
-const card = z.strictObject({ ...position, ...type })
+const fill = z.union([hex, z.literal('transparent')])
+const card = z.strictObject({
+  ...position, ...type,
+  background: fill.optional().describe('Text or caption background. Use transparent for bare text.'),
+  surface: z.enum(['card', 'bare']).optional().describe('Use padded paper or bare text, independent of a custom background.'),
+})
 const frame = z.strictObject({
   name: z.string().min(1),
   ...position,
   height: size.optional(),
+  fill: fill.optional().describe('Frame fill, white by default.'),
   columns: z.int().min(1).max(8).optional(),
   freeform: z.boolean().optional(),
   cards: z.array(card).optional().describe('In outline order. A picture and its caption count once. In freeform, give every card left, top and width relative to the frame.'),
@@ -53,7 +60,9 @@ export function boardDesign(raw: unknown, outline: OutlineFrame[]) {
     if (cards.length > section.cards.length || (f.freeform && cards.length !== section.cards.length)) {
       throw Error(`Check the card count in “${f.name}”. It has ${section.cards.length} cards including pictures. Captions go with their pictures.`)
     }
-    for (const c of cards) {
+    for (const [index, c] of cards.entries()) {
+      if (c.surface && section.cards[index]?.kind === 'image') throw Error('Use background to style a caption. Surface is for text cards.')
+      if (c.surface === 'card' && c.background === 'transparent') throw Error('Use bare text for a transparent background.')
       if (f.freeform) {
         if (c.left === undefined || c.top === undefined || c.width === undefined) throw Error(`Give each freeform card in “${f.name}” a left, top and width.`)
       } else if (c.left !== undefined || c.top !== undefined || c.width !== undefined) {
@@ -68,14 +77,18 @@ export function boardDesign(raw: unknown, outline: OutlineFrame[]) {
     pattern: pattern ?? DEFAULT_BOARD_STYLE.pattern,
     patternColor: patternColor?.toLowerCase() ?? DEFAULT_BOARD_STYLE.patternColor,
   } } : undefined
+  const fonts = new Set<`font-${string}`>()
+  const allCards = base.frames?.flatMap(frame => frame.cards ?? []) ?? []
+  for (const { font } of [base, ...allCards]) if (isLibraryFont(font)) fonts.add(font)
+  const custom = fonts.size > 0 || allCards.some(c => c.background || c.surface) || base.frames?.some(f => f.fill)
   function typography(overrides?: TypeStyle): Pick<TextRecord, 'font' | 'fontSize' | 'color'> {
     const font = overrides?.font ?? base.font
     const color = (overrides?.color ?? base.color)?.toLowerCase()
     return {
       fontSize: overrides?.fontSize ?? base.fontSize ?? NEW_TEXT_FONT_SIZE,
-      ...(font && font !== 'sans' && { font }),
+      ...(isFont(font) && font !== 'sans' && { font }),
       ...(color && color !== DEFAULT_TEXT_COLOR && { color }),
     }
   }
-  return { frames, appearance, gap: base.gap ?? 96, typography }
+  return { frames, appearance, fonts, custom, gap: base.gap ?? 96, typography }
 }

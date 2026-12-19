@@ -1,3 +1,4 @@
+import { embeddedFonts } from './importedFonts.ts'
 import { clampCrop } from '../model/crop.ts'
 import { textScaleOf } from '../model/doc.ts'
 import { isBlankTextDoc } from '../model/textDoc.ts'
@@ -488,7 +489,7 @@ export function cardSvg(body: HTMLElement, size: Size, bleed: number, scale = 1,
   const root = doc.createElementNS(XHTML_NS, 'div')
   root.setAttribute('style', `margin:0;padding:${bleed}px;box-sizing:border-box;width:${w}px;height:${h}px`)
   const style = doc.createElementNS(XHTML_NS, 'style')
-  style.textContent = PROSE_CSS
+  style.textContent = PROSE_CSS + embeddedFonts(body)
   const card = body.cloneNode(true) as HTMLElement
   card.style.width = `${size.width - 2 * (paper?.pad.x ?? 0)}px`
   const walker = doc.createTreeWalker(card, NodeFilter.SHOW_TEXT)
@@ -775,7 +776,7 @@ export async function renderSceneRegionToCanvas(scene: Scene, region: Rect, opts
 export async function renderFrameToCanvas(scene: Scene, frameId: string, opts: FrameBitmapOptions): Promise<HTMLCanvasElement> {
   const frame = scene.frames.find(({ id }) => id === frameId)
   if (!frame) throw new Error('The frame is unavailable.')
-  const { canvas } = await renderRegion(scene, frameRect(frame), opts.size ?? frameBitmapSize(frame), opts, { backdrop: FRAME_FILL, frames: [frame], paintFrames: false })
+  const { canvas } = await renderRegion(scene, frameRect(frame), opts.size ?? frameBitmapSize(frame), opts, { backdrop: frame.fill ?? FRAME_FILL, frames: [frame], paintFrames: false })
   return canvas
 }
 
@@ -861,7 +862,7 @@ async function renderRegion(
   ctx.setTransform(scaleX, 0, 0, scaleY, -area.left * scaleX, -area.top * scaleY)
   if (how.paintFrames) {
     for (const f of how.frames) {
-      ctx.fillStyle = FRAME_FILL
+      ctx.fillStyle = f.fill ?? FRAME_FILL
       ctx.fillRect(f.left, f.top, f.width, f.height)
       ctx.strokeStyle = FRAME_EDGE
       ctx.lineWidth = 1 / Math.max(scaleX, scaleY)

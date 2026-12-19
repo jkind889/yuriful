@@ -12,6 +12,7 @@ import type { ProposalServer } from './proposals.testkit.ts'
 import { run } from './readingCommand.ts'
 import { createTempDir, removeDirQuietly, runInProcess } from './readingCommand.testkit.ts'
 import { callTool } from './readingTools.ts'
+import { vaultFonts } from './vaultFonts.ts'
 import { historyKey, Vault } from './vault.ts'
 
 const running: ProposalServer[] = []
@@ -99,6 +100,10 @@ it('refuses styling against an older vault before uploading any pictures', async
   running.push(server)
   const mark = path.join(server.dir, '.yuriful', 'local', 'naky', 'running.json')
   const older = JSON.parse(fs.readFileSync(mark, 'utf8'))
+  delete older.customStyles
+  fs.writeFileSync(mark, JSON.stringify(older))
+  const styled = await callTool(server.dir, 'create_board', { ...given, style: { frames: [{ name: 'Set', fill: 'transparent' }] }, outline: '## Set\n![Still](missing.png)' })
+  expect(styled.text).toContain('Restart Yuriful')
   delete older.boardDesign
   fs.writeFileSync(mark, JSON.stringify(older))
   const result = await callTool(server.dir, 'create_board', { ...given, style: { gap: 72 }, outline: '## Set\n![Still](missing.png)' })
@@ -269,4 +274,44 @@ it('refuses invalid styles before reading a file and at the vault boundary', asy
     expect(result.text).not.toContain('missing.png')
     expect(() => readAgentBoard('.', { ...given, outline, style, run: who.run, images: {} })).toThrow(/style|Matte|Unknown/)
   }
+})
+
+it('discovers only this vault’s imported faces and preserves custom fills and bare text from proof to save', async () => {
+  const server = await startProposalServer()
+  running.push(server)
+  const { dir, vault } = server
+  const viewer = path.resolve('node_modules/playwright-core/lib/vite/traceViewer')
+  const file = fs.readdirSync(viewer).find(name => name.endsWith('.ttf'))!
+  const entry = await vaultFonts(dir).importFont('Studio.ttf', fs.readFileSync(path.join(viewer, file)))
+  const listed = await callTool(dir, 'list_fonts', {})
+  expect(listed.text).toContain(entry.id)
+  expect(listed.text).toContain('Studio')
+  const style = { pattern: 'none', background: '#123456', font: entry.id, frames: [
+    { name: 'Matte', fill: 'transparent', cards: [{ background: 'transparent', color: '#ffffff' }] },
+    { name: 'Gloss', fill: '#983BCD', cards: [{ background: '#FDC973' }] },
+  ] }
+  const proof = await callTool(dir, 'preview_board', { outline: given.outline, style })
+  expect(proof.isError, proof.text).toBe(false)
+  const image = await loadImage(Buffer.from(proof.image!.data, 'base64'))
+  const ctx = createCanvas(image.width, image.height).getContext('2d')
+  ctx.drawImage(image, 0, 0)
+  const pixel = (x: number, y: number) => Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3)
+  expect(pixel(120, 250)).toEqual([18, 52, 86])
+  expect(pixel(image.width - 90, 250)).toEqual([152, 59, 205])
+  expect(pixel(image.width - 120, 155)).toEqual([253, 201, 115])
+  expect(await createAgentBoard(dir, { ...given, style }, who)).toMatchObject({ ok: true })
+  const row = (await vault.list()).boards.find(r => r.title === given.title)!
+  const doc = await vault.load(row.file)
+  if (doc.state !== 'ok') throw Error(doc.state)
+  const parsed = readBoardFile(doc.text)
+  if (!parsed.ok) throw Error(parsed.detail)
+  expect(parsed.board.frames.map(f => f.fill)).toEqual(['transparent', '#983bcd'])
+  expect(parsed.board.objects[0]).toMatchObject({ font: entry.id })
+  expect(parsed.board.objects[0]).not.toHaveProperty('surface')
+  expect(parsed.board.objects[1]).toMatchObject({ font: entry.id, surface: 'card', captionBackground: '#fdc973' })
+  const other = await startProposalServer()
+  running.push(other)
+  expect((await callTool(other.dir, 'list_fonts', {})).text).not.toContain(entry.id)
+  expect((await callTool(other.dir, 'preview_board', { outline: given.outline, style })).isError).toBe(true)
+  expect(await createAgentBoard(other.dir, { ...given, style }, who)).toMatchObject({ ok: false })
 })

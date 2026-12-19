@@ -39,6 +39,20 @@ const diffLines = (a: string, b: string): number => {
 }
 
 describe('writing and reading a board file (rules 7 to 9)', () => {
+  it('keeps frame fills and text backgrounds independent of paper and caption attachment', () => {
+    const board = makeBoard({
+      frames: [makeFrame('f1', { fill: 'transparent' }), makeFrame('f2', { fill: '#357abf' })],
+      objects: [
+        makeCompactText('t1', { captionBackground: '#374511' }),
+        makeCompactText('t2', { surface: 'card', captionBackground: '#faced0' }),
+        makeImage('i1'),
+        makeCaption('c1', 'i1', { captionBackground: '#675309' }),
+      ],
+    })
+    const file = expectRoundTrip(board, 'fills')
+    expect(readBoardFile(file)).toMatchObject({ ok: true, board })
+  })
+
   it('writes the first line, one line per record in stacking order, the fixed key order and a final line feed', () => {
     const board = makeBoard({
       title: 'Moodboard',

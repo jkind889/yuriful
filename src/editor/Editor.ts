@@ -1,3 +1,4 @@
+import { ImportedFonts } from './importedFonts.ts'
 import { ActiveSelection, Point as FabricPoint, controlsUtils } from 'fabric'
 import type { FabricObject, TPointerEvent, Transform, TransformActionHandler } from 'fabric'
 import { boardAppearance, boardStyle, DEFAULT_BOARD_STYLE, normalizePresetName, sameBoardStyle } from '../model/appearance.ts'
@@ -18,6 +19,7 @@ import {
   roundPositive,
   sceneEqual,
   captionBackground,
+  frameFill,
   valuesEqual,
 } from '../model/doc.ts'
 import {
@@ -124,6 +126,7 @@ import {
   createFrameProxy,
   createProxy,
   frameColumnsOf,
+  frameFillOf,
   frameLayoutOf,
   frameNameOf,
   frameRowSizeOf,
@@ -147,6 +150,7 @@ import {
   ownerOf,
   setCaption,
   setFrameColumns,
+  setFrameFill,
   setFrameLayout,
   setFrameName,
   setFrameRowSize,
@@ -254,6 +258,7 @@ export interface SelectionInfo {
   fontSize: number | null
   /** Only for a single frame. */
   frameName: string | null
+  frameFill?: string
   /**
    * Only for a single frame: how many objects it owns. Ownership is not the same as
    * "what sits inside": an object the frame was moved over or drawn round is not owned.
@@ -765,6 +770,7 @@ export class Editor {
   /** A delete or cut is being recorded: a note it takes the last card of goes to the bin with a line saying so (T7). */
   private deleting = false
   /** What draws the board: the scene layer under the canvas, kept in step with the canvas's proxies. */
+  readonly importedFonts?: ImportedFonts
   private readonly scene: DomScene
   /** Keeps layout frames arranged (rule Y20). */
   private readonly arranger: FrameArranger
@@ -818,6 +824,9 @@ export class Editor {
     readonly getPrefs: () => CanvasPrefs = canvasPrefs.get,
     options: EditorOptions = {},
   ) {
+    if (store.fonts) this.importedFonts = new ImportedFonts(store.fonts, host.ownerDocument, () => {
+      if (this.live) this.scene.onFontsLoaded()
+    })
     this.editableRichFields = options.editableRichFields
     this.place = options.place
     this.probeVideo = options.probeVideo ?? ((file) => probeAndExtractVideo(file, file.name || 'video.mp4', { signal: this.videoLifetime.signal }))
@@ -849,6 +858,7 @@ export class Editor {
     // before the editor reacts.
     this.scene = new DomScene(this.canvas, host, this.assets, {
       measurer: options.measurer,
+      onTextShown: rec => this.importedFonts?.ensure(rec),
       videoPool: this.videoPool,
       gestureActive: () => this.gesture !== null,
       // Rule Y31: cards laid out again (a late font load) arrange the layout frames again, after the layer has finished.
@@ -1060,6 +1070,11 @@ export class Editor {
       load: async () => {
         const loaded = await this.store.load()
         if (!loaded || this.disposed) return loaded
+        try {
+          await this.importedFonts?.restore(loaded.doc.objects)
+        } catch {
+          if (!this.disposed) this.notify('error', 'Some fonts are unavailable. Import the original files to restore them.')
+        }
         for (const rec of loaded.doc.objects) {
           if (rec.type !== 'video') continue
           for (const id of rec.keyframeAssetIds ?? []) {
@@ -1260,6 +1275,7 @@ export class Editor {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.importedFonts?.dispose()
     this.clearFeedback()
     if (this.noticeTimer) clearTimeout(this.noticeTimer)
     this.gesture?.wire?.end()
@@ -2189,7 +2205,7 @@ export class Editor {
     const bounds = layoutItems.length >= 3 ? this.layoutBounds(layoutItems) : []
     const attached = isMedia(single) ? this.captionFor(single) : this.text.isText(single) && captionOf(single) ? single : undefined
     const canDetach = this.captionToDetach(objs) !== undefined
-    const styledText = this.detachedTextWithBackground(single)
+    const styledText = this.standaloneText(single)
     const styled = attached ?? styledText
     let frameWires: FrameWireSummary[] | null = null
     if (frame && frameId) {
@@ -2214,6 +2230,7 @@ export class Editor {
       count: objs.length,
       fontSize: this.text.isText(single) ? Math.max(MIN_SELECTION_FONT, Math.round(this.text.fontSizeOf(single) * 10) / 10) : null,
       frameName: frame ? (frameNameOf(frame) ?? '') : null,
+      ...(frame && frameFillOf(frame) && { frameFill: frameFillOf(frame) }),
       memberCount: frame ? this.canvas.getObjects().filter((o) => ownerOf(o) === frameId).length : null,
       locked,
       layer: {
@@ -4368,23 +4385,29 @@ export class Editor {
     this.commit()
   }
 
-  private detachedTextWithBackground(object: FabricObject | undefined): FabricObject | undefined {
-    if (this.text.isText(object) && !captionOf(object) && this.text.backgroundOf(object)) return object
+  private standaloneText(object: FabricObject | undefined): FabricObject | undefined {
+    if (this.text.isText(object) && !captionOf(object)) return object
   }
 
+  /** A box colour is independent of paper and attachment. The image can also style its caption. */
   setCaptionBackground(value?: string) {
     if (!this.editable || this.busy || this.crop || this.pan) return
     const selected = this.canvas.getActiveObjects()
     if (selected.length !== 1) return
-    const caption = this.captionToDetach(selected) ?? this.detachedTextWithBackground(selected[0])
-    if (!caption || isLocked(caption) || this.text.isBlank(caption)) return
+    const caption = this.captionToDetach(selected) ?? this.standaloneText(selected[0])
+    if (!caption || isLocked(caption)) return
     const color = value === undefined ? '' : captionBackground(value)
     const current = this.text.backgroundOf(caption)
     if (color === undefined || color === current) return
     const coalesce = color && current ? `caption-color:${idOf(caption)}` : undefined
-    this.finishEditing()
     this.text.setBackground(caption, color)
     this.canvas.requestRenderAll()
+    if (this.text.isEditing(caption)) {
+      // Like paper, this stays part of the edit. A new empty box isn't in the document yet.
+      if (!this.text.isBlank(caption)) this.autosaver.markDirty()
+      this.syncState()
+      return
+    }
     this.commit(coalesce)
   }
 
@@ -4723,6 +4746,18 @@ export class Editor {
     const centre = this.viewCenterScene()
     this.insertFrame({ left: centre.x - width / 2, top: centre.y - height / 2, width, height })
     this.commit()
+  }
+
+  /** Reset to the theme sheet, leave the frame transparent or choose a solid fill. */
+  setFrameFill(value?: string) {
+    const frame = this.layoutTarget()
+    if (!frame || this.pan) return
+    const fill = frameFill(value)
+    const current = frameFillOf(frame)
+    if ((value !== undefined && fill === undefined) || fill === current) return
+    setFrameFill(frame, fill)
+    this.canvas.requestRenderAll()
+    this.commit(fill?.startsWith('#') && current?.startsWith('#') ? `frame-fill:${idOf(frame)}` : undefined)
   }
 
   /** Renames the selected frame. Returns the name actually set, or null when no single frame is selected. */
@@ -5578,6 +5613,7 @@ export class Editor {
       top: round(box.top),
       width: source.width,
       height: source.height,
+      ...(source.fill !== undefined && { fill: source.fill }),
       ...(source.layout !== undefined && { layout: source.layout }),
       ...(source.columns !== undefined && { columns: source.columns }),
       ...(source.rowSize !== undefined && { rowSize: source.rowSize }),

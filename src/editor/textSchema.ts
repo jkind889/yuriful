@@ -1,6 +1,6 @@
 import { DOMSerializer, Schema } from 'prosemirror-model'
 import type { Mark as PMMark, Node as PMNode, NodeType } from 'prosemirror-model'
-import { DEFAULT_FONT, FONT_IDS, MARKS, canonicalTextFormatting, isHeadingLevel, isLinkTarget } from '../model/richText.ts'
+import { DEFAULT_FONT, isFont, MARKS, canonicalTextFormatting, isHeadingLevel, isLinkTarget } from '../model/richText.ts'
 import type { HeadingLevel, Mark, TextFormatting } from '../model/richText.ts'
 import { blocksToLegacy, canonicalTextContent, isOrderedListStart, isVaultImageSrc, isWebUrl, legacyToBlocks, parseBlocks, plainTextOf } from '../model/textDoc.ts'
 import type { TextContent } from '../model/textDoc.ts'
@@ -27,7 +27,6 @@ import type { BlockNode, FontId, InlineNode, InlineRun, ListItemNode, TaskItemNo
  * top-level blocks, so its lines are exactly the lines of its text, as before rich blocks.
  */
 
-const isFont = (v: unknown): v is FontId => FONT_IDS.includes(v as FontId)
 
 /** The marks of a run, compact and rich: the four of the compact form, then inline code. */
 export const RUN_MARKS: readonly TextMark[] = [...MARKS, 'code']

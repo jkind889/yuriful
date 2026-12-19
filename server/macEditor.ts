@@ -73,11 +73,11 @@ async function authorized(req: IncomingMessage, access: EditorAccess, page = fal
 function editorRoute(method: string, path: string) {
   switch (method) {
     case 'GET':
-      return /^\/api\/(vault|boards|find|links|images\/details|inbox(\/(image|video)\/[^/]+)?|assets\/[^/]+|notes|notes(-assets)?\/.+|boards\/[^/]+(\/(versions|requests|proposals|previews\/[^/]+))?)$/.test(path)
+      return /^\/api\/(vault|boards|find|links|fonts(\/font-[0-9a-f]{64})?|images\/details|inbox(\/(image|video)\/[^/]+)?|assets\/[^/]+|notes|notes(-assets)?\/.+|boards\/[^/]+(\/(versions|requests|proposals|previews\/[^/]+))?)$/.test(path)
     case 'HEAD':
       return /^\/api\/(assets|inbox\/video)\/[^/]+$/.test(path)
     case 'POST':
-      return /^\/api\/(inbox(\/video)?|images\/(details|similar)|notes(\/(delete|restore|rename))?|bin\/[^/]+\/restore|boards\/[^/]+\/(save|rename|duplicate|delete|requests|proposals\/[^/]+\/outcomes))$/.test(path)
+      return /^\/api\/(fonts|inbox(\/video)?|images\/(details|similar)|notes(\/(delete|restore|rename))?|bin\/[^/]+\/restore|boards\/[^/]+\/(save|rename|duplicate|delete|requests|proposals\/[^/]+\/outcomes))$/.test(path)
     case 'PUT':
       return /^\/api\/(assets\/[^/]+|notes\/.+|boards\/[^/]+\/previews\/[^/]+)$/.test(path)
     default:

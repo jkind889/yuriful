@@ -8,7 +8,7 @@ import type { CropRect, FontId, FrameRecord, ImageRecord, ObjectRecord, Scene, T
 import type { Size } from '../model/viewport.ts'
 import { formatDuration, videoSize } from './videoMedia.ts'
 import type { VideoDecoderPool } from './videoPool.ts'
-import { FONT_STACKS } from './fonts.ts'
+import { fontStack } from './fonts.ts'
 import { canScroll } from './wheelGesture.ts'
 import { innerText, paperPad } from '../model/paper.ts'
 import type { PaperPad } from '../model/paper.ts'
@@ -642,7 +642,7 @@ function fabricFont(block: PMNode, offset: number, font: FontId, fontSize: numbe
     if (at <= offset && offset < at + child.nodeSize) marks = child.marks
   })
   const has = (name: string) => marks.some((m) => m.type.name === name)
-  const family = FONT_STACKS[(marks.find((m) => m.type.name === 'font')?.attrs.font as FontId | undefined) ?? font]
+  const family = fontStack((marks.find((m) => m.type.name === 'font')?.attrs.font as FontId | undefined) ?? font)
   const weight = level > 0 || has('bold') ? 'bold' : 'normal'
   const style = has('italic') ? 'italic' : 'normal'
   const size = fontSize * levelScale(level)
@@ -1946,6 +1946,7 @@ export class SceneLayer {
   }
 
   private renderFrame(item: ItemState, rec: FrameRecord) {
+    item.el.style.backgroundColor = rec.fill ?? ''
     item.w = rec.width
     item.h = rec.height
     item.el.style.width = `${rec.width}px`

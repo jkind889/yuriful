@@ -204,6 +204,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       list_proposals: [],
       follow_up: ['board', 'reason', 'changes'],
       get_board_design_guide: [],
+      list_fonts: [],
       preview_board: ['outline'],
       create_board: ['title', 'request', 'outline'],
       list_requests: [],
@@ -315,7 +316,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
 
 describe('Hints: each tool declares write and web access', () => {
   it('marks draft previews as read-only with web access and the guide as read-only and local', () => {
-    expect(TOOLS).toHaveLength(26)
+    expect(TOOLS).toHaveLength(27)
     for (const tool of TOOLS) {
       // B11: propose_changes is not read-only; it still reaches nothing outside the folder. Slice 9:
       // create_board is not read-only either, and may fetch a picture from a web address.

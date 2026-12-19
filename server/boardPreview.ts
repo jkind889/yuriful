@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import type { SKRSContext2D } from '@napi-rs/canvas'
-import { FONT_STACKS } from '../src/editor/fonts.ts'
+import { fontStack } from '../src/editor/fonts.ts'
 import { DEFAULT_BOARD_STYLE } from '../src/model/appearance.ts'
 import { reachOf } from '../src/model/frameLayout.ts'
 import { paperPad } from '../src/model/paper.ts'
@@ -22,7 +22,7 @@ function lines(ctx: SKRSContext2D, card: TextRecord, paint = false) {
   for (const [index, paragraph] of card.text.split('\n').entries()) {
     const level = card.headings?.[index] as keyof typeof HEADING_SCALE | undefined
     const size = card.fontSize * (level ? HEADING_SCALE[level] : 1)
-    ctx.font = `${level ? 'bold ' : ''}${size}px ${FONT_STACKS[card.font ?? 'sans']}`
+    ctx.font = `${level ? 'bold ' : ''}${size}px ${fontStack(card.font ?? 'sans')}`
     const draw = (line: string) => {
       if (paint) ctx.fillText(line, pad.x, y + size)
       y += size * 1.4125
@@ -58,8 +58,11 @@ function lines(ctx: SKRSContext2D, card: TextRecord, paint = false) {
 }
 
 /** The draft never enters a vault. Render only bytes checked by the outline reader. */
-export async function renderDraft(board: BoardDoc, pictures: Map<string, Buffer>): Promise<LiveAnswer> {
-  const { createCanvas, loadImage } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas')
+export async function renderDraft(board: BoardDoc, pictures: Map<string, Buffer>, fonts = new Map<string, Uint8Array>()): Promise<LiveAnswer> {
+  const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas')
+  for (const [id, bytes] of fonts) {
+    if (!GlobalFonts.has(id) && !GlobalFonts.register(Buffer.from(bytes), id)) throw Error('Could not load the imported font for preview.')
+  }
   const measure = createCanvas(1, 1).getContext('2d')
   // Reflow as the tab does on open. Keep the columns assigned during creation,
   // replacing one-line estimates even when the card width stays the same.
@@ -100,7 +103,7 @@ export async function renderDraft(board: BoardDoc, pictures: Map<string, Buffer>
   ctx.scale(zoom, zoom)
   ctx.translate(-left, -top)
   for (const f of frames) {
-    ctx.fillStyle = '#ffffff'
+    ctx.fillStyle = f.fill ?? '#ffffff'
     ctx.fillRect(f.left, f.top, f.width, f.height)
     ctx.strokeStyle = '#a2adbf'
     ctx.strokeRect(f.left, f.top, f.width, f.height)
@@ -127,8 +130,8 @@ export async function renderDraft(board: BoardDoc, pictures: Map<string, Buffer>
     ctx.save()
     ctx.translate(card.left, card.top)
     if (card.type === 'text') {
-      if (card.surface) {
-        ctx.fillStyle = card.color === '#ffffff' ? '#2b2f38' : '#fffdf8'
+      if (card.surface || card.captionBackground) {
+        ctx.fillStyle = card.captionBackground ?? (card.color === '#ffffff' ? '#2b2f38' : '#fffdf8')
         ctx.fillRect(0, 0, width, height)
       }
       ctx.scale(scale, scale)

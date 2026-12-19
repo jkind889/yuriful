@@ -423,6 +423,7 @@ export interface StoredObject {
 export interface StoredFrame {
   id: string
   name: string
+  fill?: string
   left: number
   top: number
   width: number

@@ -1,4 +1,4 @@
-import { DEFAULT_FONT, FONT_IDS, MARKS, canonicalHeadings, canonicalSpans, canonicalTextFormatting, isHeadingLevel, isLinkTarget, paragraphsOf } from './richText.ts'
+import { DEFAULT_FONT, isFont, MARKS, canonicalHeadings, canonicalSpans, canonicalTextFormatting, isHeadingLevel, isLinkTarget, paragraphsOf } from './richText.ts'
 import type { TextFormatting } from './richText.ts'
 import { isHardBreakInline } from './types.ts'
 import type { BlockNode, FontId, InlineNode, InlineRun, ListItemNode, ObjectRecord, TaskItemNode, TextMark, TextRecord, TextSpan } from './types.ts'
@@ -87,7 +87,6 @@ export function isValidNoteFile(v: unknown): v is string {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const isFont = (v: unknown): v is FontId => FONT_IDS.includes(v as FontId)
 
 // ---- strict validation into canonical form ------------------------------------------------
 

@@ -1,9 +1,12 @@
 import { isLoadableDoc, parseDoc, referencedAssetIds, serializeDoc } from '../model/doc.ts'
+import type { FontLibrary } from '../model/fontLibrary.ts'
 import { newId } from '../model/id.ts'
 import type { Op } from '../model/ops.ts'
 import { isVideoMime, VIDEO_IDB_MAX_BYTES } from '../model/types.ts'
 import type { BoardDoc, StoredAsset, StoredDoc, Viewport } from '../model/types.ts'
 import type { WikiRename } from '../model/wikiLinks.ts'
+import { browserFonts } from './browserFonts.ts'
+import { request, transactionDone } from './indexedDb.ts'
 import type { NoteApi } from './noteApi.ts'
 import type { ProposalsApi } from './proposalsClient.ts'
 
@@ -156,6 +159,8 @@ export interface OpEntry {
 }
 
 export interface BoardStore {
+  /** Shared by all boards in this folder, or kept separately in this browser. */
+  readonly fonts?: FontLibrary
   /** Resolves null when nothing has been saved yet (the token is then `ABSENT`). */
   load(): Promise<LoadedBoard | null>
   /**
@@ -245,29 +250,6 @@ const describe = (e: unknown, fallback: string) => (e instanceof Error && e.mess
 /** instanceof breaks across realms (iframes, test environments); the tag does not. */
 const isArrayBuffer = (v: unknown): v is ArrayBuffer => Object.prototype.toString.call(v) === '[object ArrayBuffer]'
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-function request<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'))
-  })
-}
-
-/**
- * Resolves on commit. A failing request first raises `error` (when the transaction has
- * no error of its own yet) and then aborts the transaction, so the rejection waits for
- * `abort` and reports the most specific cause it saw.
- */
-function transactionDone(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    let cause: unknown = null
-    tx.oncomplete = () => resolve()
-    tx.onerror = (event) => {
-      cause ??= (event.target as IDBRequest | null)?.error ?? null
-    }
-    tx.onabort = () => reject(tx.error ?? cause ?? new Error('IndexedDB transaction aborted'))
-  })
-}
 
 function abortQuietly(tx: IDBTransaction) {
   try {
@@ -392,6 +374,7 @@ export interface IndexedDbBoardStoreOptions {
 }
 
 export class IndexedDbBoardStore implements BoardStore {
+  readonly fonts: FontLibrary
   private dbPromise: Promise<IDBDatabase> | null = null
   private readonly deadlineMs: number
   private readonly openDeadlineMs: number
@@ -404,6 +387,7 @@ export class IndexedDbBoardStore implements BoardStore {
   ) {
     this.deadlineMs = opts.deadlineMs ?? DEFAULT_DEADLINE_MS
     this.openDeadlineMs = opts.openDeadlineMs ?? this.deadlineMs * 3
+    this.fonts = browserFonts(this.factory, this.openDeadlineMs)
   }
 
   private open(): Promise<IDBDatabase> {

@@ -127,6 +127,31 @@ afterEach(() => {
 })
 
 describe('a stored board with frames', () => {
+  it('keeps a frame fill through selection, copies, history and saving without changing ownership', async () => {
+    const b = await board([F('A', 0, 0), { ...F('B', 600, 0), locked: true }], [txt('member', 50, 50, 'A')])
+    b.select('B')
+    b.editor.setFrameFill('transparent')
+    b.select('A', 'member')
+    b.editor.setFrameFill('#dead00')
+    b.select('A')
+    b.editor.setFrameFill('invalid')
+    expect(b.editor.getState().canUndo).toBe(false)
+    b.editor.setFrameFill('#abCD12')
+    expect(b.editor.getState().selection?.frameFill).toBe('#abcd12')
+    b.editor.setFrameFill('transparent')
+    await flush()
+    expect(b.store.saves.at(-1)?.doc.frames[0]?.fill).toBe('transparent')
+    b.editor.undo()
+    expect(b.frame('A').fill).toBe('#abcd12')
+    b.editor.redo()
+    b.select('A')
+    b.editor.duplicateFrameEmpty()
+    expect(b.doc().frames.map((f) => f.fill)).toEqual(['transparent', undefined, 'transparent'])
+    b.editor.setFrameFill()
+    expect(b.doc().frames.at(-1)).not.toHaveProperty('fill')
+    expect(b.owner('member')).toBe('A')
+  })
+
   it('opens editable, restores ownership exactly as stored, and saves frames and owners intact', async () => {
     // "inside" sits inside A without being owned; "owned" is owned by A although it sits outside it.
     const b = await board([F('A', 0, 0)], [img('inside', 50, 50), img('owned', 900, 900, 'A')])

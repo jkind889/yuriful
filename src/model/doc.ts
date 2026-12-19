@@ -71,6 +71,10 @@ export function captionBackground(value: unknown): string | undefined {
   return isStr(value) && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined
 }
 
+export function frameFill(value: unknown): string | undefined {
+  return value === 'transparent' ? value : captionBackground(value)
+}
+
 type CaptionFields = Pick<TextRecord, 'captionOf' | 'captionSide' | 'captionPosition' | 'captionBackground'>
 
 function captionFields(raw: Partial<Record<keyof CaptionFields, unknown>>): CaptionFields {
@@ -256,7 +260,8 @@ function parseFrame(raw: unknown): FrameRecord | null {
   if (!isStr(id) || id === '' || !isStr(name)) return null
   if (!isNum(left) || !isNum(top) || !isNum(width) || !isNum(height) || width <= 0 || height <= 0) return null
   // Like a blank title: a blank name falls back instead of making the board unreadable.
-  return { id, ...codeOf(raw), name: name.trim() === '' ? DEFAULT_FRAME_NAME : name, left, top, width, height, ...lockOf(raw), ...frameLayoutOf(raw) }
+  const fill = frameFill(raw.fill)
+  return { id, ...codeOf(raw), name: name.trim() === '' ? DEFAULT_FRAME_NAME : name, left, top, width, height, ...(fill && { fill }), ...lockOf(raw), ...frameLayoutOf(raw) }
 }
 
 function parseWire(raw: unknown): FrameWireRecord | null {
@@ -372,6 +377,11 @@ function storable<T extends ObjectRecord | FrameRecord>(rec: T): T {
   const out = { ...rec }
   for (const k of Object.keys(out) as Array<keyof T>) if (out[k] === undefined) delete out[k]
   if (out.locked !== true) delete out.locked // never store `locked: false`
+  if ('fill' in out) {
+    const fill = frameFill(out.fill)
+    if (fill) out.fill = fill
+    else delete out.fill
+  }
   // Layout fields follow `locked` (rule Y4): only a valid value is ever stored.
   if ('layout' in out && !isFrameLayout(out.layout)) delete out.layout
   if ('columns' in out && !isLayoutColumns(out.columns)) delete out.columns

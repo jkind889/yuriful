@@ -22,6 +22,7 @@ import type { BoardOrigin } from '../model/boardFile.ts'
 import { markAgentBoardOpened } from './viewStore.ts'
 import { readBoardFile, writeBoardFile } from '../model/boardFile.ts'
 import { referencedAssetIds } from '../model/doc.ts'
+import { fontFormat, fontName, isLibraryFontId, type FontLibrary } from '../model/fontLibrary.ts'
 import { newId } from '../model/id.ts'
 import { diffBoards } from '../model/ops.ts'
 import type { BoardState } from '../model/ops.ts'
@@ -211,11 +212,34 @@ export class HttpBoardStore implements BoardStore {
     this.views = opts.views ?? createViewStore()
     this.onBoard = opts.onBoard ?? null
     this.notes = createNoteApi((path, init) => this.request(path, init))
+    this.fonts = {
+      list: () => this.getJson('/api/fonts'),
+      read: async (id) => {
+        if (!isLibraryFontId(id)) throw new Error('Invalid font id.')
+        const response = await this.request(`/api/fonts/${id}`)
+        if (!response.ok) throw new Error('A saved font is missing or unreadable.')
+        return new Uint8Array(await response.arrayBuffer())
+      },
+      importFont: async (name, bytes) => {
+        fontName(name)
+        fontFormat(bytes)
+        const response = await this.request('/api/fonts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream', 'X-Yuriful-Name': encodeURIComponent(name) },
+          body: new Uint8Array(bytes),
+        })
+        const answer = await response.json()
+        if (!response.ok) throw new Error(answer.detail ?? 'Could not import the font.')
+        return answer
+      },
+    }
     this.proposals = createProposalsApi((path, init) => this.request(path, init), { held: (id) => this.held.add(id) })
   }
 
   /** The note routes of this folder (Slice 5), through this store's requests. */
   readonly notes: NoteApi
+
+  readonly fonts: FontLibrary
 
   /** The proposal routes of this folder (Slice 7, T44), through this store's requests. An image fetched for a proposal is held (T39). */
   readonly proposals: ProposalsApi

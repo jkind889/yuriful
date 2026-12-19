@@ -141,7 +141,7 @@ export async function findRunning(folder: string): Promise<VaultError | null> {
  * agent tools to reach it; null when none is. Reads the running mark and the token beside it, and
  * writes nothing at all.
  */
-export async function findRunningVault(folder: string): Promise<{ port: number; token: string; boardDesign: boolean } | null> {
+export async function findRunningVault(folder: string): Promise<{ port: number; token: string; boardDesign: boolean; customStyles: boolean } | null> {
   const localRoot = path.join(folder, '.yuriful', 'local')
   let dirs: string[]
   try {
@@ -158,7 +158,7 @@ export async function findRunningVault(folder: string): Promise<{ port: number; 
     } catch {
       /* unreadable: not this one */
     }
-    if (/^[0-9a-f]{64}$/.test(token) && (await markIsLive(found))) return { port: found.port, token, boardDesign: found.boardDesign === true }
+    if (/^[0-9a-f]{64}$/.test(token) && (await markIsLive(found))) return { port: found.port, token, boardDesign: found.boardDesign === true, customStyles: found.customStyles === true }
   }
   return null
 }
@@ -203,7 +203,7 @@ export async function markRunning(dir: string, folderName: string): Promise<Runn
   if (found && (await markIsLive(found))) throw runningError(found, folderName)
   const instance = randomUUID()
   const write = (port?: number) =>
-    fs.writeFileSync(file, `${JSON.stringify({ pid: process.pid, host: os.hostname(), instance, ...(port !== undefined && { port }), startedAt: Date.now(), boardDesign: true })}\n`)
+    fs.writeFileSync(file, `${JSON.stringify({ pid: process.pid, host: os.hostname(), instance, ...(port !== undefined && { port }), startedAt: Date.now(), boardDesign: true, customStyles: true })}\n`)
   write()
   liveInstances.add(instance)
   return {

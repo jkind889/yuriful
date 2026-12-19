@@ -1,0 +1,53 @@
+.library-fonts {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.library-fonts button {
+  border: 0;
+  cursor: pointer;
+  background: none;
+  color: inherit;
+  padding: 0;
+  font: inherit;
+  border-radius: 4px;
+}
+.library-fonts button:disabled { opacity: .55; cursor: default; }
+.library-fonts button:hover:not(:disabled), .library-fonts button[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.library-fonts .library-current {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+  min-width: 0;
+}
+.library-fonts .inspector-row button:last-child { flex: none; color: var(--accent-strong); font-weight: 600; }
+.library-fonts [role=alert] { color: var(--danger); }
+.library-list {
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+.library-fonts .library-face {
+  width: 100%;
+  display: grid;
+  padding: 4px;
+  grid-template-columns: 42px 1fr auto;
+  gap: 4px;
+  align-items: center;
+  text-align: left;
+  color: var(--text);
+}
+.library-face span:nth-child(2), .inspector-value.library-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.library-face span:first-child { font-size: 20px; line-height: 1.45; overflow: hidden; text-align: center; }

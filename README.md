@@ -90,7 +90,7 @@ The caption follows the image, including when the image changes frame. After a s
 
 ## Frames
 
-A frame is a white sheet with an outline and a name label. It sits behind all content and clips nothing.
+A frame starts as a white sheet with an outline and a name label. Select it and use **Fill** to choose **Color**, **Transparent** or **Default**. A transparent frame shows the canvas underneath. Its label and outline stay available. A frame sits behind all content and clips nothing.
 
 - **Draw one** with the Frame tool (`F`): drag out a rectangle, or just click for a default-sized frame. The tool is single-use.
 - **Grab a frame by its label or its outline.** Its interior is click-through, so you can still select and marquee the things inside it.
@@ -164,6 +164,9 @@ Select one text and the panel on the right shows its formatting: font, size, hea
 - **While you are editing a text** (double-click it), bold, italic, underline and strikethrough act on the selected characters: a mark is removed if every selected character already has it, otherwise added to all of them. With only a caret, your choice applies to what you type next; the buttons show what the next character will look like. That choice is dropped when you move the caret (arrow keys, a click) or leave the text; a bold choice is also dropped when the caret's line becomes a heading (with the panel, with `# `, or by joining the line into a heading), since a heading is bold already, while italic, underline and strikethrough choices stay. Headings act on every line the selection touches, or the caret's line.
 - **With the text selected but not being edited**, everything acts on the whole box: a mark goes on unless every character already has it; a heading goes on every line. An empty last line (where the caret goes after a final line break) is left out: it does not make the panel show the heading as mixed, and a heading set on the box does not reach it. Body on the box does reach it, so an empty last line that is still a heading (left over after deleting the text of a heading line) goes back to a normal line.
 - **Font** changes the highlighted characters while you edit. With only a caret, it sets the font for what you type until you move the caret or leave the edit. Selecting the box and choosing a font gives all its text that font. The panel shows **Mixed** for a selection with several fonts.
+- **Import fonts** adds one or more TTF or OTF files (up to 16 MiB each) to **My fonts**. Select a text box, import the files and choose a face from the list. Importing alone leaves the text unchanged. The list uses the filenames. Importing the same file twice keeps its first name.
+- Every board in a folder shares its local `fonts/` library. Keep that directory with the rest of the folder when you back it up or move it. Browser-only boards use their own library for that browser and address. The first copy into an empty folder brings the fonts used on the board. If a font is missing, Yuriful keeps its ID and shows fallback text until the font is available again.
+- **Text background** and **Caption background** set a custom color. **Paper** controls padding separately. Turn both off to put the words directly on the frame.
 - **Font size** is the size of the whole box, also while you edit and whatever is highlighted. Typing in the field changes only the field, and you can empty it to type a new number: Enter, Tab or a click anywhere else applies it once, so typing `120` over 18 is one change to 120. Esc puts back the size the text has. Decimals round to a whole size, a number below 6 or above 400 becomes 6 or 400, and an empty field changes nothing. The arrow keys and the field's own arrows change the size by one at once. After Enter, or after Esc discards what you typed, the keyboard goes back to the text you are editing, with the same words highlighted, so typing and Bold carry on there; with no text being edited, your next keys act on the board. Esc with nothing typed in the field does nothing. A click on the board always takes the keyboard out of the field, so your next keys act on what you clicked.
 - **Alignment and colour** apply to the whole box. Alignment moves the words inside the box. Colours are a fixed set of eight, including white for text on images.
 - **A heading line is always bold.** Bold has no effect on a selection that lies entirely in heading lines (the Bold button shows pressed and greyed out there), and on a selection that mixes heading and normal lines it changes the normal lines only. Setting a line back to Body leaves it plain.
@@ -508,7 +511,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide` and `preview_board` to plan a board, `create_board` to save it, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
+The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide`, `list_fonts` and `preview_board` to plan a board, `create_board` to save it, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
 
 - For a video, `read_board` and `read_item` give the file, dimensions, length, trim and links to the poster and sampled stills (keyframes) when available. An agent can inspect those stills with `claim_images` and save a description with `describe_image`.
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
@@ -579,6 +582,10 @@ Add a `style` object alongside `outline` in either MCP call or the creation JSON
   ]
 }
 ```
+
+Use `list_fonts` to see the names and IDs of imported faces in the current vault. Pass an ID as `font` for the whole board or a card. Agents can use imported fonts without receiving the files. They cannot import a new font through MCP.
+
+Use `fill` on a frame and `background` on a card or caption. Both take `#rrggbb` or `transparent`. For example, set a frame's `fill` to `"#142033"` and give its title `{"background":"transparent","color":"#ffffff"}`. A text card with `"surface":"bare"` has no paper margins even when it has a custom color behind the words. Omit these options to keep the original defaults.
 
 Frame positions use absolute `left` and `top` coordinates. For precise placement inside a frame, set `freeform` to true and give every card a `left`, `top` and `width` relative to that frame. Cards follow outline order. An attached caption shares its picture's entry. Leave room for text to wrap.
 

@@ -131,6 +131,23 @@ describe('the floors add the padding', () => {
   })
 })
 
+it('lets a new blank text take a background during editing, saved with its words in one step', async () => {
+  const { editor, scene, store } = await setup()
+  editor.addText()
+  editor.setCaptionBackground('#AB47d1')
+  expect(editor.getState().selection?.caption.background).toBe('#ab47d1')
+  await flush()
+  expect(store.attempts).toHaveLength(0)
+  insertText(editor, 'After')
+  await flush()
+  expect(store.saves.at(-1)?.doc.objects[0]).toMatchObject({ text: 'After', surface: 'card', captionBackground: '#ab47d1' })
+  textAdapterOf(editor).finishEditing()
+  editor.undo()
+  expect(scene()).toEqual([])
+  editor.redo()
+  expect(scene()[0]).toMatchObject({ text: 'After', surface: 'card', captionBackground: '#ab47d1' })
+})
+
 describe('the Paper command', () => {
   it('on: the box grows by the padding about its centre, one undo step, the owner kept; off and undo restore exactly', async () => {
     const rec = note({ frameId: 'f1' })

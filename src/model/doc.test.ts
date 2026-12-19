@@ -131,6 +131,15 @@ describe('parseDoc: wire version 2 (frames)', () => {
     const parsed = parseDoc({ ...wire(framed()), frames: [{ ...frame, angle: 30, evil: 1 }] })
     expect(parsed?.frames[0]).toEqual(frame)
   })
+
+  it('keeps transparent and six-digit frame fills, falling back to the original sheet for invalid values', () => {
+    for (const fill of ['transparent', '#F0aB94', '#ffffff', '#abc', 'red', 'url(image)', '']) {
+      const raw = { ...frame, fill }
+      const expected = ['transparent', '#F0aB94', '#ffffff'].includes(fill) ? { ...frame, fill: fill.toLowerCase() } : frame
+      expect(parseDoc({ ...wire(framed()), frames: [raw] })?.frames).toEqual([expected])
+      expect(wire({ ...good(), frames: [raw] }).frames).toEqual([expected])
+    }
+  })
 })
 
 describe('serializeDoc', () => {

@@ -1,3 +1,4 @@
+import { vaultFonts } from './vaultFonts.ts'
 /// <reference types="node" />
 /**
  * The agent tools (agent canvas Slice 4, step 4d: rules R26 and R40, and "Agent tools (step 4d)"
@@ -361,17 +362,31 @@ const SPECS: readonly ToolSpec[] = [
     openWorld: false,
   },
   {
+    name: 'list_fonts',
+    lead: 'List the names and stable font IDs imported into this vault. Use an ID as font in preview_board or create_board. Built-ins are sans, serif, mono, hand and display.',
+    args: [],
+    readOnly: true,
+    openWorld: false,
+    live: async folder => {
+      try {
+        return { ok: true, text: JSON.stringify(await vaultFonts(folder).list()) }
+      } catch {
+        return { ok: false, sentence: 'Could not read the font library.' }
+      }
+    },
+  },
+  {
     name: 'preview_board',
     lead: `Render a draft outline and optional style as an image without saving. Inspect what draws the eye first, then check text, contrast, spacing, image placement and captions. Revise and preview again if needed. Text layout is approximate. Pictures come from ${localOutline}. For a saved board use read_picture.`,
     args: ['outline'],
     optional: ['style'],
     readOnly: true,
     openWorld: true,
-    proposal: (_folder, g, context) => previewAgentBoard({ title: 'Preview', request: 'Preview', outline: str(g.outline), style: g.style }, context),
+    proposal: (folder, g, context) => previewAgentBoard({ title: 'Preview', request: 'Preview', outline: str(g.outline), style: g.style }, context, folder),
   },
   {
     name: 'create_board',
-    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Preserve any alternatives the owner requested. Each ## heading makes a frame. Use style for colors, typography, spacing and precise placement. Inspect the image from preview_board and refine the draft before saving each requested board. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
+    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Preserve any alternatives the owner requested. Each ## heading makes a frame. Use style for frame fills, card backgrounds, typography, spacing and precise placement. Use list_fonts for imported faces. Inspect the image from preview_board and refine the draft before saving each requested board. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
     args: ['title', 'request', 'outline'],
     optional: ['style'],
     readOnly: false,
