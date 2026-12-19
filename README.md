@@ -736,6 +736,7 @@ Use `propose_changes` to preview a new look before accepting it, or `follow_up` 
 - Choose a built-in font or an ID from `list_fonts`, a size from 6 to 400, and `left`, `center` or `right` alignment. The font sets the box default. Words with their own font keep it.
 - Use six-digit hex colors. Frame `fill` and text `background` also accept `default` or `transparent`. Default clears the custom color. Transparent text backgrounds turn Paper off. A standalone text box can also set `surface` to `card` or `bare`.
 - Choose **View version** to see the result. If you restyle or lock the target before accepting, the row goes out of date. An unavailable font leaves its row pending.
+- In an automatic layout, font and Paper changes wait for approval if the frame or another card in it has personal edits. Yuriful refuses a linked note's font change if it would remove inline formatting from the shared file.
 
 ### Compare versions
 

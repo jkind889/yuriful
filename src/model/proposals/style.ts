@@ -1,4 +1,6 @@
-import { captionBackground, frameFill, MAX_FONT_SIZE, MIN_FONT_SIZE } from '../doc.ts'
+import { captionBackground, frameFill, MAX_FONT_SIZE, MIN_FONT_SIZE, valuesEqual } from '../doc.ts'
+import { blocksToNoteDoc, noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
+import { blocksOfText } from '../reading/blocksToMarkdown.ts'
 import { heldFixedHeight } from '../paper.ts'
 import { DEFAULT_FONT, DEFAULT_TEXT_COLOR, isFont } from '../richText.ts'
 import { canonicalTextContent } from '../textDoc.ts'
@@ -58,6 +60,30 @@ export function parseStyle(raw: unknown, target: StyleTarget, snapshot = false):
   if (snapshot && entries.length !== (target === 'text' ? 6 : 5)) return null
   if (out.surface === 'card' && out.background === 'transparent') return null
   return out
+}
+
+/** Matching inline faces disappear when the editor normalizes a box font. Never let
+ * that rewrite shared Markdown, including edits not yet reflected in the saved card. */
+export function noteFontProblem(rec: FrameRecord | TextRecord, patch: StylePatch, read: (file: string) => string | null): string | null {
+  if (!('type' in rec) || !rec.noteFile || !patch.font || patch.font === (rec.font ?? DEFAULT_FONT)) return null
+  const words = read(rec.noteFile)
+  if (words === null) return 'The linked note is unavailable. Its font cannot be changed.'
+  const conflict = 'That font would remove inline formatting from the linked note. Choose another font.'
+  const runs = blocksOfText(rec)
+  if (!valuesEqual(blocksToNoteDoc(runs, rec.font), blocksToNoteDoc(runs, patch.font))) return conflict
+  if (words.includes('data-font')) {
+    const note = readNoteMarkdown(words)
+    if (!valuesEqual(noteDocToBlocks(note, rec.font), noteDocToBlocks(note, patch.font))) return conflict
+  }
+  return null
+}
+
+/** Font metrics and paper padding can reflow neighboring cards on the next open. */
+export function changesMetrics(style: StylePatch, saw: StylePatch): boolean {
+  return (style.font !== undefined && style.font !== saw.font) ||
+    (style.fontSize !== undefined && style.fontSize !== saw.fontSize) ||
+    (style.surface !== undefined && style.surface !== saw.surface) ||
+    (style.background === 'transparent' && saw.surface === 'card')
 }
 
 /** Set box defaults. Explicit inline faces and marks survive a change to the base font. */

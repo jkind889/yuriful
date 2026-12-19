@@ -100,7 +100,7 @@ interface Kept {
 /** A note a proposal's row needs for its words or its size. */
 function notesOf(item: ProposalItem, board: BoardState): string[] {
   if (item.kind === 'add-text' && item.note !== undefined) return [item.note]
-  if (item.kind === 'words' || item.kind === 'delete') {
+  if (item.kind === 'words' || item.kind === 'delete' || (item.kind === 'style' && item.style.font)) {
     const rec = board.objects.find((o) => o.id === item.item)
     if (rec?.type === 'text' && rec.noteFile !== undefined) return [rec.noteFile]
   }

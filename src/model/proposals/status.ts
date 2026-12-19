@@ -1,4 +1,4 @@
-import { styleOf, targetOf } from './style.ts'
+import { noteFontProblem, styleOf, targetOf } from './style.ts'
 import { valuesEqual } from '../doc.ts'
 import type { BoardState } from '../ops.ts'
 import { cardOfNote } from '../notes/index.ts'
@@ -175,6 +175,8 @@ export function statusOf(
       if (!rec || ('type' in rec && rec.type !== 'text') || targetOf(rec) !== item.target) return outOfDate(`${name} is gone or changed type.`)
       if (rec.locked) return outOfDate(`${name} was locked since.`)
       if (!valuesEqual(styleOf(rec), item.saw)) return outOfDate(`The style of ${name} has changed.`)
+      const problem = noteFontProblem(rec, item.style, file => safeNoteWords(noteWords, file))
+      if (problem) return outOfDate(problem)
       return { state: 'pending' }
     }
     case 'resize':

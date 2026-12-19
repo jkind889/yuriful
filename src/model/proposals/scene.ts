@@ -16,7 +16,7 @@ import { wiresWithout } from '../wires.ts'
 import { TURNED_FIT_TRIES, cornerFor, fitPicture, fitSideCaption, fitsTurned, isTurned, scaledText, turnedHeight, turnedWidth } from '../layoutFit.ts'
 import type { Sizer } from './placement.ts'
 import { copyJson, newCaption, withWords } from './shared.ts'
-import { styledText, targetOf } from './style.ts'
+import { changesMetrics, styledText, targetOf } from './style.ts'
 import type { ResizePatch, StyleItem } from './types.ts'
 
 /**
@@ -639,7 +639,8 @@ export class Scene {
     if (rec.type !== 'text') return 'Only text, captions and frames can be styled.'
     const next = styledText(rec, item.style)
     if (!next) return 'The style would change the words.'
-    this.replaceText(next)
+    if (changesMetrics(item.style, item.saw)) this.replaceText(next)
+    else this.put(next)
     return null
   }
 

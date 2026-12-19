@@ -51,6 +51,27 @@ it('protects intervening styling and locks while allowing an unrelated word edit
   expect(state(1)).toBe('out-of-date')
 })
 
+it('protects inline fonts in linked notes at draft time and again after a note edit', () => {
+  const { board, notes } = makeProposalBoard()
+  const ctx = makeDraftContext(board, notes)
+  const changes = [style('N3', { font: 'serif' })]
+  const read = readDraft(changes, ctx)
+  if (!read.ok) throw Error(read.refusals.join())
+  const p = makeProposal(read.items)
+  const note = board.objects.find(o => o.id === 'tNote') as TextRecord
+  const state = () => statusOf(p.items[0]!, p, board, ctx.noteWords).state
+  const saved = notes.get(note.noteFile!)!
+  expect(state()).toBe('pending')
+  notes.set(note.noteFile!, 'A <span data-font="serif">single</span> word.')
+  expect(state()).toBe('out-of-date')
+  expect(readDraft(changes, ctx).ok).toBe(false)
+  expect(readDraft([style('N3', { font: 'mono' })], ctx).ok).toBe(true)
+  notes.set(note.noteFile!, saved)
+  note.spans = [{ start: 0, end: 5, font: 'serif' }]
+  expect(state()).toBe('out-of-date')
+  expect(readDraft(changes, makeDraftContext(board, notes)).ok).toBe(false)
+})
+
 it('rejects unavailable fonts, locked targets, incompatible fields and duplicate changes', () => {
   const ctx = makeDraftContext(makeProposalBoard().board)
   for (const row of [

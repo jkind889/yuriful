@@ -4,6 +4,7 @@ import path from 'node:path'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { afterEach, expect, it } from 'vitest'
 import { isOtherBoardFile } from '../src/persistence/testing/otherBoards.ts'
+import { Scene } from '../src/model/proposals/scene.ts'
 import { readBoardFile, writeBoardFile } from '../src/model/boardFile.ts'
 import { createAgentBoard, readAgentBoard } from './agentBoards.ts'
 import { proposeChanges } from './agentProposals.ts'
@@ -178,6 +179,32 @@ it('refuses an incomplete image before a direct write can leave a board read-onl
   fs.writeFileSync(file, bytes)
   expect(await follow([{ kind: 'add-image', file }])).toMatchObject({ ok: true })
   expect((await read()).board.objects.at(-1)?.type).toBe('image')
+})
+
+it('waits for approval when reflow could move a personally edited neighbor, but allows ink changes', async () => {
+  const server = await startProposalServer()
+  running.push(server)
+  const { dir, vault } = server
+  const outline = '## Column\nSmall text.\n\n### My content\nNotes here.'
+  expect(await createAgentBoard(dir, { ...given, outline }, who)).toMatchObject({ ok: true })
+  const row = (await vault.list()).boards.find(r => r.title === given.title)!
+  const loaded = await vault.load(row.file)
+  if (loaded.state !== 'ok') throw Error(loaded.state)
+  const parsed = readBoardFile(loaded.text)
+  if (!parsed.ok) throw Error(parsed.detail)
+  const [upper, lower] = parsed.board.objects
+  if (upper?.type !== 'text' || lower?.type !== 'text') throw Error('Expected two text cards')
+  const scene = new Scene({ ...parsed.board, objects: [{ ...upper, drawnHeight: 71 }, { ...lower, drawnHeight: 115, text: lower.text + ' edited' }] })
+  scene.settle(true)
+  const text = writeBoardFile(scene.state(parsed.board), parsed.meta)!
+  const rev = createHash('sha256').update(text).digest('hex')
+  expect(await vault.save(row.file, { base: loaded.rev, text, rev })).toMatchObject({ ok: true })
+  const send = (style: object) => callTool(dir, 'follow_up', { board: row.file, reason: 'Update title', changes: [{ kind: 'style', item: upper.id, style }] }, who)
+  for (const change of [{ fontSize: 88 }, { font: 'serif' }, { background: 'transparent' }]) {
+    expect((await send(change)).text).toContain('waits')
+    expect(await vault.load(row.file)).toMatchObject({ rev })
+  }
+  expect((await send({ color: '#443322' })).text).toContain('applied')
 })
 
 it('styles existing agent items directly, leaves a touched item pending and checks fonts before saving', async () => {

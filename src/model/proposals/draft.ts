@@ -1,4 +1,4 @@
-import { parseStyle, styleOf, targetOf } from './style.ts'
+import { noteFontProblem, parseStyle, styleOf, targetOf } from './style.ts'
 import { isLibraryFontId } from '../fontLibrary.ts'
 import { isCaptureId } from '../inboxPlacement.ts'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFrameName, parseObject, roundPositive, valuesEqual } from '../doc.ts'
@@ -456,6 +456,8 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       const style = parseStyle(raw.style, target)
       if (!style) return refuse(target === 'frame' ? 'Give the frame a fill using #rrggbb, transparent or default.' :
         'Check the style. Use font, fontSize (6 to 400), align, color or background. Only standalone text can have a surface.')
+      const problem = noteFontProblem(rec, style, file => safeNoteWords(ctx, file))
+      if (problem) refuse(problem)
       let fontName
       if (isLibraryFontId(style.font)) {
         fontName = ctx.fontName?.(style.font)
