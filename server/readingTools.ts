@@ -152,6 +152,7 @@ const ARGUMENTS = {
       '{ "kind": "add-wire", "from": a frame, "to": a frame, "arrow"?: true };',
       '{ "kind": "move", "items": [things], "place": … }; a frame moves with what it holds, a caption with its picture;',
       '{ "kind": "resize", "item": …, "times": 0.1 to 10 } or { "kind": "resize", "item": …, "width": … };',
+      '{ "kind": "style", "item": a text or caption id or code, "style": { "font": "serif", "fontSize": 32, "color": "#112233", "align": "center", "background": "#ffdd88" } }. Give only changed fields. Use list_fonts IDs or built-ins, size 6 to 400, align left/center/right. Background accepts #rrggbb, default or transparent (removes paper). Standalone text also accepts surface card or bare. For a frame use { "kind": "style", "item": frame, "style": { "fill": "#112233" } } or use transparent or default for fill.',
       '{ "kind": "words", "item": a text, "words": Markdown }, which replaces all of its words;',
       '{ "kind": "delete", "item": an image or a text };',
       '{ "kind": "caption", "image": …, "words": Markdown }.',
@@ -362,7 +363,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'list_fonts',
-    lead: 'List the names and stable font IDs imported into this vault. Use an ID as font in preview_board or create_board. Built-ins are sans, serif, mono, hand and display.',
+    lead: 'List the names and stable font IDs imported into this vault. Use an ID as font in preview_board, create_board or a style change in propose_changes or follow_up. Built-ins are sans, serif, mono, hand and display.',
     args: [],
     readOnly: true,
     openWorld: false,

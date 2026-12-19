@@ -1,3 +1,5 @@
+import { noteFontProblem, parseStyle, styleOf, targetOf } from './style.ts'
+import { isLibraryFontId } from '../fontLibrary.ts'
 import { isCaptureId } from '../inboxPlacement.ts'
 import { MAX_FONT_SIZE, MIN_FONT_SIZE, normalizeFrameName, parseObject, roundPositive, valuesEqual } from '../doc.ts'
 import { arrangedLayout } from '../frameLayout.ts'
@@ -42,6 +44,7 @@ export interface DraftContext {
   /** Only the inbox can supply literal words. An agent's own words are Markdown. */
   literalCapture?: boolean
   board: BoardDoc
+  fontName?(id: `font-${string}`): string | null
   noteWords(file: string): string | null
   images: ReadonlyMap<string, DraftImage>
   /** The reading tools' map from an image's asset to its file in `assets/` (T2), for naming. */
@@ -58,7 +61,7 @@ const MIN_TIMES = 0.1
 const MAX_TIMES = 10
 const MAX_REASON = 200
 
-const KINDS = ['add-text', 'add-image', 'add-frame', 'add-wire', 'move', 'resize', 'words', 'delete', 'caption'] as const
+const KINDS = ['add-text', 'add-image', 'add-frame', 'add-wire', 'move', 'resize', 'style', 'words', 'delete', 'caption'] as const
 type Kind = (typeof KINDS)[number]
 
 const DRAFT_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
@@ -68,6 +71,7 @@ const DRAFT_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
   'add-wire': ['kind', 'from', 'to', 'arrow'],
   move: ['kind', 'items', 'place'],
   resize: ['kind', 'item', 'times', 'width'],
+  style: ['kind', 'item', 'style'],
   words: ['kind', 'item', 'words'],
   delete: ['kind', 'item'],
   caption: ['kind', 'image', 'words'],
@@ -80,6 +84,7 @@ const STORED_FIELDS: Readonly<Record<Kind, readonly string[]>> = {
   'add-wire': ['from', 'to', 'arrow'],
   move: ['items', 'place', 'saw'],
   resize: ['item', 'times', 'width', 'saw'],
+  style: ['item', 'target', 'style', 'saw', 'fontName'],
   words: ['item', 'words', 'saw', 'sawCard'],
   delete: ['item', 'saw', 'sawNoteWords', 'sawCaption'],
   caption: ['image', 'words', 'saw'],
@@ -229,6 +234,8 @@ function wireRefusal(kind: Kind, field: string): string {
       return 'A wire cannot be deleted in a proposal.'
     case 'move':
       return 'A wire cannot be moved in a proposal.'
+    case 'style':
+      return 'A wire cannot be styled.'
     case 'resize':
       return 'A wire cannot be resized in a proposal.'
     case 'words':
@@ -441,6 +448,23 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       } else if (!storableScale((rec.scaleX * width) / shownWidthOf(rec))) refuse(PICTURE_TOO_SMALL(name))
       return { n, kind, item: rec.id, width, saw: positionSawOf(rec) } as ResizeItem
     }
+    case 'style': {
+      const { rec } = lookupRef(r, raw.item, 'item')
+      if (!isFrameRecord(rec) && rec.type !== 'text') return refuse('Style a text, caption or frame. For a caption, use its own id.')
+      if (rec.locked) refuse(`${nameIt(r, rec)} is locked.`)
+      const target = targetOf(rec)!
+      const style = parseStyle(raw.style, target)
+      if (!style) return refuse(target === 'frame' ? 'Give the frame a fill using #rrggbb, transparent or default.' :
+        'Check the style. Use font, fontSize (6 to 400), align, color or background. Only standalone text can have a surface.')
+      const problem = noteFontProblem(rec, style, file => safeNoteWords(ctx, file))
+      if (problem) refuse(problem)
+      let fontName
+      if (isLibraryFontId(style.font)) {
+        fontName = ctx.fontName?.(style.font)
+        if (!fontName) return refuse('That font is unavailable. Choose a font from list_fonts.')
+      }
+      return { n, kind, item: rec.id, target, style, saw: styleOf(rec), ...(fontName && { fontName }) }
+    }
     case 'words': {
       const { rec } = lookupRef(r, raw.item, 'item')
       if (isFrameRecord(rec) || rec.type !== 'text') return refuse(`${nameIt(r, rec)} is not a text.`)
@@ -520,6 +544,7 @@ function targetsOf(item: ProposalItem): string[] {
     case 'move':
       return item.items
     case 'resize':
+    case 'style':
     case 'words':
     case 'delete':
       return [item.item]
@@ -855,6 +880,19 @@ function parseItem(v: unknown, n: number, names: Map<string, Kind>): ProposalIte
       }
       if (!isNum(v.width) || v.width <= 0 || v.width > MAX_PROPOSED_SIDE) return null
       return { ...base, kind, item: v.item, width: v.width, saw }
+    }
+    case 'style': {
+      if (!isId(v.item) || v.item.startsWith('#')) return null
+      const target = v.target
+      if (target !== 'frame' && target !== 'text' && target !== 'caption') return null
+      const style = parseStyle(v.style, target)
+      const saw = parseStyle(v.saw, target, true)
+      if (!style || !saw) return null
+      const fontName = v.fontName
+      if (isLibraryFontId(style.font)) {
+        if (!isId(fontName) || fontName.length > 255 || /[\p{Cc}\p{Cf}]/u.test(fontName)) return null
+      } else if (fontName !== undefined) return null
+      return { ...base, kind, item: v.item, target, style, saw, ...(isStr(fontName) && { fontName }) }
     }
     case 'words': {
       if (!isId(v.item) || v.item.startsWith('#') || !isWords(v.words) || !isStr(v.saw)) return null

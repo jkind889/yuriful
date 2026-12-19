@@ -488,6 +488,7 @@ function atTheEnd(scene: Scene, r: ResolvedItem): ResolvedItem {
           return now
         }),
       }
+    case 'style':
     case 'resize':
       return { ...r, box: scene.box(r.id) ?? r.box }
     case 'words': {
@@ -551,6 +552,11 @@ export function resolveRows(
       case 'resize':
         r = resolveResize(ctx, item, base)
         break
+      case 'style': {
+        const why = ctx.scene.setStyle(item)
+        r = why ? { why } : { ...base, kind: 'style', id: item.item, box: ctx.scene.box(item.item)! }
+        break
+      }
       case 'words':
         r = resolveWords(ctx, item, base)
         break

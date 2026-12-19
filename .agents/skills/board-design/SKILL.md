@@ -58,6 +58,12 @@ Use `style` to realize the composition. With no positions, frames line up horizo
 - Within a frame, `cards` follows outline order. Use {} to skip a type override. An image and caption share one entry. Its type settings apply to the caption. A text card shares one base style across its heading and body, so separate them when their roles need different treatments.
 - For precise placement set `freeform` to true, omit the layout line and give every card a frame-relative `left`, `top` and `width`. Allow for image height (placed width × source height ÷ source width), captions and text wrapping. Freeform positions stay fixed as text grows. Prefer automatic layout for changing notes.
 
+## Restyle an existing board
+
+Read the board and identify the text, caption or frame you want. Keep its ID and use a `style` row in `propose_changes` or `follow_up`. For example, `{"kind":"style","item":"GQ","style":{"font":"serif","fontSize":48,"color":"#142b66","align":"center","background":"transparent"}}` changes the box without rewriting its words. Use a caption's own ID. Choose a built-in font or a vault ID from `list_fonts`. Inline font choices survive. A standalone box can set `surface` to `card` or `bare`. Transparent backgrounds remove paper. Use `default` to clear only a custom background.
+
+For a frame, use `{"kind":"style","item":"Cover","style":{"fill":"#ffe9bd"}}`. A fill also accepts `transparent` or `default`. Include only the properties that should change, together in one row per item. When the owner wants a preview first, use `propose_changes` only with **Allow direct edits** off. With that toggle on, either tool can apply styles immediately. By default, changes that could move someone's work in an automatic layout wait for approval. If a linked note would lose an inline font, choose another face or keep the original.
+
 ## Examples to adapt
 
 Use these as working studies. Replace the sample filenames with permitted sources using the tool’s local or remote image rules. Adjust dimensions to the actual material.

@@ -14,6 +14,7 @@ export type {
   ProposalItem,
   ProposalItemBase,
   ProposalOutcome,
+  StyleItem,
   ResizeItem,
   ResizePatch,
   ResolvedAddFrame,

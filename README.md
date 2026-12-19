@@ -583,7 +583,7 @@ Add a `style` object alongside `outline` in either MCP call or the creation JSON
 }
 ```
 
-Use `list_fonts` to see the names and IDs of imported faces in the current vault. Pass an ID as `font` for the whole board or a card. Agents can use imported fonts without receiving the files. They cannot import a new font through MCP.
+Use `list_fonts` to see the names and IDs of imported faces in the current vault. Pass an ID as `font` for the whole board or a card, including a `style` change to an existing text box or caption. Agents can use imported fonts without receiving the files. They cannot import a new font through MCP.
 
 Use `fill` on a frame and `background` on a card or caption. Both take `#rrggbb` or `transparent`. For example, set a frame's `fill` to `"#142033"` and give its title `{"background":"transparent","color":"#ffffff"}`. A text card with `"surface":"bare"` has no paper margins even when it has a custom color behind the words. Omit these options to keep the original defaults.
 
@@ -703,7 +703,7 @@ Reading a picture with `read_item` includes the pinned details cut from the orig
 
 ### Changes an agent proposes
 
-An agent can suggest changes to a board without making them. It sends a proposal: one line saying why, and a numbered list of changes. A change adds a text, a picture or a frame, joins two frames with a wire, moves, resizes or deletes a card, or rewrites a text's words or a picture's caption. Nothing on the board changes until you accept.
+An agent can suggest changes to a board without making them. It sends a proposal: one line saying why, and a numbered list of changes. A change adds a text, a picture or a frame, joins two frames with a wire, moves, resizes or deletes a card, styles a frame or text, or rewrites a text's words or a picture's caption. With **Allow direct edits** off, proposals wait for you to accept them.
 
 ```sh
 npm run --silent yuriful -- "D:\Yuriful" propose "Blonde review" --reason "Group the sleeve photos" --file changes.json
@@ -726,6 +726,23 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 - **Other boards.** A dot on the Boards button means another board in the folder has proposals waiting. The Boards menu and the Boards page show how many after that board's name.
 - Accept and Reject are off on a read-only board, while you crop a picture and while you hold a drag. The panel never takes the focus or changes what is selected when a proposal arrives; when you decide a change with the keyboard, the focus moves to the same button of the next change.
 - **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row or button that has the focus and nothing else, Space ticks a tick box, and Escape only closes the panel. A held key presses once, and the second click of a double-click presses nothing. Words you select in the panel are what Copy takes; otherwise Copy, Cut and Paste act on the board, even after you used the panel.
+
+### Restyle an existing board
+
+To preview a new look before accepting it, leave **Allow direct edits** off and use `propose_changes`. With the toggle on, both `propose_changes` and `follow_up` can apply styles immediately. For example, send these two rows in `changes` to restyle text GQ and the frame named Cover.
+
+```json
+[
+  { "kind": "style", "item": "GQ", "style": { "font": "serif", "fontSize": 42, "align": "center", "color": "#ffebbf", "background": "transparent" } },
+  { "kind": "style", "item": "Cover", "style": { "fill": "#132955" } }
+]
+```
+
+- Put all changes for one item in one style row. Use a caption's own ID or label code to style it. The words, inline formatting and properties you leave out stay in place.
+- Choose a built-in font or an ID from `list_fonts`, a size from 6 to 400, and `left`, `center` or `right` alignment. The font sets the box default. Words with their own font keep it.
+- Use six-digit hex colors. Frame `fill` and text `background` also accept `default` or `transparent`. Default clears the custom color. Transparent text backgrounds turn Paper off. A standalone text box can also set `surface` to `card` or `bare`.
+- Choose **View version** to see the result. If you restyle or lock the target before accepting, the row goes out of date. An unavailable font leaves its row pending.
+- By default, font and Paper changes in an automatic layout wait for approval if the frame or another card in it has personal edits. Yuriful refuses a linked note's font change if it would remove inline formatting from the shared file.
 
 ### Compare versions
 

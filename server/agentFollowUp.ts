@@ -1,5 +1,7 @@
 import type { BoardOrigin } from '../src/model/boardFile.ts'
 import { valuesEqual } from '../src/model/doc.ts'
+import { arrangedLayout } from '../src/model/frameLayout.ts'
+import { changesMetrics } from '../src/model/proposals/style.ts'
 import { newId } from '../src/model/id.ts'
 import { withItemCodes } from '../src/model/itemCodes.ts'
 import { diffBoards } from '../src/model/ops.ts'
@@ -64,6 +66,11 @@ export function directChanges(folder: string, doc: BoardDoc, origin: BoardOrigin
   else if (!completeHistory(origin, history, proposal.base)) return null
   // A file-backed note may have been edited outside Yuriful. Never write it on an agent's behalf.
   for (const o of doc.objects) if (o.type === 'text' && o.noteFile) touched.add(o.id)
+  // A closed board only has estimated heights for changed text. A new face or
+  // size can move a person's card on open even if its estimated position is unchanged.
+  const protectedFrames = new Set(touched)
+  for (const o of doc.objects) if (o.frameId && touched.has(o.id)) protectedFrames.add(o.frameId)
+  const protectedLayouts = new Set(doc.frames.filter(f => protectedFrames.has(f.id) && arrangedLayout(f.layout)).map(f => f.id))
   const { noteWords } = draftContextOf(folder, doc, new Map())
   const apply = (items: ProposalItem[]) => acceptRows(doc, proposal, items.map(i => i.n), {
     textHeight: rec => rec.drawnHeight ?? oneLineHeight(rec),
@@ -71,6 +78,15 @@ export function directChanges(folder: string, doc: BoardDoc, origin: BoardOrigin
   const eligible: ProposalItem[] = []
   const blocked = new Set<number>()
   for (const item of proposal.items) {
+    if (item.kind === 'style' && item.target !== 'frame') {
+      const card = doc.objects.find(o => o.id === item.item)
+      const protectedPicture = card?.type === 'text' && card.captionOf && touched.has(card.captionOf)
+      const mayReflow = card?.frameId && protectedLayouts.has(card.frameId) && changesMetrics(item.style, item.saw)
+      if (protectedPicture || mayReflow) {
+        blocked.add(item.n)
+        continue
+      }
+    }
     const dependencies = withDependencies(proposal, [item])
     if (dependencies.some(dep => blocked.has(dep.n)) || (item.kind === 'caption' && touched.has(item.image))) {
       blocked.add(item.n)

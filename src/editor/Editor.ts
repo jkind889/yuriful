@@ -6970,6 +6970,7 @@ export class Editor {
   private createPending(api: NonNullable<BoardStore['proposals']>): PendingProposals {
     return new PendingProposals({
       api,
+      fonts: this.importedFonts,
       notes: this.store.notes ?? null,
       boardFile: () => this.store.boardFile?.() ?? null,
       ready: () => this.live,

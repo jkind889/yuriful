@@ -1,3 +1,4 @@
+import { noteFontProblem, styleOf, targetOf } from './style.ts'
 import { valuesEqual } from '../doc.ts'
 import type { BoardState } from '../ops.ts'
 import { cardOfNote } from '../notes/index.ts'
@@ -166,6 +167,16 @@ export function statusOf(
       const st = refState(target.ref, item, proposal, board, imageFiles)
       if (st.kind === 'not-added') return outOfDate(target.how === 'in' ? 'The frame was not added.' : `${additionName(st.item)} was not added.`)
       if (st.kind === 'gone') return outOfDate(target.how === 'in' ? 'The frame is gone.' : `${st.name} is gone.`)
+      return { state: 'pending' }
+    }
+    case 'style': {
+      const name = nameFor(item, item.item, board, imageFiles)
+      const rec = findRecord(board, item.item)
+      if (!rec || ('type' in rec && rec.type !== 'text') || targetOf(rec) !== item.target) return outOfDate(`${name} is gone or changed type.`)
+      if (rec.locked) return outOfDate(`${name} was locked since.`)
+      if (!valuesEqual(styleOf(rec), item.saw)) return outOfDate(`The style of ${name} has changed.`)
+      const problem = noteFontProblem(rec, item.style, file => safeNoteWords(noteWords, file))
+      if (problem) return outOfDate(problem)
       return { state: 'pending' }
     }
     case 'resize':
