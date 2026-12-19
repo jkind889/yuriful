@@ -144,7 +144,35 @@ async function extractVideo(id: string, video: InboxVideo, vault?: string, file?
   const saved = await fetch('/api/stash', {
     method: 'POST', headers: headersOf(vault, true), body: JSON.stringify({ action: 'video-meta', id, ...meta }),
   })
-  if (!saved.ok || !(await saved.json()).ok) throw Error('Could not save the video preview.')
+  const reply = saved.ok ? await saved.json().catch(() => null) : null
+  if (!reply?.ok) throw Error('Could not save the video preview.')
+  const serverVideo = reply.item?.video as InboxVideo | undefined
+  if (serverVideo?.posterAsset && serverVideo.posterAsset !== poster.id && serverVideo.width && serverVideo.height) {
+    // Another tab or propose_capture saved stills first: adopt its canonical stills so placement matches.
+    const canonical: InboxVideo = { ...video, ...serverVideo }
+    try {
+      const [canonPoster, ...canonFrames] = await Promise.all([
+        readStill(canonical, serverVideo.posterAsset, 'poster', vault),
+        ...(serverVideo.keyframeAssets ?? []).map((asset, i) => readStill(canonical, asset, 'kf' + (i + 1), vault)),
+      ])
+      return {
+        result: {
+          sourceWidth: serverVideo.width, sourceHeight: serverVideo.height,
+          ...(serverVideo.durationSec !== undefined && { durationSec: serverVideo.durationSec }),
+          posterTimeSec: result.posterTimeSec, poster: canonPoster, keyframes: canonFrames,
+        },
+        meta: {
+          posterAsset: serverVideo.posterAsset,
+          keyframeAssets: serverVideo.keyframeAssets ?? [],
+          width: serverVideo.width,
+          height: serverVideo.height,
+          durationSec: serverVideo.durationSec ?? durationSec,
+        },
+      }
+    } catch {
+      return { result, meta: { posterAsset: serverVideo.posterAsset, keyframeAssets: serverVideo.keyframeAssets ?? [], width: serverVideo.width, height: serverVideo.height, durationSec: serverVideo.durationSec ?? durationSec } }
+    }
+  }
   return { result, meta }
 }
 

@@ -126,9 +126,29 @@ it('redraws on poster decode, keeps keyframes undecoded, and waits for the probe
   expect(new TextDecoder().decode(takeKeyframe.mock.calls[0]![0].bytes)).toBe('frame')
   expect(takeImage).toHaveBeenCalledOnce()
   expect(redraw).toHaveBeenCalledOnce()
+  const callsBeforeSecondAsk = request.mock.calls.length
   pending.ask()
   await Promise.resolve()
-  expect(request).toHaveBeenCalledTimes(3)
+  expect(request).toHaveBeenCalledTimes(callsBeforeSecondAsk)
+})
+
+it('runs a fresh live HEAD after a held initial HEAD resolves and catches a deletion that happened mid-flight', async () => {
+  const { pending, head, poster, keyframe, request, plan } = await pendingVideo()
+  // The initial HEAD is already in flight (held via `head`); replace mock so the fresh HEAD inside settled() sees 404!
+  request.mockImplementation((p: string) => {
+    if (p === clipUrl) return Promise.resolve(new Response(null, { status: 404 }))
+    if (p === '/api/assets/cover.webp') return Promise.resolve(new Response(null, { status: 200 }))
+    if (p === '/api/assets/frame.webp') return Promise.resolve(new Response(null, { status: 200 }))
+    throw Error(p)
+  })
+  const settling = pending.settled('p')
+  head.resolve(new Response(null, { status: 200 }))
+  poster.resolve(new Response('cover'))
+  keyframe.resolve(new Response('frame'))
+  await settling
+  const refusal = { n: 1, why: 'The video’s file is gone.' }
+  expect(plan([1])).toMatchObject({ result: null, notApplied: [refusal] })
+  expect(plan()).toMatchObject({ result: { applied: [2] }, notApplied: [refusal] })
 })
 
 it('honours a deletion reported by a later list even when a previous HEAD succeeds afterwards', async () => {

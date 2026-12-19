@@ -125,8 +125,8 @@ export function videoData(asset: string, stills: Stills): VideoData {
 
 export function stillAssets(video: VideoData, stills: Stills, name: string) {
   const ids = [video.posterAsset, ...video.keyframeAssets ?? []]
-  const stem = name.replace(/\.[^.]*$/, '')
+  const stem = name.replace(/\.[^.]*$/, '') || 'video'
   return [stills.poster, ...stills.keyframes].map(({ mimeType, bytes }, i) => ({
-    id: ids[i]!, name: stem + (i ? '-frame-' + i : '-poster'), type: mimeType, bytes,
+    id: ids[i]!, name: stem + (i ? '-kf' + i : '-poster'), type: mimeType, bytes,
   }))
 }

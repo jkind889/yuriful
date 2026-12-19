@@ -39,9 +39,19 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
   const mcp = createRemoteMcp(vault.dir, createHash('sha256').update(key).digest('hex'))
   const proxy = macEditor(vault.dir, { host, login: 'owner', allows: async ip => ip === '100.64.1.1' }, new Map(), mcp)
   let posts = 0
-  proxy.prependListener('request', req => {
+  const deleteStatuses: number[] = []
+  let failUploadAt = 0
+  let uploadCount = 0
+  proxy.prependListener('request', (req, res) => {
     if (req.method === 'POST') posts++
+    if (req.method === 'DELETE' && req.url?.startsWith('/mcp/upload/')) {
+      res.once('finish', () => deleteStatuses.push(res.statusCode))
+    }
     Object.assign(req.headers, { host, 'tailscale-user-login': 'owner', 'x-forwarded-for': '100.64.1.1', 'x-forwarded-proto': 'https' })
+    if (failUploadAt > 0 && req.method === 'POST' && req.url === '/mcp/upload' && ++uploadCount === failUploadAt) {
+      failUploadAt = 0
+      req.socket.destroy()
+    }
   })
   proxy.listen(0, '127.0.0.1')
   await once(proxy, 'listening')
@@ -49,7 +59,8 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
   const shim = [
     'const send = globalThis.fetch',
     'globalThis.fetch = async (url, opts) => {',
-    '  if (url.endsWith("/upload")) return send("http://127.0.0.1:' + port + '/mcp/upload", opts)',
+    '  const pathname = new URL(url).pathname',
+    '  if (pathname.startsWith("/mcp/upload")) return send("http://127.0.0.1:' + port + '" + pathname, opts)',
     '  if (opts.body?.includes("mock-Mac")) throw Error("Path leaked")',
     '  const response = await send("http://127.0.0.1:' + port + '/mcp", opts)',
     '  const text = opts.body && JSON.parse(opts.body).params?.arguments?.text',
@@ -134,6 +145,19 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     })
     expect(rejectedBatch.error?.message ?? rejectedBatch.result?.content?.[0]?.text).toMatch(/valid MP4 or WebM/i)
     expect(posts).toBe(beforeBadSecond)
+    // Mid-upload TCP interruption on the second video must send DELETE /mcp/upload/<firstId> through macEditor and get 200.
+    const beforeDeletes = deleteStatuses.length
+    uploadCount = 0
+    failUploadAt = 2
+    try {
+      const failedMidBatch = await call('preview_proposal', {
+        board, changes: [{ kind: 'add-video', file: video }, { kind: 'add-video', file: secondVideo }],
+      })
+      expect(failedMidBatch.error).toBeTruthy()
+      expect(deleteStatuses.slice(beforeDeletes)).toEqual([200])
+    } finally {
+      failUploadAt = 0
+    }
     for (const text of ['lost', 'ambiguous']) {
       const count = posts
       expect((await call('capture', { text })).error).toBeTruthy()

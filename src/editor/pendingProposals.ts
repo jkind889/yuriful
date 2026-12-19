@@ -441,53 +441,55 @@ export class PendingProposals {
       }
       if (item.kind === 'add-video') {
         const video = this.fetchingVideos.get(item.asset)
-        if (video) {
-          jobs.push(video)
-        } else {
-          const vFile = this.videoFiles.get(item.asset)
-          const probeVideo = this.host.api.video
-          if (vFile === null) {
-            this.missingAssets.add(item.asset)
-          } else if (vFile !== undefined && probeVideo) {
-            // Re-verify the original video file on disk before Accept so a post-load deletion cannot leave the board unsavable.
-            jobs.push((async () => {
-              try {
-                const found = await probeVideo(item.asset, vFile)
-                if (this.disposed) return
-                if (found) {
-                  this.missingAssets.delete(item.asset)
-                  if (!this.host.hasVideo?.(item.asset)) await this.host.takeVideo?.(found)
-                } else {
-                  this.missingAssets.add(item.asset)
-                }
-              } catch {
-                if (!this.disposed) this.missingAssets.add(item.asset)
+        const vFile = this.videoFiles.get(item.asset)
+        const probeVideo = this.host.api.video
+        if (vFile === null) {
+          this.missingAssets.add(item.asset)
+          if (video) jobs.push(video)
+        } else if (vFile !== undefined && probeVideo) {
+          // Always re-verify the original video file on disk after any in-flight initial probe so a held 200 cannot mask a deletion.
+          jobs.push((async () => {
+            if (video) await video
+            if (this.disposed) return
+            try {
+              const found = await probeVideo(item.asset, vFile)
+              if (this.disposed) return
+              if (found) {
+                this.missingAssets.delete(item.asset)
+                if (!this.host.hasVideo?.(item.asset)) await this.host.takeVideo?.(found)
+              } else {
+                this.missingAssets.add(item.asset)
               }
-            })())
-          }
+            } catch {
+              if (!this.disposed) this.missingAssets.add(item.asset)
+            }
+          })())
+        } else if (video) {
+          jobs.push(video)
         }
         for (const asset of [item.posterAsset, ...(item.keyframeAssets ?? [])]) {
           const job = this.fetching.get(asset)
-          if (job) {
+          const aFile = this.files.get(asset)
+          if (aFile === null) {
+            this.missingAssets.add(asset)
+            if (job) jobs.push(job)
+          } else if (aFile !== undefined && this.host.api.exists) {
+            // Re-verify poster and optional keyframes on disk after any in-flight fetch so a deleted still is never recreated from cache.
+            const exists = this.host.api.exists
+            jobs.push((async () => {
+              if (job) await job
+              if (this.disposed) return
+              try {
+                const ok = await exists(aFile)
+                if (this.disposed) return
+                if (ok) this.missingAssets.delete(asset)
+                else this.missingAssets.add(asset)
+              } catch {
+                if (!this.disposed) this.missingAssets.add(asset)
+              }
+            })())
+          } else if (job) {
             jobs.push(job)
-          } else {
-            const aFile = this.files.get(asset)
-            if (aFile === null) {
-              this.missingAssets.add(asset)
-            } else if (aFile !== undefined && this.host.api.exists) {
-              // Re-verify poster and optional keyframes on disk so a deleted still is not recreated from cache.
-              const exists = this.host.api.exists
-              jobs.push((async () => {
-                try {
-                  const ok = await exists(aFile)
-                  if (this.disposed) return
-                  if (ok) this.missingAssets.delete(asset)
-                  else this.missingAssets.add(asset)
-                } catch {
-                  if (!this.disposed) this.missingAssets.add(asset)
-                }
-              })())
-            }
           }
         }
       }
