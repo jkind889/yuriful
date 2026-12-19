@@ -1,3 +1,4 @@
+import type { StylePatch, StyleTarget } from './style.ts'
 import type { CropRect, FrameRecord, FrameWireRecord, ImageRecord, ObjectRecord, TextRecord } from '../types.ts'
 import type { Rect } from '../viewport.ts'
 
@@ -116,6 +117,15 @@ export type ResizeItem = ProposalItemBase &
     saw: PositionSaw
   }
 
+export interface StyleItem extends ProposalItemBase {
+  kind: 'style'
+  item: string
+  target: StyleTarget
+  style: StylePatch
+  saw: StylePatch
+  fontName?: string
+}
+
 export interface WordsItem extends ProposalItemBase {
   /** For a note card: the card's own words as Markdown when the agent saw them; `saw` is then the file's (F2). */
   sawCard?: string
@@ -149,7 +159,7 @@ export interface CaptionItem extends ProposalItemBase {
   saw: string | null
 }
 
-/** Discriminated union of the nine stored proposal item kinds (rule A2). */
+/** Discriminated union of the stored proposal item kinds (rule A2). */
 export type ProposalItem =
   | AddTextItem
   | AddImageItem
@@ -157,6 +167,7 @@ export type ProposalItem =
   | AddWireItem
   | MoveItem
   | ResizeItem
+  | StyleItem
   | WordsItem
   | DeleteItem
   | CaptionItem
@@ -191,6 +202,7 @@ export type DraftChange =
   | { kind: 'add-wire'; from: string; to: string; arrow?: true }
   | { kind: 'move'; items: string[]; place: Place }
   | ({ kind: 'resize'; item: string } & ({ times: number; width?: undefined } | { width: number; times?: undefined }))
+  | { kind: 'style'; item: string; style: StylePatch }
   | { kind: 'words'; item: string; words: string }
   | { kind: 'delete'; item: string }
   | { kind: 'caption'; image: string; words: string }
@@ -291,6 +303,7 @@ export type ResolvedItem =
   | ResolvedAddWire
   | ResolvedMove
   | ResolvedResize
+  | (ResolvedItemBase & { kind: 'style'; id: string; box: Rect })
   | ResolvedWords
   | ResolvedDelete
   | ResolvedCaption

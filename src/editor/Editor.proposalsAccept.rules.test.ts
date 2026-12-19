@@ -57,6 +57,30 @@ async function open(opts: Parameters<typeof setupProposalEditor>[1] = {}) {
 }
 
 describe('T33, A22: acceptProposal guards and finishing a text edit', () => {
+  it('keeps a missing library font pending and accepts the other styles without changing the text', async () => {
+    const doc = makeMoodboardDoc()
+    const p = buildProposal(doc, [
+      { kind: 'style', item: 'GQ', style: { font: 'mono' } },
+      { kind: 'style', item: 'F3', style: { fill: '#334455' } },
+    ])
+    const first = p.items[0]!
+    if (first.kind !== 'style') throw Error('Expected a style row')
+    first.style.font = `font-${'a'.repeat(64)}`
+    first.fontName = 'Unavailable'
+    const { editor, getDoc } = await open({ doc, proposals: [p] })
+    const shown = (await editor.previewProposal(p.id, editor.versionBoard()))!
+    expect(shown.plan.notApplied).toEqual([{ n: 1, why: 'The proposed font is unavailable.' }])
+    expect((await editor.acceptProposal(p.id, undefined, shown)).applied).toEqual([2])
+    expect(getDoc().frames[0]!.fill).toBe('#334455')
+    expect(getDoc().objects.find(o => o.id === 'tx-notes')).not.toHaveProperty('font')
+    expect(editor.pendingProposals()[0]!.rows.map(row => row.n)).toEqual([1])
+    expect((await editor.rejectProposal(p.id, [1])).applied).toEqual([1])
+    await tick()
+    editor.undo()
+    expect(getDoc().frames[0]!.fill).toBeUndefined()
+    expect(editor.pendingProposals()).toHaveLength(0)
+  })
+
   it('Versions refuses to accept an old view after the board or proposal changes, then uses the ids shown on refresh', async () => {
     const doc = makeMoodboardDoc()
     const p = buildProposal(doc, [

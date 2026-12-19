@@ -180,6 +180,38 @@ it('refuses an incomplete image before a direct write can leave a board read-onl
   expect((await read()).board.objects.at(-1)?.type).toBe('image')
 })
 
+it('styles existing agent items directly, leaves a touched item pending and checks fonts before saving', async () => {
+  const { row, vault, read, dir } = await fixture()
+  const { board, meta, rev } = await read()
+  const [first, second] = board.objects
+  const text = writeBoardFile({ ...board, objects: [{ ...first!, left: first!.left + 1 }, second!] }, meta)!
+  expect(await vault.save(row.file, { base: rev, text, rev: createHash('sha256').update(text).digest('hex') })).toMatchObject({ ok: true })
+  const send = (changes: unknown[]) => callTool(dir, 'follow_up', { board: row.file, reason: 'Restyle the proof', changes }, who)
+  const fill = { kind: 'style', item: 'Gloss', style: { fill: '#EAD5AB' } }
+  const face = (font: string) => ({ kind: 'style', item: second!.id, style: { font, fontSize: 34, align: 'center', surface: 'bare', background: '#AAbbee' } })
+  const before = (await read()).rev
+  const invalid = await send([fill, face('font-' + 'f'.repeat(64))])
+  expect(invalid.isError).toBe(true)
+  expect(invalid.text).toContain('list_fonts')
+  expect((await read()).rev).toBe(before)
+  const viewer = path.resolve('node_modules/playwright-core/lib/vite/traceViewer')
+  const file = fs.readdirSync(viewer).find(name => name.endsWith('.ttf'))!
+  const font = await vaultFonts(dir).importFont('Studio.ttf', fs.readFileSync(path.join(viewer, file)))
+  const answer = await send([{ kind: 'style', item: first!.id, style: { color: '#224466' } }, face(font.id), fill])
+  expect(answer.text).toContain('1 (pending)')
+  expect(answer.text).toContain('2 (applied)')
+  expect(answer.text).toContain('Studio')
+  expect(answer.text).toContain('3 (applied)')
+  const saved = (await read()).board
+  expect(saved.objects[0]).not.toHaveProperty('color')
+  expect(saved.objects[1]).toMatchObject({ id: second!.id, text: 'Sharp light', font: font.id, fontSize: 34, align: 'center', captionBackground: '#aabbee' })
+  expect(saved.objects[1]).not.toHaveProperty('surface')
+  expect(saved.frames[1]).toMatchObject({ fill: '#ead5ab' })
+  const proposal = await callTool(dir, 'propose_changes', { board: row.file, reason: 'Clear the fill', changes: [{ ...fill, style: { fill: 'default' } }] }, who)
+  expect(proposal.text).toContain('waits')
+  expect((await read()).board).toEqual(saved)
+})
+
 it('separates edits by the actual person history and protects edits to a member through its frame', async () => {
   const { row, vault, read, follow } = await fixture()
   const { board, meta, rev } = await read()

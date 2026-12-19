@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { vaultFonts } from '../server/vaultFonts.ts'
 import { callTool } from '../server/readingTools.ts'
 import { readBoardFile } from '../src/model/boardFile.ts'
 import { retitleBoardInPage, waitForBoardReady, waitForListReady, withBoardsVault } from './boardPages.ts'
@@ -90,6 +91,54 @@ test('a styled freeform draft keeps its geometry after opening, saving and reloa
     const pic = (await box(photo!.id))!
     expect(pic.x).toBeGreaterThan((await box(text!.id))!.x)
     expect((await box(caption!.id))!.y).toBeGreaterThan(pic.y + pic.height)
+    expect(errors).toEqual([])
+  })
+})
+
+test('a style follow-up waits while open, previews the imported font, and accepts as one undoable edit', { tag: '@vault-process' }, async ({ browser }) => {
+  await withBoardsVault(browser, {}, async ({ vault, page, errors }) => {
+    const board = 'Signal'
+    const created = await callTool(vault.folder, 'create_board', { title: board, request: 'Try a type treatment', outline: '## Cover\nNight service' })
+    expect(created.isError, created.text).toBe(false)
+    const saved = () => {
+      const read = readBoardFile(fs.readFileSync(path.join(vault.folder, 'boards', board + '.board.jsonl'), 'utf8'))
+      if (!read.ok) throw Error(read.detail)
+      return read.board
+    }
+    await page.goto(vault.url + '/b/' + board)
+    await waitForBoardReady(page, board)
+    const viewer = path.resolve('node_modules/playwright-core/lib/vite/traceViewer')
+    const file = fs.readdirSync(viewer).find(name => name.endsWith('.ttf'))!
+    const font = await vaultFonts(vault.folder).importFont('Studio.ttf', fs.readFileSync(path.join(viewer, file)))
+    const item = saved().objects[0]!.id
+    const changes = [
+      { kind: 'style', item, style: { font: font.id, align: 'right', color: '#ffddbb', background: 'transparent', fontSize: 41 } },
+      { kind: 'style', item: 'Cover', style: { fill: '#172839' } },
+    ]
+    const answer = await callTool(vault.folder, 'follow_up', { board, reason: 'Match the sign', changes })
+    expect(answer.text).toContain('waits')
+    await page.getByRole('button', { name: /Proposals, 2 waiting/ }).click()
+    const proposal = page.locator('section.proposal')
+    await expect(proposal).toContainText('Studio')
+    await proposal.getByText('View version').click()
+    const accept = page.getByRole('button', { name: 'Accept version', exact: true })
+    await expect(accept).toBeEnabled()
+    expect(await page.evaluate(id => Array.from(document.fonts).some(f => f.family === id && f.status === 'loaded'), font.id)).toBe(true)
+    expect(saved().frames[0]).not.toHaveProperty('fill')
+    await accept.click()
+    const styled = page.locator(`.scene-layer [data-id="${item}"] .yuriful-prose[data-font="${font.id}"]`)
+    await expect(styled).toHaveCSS('text-align', 'right')
+    await expect.poll(() => saved().frames[0]?.fill).toBe('#172839')
+    expect(saved().objects[0]).toMatchObject({ text: 'Night service', font: font.id, fontSize: 41, color: '#ffddbb' })
+    expect(saved().objects[0]).not.toHaveProperty('surface')
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => saved().frames[0]?.fill).toBeUndefined()
+    expect(saved().objects[0]).not.toHaveProperty('font')
+    await page.keyboard.press('Control+Shift+z')
+    await expect.poll(() => saved().frames[0]?.fill).toBe('#172839')
+    await page.reload()
+    await waitForBoardReady(page, board)
+    await expect(styled).toHaveCSS('font-family', new RegExp(font.id))
     expect(errors).toEqual([])
   })
 })

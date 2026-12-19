@@ -16,7 +16,8 @@ import { wiresWithout } from '../wires.ts'
 import { TURNED_FIT_TRIES, cornerFor, fitPicture, fitSideCaption, fitsTurned, isTurned, scaledText, turnedHeight, turnedWidth } from '../layoutFit.ts'
 import type { Sizer } from './placement.ts'
 import { copyJson, newCaption, withWords } from './shared.ts'
-import type { ResizePatch } from './types.ts'
+import { styledText, targetOf } from './style.ts'
+import type { ResizePatch, StyleItem } from './types.ts'
 
 /**
  * The board as proposal rows are applied to it, one row at a time (agent canvas Slice 7, rules A12 to A14,
@@ -627,16 +628,34 @@ export class Scene {
     return null
   }
 
+  setStyle(item: StyleItem): string | null {
+    const rec = this.record(item.item)
+    if (!rec || rec.locked || targetOf(rec) !== item.target) return 'The item cannot be styled.'
+    if (!('type' in rec)) {
+      if (item.style.fill === 'default') delete rec.fill
+      else rec.fill = item.style.fill
+      return null
+    }
+    if (rec.type !== 'text') return 'Only text, captions and frames can be styled.'
+    const next = styledText(rec, item.style)
+    if (!next) return 'The style would change the words.'
+    this.replaceText(next)
+    return null
+  }
+
   /** New words for a text (A5, T11), measured again (F5). Typing never changes an owner. */
   setWords(id: string, words: string): string | null {
     const rec = this.object(id)
     if (!rec || rec.type !== 'text') return 'The text is gone.'
-    const next = withWords(rec, words, this.frames)
+    this.replaceText(withWords(rec, words, this.frames))
+    return null
+  }
+
+  private replaceText(next: TextRecord) {
     this.setHeight(next)
     this.put(next)
     if (next.captionOf !== undefined) this.layCaption(next.captionOf)
-    this.touch(rec.frameId)
-    return null
+    this.touch(next.frameId)
   }
 
   /** A delete as `Editor.removeSelection` does it: a picture takes its caption, but a locked caption stays, detached. */

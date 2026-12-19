@@ -54,6 +54,15 @@ export function itemWords(item: ProposalItem, hash: Hash = asWritten): string {
       return `moves ${item.items.map(name).join(', ')}${place(item.place)}`
     case 'resize':
       return item.times !== undefined ? `resizes ${name(item.item)} to ${item.times} times its size` : `resizes ${name(item.item)} to ${item.width} wide`
+    case 'style': {
+      const changes = Object.entries(item.style).map(([key, value]) => {
+        if (key === 'font') return `font ${escapeWords(item.fontName ?? String(value))}`
+        if (key === 'fontSize') return `size ${value}`
+        if (key === 'align') return `align ${value}`
+        return `${key} ${value}`
+      })
+      return `styles ${name(item.item)} with ${changes.join(', ')}`
+    }
     case 'words':
       return `changes the words of ${name(item.item)}`
     case 'delete':

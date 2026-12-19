@@ -610,6 +610,8 @@ function expectedOutOfDateByEdit(item: ProposalItem, edit: RandomEditResult, boa
       return item.items.includes(edit.recordId) && (edit.group === 'position' || edit.group === 'locked')
     case 'resize':
       return item.item === edit.recordId && (edit.group === 'position' || edit.group === 'locked')
+    case 'style':
+      return item.item === edit.recordId && (edit.group === 'look' || edit.group === 'locked' || edit.field === 'fontSize' || edit.field === 'captionBackground')
     case 'words':
       return item.item === edit.recordId && (edit.group === 'words' || edit.group === 'locked')
     case 'delete': {

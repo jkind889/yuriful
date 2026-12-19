@@ -12,6 +12,7 @@
  * checked against is handed in. The reading tools use `readProposals` and `draftContextOf` too, which
  * write nothing.
  */
+import { vaultFonts } from './vaultFonts.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { referencedAssetIds } from '../src/model/doc.ts'
@@ -82,8 +83,15 @@ export function readOutcomesBody(body: unknown): unknown[] | string {
  */
 export function draftContextOf(folder: string, doc: BoardDoc, images: ReadonlyMap<string, DraftImage>): DraftContext {
   const realNotes = realNotesFolder(folder)
+  const names = new Map<string, string>()
   return {
     board: doc,
+    fontName(id) {
+      try {
+        if (!names.has(id)) names.set(id, vaultFonts(folder).verifiedName(id))
+        return names.get(id)!
+      } catch { return null }
+    },
     noteWords: (file) => (realNotes === null ? null : readSafeNoteFile(realNotes, file)),
     images,
     imageFiles: findImageFiles(referencedAssetIds(doc.objects), listNames(path.join(folder, 'assets'))),

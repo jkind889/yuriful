@@ -95,6 +95,7 @@ function targetsOf(item: ProposalItem): string[] {
   switch (item.kind) {
     case 'move':
       return item.items
+    case 'style':
     case 'resize':
     case 'words':
     case 'delete':
@@ -138,6 +139,7 @@ export function rowBox(item: ProposalItem, row: PendingRow, scene: Pick<PendingS
   switch (r.kind) {
     case 'add-text':
     case 'add-frame':
+    case 'style':
     case 'resize':
       return r.box
     case 'add-image': {
@@ -283,6 +285,7 @@ export class PendingLayer {
         const first = r.moves[0]
         return first ? { x: first.box.left, y: first.box.top } : null
       }
+      case 'style':
       case 'resize':
         this.outline(`${key}:box`, r.box, 'pending-ghost pending-outline')
         return { x: r.box.left, y: r.box.top }

@@ -14,6 +14,8 @@
  * - It keeps each decision of the tab until Yuriful has taken it, sends it again at each ask, and drops it
  *   when Yuriful says the row was decided already (T35).
  */
+import { isLibraryFontId } from '../model/fontLibrary.ts'
+import type { ImportedFonts } from './importedFonts.ts'
 import { writeBoardFile } from '../model/boardFile.ts'
 import type { BoardState } from '../model/ops.ts'
 import { acceptRows, resolveItems, statusOf } from '../model/proposals/index.ts'
@@ -60,6 +62,7 @@ export interface AcceptPlan {
 
 /** What the editor gives the proposals of its board. */
 export interface PendingHost {
+  fonts?: ImportedFonts
   api: ProposalsApi
   /** The note routes, to read a note a proposal names that the board does not show (T42). */
   notes: NoteApi | null
@@ -161,6 +164,7 @@ export class PendingProposals {
         this.forgetTaken()
         this.version++
         this.fetchImages()
+        this.fetchFonts()
         this.readNotes()
         this.refresh()
         this.resend(file)
@@ -274,6 +278,22 @@ export class PendingProposals {
 
   // ---- images and notes the proposals need -------------------------------------------------------
 
+  /** Resolve the preview with the actual face, including fonts imported by another tab. */
+  private fetchFonts() {
+    const fonts = this.host.fonts
+    if (!fonts) return
+    const ids = new Set<`font-${string}`>()
+    for (const p of this.served) for (const item of p.items) {
+      if (!item.outcome && item.kind === 'style' && isLibraryFontId(item.style.font) && !fonts.ready(item.style.font)) ids.add(item.style.font)
+    }
+    if (!ids.size) return
+    if ([...ids].some(id => !fonts.snapshot().some(entry => entry.id === id))) void fonts.refresh().catch(() => {})
+    void Promise.allSettled([...ids].map(id => fonts.load(id))).then(() => {
+      this.version++
+      this.refresh()
+    })
+  }
+
   /** T39: fetches each proposed image the tab does not have yet. */
   private fetchImages() {
     for (const [id, file] of this.files) {
@@ -341,6 +361,9 @@ export class PendingProposals {
     const jobs: Array<Promise<void>> = []
     for (const item of p.items) {
       if (item.outcome) continue
+      if (item.kind === 'style' && isLibraryFontId(item.style.font) && this.host.fonts) {
+        jobs.push(this.host.fonts.load(item.style.font).catch(() => {}))
+      }
       if (item.kind === 'add-image') {
         const job = this.fetching.get(item.asset)
         if (job) jobs.push(job)
@@ -387,7 +410,9 @@ export class PendingProposals {
       const status = statusOf(item, p, board, this.noteWords, imageFiles)
       if (status.state === 'out-of-date') notApplied.push({ n: item.n, why: status.why })
       else if (status.state !== 'pending') notApplied.push({ n: item.n, why: alreadyDecided(item.n) })
-      else if (gone.has(item.n)) notApplied.push({ n: item.n, why: IMAGE_GONE })
+      else if (item.kind === 'style' && isLibraryFontId(item.style.font) && !this.host.fonts?.ready(item.style.font)) {
+        notApplied.push({ n: item.n, why: 'The proposed font is unavailable.' })
+      } else if (gone.has(item.n)) notApplied.push({ n: item.n, why: IMAGE_GONE })
       else wanted.push(item.n)
     }
     if (wanted.length === 0) return { result: null, notApplied: sorted(notApplied), deleting: false }

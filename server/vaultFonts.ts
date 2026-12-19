@@ -21,7 +21,7 @@ function regular(file: string, limit: number): boolean {
 }
 
 /** The label and original bytes are published together by renaming one complete directory. */
-export function vaultFonts(folder: string): FontLibrary {
+export function vaultFonts(folder: string): FontLibrary & { verifiedName(id: LibraryFont['id']): string } {
   const root = path.join(folder, 'fonts')
   function entry(id: LibraryFont['id']) {
     if (!isLibraryFontId(id) || !directory(root)) throw new Error(MISSING)
@@ -43,6 +43,7 @@ export function vaultFonts(folder: string): FontLibrary {
   }
 
   return {
+    verifiedName(id) { return load(id).font.name },
     async list() {
       if (!directory(root)) return []
       const fonts: LibraryFont[] = []

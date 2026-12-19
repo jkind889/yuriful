@@ -162,6 +162,7 @@ export function referencesOf(item: ProposalItem): string[] {
       out.push(...item.items)
       place(item.place)
       break
+    case 'style':
     case 'resize':
     case 'words':
     case 'delete':
