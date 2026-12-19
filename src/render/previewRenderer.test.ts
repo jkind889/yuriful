@@ -201,7 +201,7 @@ describe('saved board pictures', () => {
     expect(fetchImage).toHaveBeenCalledWith('/api/assets/wide.png', expect.anything())
   })
 
-  it('includes title headroom and padding on board and never shadows a frame named All', async () => {
+  it('includes title headroom and padding on board, never shadows a frame named All, and never crops drafts or board targets to a frame named Board', async () => {
     const allFrame: FrameRecord = { id: 'f-all', name: 'All', left: 0, top: 0, width: 200, height: 100 }
     const otherFrame: FrameRecord = { id: 'f-other', name: 'Other', left: 500, top: 0, width: 200, height: 100 }
     const doc = board({ frames: [allFrame, otherFrame], objects: [] })
@@ -210,6 +210,30 @@ describe('saved board pictures', () => {
     expect(ctx.arc).toHaveBeenCalled()
     const named = await createPreviewBridge().renderTarget({ ...target(doc), target: 'All' })
     expect(named).toMatchObject({ ok: true, legend: [{ id: 'f-all' }] })
+
+    // A draft or `board` target with one or two frames literally named "Board" still draws the entire board.
+    const boardNamed = board({
+      frames: [
+        { id: 'f-b1', name: 'Board', left: 0, top: 0, width: 200, height: 100 },
+        { id: 'f-b2', name: 'Second', left: 500, top: 0, width: 200, height: 100 },
+      ],
+      objects: [],
+    })
+    const draftResult = await createPreviewBridge().renderDraft(draft(boardNamed))
+    expect(draftResult).toMatchObject({
+      ok: true,
+      boxes: [{ id: 'f-b1', left: 0, right: 200 }, { id: 'f-b2', left: 500, right: 700 }],
+    })
+    expect(draftResult.ok && draftResult.width).toBeGreaterThan(500)
+    const twoBoards = board({
+      frames: [
+        { id: 'f-b1', name: 'Board', left: 0, top: 0, width: 200, height: 100 },
+        { id: 'f-b2', name: 'Board', left: 500, top: 0, width: 200, height: 100 },
+      ],
+      objects: [],
+    })
+    const wholeTwo = await createPreviewBridge().renderTarget({ ...target(twoBoards), target: 'board' })
+    expect(wholeTwo).toMatchObject({ ok: true, legend: [{ id: 'f-b1' }, { id: 'f-b2' }] })
   })
 
   it('closes decoded images on a later failed fetch and leaves the bridge ready for a retry', async () => {

@@ -116,16 +116,16 @@ function boardRegion(boxes: MeasuredBox[]): Rect {
   }
 }
 
-function targetRegion(target: string, board: BoardDoc, boxes: MeasuredBox[]): Rect {
+function targetRegion(target: string | null, board: BoardDoc, boxes: MeasuredBox[]): Rect {
   const view = boardRegion(boxes)
+  if (target === null || /^board$/i.test(target.trim())) return view
   const names = new Map(board.frames.map(f => [f.id, f.name]))
   const items: RegionItem[] = boxes.map(box => ({
     id: box.id, kind: box.kind === 'video' ? 'image' : box.kind, name: names.get(box.id), code: box.code, box,
   }))
   const found = pictureRegion(target, { items, selectedIds: [], view })
-  if (!('error' in found)) return found.region
-  if (/^board$/i.test(target.trim())) return view
-  throw Error(found.error)
+  if ('error' in found) throw Error(found.error)
+  return found.region
 }
 
 async function decodeImage(blob: Blob, source: Size | undefined, target: Size): Promise<PictureSource> {
@@ -144,7 +144,7 @@ async function decodeImage(blob: Blob, source: Size | undefined, target: Size): 
 }
 
 async function paint(
-  doc: BoardDoc, targetName: string, sizeOf: (region: Rect) => Size,
+  doc: BoardDoc, targetName: string | null, sizeOf: (region: Rect) => Size,
   load: (id: string) => Promise<Blob>,
 ) {
   const images = new Map<string, PictureSource>()
@@ -199,7 +199,7 @@ async function renderDraft(request: RenderDraftRequest): Promise<RenderDraftResu
     const limit = Number.isFinite(request.maxSide) ? Math.max(1, Math.floor(request.maxSide!)) : 1600
     const sizeOf = (r: Rect) => frameBitmapSize({ width: r.right - r.left, height: r.bottom - r.top }, limit)
     const assets = new Map(request.assets.map(a => [a.id, a]))
-    const { canvas, size, measured } = await paint(request.doc, 'board', sizeOf, async id => {
+    const { canvas, size, measured } = await paint(request.doc, null, sizeOf, async id => {
       const asset = assets.get(id)
       if (!asset) throw Error(`Missing preview image ${id}.`)
       return new Blob([bytes(asset.dataBase64)], { type: asset.mimeType })
