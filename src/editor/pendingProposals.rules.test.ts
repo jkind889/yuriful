@@ -174,6 +174,45 @@ it.each(['clip', 'cover'])('refuses a missing %s and places a dependent row with
   expect(plan([2]).result?.board.objects).toMatchObject([{ type: 'text', text: 'Credits' }])
 })
 
+it.each(['clip', 'cover'] as const)('re-verifies %s on disk in settled() and refuses Accept if deleted after caching', async deleted => {
+  const { pending, head, poster, keyframe, request, plan } = await pendingVideo()
+  head.resolve(new Response())
+  poster.resolve(new Response('cover'))
+  keyframe.resolve(new Response('frame'))
+  await pending.settled('p')
+  expect(plan([1]).result?.applied).toEqual([1])
+
+  // Simulate deleting the video or poster on disk after the tab cached its URL / image bytes.
+  request.mockImplementation(async (p: string) => {
+    if (deleted === 'clip' && p === clipUrl) return new Response(null, { status: 404 })
+    if (deleted === 'cover' && p === '/api/assets/cover.webp') return new Response(null, { status: 404 })
+    return new Response(null, { status: 200 })
+  })
+  await pending.settled('p')
+  const refusal = { n: 1, why: 'The video’s file is gone.' }
+  expect(plan([1])).toMatchObject({ result: null, notApplied: [refusal] })
+  expect(plan()).toMatchObject({ result: { applied: [2] }, notApplied: [refusal] })
+  expect(plan([2]).result?.board.objects).toMatchObject([{ type: 'text', text: 'Credits' }])
+})
+
+it('omits an optional keyframe deleted on disk after caching rather than recreating it', async () => {
+  const { pending, head, poster, keyframe, request, plan } = await pendingVideo()
+  head.resolve(new Response())
+  poster.resolve(new Response('cover'))
+  keyframe.resolve(new Response('frame'))
+  await pending.settled('p')
+
+  request.mockImplementation(async (p: string) => {
+    if (p === '/api/assets/frame.webp') return new Response(null, { status: 404 })
+    return new Response(null, { status: 200 })
+  })
+  await pending.settled('p')
+  const accepted = plan([1])
+  expect(accepted.result?.applied).toEqual([1])
+  const vid = accepted.result?.board.objects.find(o => o.type === 'video')
+  expect(vid && vid.type === 'video' ? vid.keyframeAssetIds : 'missing').toBeUndefined()
+})
+
 async function pendingText() {
   const board = createEmptyDoc()
   const proposal: Proposal = {

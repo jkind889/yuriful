@@ -19,6 +19,8 @@ export interface ProposalsApi {
   image(id: string, file: string): Promise<StoredAsset | null>
   /** Verify the original without downloading it. The player streams it only when needed. */
   video(id: string, file: string): Promise<StoredAsset | null>
+  /** Check whether an asset file still exists on disk without downloading its bytes. */
+  exists?(file: string): Promise<boolean>
 }
 
 /** Thrown when the server answered something that is not a proposal answer (it is not Yuriful, or it failed). */
@@ -74,6 +76,12 @@ export function createProposalsApi(request: (path: string, init?: RequestInit) =
       if (!isVideoMime(type) || !isVideoMime(res.headers.get('Content-Type') ?? type)) return null
       opts.held?.(id)
       return { id, name: imageNameOfFile(file), type, bytes: new ArrayBuffer(0), url: res.url || path }
+    },
+    exists: async (file) => {
+      const res = await request(`/api/assets/${encodeURIComponent(file)}`, { method: 'HEAD' })
+      if (res.status === 404) return false
+      if (!res.ok) throw new ProposalRequestError(res.status)
+      return true
     },
   }
 }

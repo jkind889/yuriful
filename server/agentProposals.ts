@@ -235,13 +235,19 @@ export async function previewProposal(folder: string, given: { board: string; ch
     const assets = good.map(({ file, name, bytes, info }) => ({
       file, name: name ?? path.basename(file), mimeType: info.type, dataBase64: bytes.toString('base64'),
     }))
-    const videos = []
-    for (const video of await readVideos(changes, who)) {
-      const { json } = await sendVideo(running, video.stream(), video.type, video.name, who.agent ?? 'Agent', {})
-      if (!json.ok || typeof json.id !== 'string') throw new Refusal(String(json.detail ?? 'Could not stage the video.'))
-      videos.push({ file: video.file, name: video.name, previewVideoId: json.id })
+    const videos: Array<{ file: string; name: string; previewVideoId: string }> = []
+    let reply
+    try {
+      for (const video of await readVideos(changes, who)) {
+        const { json } = await sendVideo(running, video.stream(), video.type, video.name, who.agent ?? 'Agent', {})
+        if (!json.ok || typeof json.id !== 'string') throw new Refusal(String(json.detail ?? 'Could not stage the video.'))
+        videos.push({ file: video.file, name: video.name, previewVideoId: json.id })
+      }
+      reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets, videos }), 'application/json', who.agent)
+    } catch (e) {
+      await Promise.all(videos.map(v => ask(running, 'DELETE', `/api/preview/video/${encodeURIComponent(v.previewVideoId)}`, '', 'application/json', who.agent).catch(() => null)))
+      throw e
     }
-    const reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets, videos }), 'application/json', who.agent)
     const result = reply?.json
     if (!result?.ok && result?.error !== 'check-failed') throw new Refusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'))
     const picture = (value: unknown) => {
@@ -289,41 +295,51 @@ async function propose(folder: string, given: { board: string; reason: string; c
 
   // The largest goes first: if the server finds it too large, nothing has been stored, and the limit it names judges the rest.
   const stored = new Map<string, DraftImage>()
+  const uploaded = new Map<string, { asset: string }>()
+  const uploadedIds: string[] = []
   const ids = new Map(good.map((g) => [g.file, newId()]))
   const order = [...good].sort((a, b) => uploadBody(b, ids.get(b.file)!).length - uploadBody(a, ids.get(a.file)!).length)
-  for (const image of order) {
-    const id = ids.get(image.file)!
-    const body = uploadBody(image, id)
-    const answer = await ask(running, 'PUT', `/api/assets/${encodeURIComponent(id)}?board=${NEW_BOARD}&proposal=1`, body, 'application/octet-stream', who.agent)
-    if (answer === null) throw notRunning(folder)
-    if (answer.status === 413) {
-      const limit = typeof answer.json.limit === 'number' ? answer.json.limit : body.length - 1
-      const over = new Map(good.filter((g) => uploadBody(g, ids.get(g.file)!).length > limit).map((g) => [g.file, `${g.file} is larger than the ${bytesWords(limit)} an image can be.`]))
-      checkDraft(folder, board.doc, given.changes, standIns(over), videos)
-      throw new Refusal(`${image.file} is larger than the ${bytesWords(limit)} an image can be.`)
+  try {
+    for (const image of order) {
+      const id = ids.get(image.file)!
+      const body = uploadBody(image, id)
+      const answer = await ask(running, 'PUT', `/api/assets/${encodeURIComponent(id)}?board=${NEW_BOARD}&proposal=1`, body, 'application/octet-stream', who.agent)
+      if (answer === null) throw notRunning(folder)
+      if (answer.status === 413) {
+        const limit = typeof answer.json.limit === 'number' ? answer.json.limit : body.length - 1
+        const over = new Map(good.filter((g) => uploadBody(g, ids.get(g.file)!).length > limit).map((g) => [g.file, `${g.file} is larger than the ${bytesWords(limit)} an image can be.`]))
+        checkDraft(folder, board.doc, given.changes, standIns(over), videos)
+        throw new Refusal(`${image.file} is larger than the ${bytesWords(limit)} an image can be.`)
+      }
+      if (answer.json.ok !== true) throw new Refusal(`${image.file} could not be stored: ${typeof answer.json.detail === 'string' ? answer.json.detail : `Yuriful answered ${answer.status}.`}`)
+      uploadedIds.push(id)
+      stored.set(image.file, { asset: id, width: image.info.width, height: image.info.height })
     }
-    if (answer.json.ok !== true) throw new Refusal(`${image.file} could not be stored: ${typeof answer.json.detail === 'string' ? answer.json.detail : `Yuriful answered ${answer.status}.`}`)
-    stored.set(image.file, { asset: id, width: image.info.width, height: image.info.height })
-  }
 
-  const uploaded = new Map<string, { asset: string }>()
-  for (const video of videos) {
-    const asset = newId()
-    const { json } = await sendVideo(running, video.stream(), video.type, video.name, who.agent ?? 'Agent', { asset })
-    if (!json.ok) throw new Refusal(String(json.detail ?? 'Could not upload the video.'))
-    uploaded.set(video.file, { asset })
+    for (const video of videos) {
+      const asset = newId()
+      const { json } = await sendVideo(running, video.stream(), video.type, video.name, who.agent ?? 'Agent', { asset })
+      if (!json.ok) throw new Refusal(String(json.detail ?? 'Could not upload the video.'))
+      uploadedIds.push(asset)
+      uploaded.set(video.file, { asset })
+    }
+    const draft = { ...(uploaded.size && { videos: Object.fromEntries(uploaded) }), reason: given.reason, changes: given.changes, ...(who.run !== undefined && { run: who.run }), ...(stored.size > 0 && { images: Object.fromEntries(stored) }) }
+    const answer = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/proposals${followUp ? `?followUp=${encodeURIComponent(board.id)}` : ''}`, JSON.stringify(draft), 'application/json', who.agent)
+    if (answer === null) throw notRunning(folder)
+    const json = answer.json as ProposalDraftAnswer
+    if (json.ok && json.proposal.items.some(i => i.outcome)) {
+      const rows = json.proposal.items.map(i => `- ${i.n} (${i.outcome ? 'applied' : 'pending'}): ${itemWords(i)}`)
+      return [`${followUp ? 'Follow-up' : 'Applied'} ${json.proposal.id} on ${board.file}`, ...rows, ''].join('\n')
+    }
+    if (json.ok) return proposedText(json.proposal, board)
+    if (json.error === 'invalid-draft') throw new Refusal(json.refusals.join('\n'))
+    throw new Refusal('detail' in json && typeof json.detail === 'string' ? json.detail : `Yuriful could not take the proposal: it answered ${answer.status}.`)
+  } catch (e) {
+    if (uploadedIds.length) {
+      await ask(running, 'POST', '/api/proposals/abort-uploads', JSON.stringify({ ids: uploadedIds }), 'application/json', who.agent).catch(() => null)
+    }
+    throw e
   }
-  const draft = { ...(uploaded.size && { videos: Object.fromEntries(uploaded) }), reason: given.reason, changes: given.changes, ...(who.run !== undefined && { run: who.run }), ...(stored.size > 0 && { images: Object.fromEntries(stored) }) }
-  const answer = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/proposals${followUp ? `?followUp=${encodeURIComponent(board.id)}` : ''}`, JSON.stringify(draft), 'application/json', who.agent)
-  if (answer === null) throw notRunning(folder)
-  const json = answer.json as ProposalDraftAnswer
-  if (json.ok && json.proposal.items.some(i => i.outcome)) {
-    const rows = json.proposal.items.map(i => `- ${i.n} (${i.outcome ? 'applied' : 'pending'}): ${itemWords(i)}`)
-    return [`${followUp ? 'Follow-up' : 'Applied'} ${json.proposal.id} on ${board.file}`, ...rows, ''].join('\n')
-  }
-  if (json.ok) return proposedText(json.proposal, board)
-  if (json.error === 'invalid-draft') throw new Refusal(json.refusals.join('\n'))
-  throw new Refusal('detail' in json && typeof json.detail === 'string' ? json.detail : `Yuriful could not take the proposal: it answered ${answer.status}.`)
 }
 
 /**

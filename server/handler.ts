@@ -353,8 +353,26 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
   } else if (parts[0] === 'preview' && parts[1] === 'video' && parts.length === 3) {
     req.resume()
+    if (method === 'DELETE') {
+      staging.discard(parts[2]!)
+      return send(res, 200, { ok: true })
+    }
     if (method !== 'HEAD' && !only('GET')) return
     return serveAsset(staging.stat(parts[2]!), req, res, method === 'HEAD')
+  } else if (parts[0] === 'proposals' && parts[1] === 'abort-uploads' && parts.length === 2) {
+    if (!only('POST')) return void req.resume()
+    let ids: string[]
+    try {
+      const body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8')) as { ids?: unknown }
+      if (!Array.isArray(body?.ids) || body.ids.length > 200 || !body.ids.every((id): id is string => typeof id === 'string' && id !== '')) {
+        return send(res, 400, { ok: false, detail: 'Expected a list of upload ids.' })
+      }
+      ids = body.ids
+    } catch {
+      return send(res, 400, { ok: false, detail: 'Expected a list of upload ids.' })
+    }
+    await vault.settleDraftUploads(agentName(req.headers[AGENT_HEADER.toLowerCase()]), ids, 'rejected')
+    send(res, 200, { ok: true })
   } else if (stash && parts[1] === 'video' && parts.length === 3) {
     req.resume()
     if (method !== 'HEAD' && !only('GET')) return

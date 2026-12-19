@@ -82,16 +82,31 @@ async function prepare(message) {
     args.image = attach(args.image)
   }
   if ((name === 'preview_proposal' || name === 'propose_changes' || name === 'follow_up') && Array.isArray(args.changes)) {
-    const videos = new Map()
+    // Validate and attach all images first, and validate every video before uploading any.
+    for (const change of args.changes) if (change?.kind === 'add-image') change.file = attach(change.file)
+    const videoPaths = []
     for (const change of args.changes) {
-      if (change?.kind === 'add-image') change.file = attach(change.file)
-      if (change?.kind === 'add-video') {
-        if (!videos.has(change.file)) {
-          if (videos.size >= 20) throw new ClientError('Send at most 20 videos per call.')
-          videos.set(change.file, await attachVideo(change.file))
-        }
-        change.file = videos.get(change.file)
+      if (change?.kind !== 'add-video') continue
+      if (!videoPaths.includes(change.file)) {
+        if (videoPaths.length >= 20) throw new ClientError('Send at most 20 videos per call.')
+        videoPaths.push(change.file)
       }
+    }
+    const opened = []
+    try {
+      for (const file of videoPaths) opened.push(await openValidatedVideo(file))
+      const uploaded = new Map()
+      try {
+        for (const item of opened) uploaded.set(item.file, await uploadValidatedVideo(item))
+      } catch (err) {
+        await Promise.all([...uploaded.values()].map(discardVideoUpload))
+        throw err
+      }
+      for (const change of args.changes) {
+        if (change?.kind === 'add-video') change.file = uploaded.get(change.file)
+      }
+    } finally {
+      await Promise.all(opened.map(item => item.handle.close().catch(() => {})))
     }
   }
   if ((name === 'create_board' || name === 'preview_board') && args.images !== undefined) {
@@ -105,7 +120,7 @@ async function prepare(message) {
 let initialize
 const initialized = { jsonrpc: '2.0', method: 'notifications/initialized' }
 
-async function attachVideo(file) {
+async function openValidatedVideo(file) {
   if (typeof file !== 'string' || !isAbsolute(file) || !/\.(mp4|webm)$/i.test(file)) {
     throw new ClientError('Give an absolute path to an MP4 or WebM video on this Mac.')
   }
@@ -123,23 +138,43 @@ async function attachVideo(file) {
       : head.readUInt32BE() === 0x1a45dfa3
     if (!valid || bytesRead < (mp4 ? 12 : 4)) throw new ClientError('Choose a valid MP4 or WebM video.')
     const name = basename(file).replace(/[\\/:<>"|?*\p{Cc}]/gu, '_')
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await fetch(address + '/upload', {
-        method: 'POST', redirect: 'error', duplex: 'half', signal: AbortSignal.timeout(120000),
-        headers: { ...headers, 'content-type': mp4 ? 'video/mp4' : 'video/webm',
-          'content-length': String(stat.size), 'x-yuriful-name': encodeURIComponent(name) },
-        body: handle.createReadStream({ start: 0, end: stat.size - 1, autoClose: false }),
-      })
-      const body = await response.text()
-      if (response.ok) {
-        const { uploadId } = JSON.parse(body)
-        if (typeof uploadId === 'string' && uploadId) return uploadId
-      }
-      if (attempt || !initialize || response.status !== 404 || response.headers.get('x-yuriful-session') !== 'expired') break
-      await reconnect()
+    return { file, handle, size: stat.size, mp4, name }
+  } catch (err) {
+    await handle.close().catch(() => {})
+    throw err
+  }
+}
+
+async function uploadValidatedVideo({ handle, size, mp4, name }) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetch(address + '/upload', {
+      method: 'POST', redirect: 'error', duplex: 'half', signal: AbortSignal.timeout(120000),
+      headers: { ...headers, 'content-type': mp4 ? 'video/mp4' : 'video/webm',
+        'content-length': String(size), 'x-yuriful-name': encodeURIComponent(name) },
+      body: handle.createReadStream({ start: 0, end: size - 1, autoClose: false }),
+    })
+    const body = await response.text()
+    if (response.ok) {
+      const { uploadId } = JSON.parse(body)
+      if (typeof uploadId === 'string' && uploadId) return uploadId
     }
-    throw new ClientError('Could not upload the video. Check Tailscale and the file format.')
-  } finally { await handle.close() }
+    if (attempt || !initialize || response.status !== 404 || response.headers.get('x-yuriful-session') !== 'expired') break
+    await reconnect()
+  }
+  throw new ClientError('Could not upload the video. Check Tailscale and the file format.')
+}
+
+async function discardVideoUpload(uploadId) {
+  await fetch(address + '/upload/' + encodeURIComponent(uploadId), {
+    method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(5000), headers,
+  }).catch(() => {})
+}
+
+async function attachVideo(file) {
+  const opened = await openValidatedVideo(file)
+  try {
+    return await uploadValidatedVideo(opened)
+  } finally { await opened.handle.close().catch(() => {}) }
 }
 
 async function reconnect() {

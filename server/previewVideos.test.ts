@@ -18,6 +18,7 @@ import {
 } from './proposals.testkit.ts'
 import { callTool } from './readingTools.ts'
 import { settleUploads } from './rejectedImages.ts'
+import { sendVideo } from './videoCapture.ts'
 import { mp4, videoBoard, webm } from './video.testkit.ts'
 
 let s: ProposalServer
@@ -261,4 +262,25 @@ it.each(['propose_changes', 'follow_up'])('matches mixed media before upload and
     expect(fs.readdirSync(assets())).toEqual(before)
   }
   expect(receipts()).toEqual([])
+})
+
+it('discards staged preview videos on DELETE and cleans aborted proposal uploads via abort-uploads', async () => {
+  await start()
+  const staged = await stage(mp4)
+  expect(staged.status).toBe(200)
+  const id = staged.json!.id as string
+  expect(temps()).toEqual([`${id}.tmp`])
+  const del = await apiRequest(s, 'DELETE', `/api/preview/video/${encodeURIComponent(id)}`)
+  expect(del.status).toBe(200)
+  expect(temps()).toEqual([])
+
+  const assetId = newId()
+  const put = await sendVideo({ port: s.port, token: s.vault.token }, (async function* () { yield mp4 })(), 'video/mp4', 'abort.mp4', 'AgentA', { asset: assetId })
+  expect(put.status).toBe(200)
+  expect(findImageFile(assetId, fs.readdirSync(assets()))).toBeTruthy()
+  const abort = await apiRequest(s, 'POST', '/api/proposals/abort-uploads', JSON.stringify({ ids: [assetId] }), {
+    'Content-Type': 'application/json', 'X-Yuriful-Agent': 'AgentA',
+  })
+  expect(abort.status).toBe(200)
+  expect(findImageFile(assetId, fs.readdirSync(assets()))).toBeNull()
 })

@@ -125,6 +125,15 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     const submitted = await call('follow_up', { board, changes: clips, reason: 'Study the motion' })
     expect(submitted.result?.isError, JSON.stringify(submitted)).toBe(false)
     expect(posts).toBe(beforeClips + 6)
+    // A bad second video must be refused BEFORE uploading the first video.
+    const badSecond = join(home, 'Bad 2.mp4')
+    writeFileSync(badSecond, Buffer.from('not a video file at all'))
+    const beforeBadSecond = posts
+    const rejectedBatch = await call('preview_proposal', {
+      board, changes: [{ kind: 'add-video', file: video }, { kind: 'add-video', file: badSecond }],
+    })
+    expect(rejectedBatch.error?.message ?? rejectedBatch.result?.content?.[0]?.text).toMatch(/valid MP4 or WebM/i)
+    expect(posts).toBe(beforeBadSecond)
     for (const text of ['lost', 'ambiguous']) {
       const count = posts
       expect((await call('capture', { text })).error).toBeTruthy()

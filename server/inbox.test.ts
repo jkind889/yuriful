@@ -181,3 +181,32 @@ it('imports MP4 and WebM drops once per name and content and leaves the original
     expect(await list()).toHaveLength(3)
   } finally { await s.close() }
 })
+
+it('keeps already-saved Stash video stills when a late video-meta request arrives', async () => {
+  const s = await startProposalServer()
+  try {
+    const res = await apiRequest(s, 'POST', '/api/stash/video', mp4, { 'Content-Type': 'video/mp4', 'X-Yuriful-Name': 'race.mp4' })
+    expect(res.status).toBe(200)
+    const id = (res.json!.item as InboxItem).id
+    const putPng = async (assetId: string) => {
+      const saved = await s.vault.putImage({ id: assetId, name: 'still.png', type: 'image/png', bytes: makePng(16, 9) }, { base: null, ids: [assetId] }, 'new')
+      expect(saved.ok).toBe(true)
+    }
+    const firstPoster = '1'.repeat(32)
+    const secondPoster = '2'.repeat(32)
+    await putPng(firstPoster)
+    await putPng(secondPoster)
+    const first = await apiRequest(s, 'POST', '/api/stash', JSON.stringify({
+      action: 'video-meta', id, posterAsset: firstPoster, keyframeAssets: [], width: 320, height: 180, durationSec: 1.2,
+    }), { 'Content-Type': 'application/json' })
+    expect(first.status).toBe(200)
+    expect((first.json!.item as InboxItem).video?.posterAsset).toBe(firstPoster)
+
+    // Late video-meta from another tab must NOT replace firstPoster!
+    const late = await apiRequest(s, 'POST', '/api/stash', JSON.stringify({
+      action: 'video-meta', id, posterAsset: secondPoster, keyframeAssets: [], width: 320, height: 180, durationSec: 1.2,
+    }), { 'Content-Type': 'application/json' })
+    expect(late.status).toBe(200)
+    expect((late.json!.item as InboxItem).video?.posterAsset).toBe(firstPoster)
+  } finally { await s.close() }
+})

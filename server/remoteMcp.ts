@@ -96,7 +96,9 @@ export function createRemoteMcp(folder: string, digest: string) {
 
     const id = req.headers['mcp-session-id']
     const uploading = req.url === '/mcp/upload'
+    const abortUpload = req.url?.startsWith('/mcp/upload/') ? req.url.slice('/mcp/upload/'.length) : null
     if (uploading && (!id || req.method !== 'POST')) return refuse(400)
+    if (abortUpload !== null && (!id || req.method !== 'DELETE')) return refuse(400)
     if (id !== undefined) {
       const session = typeof id === 'string' && sessions.get(id)
       if (!session || !session.transport.sessionId) {
@@ -105,6 +107,14 @@ export function createRemoteMcp(folder: string, digest: string) {
         return refuse(404)
       }
       session.timer.refresh()
+      if (abortUpload !== null) {
+        req.resume()
+        let uploadId: string
+        try { uploadId = decodeURIComponent(abortUpload) } catch { return refuse(400) }
+        await session.videos.take(uploadId)?.dispose()
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}')
+        return
+      }
       if (uploading) {
         try {
           const uploadId = await session.videos.receive(req)

@@ -358,6 +358,8 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
   if (action === 'video-meta' && isCaptureId(id)) {
     const { item, raw } = record(dir, id)
     if (!item.video) throw Error('Choose a video capture.')
+    // Keep stills already saved by an earlier tab or propose_capture so Stash and proposals agree on one set.
+    if (item.video.posterAsset && item.video.width && item.video.height) return { item }
     const video = { ...item.video, ...videoMeta(vault, input) }
     const updated = await write(dir, { ...item, video }, raw)
     videoChanged?.()

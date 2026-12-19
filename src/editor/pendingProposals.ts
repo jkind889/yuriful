@@ -135,6 +135,8 @@ export class PendingProposals {
   private readonly read = new Map<string, string | null>()
   /** Per-note generation counter bumped on every live note change so stale reads cannot overwrite fresh state. */
   private readonly noteGen = new Map<string, number>()
+  /** Asset ids found missing on disk during the latest live check in `settled()`. */
+  private readonly missingAssets = new Set<string>()
   /** True when the latest vault font catalog check failed, so cached entries cannot authorize Accept. */
   private fontCatalogStale = false
   /** Changes to anything but the board: a list answered, a decision, an image or a note in. */
@@ -191,6 +193,7 @@ export class PendingProposals {
         this.served = a.proposals
         this.files = new Map(Array.isArray(a.images) ? a.images : [])
         this.videoFiles = new Map(Array.isArray(a.videos) ? a.videos : [])
+        this.missingAssets.clear()
         this.forgetTaken()
         this.version++
         this.fetchImages()
@@ -438,10 +441,54 @@ export class PendingProposals {
       }
       if (item.kind === 'add-video') {
         const video = this.fetchingVideos.get(item.asset)
-        if (video) jobs.push(video)
+        if (video) {
+          jobs.push(video)
+        } else {
+          const vFile = this.videoFiles.get(item.asset)
+          const probeVideo = this.host.api.video
+          if (vFile === null) {
+            this.missingAssets.add(item.asset)
+          } else if (vFile !== undefined && probeVideo) {
+            // Re-verify the original video file on disk before Accept so a post-load deletion cannot leave the board unsavable.
+            jobs.push((async () => {
+              try {
+                const found = await probeVideo(item.asset, vFile)
+                if (this.disposed) return
+                if (found) {
+                  this.missingAssets.delete(item.asset)
+                  if (!this.host.hasVideo?.(item.asset)) await this.host.takeVideo?.(found)
+                } else {
+                  this.missingAssets.add(item.asset)
+                }
+              } catch {
+                if (!this.disposed) this.missingAssets.add(item.asset)
+              }
+            })())
+          }
+        }
         for (const asset of [item.posterAsset, ...(item.keyframeAssets ?? [])]) {
           const job = this.fetching.get(asset)
-          if (job) jobs.push(job)
+          if (job) {
+            jobs.push(job)
+          } else {
+            const aFile = this.files.get(asset)
+            if (aFile === null) {
+              this.missingAssets.add(asset)
+            } else if (aFile !== undefined && this.host.api.exists) {
+              // Re-verify poster and optional keyframes on disk so a deleted still is not recreated from cache.
+              const exists = this.host.api.exists
+              jobs.push((async () => {
+                try {
+                  const ok = await exists(aFile)
+                  if (this.disposed) return
+                  if (ok) this.missingAssets.delete(asset)
+                  else this.missingAssets.add(asset)
+                } catch {
+                  if (!this.disposed) this.missingAssets.add(asset)
+                }
+              })())
+            }
+          }
         }
       }
       for (const file of notesOf(item, board)) noteFiles.add(file)
@@ -541,8 +588,9 @@ export class PendingProposals {
       if (font && !this.fontAvailable(font)) unavailable.set(item.n, 'The proposed font is unavailable.')
       if (item.kind === 'add-image' && !this.host.hasImage(item.asset)) unavailable.set(item.n, IMAGE_GONE)
       if (item.kind === 'add-video') {
-        // A later list can report a deletion even while the old URL is still registered.
-        const missing = this.videoFiles.get(item.asset) === null || this.files.get(item.posterAsset) === null
+        // A later list or live HEAD check can report a deletion even while the old URL or poster bytes are cached.
+        const missing = this.videoFiles.get(item.asset) === null || this.files.get(item.posterAsset) === null ||
+          this.missingAssets.has(item.asset) || this.missingAssets.has(item.posterAsset)
         if (missing || this.host.hasVideo?.(item.asset) === false || !this.host.hasImage(item.posterAsset)) {
           unavailable.set(item.n, 'The video’s file is gone.')
         }
@@ -559,10 +607,12 @@ export class PendingProposals {
     // Treat an unavailable addition as absent for this plan only, so its dependants fall back (A9, A26).
     const items = p.items.map((item): ProposalItem => {
       if (unavailable.has(item.n)) return { ...item, outcome: { state: 'rejected', at: 0 } }
-      // Optional stills must not leave the saved board referring to a missing file.
-      if (item.outcome || item.kind !== 'add-video' || !item.keyframeAssets || !this.host.hasKeyframe) return item
+      // Optional stills must not leave the saved board referring to a missing file or resurrect a deleted still.
+      if (item.outcome || item.kind !== 'add-video' || !item.keyframeAssets) return item
       const { keyframeAssets, ...clip } = item
-      const kept = keyframeAssets.filter(id => this.files.get(id) !== null && (this.host.hasImage(id) || this.host.hasKeyframe?.(id)))
+      const kept = keyframeAssets.filter(id =>
+        this.files.get(id) !== null && !this.missingAssets.has(id) &&
+        (!this.host.hasKeyframe || this.host.hasImage(id) || this.host.hasKeyframe(id)))
       return kept.length ? { ...clip, keyframeAssets: kept } : clip
     })
     const usable = { ...p, items }
