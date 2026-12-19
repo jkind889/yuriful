@@ -116,7 +116,7 @@
 :root[data-studio-theme='darkroom'] .header :is(.text-btn, .save-status, .agent-status) {
   white-space: nowrap;
 }
-:root[data-studio-theme='darkroom'] .header:not(:has(.inbox-toggle)) :is(.save-status, .agent-status) > span:last-child {
+:root[data-studio-theme='darkroom'] .header:not(:has(.board-menu)) :is(.save-status, .agent-status) > span:last-child {
   max-width: min(12vw, 152px);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -163,9 +163,9 @@
   0% { box-shadow: 0 0 0 0 rgba(217, 164, 65, 0.55); transform: scale(1.5); }
   100% { box-shadow: 0 0 0 9px rgba(217, 164, 65, 0); transform: scale(1); }
 }
-/* A folder board's header takes two rows below 1120 px (switcher.css); the bar is 74 px then. */
-@media (max-width: 1120px) {
-  :root[data-studio-theme='darkroom'] .app:has(.inbox-toggle) {
+/* Keep the two-row folder header at 74 px. */
+@media (max-width: 1360px) {
+  :root[data-studio-theme='darkroom'] .app:has(.board-menu) {
     --header-h: 74px;
   }
 }
@@ -987,7 +987,7 @@
 }
 :root[data-studio-theme='darkroom'] :is(
   .board-menu-button.on,
-  .inbox-toggle.on,
+  :is(.stash-toggle, .agent-inbox-toggle).on,
   .proposals-button.on,
   .appearance-panel [aria-pressed='true'],
   .details-btn[aria-expanded='true']
@@ -1036,5 +1036,3 @@
     background: var(--accent-strong);
   }
 }
-/* Compact folder headers (switcher.css, below 1260px and 1120px) reflow in shared rules. This theme
-   sets no header padding or gaps, so those layouts apply unchanged; it only sets the bar's height. */

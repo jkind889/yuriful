@@ -14,7 +14,7 @@ import { callTool } from './readingTools.ts'
 it('keeps originals, picks up each file once, and makes a proposal without placing anything', async () => {
   const s = await startProposalServer()
   try {
-    const dir = path.join(s.dir, 'inbox')
+    const dir = path.join(s.dir, 'stash')
     const board = path.join(s.dir, 'boards', s.boardFile)
     const before = fs.readFileSync(board, 'utf8')
     const parsed = readBoardFile(before)
@@ -24,19 +24,19 @@ it('keeps originals, picks up each file once, and makes a proposal without placi
     fs.writeFileSync(path.join(dir, 'Words.txt'), 'Look at **this**')
     fs.writeFileSync(path.join(dir, 'Partial.png'), 'incomplete')
     const list = async () => {
-      const reply = await apiRequest(s, 'GET', '/api/inbox')
+      const reply = await apiRequest(s, 'GET', '/api/stash')
       expect(reply.json?.warnings).toEqual([expect.stringContaining('Partial.png')])
       return reply.json?.items as InboxItem[]
     }
     const items = await list()
     expect(items).toHaveLength(2)
     const image = items.find(i => i.image)!
-    expect(image).toMatchObject({ source: 'inbox/Sleeve.png', image: { width: 120, height: 60 } })
+    expect(image).toMatchObject({ source: 'stash/Sleeve.png', image: { width: 120, height: 60 } })
     expect(fs.readFileSync(path.join(dir,'Sleeve.png'))).toEqual(picture)
     expect(await list()).toEqual(items)
     const tool = (name:string, args:object) => callTool(s.dir, name, args, {agent:'Studio'})
-    expect((await tool('sort_inbox', {id:image.id, group:'Type'})).isError).toBe(false)
-    expect((await tool('list_inbox', {})).text).toContain('Type')
+    expect((await tool('sort_stash', {id:image.id, group:'Type'})).isError).toBe(false)
+    expect((await tool('list_stash', {})).text).toContain('Type')
     const proposed = await tool('propose_capture', { id:image.id, board:'Studio', frame:'Sleeves' })
     expect(proposed.isError, proposed.text).toBe(false)
     expect(fs.readFileSync(board,'utf8')).toBe(before)
@@ -54,7 +54,7 @@ it('keeps originals, picks up each file once, and makes a proposal without placi
     const assets = path.join(s.dir, 'assets')
     expect(fs.readFileSync(path.join(assets, findImageFile(image.image!.asset, fs.readdirSync(assets))!))).toEqual(picture)
     fs.writeFileSync(path.join(dir,'Partial.png'),picture)
-    const fixed = await apiRequest(s,'GET','/api/inbox')
+    const fixed = await apiRequest(s,'GET','/api/stash')
     expect(fixed.json?.items).toHaveLength(3)
     expect(fixed.json?.warnings).toEqual([])
   } finally { await s.close() }
@@ -63,12 +63,12 @@ it('keeps originals, picks up each file once, and makes a proposal without placi
 it('retains link targets without a preview and refuses malformed captures without touching other files', async () => {
   const s = await startProposalServer()
   try {
-    const post = (body:object) => apiRequest(s,'POST','/api/inbox',body)
+    const post = (body:object) => apiRequest(s,'POST','/api/stash',body)
     const link = 'http://127.0.0.1/notes#type'
     const result = await post({action:'capture', url:link})
     expect(result.json?.item).toMatchObject({ text:link, url:link })
     const id = (result.json?.item as InboxItem).id
-    const file = path.join(s.dir,'inbox','.captures',id + '.json')
+    const file = path.join(s.dir,'stash','.captures',id + '.json')
     const original = fs.readFileSync(file,'utf8')
     for (const input of [
       {action:'capture', image:{name:'x.png',base64:'eA=='}},
@@ -83,12 +83,12 @@ it('retains link targets without a preview and refuses malformed captures withou
   } finally { await s.close() }
 })
 
-it('streams video to Inbox, serves ranges and attaches only uploaded stills', async () => {
+it('streams video to Stash, serves ranges and attaches only uploaded stills', async () => {
   const s = await startProposalServer({ limits: { image: 32_768, save: 32_768, inboxVideo: mp4.length } })
   try {
     const assets = path.join(s.dir, 'assets')
     const original = fs.readdirSync(assets)
-    const route = '/api/inbox/video'
+    const route = '/api/stash/video'
     const headers = { 'Content-Type': 'video/mp4', 'X-Yuriful-Name': encodeURIComponent('昼.mp4'), 'X-Yuriful-Agent': 'Camera' }
     const send = (body: Buffer) => apiRequest(s, 'POST', route, body, headers)
     expect((await send(webm)).status).toBe(400)
@@ -107,7 +107,7 @@ it('streams video to Inbox, serves ranges and attaches only uploaded stills', as
     })
     expect((await apiRequest(s, 'GET', url, undefined, { Range: 'bytes=99999-' })).status).toBe(416)
     expect((await apiRequest(s, 'GET', route + '/bad')).status).toBe(404)
-    const update = (patch = {}) => apiRequest(s, 'POST', '/api/inbox', {
+    const update = (patch = {}) => apiRequest(s, 'POST', '/api/stash', {
       action: 'video-meta', id, posterAsset: 'poster', keyframeAssets: ['frame1'], width: 640, height: 480, durationSec: 3.2, ...patch,
     })
     expect((await update()).status).toBe(400)
@@ -119,9 +119,9 @@ it('streams video to Inbox, serves ranges and attaches only uploaded stills', as
     for (const patch of [{ width: 0 }, { posterAsset: id }, { keyframeAssets: [id] }, { keyframeAssets: Array(9).fill('frame1') }]) {
       expect((await update(patch)).status).toBe(400)
     }
-    expect((await apiRequest(s, 'GET', '/api/inbox')).json?.items).toEqual([item])
+    expect((await apiRequest(s, 'GET', '/api/stash')).json?.items).toEqual([item])
     expect((await update()).json?.item).toMatchObject({ video: { asset: id, posterAsset: 'poster', keyframeAssets: ['frame1'], durationSec: 3.2 } })
-    expect((await callTool(s.dir, 'list_inbox')).text).toContain('640 × 480')
+    expect((await callTool(s.dir, 'list_stash')).text).toContain('640 × 480')
     expect(await callTool(s.dir, 'propose_capture', { id, board: s.boardFile })).toMatchObject({ isError: true, text: expect.stringContaining('Video placement') })
   } finally { await s.close() }
 })
@@ -133,7 +133,7 @@ it('removes incomplete streams on abort and chunked overflow', async () => {
     const original = names()
     for (const abort of [true, false]) {
       const req = http.request({
-        hostname: '127.0.0.1', port: s.port, method: 'POST', path: '/api/inbox/video',
+        hostname: '127.0.0.1', port: s.port, method: 'POST', path: '/api/stash/video',
         headers: { authorization: 'Bearer ' + s.vault.token, 'content-type': 'video/mp4' },
       })
       req.on('error', () => {})
@@ -149,24 +149,25 @@ it('removes incomplete streams on abort and chunked overflow', async () => {
       }
       await expect.poll(names).toEqual(original)
     }
-    expect((await apiRequest(s, 'GET', '/api/inbox')).json?.items).toEqual([])
+    expect((await apiRequest(s, 'GET', '/api/stash')).json?.items).toEqual([])
   } finally { await s.close() }
 })
 
 it('imports MP4 and WebM drops once per name and content and leaves the originals', async () => {
   const s = await startProposalServer()
   try {
-    const file = (name: string) => path.join(s.dir, 'inbox', name)
+    const file = (name: string) => path.join(s.dir, 'stash', name)
     fs.writeFileSync(file('one.mp4'), mp4)
     fs.writeFileSync(file('two.WEBM'), webm)
     fs.writeFileSync(file('wrong.webm'), mp4)
     const list = async () => {
-      const reply = await apiRequest(s, 'GET', '/api/inbox')
+      const reply = await apiRequest(s, 'GET', '/api/stash')
       expect(reply.json?.warnings).toEqual([expect.stringContaining('wrong.webm')])
       return reply.json?.items as InboxItem[]
     }
     const items = await list()
     expect(items.map(i => i.video?.type).sort()).toEqual(['video/mp4', 'video/webm'])
+    expect(items.map(i => i.source).sort()).toEqual(['stash/one.mp4', 'stash/two.WEBM'])
     expect(await list()).toEqual(items)
     expect(fs.readFileSync(file('one.mp4'))).toEqual(mp4)
     fs.appendFileSync(file('one.mp4'), 'changed')

@@ -14,16 +14,16 @@ test('a long phone paste stays whole through a photo and a refused save', async 
       }
       if (path !== '/capture') return route.abort()
       if (req.headers()['content-type'] === 'application/octet-stream') {
-        return route.fulfill({ body: 'Saved to Inbox.' })
+        return route.fulfill({ body: 'Saved to Stash.' })
       }
       received.push(req.postData() ?? '')
       return received.length === 1
         ? route.fulfill({ status: 503, contentType: 'text/plain', body: 'Open your folder.' })
-        : route.fulfill({ body: 'Saved to Inbox.' })
+        : route.fulfill({ body: 'Saved to Stash.' })
     })
     await page.goto('https://capture.test/')
     const draft = page.getByRole('textbox')
-    const save = page.getByRole('button', { name: 'Save to Inbox' })
+    const save = page.getByRole('button', { name: 'Save to Stash' })
     const message = page.getByRole('status')
     const text = 'a'.repeat(50_000) + 'last line'
     await draft.focus()
@@ -36,7 +36,7 @@ test('a long phone paste stays whole through a photo and a refused save', async 
       name: 'reference.png', mimeType: 'image/png', buffer: await page.screenshot(),
     })
     await save.click()
-    await expect(message).toHaveText('Saved to Inbox.')
+    await expect(message).toHaveText('Saved to Stash.')
     expect((await draft.inputValue()).length).toBe(text.length)
     await draft.fill('last line')
     await save.click()

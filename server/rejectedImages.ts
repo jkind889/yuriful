@@ -87,7 +87,7 @@ function protectReferences(folder: string, candidates: Set<string>, replay: (fil
       protect(JSON.stringify(record))
     }
   }
-  for (const name of ['boards', 'notes', 'inbox']) {
+  for (const name of ['boards', 'notes', 'stash', 'inbox']) {
     for (const file of files(path.join(folder, name), /\.(md|jsonl|json)$/i)) {
       if (!candidates.size) return
       check(file)

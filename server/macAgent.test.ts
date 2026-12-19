@@ -115,8 +115,8 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
       expect((await call('capture', { text })).error).toBeTruthy()
       expect(posts).toBe(count + 1)
     }
-    const inbox = (await call('list_inbox', {})).result.content[0].text
-    for (const word of ['lost', 'ambiguous', '14 × 26']) expect(inbox.split(word)).toHaveLength(2)
+    const stash = (await call('list_stash', {})).result.content[0].text
+    for (const word of ['lost', 'ambiguous', '14 × 26']) expect(stash.split(word)).toHaveLength(2)
   } finally {
     child.stdin.end()
     if (child.exitCode === null) await once(child, 'exit')

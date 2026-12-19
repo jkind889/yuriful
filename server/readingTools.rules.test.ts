@@ -183,7 +183,7 @@ function expectOneRefusalSentence(
 // ---- 1. R40, R26: Tool list, descriptions, schemas and fixed notices -----------------------
 
 /** The tools that are not read-only (B11, Slice 9, Slice 10). */
-const WRITE_TOOLS: readonly string[] = ['propose_changes', 'follow_up', 'create_board', 'claim_request', 'answer_request', 'ask_question', 'claim_images', 'describe_image', 'list_inbox', 'capture', 'sort_inbox', 'propose_capture']
+const WRITE_TOOLS: readonly string[] = ['propose_changes', 'follow_up', 'create_board', 'claim_request', 'answer_request', 'ask_question', 'claim_images', 'describe_image', 'list_stash', 'capture', 'sort_stash', 'propose_capture']
 
 describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
   it('R26: CONTENT_NOTICE and CONTENT_IN_DESCRIPTION match the plan’s fixed sentences', () => {
@@ -216,9 +216,9 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       claim_images: [],
       describe_image: ['asset', 'description'],
       find_similar: ['board', 'item'],
-      list_inbox: [],
+      list_stash: [],
       capture: [],
-      sort_inbox: ['id', 'group'],
+      sort_stash: ['id', 'group'],
       propose_capture: ['id', 'board'],
     }
     // L11: arguments a tool may be given, and the kind of each (every required one is a string but
@@ -322,7 +322,7 @@ describe('Hints: each tool declares write and web access', () => {
       // create_board is not read-only either, and may fetch a picture from a web address.
       // Slice 10: claiming, answering and asking keep words beside a board, so they are not read-only either.
       const readOnlyHint = !WRITE_TOOLS.includes(tool.name)
-      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint, openWorldHint: tool.name === 'preview_board' || tool.name === 'create_board' || tool.name === 'capture' || tool.name === 'list_inbox' })
+      expect(tool.annotations, `${tool.name} annotations`).toStrictEqual({ readOnlyHint, openWorldHint: tool.name === 'preview_board' || tool.name === 'create_board' || tool.name === 'capture' || tool.name === 'list_stash' })
       expect(Object.keys(tool).sort(), `${tool.name} carries no field but name, description, inputSchema and annotations`).toEqual(
         ['annotations', 'description', 'inputSchema', 'name'],
       )

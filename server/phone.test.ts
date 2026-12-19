@@ -44,7 +44,9 @@ it('only the signed-in owner and current page can submit, even after opening ano
     expect((await a.request('/', { host })).status).toBe(403)
     expect((await a.request('/', { ...identity, 'tailscale-user-login': 'guest' })).status).toBe(403)
     expect((await a.request('/', { ...identity, host: 'localhost' })).status).toBe(403)
-    expect((await a.request('/api/inbox', identity)).status).toBe(404)
+    for (const route of ['/api/stash', '/api/inbox', '/api/agent-inbox']) {
+      expect((await a.request(route, identity)).status).toBe(404)
+    }
     expect((await a.request('/capture', identity)).status).toBe(404)
     expect((await a.request('/capture', { ...a.submit, origin: 'https://other.test' }, 'draft')).status).toBe(403)
     expect((await b.request('/capture', a.submit, 'draft')).status).toBe(403)
@@ -66,11 +68,11 @@ it('sends only captures to a real vault and returns no board data or local crede
     expect((await request('/capture', submit, 'a'.repeat(200_001))).status).toBe(400)
     const action = '{"action":"list"}'
     expect((await request('/capture', { ...submit, 'content-type': 'application/json' }, action)).status).toBe(400)
-    const ok = { status: 200, body: 'Saved to Inbox.' }
+    const ok = { status: 200, body: 'Saved to Stash.' }
     expect(await request('/capture', submit, action)).toEqual(ok)
     expect(await request('/capture', submit, 'http://127.0.0.1/idea')).toEqual(ok)
     expect(await request('/capture', image, makePng(18, 24))).toEqual(ok)
-    const saved = await apiRequest(vault, 'GET', '/api/inbox')
+    const saved = await apiRequest(vault, 'GET', '/api/stash')
     expect(saved.json?.items).toHaveLength(3)
     expect(saved.json?.items).toEqual(expect.arrayContaining([
       expect.objectContaining({ source: 'Phone', text: action }),
@@ -95,9 +97,9 @@ it('streams only matching phone videos, with a private receipt and a local previ
     expect((await request('/capture', { ...headers, 'content-length': String(100 * 1024 * 1024 + 1) }, '')).status).toBe(413)
     const bytes = Buffer.alloc(150_000)
     bytes.write('ftypisom', 4)
-    expect(await request('/capture', headers, bytes)).toEqual({ status: 200, body: 'Saved to Inbox.' })
+    expect(await request('/capture', headers, bytes)).toEqual({ status: 200, body: 'Saved to Stash.' })
     expect((await request('/capture', { ...submit, 'content-type': 'video/webm' }, Buffer.from('1a45dfa3', 'hex'))).status).toBe(200)
-    const saved = await apiRequest(vault, 'GET', '/api/inbox')
+    const saved = await apiRequest(vault, 'GET', '/api/stash')
     expect(saved.json?.items).toHaveLength(2)
     expect(saved.json?.items).toContainEqual(expect.objectContaining({
       source: 'Phone', video: expect.objectContaining({ name: '夏 day.mp4', type: 'video/mp4', size: bytes.length }),

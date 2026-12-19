@@ -26,6 +26,47 @@ export function agentBoardUnread(id: string): boolean {
   }
 }
 
+export function markAllAgentBoardsOpened(ids: readonly string[]): void {
+  for (const id of ids) markAgentBoardOpened(id)
+}
+
+const ANSWERS_KEY = 'yuriful.seen-answers.v1'
+const MAX_SEEN_ANSWERS = 4096
+
+/** Read one snapshot for the whole feed. A later answer to the same request is new. */
+export function seenAnswers(): ReadonlyMap<string, number> {
+  try {
+    const data = JSON.parse(localStorage.getItem(ANSWERS_KEY) ?? '{}') as Record<string, number>
+    return new Map(Object.entries(data).filter(([, at]) => Number.isFinite(at)))
+  } catch {
+    return new Map()
+  }
+}
+
+export function isAnswerSeen(requestId: string, answerAt: number, seen = seenAnswers()): boolean {
+  return (seen.get(requestId) ?? -Infinity) >= answerAt
+}
+
+export function markAnswerSeen(requestId: string, answerAt: number): void {
+  markAllAnswersSeen([{ requestId, at: answerAt }])
+}
+
+export function markAllAnswersSeen(items: ReadonlyArray<{ requestId: string; at: number }>): void {
+  if (!items.length) return
+  const seen = new Map(seenAnswers())
+  for (const { requestId, at } of items) {
+    if (!isAnswerSeen(requestId, at, seen)) seen.set(requestId, at)
+  }
+  const entries = seen.size > MAX_SEEN_ANSWERS
+    ? [...seen].sort((a, b) => b[1] - a[1]).slice(0, MAX_SEEN_ANSWERS)
+    : seen
+  try {
+    localStorage.setItem(ANSWERS_KEY, JSON.stringify(Object.fromEntries(entries)))
+  } catch {
+    // A full or disabled store only means the browser won't remember these answers.
+  }
+}
+
 const KEY_PREFIX = 'yuriful.view.v1.'
 
 export interface ViewStore {

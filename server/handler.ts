@@ -26,6 +26,7 @@ import { errorCode } from './files.ts'
 import type { LiveHub } from './liveHub.ts'
 import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
+import { agentInbox } from './agentActivity.ts'
 import { boardVersions, BoardVersionsError } from './boardVersions.ts'
 import { VideoRefusal, videoHeaders } from './videoCapture.ts'
 import { inboxAction, inboxImage, inboxVideoStat, saveVideo } from './inbox.ts'
@@ -219,6 +220,7 @@ const sendPreviewAnswer = (res: ServerResponse, answer: PreviewAnswer) => send(r
 
 async function route(vault: Vault, key: string, req: IncomingMessage, res: ServerResponse, url: URL, limits: Limits, live: LiveHub | undefined): Promise<void> {
   const parts = url.pathname.split('/').slice(2) // after "/api/"
+  const stash = parts[0] === 'stash' || parts[0] === 'inbox'
   const method = req.method ?? 'GET'
   const only = (allowed: string) => {
     if (method === allowed) return true
@@ -276,11 +278,14 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     }
   } else if (parts.length === 1 && parts[0] === 'links') {
     if (only('GET')) send(res, 200, { ok: true, ...await wikiIndex(vault.folder) })
-  } else if (parts[0] === 'inbox' && parts[1] === 'video' && parts.length === 3) {
+  } else if (parts.length === 1 && parts[0] === 'agent-inbox') {
+    req.resume()
+    if (only('GET')) send(res, 200, await agentInbox(vault))
+  } else if (stash && parts[1] === 'video' && parts.length === 3) {
     req.resume()
     if (method !== 'HEAD' && !only('GET')) return
     return serveAsset(inboxVideoStat(vault, parts[2]!), req, res, method === 'HEAD')
-  } else if (parts[0] === 'inbox' && parts[1] === 'video' && parts.length === 2) {
+  } else if (stash && parts[1] === 'video' && parts.length === 2) {
     if (!only('POST')) return void req.resume()
     const limit = Math.min(limits.inboxVideo ?? VIDEO_REMOTE_MAX_BYTES, VIDEO_REMOTE_MAX_BYTES)
     try {
@@ -300,7 +305,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (refused) return sendAnswer(res, refused)
       throw e
     }
-  } else if (parts[0] === 'inbox' && (parts.length === 1 || (parts.length === 3 && parts[1] === 'image'))) {
+  } else if (stash && (parts.length === 1 || (parts.length === 3 && parts[1] === 'image'))) {
     if (parts.length === 3) {
       if (!only('GET')) return void req.resume()
       try {
@@ -311,22 +316,22 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
         })
         res.end(image.bytes)
       } catch {
-        send(res, 404, { ok: false, detail: 'This inbox picture is missing or unreadable.' })
+        send(res, 404, { ok: false, detail: 'This stash picture is missing or unreadable.' })
       }
       return
     }
     if (method !== 'GET' && !only('POST')) return void req.resume()
     try {
       const input = method === 'GET' ? { action: 'list' } : JSON.parse((await readBody(req, 44 * 1024 * 1024)).toString('utf8'))
-      if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Choose an inbox action.')
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Choose a stash action.')
       const agent = req.headers.authorization ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : null
       const localBoard = method === 'GET' ? url.searchParams.get('board') ?? undefined : undefined
-      const answer = await inboxAction(vault, input, agent, file => live?.broadcastProposals(file), localBoard)
+      const answer = await inboxAction(vault, input, agent, file => proposalsChanged(live, file), localBoard)
       if (input.action === 'video-meta') live?.broadcastInbox?.()
       send(res, 200, { ok: true, ...answer })
     } catch (e) {
       if (e instanceof TooLarge) return tooLarge(res, 'Choose a picture up to 32 MB.')
-      send(res, 400, { ok: false, detail: e instanceof Error ? e.message : 'Could not open the inbox.' })
+      send(res, 400, { ok: false, detail: e instanceof Error ? e.message : 'Could not open the stash.' })
     }
   } else if (parts.length === 2 && parts[0] === 'images') {
     const action = parts[1]!
@@ -358,6 +363,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       return send(res, 400, { ok: false, error: 'bad-request', detail: e instanceof Error ? e.message : 'Check the board outline.' })
     }
     const answer = await vault.createAgentBoard(input.doc, agentName(req.headers[AGENT_HEADER.toLowerCase()]), input.request, input.run)
+    if (answer.ok) live?.broadcastAgentInbox?.()
     send(res, answer.ok ? 201 : 422, answer)
   } else if (parts.length === 1 && parts[0] === 'boards') {
     if (only('GET')) send(res, 200, await vault.list())
@@ -468,7 +474,10 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (url.searchParams.get('id') !== board.id) return send(res, 409, { ok: false, detail: 'Open this board again.' })
       const agent = req.headers.authorization ? agentName(req.headers[AGENT_HEADER.toLowerCase()]) : null
       const result = requests(vault.folder, board, agent, action)
-      if (method === 'POST') live?.broadcastRequests?.(file)
+      if (method === 'POST') {
+        live?.broadcastRequests?.(file)
+        live?.broadcastAgentInbox?.()
+      }
       send(res, 200, { ok: true, ...result })
     } catch (e) {
       if (e instanceof TooLarge) return tooLarge(res, 'This request is too large.')
@@ -791,6 +800,11 @@ async function serveAsset(stat: ReturnType<Vault['statAsset']>, req: IncomingMes
   stream.pipe(res)
 }
 
+function proposalsChanged(live: LiveHub | undefined, file: string) {
+  live?.broadcastProposals(file)
+  live?.broadcastAgentInbox?.()
+}
+
 /**
  * The proposal routes (Slice 7, A28, A29, T22), after rule 28 and the folder's key like every route:
  *
@@ -798,8 +812,8 @@ async function serveAsset(stat: ReturnType<Vault['statAsset']>, req: IncomingMes
  * - `GET  /api/boards/<file>/proposals?state=…`       the board's proposals, oldest first: `pending` (when not given) or `all`
  * - `POST /api/boards/<file>/proposals/<id>/outcomes` the tab's decisions, all or nothing
  *
- * A proposal that arrives, or a decision recorded, is told to every open tab as `{ type: 'proposals', boardFile }`
- * and nothing more; the tab asks for the list. A refusal tells nobody.
+ * A proposal or decision tells every tab to refresh the board's proposals and the agent inbox.
+ * A refusal tells nobody.
  */
 async function proposalRoute(
   vault: Vault,
@@ -842,7 +856,7 @@ async function proposalRoute(
     const proposed = follow && live
       ? await vault.followUp(name, follow, draft, agent, () => live.hasBoard(name, follow))
       : await vault.propose(name, draft, agent)
-    if (proposed.ok) live?.broadcastProposals(name)
+    if (proposed.ok) proposalsChanged(live, name)
     return answer(proposed, 201)
   }
   let id = ''
@@ -854,7 +868,7 @@ async function proposalRoute(
   const entries = readOutcomesBody(body)
   if (typeof entries === 'string') return send(res, 400, { ok: false, error: 'bad-request', detail: entries })
   const decided = await vault.decideProposal(name, id, entries)
-  if (decided.ok) live?.broadcastProposals(name)
+  if (decided.ok) proposalsChanged(live, name)
   answer(decided)
 }
 

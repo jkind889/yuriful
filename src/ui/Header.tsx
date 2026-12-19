@@ -6,11 +6,13 @@ import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 import type { SaveState } from '../model/types.ts'
 import { STARTUP_UNREACHABLE_MESSAGE } from '../persistence/hydrate.ts'
 import type { LiveAgents, LiveAgentsState } from '../persistence/liveClient.ts'
+import { AgentInbox, type AgentInboxProps } from './AgentInbox.tsx'
 import { AppearanceMenu } from './AppearanceMenu.tsx'
 import { BoardMenu } from './BoardMenu.tsx'
 import type { BoardsWaiting } from './boardsWaiting.ts'
 import { CanvasOptionsMenu } from './CanvasOptionsMenu.tsx'
 import { FrameNavigator, FrameTour } from './FrameNavigation.tsx'
+import { StashToggle } from './Inbox.tsx'
 import { usePendingProposals, waitingRows } from './ProposalPanel.tsx'
 import { ThemeSwitcher } from './ThemeSwitcher.tsx'
 import { useEditorState } from './useEditorState.ts'
@@ -109,7 +111,8 @@ export function Header({
   waiting = null,
   proposals = null,
   proposalsButton,
-  inbox,
+  stash,
+  agentInbox,
   versions,
 }: {
   editor: Editor | null
@@ -118,7 +121,8 @@ export function Header({
   agents?: LiveAgents | null
   waiting?: BoardsWaiting | null
   proposals?: ProposalsToggle | null
-  inbox?: { open: boolean; toggle: () => void }
+  stash?: { open: boolean; toggle: () => void }
+  agentInbox?: AgentInboxProps
   versions?: () => void
   proposalsButton?: RefObject<HTMLButtonElement | null>
 }) {
@@ -160,7 +164,7 @@ export function Header({
         <div className="wordmark">yuriful</div>
         {editor && state?.ready && <FrameNavigator editor={editor} state={state} />}
         {editor && state?.ready && <FrameTour editor={editor} state={state} />}
-        {boardMenu && inbox && <button type="button" className={'text-btn inbox-toggle' + (inbox.open ? ' on' : '')} aria-expanded={inbox.open} onClick={inbox.toggle}>Inbox</button>}
+        {boardMenu && stash && <StashToggle {...stash} />}
         {boardMenu && versions && <button type="button" className="text-btn versions-toggle" onClick={() => versions()}
           disabled={!state?.ready || state.gesturing || state.cropping} aria-label="Versions" aria-haspopup="dialog" title="Versions">
           <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -191,6 +195,7 @@ export function Header({
         {editor && state?.ready && <AppearanceMenu editor={editor} appearance={state.appearance} disabled={boardLocked(state)} />}
         <CanvasOptionsMenu editor={editor} />
         <ThemeSwitcher />
+        {boardMenu && <AgentInbox {...agentInbox} vault={folder.vault} />}
         {agents && <AgentStatus live={agents} />}
         <div className={`save-status tone-${status.tone}`} role="status" aria-live="polite" title={status.detail ?? status.label}>
           <span className="save-dot" aria-hidden="true" />

@@ -1,7 +1,7 @@
 /**
- * The inbox (agent canvas Slice 12, rules 77 to 78 and I1 to I2 in docs/agent-canvas-spec.md): captures
+ * Stash (agent canvas Slice 12, rules 77 to 78 and I1 to I2 in docs/agent-canvas-spec.md): captures
  * waiting in the vault with no place on a board yet. What the server sends for each, and the pure rules
- * the tray and the inbox board read it by.
+ * the tray and the contact sheet read it by.
  */
 
 import { isVideoMime, VIDEO_REMOTE_MAX_BYTES } from './types.ts'
@@ -11,7 +11,7 @@ export interface InboxVideo {
   name: string
   type: 'video/mp4' | 'video/webm'
   size?: number
-  /** Populated when a desktop or Mac tab opens Inbox or places the video. */
+  /** Populated when a desktop or Mac tab opens Stash or places the video. */
   posterAsset?: string
   keyframeAssets?: string[]
   width?: number
@@ -19,7 +19,7 @@ export interface InboxVideo {
   durationSec?: number
 }
 
-/** One waiting capture, as `GET /api/inbox` sends it. */
+/** One waiting capture, as `GET /api/stash` sends it. */
 export interface InboxItem {
   id: string
   /** The words; for a picture its name, for a link the page's title (I2). */
@@ -28,7 +28,7 @@ export interface InboxItem {
   source: string
   /** When it was captured, in ms (rule 78). */
   created: number
-  /** The inbox board frame it was sorted into (rule 77b); empty when not sorted. */
+  /** The Stash group it was sorted into (rule 77b); empty when not sorted. */
   group: string
   /** The page a captured link points to (I2). */
   url?: string
@@ -55,7 +55,7 @@ export function captureOf(typed: string): { text: string } | { url: string } | n
   return { text: words }
 }
 
-/** An address that can be opened from the inbox: http or https only; null for anything else. */
+/** An address that can be opened from Stash: http or https only; null for anything else. */
 export function safeHref(url: string | undefined): string | null {
   if (!url) return null
   try {
@@ -79,7 +79,7 @@ export type InboxKind = 'video' | 'picture' | 'link' | 'words'
 
 export const kindOf = (item: InboxItem): InboxKind => (item.video ? 'video' : safeHref(item.url) !== null ? 'link' : item.image ? 'picture' : 'words')
 
-/** A group of the tray and the inbox board; `name` empty for the captures not sorted into a frame. */
+/** A group of the tray and the contact sheet; `name` empty for the captures not sorted into a frame. */
 export interface InboxGroup {
   name: string
   items: InboxItem[]

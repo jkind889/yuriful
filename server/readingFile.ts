@@ -190,7 +190,7 @@ To read without opening files, from Yuriful's own folder:
 
 With Yuriful running, create_board makes a new board from a Markdown outline. Use propose_changes for changes that should wait for approval. follow_up can change untouched items on a closed agent board directly.
 
-Use capture to save a picture, a web link or words for later. list_inbox shows what is waiting. sort_inbox groups items in the inbox. Use propose_capture to suggest a place on a board. The owner decides whether to place it.
+Use capture to save a picture, video, web link or words to Stash. list_stash shows what is waiting. sort_stash groups items. Use propose_capture to suggest a place on a board. The owner decides whether to place it.
 
 Use list_undescribed for the standing image request. Take a batch with claim_images, open each image locally and use describe_image with its asset id. Leave a picture undescribed if you cannot see it. find_similar returns related pictures across boards.
 

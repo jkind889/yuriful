@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 
-function Svg({ children }: { children: ReactNode }) {
+function Svg({ children, size = 18 }: { children: ReactNode; size?: number }) {
   return (
     <svg
-      width="18"
-      height="18"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -19,6 +19,20 @@ function Svg({ children }: { children: ReactNode }) {
   )
 }
 
+export const StashIcon = () => (
+  <Svg size={16}>
+    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+    <rect x="14" y="14" width="7" height="7" rx="1.5" />
+  </Svg>
+)
+export const InboxTrayIcon = () => (
+  <Svg size={16}>
+    <path d="M2.5 13 6 5h12l3.5 8v5a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18z" />
+    <path d="M2.5 13H8l1.5 3h5l1.5-3h5.5" />
+  </Svg>
+)
 export const SelectIcon = () => (
   <Svg>
     <path d="M5 3.5l13 6.2-5.6 1.7-1.9 5.8L5 3.5z" />

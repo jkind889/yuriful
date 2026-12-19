@@ -2,7 +2,7 @@
 
 Yuriful is a desktop canvas for arranging pictures, videos and text. Pan and zoom across the board, or group a spread in a named **frame**. Boards live in a folder on your computer or in this browser. You don’t need an account.
 
-Saving a [web link to the inbox](#save-something-for-later) or using a web picture in an [agent outline](#an-agent-can-answer-with-a-board) contacts the public site to fetch the page or image. A [connected agent](#reading-a-folder-from-the-command-line-or-with-an-agent) can read material from your folder. If the agent uses a hosted service, its provider may receive that material.
+Saving a [web link to Stash](#save-something-for-later) or using a web picture in an [agent outline](#an-agent-can-answer-with-a-board) contacts the public site to fetch the page or image. A [connected agent](#reading-a-folder-from-the-command-line-or-with-an-agent) can read material from your folder. If the agent uses a hosted service, its provider may receive that material.
 
 ## Run it
 
@@ -25,7 +25,7 @@ There are two ways to start Yuriful:
 ### Try a folder board
 
 1. Start Yuriful on an empty folder. Create a board, give it a name and add a picture.
-2. Save a second picture to the [Inbox](#save-something-for-later). Drag it onto the canvas, try Undo and Redo, then close the tray.
+2. Save a second picture to [Stash](#save-something-for-later). Drag it onto the canvas, try Undo and Redo, then close the tray.
 3. Press **W** and drag from one picture to the other. Press **Esc**, then select the second picture to see **Linked from**. You can also [link a note](#links-across-the-folder) by typing `[[Sleeve ideas]]` on a text card and Ctrl-clicking or Cmd-clicking the words after editing.
 4. Once the board has saved, move a picture and let it save again. Open [Versions](#compare-versions) and slide back through **History**. With a connected agent, try **Ask for 3 arrangements** on a selection.
 
@@ -72,7 +72,7 @@ You can change the sound and looping in the panel. To play just part of a clip, 
 
 Animated GIFs (and multi-frame animated WebP/APNG images) keep their first frame frozen at rest with a small **GIF** or **ANIM** badge. Hover or select one and click **Play** — or use **Play GIF** in the Image panel — to play it until you click **Pause**. Crop, pins and other picture tools continue to work on them as usual.
 
-Use MP4 or WebM files your browser can play. A folder board takes videos up to **250 MB** each. The [Inbox](#save-something-for-later) takes uploads up to **100 MB** each from the desktop, phone or Mac. A board kept in this browser takes **50 MB** each. If the browser cannot decode a clip, Yuriful names it and leaves the other cards alone.
+Use MP4 or WebM files your browser can play. A folder board takes videos up to **250 MB** each. [Stash](#save-something-for-later) takes uploads up to **100 MB** each from the desktop, phone or Mac. A board kept in this browser takes **50 MB** each. If the browser cannot decode a clip, Yuriful names it and leaves the other cards alone.
 
 ## Image captions
 
@@ -593,22 +593,26 @@ Frame positions use absolute `left` and `top` coordinates. For precise placement
 
 ### Save something for later
 
-Open **Inbox** on a folder board. Save a thought, picture, video or web link while you work. Opening the Inbox on a computer makes the poster and keyframes for videos that arrived without them. Drag a waiting reference onto the canvas, or into a frame. An arranged frame makes room where you drop it. **Undo** returns the reference to the inbox. **Redo** puts it back on the board. You can also open the full inbox from **All boards**.
+Open **Stash** on the left side of a folder board (or from **All boards**). Save a thought, picture, video or web link while you work. Opening Stash on a computer makes the poster and keyframes for videos that arrived without them. Drag a waiting reference onto the canvas, or into a frame. An arranged frame makes room where you drop it. **Undo** returns the reference to Stash. **Redo** puts it back on the board. Stash shows no unread badge so you can collect references freely.
 
-The full inbox keeps keyboard shortcuts off the canvas behind it. Press **Escape** to return to the tray. If a capture fails, reopen the tray in the same tab to recover your words. If you started a second draft, choose **Edit** beside the unsent one to switch between them.
+The full Stash view keeps keyboard shortcuts off the canvas behind it. Press **Escape** to return to the tray. If a capture fails, reopen the tray in the same tab to recover your words. If you started a second draft, choose **Edit** beside the unsent one to switch between them.
 
-Every board in the folder shares this inbox. Drop pictures up to 32 MB, MP4 or WebM files up to 250 MB, UTF-8 `.txt` or `.md` files or `.url` shortcuts into `inbox/`. Yuriful picks them up when the inbox is read. It leaves your originals there. It remembers each file by name and contents, so replacing it with different contents adds a new capture.
+Every board in the folder shares this Stash. Drop pictures up to 32 MB, MP4 or WebM files up to 250 MB, UTF-8 `.txt` or `.md` files or `.url` shortcuts into `stash/`. Existing folders with `inbox/` migrate to `stash/` automatically on first access. Yuriful picks dropped files up when Stash is read, leaves your originals there, and remembers each file by name and contents.
 
 For a web address, including one on its own in a text file, Yuriful requests the public page and its preview picture. The linked page title becomes the picture's caption. With no preview you get just the linked title. If the page is unavailable, the address itself stays clickable.
 
-With Yuriful running, an agent can group references in the inbox. It can save a video with the `capture` tool’s `video` argument. Place videos yourself from the tray. For pictures, links and words the agent can suggest a destination on one of your boards. The item stays in the inbox until you accept that suggestion or place it yourself.
+With Yuriful running, an agent can group references in Stash. It can save a video with the `capture` tool’s `video` argument. Place videos yourself from the tray. For pictures, links and words the agent can suggest a destination on one of your boards. The item stays in Stash until you accept that suggestion or place it yourself.
 
 | Action | Agent tool | Command after the folder |
 | --- | --- | --- |
-| See waiting items | `list_inbox` | `inbox` |
+| See waiting items | `list_stash` | `stash` |
 | Save a reference | `capture` | `capture --text "Try a silver sleeve"`, `capture --url <address>` or `capture --image <file>` |
-| Group an item | `sort_inbox` | `sort-inbox <id> "Sleeves"` |
+| Group an item | `sort_stash` | `sort-stash <id> "Sleeves"` |
 | Suggest a destination | `propose_capture` | `propose-capture <id> <board> [--frame <frame>] [--reason <words>]` |
+
+### Agent Inbox
+
+**Inbox** sits on the right side of the header beside agent status (and on **All boards**) and shows agent activity across the entire folder: pending proposals, unanswered agent questions, newly created unread agent boards, and completed requests. A badge count appears only when items need attention. Clicking an item jumps straight to that board, card, or Proposals panel; clicking a completed request marks it read, and **Mark all read** clears unread boards and completed requests while keeping pending proposals and open questions actionable.
 
 ### Save from your phone
 
@@ -620,9 +624,9 @@ Start Yuriful on your folder as usual. From a second terminal on the same comput
 npm run phone -- "D:\Yuriful" studio.example.ts.net
 ```
 
-Open the printed HTTPS address (port 8443) on your phone with Tailscale connected. Enter words or a single web link, or choose one photo up to 32 MB or one MP4 or WebM video up to 100 MB. Tap **Save to Inbox**. On the computer, open **Inbox** and look for **Phone**. A link fetches the public page and its preview as above. If a photo format is refused, try a JPEG or PNG.
+Open the printed HTTPS address (port 8443) on your phone with Tailscale connected. Enter words or a single web link, or choose one photo up to 32 MB or one MP4 or WebM video up to 100 MB. Tap **Save to Stash**. On the computer, open **Stash** and look for **Phone**. A link fetches the public page and its preview as above. If a photo format is refused, try a JPEG or PNG.
 
-Keep the computer awake and both commands running. Stop the phone page with Ctrl+C in the second terminal. It uses private Tailscale Serve and does not share the editor, board list or agent tools. Text over 50,000 characters or 2,000 lines stays in the box for you to shorten. Leave the page open until you see **Saved to Inbox**. If the connection drops, check Inbox before sending again. Unsaved drafts live only on that page.
+Keep the computer awake and both commands running. Stop the phone page with Ctrl+C in the second terminal. It uses private Tailscale Serve and does not share the editor, board list or agent tools. Text over 50,000 characters or 2,000 lines stays in the box for you to shorten. Leave the page open until you see **Saved to Stash**. If the connection drops, check Stash before sending again. Unsaved drafts live only on that page.
 
 ### Edit from a Mac
 

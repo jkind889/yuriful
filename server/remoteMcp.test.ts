@@ -67,7 +67,7 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await upload(webm)).status).toBe(400)
     const video = (await upload(mp4)).json?.uploadId
     expect(typeof video).toBe('string')
-    expect((await call('list_inbox')).text).not.toContain('Surf.mp4')
+    expect((await call('list_stash')).text).not.toContain('Surf.mp4')
     expect((await call('capture', { video })).text).toContain('[video] Surf.mp4')
     expect((await call('capture', { video })).text).toContain('Remote capture')
     expect((await call('capture', { video: vault.dir + '/Surf.mp4' })).text).toContain('Remote capture')

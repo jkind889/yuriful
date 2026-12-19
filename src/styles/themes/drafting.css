@@ -74,8 +74,8 @@
 /* ======================================================================================
    Title-block header
    ====================================================================================== */
-@media (max-width: 1120px) {
-  :root[data-studio-theme='drafting'] .app:has(.inbox-toggle) {
+@media (max-width: 1360px) {
+  :root[data-studio-theme='drafting'] .app:has(.board-menu) {
     --header-h: 74px;
   }
 }
@@ -314,7 +314,6 @@
     .proposals-count,
     .proposal-row-n,
     .proposal-time,
-    .inbox-count,
     .inbox-when,
     .owner-count,
     .versions-switch span,

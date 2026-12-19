@@ -403,10 +403,10 @@ test.describe('in this browser', () => {
   })
 })
 
-test('a phone video gets its stills in Inbox before placement on the folder board', { tag: '@board-order' }, async ({ browser }, info) => {
+test('a phone video gets its stills in Stash before placement on the folder board', { tag: '@board-order' }, async ({ browser }, info) => {
   await withBoardsVault(browser, { boards: [seed], quickSaves: info }, async ({ page, vault, errors }) => {
     const file = await videoFile(page)
-    const url = vault.url + '/api/inbox/video'
+    const url = vault.url + '/api/stash/video'
     const response = await page.request.post(url, {
       headers: {
         Authorization: 'Bearer ' + readVaultToken(vault.folder),
@@ -416,7 +416,7 @@ test('a phone video gets its stills in Inbox before placement on the folder boar
     })
     expect(response.status()).toBe(200)
     const { item } = await response.json() as { item: InboxItem }
-    const capture = () => JSON.parse(fs.readFileSync(path.join(vault.folder, 'inbox', '.captures', item.id + '.json'), 'utf8')) as InboxItem
+    const capture = () => JSON.parse(fs.readFileSync(path.join(vault.folder, 'stash', '.captures', item.id + '.json'), 'utf8')) as InboxItem
     expect(capture()).toMatchObject({ source: 'Phone', video: { asset: item.id, size: file.buffer.length } })
     expect(capture().video?.posterAsset).toBeUndefined()
     expect(capture().video?.keyframeAssets).toBeUndefined()
@@ -426,7 +426,7 @@ test('a phone video gets its stills in Inbox before placement on the folder boar
     const stream = url + '/' + item.id
     expect((await page.request.head(stream)).status()).toBe(200)
     await checkRange(page, stream, file.buffer)
-    await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+    await page.getByRole('button', { name: 'Stash', exact: true }).click()
     const tile = page.locator('.inbox-card').filter({ hasText: 'Phone' })
     await expect.poll(() => capture().video, { timeout: 10_000 }).toMatchObject({
       width: 320, height: 180, posterAsset: expect.any(String), keyframeAssets: expect.any(Array),
