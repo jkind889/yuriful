@@ -130,6 +130,55 @@ it('re-reads a linked note on noteChanged and settled, and never pulls an out-of
   expect(planAll.notApplied[0]!.n).toBe(1)
 })
 
+it('ignores a stale in-flight note read that resolves after a live noteChanged event', async () => {
+  const board = createEmptyDoc()
+  const proposal: Proposal = {
+    v: 1, id: 'p-race', board: 'board', base: 'rev', run: 'run', at: 1,
+    author: { kind: 'agent', name: 'A' }, reason: 'Add linked note',
+    items: [{ n: 1, kind: 'add-text', note: 'idea.md', font: 'mono' }],
+  }
+  const firstRead = deferred<{ ok: true; path: string; content: string; revision: string; size: number; modifiedAt: number }>()
+  let calls = 0
+  const notes = {
+    read: vi.fn(() => {
+      calls++
+      if (calls === 1) return firstRead.promise
+      const content = 'Now <span data-font="mono">conflicting</span>'
+      return Promise.resolve({ ok: true as const, path: 'idea.md', content, revision: 'r2', size: content.length, modifiedAt: 2 })
+    }),
+    create: vi.fn(), save: vi.fn(), rename: vi.fn(), remove: vi.fn(), restore: vi.fn(), list: vi.fn(),
+  }
+  const pending = new PendingProposals({
+    notes,
+    api: { list: async () => ({ ok: true, proposals: [proposal], images: [] }), decide: vi.fn(), image: vi.fn() },
+    boardFile: () => 'studio.board.jsonl', ready: () => true, quiet: () => true,
+    board: () => ({ key: board, board }), sizer: { textHeight: () => 40 },
+    noteWords: () => undefined, imageFiles: () => new Map(), hasImage: () => false,
+    takeImage: vi.fn(), changed: vi.fn(), redraw: vi.fn(),
+  })
+  pending.ask()
+  await Promise.resolve()
+  // Live noteChanged arrives BEFORE the first read settles!
+  pending.noteChanged('idea.md')
+  firstRead.resolve({ ok: true, path: 'idea.md', content: 'Old plain text', revision: 'r1', size: 14, modifiedAt: 1 })
+  await pending.settled('p-race')
+  expect(pending.proposals()[0]!.rows[0]!.status.state).toBe('out-of-date')
+  expect(pending.planAccept('p-race', undefined, board, () => 'id-1').result).toBeNull()
+})
+
+it('refuses a library font when catalog refresh fails instead of trusting stale cached entries', async () => {
+  const { pending, fonts, face, plan } = await pendingText()
+  fonts.snapshot = () => [{ id: font, name: 'Poster' }]
+  face.resolve()
+  await pending.settled('p')
+  expect(plan([1]).result?.applied).toEqual([1])
+
+  // Catalog refresh fails (e.g. 503): must NOT trust the cached snapshot.
+  fonts.refresh = vi.fn(async () => { throw Error('503') })
+  await pending.settled('p')
+  expect(plan([1])).toMatchObject({ result: null, notApplied: [{ n: 1, why: 'The proposed font is unavailable.' }] })
+})
+
 it('keeps text with a failed font pending, including when another row refers to it', async () => {
   const { pending, face, plan } = await pendingText()
   const settled = pending.settled('p')

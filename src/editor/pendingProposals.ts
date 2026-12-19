@@ -126,6 +126,10 @@ export class PendingProposals {
   private readonly reading = new Map<string, Promise<void>>()
   /** Words of notes read here: null for one that could not be read (T42). */
   private readonly read = new Map<string, string | null>()
+  /** Per-note generation counter bumped on every live note change so stale reads cannot overwrite fresh state. */
+  private readonly noteGen = new Map<string, number>()
+  /** True when the latest vault font catalog check failed, so cached entries cannot authorize Accept. */
+  private fontCatalogStale = false
   /** Changes to anything but the board: a list answered, a decision, an image or a note in. */
   private version = 0
   private shownKey: unknown[] | null = null
@@ -149,10 +153,13 @@ export class PendingProposals {
     if (boardFile === this.host.boardFile()) this.ask()
   }
 
-  /** A note file changed, was deleted or was renamed on disk; drop any cached copy and re-read it. */
+  /** A note file changed, was deleted or was renamed on disk; drop any cached or in-flight copy and re-read it. */
   noteChanged(file: string) {
     if (this.disposed) return
-    if (this.read.delete(file)) {
+    this.noteGen.set(file, (this.noteGen.get(file) ?? 0) + 1)
+    const had = this.read.delete(file)
+    const inflight = this.reading.delete(file)
+    if (had || inflight) {
       this.version++
       this.readNotes()
       this.refresh()
@@ -348,6 +355,7 @@ export class PendingProposals {
         if (item.outcome) continue
         for (const file of notesOf(item, board)) {
           if (this.host.noteWords(file) !== undefined || this.read.has(file) || this.reading.has(file)) continue
+          const gen = this.noteGen.get(file) ?? 0
           const job = (async () => {
             let words: string | null
             try {
@@ -356,9 +364,9 @@ export class PendingProposals {
             } catch {
               words = null
             }
-            this.read.set(file, words)
+            if (!this.disposed && (this.noteGen.get(file) ?? 0) === gen) this.read.set(file, words)
           })().then(() => {
-            this.reading.delete(file)
+            if (this.reading.get(file) === job) this.reading.delete(file)
             if (this.disposed) return
             this.version++
             this.refresh()
@@ -371,7 +379,7 @@ export class PendingProposals {
 
   private fontAvailable(id: `font-${string}`): boolean {
     const fonts = this.host.fonts
-    return !!fonts && fonts.ready(id) && fonts.snapshot().some(entry => entry.id === id)
+    return !!fonts && !this.fontCatalogStale && fonts.ready(id) && fonts.snapshot().some(entry => entry.id === id)
   }
 
   /** T39, T42: waits for the fonts, images and notes the proposal `id` needs, rechecking live files. */
@@ -395,7 +403,13 @@ export class PendingProposals {
     }
     if (fontIds.size > 0 && fonts) {
       jobs.push((async () => {
-        await fonts.refresh().catch(() => {})
+        try {
+          await fonts.refresh()
+          this.fontCatalogStale = false
+        } catch {
+          this.fontCatalogStale = true
+          return
+        }
         if (this.disposed) return
         const present = new Set(fonts.snapshot().map(entry => entry.id))
         await Promise.all([...fontIds].filter(fid => present.has(fid)).map(fid => fonts.load(fid).catch(() => {})))
@@ -405,22 +419,26 @@ export class PendingProposals {
     if (api && noteFiles.size > 0) {
       for (const file of noteFiles) {
         if (this.host.noteWords(file) !== undefined) continue
-        const existing = this.reading.get(file)
-        if (existing) {
-          jobs.push(existing)
-          continue
-        }
-        const job = (async () => {
-          let words: string | null
-          try {
-            const answer = await api.read(file)
-            words = answer.ok ? answer.content : null
-          } catch {
-            words = null
+        // Always perform a fresh read that starts after any prior live noteChanged event.
+        const freshRead = async () => {
+          for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
+            const gen = this.noteGen.get(file) ?? 0
+            let words: string | null
+            try {
+              const answer = await api.read(file)
+              words = answer.ok ? answer.content : null
+            } catch {
+              words = null
+            }
+            if (this.disposed) return
+            if ((this.noteGen.get(file) ?? 0) === gen) {
+              this.read.set(file, words)
+              return
+            }
           }
-          if (!this.disposed) this.read.set(file, words)
-        })().finally(() => {
-          this.reading.delete(file)
+        }
+        const job = freshRead().finally(() => {
+          if (this.reading.get(file) === job) this.reading.delete(file)
         })
         this.reading.set(file, job)
         jobs.push(job)

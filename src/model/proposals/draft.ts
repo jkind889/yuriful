@@ -281,8 +281,9 @@ function placementFrame(
   const ref = placeTarget(place).ref
   if (ref.startsWith('#')) {
     const named = names.get(ref.slice(1))
-    if (!named?.place || named.kind === 'add-frame') return undefined
-    const parent = placementFrame(named.place, names, board, moved)
+    if (!named || named.kind === 'add-frame') return undefined
+    const owner = moved?.has(ref) ? moved.get(ref) : named.place ? placementFrame(named.place, names, board, moved)?.id : undefined
+    const parent = owner === undefined ? undefined : frame(owner)
     return parent?.arranged ? parent : undefined
   }
   const owner = moved?.has(ref) ? moved.get(ref) : board?.objects.find(o => o.id === ref)?.frameId
@@ -365,7 +366,7 @@ function readPlace(r: Reading, v: unknown, opts: { frame: boolean }): Place {
     if (!has(v, 'after')) return { in: refId(frame) }
     const after = readRef(r, v.after, 'after')
     const inFrame = 'hash' in after
-      ? after.kind !== 'add-frame' && after.place !== undefined && placementFrame(after.place, r.state.names, r.state.ctx.board, r.state.moved)?.id === refId(frame)
+      ? after.kind !== 'add-frame' && (r.state.moved.has(after.hash) ? r.state.moved.get(after.hash) === refId(frame) : after.place !== undefined && placementFrame(after.place, r.state.names, r.state.ctx.board, r.state.moved)?.id === refId(frame))
       : !isFrameRecord(after.rec) && (r.state.moved.has(after.rec.id) ? r.state.moved.get(after.rec.id) === refId(frame) : !('hash' in frame) && after.rec.frameId === frame.rec.id)
     if (!inFrame) {
       const what = 'hash' in after ? quoted(after.hash) : nameIt(r, after.rec)
@@ -395,7 +396,13 @@ function readChange(raw: unknown, n: number, state: DraftState): ProposalItem {
   if (unknown !== undefined) refuse(`${quoted(unknown)} is not a field of ${kind}.`)
   const r: Reading = { state, kind, labels: {} }
   const item = readKind(r, kind, raw, n)
-  if (isAddition(item) && item.name) state.names.set(item.name, item)
+  if (isAddition(item) && item.name) {
+    state.names.set(item.name, item)
+    if (item.kind !== 'add-frame') {
+      const owner = item.place ? placementFrame(item.place, state.names, state.ctx.board, state.moved)?.id : undefined
+      state.moved.set(`#${item.name}`, owner)
+    }
+  }
   return Object.keys(r.labels).length > 0 ? { ...item, labels: r.labels } : item
 }
 
@@ -1016,7 +1023,13 @@ export function parseProposal(raw: unknown): Proposal | null {
     for (let i = 0; i < items.length; i++) {
       const item = parseItem(items[i], i + 1, names, moved)
       if (!item) return null
-      if (isAddition(item) && item.name) names.set(item.name, item)
+      if (isAddition(item) && item.name) {
+        names.set(item.name, item)
+        if (item.kind !== 'add-frame') {
+          const owner = item.place ? placementFrame(item.place, names, undefined, moved)?.id : undefined
+          moved.set(`#${item.name}`, owner)
+        }
+      }
       if (item.kind === 'move' && !Object.values(item.saw).some(s => s.kind === 'frame')) {
         const dest = placementFrame(item.place, names, undefined, moved)?.id
         for (const id of item.items) moved.set(id, dest)

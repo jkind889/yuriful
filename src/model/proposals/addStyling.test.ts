@@ -206,3 +206,32 @@ it('refuses width on add-text placed below a card moved into an arranged frame b
   expect(res.ok).toBe(false)
   if (!res.ok) expect(res.refusals.join('\n')).toMatch(/Omit “width”/)
 })
+
+it('freezes a named card owner when added, even if its original anchor later moves in or out of a layout frame', () => {
+  const arrangedBoard = {
+    ...empty,
+    frames: [{ id: 'f-col', name: 'Col', left: 0, top: 0, width: 320, height: 300, layout: 'column' as const }],
+    objects: [
+      { id: 'member-1', type: 'text' as const, text: 'Member', frameId: 'f-col', left: 20, top: 20, width: 280, fontSize: 16, angle: 0 },
+      { id: 'loose-1', type: 'text' as const, text: 'Loose', left: 500, top: 20, width: 160, fontSize: 16, angle: 0 },
+    ],
+  }
+  // Card #a is added below member-1 (entering f-col), then member-1 moves out to loose-1.
+  // Adding below #a STILL enters f-col, so width must be refused!
+  const stayedIn = readDraft([
+    { kind: 'add-text', words: 'In col', name: 'a', place: { below: 'member-1' } },
+    { kind: 'move', items: ['member-1'], place: { beside: 'loose-1' } },
+    { kind: 'add-text', words: 'Also in col', place: { below: '#a' }, width: 120 },
+  ], makeDraftContext(arrangedBoard))
+  expect(stayedIn.ok).toBe(false)
+  if (!stayedIn.ok) expect(stayedIn.refusals.join('\n')).toMatch(/Omit “width”/)
+
+  // Reverse: #b is added below loose-1 (loose on canvas), then loose-1 moves into f-col.
+  // Adding below #b is STILL loose on canvas, so width must be allowed!
+  const stayedOut = readDraft([
+    { kind: 'add-text', words: 'Stays loose', name: 'b', place: { below: 'loose-1' } },
+    { kind: 'move', items: ['loose-1'], place: { in: 'f-col' } },
+    { kind: 'add-text', words: 'Below loose b', place: { below: '#b' }, width: 220 },
+  ], makeDraftContext(arrangedBoard))
+  expect(stayedOut.ok).toBe(true)
+})
