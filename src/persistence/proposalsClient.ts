@@ -29,6 +29,11 @@ export class ProposalRequestError extends Error {
 
 const boardPath = (file: string) => `/api/boards/${encodeURIComponent(file)}/proposals`
 
+export function proposalPreviewUrl(boardFile: string, proposalId: string, view: 'overview' | 'close', boardId?: string): string {
+  const query = boardId ? `?id=${encodeURIComponent(boardId)}` : ''
+  return `${boardPath(boardFile)}/${encodeURIComponent(proposalId)}/preview/${view}${query}`
+}
+
 /**
  * The proposal calls over `request`, which throws `VaultUnreachableError` when Yuriful cannot be reached (the
  * board store's own). An answer in JSON is given whatever its status: a refusal is an answer. `held` is told

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { imageFileName, imageNameOfFile } from '../src/model/vaultNames.ts'
-import type { MeasuredLayout } from '../src/render/protocol.ts'
+import type { MeasuredLayout, RenderProposalResult } from '../src/render/protocol.ts'
 
 export const PASS_TTL_MS = 30 * 60_000
 
@@ -48,22 +48,46 @@ export const noBoardPass = {
 
 export type PreviewGate = ReturnType<typeof createPreviewGate>
 
-/** One instance per running vault. No draft content or picture bytes survive a render here. */
+export interface PassArtifacts {
+  layout?: MeasuredLayout
+  warnings?: string[]
+  overviewPng?: Buffer
+  closePng?: Buffer
+}
+
+export function passArtifacts(result: Extract<RenderProposalResult, { ok: true }>): PassArtifacts {
+  return {
+    layout: result.measuredLayout,
+    warnings: result.checks?.warnings,
+    overviewPng: Buffer.from(result.overview.dataBase64, 'base64'),
+    ...(result.close && { closePng: Buffer.from(result.close.dataBase64, 'base64') }),
+  }
+}
+
+/** One instance per running vault. Release rendered pictures even if no further requests arrive. */
 export function createPreviewGate({ ttlMs = PASS_TTL_MS, now = Date.now } = {}) {
-  const entries = new Map<string, { until: number; boardId?: string; layout?: MeasuredLayout }>()
+  const entries = new Map<string, { until: number; boardId?: string; artifacts?: PassArtifacts; timer?: NodeJS.Timeout }>()
   const versions = new Map<string, number>()
+  function forget(key: string) {
+    clearTimeout(entries.get(key)?.timer)
+    return entries.delete(key)
+  }
   function current() {
     const time = now()
-    for (const [key, entry] of entries) if (entry.until <= time) entries.delete(key)
+    for (const [key, entry] of entries) if (entry.until <= time) forget(key)
     return time
   }
-  function record(boardId: string | undefined, layout: MeasuredLayout | undefined, ...parts: string[]) {
-    entries.set(JSON.stringify(parts), { until: current() + ttlMs, boardId, layout })
+  function record(boardId: string | undefined, artifacts: PassArtifacts | undefined, ...parts: string[]) {
+    const key = JSON.stringify(parts)
+    forget(key)
+    const until = current() + ttlMs
+    const timer = artifacts && setTimeout(() => entries.delete(key), ttlMs).unref()
+    entries.set(key, { until, boardId, artifacts, timer })
   }
   function check(consume: boolean, ...parts: string[]) {
     current()
     const key = JSON.stringify(parts)
-    return consume ? entries.delete(key) : entries.has(key)
+    return consume ? forget(key) : entries.has(key)
   }
   type Look = [agent: string, boardId: string, rev: string]
   type Changes = [...Look, fingerprint: string]
@@ -71,12 +95,12 @@ export function createPreviewGate({ ttlMs = PASS_TTL_MS, now = Date.now } = {}) 
   return {
     recordLook: (...key: Look) => record(key[1], undefined, 'look', ...key),
     hasLooked: (...key: Look) => check(false, 'look', ...key),
-    grantProposalPass: (agent: string, boardId: string, rev: string, fingerprint: string, layout?: MeasuredLayout) =>
-      record(boardId, layout, 'proposal', agent, boardId, rev, fingerprint),
+    grantProposalPass: (agent: string, boardId: string, rev: string, fingerprint: string, artifacts?: PassArtifacts) =>
+      record(boardId, artifacts, 'proposal', agent, boardId, rev, fingerprint),
     hasProposalPass: (...key: Changes) => check(false, 'proposal', ...key),
-    proposalPassLayout: (...key: Changes): MeasuredLayout | undefined => {
+    proposalPassArtifacts: (...key: Changes): PassArtifacts | undefined => {
       current()
-      return entries.get(JSON.stringify(['proposal', ...key]))?.layout
+      return entries.get(JSON.stringify(['proposal', ...key]))?.artifacts
     },
     consumeProposalPass: (...key: Changes) => check(true, 'proposal', ...key),
     grantBoardPass: (...key: Creation) => record(undefined, undefined, 'board', ...key),
@@ -85,7 +109,7 @@ export function createPreviewGate({ ttlMs = PASS_TTL_MS, now = Date.now } = {}) 
     boardVersion: (boardId: string) => versions.get(boardId) ?? 0,
     invalidateBoard(boardId: string) {
       versions.set(boardId, (versions.get(boardId) ?? 0) + 1)
-      for (const [key, entry] of entries) if (entry.boardId === boardId) entries.delete(key)
+      for (const [key, entry] of entries) if (entry.boardId === boardId) forget(key)
     },
   }
 }

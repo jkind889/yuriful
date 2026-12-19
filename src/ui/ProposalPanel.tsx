@@ -6,6 +6,7 @@ import { NO_PROPOSALS } from '../editor/pendingProposals.ts'
 import type { Decided, PendingProposal, PendingRow } from '../editor/pendingProposals.ts'
 import { changeRefs, itemWords, proposedWords } from '../model/proposals/index.ts'
 import type { Proposal, ProposalItem } from '../model/proposals/index.ts'
+import { proposalPreviewUrl } from '../persistence/proposalsClient.ts'
 import { acceptWith } from './acceptWith.ts'
 
 /**
@@ -63,7 +64,14 @@ const ownsKey = (e: ReactKeyboardEvent<HTMLElement>) =>
 type Focused = { key: string; ctl: string }
 
 /** `onClose(focusButton)`: Escape inside closes it, and the focus goes to its button (T54). */
-export function ProposalPanel({ editor, state, id, onClose, openVersions }: { openVersions?: (ids: string[]) => void; editor: Editor; state: EditorState; id: string; onClose: (focusButton: boolean) => void }) {
+export function ProposalPanel({ editor, state, id, onClose, openVersions, boardFile }: {
+  editor: Editor
+  state: EditorState
+  id: string
+  onClose: (focusButton: boolean) => void
+  openVersions?: (ids: string[]) => void
+  boardFile?: string | null
+}) {
   const proposals = usePendingProposals(editor)
   const shown = useSyncExternalStore(editor.subscribe, () => editor.pendingShown(), notShown)
   const [ticks, setTicks] = useState<ReadonlySet<string>>(() => new Set())
@@ -137,7 +145,7 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions }: { op
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      onClose(true)
+      if (!e.repeat) onClose(true) // Holding Escape after dismissing a preview leaves the panel open.
     } else if (ownsKey(e)) {
       if (e.repeat) e.preventDefault()
       e.stopPropagation()
@@ -188,6 +196,14 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions }: { op
                   </time>
                 </div>
                 <p className="proposal-reason">{p.proposal.reason}</p>
+                {boardFile && p.proposal.preview?.overview && (
+                  <ProposalPreview key={boardFile} boardFile={boardFile} boardId={p.proposal.board} pid={pid} hasClose={!!p.proposal.preview.close} />
+                )}
+                {!!p.proposal.warnings?.length && (
+                  <ul className="proposal-warnings" aria-label="Warnings">
+                    {p.proposal.warnings.map((warning, i) => <li key={i}>{warning}</li>)}
+                  </ul>
+                )}
                 <ol className="proposal-rows">
                   {p.rows.map((row) => {
                     const item = p.proposal.items.find((i) => i.n === row.n)
@@ -236,6 +252,99 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions }: { op
         </div>
       )}
     </aside>
+  )
+}
+
+function ProposalPreview({ boardFile, boardId, pid, hasClose }: { boardFile: string; boardId: string; pid: string; hasClose: boolean }) {
+  const [view, setView] = useState<'close' | 'overview'>(hasClose ? 'close' : 'overview')
+  const [mode, setMode] = useState<'inline' | 'expanded'>('inline')
+  const [failedViews, setFailedViews] = useState<ReadonlySet<'close' | 'overview'>>(() => new Set())
+  const opener = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+
+  const closeAvailable = hasClose && !failedViews.has('close')
+  const overviewAvailable = !failedViews.has('overview')
+  const activeView: 'close' | 'overview' | null =
+    view === 'close' ? (closeAvailable ? 'close' : overviewAvailable ? 'overview' : null)
+      : (overviewAvailable ? 'overview' : closeAvailable ? 'close' : null)
+
+  useLayoutEffect(() => {
+    if (mode !== 'expanded' || !activeView) return
+    const el = dialog.current!
+    el.showModal()
+    closeButton.current?.focus({ preventScroll: true })
+    return () => { if (el.open) el.close() }
+  }, [mode, activeView])
+
+  if (!activeView) return null
+  const close = () => {
+    dialog.current?.close()
+    setMode('inline')
+    // Overlays prevents mouse presses from focusing buttons, so the browser may have a different opener.
+    opener.current?.focus({ preventScroll: true })
+  }
+  const failed = () => {
+    const next = new Set(failedViews)
+    next.add(activeView)
+    const fallback = activeView === 'close' ? (next.has('overview') ? null : 'overview') : (hasClose && !next.has('close') ? 'close' : null)
+    const preview = opener.current?.closest('.proposal-preview')
+    const hadFocus = !!preview?.contains(document.activeElement)
+    if (!fallback) {
+      // Only move focus if the control that has it is about to disappear with this picture.
+      if (hadFocus) {
+        dialog.current?.close()
+        preview!.closest('aside')?.focus({ preventScroll: true })
+      }
+      setMode('inline')
+    } else {
+      if (hadFocus && document.activeElement?.closest('.proposal-preview-views')) {
+        // The view switch group will unmount once only one view remains; keep focus inside the active container.
+        ;(mode === 'expanded' ? closeButton.current : opener.current)?.focus({ preventScroll: true })
+      }
+      setView(fallback)
+    }
+    setFailedViews(next)
+  }
+  const views = closeAvailable && overviewAvailable && (
+    <div className="proposal-preview-views" role="group" aria-label="Preview">
+      <button type="button" aria-pressed={activeView === 'close'} onClick={() => setView('close')}>Close view</button>
+      <button type="button" aria-pressed={activeView === 'overview'} onClick={() => setView('overview')}>Overview</button>
+    </div>
+  )
+  const picture = (
+    <img key={activeView} src={proposalPreviewUrl(boardFile, pid, activeView, boardId)} draggable={false}
+      alt={activeView === 'close' ? 'Close view of proposed changes' : 'Overview of proposed changes'}
+      onError={failed} />
+  )
+  return (
+    <div className="proposal-preview">
+      {views}
+      <button type="button" className="proposal-preview-open" ref={opener} aria-label="Enlarge proposal preview"
+        aria-haspopup="dialog" onClick={() => setMode('expanded')}>
+        {picture}
+      </button>
+      {mode === 'expanded' && (
+        <dialog ref={dialog} className="proposal-lightbox" role="dialog" aria-modal="true" aria-label="Proposal preview"
+          data-clipboard="own"
+          onCancel={e => { e.preventDefault(); close() }}
+          onClick={e => { if (e.target === e.currentTarget) close() }}
+          onKeyUp={e => e.stopPropagation()}
+          onKeyDown={e => {
+            e.stopPropagation()
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              close()
+            } else if (e.repeat && ownsKey(e)) e.preventDefault()
+          }}>
+          <div className="proposal-lightbox-bar">
+            {views}
+            <button type="button" className="secondary-btn" ref={closeButton} onClick={close}>Close</button>
+          </div>
+          {picture}
+        </dialog>
+      )}
+    </div>
   )
 }
 

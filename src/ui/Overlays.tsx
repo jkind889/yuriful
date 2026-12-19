@@ -312,7 +312,9 @@ export function Overlays({ editor, requests = null, proposals = null }: { editor
       {state?.ready && state.videoOverlay && <VideoControls editor={editor} overlay={state.videoOverlay} />}
       {state?.ready && <Annotations ref={annotations} editor={editor} state={state} board={requests} />}
       {/* First of the panels in the keyboard order, so Tab from the Proposals button reaches it soon (T54). */}
-      {state && proposals && <ProposalPanel openVersions={requests?.openVersions} editor={editor} state={state} id={proposals.id} onClose={proposals.onClose} />}
+      {state && proposals && (
+        <ProposalPanel boardFile={requests?.file} openVersions={requests?.openVersions} editor={editor} state={state} id={proposals.id} onClose={proposals.onClose} />
+      )}
 
       {readOnly !== null && (
         <div className="readonly-banner" role="status" data-testid="readonly-banner">

@@ -187,8 +187,9 @@ test('real hidden browser enforces look-first, preview_proposal overview + close
 
     // 6. Real-DOM direct-edit parity: on an agent board with Allow direct edits ON,
     //    submitting `place: { below }` a narrow wrapped text card saves at the preview's Y coordinate (no overlap).
-    const directOutline = `## Free\n${anchorWords}`
-    const directStyle = { frames: [{ name: 'Free', freeform: true, cards: [{ width: 160, left: 20, top: 20 }] }] }
+    const directWords = Array.from({ length: 6 }, (_, i) => `Wrapped line segment ${i + 1} with plenty of text`).join(' ')
+    const directOutline = `## Free\n${directWords}`
+    const directStyle = { frames: [{ name: 'Free', freeform: true, width: 420, height: 1800, cards: [{ width: 160, left: 20, top: 20 }] }] }
     const directBoardPreview = await callTool(folder, 'preview_board', { outline: directOutline, style: directStyle }, agentA)
     expect(directBoardPreview.isError, directBoardPreview.text).toBe(false)
     const directCreated = await callTool(folder, 'create_board', {

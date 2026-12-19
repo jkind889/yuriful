@@ -172,6 +172,12 @@ export type ProposalItem =
   | DeleteItem
   | CaptionItem
 
+/** Saved preview views stored alongside a proposal JSON file. */
+export interface ProposalPreview {
+  overview: true
+  close?: true
+}
+
 /** Stored proposal file shape (rule A1). */
 export interface Proposal {
   /** A proposed inbox placement is exactly one addition. */
@@ -186,6 +192,10 @@ export interface Proposal {
   reason: string
   base: string
   items: ProposalItem[]
+  /** Non-blocking layout/style warnings recorded when the proposal was previewed. */
+  warnings?: string[]
+  /** Which rendered preview PNG files were saved beside this proposal. */
+  preview?: ProposalPreview
 }
 
 /** Live status of one proposal item against a board (rules A7, A8, A9, A26). */

@@ -16,6 +16,10 @@ import type { ProposalDraftRequest } from '../src/persistence/vaultApi.ts'
 import { captureLink, CAPTURE_SIZE_LIMIT } from './captureLink.ts'
 import { flushDir, listNames, placeNew, replaceWithRetry, tempPath, writeFlushed } from './files.ts'
 import { imageInfo } from './imageInfo.ts'
+import type { PreviewImageResult } from '../src/render/protocol.ts'
+import type { PreviewRenderer } from './previewBrowser.ts'
+import { passArtifacts } from './previewGate.ts'
+import { draftProposal, proposalRenderBase } from './proposals.ts'
 import { chooseBoard, readableBoards } from './readingFolder.ts'
 import { isBoardFileName, type Vault } from './vault.ts'
 import { checkedVideo, VideoRefusal } from './videoCapture.ts'
@@ -257,8 +261,12 @@ export function inboxImage(vault: Vault, id: string) {
   const dir = captureDir(stashRoot(vault))
   const { item } = record(dir, id)
   if (!item.image) throw Error('Choose a picture.')
+  return captureImage(vault, item.image.asset)
+}
+
+function captureImage(vault: Vault, asset: string) {
   const assets = path.join(vault.folder, 'assets')
-  const name = findImageFile(item.image.asset, listNames(assets))
+  const name = findImageFile(asset, listNames(assets))
   if (!name) throw Error('This picture is missing from assets.')
   const file = path.join(assets, name)
   regular(file, CAPTURE_SIZE_LIMIT)
@@ -326,12 +334,24 @@ async function list(vault: Vault, root: string, localBoard?: string) {
   }
 }
 
-export function inboxAction(vault: Vault, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, localBoard?: string) {
-  if (input.action === 'list') return withStash(vault, root => list(vault, root, localBoard))
-  return withStash(vault, root => changeCapture(vault, captureDir(root), input, agent, notify))
+export class StashCheckRefusal extends Error {
+  constructor(
+    message: string,
+    readonly refusals: string[],
+    readonly warnings: string[],
+    readonly overview: PreviewImageResult,
+    readonly close?: PreviewImageResult,
+  ) {
+    super(message)
+  }
 }
 
-async function changeCapture(vault: Vault, dir: string, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void) {
+export function inboxAction(vault: Vault, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, localBoard?: string, renderer?: PreviewRenderer) {
+  if (input.action === 'list') return withStash(vault, root => list(vault, root, localBoard))
+  return withStash(vault, root => changeCapture(vault, captureDir(root), input, agent, notify, renderer))
+}
+
+async function changeCapture(vault: Vault, dir: string, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, renderer?: PreviewRenderer) {
   const { action, id } = input
   if (action === 'capture') return { item: await saveCapture(vault, dir, inputOf(input), agent ?? 'Yuriful') }
   if (action === 'video-meta' && isCaptureId(id)) {
@@ -360,7 +380,32 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
       : [{ kind: 'add-text', words, ...where }],
     ...(item.image && { images: { [id]: item.image } }),
   }
-  const answer = await vault.propose(file, draft, agent, { id, literal: !item.image && !item.url })
+  const inbox = { id, literal: !item.image && !item.url }
+  let preview
+  if (renderer) {
+    const board = await vault.proposalBoard(file)
+    if ('ok' in board) throw Error('detail' in board ? board.detail : 'Could not read the board.')
+    const drafted = draftProposal(vault.folder, board, draft, agent, Date.now(), inbox)
+    if (!drafted.ok) throw Error(drafted.refusals.join('\n'))
+    const request = proposalRenderBase(vault.folder, board.doc)
+    if (item.image) {
+      const { bytes, type } = captureImage(vault, item.image.asset)
+      request.assets.push({ id: item.image.asset, mimeType: type, dataBase64: bytes.toString('base64') })
+    }
+    const result = await renderer.renderProposal({ ...request, proposal: drafted.proposal })
+    if (!result.ok) throw Error(result.refusals?.join('\n') || result.error)
+    if (result.checks?.refusals.length) {
+      const refusals = result.checks.refusals
+      const warnings = result.checks.warnings
+      const lines = [
+        'Refused:', ...refusals.map(r => `- ${r}`),
+        ...(warnings.length ? ['Warned:', ...warnings.map(w => `- ${w}`)] : []),
+      ]
+      throw new StashCheckRefusal(lines.join('\n'), refusals, warnings, result.overview, result.close)
+    }
+    preview = { base: board.rev, artifacts: passArtifacts(result) }
+  }
+  const answer = await vault.propose(file, draft, agent, { ...inbox, preview })
   if (!answer.ok) throw Error('refusals' in answer ? answer.refusals.join(' ') : 'detail' in answer ? answer.detail : 'Could not write the proposal.')
   notify(file)
   return { proposal: answer.proposal.id }

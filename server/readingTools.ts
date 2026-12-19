@@ -647,8 +647,7 @@ export async function callTool(folder: string, name: string, args?: unknown, con
   if (name === 'get_board_design_guide') return { text: guide, isError: false }
   if (spec.live || spec.proposal) {
     const live = spec.live ? await spec.live(folder, given, context.agent) : await spec.proposal!(folder, given, context)
-    if (!live.ok) return wrapped(live.sentence, true)
-    const result = wrapped(live.text, false, live.image)
+    const result = wrapped(live.ok ? live.text : live.sentence, !live.ok, live.image)
     if (live.stills) result.stills = live.stills
     return result
   }

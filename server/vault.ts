@@ -59,7 +59,7 @@ import { followWikiLinks, frameRenames, noteRename } from '../src/model/wikiInde
 import type { WikiRename } from '../src/model/wikiLinks.ts'
 import { companionPath, ensureCompanion, proposalCompanion } from './imageCompanion.ts'
 import type { DraftImage, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
-import type { MeasuredLayout } from '../src/render/protocol.ts'
+import type { PassArtifacts } from './previewGate.ts'
 import { noBoardPass, noProposalPass, PASS_TTL_MS } from './previewGate.ts'
 import { rememberUpload, settleUploads } from './rejectedImages.ts'
 import { imageInfo } from './imageInfo.ts'
@@ -240,7 +240,8 @@ type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRe
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
 type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean }
 type ConsumeProposalPass = (boardId: string, rev: string) => boolean
-type ProposalPassLayout = (boardId: string, rev: string) => MeasuredLayout | undefined
+type ProposalArtifacts = (boardId: string, rev: string) => PassArtifacts | undefined
+type InboxPlacement = { id: string; literal: boolean; preview?: { base: string; artifacts: PassArtifacts } }
 type DraftResult = (ProposalDraftAnswer | typeof noProposalPass) & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
 type RenameResult = Exclude<ActionAnswer, { ok: true }> | { ok: true; file: string; changed: false }
   | { ok: true; file: string; changed: true; boardId: string; base: string; rev: string; title: string }
@@ -926,6 +927,14 @@ export class Vault {
     return { ok: true, proposals, images }
   }
 
+  async proposalPreview(file: string, id: string, view: 'overview' | 'close', boardId?: string): Promise<Buffer | null> {
+    const board = await this.proposalBoard(file)
+    if (!('ok' in board) && (!boardId || board.id === boardId)) return this.proposalStore.preview(board.id, id, view)
+    // Follow a board renamed from All boards (even if another board reused the old filename).
+    if (boardId && this.fileHolding(boardId) !== null) return this.proposalStore.preview(boardId, id, view)
+    return null
+  }
+
   /** Only this path can stamp the first operation as an agent. A tab's SaveRequest cannot do so. */
   createAgentBoard(doc: BoardDoc, agent: string, request: string, run: string, consumePass?: () => boolean): Promise<SaveAnswer | typeof noBoardPass> {
     return this.serialNew(async () => {
@@ -964,16 +973,16 @@ export class Vault {
     })
   }
 
-  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean, isBusy: (id: string) => boolean = isOpen, consumePass?: ConsumeProposalPass, passLayout?: ProposalPassLayout): Promise<DraftResult> {
-    return this.tryDirect(file, id, draft, agent, isBusy, isOpen, consumePass, passLayout)
+  followUp(file: string, id: string, draft: ProposalDraftRequest, agent: string, isOpen: () => boolean, isBusy: (id: string) => boolean = isOpen, consumePass?: ConsumeProposalPass, artifactsFor?: ProposalArtifacts): Promise<DraftResult> {
+    return this.tryDirect(file, id, draft, agent, isBusy, isOpen, consumePass, artifactsFor)
   }
 
   /** Check permission and write in the same per-board queue as a tab save. Only follow-ups
    * supply isOpen, allowing the original closed-board ownership rules when the toggle is off. */
-  private tryDirect(file: string, id: string, draft: ProposalDraftRequest, agent: string, isBusy: (id: string) => boolean, isOpen?: () => boolean, consumePass?: ConsumeProposalPass, passLayout?: ProposalPassLayout): Promise<DraftResult> {
+  private tryDirect(file: string, id: string, draft: ProposalDraftRequest, agent: string, isBusy: (id: string) => boolean, isOpen?: () => boolean, consumePass?: ConsumeProposalPass, artifactsFor?: ProposalArtifacts): Promise<DraftResult> {
     const slot = this.slot(file)
     return this.serial(slot, async (): Promise<DraftResult> => {
-      const pending = () => this.pendingProposal(slot.file, draft, agent, undefined, consumePass)
+      const pending = () => this.pendingProposal(slot.file, draft, agent, undefined, consumePass, artifactsFor)
       const cur = await this.refresh(slot, id)
       if (cur.kind === 'other' || cur.kind === 'none') return { ok: false, error: 'not-found', detail: 'The board changed. Read it again.' }
       if (cur.kind === 'busy' || !cur.read.ok || !cur.read.meta.origin) return pending()
@@ -984,14 +993,14 @@ export class Vault {
         : isOpen
       if (!blocked || blocked()) return pending()
       const doc = docOf(board)
-      const checked = draftProposal(this.folder, { id, doc, rev: cur.rev }, draft, agent, this.now())
+      const artifacts = artifactsFor?.(meta.id, cur.rev)
+      const checked = draftProposal(this.folder, { id, doc, rev: cur.rev }, draft, agent, this.now(), undefined, artifacts)
       if (!checked.ok) return { ok: false, error: 'invalid-draft', refusals: checked.refusals }
       let direct
       try {
         const touched = new Set<string>()
         const history = allowAllCards ? [] : readHistory(this.folder, this.device, file, touched)
-        const layout = passLayout?.(meta.id, cur.rev)
-        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal, touched, { allowAllCards, layout })
+        direct = directChanges(this.folder, doc, cur.read.meta.origin, history, checked.proposal, touched, { allowAllCards, layout: artifacts?.layout })
       } catch {
         // A missing or damaged history grants no direct editing rights.
         return pending()
@@ -1004,12 +1013,12 @@ export class Vault {
       const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, blocked })
       if (!saved.ok && saved.error === 'conflict' && blocked()) {
         // A tab became busy during the save. The same submission may still wait on that revision.
-        return this.pendingProposal(slot.file, draft, agent, undefined, consumePass && ((id, rev) => id === meta.id && rev === cur.rev))
+        return this.pendingProposal(slot.file, draft, agent, undefined, consumePass && ((id, rev) => id === meta.id && rev === cur.rev), () => artifacts)
       }
       if (!saved.ok) return { ok: false, error: 'bad-request', detail: saved.error === 'bad-request' ? saved.detail : 'The board could not be updated. Check it before trying again.' }
       const changedBoard = { boardId: meta.id, boardFile: saved.file, base: cur.rev, rev: saved.rev }
       try {
-        const stored = await this.proposalStore.create(proposal)
+        const stored = await this.proposalStore.create(proposal, artifacts)
         if (stored.ok) return { ok: true, proposal, changedBoard }
       } catch {
         // The board is already saved. Never suggest repeating additions that succeeded.
@@ -1019,24 +1028,26 @@ export class Vault {
   }
 
   /** B1 to B3: an agent's draft for the board in `file`, checked against the board as saved and stored whole, or every sentence that refuses it. */
-  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, isBusy: (id: string) => boolean = () => false, consumePass?: ConsumeProposalPass, passLayout?: ProposalPassLayout): Promise<DraftResult> {
+  async propose(file: string, draft: ProposalDraftRequest, agent: string, inbox?: InboxPlacement, isBusy: (id: string) => boolean = () => false, consumePass?: ConsumeProposalPass, artifactsFor?: ProposalArtifacts): Promise<DraftResult> {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
-    if (!inbox && board.agentCreated && this.isDirectEditsEnabled(board.id)) return this.tryDirect(file, board.id, draft, agent, isBusy, undefined, consumePass, passLayout)
-    if (!consumePass) return this.pendingProposal(file, draft, agent, inbox, undefined, board)
+    if (!inbox && board.agentCreated && this.isDirectEditsEnabled(board.id)) return this.tryDirect(file, board.id, draft, agent, isBusy, undefined, consumePass, artifactsFor)
+    if (!consumePass) return this.pendingProposal(file, draft, agent, inbox, undefined, artifactsFor, board)
     const slot = this.slot(file)
-    return this.serial(slot, () => this.pendingProposal(slot.file, draft, agent, inbox, consumePass))
+    return this.serial(slot, () => this.pendingProposal(slot.file, draft, agent, inbox, consumePass, artifactsFor))
   }
 
-  private async pendingProposal(file: string, draft: ProposalDraftRequest, agent: string, inbox?: { id: string; literal: boolean }, consumePass?: ConsumeProposalPass, known?: { id: string; rev: string; doc: BoardDoc }): Promise<DraftResult> {
+  private async pendingProposal(file: string, draft: ProposalDraftRequest, agent: string, inbox?: InboxPlacement, consumePass?: ConsumeProposalPass, artifactsFor?: ProposalArtifacts, known?: { id: string; rev: string; doc: BoardDoc }): Promise<DraftResult> {
     const board = known ?? await this.proposalBoard(file)
     if ('ok' in board) return board
-    const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox)
+    if (inbox?.preview && inbox.preview.base !== board.rev) return { ok: false, error: 'bad-request', detail: 'The board changed during the preview. Propose this capture again.' }
+    const artifacts = inbox?.preview?.artifacts ?? artifactsFor?.(board.id, board.rev)
+    const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox, artifacts)
     if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
     if (consumePass && !consumePass(board.id, board.rev)) return noProposalPass
     this.drafting.add(drafted.proposal)
     try {
-      const stored = await this.proposalStore.create(drafted.proposal)
+      const stored = await this.proposalStore.create(drafted.proposal, artifacts)
       return stored.ok ? { ok: true, proposal: stored.value } : stored
     } catch (e) {
       if (e instanceof CannotWriteError) return this.cannotWrite(e)

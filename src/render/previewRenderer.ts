@@ -18,6 +18,7 @@ import { boxOf, STAND_IN_IMAGE } from '../model/sizes.ts'
 import type { BoardDoc, TextRecord } from '../model/types.ts'
 import type { Rect, Size } from '../model/viewport.ts'
 import { pictureRegion, type RegionItem } from '../persistence/liveClient.ts'
+import { checkPreview, type ProposalScope } from './previewChecks.ts'
 import {
   textMeasureKey,
   type MeasuredBox, type MeasuredLayout, type PreviewAssetPayload, type PreviewImageResult, type ProposalHighlight,
@@ -109,7 +110,7 @@ function measureObjects(
 function resolveProposal(
   doc: BoardDoc, proposal: Proposal, noteWords: Record<string, string> | undefined,
   images: ReadonlyMap<string, PictureSource>,
-): { ok: true; doc: BoardDoc; highlights: ProposalHighlight[]; measuredLayout: MeasuredLayout } | { ok: false; refusals: string[] } {
+): { ok: true; doc: BoardDoc; highlights: ProposalHighlight[]; measuredLayout: MeasuredLayout; scope: ProposalScope } | { ok: false; refusals: string[] } {
   const arranged = new Set(doc.frames.filter(f => arrangedLayout(f.layout)).map(f => f.id))
   const host = bitmapCardHost()
   const measurer = new DomCardMeasurer()
@@ -142,7 +143,12 @@ function resolveProposal(
     const afterScene = new Scene(afterDoc, sizer)
     afterScene.settle(true)
     const highlights = resolved.resolved.map(row => highlight(row, beforeScene, afterScene))
-    return { ok: true, doc: afterDoc, highlights, measuredLayout: { before, byKey } }
+    const scope = {
+      ids: new Set(highlights.flatMap(h => h.ids)),
+      restyled: new Set(resolved.resolved.flatMap(row => row.kind === 'style' ? [row.id] : [])),
+      before: measuredScene(settledBefore).board,
+    }
+    return { ok: true, doc: afterDoc, highlights, measuredLayout: { before, byKey }, scope }
   } finally {
     host.remove()
   }
@@ -163,28 +169,32 @@ function layout(doc: BoardDoc, images: ReadonlyMap<string, PictureSource>) {
     const objects = measureObjects(doc, images, measure)
     const scene = new Scene({ ...doc, objects }, { textHeight: rec => measure(rec).height })
     scene.settle(true)
-    const board = { ...doc, ...scene.state(doc) }
-    // boxOf applies the Rows scale and rotation after measuring the card's own size.
-    const cards: MeasuredBox[] = board.objects.map(rec => ({
-      id: rec.id, kind: rec.type, ...boxOf(rec, board),
-      ...(rec.code && { code: rec.code }),
-      ...(rec.frameId && { frameId: rec.frameId }),
-      ...(rec.type === 'text' && { drawnHeight: rec.drawnHeight }),
-    }))
-    board.frames = board.frames.map(f => {
-      if (!arranged.has(f.id)) return f
-      const members = cards.filter(c => c.frameId === f.id).map(c => ({
-        id: c.id, left: c.left, top: c.top, width: c.right - c.left, height: c.bottom - c.top,
-      }))
-      return { ...f, ...reachOf(f, members) }
-    })
-    const frames: MeasuredBox[] = board.frames.map(f => ({
-      id: f.id, kind: 'frame', ...boxOf(f, board), ...(f.code && { code: f.code }),
-    }))
-    return { board, boxes: [...frames, ...cards], measurer }
+    return { ...measuredScene({ ...doc, ...scene.state(doc) }), measurer }
   } finally {
     host.remove()
   }
+}
+
+function measuredScene(doc: BoardDoc) {
+  const board = { ...doc }
+  // boxOf applies the Rows scale and rotation after measuring the card's own size.
+  const cards: MeasuredBox[] = board.objects.map(rec => ({
+    id: rec.id, kind: rec.type, ...boxOf(rec, board),
+    ...(rec.code && { code: rec.code }),
+    ...(rec.frameId && { frameId: rec.frameId }),
+    ...(rec.type === 'text' && { drawnHeight: rec.drawnHeight }),
+  }))
+  board.frames = board.frames.map(f => {
+    if (!arrangedLayout(f.layout)) return f
+    const members = cards.filter(c => c.frameId === f.id).map(c => ({
+      id: c.id, left: c.left, top: c.top, width: c.right - c.left, height: c.bottom - c.top,
+    }))
+    return { ...f, ...reachOf(f, members) }
+  })
+  const frames: MeasuredBox[] = board.frames.map(f => ({
+    id: f.id, kind: 'frame', ...boxOf(f, board), ...(f.code && { code: f.code }),
+  }))
+  return { board, boxes: [...frames, ...cards] }
 }
 
 function withTitle(box: MeasuredBox): Rect {
@@ -338,19 +348,22 @@ async function decodeImage(blob: Blob, source: Size | undefined, target: Size): 
 }
 
 interface PaintOptions {
+  draft?: boolean
   highlights?: ProposalHighlight[]
   proposal?: Proposal
   noteWords?: Record<string, string>
-  tolerateMissing?: (id: string) => boolean
+  draftAssets?: Set<string>
 }
 
 async function paint(
   doc: BoardDoc, targetName: string | null, sizeOf: (region: Rect) => Size,
   load: (id: string) => Promise<Blob>, options: PaintOptions = {},
 ) {
-  const { proposal, noteWords, tolerateMissing } = options
+  const { proposal, noteWords, draftAssets } = options
   let activeDoc = doc
   let highlights = options.highlights ?? []
+  let scope: ProposalScope | undefined = highlights.length ? { ids: new Set(highlights.flatMap(h => h.ids)) } : undefined
+  const failedAssets = new Set<string>()
   let measuredLayout: MeasuredLayout | undefined
   const images = new Map<string, PictureSource>()
   try {
@@ -369,6 +382,7 @@ async function paint(
       if (!resolved.ok) return { ok: false as const, refusals: resolved.refusals }
       activeDoc = resolved.doc
       highlights = resolved.highlights
+      scope = resolved.scope
       measuredLayout = resolved.measuredLayout
     }
     const scene = layout(activeDoc, images)
@@ -395,11 +409,34 @@ async function paint(
         }
       }
     }
+    // A submitted picture still has to decode even if a later change removed it.
+    if (scope && draftAssets) {
+      for (const id of draftAssets) {
+        if (!wanted.has(id)) wanted.set(id, { source: undefined, target: STAND_IN_IMAGE })
+      }
+    }
+    // Decode any deleted pre-change pictures so contrast checks can compare against the old backdrop.
+    if (scope?.before) {
+      const kept = new Set(board.objects.map(o => o.id))
+      for (const o of scope.before.objects) {
+        if (o.type === 'text' || kept.has(o.id)) continue
+        const id = o.type === 'image' ? o.assetId : o.posterAssetId
+        if (!id || wanted.has(id) || images.has(id)) continue
+        const source = o.sourceWidth && o.sourceHeight ? { width: o.sourceWidth, height: o.sourceHeight } : undefined
+        wanted.set(id, { source, target: { width: 128, height: 128 } })
+      }
+    }
     for (const [id, { source, target }] of wanted) {
       if (images.has(id)) continue
       try { images.set(id, await decodeImage(await load(id), source, target)) }
-      catch (error) { if (!tolerateMissing?.(id)) throw error }
+      catch (error) {
+        if (targetName !== null) throw error
+        if (options.draft || draftAssets?.has(id)) failedAssets.add(id)
+      }
     }
+    const checks = options.draft || scope
+      ? await checkPreview(board, boxes, images, failedAssets, scope)
+      : undefined
     async function draw({ region, size }: typeof overview, outline?: Rect) {
       const picture = await renderSceneRegionToCanvas(board, region, {
         size, measurer, getImage: id => images.get(id),
@@ -411,7 +448,7 @@ async function paint(
       return { ...picture, size }
     }
     const picture = await draw(overview, changed && pad(changed, 12))
-    return { ok: true as const, ...picture, measured: boxes, measuredLayout, close: close && await draw(close) }
+    return { ok: true as const, ...picture, measured: boxes, checks, measuredLayout, close: close && await draw(close) }
   } finally {
     for (const src of images.values()) if ('sourceWidth' in src && 'close' in src.image) src.image.close()
   }
@@ -451,21 +488,22 @@ async function png({ canvas, size }: { canvas: HTMLCanvasElement; size: Size }):
 
 async function renderDraft(request: RenderDraftRequest): Promise<RenderDraftResult> {
   return withFonts(request.fonts, async () => {
-    const picture = await paint(request.doc, null, previewSize(request.maxSide), imageLoader(request.assets))
+    const picture = await paint(request.doc, null, previewSize(request.maxSide), imageLoader(request.assets), { draft: true })
     if (!picture.ok) return { ok: false, error: picture.refusals.join('\n') }
-    return { ok: true, ...await png(picture), boxes: picture.measured }
+    return { ok: true, ...await png(picture), boxes: picture.measured, checks: picture.checks }
   })
 }
 
 async function renderProposal(request: RenderProposalRequest): Promise<RenderProposalResult> {
   return withVaultFonts(request.fontIds, async () => {
     const draftAssets = new Set(request.assets.map(a => a.id))
+    for (const item of request.proposal?.items ?? []) if (item.kind === 'add-image') draftAssets.add(item.asset)
     const picture = await paint(request.doc, null, previewSize(request.maxSide),
       imageLoader(request.assets, request.assetUrls), {
         highlights: request.highlights,
         proposal: request.proposal,
         noteWords: request.noteWords,
-        tolerateMissing: id => !draftAssets.has(id),
+        draftAssets,
       })
     if (!picture.ok) return { ok: false, error: 'invalid-draft', refusals: picture.refusals }
     const overview = await png(picture)
@@ -473,6 +511,7 @@ async function renderProposal(request: RenderProposalRequest): Promise<RenderPro
       ok: true, overview,
       ...(picture.close && { close: await png(picture.close) }),
       boxes: picture.measured,
+      ...(picture.checks && { checks: picture.checks }),
       ...(picture.measuredLayout && { measuredLayout: picture.measuredLayout }),
     }
   })
