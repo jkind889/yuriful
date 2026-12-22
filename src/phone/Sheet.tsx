@@ -10,6 +10,8 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   const start = useRef<number | null>(null)
   /** A drag ends with a click on the grip too, which must not close the sheet by itself. */
   const dragged = useRef(false)
+  /** How far the last move took it. The state can lag behind the finger by a frame. */
+  const by = useRef(0)
   const [drag, setDrag] = useState(0)
   useEffect(() => {
     const before = document.activeElement
@@ -40,18 +42,19 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
         onPointerDown={(e) => {
           start.current = e.clientY
           dragged.current = false
+          by.current = 0
           e.currentTarget.setPointerCapture(e.pointerId)
         }}
         onPointerMove={(e) => {
           if (start.current === null) return
-          const by = Math.max(0, e.clientY - start.current)
-          if (by > 4) dragged.current = true
-          setDrag(by)
+          by.current = Math.max(0, e.clientY - start.current)
+          if (by.current > 4) dragged.current = true
+          setDrag(by.current)
         }}
         onLostPointerCapture={() => {
           start.current = null
           setDrag(0)
-          if (drag > CLOSE_AT) onClose()
+          if (by.current > CLOSE_AT) onClose()
         }}
       />
       <div className="phone-sheet-body">{children}</div>
