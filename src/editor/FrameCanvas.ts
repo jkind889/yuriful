@@ -25,6 +25,8 @@ export class FrameCanvas extends Canvas {
   drawWires: ((ctx: CanvasRenderingContext2D) => void) | null = null
   /** Optional hook to draw wire connector ports and draft wire right above frame outlines/labels. */
   drawWireOverlay: ((ctx: CanvasRenderingContext2D) => void) | null = null
+  /** Viewer mode: a frame narrower than this many CSS pixels on the screen is drawn without its label. */
+  labelsFrom = 0
   /** Optional palette for frame outlines, labels and active/draft accent. */
   framePalette?: FrameOverlayPalette
 
@@ -37,7 +39,9 @@ export class FrameCanvas extends Canvas {
       const selected = new Set<FabricObject>(this.getActiveObjects())
       const frames: DrawnFrame[] = []
       for (const obj of this.getObjects()) {
-        if (isFrame(obj) && obj.visible) frames.push({ overlay: frameOverlay(obj, this.viewportTransform), selected: selected.has(obj) })
+        if (!isFrame(obj) || !obj.visible) continue
+        const overlay = frameOverlay(obj, this.viewportTransform)
+        frames.push({ overlay: overlay.outline.width < this.labelsFrom ? { ...overlay, text: '' } : overlay, selected: selected.has(obj) })
       }
       if (frames.length > 0 || this.draft) {
         const [zoom, , , , panX, panY] = this.viewportTransform

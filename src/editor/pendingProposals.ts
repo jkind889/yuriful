@@ -157,6 +157,11 @@ export class PendingProposals {
     this.disposed = true
   }
 
+  /** T35: a decision of this tab that Yuriful has not taken yet is kept here. */
+  unsent(): boolean {
+    return [...this.kept.values()].some((kept) => [...kept.values()].some((k) => !k.dropped))
+  }
+
   /** T30: the live link said a board's proposals changed; asks when it is this board's. */
   changedFor(boardFile: string) {
     if (boardFile === this.host.boardFile()) this.ask()

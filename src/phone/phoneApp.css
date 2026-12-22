@@ -1,0 +1,211 @@
+/* The board on a phone: the canvas runs full bleed, and two smoked capsules float over it. */
+.phone-view {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phone-surface {
+  position: absolute;
+  inset: 0;
+}
+
+/* Never seen: its box is the screen without the notch, the rounded corners and the home bar. */
+.phone-safe {
+  position: absolute;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.phone-glass {
+  border: 1px solid var(--phone-edge);
+  background: var(--phone-bar);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.phone-top,
+.phone-foot,
+.phone-strip {
+  position: absolute;
+  z-index: 10;
+  left: calc(10px + env(safe-area-inset-left));
+  right: calc(10px + env(safe-area-inset-right));
+}
+
+.phone-top {
+  top: var(--phone-top);
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 3px;
+  border-radius: 16px;
+}
+
+.phone-top h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-right: 12px;
+  overflow: hidden;
+  font: 600 17px/1.3 var(--font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+}
+
+.phone-icon:disabled {
+  color: #5b6574;
+}
+
+/* The pill is as drawn; its button fills the bar's height, so a thumb can't miss it. */
+.phone-waiting {
+  flex: none;
+  min-height: 46px;
+  padding: 0 7px 0 4px;
+  border: 0;
+  background: none;
+}
+
+.phone-waiting span {
+  display: block;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: #b9a4ff;
+  color: #13161a;
+  font: 600 15px/1.2 var(--font);
+}
+
+.phone-strip {
+  top: calc(var(--phone-top) + 60px);
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font: 400 15px/1.35 var(--font);
+}
+
+.phone-foot {
+  bottom: var(--phone-bottom);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.phone-foot > * {
+  pointer-events: auto;
+}
+
+.phone-foot[data-off],
+.phone-foot[data-off] *,
+.phone-frames[data-off],
+.phone-frames[data-off] * {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.phone-frames {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 16px;
+}
+
+.phone-frames p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  text-align: center;
+  font: 400 14px/1.3 var(--font);
+  color: var(--muted);
+}
+
+.phone-frames strong,
+.phone-frames span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-frames strong {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 17px;
+}
+
+.phone-frames span {
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-fit {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--accent);
+  color: #13161a;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.phone-view :focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.phone-quiet {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+  font: 400 17px/1.4 var(--font);
+  pointer-events: none;
+}
+
+.phone-stopped {
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+}
+
+.phone-stopped p {
+  margin: 0 0 12px;
+  text-align: center;
+  font: 600 20px/1.35 var(--font);
+}
+
+.phone-stopped a {
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+}
