@@ -16,7 +16,8 @@
  *   note, a copy's file) needs no read.
  * - S2. A card whose words differ from its file's (typed into, formatted, an undo or redo) writes them
  *   to the file, changing only the lines touched (`writeNoteMarkdown` over the file as last read, rule
- *   66), against the revision last read. Saves of one note go one at a time, half a second after the
+ *   66), against the revision last read. A card that shows exactly what its file shows is not changed, whatever
+ *   the file holds that a card can't show (`markdownOfBlocks`). Saves of one note go one at a time, half a second after the
  *   last change, and at once when the edit ends or the page is hidden. A board shows a note on one card
  *   at most (N4): what is saved for a note is its one card's words, and the answer to a save changes no card.
  * - S3. A save refused as stale (409) is merged line by line with what the file holds now
@@ -51,7 +52,7 @@ import { canonicalTextContent, contentOfBlocks, legacyToBlocks, plainTextOf, wit
 import { DEFAULT_FONT } from '../model/richText.ts'
 import type { BlockNode, FontId, TextRecord } from '../model/types.ts'
 import { blocksToNoteDoc, mergeNoteLines, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, writeNoteMarkdown } from '../model/notes/index.ts'
-import type { NoteDocument } from '../model/notes/index.ts'
+import type { NoteBlock, NoteDocument } from '../model/notes/index.ts'
 import { rewriteWikiMarkdown, type WikiRename } from '../model/wikiLinks.ts'
 import { textRevision } from '../persistence/sha256.ts'
 import { lcsStringMatches } from '../model/notes/noteMerge.ts'
@@ -74,10 +75,41 @@ export function blocksOfText(rec: NoteTextSource): BlockNode[] {
 // note card's words exactly as the editor does (agent canvas Slice 7). Re-exported here for the editor.
 export { contentOfBlocks, withBlocks }
 
-/** The Markdown a card's words write over the file as last read (`base`), or fresh when there is none. */
+/** A note's file as a card in `font` can show it. */
+interface NoteOnCard {
+  font: FontId
+  /** The words the card shows for it, as `blocksOfText` gives them. */
+  shown: string
+  /** The file without the fonts the card has anyway: the card's words don't name those. */
+  base: NoteDocument
+}
+
+/** Asked for every note card at every edit, so each file read is worked out once per font. */
+const onCards = new WeakMap<NoteDocument, NoteOnCard>()
+
+function noteOnCard(doc: NoteDocument, font: FontId = DEFAULT_FONT): NoteOnCard {
+  const known = onCards.get(doc)
+  if (known?.font === font) return known
+  const withoutFont = (key: string, value: unknown) => (key === 'font' && value === font ? undefined : value)
+  const made: NoteOnCard = {
+    font,
+    shown: JSON.stringify(blocksOfText(contentOfBlocks(noteDocToBlocks(doc, font), { font }))),
+    base: { ...doc, originalBlocks: JSON.parse(JSON.stringify(doc.originalBlocks ?? doc.blocks, withoutFont)) as NoteBlock[] },
+  }
+  onCards.set(doc, made)
+  return made
+}
+
+/**
+ * The Markdown a card's words write over the file as last read (`base`), or fresh when there is none. A card
+ * that shows exactly what the file shows on it gives the file's own bytes: some files hold what no card can
+ * show (blank lines only, a font that is also the card's), and that is not a change.
+ */
 export function markdownOfBlocks(blocks: readonly BlockNode[], font: FontId | undefined, base?: NoteDocument | null): string {
-  const doc = blocksToNoteDoc(blocks, font)
-  return base ? writeNoteMarkdown(doc, base) : writeNoteMarkdown(doc)
+  if (!base) return writeNoteMarkdown(blocksToNoteDoc(blocks, font))
+  const file = noteOnCard(base, font)
+  if (base.source !== undefined && JSON.stringify(blocks) === file.shown) return base.source
+  return writeNoteMarkdown(blocksToNoteDoc(blocks, font), file.base)
 }
 
 /** A note's file name without `.md`, as the panel and the bin line show it. */
@@ -460,12 +492,14 @@ export class NoteSync {
     return s !== undefined && s.content !== null && !s.missing && !this.pending.has(card.id) && this.markdownOf(card, s) !== s.content
   }
 
-  /** The Markdown a card's words write over the file as last read; Restore's words before exactly, while the card shows them. */
+  /**
+   * The Markdown a card's words write over the file as last read; Restore's words before exactly, while the card
+   * shows them. Restore comes first: the file may show the same words and still not hold the same bytes.
+   */
   private markdownOf(card: NoteCard, s: NoteState): string {
-    const markdown = markdownOfBlocks(card.blocks, card.font, s.doc)
     const r = s.restore
-    if (r && markdown !== s.content && markdownOfBlocks(card.blocks, card.font, r.doc) === r.content) return r.content
-    return markdown
+    if (r && markdownOfBlocks(card.blocks, card.font, r.doc) === r.content) return r.content
+    return markdownOfBlocks(card.blocks, card.font, s.doc)
   }
 
   /**
