@@ -451,31 +451,60 @@ it('saves for a phone with the vault’s own key and revision checks, and makes 
   }
 })
 
-it('keeps a phone’s live link to a tab’s, and stores nothing it sends', async () => {
+it('attaches a phone to the live link only as a listener, whatever its address asks for', async () => {
   const s = await startProposalServer()
   const link = await start(s.dir)
-  const ws = (role: string, headers = {}) => new WebSocket(`ws://127.0.0.1:${link.port}/api/live?role=${role}&vault=${s.key}&board=${encodeURIComponent(s.boardFile)}`, { headers: { ...as(phone), origin, ...headers } })
+  const board = '&board=' + encodeURIComponent(s.boardFile)
+  const rest = '&vault=' + s.key + board
+  const ws = (query: string, headers = {}) => new WebSocket(`ws://127.0.0.1:${link.port}/api/live?${query}`, { headers: { ...as(phone), origin, ...headers } })
+  const refused = async (query: string, headers = {}) => {
+    const denied = ws(query, headers)
+    await expect(once(denied, 'open'), query).rejects.toThrow()
+    denied.terminate()
+  }
+  const noTab = async () => {
+    expect((await apiRequest(s, 'GET', '/api/live/context')).json).toEqual({ ok: false, reason: 'no-tab' })
+    expect([s.hub.hasBoard(s.boardFile, s.boardId), s.hub.hasBusyBoard(s.boardFile, s.boardId), s.hub.agents()]).toEqual([false, false, []])
+  }
+  const context = JSON.stringify({ type: 'context', boardFile: s.boardFile, boardId: s.boardId, busy: true, selectedIds: [], visibleIds: [], active: true, at: 1,
+    viewport: { zoom: 1, panX: 0, panY: 0 }, canvasSize: { width: 390, height: 844 } })
   try {
-    for (const attempt of [() => ws('agent'), () => ws('tab', { origin: 'https://other.test' }), () => ws('tab', { 'x-forwarded-for': '100.64.1.3' })]) {
-      const denied = attempt()
-      await expect(once(denied, 'open')).rejects.toThrow()
-      denied.terminate()
-    }
-    const heard: Array<{ type: string }> = []
-    const tab = ws('tab')
-    tab.on('message', data => heard.push(JSON.parse(String(data))))
-    await once(tab, 'open')
+    await refused('role=tab' + rest, { origin: 'https://other.test' })
+    await refused('role=tab' + rest, { 'x-forwarded-for': '100.64.1.3' })
+    for (const query of ['role=agent' + rest, 'role=agent&name=Luna' + rest, 'r%6fle=%61gent' + rest, 'role=agent&role=tab' + rest,
+      'role=tab' + board, 'role=tab&vault=' + board, 'role=tab&vault=other' + board, 'role=tab&vault=other' + rest,
+      'role=tab&vault=' + s.key, 'role=tab&board=' + rest]) await refused(query)
+
     const before = contents(s.dir)
-    for (const message of ['{', '[]', '{"type":"save","text":"x"}', '{"type":"render-response","requestId":"none","ok":true}',
-      JSON.stringify({ type: 'note-changed', path: 'Pressing notes.md', content: 'x' }), JSON.stringify({ type: 'board-changed', boardId: s.boardId, boardFile: s.boardFile })]) tab.send(message)
-    tab.ping()
-    await once(tab, 'pong')
+    const phones: Array<{ query: string; socket: WebSocket; heard: Array<{ type: string }> }> = []
+    for (const query of ['role=tab&tabId=t1' + rest, 'role=viewer' + rest, 'role=tab&role=tab' + rest, 'role=viewer&role=tab' + rest, 'role=tab&role=agent&name=Luna' + rest,
+      'role=tab' + rest + '&role=tab', 'r%6fle=tab' + rest, 'role=TAB' + rest, 'role=' + rest, 'role=painter' + rest, 'role=tab;role=agent' + rest,
+      'role=tab%26role%3Dagent' + rest, 'role=tab&vault=' + s.key + '&board=x%26role%3Dtab', rest.slice(1)]) {
+      const socket = ws(query)
+      const heard: Array<{ type: string }> = []
+      socket.on('message', data => heard.push(JSON.parse(String(data))))
+      await once(socket, 'open')
+      phones.push({ query, socket, heard })
+      for (const message of ['{', '[]', '{"type":"save","text":"x"}', '{"type":"render-response","requestId":"none","ok":true}', context,
+        JSON.stringify({ type: 'note-changed', path: 'Pressing notes.md', content: 'x' }), JSON.stringify({ type: 'board-changed', boardId: s.boardId, boardFile: s.boardFile })]) socket.send(message)
+      socket.ping()
+      await once(socket, 'pong')
+      await noTab()
+    }
     expect(contents(s.dir)).toEqual(before)
     expect((await postDraft(s, s.boardFile, { reason: 'Credit', changes: [{ kind: 'add-text', words: 'Credit' }] }, { agent: 'Luna' })).status).toBe(201)
-    await vi.waitFor(() => expect(heard).toContainEqual({ type: 'proposals', boardFile: s.boardFile }))
-    tab.close()
-    await once(tab, 'close')
-    expect((await apiRequest(s, 'GET', '/api/live/context')).json).toEqual({ ok: false, reason: 'no-tab' })
+    for (const { query, heard } of phones) await vi.waitFor(() => expect(heard, query).toContainEqual({ type: 'proposals', boardFile: s.boardFile }))
+    for (const { socket } of phones) socket.terminate()
+
+    // A Mac still attaches as a tab, and as nothing else.
+    for (const query of ['role=viewer' + rest, 'role=agent' + rest, 'role=viewer&role=tab' + rest, rest.slice(1)]) await refused(query, as(mac))
+    const tab = ws('role=tab' + rest, as(mac))
+    await once(tab, 'open')
+    tab.send(context)
+    await vi.waitFor(() => expect(s.hub.context()).toMatchObject({ ok: true, context: { boardId: s.boardId } }))
+    expect(s.hub.hasBusyBoard(s.boardFile, s.boardId)).toBe(true)
+    tab.terminate()
+    await vi.waitFor(noTab)
   } finally {
     link.close()
     await s.close()

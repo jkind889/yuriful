@@ -157,6 +157,58 @@ it('requires a clean report from every matching tab and still posts pending prop
   expect((await read()).rev).not.toBe(rev)
 })
 
+it('saves a direct edit with only a listener attached as it does with no tab, and tells the listener', async () => {
+  const { server, vault, id, file, read, toggle } = await fixture()
+  const { hub } = server
+  await toggle(true)
+  const send = (tool: string, words: string) => callTool(server.dir, tool, { board: file, reason: 'Refine', changes: [{ kind: 'add-text', words }] }, who)
+  const plain = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>')
+  const tools = ['propose_changes', 'follow_up']
+  const alone: string[] = []
+  for (const tool of tools) alone.push(plain((await send(tool, 'Foil')).text))
+  expect(alone[0]).toContain('(applied)')
+
+  const listener = await connectTab(server, file, 'phone', 'viewer')
+  for (const [i, tool] of tools.entries()) {
+    // Neither silence nor a claim of unsaved work holds the edit back.
+    if (i === 1) await report(listener, file, id, true)
+    expect([hub.hasBoard(file, id), hub.hasBusyBoard(file, id)]).toEqual([false, false])
+    const { rev } = await read()
+    expect(plain((await send(tool, 'Foil')).text)).toBe(alone[i])
+    const saved = await read()
+    expect(saved.rev).not.toBe(rev)
+    expect(await listener.next(m => m.type === 'board-changed')).toEqual({ type: 'board-changed', boardId: id, boardFile: file, base: rev, rev: saved.rev, agent: who.agent })
+    expect(await listener.next(m => m.type === 'proposals')).toEqual({ type: 'proposals', boardFile: file })
+  }
+  expect((await vault.list()).boards.find(b => b.id === id)?.pending ?? 0).toBe(0)
+})
+
+it('lets only the tab decide whether a direct edit waits when a listener shares the board', async () => {
+  const { server, id, file, read, toggle } = await fixture()
+  const { hub } = server
+  await toggle(true)
+  const tab = await connectTab(server, file)
+  const listener = await connectTab(server, file, 'phone', 'viewer')
+  await report(tab, file, id, false)
+  await report(listener, file, id, true)
+  const { rev } = await read()
+  expect((await postDraft(server, file, addition)).status).toBe(201)
+  const applied = await read()
+  expect(applied.rev).not.toBe(rev)
+  for (const each of [tab, listener]) expect(await each.next(m => m.type === 'board-changed' && m.rev === applied.rev)).toMatchObject({ base: rev })
+
+  await report(tab, file, id, true)
+  await report(listener, file, id, false)
+  expect(hub.hasBusyBoard(file, id)).toBe(true)
+  expect((await callTool(server.dir, 'propose_changes', { board: file, ...addition }, who)).text).toContain('waits')
+  expect((await read()).rev).toBe(applied.rev)
+
+  tab.close()
+  await expect.poll(() => hub.hasBoard(file, id)).toBe(false)
+  expect((await postDraft(server, file, addition)).status).toBe(201)
+  expect((await read()).rev).not.toBe(applied.rev)
+})
+
 it('stops a staged rename and falls back to a pending proposal when a tab starts editing before replacement', async () => {
   const dir = tempDir()
   let busy = false

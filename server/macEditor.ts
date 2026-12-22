@@ -197,13 +197,26 @@ function forward(req: IncomingMessage, res: ServerResponse, running: Running, pa
   else req.pipe(upstream)
 }
 
-function live(req: IncomingMessage, socket: Duplex, head: Buffer, running: Running) {
+/**
+ * The address a device's live link is opened at, or null when it is refused. A Mac attaches as a tab. A phone's
+ * page asks for a tab too, but it only listens: its request is written afresh, so nothing else it asks for
+ * gets through, a second `role` included.
+ */
+function liveTarget(role: Role, url: URL, raw: string): string | null {
+  const asked = url.searchParams.get('role')
+  const vault = url.searchParams.get('vault')
+  if (!vault || asked === 'agent') return null
+  if (role === 'editor') return asked === 'tab' ? raw : null
+  return LIVE_PATH + '?' + new URLSearchParams({ role: 'viewer', vault, board: url.searchParams.get('board') ?? '' })
+}
+
+function live(req: IncomingMessage, socket: Duplex, head: Buffer, running: Running, path: string) {
   const key = req.headers['sec-websocket-key']
   if (req.headers.upgrade?.toLowerCase() !== 'websocket' || !key || req.headers['sec-websocket-version'] !== '13') return socket.destroy()
-  // Negotiate an uncompressed tab socket. Only the WebSocket accept value
+  // Negotiate an uncompressed socket. Only the WebSocket accept value
   // travels back across Serve, never a local cookie or a raw HTTP response.
   const upstream = http.request({
-    hostname: '127.0.0.1', port: running.port, path: req.url, method: 'GET', agent: false,
+    hostname: '127.0.0.1', port: running.port, path, method: 'GET', agent: false,
     headers: { cookie: cookie(running), Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13' },
   })
   socket.once('close', () => upstream.destroy())
@@ -289,11 +302,13 @@ export function macEditor(folder: string, access: EditorAccess, files: EditorFil
     socket.on('error', () => socket.destroy())
     try {
       const url = targetOf(req, access.host)
-      if (req.method !== 'GET' || url?.pathname !== LIVE_PATH || url.searchParams.get('role') !== 'tab' ||
-          !url.searchParams.get('vault') || !await authorized(req, access)) return socket.destroy()
+      if (req.method !== 'GET' || url?.pathname !== LIVE_PATH) return socket.destroy()
+      const role = await authorized(req, access)
+      const path = role && liveTarget(role, url, req.url!)
+      if (!path) return socket.destroy()
       const running = await findRunningVault(folder)
       if (!running || socket.destroyed) return socket.destroy()
-      live(req, socket, head, running)
+      live(req, socket, head, running, path)
     } catch {
       socket.destroy()
     }

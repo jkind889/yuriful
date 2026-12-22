@@ -10,6 +10,7 @@
  * Every test runs a real vault on a real port in this process, with real sockets, and removes its
  * folder afterwards.
  */
+import { once } from 'node:events'
 import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -397,6 +398,119 @@ describe('L11: a picture is drawn by a tab that has the board open', () => {
     expect((await request(live, 'POST', '/api/live/picture', {}, { labels: true })).status).toBe(400)
     expect((await request(live, 'POST', '/api/live/picture', {}, { target: 'viewport', width: 'wide' })).status).toBe(400)
     expect((await request(live, 'GET', '/api/live/picture')).status).toBe(405)
+  })
+})
+
+describe('a listener (role=viewer) hears what a tab hears and is never taken for one', () => {
+  const viewerQuery = (board: string) => `role=viewer&board=${encodeURIComponent(board)}&tabId=phone`
+  /** A pong arrives after everything sent before it was handled. */
+  const handled = async (client: Client) => {
+    const pong = once(client.ws, 'pong')
+    client.ws.ping()
+    await pong
+  }
+
+  it('is let in under the same checks as a tab, and names its board', async () => {
+    const live = await startLive()
+    const token = { Authorization: `Bearer ${live.vault.token}` }
+    expect(await refusedWith(live, viewerQuery('A.board.jsonl'), {})).toBe(401)
+    expect(await refusedWith(live, viewerQuery('A.board.jsonl'), { ...token, Origin: 'https://evil.example' })).toBe(403)
+    expect(await refusedWith(live, `${viewerQuery('A.board.jsonl')}&vault=0123456789abcdef0123456789abcdef`, token)).toBe(409)
+    expect(await refusedWith(live, 'role=viewer', token)).toBe(400)
+    expect(await refusedWith(live, 'role=viewer&board=', token)).toBe(400)
+    const listener = await connect(live, `${viewerQuery('A.board.jsonl')}&vault=${live.key}`)
+    expect(listener.ws.readyState).toBe(WebSocket.OPEN)
+  })
+
+  it('hears every broadcast a tab hears, in the same order, and answers pings', async () => {
+    const live = await startLive()
+    const { hub } = live
+    const tab = await connect(live, tabQuery('A.board.jsonl', 'a'))
+    const listener = await connect(live, viewerQuery('A.board.jsonl'))
+    const agent = await connect(live, 'role=agent&name=Codex')
+    await listener.next((m) => m.type === 'agents' && m.agents.length === 1)
+    hub.broadcastBoard({ type: 'board-changed', boardId: 'a', boardFile: 'A.board.jsonl', rev: 'r2' })
+    hub.broadcastNote({ type: 'note-deleted', path: 'One.md' })
+    hub.broadcastProposals('A.board.jsonl')
+    hub.broadcastRequests!('A.board.jsonl')
+    hub.broadcastInbox!()
+    hub.broadcastAgentInbox!()
+    hub.context('Codex')
+    agent.ws.close()
+    for (const each of [tab, listener]) {
+      await each.next((m) => m.type === 'pulse')
+      await each.next((m) => m.type === 'agents' && m.agents.length === 0)
+    }
+    expect(listener.messages.map((m) => m.type)).toEqual(['agents', 'agents', 'board-changed', 'note-deleted', 'proposals', 'requests', 'inbox', 'agent-inbox', 'pulse', 'agents'])
+    expect(listener.messages).toEqual(tab.messages)
+    await handled(listener)
+
+    // One that connects later hears who is already there.
+    await connect(live, 'role=agent&name=Luna')
+    const late = await connect(live, viewerQuery('B.board.jsonl'))
+    expect(await late.next((m) => m.type === 'agents')).toMatchObject({ agents: [{ name: 'Luna' }] })
+  })
+
+  it('alone, it changes no answer an agent gets, whatever it says it shows', async () => {
+    const live = await startLive(300)
+    const answers = async () => [
+      live.hub.hasBoard('A.board.jsonl', 'id-A.board.jsonl'),
+      live.hub.hasBusyBoard('A.board.jsonl', 'id-A.board.jsonl'),
+      await request(live, 'GET', '/api/live/context'),
+      await request(live, 'POST', '/api/live/picture', {}, { target: 'viewport' }),
+      await request(live, 'POST', '/api/live/picture', {}, { boardFile: 'A.board.jsonl', target: 'K4' }),
+    ]
+    const none = await answers()
+    expect(none).toMatchObject([false, false, { json: { reason: 'no-tab' } }, { json: { reason: 'no-tab' } }, { json: { ok: false } }])
+    const listener = await connect(live, viewerQuery('A.board.jsonl'))
+    expect(await answers()).toEqual(none)
+    for (const busy of [true, false]) listener.send(contextOf('A.board.jsonl', { busy }))
+    await handled(listener)
+    expect(await answers()).toEqual(none)
+    expect(listener.messages.some((m) => m.type === 'render-request')).toBe(false)
+  })
+
+  it('beside a tab, nothing it sends reaches the tab’s context or its picture', async () => {
+    const live = await startLive()
+    const tab = await connect(live, tabQuery('A.board.jsonl', 'a'))
+    tab.send(contextOf('A.board.jsonl', { busy: false }))
+    await contextTaken(live, 'A.board.jsonl')
+    const listener = await connect(live, viewerQuery('A.board.jsonl'))
+    const before = live.hub.context()
+    const drawn = (requestId: string, dataBase64: string) => ({ type: 'render-response', requestId, ok: true, mimeType: 'image/webp', dataBase64, width: 9, height: 9, legend: [] })
+    listener.ws.send('not json')
+    for (const m of [null, [], contextOf('A.board.jsonl', { busy: true, selectedIds: ['fake'] }), contextOf('B.board.jsonl'), drawn('none', 'AA==')]) listener.send(m)
+    await handled(listener)
+    expect(live.hub.context()).toEqual(before)
+    expect(live.hub.hasBusyBoard('A.board.jsonl', '')).toBe(false)
+    expect(live.hub.hasBoard('B.board.jsonl', 'id-B.board.jsonl')).toBe(false)
+
+    // Even with the request's own id, its picture is not the answer.
+    const answer = request(live, 'POST', '/api/live/picture', {}, { target: 'viewport' })
+    const asked = await tab.next((m) => m.type === 'render-request')
+    if (asked.type !== 'render-request') return
+    listener.send(drawn(asked.requestId, 'ZmFrZQ=='))
+    await handled(listener)
+    tab.send(drawn(asked.requestId, 'UklGRg=='))
+    expect((await answer).json).toMatchObject({ ok: true, dataBase64: 'UklGRg==' })
+    expect(listener.messages.some((m) => m.type === 'render-request')).toBe(false)
+  })
+
+  it('may send a large board’s context but nothing near the size of a tab’s picture', async () => {
+    const live = await startLive()
+    const tab = await connect(live, tabQuery('A.board.jsonl', 'a'))
+    const listener = await connect(live, viewerQuery('A.board.jsonl'))
+    listener.send(contextOf('A.board.jsonl', { visibleIds: Array.from({ length: 10_000 }, (_, i) => `object-${i}`.padEnd(36, 'x')) }))
+    await handled(listener)
+    const big = 'x'.repeat(2 * 1024 * 1024)
+    tab.ws.send(big)
+    await handled(tab)
+    listener.ws.on('error', () => {
+      /* its link is cut mid-message */
+    })
+    listener.ws.send(big)
+    await listener.closed
+    expect(tab.ws.readyState).toBe(WebSocket.OPEN)
   })
 })
 
