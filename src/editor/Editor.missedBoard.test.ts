@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createEmptyDoc } from '../model/doc.ts'
 import type { BoardDoc, TextRecord } from '../model/types.ts'
-import { BoardConflictError } from '../persistence/boardStore.ts'
+import { BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
 import type { BoardStore, LoadedBoard, RevisionToken } from '../persistence/boardStore.ts'
 import { Editor } from './Editor.ts'
 import { FakeNoteApi } from './Editor.proposals.testkit.ts'
@@ -26,6 +26,8 @@ class Folder implements BoardStore {
   doc: BoardDoc = { ...createEmptyDoc(), title: 'Study', objects: [text('keep'), text('note', 'High at nine', { top: 200, noteFile: NOTE })] }
   saves = 0
   reads = 0
+  /** How many of the next reads of the board don't reach the folder. */
+  failing = 0
   readonly api = new FakeNoteApi({ [NOTE]: 'High at nine\n' })
   readonly notes = this.api.api
   private known = 'r1'
@@ -44,6 +46,7 @@ class Folder implements BoardStore {
   }
   async reloadExternal(_file?: string, prepare?: (b: LoadedBoard) => Promise<boolean>, expected?: string) {
     this.reads++
+    if (this.failing > 0) return this.failing--, null
     const next = this.loaded()
     if ((expected !== undefined && expected !== this.rev) || (prepare && !(await prepare(next)))) return null
     this.known = this.rev
@@ -129,6 +132,104 @@ it('keeps unsaved work and stops saving with the reason, as when it hears of a c
   await pass(1500)
   expect(editor.getState()).toMatchObject({ title: 'Mine', readOnly: expect.any(String) })
   expect(folder.doc.title).toBe('Study')
+})
+
+it('says that it could not look when the read fails, and takes the board at the next look', async () => {
+  folder.elsewhere()
+  folder.failing = 1
+  expect(await editor.lookForNewerBoard()).toBe(false)
+  expect(ids()).not.toContain('credit')
+  expect(editor.getState()).toMatchObject({ syncingExternal: false, readOnly: null })
+  expect(await editor.lookForNewerBoard()).toBe(true)
+  expect(ids()).toContain('credit')
+})
+
+it('goes on when a picture of the newer board could not be fetched, rather than stopping for good', async () => {
+  folder.elsewhere()
+  const reload = folder.reloadExternal
+  folder.reloadExternal = async () => {
+    throw new VaultUnreachableError()
+  }
+  expect(await editor.lookForNewerBoard()).toBe(false)
+  expect(editor.getState().readOnly).toBeNull()
+  folder.reloadExternal = reload
+  expect(await editor.lookForNewerBoard()).toBe(true)
+  expect(ids()).toContain('credit')
+})
+
+it('can be edited and saves while it has not managed to look, when nothing was missed', async () => {
+  folder.failing = 1
+  expect(await editor.lookForNewerBoard()).toBe(false)
+  editor.setTitle('Mine')
+  expect(await editor.lookForNewerBoard()).toBe(false) // its own change goes first
+  await pass(1500)
+  expect(folder.doc.title).toBe('Mine')
+  expect(await editor.lookForNewerBoard()).toBe(true)
+  expect(editor.getState()).toMatchObject({ title: 'Mine', readOnly: null })
+})
+
+it('has nothing more to look for once it has stopped saving', async () => {
+  folder.elsewhere()
+  editor.setTitle('Mine')
+  await pass(1500)
+  expect(editor.getState().readOnly).not.toBeNull()
+  expect(await editor.lookForNewerBoard()).toBe(true)
+  expect(folder.reads).toBe(0)
+})
+
+const shown = () => JSON.stringify(folder.doc.objects.find((o) => o.id === 'note'))
+
+it('reads its notes again too, so an edit elsewhere on the board does not save their old words', async () => {
+  folder.api.put(NOTE, 'High at ten\n')
+  folder.elsewhere()
+  folder.doc.objects = folder.doc.objects.map((o) => (o.id === 'note' ? { ...o, text: 'High at ten' } : o)) as BoardDoc['objects']
+  expect(await editor.lookForNewerBoard()).toBe(true)
+  editor.setTitle('Mine')
+  await pass(1500)
+  expect(folder.doc.title).toBe('Mine')
+  expect(shown()).toContain('High at ten')
+  expect(folder.api.words(NOTE)).toBe('High at ten\n')
+  editor.undo() // no step brings the old words back
+  await pass(1500)
+  expect(shown()).toContain('High at ten')
+  expect(editor.getState().readOnly).toBeNull()
+})
+
+it('looks again when a note could not be read, and only once the board is the newest', async () => {
+  folder.api.put(NOTE, 'High at ten\n')
+  folder.elsewhere()
+  const reads = () => folder.api.calls.filter((c) => c.op === 'read').length
+  const before = reads()
+  folder.failing = 1
+  expect(await editor.lookForNewerBoard()).toBe(false)
+  expect(reads()).toBe(before)
+  const read = folder.notes.read
+  folder.notes.read = async () => ({ ok: false, error: 'busy', path: NOTE })
+  expect(await editor.lookForNewerBoard()).toBe(false)
+  expect(ids()).toContain('credit')
+  folder.notes.read = read
+  expect(await editor.lookForNewerBoard()).toBe(true)
+  await pass(1500)
+  expect(shown()).toContain('High at ten')
+})
+
+it('keeps words of its own that are still on their way to a note’s file', async () => {
+  let release = () => {}
+  const save = folder.notes.save
+  folder.notes.save = async (...args) => {
+    await new Promise<void>((done) => (release = done))
+    return save(...args)
+  }
+  await writeNote('High at ten')
+  const looked = editor.lookForNewerBoard()
+  await pass()
+  release()
+  await pass()
+  expect(await looked).toBe(false) // it waited for them
+  expect(await editor.lookForNewerBoard()).toBe(true)
+  await pass(1500)
+  expect(folder.api.words(NOTE)).toBe('High at ten\n')
+  expect(shown()).toContain('High at ten')
 })
 
 /** Types over the note's words and ends the edit, as a person does. */

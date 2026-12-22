@@ -33,11 +33,11 @@ export function wholeSave(state: BoardState, base: string | null, device: string
 /**
  * Holds `file` open with no sharing at all, as some programs do (Windows only): reading it, writing
  * it and moving over it all fail until the returned function lets go. Node cannot open a file this
- * way, so a PowerShell child holds it.
+ * way, so a PowerShell child holds it. With `share` as `Read` others can still read it, and nothing more.
  */
-export function holdExclusively(file: string): Promise<() => Promise<void>> {
+export function holdExclusively(file: string, share: 'None' | 'Read' = 'None'): Promise<() => Promise<void>> {
   const quoted = file.replace(/'/g, "''")
-  const script = `$f = [System.IO.File]::Open('${quoted}', 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); [void][Console]::In.ReadLine(); $f.Close()`
+  const script = `$f = [System.IO.File]::Open('${quoted}', 'Open', '${share === 'None' ? 'ReadWrite' : 'Read'}', '${share}'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); [void][Console]::In.ReadLine(); $f.Close()`
   const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['pipe', 'pipe', 'inherit'] })
   return new Promise((resolve, reject) => {
     child.once('error', reject)

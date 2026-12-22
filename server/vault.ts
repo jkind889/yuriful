@@ -117,6 +117,7 @@ import type { PreviewEntry, PreviewType } from './previews.ts'
 import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.ts'
 import { DirectEditsStore } from './directEdits.ts'
 import { draftProposal, ProposalStore } from './proposals.ts'
+import type { HistoryMark } from './proposals.ts'
 import { OpenQuestions } from './requests.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 import { docOf } from './readingFolder.ts'
@@ -517,7 +518,7 @@ export class Vault {
       // Yuriful's own note writes are not told back to the tabs as changes made outside (N14).
       onOwnWrite: (relPath, sha) => this.noteWatcher?.recordOwnWrite(relPath, sha),
     })
-    this.proposalStore = new ProposalStore({ folder, local, device, waitMs: opts.busyWaitMs ?? 2000, now: () => this.now(), landed: (id, rev) => this.landed(id, rev) })
+    this.proposalStore = new ProposalStore({ folder, local, device, waitMs: opts.busyWaitMs ?? 2000, now: () => this.now(), mark: (id) => this.historyMark(id), landed: (id, rev, after) => this.landed(id, rev, after) })
     this.openQuestions = new OpenQuestions(folder)
     this.directEdits = new DirectEditsStore(folder, device)
   }
@@ -1132,21 +1133,34 @@ export class Vault {
     }
   }
 
-  /** Whether the board `id` was ever stored at `rev`: its history here says so, or a board file holds it now. Null when a held file can't say. */
-  private landed(id: string, rev: string): boolean | null {
+  private historyKeys(id: string): string[] {
+    return Object.keys(this.index).filter((key) => this.index[key]!.id === id)
+  }
+
+  /** Where each history of the board `id` on this computer ends now. */
+  private historyMark(id: string): HistoryMark {
+    return Object.fromEntries(this.historyKeys(id).map((key) => [key, fs.statSync(historyPathOf(this.local, key), { throwIfNoEntry: false })?.size ?? 0]))
+  }
+
+  /**
+   * Whether the board `id` was stored at `rev`: a board file holds it now, or its history here says so in an
+   * entry later than `after` (in any, without one). Null when a held file can't say.
+   */
+  private landed(id: string, rev: string, after: HistoryMark = {}): boolean | null {
     let unread = false
-    const look = (file: string, says: (text: string) => boolean): boolean => {
+    const look = (file: string, says: (bytes: Buffer) => boolean): boolean => {
       try {
         const bytes = readOrNull(file)
-        return bytes !== null && says(bytes.toString('utf8'))
+        return bytes !== null && says(bytes)
       } catch {
         unread = true
         return false
       }
     }
-    const keys = Object.keys(this.index).filter((key) => this.index[key]!.id === id)
-    if (keys.some((key) => look(historyPathOf(this.local, key), (text) => text.split('\n').some((line) => parseLine(line)?.rev === rev)))) return true
-    if (this.boardFiles().some((file) => look(path.join(this.boards, file), (text) => idInText(text) === id && sha256(text) === rev))) return true
+    /** A history shorter than it was is a new one: the old one could not be read and was put aside. */
+    const later = (bytes: Buffer, from: number) => bytes.subarray(from <= bytes.length ? from : 0).toString('utf8').split('\n')
+    if (this.historyKeys(id).some((key) => look(historyPathOf(this.local, key), (bytes) => later(bytes, after[key] ?? 0).some((line) => parseLine(line)?.rev === rev)))) return true
+    if (this.boardFiles().some((file) => look(path.join(this.boards, file), (bytes) => idInText(bytes.toString('utf8')) === id && sha256(bytes) === rev))) return true
     return unread ? null : false
   }
 
