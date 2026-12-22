@@ -433,15 +433,15 @@ it('saves for a phone with the vault’s own key and revision checks, and makes 
   const link = await start(s.dir)
   const post = (at: string, body: unknown, key = s.key) => sendHttp(link.port, 'POST', at, writing(phone, key), JSON.stringify(body))
   try {
-    const save = wholeSave({ ...s.boardDoc, objects: s.boardDoc.objects.slice(0, -1) }, s.boardRev, 'naky', s.boardId)
+    const save = wholeSave({ ...s.boardDoc, objects: s.boardDoc.objects.slice(0, -1) }, s.boardRev, 'studio-pc', s.boardId)
     expect((await post(boardPath(s) + '/save', save, 'other')).status).toBe(409)
     const saved = await post(boardPath(s) + '/save', save)
     expect(saved.json).toMatchObject({ ok: true, file: s.boardFile })
-    const stale = wholeSave({ ...s.boardDoc, title: 'Older' }, s.boardRev, 'naky', s.boardId)
+    const stale = wholeSave({ ...s.boardDoc, title: 'Older' }, s.boardRev, 'studio-pc', s.boardId)
     expect(await post(boardPath(s) + '/save', stale)).toMatchObject({ status: 409, json: { error: 'conflict' } })
     expect(await s.vault.load(s.boardFile)).toMatchObject({ rev: saved.json!.rev })
     // A copy of a browser's own board would arrive as a new board.
-    const fresh = wholeSave({ ...s.boardDoc, title: 'Copied' }, null, 'naky', 'board-copied')
+    const fresh = wholeSave({ ...s.boardDoc, title: 'Copied' }, null, 'studio-pc', 'board-copied')
     expect((await post('/api/boards/new/save', fresh)).status).toBe(404)
     expect((await post('/api/boards/Copied.board.jsonl/save', fresh)).json?.ok).toBe(false)
     expect((await s.vault.list()).boards).toHaveLength(1)
