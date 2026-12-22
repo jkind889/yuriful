@@ -54,6 +54,7 @@ function harness(opts: { board?: { file: string; id: string } | null; withOnProp
   const onNote = vi.fn()
   const onInbox = vi.fn()
   const onAgentInbox = vi.fn()
+  const onBack = vi.fn()
   const tab: LiveTab = {
     board: () => board,
     view: () => VIEW,
@@ -65,6 +66,7 @@ function harness(opts: { board?: { file: string; id: string } | null; withOnProp
     onNote,
     onInbox,
     onAgentInbox,
+    onBack,
     ...(opts.withOnProposals !== false && { onProposals }),
   }
   const page: LivePage = {
@@ -86,6 +88,7 @@ function harness(opts: { board?: { file: string; id: string } | null; withOnProp
     onNote,
     onInbox,
     onAgentInbox,
+    onBack,
     socket: () => FakeSocket.all[FakeSocket.all.length - 1]!,
     setBoard: (b: typeof board) => {
       board = b
@@ -187,6 +190,7 @@ describe('T30: LiveTab.onProposals after a break and before a board opens', () =
     // Initial open: not a reconnect after a break.
     h.socket().open()
     expect(h.onProposals).not.toHaveBeenCalled()
+    expect(h.onBack).not.toHaveBeenCalled()
 
     // Break and reconnect: called once with the open board's file.
     h.socket().drop()
@@ -203,6 +207,7 @@ describe('T30: LiveTab.onProposals after a break and before a board opens', () =
     h.setBoard({ file: 'Sleeves renamed.board.jsonl', id: 'b-sleeves' })
     h.socket().open()
     expect(h.onProposals.mock.calls).toEqual([['Sleeves.board.jsonl'], ['Sleeves renamed.board.jsonl']])
+    expect(h.onBack).toHaveBeenCalledTimes(2)
 
     h.link.close()
   })

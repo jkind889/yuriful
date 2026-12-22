@@ -4,14 +4,15 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { WebSocket } from 'ws'
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { acceptRows, type Proposal } from '../src/model/proposals/index.ts'
+import { readBoardFile } from '../src/model/boardFile.ts'
 import type { BoardState } from '../src/model/ops.ts'
-import { BEING_EDITED, BoardConflictError } from '../src/persistence/boardStore.ts'
+import { ALREADY_DECIDED, BEING_EDITED, BoardConflictError } from '../src/persistence/boardStore.ts'
 import { HttpBoardStore, NOT_ACCEPTED } from '../src/persistence/httpBoardStore.ts'
 import { accessLines, deviceAccess, inlineScriptSources, macEditor, type Role } from './macEditor.ts'
 import type { RemoteMcp } from './remoteMcp.ts'
-import { apiRequest, connectTab, makePng, postDraft, sendHttp, startProposalServer, STUDIO_COVER_ASSET_ID, type ProposalServer, type TabSocket } from './proposals.testkit.ts'
+import { apiRequest, connectTab, makePng, postDraft, readStoredProposals, sendHttp, startProposalServer, STUDIO_COVER_ASSET_ID, type ProposalServer, type TabSocket } from './proposals.testkit.ts'
 import { callTool } from './readingTools.ts'
 import { removeDir, tempDir, wholeSave } from './testing.ts'
 import { Vault } from './vault.ts'
@@ -393,16 +394,18 @@ it('accepts a picture and a video through the real board store without uploading
     expect(result).toMatchObject({ applied: [1, 2], notApplied: [] })
 
     const bytes = vi.fn(() => undefined)
-    await store.save({ ...loaded.doc, ...result.board }, loaded.token, bytes)
+    const accept = { proposal: proposal.id, outcomes: result.made.map(({ n, id }) => ({ n, state: 'accepted' as const, made: id })) }
+    const rejection = await postDraft(s, s.boardFile, { reason: 'Credit', changes: [{ kind: 'add-text', words: 'Credit' }] }, { agent: 'Luna' })
+    await store.save({ ...loaded.doc, ...result.board }, loaded.token, bytes, undefined, accept)
     expect(bytes).not.toHaveBeenCalled()
-    const outcomes = result.made.map(({ n, id }) => ({ n, state: 'accepted' as const, made: id }))
-    expect(await store.proposals.decide(s.boardFile, proposal.id, outcomes)).toMatchObject({ ok: true })
-    expect(await store.proposals.list(s.boardFile)).toMatchObject({ proposals: [] })
+    const other = rejection.json!.proposal as Proposal
+    expect(await store.proposals.list(s.boardFile)).toMatchObject({ proposals: [{ id: other.id }] })
     expect(log.filter(line => !line.endsWith(' 200') || line.startsWith('PUT'))).toEqual([])
     expect((await open().load())!.doc.objects.map(o => o.id)).toEqual(expect.arrayContaining(['made-1', 'made-2']))
 
     // The board changed since: nothing is overwritten.
-    await expect(store.save({ ...loaded.doc, title: 'Older' }, loaded.token, bytes)).rejects.toBeInstanceOf(BoardConflictError)
+    const late = { proposal: other.id, outcomes: [{ n: 1, state: 'accepted' as const, made: 'made-3' }] }
+    await expect(store.save({ ...loaded.doc, title: 'Older' }, loaded.token, bytes, undefined, late)).rejects.toBeInstanceOf(BoardConflictError)
   } finally {
     link.close()
     await s.close()
@@ -435,15 +438,16 @@ it('saves for a phone with the vault’s own key and revision checks, and makes 
   const link = await start(s.dir)
   const post = (at: string, body: unknown, key = s.key) => sendHttp(link.port, 'POST', at, writing(phone, key), JSON.stringify(body))
   try {
-    const save = wholeSave({ ...s.boardDoc, objects: s.boardDoc.objects.slice(0, -1) }, s.boardRev, 'studio-pc', s.boardId)
+    const accept = await waiting(s)
+    const save = { ...wholeSave({ ...s.boardDoc, objects: s.boardDoc.objects.slice(0, -1) }, s.boardRev, 'studio-pc', s.boardId), accept }
     expect((await post(boardPath(s) + '/save', save, 'other')).status).toBe(409)
     const saved = await post(boardPath(s) + '/save', save)
     expect(saved.json).toMatchObject({ ok: true, file: s.boardFile })
-    const stale = wholeSave({ ...s.boardDoc, title: 'Older' }, s.boardRev, 'studio-pc', s.boardId)
+    const stale = { ...wholeSave({ ...s.boardDoc, title: 'Older' }, s.boardRev, 'studio-pc', s.boardId), accept: await waiting(s) }
     expect(await post(boardPath(s) + '/save', stale)).toMatchObject({ status: 409, json: { error: 'conflict' } })
     expect(await s.vault.load(s.boardFile)).toMatchObject({ rev: saved.json!.rev })
     // A copy of a browser's own board would arrive as a new board.
-    const fresh = wholeSave({ ...s.boardDoc, title: 'Copied' }, null, 'studio-pc', 'board-copied')
+    const fresh = { ...wholeSave({ ...s.boardDoc, title: 'Copied' }, null, 'studio-pc', 'board-copied'), accept: await waiting(s) }
     expect((await post('/api/boards/new/save', fresh)).status).toBe(404)
     expect((await post('/api/boards/Copied.board.jsonl/save', fresh)).json?.ok).toBe(false)
     expect((await s.vault.list()).boards).toHaveLength(1)
@@ -524,6 +528,12 @@ async function says(tab: TabSocket, s: ProposalServer, state: { busy: boolean; r
   await pong
 }
 
+/** A proposal waiting on the board, as the phone's save names it when it accepts it. */
+async function waiting(s: ProposalServer, words = 'Credit') {
+  const drafted = await postDraft(s, s.boardFile, { reason: words, changes: [{ kind: 'add-text', words }] }, { agent: 'Luna' })
+  return { proposal: (drafted.json!.proposal as Proposal).id, outcomes: [{ n: 1, state: 'accepted' as const, made: 'made-' + words }] }
+}
+
 /** A tab on the computer, a phone listening through the private link, and saves sent through the link by either device. */
 async function together() {
   const s = await startProposalServer()
@@ -535,7 +545,7 @@ async function together() {
   listener.on('message', data => heard.push(JSON.parse(String(data))))
   await once(listener, 'open')
   return {
-    s, link, tab,
+    s, link, tab, heard,
     /** A save of the studio board with `change` made to it. */
     saveOf: (change: Partial<BoardState>, base = s.boardRev) => ({ ...wholeSave({ ...s.boardDoc, ...change }, base, 'naky', s.boardId), id: s.boardId }),
     save: (ip: string, body: object, headers = {}) => sendHttp(link.port, 'POST', boardPath(s) + '/save', { ...writing(ip, s.key), ...headers }, JSON.stringify(body)),
@@ -562,12 +572,17 @@ it('tells the tabs and the phones of a phone’s save, and what it was made from
   const t = await together()
   const { s } = t
   try {
+    const [accept, next] = [await waiting(s), await waiting(s, 'Date')]
+    const asked = () => [t.tab.messages, t.heard].map(all => all.filter(m => m.type === 'proposals').length)
+    await t.told()
+    const before = asked()
     const body = t.saveOf({ objects: s.boardDoc.objects.slice(0, -1) })
-    expect((await t.save(phone, body)).json).toMatchObject({ ok: true, rev: body.rev })
+    expect((await t.save(phone, { ...body, accept })).json).toMatchObject({ ok: true, rev: body.rev })
     const change = { type: 'board-changed', boardId: s.boardId, boardFile: s.boardFile, base: s.boardRev, rev: body.rev }
     expect(await t.told()).toEqual({ tab: [change], phone: [change] })
+    expect(asked()).toEqual(before.map(n => n + 1)) // and that a proposal no longer waits
     // A refused save is told to nobody.
-    expect((await t.save(phone, t.saveOf({ title: 'Older' }))).json).toMatchObject({ error: 'conflict' })
+    expect((await t.save(phone, { ...t.saveOf({ title: 'Older' }), accept: next })).json).toMatchObject({ error: 'conflict' })
     expect(await t.told()).toEqual({ tab: [change], phone: [change] })
   } finally { await t.close() }
 })
@@ -578,7 +593,7 @@ it('refuses a phone’s save before writing anything while a tab is being edited
   try {
     const drafted = await postDraft(s, s.boardFile, { reason: 'Credit', changes: [{ kind: 'add-text', words: 'Credit' }] }, { agent: 'Luna' })
     const { id } = drafted.json!.proposal as Proposal
-    const body = t.saveOf({ objects: s.boardDoc.objects.slice(0, -1) })
+    const body = { ...t.saveOf({ objects: s.boardDoc.objects.slice(0, -1) }), accept: await waiting(s, 'Date') }
     await says(tab, s, { busy: true })
     const before = contents(s.dir)
     expect(await t.save(phone, body)).toMatchObject({ status: 409, json: { ok: false, error: 'being-edited' } })
@@ -609,7 +624,7 @@ it('does not wait for a tab that has stopped saving, or for one on another board
     await says(t.tab, s, { busy: true, readOnly: true })
     const other = await connectTab(s, 'Another.board.jsonl', 'other')
     expect(s.hub.hasBusyBoard(s.boardFile, s.boardId)).toBe(true) // an agent's direct edit still waits
-    expect((await t.save(phone, t.saveOf({ objects: s.boardDoc.objects.slice(1) }))).json).toMatchObject({ ok: true })
+    expect((await t.save(phone, { ...t.saveOf({ objects: s.boardDoc.objects.slice(1) }), accept: await waiting(s) })).json).toMatchObject({ ok: true })
     other.close()
   } finally { await t.close() }
 })
@@ -619,12 +634,14 @@ it('marks every save of a phone and none of a Mac, whatever their pages send', a
   const { s } = t
   try {
     await says(t.tab, s, { busy: true })
-    const body = t.saveOf({ objects: s.boardDoc.objects.slice(1) })
+    const plain = t.saveOf({ objects: s.boardDoc.objects.slice(1) })
+    const body = { ...plain, accept: await waiting(s) }
     for (const headers of [{}, { 'X-Yuriful-Phone': '' }, { 'X-Yuriful-Phone': '0' }, { 'x-yuriful-phone': 'false' }, { Connection: 'X-Yuriful-Phone' }]) {
       expect((await t.save(phone, body, headers)).json, JSON.stringify(headers)).toMatchObject({ error: 'being-edited' })
+      expect((await t.save(phone, plain, headers)).status, JSON.stringify(headers)).toBe(400)
     }
     // A Mac's save goes in beside a busy tab as before. Phones hear of it and tabs don't.
-    expect((await t.save(mac, body, { 'X-Yuriful-Phone': '1' })).json).toMatchObject({ ok: true, rev: body.rev })
+    expect((await t.save(mac, plain, { 'X-Yuriful-Phone': '1' })).json).toMatchObject({ ok: true, rev: body.rev })
     expect(await t.told()).toEqual({ tab: [], phone: [{ type: 'board-changed', boardId: s.boardId, boardFile: s.boardFile, base: s.boardRev, rev: body.rev }] })
   } finally { await t.close() }
 })
@@ -642,6 +659,26 @@ it('tells phones at once of a save or a rename made on the computer, and tells t
     expect(told.phone[1]).toMatchObject({ boardId: s.boardId, boardFile: renamed.file, base: body.rev, title: 'Night sleeves' })
     expect(told.tab).toEqual([])
   } finally { await t.close() }
+})
+
+it('keeps the board’s save when the proposal’s file is held, and records the outcome once it is free', async () => {
+  const s = await startProposalServer()
+  try {
+    const accept = await waiting(s)
+    const text = { type: 'text' as const, id: 'made-Credit', text: 'Credit', left: 0, top: 0, angle: 0, width: 200, fontSize: 16 }
+    const body = { ...wholeSave({ ...s.boardDoc, objects: [...s.boardDoc.objects, text] }, s.boardRev, 'naky', s.boardId), id: s.boardId, accept }
+    const rename = fs.renameSync
+    const held = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to).endsWith(accept.proposal + '.json')) throw Object.assign(Error('held'), { code: 'EPERM', syscall: 'rename' })
+      rename(from, to)
+    })
+    expect(await s.vault.save(s.boardFile, body)).toMatchObject({ ok: true })
+    // Until it is recorded nobody can decide it again.
+    expect(await s.vault.decideProposal(s.boardFile, accept.proposal, [{ n: 1, state: 'rejected' }])).toMatchObject({ error: 'busy' })
+    held.mockRestore()
+    expect(await s.vault.proposals(s.boardFile, 'pending')).toMatchObject({ ok: true, proposals: [] })
+    expect(decisions(s)).toEqual({ Credit: [['accepted', 'made-Credit']] })
+  } finally { await s.close() }
 })
 
 it('stops a phone’s save when a tab starts editing just before the file is replaced', async () => {
@@ -672,7 +709,8 @@ it('gives a refused save a sentence, whoever refused it', async () => {
   try {
     const loaded = (await store.load())!
     const doc = { ...loaded.doc, objects: loaded.doc.objects.slice(1) }
-    const outcome = (d = doc, bytes: Parameters<HttpBoardStore['save']>[2] = () => undefined) => store.save(d, loaded.token, bytes).then(() => 'saved', (e?: Error) => e?.message)
+    const accept = await waiting(s)
+    const outcome = (d = doc, bytes: Parameters<HttpBoardStore['save']>[2] = () => undefined) => store.save(d, loaded.token, bytes, undefined, accept).then(() => 'saved', (e?: Error) => e?.message)
     await says(tab, s, { busy: true })
     expect(await outcome()).toBe(BEING_EDITED)
     await says(tab, s, { busy: false })
@@ -686,5 +724,136 @@ it('gives a refused save a sentence, whoever refused it', async () => {
     }
     vi.stubGlobal('fetch', phoneFetch(link.port, []))
     expect(await outcome()).toBe('saved')
+    expect(await outcome({ ...doc, title: 'Again' })).toBe(ALREADY_DECIDED)
   } finally { await t.close() }
+})
+
+// Rule D3: accepting on a phone is one request, and one decision of the board and the proposal.
+
+/** What each proposal of the board came to, by its reason. */
+const decisions = (s: ProposalServer) => Object.fromEntries(readStoredProposals(s.dir, s.boardId).map(p => [p.reason, p.items.map(i => i.outcome && [i.outcome.state, i.outcome.made])]))
+const wordsIn = async (s: ProposalServer) => {
+  const loaded = await s.vault.load(s.boardFile)
+  if (loaded.state !== 'ok') throw Error(loaded.state)
+  const read = readBoardFile(loaded.text)
+  if (!read.ok) throw Error(read.detail)
+  return read.board.objects.flatMap(o => o.type === 'text' ? [o.text] : [])
+}
+
+describe('D3: an Accept on a phone', () => {
+  const added = (t: Awaited<ReturnType<typeof together>>, id: string, base = t.s.boardRev) =>
+    t.saveOf({ objects: [...t.s.boardDoc.objects, { type: 'text', id, text: 'By ' + id, left: 40, top: 900, angle: 0, width: 200, fontSize: 16 }] }, base)
+  const outcomes = (t: Awaited<ReturnType<typeof together>>, id: string, list: object[]) =>
+    sendHttp(t.link.port, 'POST', `${boardPath(t.s)}/proposals/${id}/outcomes`, writing(phone, t.s.key), JSON.stringify({ outcomes: list }))
+
+  it('stores the board and the outcome with one request', async () => {
+    const t = await together()
+    try {
+      const accept = await waiting(t.s)
+      expect((await t.save(phone, { ...added(t, 'made-Credit'), accept })).json).toMatchObject({ ok: true })
+      expect(await wordsIn(t.s)).toContain('By made-Credit')
+      expect(decisions(t.s)).toEqual({ Credit: [['accepted', 'made-Credit']] })
+    } finally { await t.close() }
+  })
+
+  it('is applied once when two phones accept at the same moment', async () => {
+    const t = await together()
+    try {
+      const accept = await waiting(t.s)
+      const both = await Promise.all(['one', 'two'].map(id =>
+        t.save(phone, { ...added(t, id), accept: { ...accept, outcomes: [{ n: 1, state: 'accepted', made: id }] } })))
+      expect(both.map(r => r.json!.ok).sort()).toEqual([false, true])
+      expect(both.find(r => !r.json!.ok)).toMatchObject({ status: 409, json: { error: 'decided' } })
+      const won = both[0]!.json!.ok ? 'one' : 'two'
+      expect((await wordsIn(t.s)).filter(w => w.startsWith('By '))).toEqual(['By ' + won])
+      expect(decisions(t.s)).toEqual({ Credit: [['accepted', won]] })
+    } finally { await t.close() }
+  })
+
+  it('writes nothing after a Reject, and a Reject after it changes nothing', async () => {
+    const t = await together()
+    try {
+      const [first, second] = [await waiting(t.s), await waiting(t.s, 'Date')]
+      expect((await outcomes(t, first.proposal, [{ n: 1, state: 'rejected' }])).status).toBe(200)
+      const before = contents(t.s.dir)
+      expect(await t.save(phone, { ...added(t, 'late'), accept: first })).toMatchObject({ status: 409, json: { error: 'decided' } })
+      expect(contents(t.s.dir)).toEqual(before)
+      expect(await t.told()).toEqual({ tab: [], phone: [] })
+
+      expect((await t.save(phone, { ...added(t, 'made-Date'), accept: second })).json).toMatchObject({ ok: true })
+      expect((await outcomes(t, second.proposal, [{ n: 1, state: 'rejected' }])).json).toMatchObject({ ok: false })
+      expect(decisions(t.s)).toEqual({ Credit: [['rejected', undefined]], Date: [['accepted', 'made-Date']] })
+    } finally { await t.close() }
+  })
+
+  it('is one of the two when a Reject arrives at the same moment', async () => {
+    const t = await together()
+    try {
+      const accept = await waiting(t.s)
+      const [saved] = await Promise.all([t.save(phone, { ...added(t, 'raced'), accept }), outcomes(t, accept.proposal, [{ n: 1, state: 'rejected' }])])
+      expect(decisions(t.s).Credit![0]![0]).toBe(saved.json!.ok ? 'accepted' : 'rejected')
+      expect((await wordsIn(t.s)).includes('By raced')).toBe(saved.json!.ok)
+    } finally { await t.close() }
+  })
+
+  it('is answered as done when it is sent again, also after the board moved on, and never applied twice', async () => {
+    const t = await together()
+    try {
+      const body = { ...added(t, 'made-Credit'), accept: await waiting(t.s) }
+      expect((await t.save(phone, body)).json).toMatchObject({ ok: true })
+      expect((await t.save(phone, { ...body, mine: [body.rev] })).json).toMatchObject({ ok: true, rev: body.rev })
+      const gone = t.saveOf({ objects: t.s.boardDoc.objects.slice(1) }, body.rev)
+      expect((await t.save(mac, gone)).json).toMatchObject({ ok: true })
+      expect((await t.save(phone, body)).json).toMatchObject({ ok: true, rev: body.rev })
+      expect(await wordsIn(t.s)).not.toContain('By made-Credit')
+      // Another save for the same rows is a second decision.
+      expect((await t.save(phone, { ...added(t, 'again', gone.rev), accept: body.accept })).json).toMatchObject({ error: 'decided' })
+    } finally { await t.close() }
+  })
+
+  it('is refused with nothing written unless it accepts rows of a proposal on this board', async () => {
+    const t = await together()
+    try {
+      const accept = await waiting(t.s)
+      const before = contents(t.s.dir)
+      const body = added(t, 'x')
+      for (const bad of [undefined, null, 'x', {}, { ...accept, proposal: 'none' }, { ...accept, proposal: '../x' }, { ...accept, outcomes: [] }, { proposal: accept.proposal },
+        { ...accept, outcomes: [{ n: 1, state: 'rejected' }] }, { ...accept, outcomes: [{ n: 2, state: 'accepted' }] }, { ...accept, outcomes: [null] }]) {
+        expect([bad, (await t.save(phone, { ...body, accept: bad })).status]).toEqual([bad, 400])
+      }
+      expect(contents(t.s.dir)).toEqual(before)
+    } finally { await t.close() }
+  })
+})
+
+it.each([
+  ['image', false], ['temp', false], ['move', true], ['history', true], ['answer', true],
+] as const)('settles an Accept that Yuriful stopped in the middle of, at “%s”, when it starts again', async (stop, landed) => {
+  const dir = tempDir()
+  let armed = false
+  const first = await Vault.open(dir, { device: 'naky', onStep(step) { if (armed && step === stop) throw Error('stopped') } })
+  try {
+    const board = { title: 'Study', frames: [], objects: [] }
+    const made = await first.save('new', wholeSave(board, null, 'naky', 'board-1'))
+    if (!made.ok) throw Error(made.error)
+    const drafted = await first.propose(made.file, { reason: 'Credit', changes: [{ kind: 'add-text', words: 'Credit' }] }, 'Luna')
+    if (!('ok' in drafted) || !drafted.ok) throw Error('no draft')
+    const text = { type: 'text' as const, id: 'made-1', text: 'Credit', left: 0, top: 0, angle: 0, width: 200, fontSize: 16 }
+    const accept = { proposal: drafted.proposal.id, outcomes: [{ n: 1, state: 'accepted' as const, made: 'made-1' }] }
+    const body = { ...wholeSave({ ...board, objects: [text] }, made.rev, 'naky', 'board-1'), id: 'board-1', accept }
+    armed = true
+    await expect(first.save(made.file, body)).rejects.toThrow('stopped')
+    first.abandon()
+
+    const again = await Vault.open(dir, { device: 'naky' })
+    try {
+      const [stored] = readStoredProposals(dir, 'board-1')
+      expect(stored!.items[0]!.outcome).toEqual(landed ? { state: 'accepted', at: expect.any(Number), made: 'made-1' } : undefined)
+      expect(await again.load(made.file)).toMatchObject({ rev: landed ? body.rev : made.rev })
+      expect(fs.readdirSync(path.join(dir, '.yuriful', 'local', 'naky', 'accepting'))).toEqual([])
+      // Sent again, it is done now if it was not then.
+      expect(await again.save(made.file, body)).toMatchObject({ ok: true, rev: body.rev })
+      expect(readStoredProposals(dir, 'board-1')[0]!.items[0]!.outcome).toMatchObject({ state: 'accepted', made: 'made-1' })
+    } finally { again.close() }
+  } finally { removeDir(dir) }
 })

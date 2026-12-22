@@ -84,7 +84,7 @@ import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
 import type { AutosaverOptions } from '../persistence/autosave.ts'
 import { SETTLE_ON_LEAVE, settleFocusedField } from './settleOnLeave.ts'
-import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
+import { ABSENT, ALREADY_DECIDED, BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore, LoadedBoard } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
 import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
@@ -593,6 +593,12 @@ export interface EditorOptions {
 /** What the phone view says when an accepted proposal is not, or not surely, in the folder (D3). */
 export const NOT_REACHED = 'Can’t reach the computer, so this may not be saved. Try again when it’s back.'
 export const CHANGED_MEANWHILE = 'The board changed meanwhile, so nothing was saved. Look again.'
+
+/** Stands for a newer board nobody told of: the folder is asked whether there is one. */
+const UNTOLD: LiveBoardMessage = { type: 'board-changed', boardId: '', boardFile: '' }
+
+/** A phone's Accept that did nothing at all, and why. */
+const refused = (why: string): Decided => ({ applied: [], notApplied: [{ n: 0, why }] })
 
 /** Viewer mode names a frame over its corner only once it is this wide on the screen, in CSS pixels. */
 const VIEWER_LABELS_FROM = 200
@@ -1204,7 +1210,7 @@ export class Editor {
     this.syncState()
     this.splitNoteCards()
     this.notes?.opened()
-    this.pending?.ask() // T30: once the board has loaded
+    void this.pending?.ask() // T30: once the board has loaded
     if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
   }
 
@@ -6630,7 +6636,7 @@ export class Editor {
   private isLiveBusy(): boolean {
     const field = document.activeElement
     return !this.live || this.state.readOnly !== null || this.state.copyOffer?.copying === true ||
-      this.autosaver.hasUnsavedChanges || this.deciding !== null || this.state.gesturing || this.state.editingText || this.state.cropping ||
+      this.autosaver.hasUnsavedChanges || (!this.viewer && this.notes?.saving === true) || this.deciding !== null || this.state.gesturing || this.state.editingText || this.state.cropping ||
       (field instanceof HTMLInputElement && field.hasAttribute(SETTLE_ON_LEAVE))
   }
 
@@ -6666,6 +6672,14 @@ export class Editor {
     if (!this.externalSync) this.externalSync = this.syncExternalBoards()
   }
 
+  /** The live link is back after a break. A newer board in the folder is taken as if it had been told of. */
+  lookForNewerBoard() {
+    if (this.viewer || !this.live || this.state.readOnly !== null) return
+    this.deferredExternal = null
+    this.pendingExternal = UNTOLD
+    if (!this.externalSync) this.externalSync = this.syncExternalBoards()
+  }
+
   private async syncExternalBoards() {
     try {
       while (this.pendingExternal) {
@@ -6681,22 +6695,23 @@ export class Editor {
   }
 
   private async takeExternalBoard(message: LiveBoardMessage) {
-    if (!message.rev && !this.viewer) return
+    /** Nothing told of a newer board. It is asked for, and most often there is none, so the board is not locked meanwhile. */
+    const untold = message === UNTOLD && !this.viewer
     const before = this.state.save
     const version = this.directEditsVersion
     // Even a save that started and finished during the read invalidates that read.
     const ownWords = () => !this.viewer && this.notes?.hasLocalChanges()
     const current = () => this.state.save === before && !this.isLiveBusy() && this.autosaver.canAdopt && !ownWords()
-    if (!current()) {
-      // Retain the update when the tab is only transiently busy (e.g. title focused, drag/crop) so
-      // cancelling or blurring without saving still adopts the live revision instead of leaving a stale base.
-      if (!this.autosaver.hasUnsavedChanges && !ownWords() && message.rev && this.matchesCurrentBase(message.rev, message.base)) {
+    // Retain the update when the tab is only transiently busy (e.g. title focused, drag/crop, a note being written) so
+    // cancelling or blurring without saving still adopts the live revision instead of leaving a stale base.
+    const later = () => {
+      if (this.isLiveBusy() && !this.autosaver.hasUnsavedChanges && (untold || (message.rev && this.matchesCurrentBase(message.rev, message.base)))) {
         this.deferredExternal = message
       }
-      return
     }
+    if (!current()) return later()
     if (message.rev && !this.matchesCurrentBase(message.rev, message.base)) return
-    if (!this.state.syncingExternal) this.setState({ syncingExternal: true })
+    if (!this.state.syncingExternal && !untold) this.setState({ syncingExternal: true })
     let prepared = false
     let decodeFailed = false
     // A viewer keeps the board it shows and asks again later (`catchUp`); it has no save to turn off.
@@ -6708,6 +6723,10 @@ export class Editor {
       if (this.viewer && board.token.kind === 'rev' && !this.matchesCurrentBase(board.token.rev)) {
         this.caughtUp = true
         return false
+      }
+      if (untold) {
+        if (board.token.kind === 'rev' && board.token.rev === this.store.currentRev?.()) return false
+        this.setState({ syncingExternal: true })
       }
       const outcome = await this.hydrateForEditing(board)
       if (outcome.kind !== 'restored') {
@@ -6726,6 +6745,7 @@ export class Editor {
     if (decodeFailed) return failed()
     if (!loaded || (!prepared && !(await prepare(loaded))) || !current()) {
       if (decodeFailed) failed()
+      else if (untold) later()
       return
     }
     this.showExternal(loaded, version)
@@ -6910,6 +6930,7 @@ export class Editor {
     const plan = pending.planAccept(id, rows, base, shown ? () => shown.ids[next++] ?? newId() : newId)
     if (shown && JSON.stringify(plan) !== JSON.stringify(shown.plan)) return NOTHING_DECIDED
     const result = plan.result
+    if (!result && this.viewer && plan.notApplied.length === 0) return refused(ALREADY_DECIDED)
     if (!result) return { applied: [], notApplied: plan.notApplied }
     const blocked = this.viewer && noteOnComputer(base, result.board)
     if (blocked) return { applied: [], notApplied: result.applied.map((n) => ({ n, why: blocked })) }
@@ -6927,11 +6948,11 @@ export class Editor {
     const made = new Map(result.made.map((m) => [m.n, m.id]))
     const outcomes = result.applied.map((n) => ({ n, state: 'accepted' as const, ...(made.has(n) && { made: made.get(n)! }) }))
     if (this.viewer) {
-      // D3 of the phone view: nobody is told a proposal is accepted before the folder has the board.
+      // D3 of the phone view: the folder takes the board and the decision together, or neither.
       const why = await this.saveAccepted(this.viewer, id, outcomes, scene, base, result.board)
       if (why !== null) return { applied: [], notApplied: outcomes.map(({ n }) => ({ n, why })) }
-    }
-    pending.decided(id, outcomes)
+      pending.taken(id, outcomes)
+    } else pending.decided(id, outcomes)
     return { applied: result.applied, notApplied: plan.notApplied }
   }
 
@@ -6952,8 +6973,10 @@ export class Editor {
   private decision: string | null = null
   /** The last look at the folder ended with its newest board on screen. */
   private caughtUp = false
-  /** An accepted proposal whose save was never answered: the folder may have it. */
-  private unanswered: { id: string; outcomes: ProposalOutcomeEntry[] } | null = null
+  /** A proposal whose Accept was never answered: the folder may have it. */
+  private unanswered: string | null = null
+  /** The next look at the folder reads the whole board, since what the store knows of it may be behind. */
+  private rereading = false
   private phoneDoc: { board: BoardState; doc: BoardDoc } | null = null
 
   /** The board as the phone view reads it. Moving its view is never saved. */
@@ -7007,7 +7030,7 @@ export class Editor {
     return after ? noteOnComputer(before, after.board) : null
   }
 
-  /** Decisions made here that Yuriful has not taken yet; they are sent again whenever its proposals are asked for. */
+  /** Rejections made here that Yuriful has not taken yet; they are sent again whenever its proposals are asked for. */
   decisionsUnsent(): boolean {
     return this.pending?.unsent() ?? false
   }
@@ -7020,9 +7043,9 @@ export class Editor {
     if (!this.viewer || !this.live) return false
     while (this.externalSync) await this.externalSync
     if (this.deciding) return false
-    if (this.unanswered) return this.settleUnanswered(this.unanswered)
     this.caughtUp = false
-    this.pendingExternal = { type: 'board-changed', boardId: '', boardFile: '' }
+    if (this.rereading) return this.readWhole()
+    this.pendingExternal = UNTOLD
     await (this.externalSync = this.syncExternalBoards())
     return this.caughtUp
   }
@@ -7039,37 +7062,38 @@ export class Editor {
     }
   }
 
-  /** The board is read in full after a save nobody answered, which tells whether the folder took it. */
-  private async settleUnanswered(accepted: { id: string; outcomes: ProposalOutcomeEntry[] }): Promise<boolean> {
+  /** Opens the board again in place, with what waits on it: after a save whose answer never came, or one refused for a board not on screen. */
+  private async readWhole(): Promise<boolean> {
     const version = this.directEditsVersion
     const outcome = await this.hydrateForEditing()
     if (this.disposed || outcome.kind !== 'restored') return false
-    this.unanswered = null
-    this.caughtUp = false
+    this.rereading = false
     this.showExternal({ ...outcome, agentBoard: this.state.agentBoard, directEdits: this.state.directEdits }, version)
-    const ids = new Set([...outcome.doc.frames, ...outcome.doc.objects, ...(outcome.doc.wires ?? [])].map((r) => r.id))
-    if (accepted.outcomes.some((o) => o.made !== undefined && ids.has(o.made))) this.pending?.decided(accepted.id, accepted.outcomes)
+    await this.pending?.ask()
     return this.caughtUp
   }
 
   /** What is known before an Accept in viewer mode begins; null to go on with it. */
   private async beforeAccepting(id: string): Promise<Decided | null> {
-    const refuse = (why: string): Decided => ({ applied: [], notApplied: [{ n: 0, why }] })
-    const waiting = this.unanswered
-    if (waiting) {
-      if (!(await this.catchUp())) return refuse(NOT_REACHED)
-      if (waiting.id === id && !this.pendingProposals().some((p) => p.proposal.id === id)) return { applied: waiting.outcomes.map((o) => o.n), notApplied: [] }
-    }
+    if (this.rereading && !(await this.catchUp())) return refused(NOT_REACHED)
     while (this.externalSync) await this.externalSync
-    return null
+    if (this.unanswered !== id || this.pendingProposals().some((p) => p.proposal.id === id)) return null
+    // Its Accept was never answered, and it no longer waits: the folder says what became of it.
+    const file = this.store.boardFile?.()
+    const listed = file ? await this.store.proposals?.list(file, 'all').catch(() => null) : null
+    const items = listed?.ok ? listed.proposals.find((p) => p.id === id)?.items : undefined
+    if (!items) return refused(NOT_REACHED)
+    const applied = items.flatMap((i) => (i.outcome?.state === 'accepted' ? [i.n] : []))
+    return applied.length > 0 ? { applied, notApplied: [] } : null
   }
 
   /**
-   * D3: saves the board an accepted proposal just made, and resolves to null only once the folder has it.
-   * Otherwise the board goes back to `scene`, as it was, and the sentence says why.
+   * D3: saves the board an accepted proposal just made and the decision with it, and resolves to null only once
+   * the folder has both. Otherwise the board goes back to `scene`, as it was, and the sentence says why.
    */
   private async saveAccepted(viewer: ViewerSaver, id: string, outcomes: ProposalOutcomeEntry[], scene: Scene, before: BoardState, after: BoardState): Promise<string | null> {
-    const saved = await viewer.saveDecision((stored, shown) => onlyDecided(stored, before, after, shown))
+    this.unanswered = null
+    const saved = await viewer.saveDecision((stored, shown) => onlyDecided(stored, before, after, shown), { proposal: id, outcomes })
     this.deciding = null
     if (this.disposed) return NOT_REACHED
     if (saved.kind === 'saved') {
@@ -7079,12 +7103,19 @@ export class Editor {
     this.applyRecords(scene)
     this.history.reset(scene)
     this.syncState()
-    if (saved.kind === 'unavailable') {
-      await this.catchUp()
-      return CHANGED_MEANWHILE
+    const decided = saved.kind === 'error' && saved.message === ALREADY_DECIDED
+    if (decided || saved.kind === 'unavailable') {
+      // The store can't read past an earlier save whose answer was lost. Reading the whole board can.
+      if (!(await this.catchUp())) {
+        this.rereading = true
+        await this.catchUp()
+      }
+      if (decided) await this.pending?.ask()
+      return decided ? ALREADY_DECIDED : CHANGED_MEANWHILE
     }
     if (saved.kind === 'error' && !saved.unreachable) return saved.message
-    this.unanswered = { id, outcomes }
+    this.unanswered = id
+    this.rereading = true
     return NOT_REACHED
   }
 

@@ -1,0 +1,181 @@
+/**
+ * A newer board in the folder that an open tab was not told of, or could not take yet: after the live link
+ * was broken, and while a note's words are still on their way to its file (D3 and V8 in docs/expected-behavior.md).
+ */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createEmptyDoc } from '../model/doc.ts'
+import type { BoardDoc, TextRecord } from '../model/types.ts'
+import { BoardConflictError } from '../persistence/boardStore.ts'
+import type { BoardStore, LoadedBoard, RevisionToken } from '../persistence/boardStore.ts'
+import { Editor } from './Editor.ts'
+import { FakeNoteApi } from './Editor.proposals.testkit.ts'
+import { idOf } from './objects.ts'
+import { canvasOf, press, release } from './testing/drive.ts'
+import { replaceText, startEditing, textAdapterOf } from './testing/editing.ts'
+import type { FakeObject } from './testing/fakeFabric.ts'
+import { FakeAssets, FakeCardMeasurer, stubTextLayout } from './testing/fakes.ts'
+
+vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
+
+const NOTE = 'Tides.md'
+const text = (id: string, words = id, patch: Partial<TextRecord> = {}): TextRecord => ({ id, type: 'text', text: words, left: 10, top: 20, angle: 0, width: 100, fontSize: 16, ...patch })
+
+/** A folder that checks revisions, as Yuriful does. `rev` and `doc` are what it holds now. */
+class Folder implements BoardStore {
+  rev = 'r1'
+  doc: BoardDoc = { ...createEmptyDoc(), title: 'Study', objects: [text('keep'), text('note', 'High at nine', { top: 200, noteFile: NOTE })] }
+  saves = 0
+  reads = 0
+  readonly api = new FakeNoteApi({ [NOTE]: 'High at nine\n' })
+  readonly notes = this.api.api
+  private known = 'r1'
+  private loaded = (): LoadedBoard => ({ doc: structuredClone(this.doc), token: { kind: 'rev', rev: this.rev }, assets: new Map() })
+  load = async () => this.loaded()
+  boardFile = () => 'Study.board.jsonl'
+  isBoard = (id: string) => id === 'a'
+  currentRev = () => this.known
+  saveView = () => {}
+  pruneAssets = async () => {}
+  async save(doc: BoardDoc, expected: RevisionToken): Promise<RevisionToken> {
+    if (expected.kind !== 'rev' || expected.rev !== this.rev) throw new BoardConflictError()
+    this.doc = structuredClone(doc)
+    this.known = this.rev = `mine-${++this.saves}`
+    return { kind: 'rev', rev: this.rev }
+  }
+  async reloadExternal(_file?: string, prepare?: (b: LoadedBoard) => Promise<boolean>, expected?: string) {
+    this.reads++
+    const next = this.loaded()
+    if ((expected !== undefined && expected !== this.rev) || (prepare && !(await prepare(next)))) return null
+    this.known = this.rev
+    return next
+  }
+  /** A save made elsewhere: a card more. */
+  elsewhere(id = 'credit') {
+    const base = this.rev
+    this.doc = { ...structuredClone(this.doc), objects: [...this.doc.objects, text(id)] }
+    this.rev = `theirs-${id}`
+    return { type: 'board-changed' as const, boardId: 'a', boardFile: 'Study.board.jsonl', base, rev: this.rev }
+  }
+}
+
+let folder: Folder
+let editor: Editor
+let restore = () => {}
+const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+const ids = () => canvasOf(editor).objects.map((o) => idOf(o as never))
+const card = (id: string) => canvasOf(editor).objects.find((o) => idOf(o as never) === id) as FakeObject
+const busy = () => editor.liveView()!.busy
+
+beforeEach(async () => {
+  restore = stubTextLayout()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const host = document.createElement('div')
+  document.body.append(host)
+  folder = new Folder()
+  editor = new Editor(host, folder, new FakeAssets(), undefined, { measurer: new FakeCardMeasurer() })
+  await editor.init()
+  await pass(3000)
+})
+afterEach(() => {
+  editor.dispose()
+  restore()
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+it('takes a save it missed once the link is back, as one Undo step, and saves on over it', async () => {
+  folder.elsewhere()
+  editor.lookForNewerBoard()
+  await pass()
+  expect(ids()).toEqual(['keep', 'note', 'credit'])
+  expect(folder.saves).toBe(0)
+  editor.setTitle('Mine')
+  await pass(1500)
+  expect(folder.doc).toMatchObject({ title: 'Mine', objects: [{ id: 'keep' }, { id: 'note' }, { id: 'credit' }] })
+  editor.undo()
+  await pass(1500)
+  expect(ids()).toEqual(['keep', 'note'])
+  expect(editor.getState().readOnly).toBeNull()
+})
+
+it('does nothing when the folder still holds its board: no lock, no Undo step', async () => {
+  const locked: boolean[] = []
+  editor.subscribe(() => locked.push(editor.getState().syncingExternal))
+  editor.lookForNewerBoard()
+  await pass(1500)
+  expect(folder.reads).toBe(1)
+  expect(locked).not.toContain(true)
+  expect(editor.getState().canUndo).toBe(false)
+  expect(folder.saves).toBe(0)
+})
+
+it('waits for a drag to end before it takes what it missed', async () => {
+  folder.elsewhere()
+  const drag = press(canvasOf(editor), card('keep'))
+  editor.lookForNewerBoard()
+  await pass()
+  expect(folder.reads).toBe(0)
+  release(canvasOf(editor), drag)
+  await pass()
+  expect(ids()).toContain('credit')
+})
+
+it('keeps unsaved work and stops saving with the reason, as when it hears of a change then', async () => {
+  folder.elsewhere()
+  editor.setTitle('Mine')
+  editor.lookForNewerBoard()
+  await pass(1500)
+  expect(editor.getState()).toMatchObject({ title: 'Mine', readOnly: expect.any(String) })
+  expect(folder.doc.title).toBe('Study')
+})
+
+/** Types over the note's words and ends the edit, as a person does. */
+async function writeNote(words: string) {
+  startEditing(editor, card('note'))
+  replaceText(editor, words)
+  textAdapterOf(editor).editedRoot()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await pass(1500) // the board itself is saved by then
+}
+
+it('is being edited until the note’s file has the words, then takes the update that came meanwhile', async () => {
+  let release = () => {}
+  const save = folder.notes.save
+  folder.notes.save = async (...args) => {
+    await new Promise<void>((done) => (release = done))
+    return save(...args)
+  }
+  const said: Array<boolean | undefined> = []
+  editor.subscribe(() => said.push(busy()))
+  await writeNote('High at ten')
+  expect(folder.saves).toBeGreaterThan(0)
+  expect(editor.getState().save.kind).toBe('saved')
+  expect(busy()).toBe(true)
+  expect(said.at(-1)).toBe(true)
+
+  editor.externalBoardChanged(folder.elsewhere())
+  await pass()
+  expect(ids()).not.toContain('credit')
+  release()
+  await pass()
+  expect(said.at(-1)).toBe(false)
+  expect(ids()).toContain('credit')
+  expect(folder.api.words(NOTE)).toBe('High at ten\n')
+  expect(editor.getState().readOnly).toBeNull()
+})
+
+it('is not being edited for ever by a note that can’t be written, and keeps its words through an update', async () => {
+  const save = folder.notes.save
+  folder.notes.save = async () => ({ ok: false, error: 'busy', path: NOTE })
+  await writeNote('High at ten')
+  expect(busy()).toBe(true)
+  await pass(10_000)
+  expect(busy()).toBe(false)
+  editor.externalBoardChanged(folder.elsewhere())
+  await pass()
+  expect(ids()).toContain('credit')
+  folder.notes.save = save
+  await pass(3000)
+  expect(folder.api.words(NOTE)).toBe('High at ten\n')
+})

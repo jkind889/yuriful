@@ -271,6 +271,84 @@ describe('S2: typing saves only what changed', () => {
   })
 })
 
+describe('what still has to reach a file (rule D3 of the phone view)', () => {
+  /** What `saving` was each time the host was told of a change. */
+  const watch = () => {
+    const seen: boolean[] = []
+    host.changed = () => seen.push(sync.saving)
+    return seen
+  }
+
+  it('counts from the change until the file holds it, and says so both times', async () => {
+    files.put('N.md', 'One\n')
+    const card = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    const seen = watch()
+    card.blocks = [para('Two')]
+    changeCards()
+    await vi.advanceTimersByTimeAsync(10)
+    expect([seen, sync.saving]).toEqual([[true], true])
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('Two\n')
+    expect([seen.at(-1), sync.saving]).toEqual([false, false])
+  })
+
+  it('stops counting when the change is taken back, or its card goes, before it was written', async () => {
+    files.put('N.md', 'One\n')
+    const card = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    card.blocks = [para('Two')]
+    changeCards()
+    await vi.advanceTimersByTimeAsync(10)
+    card.blocks = [para('One')]
+    await settle()
+    expect(sync.saving).toBe(false)
+    card.blocks = [para('Two')]
+    changeCards()
+    await vi.advanceTimersByTimeAsync(10)
+    host.cardsNow = []
+    changeCards('delete')
+    expect(sync.saving).toBe(false)
+  })
+
+  it('stops counting a note whose file can’t be written after ten seconds, keeps its words and still writes them later', async () => {
+    files.put('N.md', 'One\n')
+    const card = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    const save = files.api.save
+    files.api.save = async () => ({ ok: false, error: 'busy', path: 'N.md' })
+    const seen = watch()
+    card.blocks = [para('Two')]
+    changeCards()
+    await vi.advanceTimersByTimeAsync(7000)
+    expect([sync.saving, sync.hasLocalChanges()]).toEqual([true, true])
+    await vi.advanceTimersByTimeAsync(4000)
+    expect([seen.at(-1), sync.saving, sync.hasLocalChanges()]).toEqual([false, false, false])
+    // A newer board taken now keeps the words on the card.
+    expect(sync.currentWords(rec('a', 'N.md', [para('One')])).text).toBe('Two')
+    expect(host.notices).toHaveLength(1)
+    files.api.save = save
+    await settle()
+    expect(files.files.get('N.md')!.content).toBe('Two\n')
+  })
+
+  it('counts a copy until its file is made, or could not be', async () => {
+    files.put('N.md', 'One\n')
+    const a = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    cardOf('copy', 'N.md', a.blocks)
+    files.api.create = async () => ({ ok: false, error: 'busy', path: 'N.md' })
+    const seen = watch()
+    await sync.fork(['copy'])
+    expect(seen[0]).toBe(true)
+    expect([seen.at(-1), sync.saving, sync.hasLocalChanges()]).toEqual([false, false, false])
+  })
+})
+
 describe('S3, S5: outside changes merge with local ones (T3)', () => {
   it('a stale save is merged line by line with the file and saved over it', async () => {
     files.put('N.md', 'One\nTwo\nThree\n')
