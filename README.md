@@ -539,7 +539,7 @@ What this does not do yet:
 - On Windows, started through npm, a double quote inside a name is lost. A board or frame whose name holds one is asked for by its file name or its id.
 - A frame whose name starts with `^` cannot be asked for by its name, only by its id.
 - A code block of many thousands of lines made mostly of backticks stops `read` for that board.
-- **Live reading and pictures:** the selection and view come from the tab, but the words listed for each item are those last saved, so an edit not yet saved shows its old words and a card not yet saved is listed as `not saved yet`. A picture of a frame from `.yuriful/previews/` is only as fresh as the last time a tab drew it, and a board saved before this build has none until one of its frames next changes in an open tab. Two tabs on one board: the one you clicked or scrolled in last answers.
+- **Live reading and pictures:** the selection and view come from the tab, but the words listed for each item are those last saved, so an edit not yet saved shows its old words and a card not yet saved is listed as `not saved yet`. A picture of a frame from `.yuriful/previews/` is only as fresh as the last time a tab drew it, and a board saved before this build has none until one of its frames next changes in an open tab. It can also show a note's old words when the note's file was changed elsewhere or was slow to load, and with a board open on two computers a late picture from one can replace a newer one from the other. Both last until the frame next changes, and neither touches the board or the note. Two tabs on one board: the one you clicked or scrolled in last answers.
 
 ### An agent can answer with a board
 
