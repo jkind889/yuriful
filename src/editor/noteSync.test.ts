@@ -5,12 +5,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { noteDocToBlocks, readNoteMarkdown } from '../model/notes/index.ts'
-import type { BlockNode, TextRecord } from '../model/types.ts'
+import { FONT_IDS } from '../model/richText.ts'
+import type { BlockNode, FontId, TextRecord } from '../model/types.ts'
 import type { NoteApi } from '../persistence/noteApi.ts'
 import { textRevision } from '../persistence/sha256.ts'
 import type { NoteReadAnswer } from '../persistence/vaultApi.ts'
-import { NoteSync, blocksOfText, lineDiff, markdownOfBlocks, noteNameRefusal, noteRefusalSentence, withBlocks } from './noteSync.ts'
+import { NoteSync, blocksOfText, contentOfBlocks, lineDiff, markdownOfBlocks, noteNameRefusal, noteRefusalSentence, withBlocks } from './noteSync.ts'
 import type { NoteCard, NoteChangeReason, NoteSyncHost } from './noteSync.ts'
+import { blocksOfDoc, docFromBlocks } from './textSchema.ts'
 
 const RICH = [
   '---',
@@ -1053,6 +1055,154 @@ describe('empty note files (N17)', () => {
     changeCards()
     await settle()
     expect(files.files.get('N.md')!.content).toBe('')
+  })
+})
+
+/** Hand-written notes. Each has the word "harbour" once, on a line of its own kind; the rest is what must keep its bytes. */
+const HAND_WRITTEN: Record<string, string> = {
+  'Windows line endings': 'Low water\r\nat the harbour\r\n\r\nHigh water\r\n',
+  'no newline at the end': 'Low water\n\nAt the harbour',
+  'odd spacing': '\n\nLow   water  \nstill low\n\n\n\nAt the harbour\n\n\n',
+  'a setext heading left alone': 'Tides\n=====\n\nAt the harbour\n\nWinds\n-----\n',
+  'star and plus lists': '* Rope\n* Net at the harbour\n* Lamp\n\nThen\n\n+ Salt\n+ Oil\n',
+  'nested and numbered lists': '3) Rope\n4) Net\n   - Dry\n5) Lamp at the harbour\n',
+  'a checklist': '* [x] Rope\n* [ ] Net at the harbour\n',
+  'front matter': '---\ntags: [tide]\n---\n\nAt the harbour\n',
+  'a table': '| Side | Tide |\n|:-----|-----:|\n| A    | low  |\n\nAt the harbour\n',
+  'fenced code': '~~~js\nconst tide = 1\n~~~\n\nAt the harbour\n\n```\nlow\n```\n',
+  'other HTML': 'Low <kbd>w</kbd> water\n\n<!-- ask -->\n\nAt the harbour\n',
+  'links': '[Tide table](https://example.com/tide "Today") and <https://example.com/x>\n\nSee [[Winds|the winds]]\n\nAt the harbour\n',
+  'emphasis with underscores': '__Low__ _water_\n\nAt the harbour\n',
+  'a quote': '>Low water\n>\n>At the harbour\n',
+  'a font on another line': '<span data-font="Playfair Display">Tide</span>\n\nAt the harbour\n',
+  'every font on other lines': `${['sans', 'serif', 'mono', 'hand', 'display'].map((f) => `<span data-font="${f}">Tide</span> table`).join('\n\n')}\n\nAt the harbour\n`,
+  'a font in other list items and a quote': '* <span data-font="display">Rope</span>\n* Net at the harbour\n\n> <span data-font="display">Tide</span>\n',
+  'a font in a heading': '# <span data-font="serif">Tides</span>\n\nAt the harbour\n',
+}
+
+/** Files with no word to change: what they show can only be left, or typed over. */
+const NOTHING_TO_CHANGE: Record<string, string> = {
+  'a single Windows line ending': '\r\n',
+  'a blank line': '\n',
+  'blank lines only': '\n\n\n',
+  'spaces only': '  \n\t\n',
+  'an empty file': '',
+  'one word in a font': '<span data-font="display">Tide</span>\n',
+  'only front matter': '---\ntags: [tide]\n---\n',
+}
+
+const CARD_FONTS = [undefined, ...FONT_IDS]
+
+describe('a card that shows exactly what its file shows is not changed', () => {
+  /** Opens a card of `font` on a note holding `source`, its words kept as the editor keeps them. */
+  async function open(source: string, font: FontId | undefined) {
+    host.showBlocks = (id, blocks) => {
+      const c = host.cardsNow.find((x) => x.id === id)
+      if (c) c.blocks = blocksOfText(withBlocks({ ...rec(id, c.noteFile, []), ...(c.font && { font: c.font }) }, blocks))
+    }
+    files.put('N.md', source)
+    const a: NoteCard = { id: 'a', noteFile: 'N.md', ...(font && { font }), blocks: [para('cached words')], editing: false }
+    host.cardsNow.push(a)
+    host.history.push({ ...rec('a', 'N.md', a.blocks), ...(font && { font }) })
+    sync.opened()
+    await settle()
+    return a
+  }
+  const onDisk = () => files.files.get('N.md')!.content
+  const look = async () => {
+    changeCards()
+    await sync.flush()
+    await settle()
+  }
+  const expectUntouched = (source: string) => {
+    expect(sync.unwritten).toBe(false)
+    expect(sync.saving).toBe(false)
+    expect(sync.hasLocalChanges()).toBe(false)
+    expect(files.ops('save')).toEqual([])
+    expect(onDisk()).toBe(source)
+  }
+
+  for (const font of CARD_FONTS) {
+    describe(`on a card in ${font ?? 'the default font'}`, () => {
+      it.each(Object.entries({ ...HAND_WRITTEN, ...NOTHING_TO_CHANGE }))('%s: untouched, nothing is written and nothing is asked', async (_, source) => {
+        const a = await open(source, font)
+        expectUntouched(source)
+        // As the page hides, and as an edit that begins and ends with nothing typed.
+        await look()
+        a.editing = true
+        a.blocks = blocksOfText({ font, ...contentOfBlocks(blocksOfDoc(docFromBlocks(a.blocks)), a) })
+        await look()
+        a.editing = false
+        sync.editEnded('N.md')
+        await settle()
+        expectUntouched(source)
+      })
+
+      it.each(Object.entries(HAND_WRITTEN))('%s: one word changed, only that word differs, and changed back the bytes are the file’s again', async (_, source) => {
+        const a = await open(source, font)
+        const shown = a.blocks
+        const changedTo = JSON.parse(JSON.stringify(shown).replace('harbour', 'quayside')) as BlockNode[]
+        // Taken back before it is written.
+        a.blocks = changedTo
+        changeCards()
+        await vi.advanceTimersByTimeAsync(100)
+        expect(sync.unwritten).toBe(true)
+        a.blocks = shown
+        await look()
+        expectUntouched(source)
+        // Written, then taken back.
+        a.blocks = changedTo
+        await look()
+        expect(onDisk()).toBe(source.replace('harbour', 'quayside'))
+        a.blocks = shown
+        await look()
+        expect(onDisk()).toBe(source)
+        expect(sync.unwritten).toBe(false)
+      })
+
+      it.each(Object.entries(NOTHING_TO_CHANGE))('%s: typed into and taken back before it is written, nothing is written', async (_, source) => {
+        const a = await open(source, font)
+        const shown = a.blocks
+        a.blocks = [...shown, para('More')]
+        changeCards()
+        await vi.advanceTimersByTimeAsync(100)
+        expect(sync.unwritten).toBe(true)
+        a.blocks = shown
+        await look()
+        expectUntouched(source)
+        a.blocks = [...shown, para('More')]
+        await look()
+        expect(onDisk()).toContain('More')
+        expect(sync.unwritten).toBe(false)
+      })
+    })
+  }
+
+  it('a change outside while the card shows its file exactly is taken, not merged with words nobody typed', async () => {
+    const a = await open('<span data-font="display">Tide</span>\n', 'display')
+    changed('N.md', 'Ebb\n')
+    await settle()
+    expect(a.blocks).toEqual([para('Ebb')])
+    expect(sync.badge('N.md')).toBe('outside')
+    expect(files.ops('save')).toEqual([])
+  })
+
+  it.each([
+    ['a blank line, over an empty file', '\r\n', ''],
+    ['an empty file, over a blank line', '', '\r\n'],
+    ['a font the card has too, over plain words', '<span data-font="display">Tide</span>\n', 'Tide\n'],
+    ['plain words, over a font the card has too', 'Tide\n', '<span data-font="display">Tide</span>\n'],
+  ])('Restore still brings the words before back byte for byte: %s', async (_, before, after) => {
+    const a = await open(before, 'display')
+    changed('N.md', after)
+    await settle()
+    expect(sync.outsideBefore('N.md')).toBe(before)
+    sync.restoring('N.md')
+    host.showBlocks('a', noteDocToBlocks(readNoteMarkdown(before), a.font))
+    sync.dismissOutside('N.md')
+    await look()
+    expect(onDisk()).toBe(before)
+    expect(sync.unwritten).toBe(false)
   })
 })
 
