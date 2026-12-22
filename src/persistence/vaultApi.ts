@@ -166,6 +166,17 @@ export interface SaveRequest {
   text?: string
   author?: EntryAuthor
   at?: number
+  /**
+   * The rows of a waiting proposal this save applies, with what they made: a phone's Accept. The board and the
+   * outcomes are stored as one decision, or neither is. A phone's save must carry it. A computer's never does.
+   */
+  accept?: ProposalAcceptance
+}
+
+/** Every outcome is `accepted`. */
+export interface ProposalAcceptance {
+  proposal: string
+  outcomes: ProposalOutcomeEntry[]
 }
 
 export type SaveAnswer =
@@ -187,6 +198,8 @@ export type SaveAnswer =
   | { ok: false; error: 'deleted' }
   /** Only a phone's save: a tab has the board open with something unsaved in it. Nothing was written. Sent with status 409. */
   | { ok: false; error: 'being-edited' }
+  /** Only a save with `accept`: a row it names was already accepted or rejected. Nothing was written. Sent with status 409. */
+  | { ok: false; error: 'decided' }
 
 /**
  * What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the
@@ -195,7 +208,7 @@ export type SaveAnswer =
  */
 export type ActionAnswer =
   | { ok: true; file: string }
-  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' }>
+  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' }>
   | { ok: false; error: 'other-board' }
 
 /**
@@ -251,7 +264,7 @@ export interface ImageUpload {
   ids: string[]
 }
 
-export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' }>
+export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' }>
 
 /** The cookie that carries the access token (rule 28). */
 export const TOKEN_COOKIE = 'yuriful_token'

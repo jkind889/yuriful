@@ -114,7 +114,8 @@ function editorRoute(method: string, path: string) {
   }
 }
 
-// A phone reads what the phone view shows, saves a board and answers what waits.
+// A phone reads what the phone view shows, accepts or rejects what waits and answers questions.
+// The vault takes a phone's `save` only with the waiting proposal it accepts.
 // Add nothing here that the view does not ask for. A board is named by its file,
 // so a phone can't make one through `new`.
 function phoneRoute(method: string, path: string) {

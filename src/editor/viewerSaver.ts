@@ -4,6 +4,7 @@ import { Autosaver } from '../persistence/autosave.ts'
 import type { AutosaverOptions } from '../persistence/autosave.ts'
 import { BEING_EDITED } from '../persistence/boardStore.ts'
 import type { RevisionToken } from '../persistence/boardStore.ts'
+import type { ProposalAcceptance } from '../persistence/vaultApi.ts'
 
 /** How long a decision's save waits before it asks again, when no answer came or a tab on the computer was in the middle of something. */
 const AGAIN_MS = [700, 1800] as const
@@ -44,18 +45,20 @@ export class ViewerSaver extends Autosaver {
   }
 
   /**
-   * Saves what `change` makes of the stored board and the one on screen, once, as the editor's own saver does (sizes, codes, the entry in its history
-   * and the revision check), and says how it went: `saved` only when the folder has it. A save whose answer is
-   * lost is asked about again a few times, since the store then finds out whether it was written. After that
+   * Saves what `change` makes of the stored board and the one on screen, together with the decision `accept`, once, as the editor's own saver does
+   * (sizes, codes, the entry in its history and the revision check), and says how it went: `saved` only when the folder has both. A save whose
+   * answer is lost is sent again a few times, and answered as done when it had arrived. After that
    * nothing is left running: no later try can save what the person was told was not saved. A save refused because the
    * board is being edited is tried again as often, since a tab is also busy for a moment as it takes the save before.
    */
-  async saveDecision(change: (stored: BoardState, shown: BoardDoc) => BoardDoc): Promise<SaveState> {
+  async saveDecision(change: (stored: BoardState, shown: BoardDoc) => BoardDoc, accept: ProposalAcceptance): Promise<SaveState> {
     const from = this.stored
+    const { store } = this.options
     if (!from) return { kind: 'error', message: 'The board has not opened yet.' }
     let landed: { doc: BoardDoc; token: RevisionToken } | null = null
     const once = new Autosaver({
       ...this.options,
+      store: { save: (doc, expected, bytes, entry) => store.save(doc, expected, bytes, entry, accept) },
       getDoc: () => change(from.board, this.options.getDoc()),
       onStored: (doc, token) => {
         landed = { doc, token }

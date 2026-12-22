@@ -5,8 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Proposal } from '../model/proposals/index.ts'
 import type { BoardDoc, StoredAsset, TextRecord } from '../model/types.ts'
-import { BEING_EDITED, BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
-import type { LoadedBoard } from '../persistence/boardStore.ts'
+import { ALREADY_DECIDED, BEING_EDITED, BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
+import type { BoardStore, LoadedBoard } from '../persistence/boardStore.ts'
+import type { ProposalAcceptance } from '../persistence/vaultApi.ts'
 import { CHANGED_MEANWHILE, Editor, NOT_REACHED } from './Editor.ts'
 import {
   BACK_ASSET,
@@ -32,6 +33,16 @@ vi.mock('fabric', () => import('./testing/fakeFabric.ts'))
 class FolderStore extends VaultSpyStore {
   next: LoadedBoard | null = null
   unreachable = false
+  /** The decision each save carried, once taken: the folder records it with the board. */
+  readonly accepts: Array<ProposalAcceptance | undefined> = []
+  onAccept: (accept: ProposalAcceptance) => void = () => {}
+  override async save(...args: Parameters<BoardStore['save']>) {
+    const token = await super.save(args[0], args[1], args[2], args[3])
+    const accept = args[4]
+    this.accepts.push(accept)
+    if (accept) this.onAccept(accept)
+    return token
+  }
   saveView() {}
   setNewBoardId() {}
   async saveFramePreview() {}
@@ -91,6 +102,7 @@ async function open(opts: { doc?: BoardDoc; proposals?: Proposal[]; editor?: tru
   const notes = new FakeNoteApi(opts.notes)
   const store = new FolderStore({ doc, assets: assetsOf() }, { proposals: proposals.api, notes: notes.api })
   store.holdLoad = false
+  store.onAccept = (accept) => proposals.applyOutcomes(accept.proposal, accept.outcomes)
   /** Every method of the store that was called, by name. */
   const called: string[] = []
   const watched = new Proxy(store, {
@@ -265,13 +277,16 @@ describe('D2: the marks of what waits', () => {
 describe('D3, D4: accepting and rejecting', () => {
   const addCredit = (doc: BoardDoc) => buildProposal(doc, [{ kind: 'add-text', words: 'A new credit' }, { kind: 'add-image', file: 'insert.png' }], { id: 'p-add' })
 
-  it('saves once, then posts the outcome, and writes no upload, view or note', async () => {
+  it('saves once, with the decision in the same request, and writes no upload, view or note', async () => {
     const doc = makeMoodboardDoc()
     const { editor, store, called, proposals, settle, getDoc } = await open({ doc, proposals: [addCredit(doc)] })
     expect(await settle(editor.acceptProposal('p-add'))).toEqual({ applied: [1, 2], notApplied: [] })
     expect(called.filter((m) => !READS.includes(m))).toEqual(['save'])
     expect(store.saves[0]!.doc.objects.map((o) => (o.type === 'text' ? o.text : o.id))).toContain('A new credit')
-    expect(proposals.decideCalls.map((c) => c.outcomes.map((o) => o.state))).toEqual([['accepted', 'accepted']])
+    const made = store.saves[0]!.doc.objects.slice(-2).map((o) => o.id)
+    expect(store.accepts).toEqual([{ proposal: 'p-add', outcomes: [{ n: 1, state: 'accepted', made: made[0] }, { n: 2, state: 'accepted', made: made[1] }] }])
+    expect(proposals.decideCalls).toEqual([])
+    expect(editor.decisionsUnsent()).toBe(false)
     expect(editor.pendingProposals()).toEqual([])
     expect(getDoc().objects.length).toBe(doc.objects.length + 2)
   })
@@ -318,15 +333,74 @@ describe('D3, D4: accepting and rejecting', () => {
 
   it('does not apply it twice when the lost save had reached the folder', async () => {
     const doc = makeMoodboardDoc()
-    const { editor, store, proposals, settle } = await open({ doc, proposals: [addCredit(doc)] })
+    const { editor, store, proposals, getDoc, settle } = await open({ doc, proposals: [addCredit(doc)] })
     store.saveError = new VaultUnreachableError()
     await settle(editor.acceptProposal('p-add'))
+    const tries = store.attempts.length
     const written = store.attempts[0]!.doc
     store.saveError = null
     store.load = async () => ({ ...loadedOf(written, 'r-landed'), assets: assetsOf().set(INSERT_ASSET.id, INSERT_ASSET) })
+    proposals.applyOutcomes('p-add', [{ n: 1, state: 'accepted' }, { n: 2, state: 'accepted' }])
     expect((await settle(editor.acceptProposal('p-add'))).applied).toEqual([1, 2])
+    expect(store.attempts).toHaveLength(tries)
+    expect(getDoc().objects).toHaveLength(doc.objects.length + 2)
+    expect(editor.pendingProposals()).toEqual([])
+    expect(proposals.decideCalls).toEqual([])
+  })
+
+  it('says so when it was rejected elsewhere after its own answer was lost', async () => {
+    const doc = makeMoodboardDoc()
+    const { editor, store, proposals, settle } = await open({ doc, proposals: [addCredit(doc)] })
+    store.saveError = new VaultUnreachableError()
+    await settle(editor.acceptProposal('p-add'))
+    store.saveError = null
+    proposals.applyOutcomes('p-add', [{ n: 1, state: 'rejected' }, { n: 2, state: 'rejected' }])
+    expect(await settle(editor.acceptProposal('p-add'))).toMatchObject({ applied: [], notApplied: [{ why: ALREADY_DECIDED }] })
     expect(store.saves).toEqual([])
-    expect(proposals.decideCalls).toHaveLength(1)
+  })
+
+  it('puts the board back, says so and stops showing it when it was decided meanwhile', async () => {
+    const doc = makeMoodboardDoc()
+    const { editor, store, proposals, getDoc, settle } = await open({ doc, proposals: [addCredit(doc)] })
+    const theirs = { ...doc, objects: doc.objects.map((o) => (o.id === 'tx-loose' ? { ...o, text: 'With their credit' } : o)) } as BoardDoc
+    store.next = loadedOf(theirs, 'r9')
+    store.saveError = new Error(ALREADY_DECIDED)
+    proposals.applyOutcomes('p-add', [{ n: 1, state: 'accepted' }, { n: 2, state: 'accepted' }])
+    const accepting = editor.acceptProposal('p-add').then((d) => [d, editor.pendingProposals().length] as const)
+    const [refused, waiting] = await settle(accepting)
+    expect(refused).toEqual({ applied: [], notApplied: [{ n: 1, why: ALREADY_DECIDED }, { n: 2, why: ALREADY_DECIDED }] })
+    expect(waiting).toBe(0) // by the time it says so, the phone knows
+    expect(store.attempts).toHaveLength(1)
+    expect(text(getDoc(), 'tx-loose')).toBe('With their credit')
+  })
+
+  it('reads the whole board when an earlier lost answer keeps it from the newest one, and can accept on it', async () => {
+    const doc = makeMoodboardDoc()
+    const { editor, store, getDoc, settle } = await open({ doc, proposals: [addCredit(doc)] })
+    const theirs = { ...doc, objects: doc.objects.map((o) => (o.id === 'tx-loose' ? { ...o, text: 'Their words' } : o)) } as BoardDoc
+    store.next = null // the store reads nothing newer while an answer of its own is missing
+    store.load = async () => loadedOf(theirs, 'r9')
+    store.saveError = new BoardConflictError()
+    expect((await settle(editor.acceptProposal('p-add'))).notApplied[0]!.why).toBe(CHANGED_MEANWHILE)
+    expect(text(getDoc(), 'tx-loose')).toBe('Their words')
+    store.saveError = null
+    store.checkEntries = false // the fake never held the revision `r9`
+    expect((await settle(editor.acceptProposal('p-add'))).applied).toEqual([1, 2])
+    expect(store.saves[0]!.expected).toEqual({ kind: 'rev', rev: 'r9' })
+  })
+
+  it('keeps what the screen leaves out: an empty text card, its wire and the order', async () => {
+    const doc = makeMoodboardDoc()
+    const at = doc.objects.findIndex((o) => o.id === 'tx-loose')
+    const blank = { ...(doc.objects[at] as TextRecord), id: 'tx-blank', code: 'Z8', text: '' }
+    const wire = { id: 'w-blank', fromFrameId: 'tx-blank', fromEdge: 'right' as const, toFrameId: 'tx-loose', toEdge: 'left' as const }
+    const stored = { ...doc, objects: doc.objects.toSpliced(at, 0, blank), wires: [...(doc.wires ?? []), wire] } as BoardDoc
+    const { editor, store, settle, getDoc } = await open({ doc: stored, proposals: [addCredit(doc)] })
+    expect(getDoc().objects.some((o) => o.id === 'tx-blank')).toBe(false)
+    expect((await settle(editor.acceptProposal('p-add'))).applied).toEqual([1, 2])
+    const saved = store.saves[0]!.doc
+    expect(saved.objects.slice(0, -2).map((o) => o.id)).toEqual(stored.objects.map((o) => o.id))
+    expect(saved.wires).toEqual(stored.wires)
   })
 
   it('overwrites nothing when the board changed meanwhile, shows the change and lets it be accepted again', async () => {
@@ -389,11 +463,11 @@ describe('D3, D4: accepting and rejecting', () => {
     expect(editor.phone.view()).toEqual({ zoom: 0.37, panX: 11, panY: -22 })
   })
 
-  it('is still accepted when only the outcome could not be told, and tells it later', async () => {
+  it('is still rejected when it could not be told, and tells it later', async () => {
     const doc = makeMoodboardDoc()
     const { editor, proposals, settle } = await open({ doc, proposals: [addCredit(doc)] })
     proposals.enqueueDecide(() => Promise.reject(new VaultUnreachableError()))
-    expect((await settle(editor.acceptProposal('p-add'))).applied).toEqual([1, 2])
+    expect((await settle(editor.rejectProposal('p-add'))).applied).toEqual([1, 2])
     expect(editor.decisionsUnsent()).toBe(true)
     expect(editor.pendingProposals()).toEqual([])
     editor.proposalsChanged('Studio sleeves.board.jsonl')

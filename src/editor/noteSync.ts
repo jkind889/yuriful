@@ -235,6 +235,8 @@ export interface NoteInfo {
 
 export const NOTE_SAVE_DELAY_MS = 500
 const RETRY_MS = 2000
+/** After this many failures in a row, about ten seconds, a note's words are still tried again but nobody waits for them. */
+export const NOTE_TRIES = 5
 
 export class NoteSync {
   private readonly notes = new Map<string, NoteState>()
@@ -246,10 +248,15 @@ export class NoteSync {
   private readonly owned = new Set<string>()
   /** S9: copies waiting for a file of their own, by card id. */
   private readonly pending = new Set<string>()
+  /** The copies among them whose file could not be made. */
+  private readonly unmade = new Set<string>()
+  /** Notes with words on their way to the file, from the change until the file holds them. */
+  private readonly unsaved = new Set<string>()
   /** One request at a time per note: reads, saves, bins and restores, in order. */
   private readonly chains = new Map<string, Promise<void>>()
   private readonly saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private readonly reported = new Set<string>()
+  /** How many times in a row a note's save has failed. */
+  private readonly failures = new Map<string, number>()
   private lookTimer: ReturnType<typeof setTimeout> | null = null
   private lookReason: NoteChangeReason = 'edit'
   private disposed = false
@@ -303,16 +310,33 @@ export class NoteSync {
 
   /** The board can finish saving before a note file does. Keep those words on the canvas. */
   hasLocalChanges() {
-    return this.pending.size > 0 || (this.named.size > 0 && this.host.cards().some(card => {
+    return this.making() || (this.named.size > 0 && this.host.cards().some(card => {
       const note = this.notes.get(card.noteFile)
-      return note && note.content !== null && !note.missing && this.markdownOf(card, note) !== note.content
+      return note && !this.pending.has(card.id) && note.content !== null && !note.missing && !this.stuck(card.noteFile) && this.markdownOf(card, note) !== note.content
     }))
+  }
+
+  /** Words are on their way to a note's file, or a copy's file is being made. Asked at every move of the view, so it reads no card. */
+  get saving(): boolean {
+    return this.making() || [...this.unsaved].some((path) => !this.stuck(path))
+  }
+
+  private making(): boolean {
+    return [...this.pending].some((id) => !this.unmade.has(id))
+  }
+
+  /** The note's file can't be written for now, so nothing should wait for it. */
+  private stuck(path: string): boolean {
+    return (this.failures.get(path) ?? 0) >= NOTE_TRIES
   }
 
   /** Replace the incoming board's cached words only. Earlier local note edits must remain undoable. */
   currentWords(card: TextRecord): TextRecord {
     const note = card.noteFile && this.notes.get(card.noteFile)
-    return note && note.doc && !note.missing ? withBlocks(card, noteDocToBlocks(note.doc, card.font)) : card
+    if (!note || !note.doc || note.missing || this.pending.has(card.id)) return card
+    // Words the file can't take yet stay on the card.
+    const own = this.stuck(note.path) && this.localChange(note.path) !== null ? this.cardOf(note.path) : undefined
+    return withBlocks(card, own?.blocks ?? noteDocToBlocks(note.doc, card.font))
   }
 
   dispose() {
@@ -351,7 +375,10 @@ export class NoteSync {
 
   /** The cards whose files are being made (S9). */
   addPending(ids: readonly string[]) {
-    for (const id of ids) this.pending.add(id)
+    for (const id of ids) {
+      this.pending.add(id)
+      this.unmade.delete(id)
+    }
   }
 
   /**
@@ -373,6 +400,7 @@ export class NoteSync {
           const answer = await this.host.api.create(noteStem(card.noteFile), content, true)
           if (this.disposed) return
           if (!answer.ok) {
+            this.unmade.add(card.id)
             this.host.notify('error', `Couldn’t copy ${noteStem(noteBaseName(card.noteFile))}.md: ${noteRefusalSentence(answer, noteStem(noteBaseName(card.noteFile)))}`)
             return
           }
@@ -381,6 +409,7 @@ export class NoteSync {
           this.pending.delete(card.id)
           this.host.repoint(card.noteFile, answer.path, [card.id])
         } catch {
+          this.unmade.add(card.id)
           if (!this.disposed) this.host.notify('error', `Couldn’t copy ${noteStem(noteBaseName(card.noteFile))}.md: Yuriful can’t be reached.`)
         }
       }),
@@ -475,6 +504,7 @@ export class NoteSync {
     const t = this.saveTimers.get(path)
     if (t) clearTimeout(t)
     this.saveTimers.delete(path)
+    if (this.unsaved.delete(path)) this.host.changed()
     const bin = this.host.editable() && s?.missing !== true && (reason !== 'history' || this.owned.has(path))
     if (!bin) return
     void this.chain(path, async () => {
@@ -580,7 +610,20 @@ export class NoteSync {
 
   // ---- saving (S2, S3)
 
+  private mark(path: string) {
+    if (this.unsaved.has(path)) return
+    this.unsaved.add(path)
+    this.host.changed()
+  }
+
+  /** Once the file holds the card's words, or no card has any for it, nobody waits for it any more. */
+  private settle(path: string) {
+    if (this.differs(path) || !this.unsaved.delete(path) || this.disposed) return
+    this.host.changed()
+  }
+
   private scheduleSave(path: string) {
+    this.mark(path)
     const t = this.saveTimers.get(path)
     if (t) clearTimeout(t)
     this.saveTimers.set(
@@ -593,7 +636,8 @@ export class NoteSync {
   }
 
   private queueSave(path: string) {
-    void this.chain(path, () => this.save(path))
+    if (this.differs(path)) this.mark(path)
+    void this.chain(path, () => this.save(path).finally(() => this.settle(path)))
   }
 
   private async save(path: string): Promise<void> {
@@ -612,7 +656,7 @@ export class NoteSync {
     }
     if (this.disposed) return
     if (answer.ok) {
-      this.reported.delete(path)
+      this.failures.delete(path)
       s.content = local
       s.doc = readNoteMarkdown(local)
       s.revision = answer.revision
@@ -639,9 +683,12 @@ export class NoteSync {
   }
 
   private failed(path: string, why: string) {
-    if (!this.reported.has(path)) this.host.notify('error', `Couldn’t save ${noteBaseName(path)}: ${why}`)
-    this.reported.add(path)
-    if (!this.disposed) setTimeout(() => this.differs(path) && this.queueSave(path), RETRY_MS)
+    const tries = (this.failures.get(path) ?? 0) + 1
+    this.failures.set(path, tries)
+    if (this.disposed) return
+    if (tries === 1) this.host.notify('error', `Couldn’t save ${noteBaseName(path)}: ${why}`)
+    if (tries === NOTE_TRIES) this.host.changed()
+    setTimeout(() => (this.differs(path) ? this.queueSave(path) : this.settle(path)), RETRY_MS)
   }
 
   /**
@@ -745,6 +792,7 @@ export class NoteSync {
     if (this.owned.delete(from)) this.owned.add(to)
     const had = this.named.delete(from)
     if (had) this.named.add(to)
+    if (this.unsaved.delete(from)) this.scheduleSave(to)
     // N5: a note renamed before its first read answered is read at its new name (the old one is gone).
     if (had && this.unread(to)) void this.chain(to, () => this.read(to))
     return had

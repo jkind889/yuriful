@@ -9,7 +9,7 @@ import { ABSENT, BoardConflictError, BoardDeletedError, NewerBoardError, VaultUn
 import type { AssetBytes, BoardStore, OpEntry, RevisionToken } from './boardStore.ts'
 
 export interface AutosaverOptions {
-  store: BoardStore
+  store: Pick<BoardStore, 'save' | 'sendClosing'>
   /** Called at save time, so it must reflect the board that should be durable right now. */
   getDoc: () => BoardDoc
   /**

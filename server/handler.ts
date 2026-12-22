@@ -106,6 +106,7 @@ const STATUS: Record<Exclude<SaveAnswer | ActionAnswer, { ok: true }>['error'], 
   'bad-request': 400,
   deleted: 410, // B32: the board lies in this computer's bin
   'being-edited': 409,
+  decided: 409,
 }
 
 /** The board actions of step 3b, by the last segment of `/api/boards/<file>/<action>`. */
@@ -682,12 +683,17 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       return send(res, 400, { ok: false, error: 'bad-request', detail: 'A save is JSON.' })
     }
     const phone = req.headers[PHONE_HEADER.toLowerCase()] !== undefined
+    // A phone saves a board for one reason. The vault checks that what it names still waits.
+    if (phone && (typeof body.accept !== 'object' || body.accept === null)) {
+      return send(res, 400, { ok: false, error: 'bad-request', detail: 'A phone saves only the changes of a proposal it accepts.' })
+    }
     const answer = await vault.save(name, body, event => live?.broadcastNote(event), phone ? () => live?.isBeingEdited(name, body.id ?? '') ?? false : undefined)
     if (answer.ok && typeof body.id === 'string') {
       const change = { type: 'board-changed' as const, boardId: body.id, boardFile: answer.file, ...(body.base !== null && { base: body.base }), rev: answer.rev }
       // A tab takes a phone's save as it takes an agent's. Of a tab's own saves only phones hear.
       if (phone) live?.broadcastBoard(change)
       else live?.tellListeners(change)
+      if (body.accept) proposalsChanged(live, answer.file)
     }
     if (answer.ok && name !== NEW_BOARD && answer.file !== name) live?.broadcastAgentInbox?.()
     sendAnswer(res, answer)

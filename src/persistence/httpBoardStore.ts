@@ -33,6 +33,7 @@ import { followWikiLinks, noteRename } from '../model/wikiIndex.ts'
 import type { WikiRename } from '../model/wikiLinks.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
+  ALREADY_DECIDED,
   BEING_EDITED,
   BoardConflictError,
   BoardDeletedError,
@@ -53,7 +54,7 @@ import type { NoteApi } from './noteApi.ts'
 import { createProposalsApi } from './proposalsClient.ts'
 import type { ProposalsApi } from './proposalsClient.ts'
 import { textRevision } from './sha256.ts'
-import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
+import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, ProposalAcceptance, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
 import { NEW_BOARD, PREVIEW_REVISION_HEADER, VAULT_HEADER } from './vaultApi.ts'
 import { createViewStore, viewFor } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
@@ -154,6 +155,8 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       return new BoardDeletedError() // B32
     case 'being-edited':
       return new Error(BEING_EDITED)
+    case 'decided':
+      return new Error(ALREADY_DECIDED)
     default:
       return new Error(NOT_ACCEPTED)
   }
@@ -426,13 +429,15 @@ export class HttpBoardStore implements BoardStore {
     if (expectedRev !== undefined && answer.rev !== expectedRev) return null
     const read = readBoardFile(answer.text)
     if (!read.ok || read.meta.id !== this.boardId) return null
-    if (answer.images.some(([, file]) => file === null)) {
+    // The board this store holds: nothing new to be missing, and `prepare` says there is nothing to show.
+    const same = answer.rev === before?.rev
+    if (!same && answer.images.some(([, file]) => file === null)) {
       throw new Error('This board was updated, but one of its new files is missing. Reload to see the latest version.')
     }
     const assets = await this.loadAssets(answer)
     if (!available()) return null
     for (const id of referencedAssetIds(read.board.objects)) {
-      if (!this.held.has(id) && !assets.has(id)) {
+      if (!same && !this.held.has(id) && !assets.has(id)) {
         throw new Error('This board was updated, but its new files could not be loaded. Reload to see the latest version.')
       }
     }
@@ -486,7 +491,7 @@ export class HttpBoardStore implements BoardStore {
     return assets
   }
 
-  async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken> {
+  async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry, accept?: ProposalAcceptance): Promise<RevisionToken> {
     if (expected.kind === 'legacy') throw new BoardConflictError() // a browser row never names a vault's board
     const board = stateOf(doc)
     // Rule 9: a board that would not load again is refused before anything is asked of the server.
@@ -512,7 +517,8 @@ export class HttpBoardStore implements BoardStore {
     // Rule 18: nothing is written for a new vault until the first edit, and nothing is sent for the
     // same board as the one stored (only the view changed). Rules 14 and 19: neither is answered from
     // memory while a save this tab sent may have been written; the save goes, so the file holds this board.
-    if (mine.length === 0) {
+    // An accepted proposal goes even when the board has all of it already: the decision is stored too.
+    if (mine.length === 0 && !accept) {
       if (expected.kind === 'absent' && untouched(board)) return expected
       if (base !== null && this.last?.rev === base && (rev === base || rev === this.last.canonical)) return expected
     }
@@ -526,6 +532,7 @@ export class HttpBoardStore implements BoardStore {
       // Rule 14a: the whole board only when there is no change to send from a board the server holds.
       ...((!withOps || base === null || mine.length > 0) && { text }),
       ...(entry && { author: entry.author, at: entry.at }),
+      ...(accept && { accept }),
     }
 
     this.pending = { board, rev }

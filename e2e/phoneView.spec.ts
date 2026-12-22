@@ -6,7 +6,7 @@
  * the browser's. The page never calls the Editor. With `link`, the phone goes through the real private link
  * (`phoneLink.ts`), as every phone does; without it the vault serves the page itself and takes it for a tab.
  */
-import type { Browser, CDPSession, Page } from '@playwright/test'
+import type { Browser, CDPSession, Page, WebSocketRoute } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -112,10 +112,11 @@ async function onPhone(
 }
 
 /** The same board open in a tab on the computer, beside the phone. */
-async function onComputer(browser: Browser, vault: VaultProcess, run: (tab: Page) => Promise<void>) {
+async function onComputer(browser: Browser, vault: VaultProcess, run: (tab: Page) => Promise<void>, prepare?: (tab: Page) => Promise<void>) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   try {
     const tab = await context.newPage()
+    await prepare?.(tab)
     await tab.goto(boardAddress(vault))
     await waitVaultSaved(tab, vault.folderName, APP_READY_MS)
     await expect(item(tab, 'tx-loose')).toBeVisible()
@@ -128,6 +129,14 @@ async function onComputer(browser: Browser, vault: VaultProcess, run: (tab: Page
 }
 /** Has the phone look at the folder now, as it does when its network comes back, rather than at its next look. */
 const lookNow = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event('online')))
+/** Holds requests back until `release`. `held` settles when the first one waits. */
+function hold() {
+  let release = () => {}
+  let arrived = () => {}
+  const gate = new Promise<void>((done) => (release = done))
+  const held = new Promise<void>((done) => (arrived = done))
+  return { held, release, wait: () => (arrived(), gate) }
+}
 
 const phoneUrl = (vault: VaultProcess, at: string) => `${vault.url}/phone.html?at=${encodeURIComponent(at)}`
 
@@ -710,6 +719,8 @@ test.describe('D: what waits', () => {
     await sheet(page).getByRole('button', { name }).tap()
   }
 
+  const kept = (vault: VaultProcess, id: string) => (JSON.parse(fs.readFileSync(path.join(vault.folder, '.yuriful', 'proposals', ID, `${id}.json`), 'utf8')) as Proposal).items[0]!.outcome?.state
+
   test('moves to the change, marks it, saves it to the folder on Accept, and sends no upload', async ({ browser }) => {
     await onPhone(browser, async ({ page, vault }) => {
       await expect(page.getByRole('button', { name: /waiting/ })).toHaveCount(0)
@@ -749,8 +760,9 @@ test.describe('D: what waits', () => {
       await expect(page.locator('.pending-layer [data-proposal]')).toHaveCount(0)
       await still(page)
       expect((await where(page)).filter(([id]) => before.some((b) => b[0] === id))).toEqual(before)
-      await expect.poll(() => writes.length).toBe(2)
-      expect(writes).toEqual([`POST /api/boards/${FILE}/save`, `POST /api/boards/${FILE}/proposals/${proposal.id}/outcomes`])
+      expect(kept(vault, proposal.id)).toBe('accepted')
+      await page.waitForTimeout(300)
+      expect(writes).toEqual([`POST /api/boards/${FILE}/save`]) // the board and the answer are one request
     })
   })
 
@@ -922,8 +934,7 @@ test.describe('D: what waits', () => {
         await press(page, 'Accept')
         await expect(sheet(page).getByRole('alert')).toHaveText('This board is being edited on the computer, so try again in a moment.', { timeout: 10_000 })
         expect(wordsOnDisk(vault)).not.toContain('Photo by Ines Prado')
-        const kept = JSON.parse(fs.readFileSync(path.join(vault.folder, '.yuriful', 'proposals', ID, `${proposal.id}.json`), 'utf8')) as Proposal
-        expect(kept.items[0]!.outcome).toBeUndefined() // it still waits
+        expect(kept(vault, proposal.id)).toBeUndefined() // it still waits
         await expect(page.locator('.scene-layer')).not.toContainText('Photo by Ines Prado')
 
         await tab.keyboard.press('Escape')
@@ -955,22 +966,151 @@ test.describe('D: what waits', () => {
     })
   })
 
-  test('stays accepted when only the answer was lost, says so, and tells the computer later', async ({ browser }) => {
+  /** The save arrives and its answer doesn't; the phone's page is then closed, or stays open and is pressed again. */
+  for (const again of ['a page opened again', 'the same page'])
+    test(`accepts once when the answer was lost: ${again}`, async ({ browser }) => {
+      await onPhone(browser, async ({ page, vault }) => {
+        const proposal = await propose(vault, credit)
+        await waiting(page, 1).tap()
+        await page.route('**/api/boards', (route) => route.abort()) // no look at the folder gets there first
+        await page.route('**/save', async (route) => {
+          await route.fetch()
+          await route.abort()
+        })
+        await press(page, 'Accept')
+        await expect(sheet(page).getByRole('alert')).toContainText('Can’t reach the computer', { timeout: 10_000 })
+        expect(kept(vault, proposal.id)).toBe('accepted')
+        const saved = fs.readFileSync(boardPath(vault), 'utf8')
+        await page.unroute('**/save')
+        if (again === 'the same page') await press(page, 'Accept')
+        else {
+          await page.unroute('**/api/boards')
+          await page.reload()
+          await still(page)
+        }
+        await expect(page.locator('.scene-layer')).toContainText('Photo by Ines Prado')
+        await expect(sheet(page)).toHaveCount(0)
+        await expect(page.getByRole('button', { name: /waiting/ })).toHaveCount(0)
+        expect(fs.readFileSync(boardPath(vault), 'utf8')).toBe(saved)
+        expect(wordsOnDisk(vault).filter((w) => w === 'Photo by Ines Prado')).toHaveLength(1)
+      }, { link: true })
+    })
+
+  test('an Accept that comes after another phone’s Reject saves nothing, and says so', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      const proposal = await propose(vault, credit)
+      const before = fs.readFileSync(boardPath(vault), 'utf8')
+      const other = await page.context().newPage()
+      await other.goto(page.url())
+      for (const phone of [page, other]) await waiting(phone, 1).tap()
+      const save = hold()
+      await page.route('**/save', async (route) => {
+        await save.wait()
+        await route.continue()
+      })
+      await press(page, 'Accept')
+      await save.held
+      await press(other, 'Reject')
+      await expect(sheet(other)).toHaveCount(0)
+      await expect.poll(() => kept(vault, proposal.id)).toBe('rejected')
+      save.release()
+      await expect(page.getByText('This was already accepted or rejected, so nothing was saved.')).toBeVisible()
+      await expect(page.locator('.scene-layer')).not.toContainText('Photo by Ines Prado')
+      await expect(page.getByRole('button', { name: /waiting/ })).toHaveCount(0)
+      expect(fs.readFileSync(boardPath(vault), 'utf8')).toBe(before)
+      expect(kept(vault, proposal.id)).toBe('rejected')
+    }, { link: true })
+  })
+
+  test('says a Reject hasn’t reached the computer yet, and sends it later', async ({ browser }) => {
     await onPhone(browser, async ({ page, vault }) => {
       const proposal = await propose(vault, credit)
       await page.route('**/outcomes', (route) => route.abort())
       await waiting(page, 1).tap()
-      await press(page, 'Accept')
+      await press(page, 'Reject')
       await expect(sheet(page)).toHaveCount(0)
-      expect(wordsOnDisk(vault)).toContain('Photo by Ines Prado')
       const notice = page.getByText('Your answer hasn’t reached the computer yet.')
       await expect(notice).toBeVisible()
-      await expect(page.getByRole('button', { name: /waiting/ })).toHaveCount(0)
       await page.unroute('**/outcomes')
       await expect(notice).toHaveCount(0, { timeout: 15_000 })
-      const kept = JSON.parse(fs.readFileSync(path.join(vault.folder, '.yuriful', 'proposals', ID, `${proposal.id}.json`), 'utf8')) as Proposal
-      expect(kept.items[0]!.outcome?.state).toBe('accepted')
+      expect(kept(vault, proposal.id)).toBe('rejected')
+      expect(wordsOnDisk(vault)).not.toContain('Photo by Ines Prado')
     })
+  })
+
+  test('is taken by a computer’s tab that missed it once its live link is back, and the tab saves on', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      let broken = false
+      const links: WebSocketRoute[] = []
+      await onComputer(
+        browser,
+        vault,
+        async (tab) => {
+          broken = true
+          for (const link of links.splice(0)) await link.close()
+          await propose(vault, credit)
+          await waiting(page, 1).tap()
+          await press(page, 'Accept')
+          await expect(sheet(page)).toHaveCount(0)
+          expect(wordsOnDisk(vault)).toContain('Photo by Ines Prado')
+          await expect(tab.locator('.scene-layer')).not.toContainText('Photo by Ines Prado')
+
+          broken = false
+          await expect(tab.locator('.scene-layer')).toContainText('Photo by Ines Prado', { timeout: 20_000 })
+          await tab.mouse.click(...centre(await box(tab, 'tx-loose')))
+          await tab.keyboard.press('Delete')
+          await expect.poll(() => wordsOnDisk(vault)).not.toContain('Ask the harbour master')
+          await waitVaultSaved(tab, vault.folderName)
+          for (let i = 0; i < 2; i++) await tab.keyboard.press('Control+z')
+          await expect.poll(() => wordsOnDisk(vault)).not.toContain('Photo by Ines Prado')
+          expect(wordsOnDisk(vault)).toContain('Ask the harbour master')
+        },
+        (tab) =>
+          tab.routeWebSocket('**/api/live*', (link) => {
+            if (broken) return void link.close()
+            links.push(link)
+            link.connectToServer()
+          }),
+      )
+    }, { link: true })
+  })
+
+  test('waits while a note’s words are still being written on the computer, then is accepted', async ({ browser }) => {
+    const board = harbour()
+    board.objects.push(card('nt-tide', 'N1', 'High at nine', 1500, 1300, { noteFile: NOTE }))
+    await onPhone(
+      browser,
+      async ({ page, vault }) => {
+        await onComputer(browser, vault, async (tab) => {
+          const note = hold()
+          await tab.route('**/api/notes/**', async (route) => {
+            if (route.request().method() === 'PUT') await note.wait()
+            await route.continue()
+          })
+          await propose(vault, credit)
+          await waiting(page, 1).tap()
+          await tab.mouse.dblclick(...centre(await box(tab, 'nt-tide')))
+          await expect(tab.locator('.ProseMirror-focused')).toBeVisible()
+          await tab.keyboard.press('Control+End')
+          await tab.keyboard.type(' and at ten')
+          await tab.keyboard.press('Escape')
+          await note.held
+          await expect.poll(() => wordsOnDisk(vault)).toContain('High at nine and at ten') // the board itself is saved
+          await press(page, 'Accept')
+          await expect(sheet(page).getByRole('alert')).toHaveText('This board is being edited on the computer, so try again in a moment.', { timeout: 10_000 })
+          expect(wordsOnDisk(vault)).not.toContain('Photo by Ines Prado')
+
+          note.release()
+          await expect.poll(() => fs.readFileSync(path.join(vault.folder, 'notes', NOTE), 'utf8')).toContain('High at nine and at ten')
+          await press(page, 'Accept')
+          await expect(sheet(page)).toHaveCount(0)
+          await expect(tab.locator('.scene-layer')).toContainText('Photo by Ines Prado')
+          await waitVaultSaved(tab, vault.folderName)
+          expect(wordsOnDisk(vault)).toEqual(expect.arrayContaining(['High at nine and at ten', 'Photo by Ines Prado']))
+        })
+      },
+      { board, notes: { [NOTE]: 'High at nine\n' }, link: true },
+    )
   })
 
   test('leaves a note’s words and its last card to the computer, and rejects them here', async ({ browser }) => {

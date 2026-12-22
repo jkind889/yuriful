@@ -155,6 +155,8 @@ export interface LiveTab {
   /** A note changed, went or was renamed (Slice 5, N14, T9): told as it is heard. */
   onNote?(message: LiveNoteMessage): void
   onBoard?(message: LiveBoardMessage): void
+  /** The link is back after a break: a change to the board made meanwhile was not told. */
+  onBack?(): void
   /**
    * A board's proposals changed (Slice 7, A29, T30): told for `{ type: 'proposals', boardFile }` whatever
    * board it names, and once each time the link comes back after a break, with the open board's file.
@@ -335,6 +337,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
       // while the link was down was missed, so the tab asks for its board's proposals again.
       if (broken) {
         broken = false
+        opts.tab.onBack?.()
         opts.tab.onAgentInbox?.()
         const file = opts.tab.board()?.file
         if (file !== undefined) {
