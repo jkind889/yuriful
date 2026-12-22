@@ -435,7 +435,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     const reading = method === 'GET' && action === 'details'
     if (!reading && !only('POST')) return void req.resume()
     try {
-      const input = reading ? {asset:url.searchParams.get('asset')} : JSON.parse((await readBody(req, 32 * 1024)).toString('utf8'))
+      const input = reading ? {asset:url.searchParams.get('asset'), look:url.searchParams.get('look') === '1'} : JSON.parse((await readBody(req, 32 * 1024)).toString('utf8'))
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Choose a picture.')
       if (action === 'details' && !reading) {
         input.asset = url.searchParams.get('asset')

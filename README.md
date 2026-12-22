@@ -640,7 +640,7 @@ In a separate terminal on the main computer, give the running folder and the Mac
 npm run macs -- "D:\Yuriful" studio-mac
 ```
 
-Open the printed **/boards** link on that Mac. The editor uses private Tailscale Serve on HTTPS port 443. Only the named Macs on your account can open it. To allow another Mac, stop this command with Ctrl+C and restart it with both names separated by a space. Restart it too if you rename or re-register a Mac. [Phone capture](#save-from-your-phone) runs separately on port 8443.
+Open the printed **/boards** link on that Mac. The editor uses private Tailscale Serve on HTTPS port 443. Only the devices you name on your account can open it. To allow another Mac, stop this command with Ctrl+C and restart it with both names separated by a space. Restart it too if you rename or re-register a Mac. [Phone capture](#save-from-your-phone) runs separately on port 8443.
 
 Changes save to the same boards, notes and history on the main computer. Keep it awake and connected. Finish saving on one computer before editing the same board on another. If the connection drops, leave the tab open until saving resumes. There is no offline copy on the Mac.
 
@@ -655,6 +655,20 @@ An agent can see the active tab's selection, read boards, make proposals and use
 - Ask the agent to save a Mac image to Stash with `capture`. Give `image` as an absolute Mac path. For a video up to 100 MB, give its absolute path as `video` instead.
 - To add a picture or video to an existing board, give its absolute Mac path as `file` in an `add-image` or `add-video` change. Send the same changes to `preview_proposal` and then `propose_changes` or `follow_up`. Each Mac video can be up to 100 MB.
 - For `preview_board` and `create_board`, give `images` as a list of absolute Mac paths. Write `![First study](mac-1)` on its own line in the outline, then `![Second study](mac-2)` for the second picture. A path written only in Markdown never triggers a Mac file read. Public image URLs still work.
+
+### Open boards on an iPhone
+
+The same command opens your boards on an iPhone or iPad, to look and to decide. Sign in to Tailscale on it with the same account, and add its short Tailscale name beside your Macs. For an iPhone called `my-iphone`, run
+
+```sh
+npm run macs -- "D:\Yuriful" studio-mac my-iphone
+```
+
+You can also name only phones. The command prints which devices get the editor and which get the phone view. Open the printed **/boards** link on the iPhone with Tailscale connected.
+
+On the phone you can look around a board, its pictures, videos and notes, accept or reject an agent's proposals, and answer its questions by tapping a choice. A proposal that changes the words of a note can only be accepted on a computer. Accepted changes save to the same board on the main computer. You cannot edit, rename, make or delete boards, change notes, add pictures or open Stash there. An iPhone or iPad never gets the full editor.
+
+Yuriful and this command must both be running on the main computer, and the computer must stay awake. To add a phone later, stop the command with Ctrl+C and restart it with every name. To save something from your phone, use [phone capture](#save-from-your-phone), which is a separate command and address that only adds to Stash.
 
 ### Find pictures by description or resemblance
 

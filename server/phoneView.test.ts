@@ -1,0 +1,483 @@
+import { once } from 'node:events'
+import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import path from 'node:path'
+import { WebSocket } from 'ws'
+import { expect, it, vi } from 'vitest'
+import { acceptRows, type Proposal } from '../src/model/proposals/index.ts'
+import { BoardConflictError } from '../src/persistence/boardStore.ts'
+import { HttpBoardStore } from '../src/persistence/httpBoardStore.ts'
+import { accessLines, deviceAccess, inlineScriptSources, macEditor, type Role } from './macEditor.ts'
+import type { RemoteMcp } from './remoteMcp.ts'
+import { apiRequest, makePng, postDraft, sendHttp, startProposalServer, STUDIO_COVER_ASSET_ID, type ProposalServer } from './proposals.testkit.ts'
+import { callTool } from './readingTools.ts'
+import { wholeSave } from './testing.ts'
+import { videoBoard } from './video.testkit.ts'
+
+// Rules S1 and S2 of the phone view in docs/expected-behavior.md, with V7 where looking must not write.
+const host = 'studio.example.ts.net'
+const login = 'owner@example.org'
+const origin = 'https://' + host
+const mac = '100.64.1.2'
+const phone = '100.64.1.4'
+const boot = 'document.title = "phone"'
+const files = new Map([
+  ['/index.html', { type: 'text/html', body: 'editor' }],
+  ['/phone.html', { type: 'text/html', body: `<script>${boot}</script>phone` }],
+  ['/render.html', { type: 'text/html', body: 'render' }],
+  ['/assets/phone-1.js', { type: 'text/javascript', body: 'script' }],
+  ['/assets/phone-1.css', { type: 'text/css', body: 'style' }],
+  ['/assets/face-1.woff2', { type: 'font/woff2', body: 'font' }],
+  ['/favicon.svg', { type: 'image/svg+xml', body: 'icon' }],
+])
+const as = (ip: string) => ({ Host: host, 'tailscale-user-login': login, 'x-forwarded-for': ip, 'x-forwarded-proto': 'https' })
+const writing = (ip: string, key = 'test') => ({ ...as(ip), origin, 'x-yuriful-vault': key, 'content-type': 'application/json' })
+
+async function start(folder: string, mcp?: RemoteMcp, served = files) {
+  const roles = new Map<string, Role>([[mac, 'editor'], [phone, 'phone']])
+  const server = macEditor(folder, { host, login, roleOf: async ip => roles.get(ip) }, served, mcp)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return { port: (server.address() as AddressInfo).port, close: () => { server.close(); server.closeAllConnections() } }
+}
+
+const boardPath = (s: ProposalServer) => '/api/boards/' + encodeURIComponent(s.boardFile)
+const choose = JSON.stringify({ action: 'choose', id: 'card-1', version: 1, choice: 'Matte' })
+
+/** Every file under `dir` with its bytes. */
+function contents(dir: string) {
+  const names = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => fs.statSync(path.join(dir, name)).isFile())
+  return Object.fromEntries(names.sort().map(name => [name, fs.readFileSync(path.join(dir, name)).toString('base64')]))
+}
+
+it('gives each named device the role its own system has, pinned by ID at startup', () => {
+  const laptop = { DNSName: 'laptop.example.ts.net.', ID: 'a', UserID: 7, OS: 'macOS', TailscaleIPs: [mac] }
+  const mobile = { DNSName: 'mobile.example.ts.net.', ID: 'b', UserID: 7, OS: 'iOS', TailscaleIPs: [phone, 'fd7a::4'] }
+  const desk = { DNSName: 'desk.example.ts.net.', ID: 'c', UserID: 7, OS: 'windows', TailscaleIPs: ['100.64.1.9'] }
+  const peers = [laptop, mobile, desk]
+  const both = deviceAccess(7, ['laptop.example.ts.net', 'mobile.example.ts.net'], peers)
+  expect([...both.roles]).toEqual([['laptop.example.ts.net', 'editor'], ['mobile.example.ts.net', 'phone']])
+  expect(both.select(peers)).toEqual(new Map([[mac, 'editor'], [phone, 'phone'], ['fd7a::4', 'phone']]))
+
+  const alone = deviceAccess(7, ['mobile.example.ts.net'], peers)
+  expect(alone.select(peers)).toEqual(new Map([[phone, 'phone'], ['fd7a::4', 'phone']]))
+  // An iPhone never becomes a Mac, or a Mac an iPhone, while the link runs.
+  for (const change of [{ OS: 'macOS' }, { OS: 'android' }, { ID: 'z' }, { UserID: 8 }, { DNSName: 'other.example.ts.net.' }, { Expired: true }, { ShareeNode: true }]) {
+    expect(alone.select([{ ...mobile, ...change }]).size).toBe(0)
+  }
+  expect(both.select([{ ...laptop, OS: 'iOS' }]).size).toBe(0)
+
+  expect(() => deviceAccess(7, ['desk.example.ts.net'], peers)).toThrow('desk.example.ts.net runs windows. Only Macs, iPhones and iPads can open this link.')
+  expect(() => deviceAccess(7, ['gone.example.ts.net'], peers)).toThrow('Check the device name gone.example.ts.net')
+  for (const change of [{ UserID: 8 }, { Expired: true }, { ShareeNode: true }]) {
+    expect(() => deviceAccess(7, ['mobile.example.ts.net'], [{ ...mobile, ...change }])).toThrow('Check the device name')
+  }
+})
+
+it('says who gets the editor and who gets the phone view', () => {
+  const link = 'on your Tailscale account at https://' + host + '/boards'
+  expect(accessLines(new Map([['a.ts.net', 'editor'], ['b.ts.net', 'editor']]), host)).toEqual(['Editor for a, b ' + link])
+  expect(accessLines(new Map([['a.ts.net', 'editor'], ['c.ts.net', 'phone'], ['d.ts.net', 'phone']]), host)).toEqual(['Editor for a ' + link, 'Phone view for c, d ' + link])
+  expect(accessLines(new Map([['c.ts.net', 'phone']]), host)).toEqual(['Phone view for c ' + link])
+})
+
+it('gives a phone its own page at every address, and never the editor', async () => {
+  const s = await start('missing')
+  const get = (ip: string, at: string, headers = {}) => sendHttp(s.port, 'GET', at, { ...as(ip), ...headers })
+  try {
+    for (const at of ['/', '/index.html', '/boards', '/b/Last%20Train', '/b/new', '/b/index.html', '/boards?proposals=1', '/index.html?at=/new']) {
+      const page = await get(phone, at)
+      expect([at, page.status, page.text]).toEqual([at, 200, files.get('/phone.html')!.body])
+      expect([at, (await get(mac, at)).text]).toEqual([at, 'editor'])
+    }
+    const link = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+    expect((await get(phone, '/boards', link)).text).toContain('phone')
+    for (const at of ['/new', '/new?at=/boards', '/new/', '/n%65w', '/%6eew', '/%69ndex.html', '/index%2ehtml', '/Index.html', '/INDEX.HTML', '/index.html/', '/boards/',
+      '//index.html', '/./index.html', '/b/../index.html', '/b/..%2findex.html/x', '/b/%2e%2e/new', '/b/%2e%2e/index.html', '/\\index.html', '/new#/boards',
+      '/phone.html', '/phone.html?at=/new', '/render.html', '/src/main.tsx', '/@vite/client']) {
+      const refused = await get(phone, at)
+      expect([400, 404], at).toContain(refused.status)
+      expect(refused.text, at).not.toMatch(/editor|render/)
+    }
+    // The Mac keeps what it had and is not given the phone page.
+    expect((await get(mac, '/new')).text).toBe('editor')
+    expect((await get(mac, '/phone.html')).status).toBe(404)
+    for (const at of ['/assets/phone-1.js', '/assets/phone-1.css', '/assets/face-1.woff2', '/favicon.svg']) {
+      expect(await get(phone, at)).toMatchObject({ status: 200, text: files.get(at)!.body })
+    }
+    for (const headers of [{ Host: 'localhost' }, { 'tailscale-user-login': 'guest' }, { 'x-forwarded-for': '100.64.1.3' }, { 'x-forwarded-for': phone + ', ' + mac },
+      { 'x-forwarded-proto': 'http' }, { origin: 'https://other.test' }, { 'sec-fetch-site': 'cross-site' }]) {
+      for (const at of ['/boards', '/api/vault']) expect((await get(phone, at, headers)).status).toBe(403)
+    }
+
+    const policy = String((await get(phone, '/boards')).headers['content-security-policy'])
+    expect(policy).toContain("; script-src 'self'" + inlineScriptSources(`<script>${boot}</script>`) + ';')
+    for (const part of ["default-src 'self'", "img-src 'self' blob: data:", "media-src 'self' blob:", "connect-src 'self' wss://" + host, "frame-ancestors 'none'"]) expect(policy).toContain(part)
+    expect(policy.match(/script-src [^;]*/)?.[0]).not.toContain('unsafe-inline')
+    expect(String((await get(mac, '/boards')).headers['content-security-policy'])).not.toContain('sha256')
+  } finally { s.close() }
+})
+
+it('serves a phone no page at all when the phone page is missing from the build', async () => {
+  const s = await start('missing', undefined, new Map([['/index.html', files.get('/index.html')!]]))
+  try {
+    expect((await sendHttp(s.port, 'GET', '/boards', as(phone))).status).toBe(404)
+  } finally { s.close() }
+})
+
+// Every route of the vault. A new one is refused to phones until it is added to their list and to this table.
+const BOARD = '/api/boards/Study.board.jsonl'
+const FONT = '/api/fonts/font-' + 'a'.repeat(64)
+const ROUTES: Array<[method: string, path: string, editor: boolean, phone: boolean]> = [
+  ['GET', '/api/vault', true, true],
+  ['GET', '/api/boards', true, true],
+  ['GET', BOARD, true, true],
+  ['GET', BOARD + '/proposals?state=all', true, true],
+  ['GET', BOARD + '/requests?id=x', true, true],
+  ['GET', '/api/assets/clip.mp4', true, true],
+  ['HEAD', '/api/assets/clip.mp4', true, true],
+  ['GET', '/api/fonts', true, true],
+  ['GET', FONT, true, true],
+  ['GET', '/api/notes/Ideas/One.md', true, true],
+  ['GET', '/api/notes-assets/assets/a.png?note=One.md', true, true],
+  ['GET', '/api/images/details?asset=x', true, true],
+  ['POST', BOARD + '/save', true, true],
+  ['POST', BOARD + '/proposals/p1/outcomes', true, true],
+  ['POST', BOARD + '/requests?id=x', true, true],
+
+  ['GET', '/api/notes', true, false],
+  ['GET', '/api/find?q=x', true, false],
+  ['GET', '/api/links', true, false],
+  ['GET', '/api/agent-inbox', true, false],
+  ['GET', '/api/stash', true, false],
+  ['GET', '/api/inbox', true, false],
+  ['GET', '/api/stash/image/x', true, false],
+  ['GET', '/api/stash/video/x', true, false],
+  ['HEAD', '/api/stash/video/x', true, false],
+  ['GET', BOARD + '/versions?id=x', true, false],
+  ['GET', BOARD + '/previews/f1?id=x', true, false],
+  ['PUT', BOARD + '/previews/f1?id=x', true, false],
+  ['POST', '/api/boards/new/save', true, false],
+  ['POST', '/api/boards/n%65w/save', true, false],
+  ['POST', BOARD + '/rename', true, false],
+  ['POST', BOARD + '/duplicate', true, false],
+  ['POST', BOARD + '/delete', true, false],
+  ['POST', BOARD + '/direct-edits', true, false],
+  ['POST', '/api/bin/x.board.jsonl/restore', true, false],
+  ['POST', '/api/notes', true, false],
+  ['POST', '/api/notes/rename', true, false],
+  ['POST', '/api/notes/delete', true, false],
+  ['POST', '/api/notes/restore', true, false],
+  ['PUT', '/api/notes/One.md', true, false],
+  ['PUT', '/api/assets/x?board=Study.board.jsonl', true, false],
+  ['POST', '/api/fonts', true, false],
+  ['POST', '/api/images/details?asset=x', true, false],
+  ['POST', '/api/images/similar', true, false],
+  ['POST', '/api/stash', true, false],
+  ['POST', '/api/stash/video', true, false],
+  ['POST', '/api/inbox', true, false],
+
+  ['GET', '/api/live', false, false],
+  ['GET', '/api/live/context', false, false],
+  ['POST', '/api/live/picture', false, false],
+  ['POST', BOARD + '/proposals', false, false],
+  ['POST', BOARD + '/preview-proposal', false, false],
+  ['GET', BOARD + '/proposals/p1/preview/overview', false, false],
+  ['POST', '/api/agent-boards', false, false],
+  ['POST', '/api/images/claim', false, false],
+  ['POST', '/api/images/describe', false, false],
+  ['POST', '/api/preview/board', false, false],
+  ['POST', '/api/preview/check', false, false],
+  ['POST', '/api/preview/video', false, false],
+  ['GET', '/api/preview/video/x', false, false],
+  ['DELETE', '/api/preview/video/x', false, false],
+  ['POST', '/api/proposals/abort-uploads', false, false],
+  ['HEAD', '/api/vault', false, false],
+  ['HEAD', BOARD, false, false],
+  ['DELETE', BOARD, false, false],
+  ['PATCH', BOARD, false, false],
+  ['OPTIONS', BOARD + '/save', false, false],
+  ['GET', '/api/something-new', false, false],
+  ['POST', BOARD + '/something-new', false, false],
+]
+
+it('lets each role reach its own routes of the vault and no other', async () => {
+  const s = await start('missing')
+  try {
+    // With no vault running, a route that is let through answers 503 and a refused one 404.
+    for (const [method, at, editor, phoneMay] of ROUTES) {
+      for (const [ip, may] of [[mac, editor], [phone, phoneMay]] as const) {
+        const reply = await sendHttp(s.port, method, at, writing(ip), method === 'POST' || method === 'PUT' ? choose : undefined)
+        expect(`${method} ${at} ${ip} ${reply.status}`).toBe(`${method} ${at} ${ip} ${may ? 503 : 404}`)
+      }
+    }
+    for (const at of [BOARD + '/save', BOARD + '/proposals/p1/outcomes', BOARD + '/requests?id=x']) {
+      const all = writing(phone)
+      for (const headers of [{ ...as(phone), 'x-yuriful-vault': 'test' }, { ...as(phone), origin }, { ...all, origin: 'https://other.test' }, { ...all, 'sec-fetch-site': 'cross-site' }]) {
+        expect((await sendHttp(s.port, 'POST', at, { 'content-type': 'application/json', ...headers }, choose)).status).toBe(403)
+      }
+    }
+  } finally { s.close() }
+})
+
+it('refuses the agent tools to a phone, whatever key it sends', async () => {
+  const handle = vi.fn<RemoteMcp['handle']>(async (_req, res) => { res.end('tools') })
+  const s = await start('missing', { handle, close: async () => [] })
+  try {
+    for (const [method, at] of [['POST', '/mcp'], ['GET', '/mcp'], ['POST', '/mcp/upload'], ['DELETE', '/mcp/upload/x'], ['POST', '/%6dcp'], ['POST', '/mcp?x=1'], ['GET', '/mcp/']] as const) {
+      const reply = await sendHttp(s.port, method, at, { ...as(phone), authorization: 'Bearer good' }, method === 'POST' ? '{}' : undefined)
+      expect([403, 404], method + at).toContain(reply.status)
+    }
+    expect(handle).not.toHaveBeenCalled()
+    expect((await sendHttp(s.port, 'POST', '/mcp', as(mac), '{}')).text).toBe('tools')
+  } finally { s.close() }
+})
+
+it('passes on the exact choose action and stops every other card action before the vault', async () => {
+  const s = await startProposalServer()
+  const link = await start(s.dir)
+  const at = boardPath(s) + '/requests?id=' + s.boardId
+  const cards = async () => (await sendHttp(link.port, 'GET', at, as(phone))).json!.cards as Array<{ id: string; version: number }>
+  try {
+    const choices = ['Matte “velvet”', 'Gloss']
+    expect((await callTool(s.dir, 'ask_question', { board: s.boardFile, items: ['K4'], words: 'Finish?', choices }, { agent: 'Luna' })).isError).toBe(false)
+    const [card] = await cards()
+    const { id, version } = card!
+    const good = { action: 'choose', id, version, choice: choices[0]! }
+    const body = JSON.stringify(good)
+    const post = (data: string | Buffer, headers = {}) => sendHttp(link.port, 'POST', at, { ...writing(phone, s.key), ...headers }, data)
+    const reached = vi.spyOn(s.vault, 'proposalBoard')
+    const bad: Array<string | Buffer> = [
+      JSON.stringify({ action: 'delete', id, version }),
+      JSON.stringify({ action: 'move', id, version, x: 1, y: 2 }),
+      JSON.stringify({ action: 'create', target: { ids: ['K4'] }, words: 'Hello', x: 0, y: 0 }),
+      JSON.stringify({ action: 'claim', id }),
+      // Another action with exactly the keys of a choice.
+      ...['delete', 'move', 'claim', 'answer', 'Choose', ''].map(action => JSON.stringify({ ...good, action })),
+      // The vault keeps the last of two equal keys.
+      body.replace('}', ',"action":"delete"}'),
+      '{"action":"delete",' + body.slice(1),
+      '{"\\u0061ction":"delete",' + body.slice(1),
+      body.replace('}', ',"id":"other"}'),
+      JSON.stringify({ ...good, words: 'more' }),
+      body.replace('}', ',"__proto__":{"action":"delete"}}'),
+      JSON.stringify({ action: 'choose', id, version }),
+      JSON.stringify({ ...good, version: String(version) }),
+      JSON.stringify({ ...good, choice: ['Gloss'] }),
+      JSON.stringify({ ...good, id: { toString: 1 } }),
+      JSON.stringify([good]),
+      'null', '"choose"', '7', '', '{', body + body, body + ' ', '﻿' + body,
+      Buffer.concat([Buffer.from(body.slice(0, -2)), Buffer.from([0xff]), Buffer.from('"}')]),
+      JSON.stringify({ ...good, choice: 'x'.repeat(5000) }),
+      Buffer.alloc(3 * 1024 * 1024, 0x20),
+    ]
+    for (const data of bad) expect((await post(data)).status, String(data).slice(0, 90)).toBe(400)
+    for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'application/json-patch+json', 'application/json; charset=utf-16', '']) {
+      expect((await post(body, { 'content-type': type })).status, type).toBe(400)
+    }
+    expect(reached).not.toHaveBeenCalled()
+    expect(await cards()).toEqual([card])
+
+    expect((await post(body, { 'content-type': 'application/json; charset=utf-8' })).json).toMatchObject({ ok: true, card: { question: { reply: choices[0] } } })
+    // The vault's own check of a card that changed since still answers.
+    expect(await post(body)).toMatchObject({ status: 400, json: { ok: false, detail: 'The request changed. Try again.' } })
+    // The Mac still sends every action.
+    expect((await sendHttp(link.port, 'POST', at, writing(mac, s.key), JSON.stringify({ action: 'delete', id, version: version + 1 }))).json).toMatchObject({ ok: true })
+  } finally {
+    link.close()
+    await s.close()
+  }
+})
+
+it('writes nothing to the folder while a phone looks', async () => {
+  const s = await startProposalServer()
+  const link = await start(s.dir)
+  const get = (at: string, ip = phone) => sendHttp(link.port, 'GET', at, as(ip))
+  try {
+    const { board } = videoBoard(s.dir)
+    const assets = path.join(s.dir, 'assets')
+    const companions = () => fs.readdirSync(assets).filter(name => name.endsWith('.md'))
+    // A picture added by hand has no details file yet.
+    for (const name of companions()) fs.rmSync(path.join(assets, name))
+    const cover = fs.readdirSync(assets).find(name => name.includes(STUDIO_COVER_ASSET_ID))!
+    // The first opening after files changed by hand brings the vault's own history and Markdown up to date, whoever opens the board.
+    for (const at of ['/api/boards/' + board, boardPath(s)]) expect((await get(at, mac)).status).toBe(200)
+    const before = contents(s.dir)
+    for (const at of ['/api/vault', '/api/boards', '/api/boards/' + board, boardPath(s), boardPath(s) + '/proposals', boardPath(s) + '/requests?id=' + s.boardId,
+      '/api/fonts', '/api/notes/Pressing%20notes.md', '/api/assets/' + encodeURIComponent(cover)]) {
+      expect([at, (await get(at)).status]).toEqual([at, 200])
+    }
+    const details = '/api/images/details?asset=' + STUDIO_COVER_ASSET_ID
+    expect((await get(details)).json).toMatchObject({ ok: true, details: { owner: '', source: 'blonde-cover.png' } })
+    expect(contents(s.dir)).toEqual(before)
+    // On a computer, opening Image details makes the file, as before.
+    expect((await get(details, mac)).status).toBe(200)
+    expect(companions()).toHaveLength(1)
+    expect((await get(details)).json).toEqual((await get(details, mac)).json)
+  } finally {
+    link.close()
+    await s.close()
+  }
+})
+
+it('plays a video on a phone: HEAD, ranges and the whole file', async () => {
+  const s = await startProposalServer()
+  const link = await start(s.dir)
+  const clip = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypisom'), Buffer.from('0123456789'.repeat(10))])
+  fs.writeFileSync(path.join(s.dir, 'assets', 'clip-v1.mp4'), clip)
+  const at = '/api/assets/clip-v1.mp4'
+  try {
+    const head = await sendHttp(link.port, 'HEAD', at, as(phone))
+    expect(head).toMatchObject({ status: 200, text: '', headers: { 'accept-ranges': 'bytes', 'content-length': String(clip.length), 'content-type': 'video/mp4' } })
+    // Safari asks for the first two bytes before it plays anything.
+    const probe = await sendHttp(link.port, 'GET', at, { ...as(phone), Range: 'bytes=0-1' })
+    expect(probe).toMatchObject({ status: 206, headers: { 'content-range': `bytes 0-1/${clip.length}`, 'content-length': '2' } })
+    expect((await sendHttp(link.port, 'GET', at, { ...as(phone), Range: 'bytes=9999-' })).status).toBe(416)
+    expect((await sendHttp(link.port, 'GET', at, as(phone))).text).toHaveLength(clip.length)
+  } finally {
+    link.close()
+    await s.close()
+  }
+})
+
+/** The page's own `fetch`, as it arrives from a phone through Tailscale Serve. Notes each request and its answer. */
+function phoneFetch(port: number, log: string[]) {
+  return async (input: string, init: RequestInit = {}): Promise<Response> => {
+    const url = new URL(input)
+    const method = init.method ?? 'GET'
+    const body = init.body == null ? undefined : Buffer.from(await new Response(init.body).arrayBuffer())
+    return new Promise((resolve, reject) => {
+      const headers = { ...as(phone), ...(body && { origin, 'Content-Length': body.length }), ...(init.headers as Record<string, string>) }
+      const req = http.request({ host: '127.0.0.1', port, method, path: url.pathname + url.search, headers }, res => {
+        const chunks: Buffer[] = []
+        res.on('data', (chunk: Buffer) => chunks.push(chunk))
+        res.on('end', () => {
+          log.push(`${method} ${decodeURIComponent(url.pathname)} ${res.statusCode}`)
+          resolve(new Response(method === 'HEAD' ? null : Buffer.concat(chunks), { status: res.statusCode, headers: { 'Content-Type': res.headers['content-type'] ?? '' } }))
+        })
+      })
+      req.on('error', reject)
+      req.end(body)
+    })
+  }
+}
+
+it('accepts a picture and a video through the real board store without uploading anything', async () => {
+  const s = await startProposalServer()
+  const link = await start(s.dir)
+  const log: string[] = []
+  vi.stubGlobal('fetch', phoneFetch(link.port, log))
+  try {
+    videoBoard(s.dir)
+    fs.writeFileSync(path.join(s.dir, 'assets', 'scan-ext01.png'), makePng(320, 240))
+    const video = { asset: 'ocean', posterAsset: 'poster', keyframeAssets: ['first'], width: 640, height: 360, durationSec: 12, posterTimeSec: 0 }
+    const drafted = await postDraft(s, s.boardFile, {
+      reason: 'Add the scan and the clip', images: { 'scan.png': { asset: 'ext01', width: 320, height: 240 } }, videos: { 'clip.mp4': video },
+      changes: [{ kind: 'add-image', file: 'scan.png' }, { kind: 'add-video', file: 'clip.mp4' }],
+    }, { agent: 'Luna' })
+    expect(drafted.status, drafted.text).toBe(201)
+
+    const open = () => new HttpBoardStore({ baseUrl: 'http://127.0.0.1:' + link.port, vault: { key: s.key, folder: 'x' }, board: s.boardFile })
+    const store = open()
+    const loaded = (await store.load())!
+    const listed = await store.proposals.list(s.boardFile)
+    if (!listed.ok) throw Error(listed.error)
+    for (const [id, file] of listed.images) expect(await store.proposals.image(id, file!)).not.toBeNull()
+    for (const [id, file] of listed.videos!) expect(await store.proposals.video(id, file!)).not.toBeNull()
+    const proposal: Proposal = listed.proposals[0]!
+    let next = 0
+    const result = acceptRows(loaded.doc, proposal, [1, 2], { textHeight: () => 20 }, () => 'made-' + ++next)
+    expect(result).toMatchObject({ applied: [1, 2], notApplied: [] })
+
+    const bytes = vi.fn(() => undefined)
+    await store.save({ ...loaded.doc, ...result.board }, loaded.token, bytes)
+    expect(bytes).not.toHaveBeenCalled()
+    const outcomes = result.made.map(({ n, id }) => ({ n, state: 'accepted' as const, made: id }))
+    expect(await store.proposals.decide(s.boardFile, proposal.id, outcomes)).toMatchObject({ ok: true })
+    expect(await store.proposals.list(s.boardFile)).toMatchObject({ proposals: [] })
+    expect(log.filter(line => !line.endsWith(' 200') || line.startsWith('PUT'))).toEqual([])
+    expect((await open().load())!.doc.objects.map(o => o.id)).toEqual(expect.arrayContaining(['made-1', 'made-2']))
+
+    // The board changed since: nothing is overwritten.
+    await expect(store.save({ ...loaded.doc, title: 'Older' }, loaded.token, bytes)).rejects.toBeInstanceOf(BoardConflictError)
+  } finally {
+    link.close()
+    await s.close()
+  }
+})
+
+it('saves nothing when a proposed picture is gone from the folder, rather than taking an upload', async () => {
+  const s = await startProposalServer()
+  const link = await start(s.dir)
+  const log: string[] = []
+  vi.stubGlobal('fetch', phoneFetch(link.port, log))
+  try {
+    const store = new HttpBoardStore({ baseUrl: 'http://127.0.0.1:' + link.port, vault: { key: s.key, folder: 'x' }, board: s.boardFile })
+    const loaded = (await store.load())!
+    const image = { ...loaded.doc.objects.find(o => o.type === 'image')!, id: 'late', assetId: 'gone01', code: 'Z9' }
+    const asset = { id: 'gone01', name: 'gone.png', type: 'image/png', bytes: new Uint8Array(makePng(4, 4)).buffer }
+    const saved = await store.save({ ...loaded.doc, objects: [...loaded.doc.objects, image] }, loaded.token, id => id === 'gone01' ? asset : undefined).then(() => true, () => false)
+    expect(saved).toBe(false)
+    expect(log.at(-1)).toBe('PUT /api/assets/gone01 404')
+    expect(await s.vault.load(s.boardFile)).toMatchObject({ rev: s.boardRev })
+    expect(fs.readdirSync(path.join(s.dir, 'assets')).join()).not.toContain('gone01')
+  } finally {
+    link.close()
+    await s.close()
+  }
+})
+
+it('saves for a phone with the vault’s own key and revision checks, and makes no new board', async () => {
+  const s = await startProposalServer()
+  const link = await start(s.dir)
+  const post = (at: string, body: unknown, key = s.key) => sendHttp(link.port, 'POST', at, writing(phone, key), JSON.stringify(body))
+  try {
+    const save = wholeSave({ ...s.boardDoc, objects: s.boardDoc.objects.slice(0, -1) }, s.boardRev, 'naky', s.boardId)
+    expect((await post(boardPath(s) + '/save', save, 'other')).status).toBe(409)
+    const saved = await post(boardPath(s) + '/save', save)
+    expect(saved.json).toMatchObject({ ok: true, file: s.boardFile })
+    const stale = wholeSave({ ...s.boardDoc, title: 'Older' }, s.boardRev, 'naky', s.boardId)
+    expect(await post(boardPath(s) + '/save', stale)).toMatchObject({ status: 409, json: { error: 'conflict' } })
+    expect(await s.vault.load(s.boardFile)).toMatchObject({ rev: saved.json!.rev })
+    // A copy of a browser's own board would arrive as a new board.
+    const fresh = wholeSave({ ...s.boardDoc, title: 'Copied' }, null, 'naky', 'board-copied')
+    expect((await post('/api/boards/new/save', fresh)).status).toBe(404)
+    expect((await post('/api/boards/Copied.board.jsonl/save', fresh)).json?.ok).toBe(false)
+    expect((await s.vault.list()).boards).toHaveLength(1)
+  } finally {
+    link.close()
+    await s.close()
+  }
+})
+
+it('keeps a phone’s live link to a tab’s, and stores nothing it sends', async () => {
+  const s = await startProposalServer()
+  const link = await start(s.dir)
+  const ws = (role: string, headers = {}) => new WebSocket(`ws://127.0.0.1:${link.port}/api/live?role=${role}&vault=${s.key}&board=${encodeURIComponent(s.boardFile)}`, { headers: { ...as(phone), origin, ...headers } })
+  try {
+    for (const attempt of [() => ws('agent'), () => ws('tab', { origin: 'https://other.test' }), () => ws('tab', { 'x-forwarded-for': '100.64.1.3' })]) {
+      const denied = attempt()
+      await expect(once(denied, 'open')).rejects.toThrow()
+      denied.terminate()
+    }
+    const heard: Array<{ type: string }> = []
+    const tab = ws('tab')
+    tab.on('message', data => heard.push(JSON.parse(String(data))))
+    await once(tab, 'open')
+    const before = contents(s.dir)
+    for (const message of ['{', '[]', '{"type":"save","text":"x"}', '{"type":"render-response","requestId":"none","ok":true}',
+      JSON.stringify({ type: 'note-changed', path: 'Pressing notes.md', content: 'x' }), JSON.stringify({ type: 'board-changed', boardId: s.boardId, boardFile: s.boardFile })]) tab.send(message)
+    tab.ping()
+    await once(tab, 'pong')
+    expect(contents(s.dir)).toEqual(before)
+    expect((await postDraft(s, s.boardFile, { reason: 'Credit', changes: [{ kind: 'add-text', words: 'Credit' }] }, { agent: 'Luna' })).status).toBe(201)
+    await vi.waitFor(() => expect(heard).toContainEqual({ type: 'proposals', boardFile: s.boardFile }))
+    tab.close()
+    await once(tab, 'close')
+    expect((await apiRequest(s, 'GET', '/api/live/context')).json).toEqual({ ok: false, reason: 'no-tab' })
+  } finally {
+    link.close()
+    await s.close()
+  }
+})

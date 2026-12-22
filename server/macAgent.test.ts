@@ -37,7 +37,7 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
 
   const host = 'studio.example.ts.net'
   const mcp = createRemoteMcp(vault.dir, createHash('sha256').update(key).digest('hex'))
-  const proxy = macEditor(vault.dir, { host, login: 'owner', allows: async ip => ip === '100.64.1.1' }, new Map(), mcp)
+  const proxy = macEditor(vault.dir, { host, login: 'owner', roleOf: async ip => ip === '100.64.1.1' ? 'editor' : undefined }, new Map(), mcp)
   let posts = 0
   const deleteStatuses: number[] = []
   let failUploadAt = 0
