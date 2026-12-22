@@ -1221,6 +1221,48 @@ test.describe('D: what waits', () => {
     )
   })
 
+  test('leaves the words typed into a note after a break in its file, however late the note is read again', async ({ browser }) => {
+    const board = harbour()
+    board.objects.push(card('nt-tide', 'N1', 'Low water', 1500, 1300, { noteFile: NOTE }))
+    const note = (vault: VaultProcess) => fs.readFileSync(path.join(vault.folder, 'notes', NOTE), 'utf8')
+    await onPhone(
+      browser,
+      async ({ vault }) => {
+        await onLinkedComputer(browser, vault, async (tab, link) => {
+          const read = hold()
+          await link.cut()
+          await tab.route('**/api/notes/**', async (route) => {
+            if (route.request().method() !== 'GET') return route.continue()
+            const response = await route.fetch() // what the file held when it was asked for
+            await read.wait()
+            await route.fulfill({ response })
+          })
+          link.mend()
+          await read.held
+          await tab.mouse.dblclick(...centre(await box(tab, 'nt-tide')))
+          await expect(tab.locator('.ProseMirror-focused')).toBeVisible()
+          await tab.keyboard.press('Control+End')
+          await tab.keyboard.type(' at noon')
+          await tab.keyboard.press('Escape')
+          await expect.poll(() => note(vault)).toBe('Low water at noon\n')
+          await expect.poll(() => wordsOnDisk(vault)).toContain('Low water at noon')
+          await waitVaultSaved(tab, vault.folderName)
+
+          const answered = tab.waitForResponse((r) => r.request().method() === 'GET' && r.url().includes('/api/notes/'))
+          read.release()
+          await answered
+          await tab.waitForTimeout(1500) // longer than a change waits to be saved
+          expect(note(vault)).toBe('Low water at noon\n')
+          await expect(item(tab, 'nt-tide')).toContainText('Low water at noon')
+          await expect(tab.locator('.note-badge[data-kind="outside"]')).toHaveCount(0)
+        })
+        await onComputer(browser, vault, (tab) => expect(item(tab, 'nt-tide')).toContainText('Low water at noon'))
+        expect(note(vault)).toBe('Low water at noon\n')
+      },
+      { board, notes: { [NOTE]: 'Low water\n' }, link: true, open: false },
+    )
+  })
+
   test('can’t be accepted again on the computer while another program holds the proposal’s file', async ({ browser }) => {
     test.skip(process.platform !== 'win32', 'Only Windows refuses to replace a file another program reads.')
     test.setTimeout(90_000)

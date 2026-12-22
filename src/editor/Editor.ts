@@ -3656,7 +3656,7 @@ export class Editor {
     }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       settleFocusedField() // rule L2: before deciding whether anything is unsaved
-      if (this.autosaver.hasUnsavedChanges) {
+      if (this.autosaver.hasUnsavedChanges || this.savingNotes()) {
         e.preventDefault()
         e.returnValue = ''
       }
@@ -6633,10 +6633,15 @@ export class Editor {
     }
   }
 
+  /** A note's words are on their way to its file. The board can be saved before they are there. */
+  private savingNotes(): boolean {
+    return !this.viewer && this.notes?.saving === true
+  }
+
   private isLiveBusy(): boolean {
     const field = document.activeElement
     return !this.live || this.state.readOnly !== null || this.state.copyOffer?.copying === true ||
-      this.autosaver.hasUnsavedChanges || (!this.viewer && this.notes?.saving === true) || this.deciding !== null || this.state.gesturing || this.state.editingText || this.state.cropping ||
+      this.autosaver.hasUnsavedChanges || this.savingNotes() || this.deciding !== null || this.state.gesturing || this.state.editingText || this.state.cropping ||
       (field instanceof HTMLInputElement && field.hasAttribute(SETTLE_ON_LEAVE))
   }
 

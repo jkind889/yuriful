@@ -13,7 +13,7 @@ import type { BoardState } from '../src/model/ops.ts'
 import type { FrameRecord, ObjectRecord, TextRecord } from '../src/model/types.ts'
 import { pollForSave, APP_READY_MS, quickBoardSaves, undoButton } from './helpers.ts'
 import { newVaultContext } from './boardPages.ts'
-import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
+import { openBoardAddress, readVaultBoard, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
 const RICH = [
@@ -200,6 +200,41 @@ test('rule 66, N18: editing a note on the canvas writes only the changed line; f
     await page.keyboard.press('Escape')
     await expect(editorEl(page)).toHaveCount(0)
     await pollForSave(() => note('Pressing notes.md')).toBe(RICH.replace('Last line', 'Last line, edited'))
+  })
+})
+
+test('closing the tab asks first while a note’s words are still on their way to its file, and not once they are there', async ({ browser }) => {
+  const objects = [card('card-n', { text: 'Low water', noteFile: 'Tides.md' }, { left: 120, top: 140 })]
+  await withNotesBoard(browser, { objects, notes: { 'Tides.md': 'Low water\n' } }, async ({ page, vault, note }) => {
+    let release = () => {}
+    const written = new Promise<void>((done) => (release = done))
+    await page.route('**/api/notes/**', async (route) => {
+      if (route.request().method() === 'PUT') await written
+      await route.continue()
+    })
+    const asked: string[] = []
+    page.on('dialog', (d) => {
+      asked.push(d.type())
+      void d.dismiss() // stay
+    })
+    await edit(page, 'card-n')
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type(' at noon')
+    await page.keyboard.press('Escape')
+    await waitSavedBoard(vault.folder, (objs) => objs[0]?.text === 'Low water at noon')
+    await waitVaultSaved(page, vault.folderName)
+    expect(note('Tides.md')).toBe('Low water\n')
+    await page.close({ runBeforeUnload: true })
+    await expect.poll(() => asked).toEqual(['beforeunload'])
+    expect(page.isClosed()).toBe(false)
+
+    release()
+    await pollForSave(() => note('Tides.md')).toBe('Low water at noon\n')
+    await page.waitForTimeout(300) // the answer is back in the tab
+    const closed = page.waitForEvent('close')
+    await page.close({ runBeforeUnload: true })
+    await closed
+    expect(asked).toHaveLength(1)
   })
 })
 
