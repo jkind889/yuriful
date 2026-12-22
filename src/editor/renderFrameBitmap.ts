@@ -22,9 +22,9 @@ import type { CardMeasurer } from './sceneLayer.ts'
  * previews use it (`Editor.startFrameTour`), and so do the pictures of frames saved after each save
  * (`previewCapture.ts`, rule L7) and of any region with its item labels (`renderSceneRegionToCanvas`, L5 and L6).
  *
- * Supported in desktop Chromium. A browser that refuses to decode the SVG, or taints the
- * canvas with it, makes `renderFrameToCanvas` reject (or `toDataURL` throw a `SecurityError`):
- * callers fall back, they never get a canvas with the text silently missing.
+ * Right in Chromium and in WebKit (Safari), which scale a card's SVG differently (`scalesPositionedText`).
+ * A browser that refuses to decode the SVG, or taints the canvas with it, makes
+ * `renderFrameToCanvas` reject (or `toDataURL` throw a `SecurityError`): callers fall back, they never get a canvas with the text silently missing.
  */
 
 /**
@@ -529,6 +529,32 @@ async function decodeSvg(svg: string, doc: Document): Promise<HTMLImageElement> 
   return img
 }
 
+/**
+ * Whether this browser scales positioned HTML along with the SVG that holds it. WebKit does not (its bug
+ * 23113): a card's words are positioned (`.yuriful-prose`), so in an SVG made for a half-size picture the
+ * sheet shrinks and the words stay full size, moved and cut off by the SVG's edge. Found by drawing one
+ * small square, once per page, rather than from the browser's name. False too when it cannot be found
+ * out: a card's SVG at the card's own size, scaled by the canvas alone, is right in every browser.
+ */
+let positionedScales: Promise<boolean> | undefined
+export function scalesPositionedText(doc: Document = document): Promise<boolean> {
+  return (positionedScales ??= (async () => {
+    try {
+      const square = `<div xmlns="${XHTML_NS}" style="position:relative;left:8px;width:8px;height:8px;background:#000"></div>`
+      const img = await decodeSvg(`<svg xmlns="${SVG_NS}" width="8" height="8" viewBox="0 0 16 16"><foreignObject width="16" height="16">${square}</foreignObject></svg>`, doc)
+      const canvas = doc.createElement('canvas')
+      canvas.width = canvas.height = 8
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return false
+      ctx.drawImage(img, 0, 0, 8, 8)
+      // Scaled, the square covers 4..8 across and 0..4 down; not scaled, it starts at 8 and is cut off.
+      return ctx.getImageData(6, 2, 1, 1).data[3]! > 127
+    } catch {
+      return false
+    }
+  })())
+}
+
 /** Nothing to draw: no visible character and no caption background (a note card with an empty file is still drawn, as the canvas shows it). */
 const isBlank = (rec: TextRecord) => isBlankTextDoc(rec) && !rec.captionBackground && rec.noteFile === undefined
 
@@ -835,6 +861,7 @@ async function renderRegion(
   const doc = document
   const measurer = opts.measurer ?? new DomCardMeasurer()
   const scale = { x: scaleX, y: scaleY }
+  const svgScales = await scalesPositionedText(doc)
   const boxes: PictureBox[] = how.frames.map((f) => ({ id: f.id, ...(f.code !== undefined && { code: f.code }), kind: 'frame', rect: pictureBox(boxCorners({ ...f, angle: 0 }, f), area, scale) }))
 
   // Lay every card out first, in one hidden host, then decode their SVGs together.
@@ -869,7 +896,7 @@ async function renderRegion(
           body.remove()
           continue
         }
-        const svg = cardSvg(body, size, bleed, s * Math.max(scaleX, scaleY), paperLook(rec, doc))
+        const svg = cardSvg(body, size, bleed, svgScales ? s * Math.max(scaleX, scaleY) : 1, paperLook(rec, doc))
         pending.push(decodeSvg(svg, doc).then((img): [string, DecodedCard] => [rec.id, { img, bleed, size }], () => null))
       } catch {
         // This card alone is left out.

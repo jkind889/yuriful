@@ -452,9 +452,9 @@ export interface TabSocket {
   close(): void
 }
 
-export function connectTab(srv: Pick<ProposalServer, 'port' | 'vault'>, boardFile: string, tabId = 'tab-1'): Promise<TabSocket> {
+export function connectTab(srv: Pick<ProposalServer, 'port' | 'vault'>, boardFile: string, tabId = 'tab-1', role: 'tab' | 'viewer' = 'tab'): Promise<TabSocket> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/api/live?role=tab&board=${encodeURIComponent(boardFile)}&tabId=${encodeURIComponent(tabId)}`, {
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/api/live?role=${role}&board=${encodeURIComponent(boardFile)}&tabId=${encodeURIComponent(tabId)}`, {
       headers: { Authorization: `Bearer ${srv.vault.token}` },
     })
     const messages: LiveServerMessage[] = []

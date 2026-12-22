@@ -69,6 +69,8 @@ export interface BoardRow {
   state: 'ok' | 'newer' | 'unreadable' | 'busy'
   /** P11: how many proposals of this board still have an undecided item (0 for none). */
   pending: number
+  /** How many questions of agents on this board wait for an answer; absent for none. The phone view's list alone counts them. */
+  questions?: number
   /** True only on an agent-created board whose owner enabled direct agent edits. */
   directEdits?: boolean
 }
@@ -111,6 +113,9 @@ export type VaultAnswer = VaultInfo & { vault: string }
 /** The header that carries the tab's vault key (rule 28c). */
 export const VAULT_HEADER = 'X-Yuriful-Vault'
 
+/** Marks a request as a phone's. The private link writes it on what it forwards and passes on none a page sent. */
+export const PHONE_HEADER = 'X-Yuriful-Phone'
+
 /** Rule 28d: the request's key is not this folder's. Nothing was read or written; `folder` is the folder Yuriful runs on now. */
 export interface OtherVaultAnswer {
   ok: false
@@ -125,8 +130,8 @@ export type LoadAnswer =
   | { state: 'newer' | 'unreadable'; device: string; detail: string }
   /** Another program held the board file for the whole wait, so it could not be read (rule 24). */
   | { state: 'busy'; device: string; file: string }
-  /** `text` is the board file as it is on disk; `images` pairs each image the board names with its file in `assets/`, or null when it has none. */
-  | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]>; directEdits?: boolean }
+  /** `outdatedPictures`: the frames whose saved picture an earlier `PREVIEW_DRAWING` drew; absent when there is none. `text` is the board file as it is on disk; `images` pairs each image the board names with its file in `assets/`, or null when it has none. */
+  | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]>; directEdits?: boolean; outdatedPictures?: string[] }
 
 /** One line of this computer's history of a board (rules 20 to 23), with its operations in full. On disk they are in the small form. */
 export interface HistoryLine {
@@ -161,6 +166,17 @@ export interface SaveRequest {
   text?: string
   author?: EntryAuthor
   at?: number
+  /**
+   * The rows of a waiting proposal this save applies, with what they made: a phone's Accept. The board and the
+   * outcomes are stored as one decision, or neither is. A phone's save must carry it. A computer's never does.
+   */
+  accept?: ProposalAcceptance
+}
+
+/** Every outcome is `accepted`. */
+export interface ProposalAcceptance {
+  proposal: string
+  outcomes: ProposalOutcomeEntry[]
 }
 
 export type SaveAnswer =
@@ -180,6 +196,10 @@ export type SaveAnswer =
   | { ok: false; error: 'bad-request'; detail: string }
   /** B32: the board lies in this computer's bin and not in `boards/`. Nothing was written. Sent with status 410. */
   | { ok: false; error: 'deleted' }
+  /** Only a phone's save: a tab has the board open with something unsaved in it. Nothing was written. Sent with status 409. */
+  | { ok: false; error: 'being-edited' }
+  /** Only a save with `accept`: a row it names was already accepted or rejected. Nothing was written. Sent with status 409. */
+  | { ok: false; error: 'decided' }
 
 /**
  * What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the
@@ -188,7 +208,7 @@ export type SaveAnswer =
  */
 export type ActionAnswer =
   | { ok: true; file: string }
-  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' }>
   | { ok: false; error: 'other-board' }
 
 /**
@@ -244,7 +264,7 @@ export interface ImageUpload {
   ids: string[]
 }
 
-export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' }>
 
 /** The cookie that carries the access token (rule 28). */
 export const TOKEN_COOKIE = 'yuriful_token'
@@ -261,7 +281,8 @@ export const vaultTokenCookieName = (key: string) => `${TOKEN_COOKIE}_${key}`
  *
  * - `PUT /api/boards/<file>/previews/<frameId>?id=<boardId>`: the picture's bytes (`image/webp`, or
  *   `image/png` from a browser that cannot encode WebP), at most `PREVIEW_UPLOAD_LIMIT`, with the board
- *   revision it was drawn from in `PREVIEW_REVISION_HEADER` (absent: not known). Answers `PreviewAnswer`.
+ *   revision it was drawn from in `PREVIEW_REVISION_HEADER` (absent: not known) and the tab's
+ *   `PREVIEW_DRAWING` in `PREVIEW_DRAWING_HEADER` (absent: a build before it). Answers `PreviewAnswer`.
  * - `GET /api/boards/<file>/previews/<frameId>?id=<boardId>`: the picture as stored, with when it was
  *   drawn (`PREVIEW_UPDATED_HEADER`, milliseconds since the epoch) and its revision; 404 when there is none.
  *
@@ -270,6 +291,13 @@ export const vaultTokenCookieName = (key: string) => `${TOKEN_COOKIE}_${key}`
  */
 export const PREVIEW_REVISION_HEADER = 'X-Yuriful-Revision'
 export const PREVIEW_UPDATED_HEADER = 'X-Yuriful-Updated-At'
+export const PREVIEW_DRAWING_HEADER = 'X-Yuriful-Drawing'
+/**
+ * Which version of the drawing code makes frame pictures. Raise it when pictures already saved may be
+ * wrong: one with a lower number, or none, is drawn again when its board is next opened. Pictures
+ * without a number are from before 2, when Safari drew text at the wrong size.
+ */
+export const PREVIEW_DRAWING = 2
 export const PREVIEW_UPLOAD_LIMIT = 16 * 1024 * 1024
 
 export type PreviewAnswer =
@@ -283,7 +311,8 @@ export type PreviewAnswer =
  * `GET /api/live` upgrades to a WebSocket, under rule 28 like every route. A tab connects with
  * `?role=tab&board=<file>&tabId=<id>&vault=<key>`, an agent's tools with `?role=agent&name=<client name>`.
  * A tab sends `LiveTabMessage`s and hears `LiveServerMessage`s; an agent sends nothing and only keeps
- * the link open, so the header can say it is connected.
+ * the link open, so the header can say it is connected. A phone's page asks for a tab, and the private link
+ * attaches it as `?role=viewer`: it hears what a tab hears, and what it sends is dropped.
  */
 export const LIVE_PATH = '/api/live'
 
@@ -302,6 +331,8 @@ export interface LiveContext {
   active: boolean
   /** True while the tab has unsaved edits, a save in flight, or an open gesture/text/crop/field edit. */
   busy?: boolean
+  /** The tab has stopped saving for good: it is `busy`, but has no save to come. */
+  readOnly?: boolean
   /** When the tab took this, milliseconds since the epoch. */
   at: number
 }
@@ -339,7 +370,7 @@ export type LiveNoteMessage =
   | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
   | { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }
 
-/** Sent to open tabs when an agent or another view changes a board directly (direct edits, rename, or toggle). */
+/** Sent to tabs and phones when an agent or a phone changes a board (or its direct edits are switched), and to phones alone when the computer or a Mac does. */
 export interface LiveBoardMessage {
   type: 'board-changed'
   boardId: string

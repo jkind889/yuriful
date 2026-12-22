@@ -33,6 +33,8 @@ import { followWikiLinks, noteRename } from '../model/wikiIndex.ts'
 import type { WikiRename } from '../model/wikiLinks.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
+  ALREADY_DECIDED,
+  BEING_EDITED,
   BoardConflictError,
   BoardDeletedError,
   MissingAssetError,
@@ -52,8 +54,8 @@ import type { NoteApi } from './noteApi.ts'
 import { createProposalsApi } from './proposalsClient.ts'
 import type { ProposalsApi } from './proposalsClient.ts'
 import { textRevision } from './sha256.ts'
-import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
-import { NEW_BOARD, PREVIEW_REVISION_HEADER, VAULT_HEADER } from './vaultApi.ts'
+import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, ProposalAcceptance, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
+import { NEW_BOARD, PREVIEW_DRAWING, PREVIEW_DRAWING_HEADER, PREVIEW_REVISION_HEADER, VAULT_HEADER } from './vaultApi.ts'
 import { createViewStore, viewFor } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
 
@@ -62,6 +64,9 @@ export { cannotWriteMessage } from './cannotWrite.ts'
 
 /** What a closing page may send, with room to spare under the browser's 64 KB for all such requests (measurement M1). */
 const CLOSING_LIMIT = 60_000
+
+/** A refusal that gives no reason of its own: the private link's, for a device or a request it does not let through. */
+export const NOT_ACCEPTED = 'The computer didn’t accept this, so nothing was saved. Check the board there.'
 
 export interface HttpBoardStoreOptions {
   /** The server's address, such as `http://127.0.0.1:5173`; the page's own when absent. */
@@ -148,6 +153,12 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       return new Error(answer.detail)
     case 'deleted':
       return new BoardDeletedError() // B32
+    case 'being-edited':
+      return new Error(BEING_EDITED)
+    case 'decided':
+      return new Error(ALREADY_DECIDED)
+    default:
+      return new Error(NOT_ACCEPTED)
   }
 }
 
@@ -418,13 +429,15 @@ export class HttpBoardStore implements BoardStore {
     if (expectedRev !== undefined && answer.rev !== expectedRev) return null
     const read = readBoardFile(answer.text)
     if (!read.ok || read.meta.id !== this.boardId) return null
-    if (answer.images.some(([, file]) => file === null)) {
+    // The board this store holds: nothing new to be missing, and `prepare` says there is nothing to show.
+    const same = answer.rev === before?.rev
+    if (!same && answer.images.some(([, file]) => file === null)) {
       throw new Error('This board was updated, but one of its new files is missing. Reload to see the latest version.')
     }
     const assets = await this.loadAssets(answer)
     if (!available()) return null
     for (const id of referencedAssetIds(read.board.objects)) {
-      if (!this.held.has(id) && !assets.has(id)) {
+      if (!same && !this.held.has(id) && !assets.has(id)) {
         throw new Error('This board was updated, but its new files could not be loaded. Reload to see the latest version.')
       }
     }
@@ -438,7 +451,8 @@ export class HttpBoardStore implements BoardStore {
 
   private loadedBoard(answer: OpenFile, read: Extract<ReadBoardFile, { ok: true }>, assets: Map<string, StoredAsset>): LoadedBoard {
     const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
-    return { doc, assets, token: { kind: 'rev', rev: answer.rev }, agentBoard: Boolean(read.meta.origin), directEdits: Boolean(read.meta.origin && answer.directEdits) }
+    return { doc, assets, token: { kind: 'rev', rev: answer.rev }, agentBoard: Boolean(read.meta.origin), directEdits: Boolean(read.meta.origin && answer.directEdits),
+      ...(answer.outdatedPictures && { outdatedPictures: answer.outdatedPictures }) }
   }
 
   private takeBoard(answer: OpenFile, read: Extract<ReadBoardFile, { ok: true }>, loaded: LoadedBoard) {
@@ -478,7 +492,7 @@ export class HttpBoardStore implements BoardStore {
     return assets
   }
 
-  async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken> {
+  async save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry, accept?: ProposalAcceptance): Promise<RevisionToken> {
     if (expected.kind === 'legacy') throw new BoardConflictError() // a browser row never names a vault's board
     const board = stateOf(doc)
     // Rule 9: a board that would not load again is refused before anything is asked of the server.
@@ -504,7 +518,8 @@ export class HttpBoardStore implements BoardStore {
     // Rule 18: nothing is written for a new vault until the first edit, and nothing is sent for the
     // same board as the one stored (only the view changed). Rules 14 and 19: neither is answered from
     // memory while a save this tab sent may have been written; the save goes, so the file holds this board.
-    if (mine.length === 0) {
+    // An accepted proposal goes even when the board has all of it already: the decision is stored too.
+    if (mine.length === 0 && !accept) {
       if (expected.kind === 'absent' && untouched(board)) return expected
       if (base !== null && this.last?.rev === base && (rev === base || rev === this.last.canonical)) return expected
     }
@@ -518,6 +533,7 @@ export class HttpBoardStore implements BoardStore {
       // Rule 14a: the whole board only when there is no change to send from a board the server holds.
       ...((!withOps || base === null || mine.length > 0) && { text }),
       ...(entry && { author: entry.author, at: entry.at }),
+      ...(accept && { accept }),
     }
 
     this.pending = { board, rev }
@@ -631,7 +647,11 @@ export class HttpBoardStore implements BoardStore {
       if (!(e instanceof VaultElsewhereError)) lostIt() // another folder refused it before reading it
       throw e
     }
-    if (res.status === 401 || res.status === 403) throw new Error(`Yuriful refused this tab (${res.status}).`)
+    if (res.status === 401 || res.status === 403) {
+      // Yuriful's own refusal has a `detail`. The private link's has none.
+      const refusal = (await res.json().catch(() => null)) as { error?: unknown; detail?: unknown } | null
+      throw new Error(refusal?.error === 'refused' && refusal.detail === undefined ? NOT_ACCEPTED : `Yuriful refused this tab (${res.status}).`)
+    }
     try {
       const answer = (await res.json()) as SaveAnswer
       // A held board file (rule 17) and a write the folder refused (rule W5) were answered with nothing
@@ -691,7 +711,7 @@ export class HttpBoardStore implements BoardStore {
   async saveFramePreview(frameId: string, blob: Blob, revision: string): Promise<void> {
     if (this.file === null) return
     const id = this.boardId === null ? '' : `?id=${encodeURIComponent(this.boardId)}`
-    const headers: Record<string, string> = { 'Content-Type': blob.type || 'image/webp' }
+    const headers: Record<string, string> = { 'Content-Type': blob.type || 'image/webp', [PREVIEW_DRAWING_HEADER]: String(PREVIEW_DRAWING) }
     if (revision) headers[PREVIEW_REVISION_HEADER] = revision
     const res = await this.request(`${boardPath(this.file)}/previews/${encodeURIComponent(frameId)}${id}`, { method: 'PUT', headers, body: blob })
     if (!res.ok) throw new Error(`Yuriful did not keep the frame picture (${res.status}).`)

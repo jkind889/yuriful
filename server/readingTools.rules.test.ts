@@ -25,6 +25,7 @@ import {
   writeRawBoardFile, writeVaultAsset, writeVaultBoard,
 } from './readingCommand.testkit.ts'
 import { writePreview } from './previews.ts'
+import { PREVIEW_DRAWING } from '../src/persistence/vaultApi.ts'
 import { CONTENT_IN_DESCRIPTION, CONTENT_NOTICE, TOOLS, callTool } from './readingTools.ts'
 
 const EXPECTED_CONTENT_NOTICE =
@@ -872,7 +873,7 @@ describe('L11, spec rules 31 and 33: the live tools on a folder Yuriful is not r
     const dir = makeTempDir('yuriful-tools-pic-saved-')
     const written = makeLiveVault(dir)
     const drawnAt = Date.now() - 3 * 60 * 60 * 1000 - 5000
-    await writePreview(dir, 'b-blonde', 'f-sleeves', webp, { revision: sha(fs.readFileSync(written.fullPath)), now: drawnAt, owner: 'test', waitMs: 100 })
+    await writePreview(dir, 'b-blonde', 'f-sleeves', webp, { revision: sha(fs.readFileSync(written.fullPath)), drawing: PREVIEW_DRAWING, now: drawnAt, owner: 'test', waitMs: 100 })
     const before = snapshotFolderWithMtimes(dir)
 
     for (const target of ['K4', 'k4', 'Sleeves', 'f-sleeves', '^f-sleeves']) {
@@ -891,6 +892,15 @@ describe('L11, spec rules 31 and 33: the live tools on a folder Yuriful is not r
     // The board changed after the picture was drawn.
     writeVaultBoard(dir, 'Blonde review.board.jsonl', { ...written.doc, frames: written.doc.frames.map((f) => ({ ...f, left: f.left + 10 })) }, { id: 'b-blonde' })
     expect((await callTool(dir, 'read_picture', { target: 'K4' })).text).toContain('The board has changed since it was drawn.')
+  })
+
+  it('read_picture says so when an earlier version of Yuriful drew the saved picture', async () => {
+    const dir = makeTempDir('yuriful-tools-pic-old-')
+    makeLiveVault(dir)
+    await writePreview(dir, 'b-blonde', 'f-sleeves', webp, { revision: '', now: Date.now(), owner: 'test', waitMs: 100 })
+    const res = await callTool(dir, 'read_picture', { target: 'K4' })
+    expect(res.isError).toBe(false)
+    expect(res.text).toContain('An earlier version of Yuriful drew it, so its text may be the wrong size or cut off. Start Yuriful to get a new one.')
   })
 
   it('read_picture without a tab: the view, the selection, a frame with no saved picture and a card are refused plainly; nothing is written', async () => {

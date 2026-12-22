@@ -1772,7 +1772,8 @@ test.describe('a frame preview draws only what overlaps the frame (Slice 2c-iii 
       })
     const seen = () => page.evaluate(() => {
       const w = window as unknown as { __rasterized: string[]; __laidOut: string[] }
-      return { rasterized: w.__rasterized.map((t) => t.replace(/^.*?(Words|Just|Far)/, '$1')), laidOut: [...w.__laidOut] }
+      // Only cards: the square that finds out how this browser scales text (`scalesPositionedText`) has no words.
+      return { rasterized: w.__rasterized.filter((t) => /Words|Just|Far/.test(t)).map((t) => t.replace(/^.*?(Words|Just|Far)/, '$1')), laidOut: [...w.__laidOut] }
     })
     await watch()
     expect(await page.evaluate(() => window.__dom.preview('F').then((url) => url.length > 0))).toBe(true)

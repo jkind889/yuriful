@@ -1,0 +1,373 @@
+/* Phone CardView: full-screen picture/video viewer and Sheet prose reading view. */
+
+/* ---- Picture / video full-screen viewer ---- */
+.phone-card-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: #090b0e;
+  color: var(--text, #eef1f6);
+  outline: none;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.phone-card-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+  z-index: 2;
+}
+
+.phone-card-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.phone-card-pos {
+  min-width: 48px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted, #98a3b3);
+}
+
+.phone-card-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text, #eef1f6);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.phone-card-icon-btn:active:not(:disabled) {
+  background: rgba(238, 241, 246, 0.14);
+}
+
+.phone-card-icon-btn:disabled {
+  opacity: 0.3;
+}
+
+.phone-card-close {
+  margin-left: auto;
+}
+
+.phone-card-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.phone-card-stage.is-image {
+  touch-action: none;
+}
+
+.phone-card-stage.is-video {
+  touch-action: manipulation;
+}
+
+.phone-card-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: center center;
+  will-change: transform;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.phone-card-video {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  background: #000;
+  outline: none;
+}
+
+.phone-card-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 24px;
+  border-radius: 14px;
+  border: 1px solid var(--phone-edge, rgba(238, 241, 246, 0.12));
+  background: rgba(32, 37, 45, 0.45);
+  color: var(--muted, #98a3b3);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* Scrollable caption & image details below the picture — isolated from picture gestures */
+.phone-card-details {
+  flex: 0 1 auto;
+  max-height: 36dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px calc(20px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
+  border-top: 1px solid rgba(238, 241, 246, 0.08);
+  background: #090b0e;
+}
+
+.phone-card-details-inner {
+  max-width: 640px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.phone-card-caption {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.48;
+  color: var(--text, #eef1f6);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.phone-card-owner {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #d6dce6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.phone-card-meta-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.phone-card-meta-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #98a3b3);
+}
+
+.phone-card-notes {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--nc-quiet, #c3cad5);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.phone-card-source {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--nc-quiet, #c3cad5);
+  overflow-wrap: anywhere;
+}
+
+.phone-card-source a {
+  color: var(--accent, #e2b055);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* Compact landscape adjustment */
+@media (max-height: 460px) and (orientation: landscape) {
+  .phone-card-bar {
+    padding-top: calc(4px + env(safe-area-inset-top));
+    padding-bottom: 4px;
+  }
+
+  .phone-card-details {
+    max-height: 32dvh;
+    padding-top: 8px;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---- Text card inside shared Sheet ---- */
+.phone-text-sheet {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  min-width: 0;
+}
+
+.phone-text-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -10px -8px 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--phone-edge, rgba(238, 241, 246, 0.12));
+}
+
+.phone-text-prose.yuriful-prose {
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--text, #eef1f6);
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  max-width: 100%;
+  min-width: 0;
+  padding-bottom: 8px;
+  --yp-shift-0: 0px;
+  --yp-shift-1: 0px;
+  --yp-shift-2: 0px;
+  --yp-shift-3: 0px;
+  --yp-deco: 0.07em;
+}
+
+.phone-text-prose.yuriful-prose[data-font='sans'] {
+  font-family: var(--font, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif);
+}
+
+.phone-text-prose.yuriful-prose p,
+.phone-text-prose.yuriful-prose h1,
+.phone-text-prose.yuriful-prose h2,
+.phone-text-prose.yuriful-prose h3,
+.phone-text-prose.yuriful-prose li,
+.phone-text-prose.yuriful-prose blockquote {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.phone-text-prose.yuriful-prose h1 {
+  font-size: 1.5em;
+  line-height: 1.25;
+  margin-top: 0.6em;
+  margin-bottom: 0.25em;
+}
+
+.phone-text-prose.yuriful-prose h2 {
+  font-size: 1.28em;
+  line-height: 1.3;
+  margin-top: 0.55em;
+  margin-bottom: 0.22em;
+}
+
+.phone-text-prose.yuriful-prose h3 {
+  font-size: 1.12em;
+  line-height: 1.35;
+  margin-top: 0.45em;
+  margin-bottom: 0.18em;
+}
+
+.phone-text-prose.yuriful-prose > :first-child {
+  margin-top: 0;
+}
+
+/* Undo desktop Fabric last-line trim so bottom text is never clipped in the sheet */
+.phone-text-prose.yuriful-prose > :last-child,
+.phone-text-prose.yuriful-prose > blockquote:last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.phone-text-prose.yuriful-prose blockquote {
+  margin: 0.6em 0;
+  padding-left: 0.9em;
+  border-left-color: rgba(238, 241, 246, 0.3);
+  color: var(--nc-quiet, #c3cad5);
+}
+
+.phone-text-prose.yuriful-prose code {
+  font-size: 0.9em;
+  line-height: inherit;
+  padding: 0.06em 0.28em;
+  border-radius: 4px;
+  background: rgba(238, 241, 246, 0.11);
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+
+.phone-text-prose.yuriful-prose pre {
+  margin: 0.65em 0;
+  padding: 0.7em 0.85em;
+  border-radius: 10px;
+  background: rgba(13, 16, 21, 0.72);
+  border: 1px solid rgba(238, 241, 246, 0.08);
+  font-size: 14.5px;
+  line-height: 1.48;
+  text-align: left;
+  white-space: pre;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+  max-width: 100%;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.phone-text-prose.yuriful-prose pre > code {
+  padding: 0;
+  font-size: inherit;
+  background: none;
+  overflow-wrap: normal;
+}
+
+.phone-text-prose.yuriful-prose pre.yp-raw,
+.phone-text-prose.yuriful-prose pre.yp-comment {
+  padding: 0.35em 0;
+  border: 0;
+  background: none;
+}
+
+.phone-text-prose.yuriful-prose .yp-weblink {
+  color: var(--accent-strong, #f0c36e);
+  text-decoration-color: rgba(240, 195, 110, 0.6);
+  text-underline-offset: 2px;
+}
+
+.phone-text-prose.yuriful-prose ul:not(.yp-tasks) > li::before {
+  top: 0.62em;
+}
+
+.phone-text-prose.yuriful-prose .yp-check {
+  top: 0.34em;
+  pointer-events: none;
+}
+
+.phone-text-prose.yuriful-prose .yp-nowrap {
+  white-space: normal;
+}
+
+.phone-text-prose.yuriful-prose .yp-cut {
+  display: inline;
+  width: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-card-icon-btn,
+  .phone-card-picture {
+    transition: none;
+  }
+}

@@ -1,4 +1,4 @@
-// Private HTTPS for named Macs. Serve owns the route only while this command runs.
+// Private HTTPS for named Macs, iPhones and iPads. Serve owns the route only while this command runs.
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { readFileSync, realpathSync } from 'node:fs'
@@ -28,25 +28,25 @@ export async function editorFiles() {
 }
 
 // Coalesce the page's burst of requests. If refreshing fails, deny access
-// until the next successful lookup. Pin every named Mac at startup.
+// until the next successful lookup. Pin every named device at startup.
 function peersFor(initial, select) {
   let cached, until = 0
   const addresses = state => {
-    if (!state.Self?.Online || state.Self.ID !== initial.Self.ID || state.Self.UserID !== initial.Self.UserID) return new Set()
+    if (!state.Self?.Online || state.Self.ID !== initial.Self.ID || state.Self.UserID !== initial.Self.UserID) return new Map()
     return select(Object.values(state.Peer ?? {}))
   }
   return async ip => {
     if (Date.now() >= until) {
       until = Date.now() + 5000
-      cached = status('status').then(addresses).catch(() => new Set())
+      cached = status('status').then(addresses).catch(() => new Map())
     }
-    return (await cached).has(ip)
+    return (await cached).get(ip)
   }
 }
 
 async function main([dir, ...names]) {
   if (!dir || !names.length || names.some(n => !/^[a-z0-9][a-z0-9-]{0,62}$/.test(n))) {
-    throw Error('Run npm run macs -- <folder> <mac-name> [another-mac-name]. Use the short Tailscale names.')
+    throw Error('Run npm run macs -- <folder> <device-name> [another-device-name]. Use the short Tailscale names of your Macs, iPhones and iPads.')
   }
   const folder = realpathSync(dir)
   process.env.NODE_ENV = 'production'
@@ -63,14 +63,15 @@ async function main([dir, ...names]) {
   const load = async file => (await runnerImport(fileURLToPath(new URL(file, import.meta.url)))).module
   const { findRunningVault } = await load('./local.ts')
   if (!await findRunningVault(folder)) throw Error('Start Yuriful on this folder first.')
-  const { macAccess, macEditor } = await load('./macEditor.ts')
+  const { accessLines, deviceAccess, macEditor } = await load('./macEditor.ts')
   const suffix = host.slice(host.indexOf('.'))
   const devices = names.map(name => name + suffix)
-  const select = macAccess(state.Self.UserID, devices, Object.values(state.Peer ?? {}))
-  const allows = peersFor(state, select)
+  const { roles, select } = deviceAccess(state.Self.UserID, devices, Object.values(state.Peer ?? {}))
+  const roleOf = peersFor(state, select)
   const digest = process.env.YURIFUL_MCP_TOKEN_SHA256
-  const mcp = digest ? (await load('./remoteMcp.ts')).createRemoteMcp(folder, digest) : undefined
-  const server = macEditor(folder, { host, login, allows }, await editorFiles(), mcp)
+  // Agent tools are for Macs. A link with only phones has none.
+  const mcp = digest && [...roles.values()].includes('editor') ? (await load('./remoteMcp.ts')).createRemoteMcp(folder, digest) : undefined
+  const server = macEditor(folder, { host, login, roleOf }, await editorFiles(), mcp)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const target = 'http://127.0.0.1:' + server.address().port
@@ -79,7 +80,7 @@ async function main([dir, ...names]) {
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
   try {
-    console.log('Editor for ' + names.join(', ') + ' on your Tailscale account at https://' + host + '/boards')
+    for (const line of accessLines(roles, host)) console.log(line)
     if (mcp) console.log('Private agent tools at https://' + host + '/mcp')
     const [code, signal] = await once(serve, 'exit')
     if (code && !signal) throw Error('Tailscale Serve stopped. Check the Tailscale app.')

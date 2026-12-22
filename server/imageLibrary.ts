@@ -124,6 +124,11 @@ export async function imageAction(vault: Vault, action: string, input: Record<st
     return {}
   }
   if (agent || action !== 'details') throw Error('Open Image details in Yuriful.')
+  if (input.look === true) {
+    // The phone view reads what is known and makes no file.
+    const known = readCompanion(folder, ref.name)
+    return { details: { ...known, source: known.source || source, agent: known.agent || (ref.seed ?? '') } }
+  }
   const details = await ensureCompanion(folder,ref.name,source,ref.seed)
   if (!('owner' in input)) return {details}
   if (typeof input.owner !== 'string' || input.owner.length > 2000 || typeof input.revision !== 'string') throw Error('Give a description of up to 2,000 characters.')

@@ -203,7 +203,7 @@ describe('Autosaver status machine', () => {
   it('treats a throwing getDoc as a save error rather than crashing', async () => {
     const statuses: SaveState[] = []
     const saver = new Autosaver({
-      store: { load: async () => null, pruneAssets: async () => {}, save: async () => STORED },
+      store: { save: async () => STORED },
       getDoc: () => {
         throw new Error('serialize failed')
       },

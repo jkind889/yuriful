@@ -9,6 +9,7 @@ import { browserFonts } from './browserFonts.ts'
 import { request, transactionDone } from './indexedDb.ts'
 import type { NoteApi } from './noteApi.ts'
 import type { ProposalsApi } from './proposalsClient.ts'
+import type { ProposalAcceptance } from './vaultApi.ts'
 
 /**
  * What a tab believes is stored, captured when it loaded or last saved. Every write
@@ -44,6 +45,8 @@ export interface LoadedBoard {
   agentBoard?: boolean
   /** True when the owner enabled direct agent edits on this agent-created board. */
   directEdits?: boolean
+  /** Frames whose saved picture an earlier version of the drawing code made: drawn again once the board is open. */
+  outdatedPictures?: string[]
 }
 
 /** Supplies the original bytes of an asset this session has seen, if it still has them. */
@@ -124,6 +127,11 @@ export class MissingAssetError extends Error {
   }
 }
 
+/** Rule D3 of the phone view: why a phone's save is refused while a tab holds something unsaved. Nothing was written. */
+export const BEING_EDITED = 'This board is being edited on the computer, so try again in a moment.'
+/** Rule D3: a phone's Accept of what was decided meanwhile, there or on another phone. Nothing was written. */
+export const ALREADY_DECIDED = 'This was already accepted or rejected, so nothing was saved.'
+
 /** Storage did not become available in time (another tab is holding it). Nothing was written; retry later. */
 export class StorageBusyError extends Error {
   constructor(message = 'Storage is held by another yuriful tab. Close other yuriful tabs, then Retry.') {
@@ -173,9 +181,10 @@ export interface BoardStore {
    * the token of the new revision only once the write is durable. Never writes a document
    * that would not load again: such a save rejects with `UnstorableBoardError`. `entry` is what
    * this save changed, when anything but the view did; a store that keeps entries writes it
-   * together with the board.
+   * together with the board. `accept`, for a phone's Accept: the proposal's rows this save applies, stored as one
+   * decision with it.
    */
-  save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry): Promise<RevisionToken>
+  save(doc: BoardDoc, expected: RevisionToken, bytes: AssetBytes, entry?: OpEntry, accept?: ProposalAcceptance): Promise<RevisionToken>
   /** Best-effort cleanup of asset bytes the document no longer references. Does nothing when `expected` is stale. */
   pruneAssets(keep: ReadonlySet<string>, expected: RevisionToken): Promise<void>
   /**

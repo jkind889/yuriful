@@ -95,7 +95,7 @@ it('allows Mac editors to read agent activity and save to Stash, but refuses age
   const host = 'studio.example.ts.net'
   const login = 'owner@example.org'
   const ip = '100.64.1.2'
-  const editor = macEditor(s.dir, { host, login, allows: async addr => addr === ip }, new Map())
+  const editor = macEditor(s.dir, { host, login, roleOf: async addr => addr === ip ? 'editor' : undefined }, new Map())
   try {
     editor.listen(0, '127.0.0.1')
     await once(editor, 'listening')

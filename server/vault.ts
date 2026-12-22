@@ -112,11 +112,13 @@ import { normalizeNotePath, noteKey, NoteStore } from './notes.ts'
 import type { BoardsUpdateResult, CreateNoteInput, CreateNoteResult, DeleteNoteResult, NoteListResult, ReadNoteResult, RenameNoteResult, RestoreNoteResult, SaveNoteResult } from './notes.ts'
 import { NoteWatcher } from './noteWatcher.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
-import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
+import { outdatedPictures, pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
 import type { PreviewEntry, PreviewType } from './previews.ts'
 import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.ts'
 import { DirectEditsStore } from './directEdits.ts'
 import { draftProposal, ProposalStore } from './proposals.ts'
+import type { HistoryMark } from './proposals.ts'
+import { OpenQuestions } from './requests.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 import { docOf } from './readingFolder.ts'
 import { assetContentType, detectVideoContainer, isVideoMime, normalMime, VIDEO_VAULT_MAX_BYTES, videoExtension } from './videoMedia.ts'
@@ -236,9 +238,12 @@ type Held = { kind: 'busy' }
 type OtherBoard = { kind: 'other' }
 /** A refusal of a save's kinds that an image, an action or a save can meet alike (not `other-board`, which only a list action meets). */
 type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
+/** What writing a board gives. That a tab holds it back, or that a proposal was decided, is only said by `save`, to a phone. */
+type Written = Exclude<SaveAnswer, { error: 'being-edited' | 'decided' }>
 type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRename[] }
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
-type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean }
+/** `shown`: a person's screen has drawn the board's pictures, so they are not decoded again. */
+type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean; shown?: true }
 type ConsumeProposalPass = (boardId: string, rev: string) => boolean
 export type ProposalArtifacts = (boardId: string, rev: string, writeStill: (asset: AssetMeta & { bytes: Buffer }) => Promise<ImageAnswer>) =>
   PassArtifacts | undefined | Promise<PassArtifacts | undefined>
@@ -488,6 +493,7 @@ export class Vault {
   private closed = false
   /** The proposals of the folder's boards (Slice 7, A1, A28). */
   private readonly proposalStore: ProposalStore
+  private readonly openQuestions: OpenQuestions
   private readonly directEdits: DirectEditsStore
   private readonly drafting = new Set<Proposal>()
   private readonly freshDrafts = new Map<string, { agent: string; at: number; file: string; description?: string }>()
@@ -512,7 +518,8 @@ export class Vault {
       // Yuriful's own note writes are not told back to the tabs as changes made outside (N14).
       onOwnWrite: (relPath, sha) => this.noteWatcher?.recordOwnWrite(relPath, sha),
     })
-    this.proposalStore = new ProposalStore({ folder, device, waitMs: opts.busyWaitMs ?? 2000, now: () => this.now() })
+    this.proposalStore = new ProposalStore({ folder, local, device, waitMs: opts.busyWaitMs ?? 2000, now: () => this.now(), mark: (id) => this.historyMark(id), landed: (id, rev, after) => this.landed(id, rev, after) })
+    this.openQuestions = new OpenQuestions(folder)
     this.directEdits = new DirectEditsStore(folder, device)
   }
 
@@ -560,6 +567,7 @@ export class Vault {
         const slot = vault.slot(file)
         await vault.serial(slot, async () => vault.refresh(slot)) // a held board file is settled at the first request that can read it
       }
+      await vault.proposalStore.settle() // after the histories, which say whether a board arrived
       vault.settleReadingFiles()
       return vault
     } catch (e) {
@@ -921,6 +929,7 @@ export class Vault {
   async proposals(file: string, state: 'pending' | 'all'): Promise<ProposalListAnswer> {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
+    await this.proposalStore.settle(board.id)
     const proposals = this.proposalStore.list(board.id, state)
     const ids = new Set<string>()
     const videos = new Set<string>()
@@ -1103,23 +1112,56 @@ export class Vault {
     try {
       const decided = await this.proposalStore.decide(board.id, id, entries)
       if (!decided.ok) return decided
-      const proposal = decided.value
-      // decide validated every entry. Only this decision can trigger removal, never a later unrelated edit.
-      const rows = (entries as readonly ProposalOutcomeEntry[]).map(({ n }) => proposal.items[n - 1]!)
-      if (!proposal.inbox && rows.some(row => row.kind === 'add-image' || row.kind === 'add-video')) {
-        try {
-          await this.serialAllBoards(async () => {
-            settleUploads(this.folder, this.local, rows, this.drafting, file => replay(file).lines)
-          })
-        } catch {
-          // The outcome is already saved. A busy or unreadable vault must never make Reject fail.
-        }
-      }
-      return { ok: true, proposal }
+      await this.settleDecided(decided.value, entries)
+      return { ok: true, proposal: decided.value }
     } catch (e) {
       if (e instanceof CannotWriteError) return this.cannotWrite(e)
       throw e
     }
+  }
+
+  /** The uploads of the rows just decided. The store validated every entry. Only this decision can trigger removal, never a later unrelated edit. */
+  private async settleDecided(proposal: Proposal, entries: readonly unknown[]): Promise<void> {
+    const rows = (entries as readonly ProposalOutcomeEntry[]).map(({ n }) => proposal.items[n - 1]!)
+    if (proposal.inbox || !rows.some(row => row.kind === 'add-image' || row.kind === 'add-video')) return
+    try {
+      await this.serialAllBoards(async () => {
+        settleUploads(this.folder, this.local, rows, this.drafting, file => replay(file).lines)
+      })
+    } catch {
+      // The outcome is already saved. A busy or unreadable vault must never make a decision fail.
+    }
+  }
+
+  private historyKeys(id: string): string[] {
+    return Object.keys(this.index).filter((key) => this.index[key]!.id === id)
+  }
+
+  /** Where each history of the board `id` on this computer ends now. */
+  private historyMark(id: string): HistoryMark {
+    return Object.fromEntries(this.historyKeys(id).map((key) => [key, fs.statSync(historyPathOf(this.local, key), { throwIfNoEntry: false })?.size ?? 0]))
+  }
+
+  /**
+   * Whether the board `id` was stored at `rev`: a board file holds it now, or its history here says so in an
+   * entry later than `after` (in any, without one). Null when a held file can't say.
+   */
+  private landed(id: string, rev: string, after: HistoryMark = {}): boolean | null {
+    let unread = false
+    const look = (file: string, says: (bytes: Buffer) => boolean): boolean => {
+      try {
+        const bytes = readOrNull(file)
+        return bytes !== null && says(bytes)
+      } catch {
+        unread = true
+        return false
+      }
+    }
+    /** A history shorter than it was is a new one: the old one could not be read and was put aside. */
+    const later = (bytes: Buffer, from: number) => bytes.subarray(from <= bytes.length ? from : 0).toString('utf8').split('\n')
+    if (this.historyKeys(id).some((key) => look(historyPathOf(this.local, key), (bytes) => later(bytes, after[key] ?? 0).some((line) => parseLine(line)?.rev === rev)))) return true
+    if (this.boardFiles().some((file) => look(path.join(this.boards, file), (bytes) => idInText(bytes.toString('utf8')) === id && sha256(bytes) === rev))) return true
+    return unread ? null : false
   }
 
   // ----- answers ----------------------------------------------------------------------------------
@@ -1158,11 +1200,13 @@ export class Vault {
       }
       if (!bytes) continue
       const read = readBoardFile(bytes.toString('utf8'))
+      const questions = read.ok ? this.openQuestions.count(read.meta.id) : 0
       // P11: how many of the board's proposals still wait on a decision.
       rows.push(read.ok ? {
         file, id: read.meta.id, ...(read.meta.origin && { origin: read.meta.origin }),
         ...(read.meta.origin && this.isDirectEditsEnabled(read.meta.id) && { directEdits: true }),
         title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id),
+        ...(questions > 0 && { questions }),
       } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
     }
     rows.sort((a, b) => b.changed - a.changed || byName(a.file, b.file))
@@ -1249,9 +1293,11 @@ export class Vault {
       this.putReadingRight(slot.file, cur.read) // point 4 of 4c: changed outside or not
       if (!cur.read.ok) return { state: cur.read.reason, device: this.device, detail: cur.read.detail }
       const found = findImageFiles(referencedAssetIds(cur.read.board.objects), listNames(this.assets))
-      const { meta } = cur.read
+      const { meta, board } = cur.read
+      const outdated = outdatedPictures(this.folder, meta.id, board.frames.map((f) => f.id))
       return { state: 'ok', device: this.device, file, rev: cur.rev, text: cur.text, images: [...found],
-        ...(meta.origin && this.isDirectEditsEnabled(meta.id) && { directEdits: true }) }
+        ...(meta.origin && this.isDirectEditsEnabled(meta.id) && { directEdits: true }),
+        ...(outdated.length > 0 && { outdatedPictures: outdated }) }
     })
   }
 
@@ -1566,7 +1612,7 @@ export class Vault {
   }
 
   /** The refusal when the board stored is neither `base` nor one of `mine`, else null. */
-  private mismatch(slot: Slot, cur: Current, base: string | null, mine: readonly string[]): SaveAnswer | null {
+  private mismatch(slot: Slot, cur: Current, base: string | null, mine: readonly string[]): Written | null {
     if (cur.kind === 'file' && !cur.read.ok && cur.read.reason === 'newer') return { ok: false, error: 'newer', detail: cur.read.detail }
     const rev = cur.kind === 'file' ? cur.rev : null
     if (base === rev || (rev !== null && mine.includes(rev))) return null
@@ -1626,17 +1672,17 @@ export class Vault {
   /**
    * Rule L7: `bytes`, a WebP or PNG picture of the frame `frameId`, stored as that frame's picture for the
    * board file `file` (followed by the board's id `id`, as a save is). `revision`: the board revision it
-   * was drawn from, or ''. Taken in the board's line, so it never lands between a save and the removal of
+   * was drawn from, or ''; `drawing`: the tab's `PREVIEW_DRAWING`, when it sent one. Taken in the board's line, so it never lands between a save and the removal of
    * a frame that save made: a frame not on the board as stored now is refused, and nothing is written.
    */
-  putPreview(file: string, id: unknown, frameId: string, bytes: Uint8Array, revision: string): Promise<PreviewAnswer> {
+  putPreview(file: string, id: unknown, frameId: string, bytes: Uint8Array, revision: string, drawing?: number): Promise<PreviewAnswer> {
     if (previewIdRefusal(frameId) !== null || pictureInfo(bytes) === null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'A frame picture is a WebP or PNG image for a frame id.' })
     return this.forBoard(file, id, async (slot, known): Promise<PreviewAnswer> => {
       const found = await this.previewBoard(slot, known, frameId)
       if ('refused' in found) return found.refused
       let entry: PreviewEntry | 'busy'
       try {
-        entry = await writePreview(this.folder, found.boardId, frameId, bytes, { revision, now: this.now(), owner: this.device, waitMs: this.waitMs })
+        entry = await writePreview(this.folder, found.boardId, frameId, bytes, { revision, drawing, now: this.now(), owner: this.device, waitMs: this.waitMs })
       } catch (e) {
         const refused = asCannotWrite(e, path.join(this.folder, '.yuriful'))
         if (refused instanceof CannotWriteError) return this.cannotWrite(refused)
@@ -1782,14 +1828,23 @@ export class Vault {
    * Rules 14 to 22: a save to the board file `board`, taken alone among the requests to that board.
    * `new` (B4) creates a board file named from the title, with `base: null`; when a file already holds
    * the id of the board sent (B4a, a first save whose answer was lost), it is a save to that file.
+   * `isBusy`: given for a phone's save, which is refused with nothing written while a tab is being edited.
+   * With `accept`, the board and the proposal's outcomes are one decision (`ProposalStore.accept`).
    */
-  async save(board: string, req: SaveRequest, onLinks?: LinkUpdate): Promise<SaveAnswer> {
+  async save(board: string, req: SaveRequest, onLinks?: LinkUpdate, isBusy?: () => boolean): Promise<SaveAnswer> {
     if (board !== NEW_BOARD) {
-      const answer = await this.forBoard(board, req.id, (slot, cur) => this.saveNow(slot, req, cur, 'check-links'))
-      if (!('changes' in answer)) return answer
-      // Release the single board's queue before joining all of them. The revision is checked again there.
-      return this.serialAllBoards(() => this.saveFrameRename(answer, req, onLinks))
+      let held = false
+      const guard: DirectAgent | undefined = isBusy && { blocked: () => (held ||= isBusy()), shown: true }
+      const said = (answer: SaveAnswer): SaveAnswer => (held && !answer.ok ? { ok: false, error: 'being-edited' } : answer)
+      const decided: Proposal[] = []
+      const answer = await this.forBoard(board, req.id, (slot, cur) => this.accepting(slot, cur, req, decided, () => this.saveNow(slot, req, cur, 'check-links', guard)))
+      // A frame's new name: release the single board's queue before joining all of them. The revision is checked again there.
+      const saved = !('changes' in answer) ? answer
+        : await this.serialAllBoards(() => this.accepting(answer.slot, undefined, req, decided, () => this.saveFrameRename(answer, req, onLinks, guard)))
+      if (decided[0]) await this.settleDecided(decided[0], req.accept!.outcomes)
+      return said(saved)
     }
+    if (req.accept !== undefined) return { ok: false, error: 'bad-request', detail: 'A new board has no proposals to accept.' }
     if (req.base !== null) return { ok: false, error: 'bad-request', detail: 'A new board is saved expecting no board (base: null).' }
     const first = await this.serialNew(async (): Promise<{ done: SaveAnswer } | { held: string } | { arrived: string }> => {
       const id = typeof req.text === 'string' ? idInText(req.text) : null
@@ -1811,6 +1866,33 @@ export class Vault {
     })
   }
 
+  /** `write`, a save to the board of `slot`, together with the decision `req.accept` names, if any. A proposal it decides is put in `decided`. */
+  private async accepting<T extends object>(slot: Slot, known: Current | undefined, req: SaveRequest, decided: Proposal[], write: () => Promise<T>): Promise<T | SaveAnswer> {
+    if (req.accept === undefined) return write()
+    const cur = known ?? (await this.refresh(slot))
+    if (cur.kind !== 'file' || !cur.read.ok) return write() // refused there, for what is wrong with the file
+    const { proposal, outcomes } = req.accept ?? {}
+    try {
+      const result = await this.proposalStore.accept(cur.read.meta.id, String(proposal), outcomes, req.rev, write)
+      switch (result.kind) {
+        case 'written':
+          if (result.proposal) decided.push(result.proposal)
+          return result.answer
+        case 'done':
+          return { ok: true, rev: req.rev, file: slot.file }
+        case 'busy':
+          return { ok: false, error: 'busy', file: slot.file }
+        case 'refused':
+          return { ok: false, error: 'bad-request', detail: result.detail }
+        case 'decided':
+          return { ok: false, error: 'decided' }
+      }
+    } catch (e) {
+      if (e instanceof CannotWriteError) return this.cannotWrite(e)
+      throw e
+    }
+  }
+
   /** B4a: the board file holding the board `id`, the one this computer last wrote when two do (B25), or null. */
   private fileHolding(id: string): string | null {
     const files = this.boardFiles()
@@ -1828,10 +1910,10 @@ export class Vault {
   }
 
   /** A save, to the board of `slot`, or to a new board file when `slot` is null. `known`: the board file as just read in this turn of the slot's line. */
-  private saveNow(slot: Slot, req: SaveRequest, known: Current | undefined, check: 'check-links'): Promise<SaveAnswer | FrameSave>
-  private saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void, agent?: DirectAgent): Promise<SaveAnswer>
-  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: 'check-links' | ((file: string) => void), agent?: DirectAgent): Promise<SaveAnswer | FrameSave> {
-    const bad = (detail: string): SaveAnswer => ({ ok: false, error: 'bad-request', detail })
+  private saveNow(slot: Slot, req: SaveRequest, known: Current | undefined, check: 'check-links', agent?: DirectAgent): Promise<Written | FrameSave>
+  private saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void, agent?: DirectAgent): Promise<Written>
+  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: 'check-links' | ((file: string) => void), agent?: DirectAgent): Promise<Written | FrameSave> {
+    const bad = (detail: string): Written => ({ ok: false, error: 'bad-request', detail })
     const mine = Array.isArray(req.mine) ? req.mine.filter(isRev) : []
     if ((req.base !== null && typeof req.base !== 'string') || !isRev(req.rev)) return bad('A save names the revision it expects as a SHA-256 hash.')
     if (req.text === undefined && req.ops === undefined) return bad('A save carries the board or what changed.')
@@ -1845,6 +1927,7 @@ export class Vault {
       const refused = this.mismatch(slot, cur, req.base, mine)
       if (refused) return refused
       if (cur.rev === req.rev) return { ok: true, rev: cur.rev, file: slot.file } // already there (rule 19)
+      if (agent?.blocked?.()) return Vault.GONE
     }
 
     // Rule 14a: the board the save names, by its revision, whichever way it came.
@@ -1883,7 +1966,7 @@ export class Vault {
     if (missing.length > 0) return { ok: false, error: 'missing', ids: missing }
     // A direct write has no tab to decode new images before accepting them. A header
     // can survive a partial download, leaving the board read-only on its first open.
-    if (agent && found.size) {
+    if (agent && !agent.shown && found.size) {
       const existing = referencedAssetIds(baseBoard?.objects ?? [])
       const videos = new Set(board.objects.flatMap(o => o.type === 'video' ? [o.assetId] : []))
       for (const [id, file] of found) {
@@ -2171,7 +2254,7 @@ export class Vault {
   }
 
   /** X2. A frame rename, including Undo or Redo, and its references are a single folder operation. */
-  private async saveFrameRename(plan: FrameSave, req: SaveRequest, notify?: LinkUpdate): Promise<SaveAnswer> {
+  private async saveFrameRename(plan: FrameSave, req: SaveRequest, notify?: LinkUpdate, agent?: DirectAgent): Promise<SaveAnswer> {
     const { slot, revision, source, changes } = plan
     const current = await this.refresh(slot)
     if (current.kind === 'busy') return { ok: false, error: 'busy', file: slot.file }
@@ -2184,7 +2267,7 @@ export class Vault {
     let updatedBoards: string[] = []
     const result = await this.notes.withFrameLinks(changes, async () => {
       const boards = await this.rewriteBoards(changes, { slot, save: async () => {
-        saved = await this.saveNow(slot, req, current)
+        saved = await this.saveNow(slot, req, current, undefined, agent)
         return saved
       } })
       if (!boards.ok) return boards.refusal

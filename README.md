@@ -43,7 +43,7 @@ There are two ways to start Yuriful:
 | `npm run test:all`   | Full unit and Chromium suites, including the board-order variants |
 | `npm run test:smoke` | Focused Chromium checks for renaming, saving, frame dragging, captions and proposals |
 | `npm run test:e2e`  | Playwright real-browser regression tests |
-| `npm run test:e2e:install` | One-time: download Playwright's Chromium |
+| `npm run test:e2e:install` | One-time: download Playwright's Chromium and WebKit |
 
 ## What it does
 
@@ -62,7 +62,7 @@ There are two ways to start Yuriful:
 - Autosave to a folder on your computer (`npm run vault -- <folder>`) or to this browser's IndexedDB (`npm run dev`), including the original pictures and videos. The header always says what the save state really is, including failures.
 - Fail-closed loading: nothing is editable or saved until the stored board has loaded. If it cannot be fully restored (an image fails to decode, the document is unreadable, or storage is unavailable) the board opens **read-only** with a visible reason, pan/zoom still work, and the stored document and image bytes are never rewritten or deleted.
 
-Out of scope for now: published projects, guest viewing, mobile and touch, auth, any remote backend, frames inside frames, clipping content to a frame, rotating a frame, watching board files for live external edits (notes under `notes/` are watched live), and removing unused image files.
+Out of scope for now: published projects, guest viewing, editing on a phone or by touch, auth, any remote backend, frames inside frames, clipping content to a frame, rotating a frame, watching board files for live external edits (notes under `notes/` are watched live), and removing unused image files.
 
 ## Video cards
 
@@ -376,7 +376,7 @@ Start Yuriful on a folder with `npm run vault -- <folder>` and open the address 
 - **Pasted images with no name of their own** (screenshots or "Copy image" from a browser, which arrive as `image.png`) are named after where they land, in lower case with hyphens: the board title, then the frame name if they landed in a frame, then the id (cut at 60 characters before the id). For example, a screenshot pasted onto `"Moodboard"` outside any frame becomes `moodboard-0d4e6a1221a6e4d00d4e6a1221a6e4d0.png`; pasted into the frame `"Hero"` on `"Moodboard"`, `moodboard-hero-51c09e7ff7e90c1551c09e7ff7e90c15.png`; pasted into `"Type & colour"` on `"Album review: Blonde"`, `album-review-blonde-type-colour-9c44e0b33b0e44c99c44e0b33b0e44c9.png`. The name is chosen once when you paste and does not change if you rename the board or frame or move the image later.
 - **`.yuriful/`** — per-computer state and save history under `.yuriful/local/<device>/`, plus a `.gitignore` so Git ignores it. Do not edit files inside `.yuriful/`; nothing there is needed to open the folder on another computer.
 - **`.yuriful/proposals/<board id>/`** — each proposal an agent made for the board, one file each, with what you decided about every change. It travels with the folder, so a proposal waits on whichever computer you open the board next.
-- **`.yuriful/previews/<board id>/`** — a picture of each frame, as last drawn by an open tab, and an `index.json` saying when each was drawn and from which saved state of the board. A tab draws them quietly after a save, only for frames whose contents changed, so an agent can see a frame while no tab is open. Deleting a frame or a board deletes its pictures.
+- **`.yuriful/previews/<board id>/`** — a picture of each frame, as last drawn by an open tab, and an `index.json` saying when each was drawn and from which saved state of the board. A tab draws them quietly after a save, only for frames whose contents changed, so an agent can see a frame while Yuriful is not running. When an update corrects how pictures are drawn, opening a board draws its older ones again. Deleting a frame or a board deletes its pictures.
 - **`notes/`** — notes, one plain `.md` file each, in folders if you like. Yuriful creates the folder with the first note. See Notes below.
 
 What happens if you touch files in the folder:
@@ -444,7 +444,7 @@ Opening another board is an ordinary page load, and a tab holds one board for as
 - **A folder Yuriful cannot write to:** if the folder does not let Yuriful write (a memory stick switched to read-only, or the folder's permissions) or the disk is full, the header shows `"Couldn’t save"` with what is wrong and **Retry**: `"Yuriful isn’t allowed to write to <folder>/boards. Check the folder’s permissions, then Retry."`, `"The disk holding <folder> is full. Free some space, then Retry."`, or for any other failure to write `"Yuriful couldn’t write to <folder>/boards (<code>)."` The board stays editable and your edits stay in the tab. Yuriful does not try again by itself: it tries when you press **Retry**, when you next edit the board, or when you switch away from the tab, and leaving the tab brings the leave warning. Started on a folder it cannot write to, Yuriful prints one such line, naming the folder's full path, and starts nothing.
 - **Two tabs on one board:** both can open; a tab whose board was changed by another tab since it loaded or last saved refuses to overwrite it, goes read-only with Reload and shows `"This board was changed in another tab, so this tab stopped saving. Reload to continue from the saved board; changes made here since its last save are not saved."`
 - **A tab left open while Yuriful runs on another folder:** each tab saves only into the folder it opened. If you stop Yuriful and start it on another folder at the same address, an open tab from the first folder never writes into the second: it shows `"Can’t reach Yuriful"` with detail `"Yuriful is running on <other folder> now. This tab’s changes will save when it runs on <this folder> again."`, keeps your edits, and saves by itself without a reload once Yuriful runs on its own folder again.
-- **Closing the tab:** closing within the half second before a save shows the browser's leave warning. As the page hides or closes, Yuriful sends a small closing save straight away (just what changed, up to 60,000 bytes, without waiting for a save already on its way) marked for the browser to deliver after the tab has gone. If you stay on the page (or switch tabs), the tab remembers its own closing save and never goes read-only over it. An image added in that last half second is too large for the closing save; the leave warning is its protection.
+- **Closing the tab:** closing within the half second before a save shows the browser's leave warning. So does closing while a note's file doesn't hold the words on its card yet, even when the board says it is saved and for as long as another program keeps the file from being written. As the page hides or closes, Yuriful sends a small closing save straight away (just what changed, up to 60,000 bytes, without waiting for a save already on its way) marked for the browser to deliver after the tab has gone. If you stay on the page (or switch tabs), the tab remembers its own closing save and never goes read-only over it. An image added in that last half second is too large for the closing save; the leave warning is its protection.
 - **A title, frame name or font size typed and not confirmed:** closing, reloading or switching to another browser tab settles a focused board title, frame name or font size field before the page checks whether anything is unsaved, just as clicking elsewhere does. A half-typed title brings the leave warning and is included in the closing save; if you stay, it is applied once and the field loses focus. This also holds in browser storage (`npm run dev`). A canvas text being edited is left as it is.
 
 ### The first copy
@@ -528,7 +528,7 @@ npm run --silent yuriful -- "D:\Yuriful" picture selection --width 512 --out sel
 
 - **`live`** (the tool `live_context`) names the board open in the tab you used last, then lists what is selected and what is in view, each with its label code and anchor. Yuriful not running, or no tab open on a board, gets one sentence saying so; it never guesses.
 - **`picture <target>`** (the tool `read_picture`) draws a picture of the board: `viewport` for what you see, `selection`, a frame by its name, label code or id, `board` for the whole board, or several cards and frames as label codes or ids separated by commas. When a Yuriful tab has that board open, the open tab draws it; when Yuriful is running with no tab open on that board, the server's hidden browser draws it fresh from disk (only `viewport` and `selection` still need an open tab). Label codes are drawn on it by default, with a list of what each one is; `--no-labels` (`labels: false`) leaves them off. It is 1024 pixels wide unless `--width` asks for 256 to 2048. `--board` picks a board other than the one in the tab you used last. The command writes the picture to `--out`, or to a file in the system's temporary folder, and prints its name.
-- With no tab open on the board, a picture of a frame comes from `.yuriful/previews/`: it says when it was drawn and whether the board has changed since, and has no labels on it. A view or a selection needs an open tab.
+- With no tab open on the board, Yuriful draws a picture of a frame from the saved board. While Yuriful is not running, the picture comes from `.yuriful/previews/`: it says when it was drawn, whether the board has changed since and whether an earlier version drew it, and has no labels on it. A view or a selection needs an open tab.
 - While an agent's tools are running on the folder, every open tab says so in the header: `"Codex connected"`, or `"2 agents connected"` with their names when you point at it. The dot by it flashes for a second each time an agent reads what you are looking at or takes a picture. It never takes the focus or stops what you are doing. The command line does not show there.
 - Neither writes to the folder, and neither is seen while Yuriful runs with `npm run dev`.
 
@@ -539,7 +539,7 @@ What this does not do yet:
 - On Windows, started through npm, a double quote inside a name is lost. A board or frame whose name holds one is asked for by its file name or its id.
 - A frame whose name starts with `^` cannot be asked for by its name, only by its id.
 - A code block of many thousands of lines made mostly of backticks stops `read` for that board.
-- **Live reading and pictures:** the selection and view come from the tab, but the words listed for each item are those last saved, so an edit not yet saved shows its old words and a card not yet saved is listed as `not saved yet`. A picture of a frame from `.yuriful/previews/` is only as fresh as the last time a tab drew it, and a board saved before this build has none until one of its frames next changes in an open tab. Two tabs on one board: the one you clicked or scrolled in last answers.
+- **Live reading and pictures:** the selection and view come from the tab, but the words listed for each item are those last saved, so an edit not yet saved shows its old words and a card not yet saved is listed as `not saved yet`. A picture of a frame from `.yuriful/previews/` is only as fresh as the last time a tab drew it, and a board saved before this build has none until one of its frames next changes in an open tab. It can also show a note's old words when the note's file was changed elsewhere or was slow to load, and with a board open on two computers a late picture from one can replace a newer one from the other. Both last until the frame next changes, and neither touches the board or the note. Two tabs on one board: the one you clicked or scrolled in last answers.
 
 ### An agent can answer with a board
 
@@ -640,7 +640,7 @@ In a separate terminal on the main computer, give the running folder and the Mac
 npm run macs -- "D:\Yuriful" studio-mac
 ```
 
-Open the printed **/boards** link on that Mac. The editor uses private Tailscale Serve on HTTPS port 443. Only the named Macs on your account can open it. To allow another Mac, stop this command with Ctrl+C and restart it with both names separated by a space. Restart it too if you rename or re-register a Mac. [Phone capture](#save-from-your-phone) runs separately on port 8443.
+Open the printed **/boards** link on that Mac. The editor uses private Tailscale Serve on HTTPS port 443. Only the devices you name on your account can open it. To allow another Mac, stop this command with Ctrl+C and restart it with both names separated by a space. Restart it too if you rename or re-register a Mac. [Phone capture](#save-from-your-phone) runs separately on port 8443.
 
 Changes save to the same boards, notes and history on the main computer. Keep it awake and connected. Finish saving on one computer before editing the same board on another. If the connection drops, leave the tab open until saving resumes. There is no offline copy on the Mac.
 
@@ -655,6 +655,22 @@ An agent can see the active tab's selection, read boards, make proposals and use
 - Ask the agent to save a Mac image to Stash with `capture`. Give `image` as an absolute Mac path. For a video up to 100 MB, give its absolute path as `video` instead.
 - To add a picture or video to an existing board, give its absolute Mac path as `file` in an `add-image` or `add-video` change. Send the same changes to `preview_proposal` and then `propose_changes` or `follow_up`. Each Mac video can be up to 100 MB.
 - For `preview_board` and `create_board`, give `images` as a list of absolute Mac paths. Write `![First study](mac-1)` on its own line in the outline, then `![Second study](mac-2)` for the second picture. A path written only in Markdown never triggers a Mac file read. Public image URLs still work.
+
+### Open boards on an iPhone
+
+The same command opens your boards on an iPhone or iPad, to look and to decide. Sign in to Tailscale on it with the same account, and add its short Tailscale name beside your Macs. For an iPhone called `my-iphone`, run
+
+```sh
+npm run macs -- "D:\Yuriful" studio-mac my-iphone
+```
+
+You can also name only phones. The command prints which devices get the editor and which get the phone view. Open the printed **/boards** link on the iPhone with Tailscale connected.
+
+On the phone you can look around a board, its pictures, videos and notes, accept or reject an agent's proposals, and answer its questions by tapping a choice. A proposal that changes the words of a note, or deletes the board’s last card for one, can only be accepted on a computer. Accepted changes save to the same board on the main computer. A tab open there shows them at once, and its Undo takes them back. While you are in the middle of an edit there, the phone asks you to try again in a moment. You cannot edit, rename, make or delete boards, change notes, add pictures or open Stash there. An iPhone or iPad never gets the full editor.
+
+Yuriful and this command must both be running on the main computer, and the computer must stay awake. To add a phone later, stop the command with Ctrl+C and restart it with every name. To save something from your phone, use [phone capture](#save-from-your-phone), which is a separate command and address that only adds to Stash.
+
+An accepted change can be undone only in a computer tab that already had that board open. If a board file is replaced or damaged outside Yuriful while the phone shows it, reload the page to see that. After you remove a phone from Tailscale, restart the command, so a page still open on it hears nothing more.
 
 ### Find pictures by description or resemblance
 
@@ -950,7 +966,7 @@ When started with `npm run dev` (without a folder), everything is stored in this
 ## Testing
 
 ```sh
-npm run test:e2e:install   # once, to download Chromium
+npm run test:e2e:install   # once, to download Chromium and WebKit
 npm run lint && npm run typecheck && npm run build
 npm run test:all           # runs npm test and npm run test:e2e
 ```

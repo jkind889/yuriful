@@ -30,7 +30,7 @@ import type { LiveContextAnswer, LiveLegendEntry, LivePictureAnswer, LivePicture
 import { AGENT_HEADER, LIVE_PATH, PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { listNames, readWaiting } from './files.ts'
 import { findRunningVault } from './local.ts'
-import { readPreview } from './previews.ts'
+import { isOutdated, readPreview } from './previews.ts'
 import { NO_BROWSER, previewUnavailable, type PreviewRenderer } from './previewBrowser.ts'
 import { Refusal, checkFolder, docOf, missingNotesOf, noteContentsOf } from './readingFolder.ts'
 
@@ -258,6 +258,7 @@ async function savedPicture(folder: string, ask: PictureAsk, board: DiskBoard | 
   const since = entry.revision === '' ? 'Whether the board has changed since is not known.' : entry.revision === board.revision ? 'The board has not changed since.' : 'The board has changed since it was drawn.'
   const text = [
     `Saved picture of ${name} on ${title} (\`${board.file}\`), ${entry.width} × ${entry.height} pixels, drawn ${new Date(entry.updatedAt).toISOString()} (${ageWords(Date.now() - entry.updatedAt)}). ${since}`,
+    ...(isOutdated(entry) ? ['', 'An earlier version of Yuriful drew it, so its text may be the wrong size or cut off. Start Yuriful to get a new one.'] : []),
     '',
     `${why} This is the picture saved with the board${ask.labels ? '; saved pictures have no labels drawn on them' : ''}.`,
   ]

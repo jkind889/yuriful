@@ -157,9 +157,14 @@ export class PendingProposals {
     this.disposed = true
   }
 
+  /** T35: a decision of this tab that Yuriful has not taken yet is kept here. */
+  unsent(): boolean {
+    return [...this.kept.values()].some((kept) => [...kept.values()].some((k) => !k.dropped))
+  }
+
   /** T30: the live link said a board's proposals changed; asks when it is this board's. */
   changedFor(boardFile: string) {
-    if (boardFile === this.host.boardFile()) this.ask()
+    if (boardFile === this.host.boardFile()) void this.ask()
   }
 
   /** A note file changed, was deleted or was renamed on disk; drop any cached or in-flight copy and re-read it. */
@@ -175,8 +180,8 @@ export class PendingProposals {
     }
   }
 
-  /** T30: asks for the board's proposals; the last asked wins, and a failure keeps what the tab had. */
-  ask() {
+  /** T30: asks for the board's proposals; the last asked wins, and a failure keeps what the tab had. Resolves once answered. */
+  async ask(): Promise<void> {
     const file = this.host.boardFile()
     if (this.disposed || file === null || !this.host.ready()) return
     const seq = ++this.asked
@@ -186,7 +191,7 @@ export class PendingProposals {
     } catch {
       return
     }
-    answer.then(
+    await answer.then(
       (a) => {
         if (this.disposed || seq <= this.answered || file !== this.host.boardFile() || !a.ok || !Array.isArray(a.proposals)) return
         this.answered = seq
@@ -648,6 +653,23 @@ export class PendingProposals {
     if (file !== null) this.send(file, id)
   }
 
+  /** D3 of the phone view: Yuriful took `entries` of `id` with the board that applies them. They leave at once, and nothing is sent. */
+  taken(id: string, entries: readonly ProposalOutcomeEntry[]) {
+    const byN = new Map(entries.map((e) => [e.n, e]))
+    this.served = this.served.map((p) => (p.id !== id ? p : {
+      ...p,
+      items: p.items.map((item) => {
+        const e = byN.get(item.n)
+        return e && !item.outcome ? { ...item, outcome: { state: e.state, at: 0, ...(e.made !== undefined && { made: e.made }) } } : item
+      }),
+    }))
+    this.answered = this.asked // a list asked for before this may still show them waiting
+    this.version++
+    this.reworkShown(id, entries.map((e) => e.n))
+    this.refresh()
+    void this.ask()
+  }
+
   /** Sends what is kept of `id` and not on its way already. */
   private send(file: string, id: string) {
     const kept = this.kept.get(id)
@@ -667,13 +689,13 @@ export class PendingProposals {
         if (this.disposed) return
         if (a.ok) {
           for (const k of batch) if (kept.get(k.entry.n) === k) kept.delete(k.entry.n)
-          this.ask() // T30: after each decision of its own is answered
+          void this.ask() // T30: after each decision of its own is answered
         } else if (a.error === 'busy' || a.error === 'cannot-write') {
           /* T35: kept, and sent again at the next ask */
         } else {
           // T35: Yuriful will not take these (decided elsewhere, or the proposal is gone): what it lists shows.
           for (const k of batch) k.dropped = true
-          this.ask()
+          void this.ask()
         }
       },
       () => {

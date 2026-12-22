@@ -5,7 +5,9 @@ import type { AddressInfo } from 'node:net'
 import { WebSocket } from 'ws'
 import { expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { inlineScriptSources, macAccess, macEditor } from './macEditor.ts'
+import { deviceAccess, inlineScriptSources, macEditor } from './macEditor.ts'
+import { readPreviewIndex } from './previews.ts'
+import { PREVIEW_DRAWING, PREVIEW_DRAWING_HEADER } from '../src/persistence/vaultApi.ts'
 import { sendHttp, startProposalServer } from './proposals.testkit.ts'
 import { wholeSave } from './testing.ts'
 
@@ -20,20 +22,21 @@ it('pins each named Mac to its device ID at startup', () => {
   const first = { DNSName: 'first.example.ts.net.', ID: 'a', UserID: 7, OS: 'macOS', TailscaleIPs: [ip, 'fd7a::1'] }
   const second = { ...first, DNSName: 'second.example.ts.net.', ID: 'b', TailscaleIPs: ['100.64.1.3'] }
   const names = ['first.example.ts.net', 'second.example.ts.net']
-  expect(() => macAccess(7, names, [first])).toThrow('second')
-  const select = macAccess(7, names, [first, second])
-  expect(macAccess(7, names.slice(0, 1), [first, second])([first, second])).toEqual(new Set(first.TailscaleIPs))
+  const editors = (ips: string[]) => new Map(ips.map(addr => [addr, 'editor']))
+  expect(() => deviceAccess(7, names, [first])).toThrow('second')
+  const { select } = deviceAccess(7, names, [first, second])
+  expect(deviceAccess(7, names.slice(0, 1), [first, second]).select([first, second])).toEqual(editors(first.TailscaleIPs))
   expect(select([]).size).toBe(0)
-  expect(select([first])).toEqual(new Set(first.TailscaleIPs))
+  expect(select([first])).toEqual(editors(first.TailscaleIPs))
   expect(select([first, second]).size).toBe(3)
   for (const change of [{ UserID: 8 }, { ID: 'c' }, { DNSName: 'third.example.ts.net.' }, { OS: 'iOS' }, { Expired: true }, { ShareeNode: true }]) {
     expect(select([{ ...first, ...change }]).size).toBe(0)
   }
-  expect(select([second])).toEqual(new Set(second.TailscaleIPs))
+  expect(select([second])).toEqual(editors(second.TailscaleIPs))
 })
 
 async function start(folder: string, served = files) {
-  const server = macEditor(folder, { host, login, allows: async addr => addr === ip }, served)
+  const server = macEditor(folder, { host, login, roleOf: async addr => addr === ip ? 'editor' : undefined }, served)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const port = (server.address() as AddressInfo).port
@@ -87,6 +90,16 @@ it('saves through the existing vault, keeps stale-write checks and only connects
     const save = JSON.stringify(wholeSave({ ...vault.boardDoc, title: 'Posters' }, vault.boardRev, 'naky', vault.boardId))
     const post = (key: string) => sendHttp(editor.port, 'POST', board + '/save', { ...headers, 'x-yuriful-vault': key }, save)
     expect((await post('other')).status).toBe(409)
+    // A Mac's frame picture keeps the number of the drawing code that made it, or it would be drawn again at every opening.
+    const picture = Buffer.alloc(45)
+    picture.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    picture.write('IHDR', 12, 'latin1')
+    picture.writeUInt32BE(8, 16)
+    picture.writeUInt32BE(8, 20)
+    const frame = vault.boardDoc.frames[0]!.id
+    const kept = await sendHttp(editor.port, 'PUT', `${board}/previews/${frame}?id=${vault.boardId}`, { ...headers, 'content-type': 'image/png', [PREVIEW_DRAWING_HEADER]: String(PREVIEW_DRAWING) }, picture)
+    expect(kept.status, kept.text).toBe(200)
+    expect(readPreviewIndex(vault.dir, vault.boardId)[frame]?.drawing).toBe(PREVIEW_DRAWING)
     const ws = (role: string, overrides = {}) => new WebSocket('ws://127.0.0.1:' + editor.port + '/api/live?role=' + role + '&vault=' + vault.key + '&board=' + encodeURIComponent(vault.boardFile), { headers: { ...identity, origin, ...overrides } })
     for (const attempt of [() => ws('agent'), () => ws('tab', { origin: 'https://other.test' }), () => ws('tab', { 'x-forwarded-for': '100.64.1.3' })]) {
       const denied = attempt()

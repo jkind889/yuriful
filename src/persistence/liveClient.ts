@@ -21,6 +21,7 @@ import { LIVE_PATH } from './vaultApi.ts'
 /** What the tab shows, from the editor (`Editor.liveView`). */
 export interface LiveView {
   busy?: boolean
+  readOnly?: boolean
   selectedIds: string[]
   visibleIds: string[]
   viewport: Viewport
@@ -155,6 +156,11 @@ export interface LiveTab {
   onNote?(message: LiveNoteMessage): void
   onBoard?(message: LiveBoardMessage): void
   /**
+   * The link is back after a break: what changed meanwhile was not told, so the tab looks for it. False when it
+   * could not find out: it is asked again, after the link's own waits, for as long as this link holds.
+   */
+  onBack?(): void | Promise<boolean>
+  /**
    * A board's proposals changed (Slice 7, A29, T30): told for `{ type: 'proposals', boardFile }` whatever
    * board it names, and once each time the link comes back after a break, with the open board's file.
    */
@@ -241,6 +247,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
   let wait: number = RETRY_MS.first
   let retry: ReturnType<typeof setTimeout> | null = null
   let throttle: ReturnType<typeof setTimeout> | null = null
+  let lookAgain: ReturnType<typeof setTimeout> | null = null
   /** What was last sent, without its time, and the fields that bypass the view throttle. */
   let sent = ''
   let sentImmediate = ''
@@ -312,6 +319,13 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
     else if (m.type === 'proposals' && typeof m.boardFile === 'string' && m.boardFile !== '') opts.tab.onProposals?.(m.boardFile)
   }
 
+  /** Has the tab look for what it missed while the link was down, until it has found out or `ws` is gone. */
+  const lookBack = async (ws: WebSocket, wait: number = RETRY_MS.first) => {
+    const found = await opts.tab.onBack?.()
+    if (found !== false || closed || socket !== ws) return
+    lookAgain = setTimeout(() => void lookBack(ws, Math.min(wait * 2, RETRY_MS.most)), wait)
+  }
+
   const connect = () => {
     retry = null
     if (closed || socket) return
@@ -334,6 +348,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
       // while the link was down was missed, so the tab asks for its board's proposals again.
       if (broken) {
         broken = false
+        void lookBack(ws)
         opts.tab.onAgentInbox?.()
         const file = opts.tab.board()?.file
         if (file !== undefined) {
@@ -349,6 +364,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
       socket = null
       if (throttle) clearTimeout(throttle)
       throttle = null
+      if (lookAgain) clearTimeout(lookAgain)
       // The server has gone: so, for this tab, have its agents.
       if (agents.get().agents.length > 0) agents.set({ agents: [] })
       again()
@@ -378,6 +394,7 @@ export function startLiveLink(opts: LiveLinkOptions): { agents: LiveAgents; clos
       agents.dispose()
       if (retry) clearTimeout(retry)
       if (throttle) clearTimeout(throttle)
+      if (lookAgain) clearTimeout(lookAgain)
       const ws = socket
       socket = null
       ws?.close()

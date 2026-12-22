@@ -318,6 +318,10 @@ export class Canvas {
   getScenePoint(e?: { clientX?: number; clientY?: number }) {
     return new Point(e?.clientX ?? 0, e?.clientY ?? 0)
   }
+  /** Like Fabric: its own mouse and touch listeners go. */
+  removeListeners() {
+    this.calls.push('removeListeners')
+  }
   async dispose() {
     return true
   }

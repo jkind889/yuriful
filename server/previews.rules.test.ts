@@ -15,7 +15,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { BoardState } from '../src/model/ops.ts'
 import type { FrameRecord } from '../src/model/types.ts'
-import { NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, PREVIEW_UPLOAD_LIMIT, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
+import { NEW_BOARD, PREVIEW_DRAWING, PREVIEW_DRAWING_HEADER, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, PREVIEW_UPLOAD_LIMIT, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import type { SaveAnswer } from '../src/persistence/vaultApi.ts'
 import { HttpBoardStore } from '../src/persistence/httpBoardStore.ts'
 import { createViewStore } from '../src/persistence/viewStore.ts'
@@ -334,6 +334,37 @@ describe('L7: pictures of removed frames and deleted boards are cleaned up', () 
   })
 })
 
+describe('pictures an earlier version of the drawing code made', () => {
+  it('loading a board names them, and only them, until each is replaced; it writes nothing', async () => {
+    const b = await save(boardWith([frame('old'), frame('older'), frame('new'), frame('none')]), null)
+    const outdated = async () => {
+      const answer = await vault.load(b.file)
+      return answer.state === 'ok' ? answer.outdatedPictures : answer.state
+    }
+    expect(await outdated()).toBeUndefined()
+    await put(b.file, 'old', png(10, 10), { 'Content-Type': 'image/png' })
+    await put(b.file, 'older', webp(10, 10), { [PREVIEW_DRAWING_HEADER]: String(PREVIEW_DRAWING - 1) })
+    await put(b.file, 'new', webp(10, 10), { [PREVIEW_DRAWING_HEADER]: String(PREVIEW_DRAWING) })
+    const before = snapshot(dir)
+    expect(await outdated()).toEqual(['old', 'older'])
+    expect(snapshot(dir)).toEqual(before)
+
+    await put(b.file, 'old', webp(10, 10), { [PREVIEW_DRAWING_HEADER]: String(PREVIEW_DRAWING) })
+    expect(await outdated()).toEqual(['older'])
+    // A tab still running an earlier build puts an old picture back: outdated again.
+    await put(b.file, 'new', webp(10, 10))
+    expect(await outdated()).toEqual(['older', 'new'])
+  })
+
+  it('a number that is not one is taken as none', async () => {
+    const b = await save(boardWith([frame('frame-a')]), null)
+    for (const bad of ['two', '-1', '0', '2.5']) {
+      expect((await put(b.file, 'frame-a', webp(10, 10), { [PREVIEW_DRAWING_HEADER]: bad })).status).toBe(200)
+      expect(readPreviewIndex(dir, BOARD_ID)['frame-a'], bad).not.toHaveProperty('drawing')
+    }
+  })
+})
+
 describe('L7: the offline readers write nothing', () => {
   it('reads index and picture straight from disk, without a running vault, leaving the folder as it was', async () => {
     const b = await save(boardWith([frame('frame-a')]), null)
@@ -385,7 +416,7 @@ describe('L7: the tab’s store sends a frame picture to the route', () => {
     const store = new HttpBoardStore({ baseUrl: `http://127.0.0.1:${port}`, token: vault.token, board: b.file, views: createViewStore(() => undefined) })
     expect(await store.load()).not.toBeNull()
     await store.saveFramePreview('frame-a', new Blob([new Uint8Array(webp(320, 160))], { type: 'image/webp' }), b.rev)
-    expect(readPreview(dir, BOARD_ID, 'frame-a')?.entry).toEqual({ file: 'frame-a.webp', updatedAt: NOW, revision: b.rev, width: 320, height: 160 })
+    expect(readPreview(dir, BOARD_ID, 'frame-a')?.entry).toEqual({ file: 'frame-a.webp', updatedAt: NOW, revision: b.rev, width: 320, height: 160, drawing: PREVIEW_DRAWING })
     await expect(store.saveFramePreview('frame-gone', new Blob([new Uint8Array(webp(10, 10))], { type: 'image/webp' }), b.rev)).rejects.toThrow(/404/)
   })
 })

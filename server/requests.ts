@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { newId } from '../src/model/id.ts'
-import { boundsOfTargets } from '../src/model/requests.ts'
+import { boundsOfTargets, isOpenQuestion } from '../src/model/requests.ts'
 import type { AgentAction, CardAction, RequestCard, RequestTarget } from '../src/model/requests.ts'
 import { boxOf } from '../src/model/sizes.ts'
 import type { BoardDoc } from '../src/model/types.ts'
@@ -56,6 +56,35 @@ const requestsDir = (folder: string, boardId: string) => path.join(folder, '.yur
 export function readBoardRequests(folder: string, boardId: string): RequestCard[] {
   try { return list(requestsDir(folder, boardId)) }
   catch { return [] }
+}
+
+/**
+ * How many questions of a board wait for an answer. The boards list asks this of every board, and answered cards
+ * stay on disk, so a card is read once and again only when its file is another one.
+ */
+export class OpenQuestions {
+  private readonly boards = new Map<string, Map<string, { file: string; open: boolean }>>()
+
+  constructor(private readonly folder: string) {}
+
+  count(boardId: string): number {
+    const known = this.boards.get(boardId)
+    const cards = new Map<string, { file: string; open: boolean }>()
+    try {
+      const dir = requestsDir(this.folder, boardId)
+      for (const name of listNames(dir)) {
+        if (!name.endsWith('.json')) continue
+        try {
+          const { ino, size, mtimeMs, ctimeMs } = fs.statSync(path.join(dir, name))
+          const file = [ino, size, mtimeMs, ctimeMs].join()
+          const was = known?.get(name)
+          cards.set(name, was?.file === file ? was : { file, open: isOpenQuestion(readCard(dir, name)) })
+        } catch { /* Damaged or held just now. Tried again the next time. */ }
+      }
+    } catch { /* As `readBoardRequests`: nothing is known of this board. */ }
+    this.boards.set(boardId, cards)
+    return [...cards.values()].filter(card => card.open).length
+  }
 }
 
 // After the vault has checked the board id, the entire read/decide/replace runs in one
