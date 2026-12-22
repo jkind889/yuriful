@@ -1263,6 +1263,46 @@ test.describe('D: what waits', () => {
     )
   })
 
+  test('saves the words typed into a note that came back before the answer that it was missing', async ({ browser }) => {
+    const board = harbour()
+    board.objects.push(card('nt-tide', 'N1', 'Low water', 1500, 1300, { noteFile: NOTE }))
+    await onPhone(
+      browser,
+      async ({ vault }) => {
+        const file = path.join(vault.folder, 'notes', NOTE)
+        await onLinkedComputer(browser, vault, async (tab, link) => {
+          const read = hold()
+          const told: string[] = []
+          tab.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => void told.push(String(payload))))
+          await link.cut()
+          fs.renameSync(file, `${file}.parked`)
+          await tab.waitForTimeout(1100) // the folder's watcher has seen it go, and told nobody here
+          await tab.route('**/api/notes/**', async (route) => {
+            if (route.request().method() !== 'GET') return route.continue()
+            const response = await route.fetch()
+            expect(((await response.json()) as { error?: string }).error).toBe('not-found')
+            await read.wait()
+            await route.fulfill({ response })
+          })
+          link.mend()
+          await read.held
+          fs.renameSync(`${file}.parked`, file)
+          await expect.poll(() => told.some((m) => m.includes('note-changed') && m.includes('Low water'))).toBe(true)
+          await tab.mouse.dblclick(...centre(await box(tab, 'nt-tide')))
+          await expect(tab.locator('.ProseMirror-focused')).toBeVisible()
+          await tab.keyboard.press('Control+End')
+          await tab.keyboard.type(' at noon')
+          read.release() // before the typing is saved
+          await expect.poll(() => fs.readFileSync(file, 'utf8')).toBe('Low water at noon\n')
+          await tab.keyboard.press('Escape')
+          await expect(tab.locator('.note-badge[data-kind="missing"]')).toHaveCount(0)
+          await expect(item(tab, 'nt-tide')).toContainText('Low water at noon')
+        })
+      },
+      { board, notes: { [NOTE]: 'Low water\n' }, link: true, open: false },
+    )
+  })
+
   test('can’t be accepted again on the computer while another program holds the proposal’s file', async ({ browser }) => {
     test.skip(process.platform !== 'win32', 'Only Windows refuses to replace a file another program reads.')
     test.setTimeout(90_000)

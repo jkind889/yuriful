@@ -331,15 +331,41 @@ describe('what still has to reach a file (rule D3 of the phone view)', () => {
     card.blocks = [para('Two')]
     changeCards()
     await vi.advanceTimersByTimeAsync(7000)
-    expect([sync.saving, sync.hasLocalChanges()]).toEqual([true, true])
+    expect([sync.saving, sync.hasLocalChanges(), sync.unwritten]).toEqual([true, true, true])
     await vi.advanceTimersByTimeAsync(4000)
     expect([seen.at(-1), sync.saving, sync.hasLocalChanges()]).toEqual([false, false, false])
+    expect(sync.unwritten).toBe(true) // leaving still asks
     // A newer board taken now keeps the words on the card.
     expect(sync.currentWords(rec('a', 'N.md', [para('One')])).text).toBe('Two')
     expect(host.notices).toHaveLength(1)
     files.api.save = save
     await settle()
     expect(files.files.get('N.md')!.content).toBe('Two\n')
+    expect(sync.unwritten).toBe(false)
+  })
+
+  it('has words to lose after failures until an Undo has settled, and again once new ones are typed; none for a missing note', async () => {
+    files.put('N.md', 'One\n')
+    const card = cardOf('a', 'N.md')
+    sync.opened()
+    await settle()
+    expect(sync.unwritten).toBe(false)
+    files.api.save = async () => ({ ok: false, error: 'busy', path: 'N.md' })
+    const show = async (words: string) => {
+      card.blocks = [para(words)]
+      changeCards()
+      await vi.advanceTimersByTimeAsync(10)
+    }
+    await show('Two')
+    await vi.advanceTimersByTimeAsync(11_000)
+    await show('One')
+    await settle()
+    expect(sync.unwritten).toBe(false)
+    await show('Three')
+    expect([sync.unwritten, sync.saving]).toEqual([true, false])
+    files.files.delete('N.md')
+    sync.heard({ type: 'note-deleted', path: 'N.md' })
+    expect(sync.unwritten).toBe(false)
   })
 
   it('counts a copy until its file is made, or could not be', async () => {
@@ -350,9 +376,11 @@ describe('what still has to reach a file (rule D3 of the phone view)', () => {
     cardOf('copy', 'N.md', a.blocks)
     files.api.create = async () => ({ ok: false, error: 'busy', path: 'N.md' })
     const seen = watch()
-    await sync.fork(['copy'])
+    const made = sync.fork(['copy'])
+    expect(sync.unwritten).toBe(true)
+    await made
     expect(seen[0]).toBe(true)
-    expect([seen.at(-1), sync.saving, sync.hasLocalChanges()]).toEqual([false, false, false])
+    expect([seen.at(-1), sync.saving, sync.hasLocalChanges(), sync.unwritten]).toEqual([false, false, false, false])
   })
 })
 
@@ -591,6 +619,60 @@ describe('a note read again when the live link is back never holds back or undoe
     answerRead()
     await settle()
     expect([await looked, sync.badge('N.md'), shown()]).toEqual([true, null, 'One\nTwo\n'])
+  })
+
+  it('drops an answer from before a message that only confirms what it knows: the same words, or the same absence', async () => {
+    const back = { type: 'note-changed', path: 'N.md', revision: files.rev('N.md'), content: 'One\nTwo\n', mtimeMs: 0 } as const
+    files.files.delete('N.md')
+    await reread() // finds no file
+    files.put('N.md', 'One\nTwo\n')
+    sync.heard(back)
+    await type(TYPED)
+    answerRead()
+    await settle()
+    expect([await looked, sync.badge('N.md'), shown(), words()]).toEqual([true, null, TYPED, TYPED])
+
+    files.files.delete('N.md')
+    sync.heard({ type: 'note-deleted', path: 'N.md' })
+    files.put('N.md', 'Other\n')
+    holdReads()
+    await reread() // finds other words
+    files.files.delete('N.md')
+    sync.heard({ type: 'note-deleted', path: 'N.md' })
+    answerRead()
+    await settle()
+    expect([await looked, sync.badge('N.md'), shown()]).toEqual([true, 'missing', TYPED])
+  })
+
+  it.each(['first', 'last'])('uses only the newest of two looks, its answer coming %s', async (order) => {
+    files.put('N.md', 'Older\n')
+    await reread()
+    const older = answerRead
+    files.put('N.md', 'Newest\n')
+    holdReads()
+    await reread()
+    const answers = order === 'first' ? [answerRead, older] : [older, answerRead]
+    for (const answer of answers) {
+      answer()
+      await moment()
+      expect(shown()).not.toBe('Older\n')
+    }
+    expect([await looked, shown()]).toEqual([true, 'Newest\n'])
+    expect(sync.info(card).outside).toMatchObject({ before: 'One\nTwo\n' })
+  })
+
+  it('looks again when the newest of two looks failed, and does not use the older answer instead', async () => {
+    files.put('N.md', 'Older\n')
+    await reread()
+    const read = files.api.read
+    files.api.read = async () => ({ ok: false, error: 'busy', path: 'N.md' })
+    expect(await sync.reread()).toBe(false)
+    answerRead()
+    await settle()
+    expect(shown()).toBe('One\nTwo\n')
+    files.api.read = read
+    expect(await sync.reread()).toBe(true)
+    expect(shown()).toBe('Older\n')
   })
 
   it('drops an answer that found no file because this tab had just put it in the bin, and Undo brings it back', async () => {

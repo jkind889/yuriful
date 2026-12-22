@@ -3656,7 +3656,7 @@ export class Editor {
     }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       settleFocusedField() // rule L2: before deciding whether anything is unsaved
-      if (this.autosaver.hasUnsavedChanges || this.savingNotes()) {
+      if (this.autosaver.hasUnsavedChanges || this.losingNotes()) {
         e.preventDefault()
         e.returnValue = ''
       }
@@ -6636,6 +6636,11 @@ export class Editor {
   /** A note's words are on their way to its file. The board can be saved before they are there. */
   private savingNotes(): boolean {
     return !this.viewer && this.notes?.saving === true
+  }
+
+  /** Closing the tab could lose a note's words, also those of a note nobody waits for any more. A read-only board writes none. */
+  private losingNotes(): boolean {
+    return !this.viewer && this.state.readOnly === null && this.notes?.unwritten === true
   }
 
   private isLiveBusy(): boolean {
