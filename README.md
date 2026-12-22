@@ -670,6 +670,8 @@ On the phone you can look around a board, its pictures, videos and notes, accept
 
 Yuriful and this command must both be running on the main computer, and the computer must stay awake. To add a phone later, stop the command with Ctrl+C and restart it with every name. To save something from your phone, use [phone capture](#save-from-your-phone), which is a separate command and address that only adds to Stash.
 
+An accepted change can be undone only in a computer tab that already had that board open. If a board file is replaced or damaged outside Yuriful while the phone shows it, reload the page to see that. After you remove a phone from Tailscale, restart the command, so a page still open on it hears nothing more.
+
 ### Find pictures by description or resemblance
 
 On a saved folder board, select a picture and choose **Image details**. You can see its source and main colours and write what caught your eye. Your words save automatically and stay separate from the agent's description. If you leave the page while a save is pending, the browser can warn you, even if you just put the original words back. If you reuse the same picture on another board, both boards share the details. Board Undo leaves them alone.

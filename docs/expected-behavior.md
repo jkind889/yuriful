@@ -359,6 +359,13 @@ A phone opens a board to look at it and decide on what waits. It never makes or 
 - **S1 Who.** Only phones named when the link was started, on the owner's own account, get this view, and they never get the full editor.
 - **S2 What.** The server lets a phone read what the view shows, accept or reject a waiting proposal and choose an answer. The only board it can save is one with a waiting proposal's changes, named in the same request. It refuses everything else: saving a board for any other reason, renaming, deleting, duplicating, notes, uploads, Stash, fonts, descriptions, frame pictures and agent tools. A phone hears live changes but is never counted as an open tab: agents are never told what it shows or given a picture from it, and it never makes a direct edit wait.
 
+Known limits:
+
+- An accepted change can be undone only in a tab that had the board open then. A tab that missed several takes them back in one Undo. That Undo also drops a stored empty text card and its wires.
+- An Accept on the computer and a Reject on a phone at the same moment can leave the board and the proposal's record in disagreement.
+- While other programs hold both a proposal's file and its recovery note, an accepted proposal can be offered again. One can be recorded as accepted without its change if Yuriful stops just before writing the board and a hand-made copy of the board file already has those words.
+- After a broken link, a late answer to the second look at a note can show an older version, or a missing note, if the file changed again or came back meanwhile. Words typed into it then can stay out of the file. Reloading shows the file.
+
 ## Out of scope for now
 
 - Publishing, guest viewing, Yuriful accounts and a public backend; mobile canvas editing; frames inside frames; clipping content to a frame; rotating a frame; free-aspect or skew transforms of a group; adopting objects by drawing or moving a frame; copying items to other apps or browsers beyond the plain words; cropping the stored image bytes; aspect-locked crops, crop presets, and rotating or zooming an image inside its crop; filters and masks; watching board files for changes made outside Yuriful (notes in `notes/` are watched, see the Notes rule above); fetching images by individual URL on demand; public hosting and sign-in; removing unused image files.
