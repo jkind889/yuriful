@@ -11,7 +11,7 @@ import { TOOLS } from './readingTools.ts'
 const host = 'studio.example.ts.net'
 const login = 'owner@example.org'
 const ip = '100.64.1.2'
-const access = { host, login, allows: async (addr: string) => addr === ip }
+const access = { host, login, roleOf: async (addr: string) => addr === ip ? 'editor' as const : undefined }
 const identity = { Host: host, 'tailscale-user-login': login, 'x-forwarded-for': ip, 'x-forwarded-proto': 'https' }
 
 it('leaves MCP disabled for an ordinary Mac editor', async () => {

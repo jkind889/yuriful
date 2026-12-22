@@ -5,9 +5,13 @@ import { LIVE_PATH, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKI
 import { findRunningVault } from './local.ts'
 import type { RemoteMcp } from './remoteMcp.ts'
 
+/** A Mac gets the editor. An iPhone or iPad gets the phone view and never the editor. */
+export type Role = 'editor' | 'phone'
+const ROLES = new Map<string, Role>([['macos', 'editor'], ['ios', 'phone']])
+
 // Serve replaces X-Forwarded-For with the peer's tailnet IP. Only accept one
-// exact address from the owner's current peer list. A login alone includes
-// phones, and a DNS name can be reused after a machine is removed.
+// exact address from the owner's current peer list. A login alone says nothing
+// of the device, and a DNS name can be reused after a machine is removed.
 interface Peer {
   ID: string
   DNSName: string
@@ -17,55 +21,80 @@ interface Peer {
   Expired?: boolean
   ShareeNode?: boolean
 }
-export function macAccess(owner: number, names: string[], initial: Peer[]) {
-  const eligible = (p: Peer) => p.ID && p.UserID === owner && !p.Expired && !p.ShareeNode && p.OS.toLowerCase() === 'macos'
-  const pinned = new Map<string, string>()
+export function deviceAccess(owner: number, names: string[], initial: Peer[]) {
+  const owned = (p: Peer) => p.ID && p.UserID === owner && !p.Expired && !p.ShareeNode
+  const roleOf = (p: Peer) => ROLES.get(p.OS.toLowerCase())
+  const pinned = new Map<string, { id: string; role: Role }>()
+  const roles = new Map<string, Role>()
   for (const name of names) {
-    const peer = initial.find(p => p.DNSName === name + '.' && eligible(p))
-    if (!peer) throw Error('Check the Mac name ' + name + ' and sign in with the same Tailscale account.')
-    pinned.set(peer.DNSName, peer.ID)
+    const peer = initial.find(p => p.DNSName === name + '.' && owned(p))
+    if (!peer) throw Error('Check the device name ' + name + ' and sign in with the same Tailscale account.')
+    const role = roleOf(peer)
+    if (!role) throw Error(name + ' runs ' + (peer.OS || 'an unknown system') + '. Only Macs, iPhones and iPads can open this link.')
+    pinned.set(peer.DNSName, { id: peer.ID, role })
+    roles.set(name, role)
   }
-  return (peers: Peer[]) => {
-    const allowed = new Set<string>()
+  // The role is pinned with the ID, so a device that reports another system loses access instead of changing role.
+  const select = (peers: Peer[]) => {
+    const allowed = new Map<string, Role>()
     for (const peer of peers) {
-      if (eligible(peer) && pinned.get(peer.DNSName) === peer.ID) {
-        for (const ip of peer.TailscaleIPs) allowed.add(ip)
+      const pin = pinned.get(peer.DNSName)
+      if (pin && owned(peer) && pin.id === peer.ID && pin.role === roleOf(peer)) {
+        for (const ip of peer.TailscaleIPs) allowed.set(ip, pin.role)
       }
     }
     return allowed
   }
+  return { roles, select }
+}
+
+/** What the command prints: which of the named devices get the editor and which the phone view. */
+export function accessLines(roles: ReadonlyMap<string, Role>, host: string): string[] {
+  const line = (role: Role, words: string) => {
+    const names = [...roles].filter(([, r]) => r === role).map(([name]) => name.split('.')[0])
+    return names.length ? [words + ' for ' + names.join(', ') + ' on your Tailscale account at https://' + host + '/boards'] : []
+  }
+  return [...line('editor', 'Editor'), ...line('phone', 'Phone view')]
 }
 
 export interface EditorAccess {
   host: string
   login: string
-  allows: (ip: string) => Promise<boolean>
+  /** The role of the device at this address, or undefined when it may not open the link. */
+  roleOf: (ip: string) => Promise<Role | undefined>
 }
 
 export type EditorFiles = Map<string, { type: string; body: string | Uint8Array }>
 
 const editorPage = (path: string) => /^\/(|index\.html|boards|new|b\/[^/]+)$/.test(path)
 
-async function trustedMac(req: IncomingMessage, access: EditorAccess): Promise<boolean> {
+/** The bundled file a role gets at `path`. Both pages share their addresses, so neither role can ask for the other's by name. */
+function fileAt(role: Role, path: string): string | null {
+  if (role === 'editor') return editorPage(path) ? '/index.html' : path === '/phone.html' ? null : path
+  if (path === '/new') return null
+  return editorPage(path) ? '/phone.html' : path.endsWith('.html') ? null : path
+}
+
+async function trustedDevice(req: IncomingMessage, access: EditorAccess): Promise<Role | undefined> {
   const h = req.headers
   const ip = h['x-forwarded-for']
   if (h.host !== access.host || h['x-forwarded-proto'] !== 'https' || h['tailscale-user-login'] !== access.login ||
-      typeof ip !== 'string' || !ip || ip.includes(',')) return false
-  return access.allows(ip)
+      typeof ip !== 'string' || !ip || ip.includes(',')) return undefined
+  return access.roleOf(ip)
 }
 
-async function authorized(req: IncomingMessage, access: EditorAccess, page = false): Promise<boolean> {
+async function authorized(req: IncomingMessage, access: EditorAccess, page = false): Promise<Role | undefined> {
   const h = req.headers
   const origin = 'https://' + access.host
-  if (h.origin !== undefined && h.origin !== origin) return false
+  if (h.origin !== undefined && h.origin !== origin) return undefined
   // A video element asks for its bytes with HEAD and GET, and sends no Origin.
   const reading = req.method === 'GET' || req.method === 'HEAD'
-  if ((!reading || h.upgrade) && h.origin !== origin) return false
+  if ((!reading || h.upgrade) && h.origin !== origin) return undefined
   // A bookmark or a link from chat can open the editor. Only the editor
   // origin may then fetch data, write, or attach its live socket.
   const openPage = page && req.method === 'GET' && h['sec-fetch-mode'] === 'navigate' && h['sec-fetch-dest'] === 'document'
-  if (!openPage && h['sec-fetch-site'] && !['same-origin', 'none'].includes(h['sec-fetch-site'])) return false
-  return trustedMac(req, access)
+  if (!openPage && h['sec-fetch-site'] && !['same-origin', 'none'].includes(h['sec-fetch-site'])) return undefined
+  return trustedDevice(req, access)
 }
 
 // Restrict the loopback service to the operations used by a tab. In
@@ -83,6 +112,47 @@ function editorRoute(method: string, path: string) {
     default:
       return false
   }
+}
+
+// A phone reads what the phone view shows, saves a board and answers what waits.
+// Add nothing here that the view does not ask for. A board is named by its file,
+// so a phone can't make one through `new`.
+function phoneRoute(method: string, path: string) {
+  switch (method) {
+    case 'GET':
+      return /^\/api\/(vault|boards|fonts(\/font-[0-9a-f]{64})?|images\/details|assets\/[^/]+|notes(-assets)?\/.+|boards\/[^/]+(\/(requests|proposals))?)$/.test(path)
+    case 'HEAD':
+      return /^\/api\/assets\/[^/]+$/.test(path)
+    case 'POST':
+      return /^\/api\/boards\/[^/]+\.board\.jsonl\/(save|requests|proposals\/[^/]+\/outcomes)$/.test(path)
+    default:
+      return false
+  }
+}
+
+const CHOOSE_LIMIT = 4096
+
+/** The body of a phone's answer to a question, or null for any other card action. */
+async function chooseBody(req: IncomingMessage): Promise<Buffer | null> {
+  if (!/^application\/json(; ?charset=utf-8)?$/i.test(req.headers['content-type'] ?? '')) return null
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length
+    if (size > CHOOSE_LIMIT) return null
+    chunks.push(chunk)
+  }
+  const bytes = Buffer.concat(chunks)
+  let card: Record<string, unknown> | null
+  try {
+    card = JSON.parse(bytes.toString('utf8'))
+  } catch {
+    return null
+  }
+  if (!card || Object.keys(card).sort().join() !== 'action,choice,id,version' || card.action !== 'choose' ||
+      typeof card.id !== 'string' || typeof card.version !== 'number' || typeof card.choice !== 'string') return null
+  // Two equal keys would hide one from this check. Only the text JSON.stringify writes is taken, and it never has them.
+  return Buffer.from(JSON.stringify(card)).equals(bytes) ? bytes : null
 }
 
 function targetOf(req: IncomingMessage, host: string) {
@@ -103,7 +173,8 @@ function refuse(req: IncomingMessage, res: ServerResponse, status: number) {
 type Running = { port: number; token: string }
 const cookie = (running: Running) => TOKEN_COOKIE + '=' + running.token
 
-function forward(req: IncomingMessage, res: ServerResponse, running: Running) {
+/** `body`: the bytes already read from the request, sent on as they came. */
+function forward(req: IncomingMessage, res: ServerResponse, running: Running, path = req.url, body?: Buffer) {
   // Construct a local tab request from scratch. In particular, never forward
   // Authorization, agent identity, cookies or arbitrary connection headers.
   const headers: http.OutgoingHttpHeaders = { cookie: cookie(running) }
@@ -111,7 +182,7 @@ function forward(req: IncomingMessage, res: ServerResponse, running: Running) {
     const value = req.headers[name.toLowerCase()]
     if (typeof value === 'string') headers[name] = value
   }
-  const upstream = http.request({ hostname: '127.0.0.1', port: running.port, method: req.method, path: req.url, headers }, reply => {
+  const upstream = http.request({ hostname: '127.0.0.1', port: running.port, method: req.method, path, headers }, reply => {
     for (const name of ['content-type', 'content-length', 'accept-ranges', 'content-range', 'content-security-policy', PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER]) {
       const value = reply.headers[name.toLowerCase()]
       if (value !== undefined) res.setHeader(name, value)
@@ -122,7 +193,8 @@ function forward(req: IncomingMessage, res: ServerResponse, running: Running) {
   })
   upstream.on('error', () => refuse(req, res, 503))
   res.once('close', () => upstream.destroy())
-  req.pipe(upstream)
+  if (body) upstream.end(body)
+  else req.pipe(upstream)
 }
 
 function live(req: IncomingMessage, socket: Duplex, head: Buffer, running: Running) {
@@ -161,36 +233,51 @@ export function inlineScriptSources(html: string): string {
 // Dedicated loopback target for Tailscale Serve. No Vite development server,
 // source files, arbitrary filesystem lookup or second writer on the folder.
 export function macEditor(folder: string, access: EditorAccess, files: EditorFiles, mcp?: RemoteMcp) {
-  const html = files.get('/index.html')?.body
-  const inline = inlineScriptSources(typeof html === 'string' ? html : html ? new TextDecoder().decode(html) : '')
-  const scripts = inline ? "; script-src 'self'" + inline : ''
+  const policyOf = (page: string) => {
+    const html = files.get(page)?.body
+    const inline = inlineScriptSources(typeof html === 'string' ? html : html ? new TextDecoder().decode(html) : '')
+    const scripts = inline ? "; script-src 'self'" + inline : ''
+    return "default-src 'self'" + scripts + "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' wss://" + access.host + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"
+  }
+  const policies = { editor: policyOf('/index.html'), phone: policyOf('/phone.html') }
   const server = http.createServer(async (req, res) => {
     req.on('error', () => res.destroy())
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    res.setHeader('Content-Security-Policy', "default-src 'self'" + scripts + "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' wss://" + access.host + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
+    res.setHeader('Content-Security-Policy', policies.editor)
     try {
       const url = targetOf(req, access.host)
       if (!url) return refuse(req, res, 400)
       const path = url.pathname
       if (mcp && (req.url === '/mcp' || req.url === '/mcp/upload' || (req.method === 'DELETE' && req.url?.startsWith('/mcp/upload/')))) {
-        if (!await trustedMac(req, access)) return refuse(req, res, 403)
+        if (await trustedDevice(req, access) !== 'editor') return refuse(req, res, 403)
         await mcp.handle(req, res)
         return
       }
-      const page = editorPage(path)
-      if (!await authorized(req, access, page)) return refuse(req, res, 403)
+      const role = await authorized(req, access, editorPage(path))
+      if (!role) return refuse(req, res, 403)
+      res.setHeader('Content-Security-Policy', policies[role])
       if (path.startsWith('/api/')) {
-        if (!editorRoute(req.method ?? '', path)) return refuse(req, res, 404)
+        const routeFor = role === 'phone' ? phoneRoute : editorRoute
+        if (!routeFor(req.method ?? '', path)) return refuse(req, res, 404)
         if (req.method !== 'GET' && req.method !== 'HEAD' && !req.headers[VAULT_HEADER.toLowerCase()]) return refuse(req, res, 403)
+        let body: Buffer | undefined
+        if (role === 'phone' && req.method === 'POST' && path.endsWith('/requests')) {
+          const choice = await chooseBody(req)
+          if (!choice) return refuse(req, res, 400)
+          body = choice
+        }
+        // Asking for a picture's details makes its details file. A phone only looks.
+        if (role === 'phone' && path === '/api/images/details') url.searchParams.set('look', '1')
         const running = await findRunningVault(folder)
         if (!running) return refuse(req, res, 503)
-        if (!res.destroyed) forward(req, res, running)
+        if (!res.destroyed) forward(req, res, running, role === 'phone' ? url.pathname + url.search : req.url, body)
         return
       }
-      const file = files.get(page ? '/index.html' : path)
+      const name = fileAt(role, path)
+      const file = name === null ? undefined : files.get(name)
       if (req.method !== 'GET' || !file) return refuse(req, res, 404)
       res.writeHead(200, { 'Content-Type': file.type })
       res.end(file.body)
