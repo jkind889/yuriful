@@ -3,8 +3,10 @@ import { changeRefs, itemWords, proposedWords } from '../model/proposals/index.t
 import type { Proposal } from '../model/proposals/index.ts'
 import { isOpenQuestion } from '../model/requests.ts'
 import type { RequestCard } from '../model/requests.ts'
+import type { Decided } from '../editor/pendingProposals.ts'
+import { ALREADY_DECIDED } from '../persistence/boardStore.ts'
 import { VAULT_HEADER } from '../persistence/vaultApi.ts'
-import type { PhoneChange, PhoneDecision } from './contract.ts'
+import type { AnswerResult, DecisionAnswer, PhoneChange, PhoneDecision } from './contract.ts'
 
 export type PhoneQuestion = Extract<PhoneDecision, { kind: 'question' }>
 
@@ -34,10 +36,11 @@ function plainSentence(value: unknown, fallback: string): string {
   return firstLine || fallback
 }
 
-function isStaleVersion(status: number, body: { detail?: unknown; error?: unknown } | null): boolean {
+/** The card there is another one than the phone knows, or none: the cards are read again. */
+function isStale(status: number, body: { detail?: unknown; error?: unknown } | null): boolean {
   if (body?.error === 'stale' || body?.error === 'conflict') return true
   const detail = typeof body?.detail === 'string' ? body.detail : ''
-  if (/request changed|stale|version/i.test(detail)) return true
+  if (/request changed|request is missing|stale|version/i.test(detail)) return true
   if (status === 409 && !detail) return true
   return false
 }
@@ -61,6 +64,18 @@ export function phoneChanges(proposal: Proposal): PhoneChange[] {
       return { says: says.charAt(0).toUpperCase() + says.slice(1), ...(words !== undefined && { words }), ...(replaces && { replaces }) }
     })
 }
+
+/** What the sheet is told of a proposal's answer (D3). `waits`: the proposal is still among those to decide. */
+export function proposalResult(given: DecisionAnswer, { applied, notApplied }: Decided, waits: boolean): AnswerResult {
+  const why = notApplied[0]?.why
+  if (applied.length > 0) return why === undefined ? null : `Saved ${applied.length} of ${applied.length + notApplied.length} changes. ${why}`
+  // An Accept says itself when it came too late. A Reject only finds nothing left to reject.
+  if (why === ALREADY_DECIDED || (given.kind === 'reject' && !waits)) return { gone: ALREADY_DECIDED }
+  return why ?? 'The board is still updating. Try again.'
+}
+
+const ANSWERED = { gone: 'This question was already answered.' }
+const NOT_WAITING = { gone: 'This question is no longer waiting.' }
 
 /** The questions still to answer, oldest first. */
 export function openQuestionsFrom(cards: readonly RequestCard[]): PhoneQuestion[] {
@@ -124,7 +139,7 @@ async function postChoice(
     if (res.ok && body?.ok === true) {
       return { ok: true, card: body.card as RequestCard | undefined }
     }
-    const stale = isStaleVersion(res.status, body)
+    const stale = isStale(res.status, body)
     return {
       ok: false,
       stale,
@@ -210,7 +225,7 @@ export class PhoneQuestionsController {
     return true
   }
 
-  async choose(id: string, choice: string): Promise<string | null> {
+  async choose(id: string, choice: string): Promise<AnswerResult> {
     const board = this.board
     const gen = this.generation
     if (!board) return 'Open this board again.'
@@ -225,8 +240,8 @@ export class PhoneQuestionsController {
       card = this.cards.get(id)
     }
 
-    if (!card || !card.question) return 'This question is no longer waiting.'
-    if (card.question.reply) return 'This question was already answered.'
+    if (!card || !card.question) return NOT_WAITING
+    if (card.question.reply) return ANSWERED
 
     const origCard = card
     const first = await postChoice(board, id, origCard.version, choice, this.fetchImpl)
@@ -248,8 +263,8 @@ export class PhoneQuestionsController {
     this.applyCards(freshCards, seq)
 
     const fresh = this.cards.get(id)
-    if (!fresh || !fresh.question) return 'This question is no longer waiting.'
-    if (fresh.question.reply) return 'This question was already answered.'
+    if (!fresh || !fresh.question) return NOT_WAITING
+    if (fresh.question.reply) return ANSWERED
     if (!sameQuestion(origCard, fresh) || !fresh.question.choices.includes(choice)) {
       return 'This question changed. Look again.'
     }
@@ -270,7 +285,7 @@ export class PhoneQuestionsController {
 export function usePhoneQuestions(
   board: { file: string; id: string; vault?: string } | null,
   revision: number,
-): { questions: Extract<PhoneDecision, { kind: 'question' }>[]; choose(id: string, choice: string): Promise<string | null> } {
+): { questions: Extract<PhoneDecision, { kind: 'question' }>[]; choose(id: string, choice: string): Promise<AnswerResult> } {
   const [controller] = useState(() => new PhoneQuestionsController())
   const file = board?.file ?? null
   const id = board?.id ?? null

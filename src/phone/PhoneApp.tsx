@@ -7,9 +7,9 @@ import { addressOf } from '../model/boardAddress.ts'
 import { phoneHref } from './address.ts'
 import { BoardPicker } from './BoardPicker.tsx'
 import { CardView } from './CardView.tsx'
-import type { DecisionAnswer, PhoneDecision, PhoneInsets } from './contract.ts'
+import type { AnswerResult, DecisionAnswer, PhoneDecision, PhoneInsets } from './contract.ts'
 import { DecisionSheet } from './DecisionSheet.tsx'
-import { phoneChanges, usePhoneQuestions } from './decisions.ts'
+import { phoneChanges, proposalResult, usePhoneQuestions } from './decisions.ts'
 import { BoardMover } from './mover.ts'
 import { openPhone } from './openPhone.ts'
 import type { FolderStatus, OpenBoard, PhonePage } from './openPhone.ts'
@@ -193,15 +193,12 @@ function BoardScreen({ board, status, look, host }: { board: OpenBoard | null; s
     if (box) mover.look(fitInto(around(box, editor.getState().frameDestinations.map((f) => f.bounds)), size, insets('sheet')))
   }, [editor, mover, proposal, size, insets])
 
-  const answer = async (id: string, given: DecisionAnswer): Promise<string | null> => {
+  const answer = async (id: string, given: DecisionAnswer): Promise<AnswerResult> => {
     if (!editor) return null
     if (given.kind === 'choose') return choose(id, given.choice)
     const done = given.kind === 'accept' ? await editor.acceptProposal(id) : await editor.rejectProposal(id)
     setTimeout(look, 3000) // by then it is known whether the computer took the answer
-    const why = done.notApplied[0]?.why
-    if (done.applied.length === 0) return why ?? 'The board is still updating. Try again.'
-    if (why === undefined) return null
-    return `Saved ${done.applied.length} of ${done.applied.length + done.notApplied.length} changes. ${why}`
+    return proposalResult(given, done, editor.pendingProposals().some((p) => p.proposal.id === id))
   }
 
   const order = state && at.frame !== null && editor ? editor.phone.frameOrder() : []

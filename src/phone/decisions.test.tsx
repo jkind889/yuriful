@@ -2,12 +2,16 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CHANGED_MEANWHILE, NOT_REACHED } from '../editor/Editor.ts'
 import type { RequestCard } from '../model/requests.ts'
 import type { Proposal, ProposalItem } from '../model/proposals/index.ts'
+import { ALREADY_DECIDED, BEING_EDITED } from '../persistence/boardStore.ts'
 import { VAULT_HEADER } from '../persistence/vaultApi.ts'
+import type { AnswerResult } from './contract.ts'
 import {
   PhoneQuestionsController,
   phoneChanges,
+  proposalResult,
   usePhoneQuestions,
   type PhoneQuestion,
   type PhoneQuestionBoard,
@@ -93,6 +97,27 @@ describe('phoneChanges', () => {
         { kind: 'add-frame', title: 'Night' },
       ),
     ).toEqual([{ says: 'Styles “Quay” with size 30' }, { says: 'Deletes “Quay”' }, { says: 'Adds the frame “Night” wherever it fits' }])
+  })
+})
+
+describe('proposalResult', () => {
+  const [accept, reject] = [{ kind: 'accept' }, { kind: 'reject' }] as const
+  const no = (why?: string) => ({ applied: [], notApplied: why === undefined ? [] : [{ n: 1, why }] })
+
+  it('tells an Accept that was taken, one worth trying again and one that came too late apart', () => {
+    expect(proposalResult(accept, { applied: [1, 2], notApplied: [] }, false)).toBeNull()
+    expect(proposalResult(accept, { applied: [1], notApplied: [{ n: 2, why: 'Its text changed.' }] }, true)).toBe('Saved 1 of 2 changes. Its text changed.')
+    for (const waits of [true, false]) {
+      expect(proposalResult(accept, no(ALREADY_DECIDED), waits)).toEqual({ gone: ALREADY_DECIDED })
+      for (const why of [BEING_EDITED, NOT_REACHED, CHANGED_MEANWHILE]) expect(proposalResult(accept, no(why), waits)).toBe(why)
+      expect(proposalResult(accept, no(), waits)).toBe('The board is still updating. Try again.')
+    }
+  })
+
+  it('says a Reject came too late when the proposal no longer waits', () => {
+    expect(proposalResult(reject, { applied: [1], notApplied: [] }, false)).toBeNull()
+    expect(proposalResult(reject, no(), true)).toBe('The board is still updating. Try again.')
+    expect(proposalResult(reject, no(), false)).toEqual({ gone: ALREADY_DECIDED })
   })
 })
 
@@ -214,7 +239,7 @@ describe('PhoneQuestionsController', () => {
     await ctrl.load()
 
     const result = await ctrl.choose('q1', 'Cool')
-    expect(result).toMatch(/already answered/i)
+    expect(result).toEqual({ gone: 'This question was already answered.' })
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(ctrl.getQuestions()).toEqual([])
   })
@@ -268,7 +293,7 @@ describe('PhoneQuestionsController', () => {
 
     const err = await ctrl.choose('q1', 'A')
     expect(typeof err).toBe('string')
-    expect(err!.length).toBeGreaterThan(0)
+    expect(err).not.toBe('')
     expect(err).not.toContain('\n')
     expect(ctrl.getQuestions()).toHaveLength(1)
   })
@@ -339,8 +364,26 @@ describe('PhoneQuestionsController', () => {
       .mockResolvedValueOnce(jsonResponse({ ok: true, cards: [] }))
 
     const gone = await ctrl.choose('q1', 'A')
-    expect(gone).toMatch(/no longer waiting/i)
+    expect(gone).toEqual({ gone: 'This question is no longer waiting.' })
     expect(fetchMock).toHaveBeenCalledTimes(6)
+    expect(ctrl.getQuestions()).toEqual([])
+  })
+
+  it('looks again when the computer can’t find the question, and says when it no longer waits', async () => {
+    const card = makeQuestionCard('q1', { choices: ['A', 'B'] })
+    const missing = () => jsonResponse({ ok: false, detail: 'This request is missing or unreadable.' }, 400)
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ ok: true, cards: [card] }))
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(jsonResponse({ ok: true, cards: [card] })) // its file was only held for a moment
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(jsonResponse({ ok: true, cards: [] }))
+    const ctrl = new PhoneQuestionsController(fetchMock)
+    ctrl.setBoard(boardA)
+    await ctrl.load()
+    expect(await ctrl.choose('q1', 'A')).toBe('This request is missing or unreadable.')
+    expect(await ctrl.choose('q1', 'A')).toEqual({ gone: 'This question is no longer waiting.' })
     expect(ctrl.getQuestions()).toEqual([])
   })
 })
@@ -348,7 +391,7 @@ describe('PhoneQuestionsController', () => {
 describe('usePhoneQuestions', () => {
   let host: HTMLElement
   let root: Root
-  let latest: { questions: PhoneQuestion[]; choose: (id: string, choice: string) => Promise<string | null> }
+  let latest: { questions: PhoneQuestion[]; choose: (id: string, choice: string) => Promise<AnswerResult> }
   const fetchMock = vi.fn<typeof fetch>()
 
   function Harness({ board, revision }: { board: PhoneQuestionBoard | null; revision: number }) {

@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DecisionAnswer, PhoneDecision } from './contract.ts'
+import type { AnswerResult, DecisionAnswer, PhoneDecision } from './contract.ts'
 import { DecisionSheet, type DecisionSheetProps } from './DecisionSheet.tsx'
 
 function deferred<T>() {
@@ -47,7 +47,7 @@ describe('DecisionSheet', () => {
   let host: HTMLElement
   let root: Root
   const onShow = vi.fn<(id: string) => void>()
-  const onAnswer = vi.fn<(id: string, answer: DecisionAnswer) => Promise<string | null>>()
+  const onAnswer = vi.fn<(id: string, answer: DecisionAnswer) => Promise<AnswerResult>>()
   const onClose = vi.fn<() => void>()
 
   beforeEach(() => {
@@ -450,21 +450,83 @@ describe('DecisionSheet', () => {
     })
   })
 
-  it('keeps showing an alert if the decision was already removed when the refusal landed', async () => {
-    const pending = deferred<string | null>()
-    onAnswer.mockReturnValueOnce(pending.promise)
-    renderSheet({ decisions: [question1, proposal1], current: 'q1' })
-    await settleGuard()
+  describe('an answer refused because the item is gone for good', () => {
+    const gone = 'It was already decided.'
+    const many: PhoneDecision = { ...question1, id: 'q6', choices: ['Wide', 'Tall', 'Square', 'Tight', 'Loose', 'Original'] }
+    const blocked: PhoneDecision = { ...proposal1, id: 'pb', acceptBlocked: 'Accept it on your computer.' }
+    const footer = () => [...host.querySelectorAll<HTMLButtonElement>('.decide-foot button')]
+    /** Answers `current` of `was`, which leaves the list before or after the refusal lands, or not at all. */
+    const refuse = async (was: PhoneDecision[], current: string, press: string, leaves: 'before' | 'after' | 'never') => {
+      const landing = deferred<AnswerResult>()
+      onAnswer.mockReturnValueOnce(landing.promise)
+      renderSheet({ decisions: was, current })
+      await settleGuard()
+      act(() => buttonByText(press)!.click())
+      const now = was.filter((d) => d.id !== current)
+      if (leaves === 'before') renderSheet({ decisions: now, current })
+      await act(async () => landing.resolve({ gone }))
+      if (leaves === 'after') renderSheet({ decisions: now, current })
+    }
 
-    act(() => buttonByText('Neither')!.click())
-    // Re-read removed q1 before onAnswer resolved with "already answered".
-    renderSheet({ decisions: [proposal1], current: 'q1' })
-    await act(async () => {
-      pending.resolve('This question was already answered.')
+    for (const leaves of ['before', 'after', 'never'] as const) {
+      it.each([
+        { name: 'an accepted proposal in the middle', was: [question1, proposal1, proposal2], current: 'p1', press: 'Accept', next: 'p2' },
+        { name: 'a rejected proposal at the end', was: [question1, proposal1], current: 'p1', press: 'Reject', next: 'q1' },
+        { name: 'a proposal left to the computer', was: [blocked], current: 'pb', press: 'Reject', next: null },
+        { name: 'the first question', was: [question1, proposal1], current: 'q1', press: 'Neither', next: 'p1' },
+        { name: 'the only question, with many choices', was: [many], current: 'q6', press: 'Loose', next: null },
+      ])(`$name keeps the sentence and offers one way on, when it leaves the list: ${leaves}`, async ({ was, current, press, next }) => {
+        await refuse(was, current, press, leaves)
+        expect(host.querySelector('[role="alert"]')?.textContent).toBe(gone)
+        expect([onShow.mock.calls, onClose.mock.calls]).toEqual([[], []])
+        expect(host.querySelectorAll('.decide-choice, .decide-accept, .decide-reject, .decide-blocked')).toHaveLength(0)
+        expect(footer().map((b) => [b.textContent, b.disabled])).toEqual([[next === null ? 'Close' : 'Next', false]])
+        act(() => footer()[0]!.click())
+        expect(onShow.mock.calls).toEqual(next === null ? [] : [[next]])
+        expect(onClose).toHaveBeenCalledTimes(next === null ? 1 : 0)
+      })
+    }
+
+    it('follows what waits meanwhile', async () => {
+      await refuse([proposal1], 'p1', 'Accept', 'before')
+      expect(footer()[0]!.textContent).toBe('Close')
+      renderSheet({ decisions: [question1], current: 'p1' })
+      expect(footer()[0]!.textContent).toBe('Next')
+      renderSheet({ decisions: [], current: 'p1' })
+      expect(footer()[0]!.textContent).toBe('Close')
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe(gone)
     })
 
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('This question was already answered.')
-    expect(onShow).not.toHaveBeenCalled()
-    expect(onClose).not.toHaveBeenCalled()
+    it('leaves the arrows leading to the ones on either side', async () => {
+      await refuse([question1, proposal1, proposal2], 'p1', 'Accept', 'before')
+      for (const [label, id] of [['Previous', 'q1'], ['Next', 'p2']] as const) {
+        expect(buttonByLabel(label)!.disabled).toBe(false)
+        act(() => buttonByLabel(label)!.click())
+        expect(onShow).toHaveBeenLastCalledWith(id)
+      }
+    })
+
+    it('shows the next one with its own buttons', async () => {
+      await refuse([proposal1, proposal2], 'p1', 'Accept', 'before')
+      renderSheet({ decisions: [proposal2], current: 'p2' })
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      expect(footer().map((b) => b.textContent)).toEqual(['Reject', 'Accept'])
+    })
+  })
+
+  it('keeps the buttons, and an arrow that works, after a refusal worth trying again of one that left the list', async () => {
+    const landing = deferred<AnswerResult>()
+    onAnswer.mockReturnValueOnce(landing.promise)
+    renderSheet({ decisions: [question1, proposal1], current: 'p1' })
+    await settleGuard()
+    act(() => buttonByText('Accept')!.click())
+    renderSheet({ decisions: [question1], current: 'p1' })
+    await act(async () => landing.resolve('Can’t reach the computer.'))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Can’t reach the computer.')
+    expect([onShow.mock.calls, onClose.mock.calls]).toEqual([[], []])
+    expect([buttonByText('Accept')!.disabled, buttonByText('Reject')!.disabled]).toEqual([false, false])
+    expect([buttonByLabel('Previous')!.disabled, buttonByLabel('Next')!.disabled]).toEqual([false, true])
+    act(() => buttonByLabel('Previous')!.click())
+    expect(onShow).toHaveBeenCalledWith('q1')
   })
 })

@@ -118,21 +118,24 @@ export class BoardMover {
     }
     if (this.gesture.pinched && now.zoom <= this.gesture.least * NEAR_WHOLE) return this.showWhole()
     const open = this.open
-    // A move that was stopped part way may have left the view on another frame than the one it was going to, or on none.
-    if (open !== null && this.gesture.stopped) this.open = [open, ...this.host.frameOrder()].find((id) => this.isOn(id)) ?? null
+    // V5: the open frame is the one the view was left on. On none it stays, but not after a move that was stopped part way.
+    if (open !== null) {
+      const { stopped } = this.gesture
+      this.open = [open, ...this.host.frameOrder()].find((id) => this.isOn(id, stopped !== null)) ?? (stopped ? null : open)
+    }
     if (this.fitted || this.open !== open) {
       this.fitted = null
       this.host.changed()
     }
   }
 
-  /** The middle of what the bars leave clear is in the frame, which is at least half as large as when it is fitted. */
-  private isOn(id: string): boolean {
+  /** The middle of what the bars leave clear is in the frame. `large`: which is also at least half as large as when it is fitted. */
+  private isOn(id: string, large: boolean): boolean {
     const insets = this.host.insets('frame')
     const [box, fit, size] = [this.host.frameBounds(id), this.host.frameView(id, insets), this.host.size()]
     if (!box || !fit) return false
     const at = screenToScene(this.wanted, { x: (insets.left + size.width - insets.right) / 2, y: (insets.top + size.height - insets.bottom) / 2 })
-    return this.wanted.zoom >= fit.zoom / 2 && box.left <= at.x && at.x <= box.right && box.top <= at.y && at.y <= box.bottom
+    return (!large || this.wanted.zoom >= fit.zoom / 2) && box.left <= at.x && at.x <= box.right && box.top <= at.y && at.y <= box.bottom
   }
 
   /** V1, V6. `now`: without the move, as a board opens. */
