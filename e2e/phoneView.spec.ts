@@ -388,6 +388,29 @@ test.describe('V: the board', () => {
     })
   })
 
+  test('names the frame a drag leaves in the middle, and goes on from there', async ({ browser }) => {
+    await onPhone(browser, async ({ page, fingers }) => {
+      const night = await box(page, 'f-night')
+      await fingers.tap(...centre(night))
+      await expectFrame(page, 'f-night', 'Night', '3 of 3')
+      await fingers.drag([195, 300], [195, 630]) // Morning is above Night
+      await still(page)
+      await expect(frameBar(page)).toContainText('Morning')
+      await expect(frameBar(page)).toContainText('1 of 3')
+      await fingers.tap(...centre(await box(page, 'tx-sky')))
+      await expect(page.getByRole('dialog')).toContainText('Low cloud over the breakwater')
+      await page.getByRole('button', { name: 'Close' }).tap()
+      await still(page)
+      await page.getByRole('button', { name: 'Next frame' }).tap()
+      await expectFrame(page, 'f-water', 'The water', '2 of 3')
+      await fingers.drag([195, 600], [195, 400]) // no frame is below it
+      await still(page)
+      await expect(frameBar(page)).toContainText('The water')
+      await page.getByRole('button', { name: 'Next frame' }).tap()
+      await expectFrame(page, 'f-night', 'Night', '3 of 3')
+    })
+  })
+
   test('a swipe, a drag and a pinch take over from a view that is still moving', async ({ browser }) => {
     await onPhone(
       browser,
@@ -1019,6 +1042,49 @@ test.describe('D: what waits', () => {
       await expect(page.getByRole('button', { name: /waiting/ })).toHaveCount(0)
       expect(fs.readFileSync(boardPath(vault), 'utf8')).toBe(before)
       expect(kept(vault, proposal.id)).toBe('rejected')
+    }, { link: true })
+  })
+
+  test('leads on from a proposal and a question that were answered elsewhere first', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      await propose(vault, credit)
+      await ask(vault, 'Which paper?')
+      const other = await page.context().newPage()
+      await other.goto(page.url())
+      for (const phone of [page, other]) await waiting(phone, 2).tap()
+      const foot = page.locator('.decide-foot').getByRole('button')
+      const [save, choice] = [hold(), hold()]
+      await page.route('**/save', async (route) => {
+        await save.wait()
+        await route.continue()
+      })
+      await page.route('**/requests?*', async (route) => {
+        if (route.request().method() === 'POST') await choice.wait()
+        await route.continue()
+      })
+
+      await press(page, 'Accept')
+      await save.held
+      await press(other, 'Reject')
+      await expect(other.getByRole('dialog', { name: 'Question' })).toBeVisible()
+      save.release()
+      await expect(page.getByRole('alert')).toHaveText('This was already accepted or rejected, so nothing was saved.')
+      await expect(foot).toHaveText(['Next'])
+      await foot.tap()
+      await expect(page.getByRole('dialog').getByRole('heading')).toHaveText('Which paper?')
+      await expect(foot).toHaveText(['Matte', 'Gloss'])
+
+      await page.waitForTimeout(500)
+      await foot.first().tap()
+      await choice.held
+      await other.getByRole('button', { name: 'Gloss' }).tap()
+      await expect(other.getByRole('dialog')).toHaveCount(0)
+      choice.release()
+      await expect(page.getByRole('alert')).toHaveText('This question was already answered.')
+      await expect(foot).toHaveText(['Close'])
+      await foot.tap()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /waiting/ })).toHaveCount(0)
     }, { link: true })
   })
 

@@ -85,3 +85,9 @@ export type PhoneDecision =
   | { kind: 'question'; id: string; agent: string; words: string; choices: string[] }
 
 export type DecisionAnswer = { kind: 'accept' } | { kind: 'reject' } | { kind: 'choose'; choice: string }
+
+/**
+ * What became of an answer: null once it is saved, or the sentence that says why it was not. In `gone` the
+ * sentence is for good: the item was answered elsewhere or is no longer there, so trying again can't help.
+ */
+export type AnswerResult = null | string | { gone: string }

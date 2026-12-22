@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DecisionAnswer, PhoneChange, PhoneDecision } from './contract.ts'
+import type { AnswerResult, DecisionAnswer, PhoneChange, PhoneDecision } from './contract.ts'
 import { Sheet } from './Sheet.tsx'
 import './decide.css'
 
@@ -8,8 +8,7 @@ export interface DecisionSheetProps {
   /** The id of the one shown. */
   current: string
   onShow: (id: string) => void
-  /** Resolves to null once it is saved, or to the sentence that says why it was not. */
-  onAnswer: (id: string, answer: DecisionAnswer) => Promise<string | null>
+  onAnswer: (id: string, answer: DecisionAnswer) => Promise<AnswerResult>
   onClose: () => void
 }
 
@@ -31,7 +30,10 @@ interface AlertState {
   id: string
   message: string
   decision: PhoneDecision
-  keepIfGone: boolean
+  /** It can't be answered any more, so the sheet only leads on. */
+  gone: boolean
+  /** It had left the list when the sentence came, which stays on the sheet all the same. */
+  left: boolean
 }
 
 /**
@@ -102,14 +104,17 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
   const currentRef = useRef(current)
   const decisionsRef = useRef(decisions)
   /** The queue, in which the one shown keeps its place after it has left (`withPlaceOf`). */
-  const orderRef = useRef<readonly string[]>([])
+  const [queue, setQueue] = useState<readonly string[]>([])
+  const order = withPlaceOf(current, queue, decisions.map((d) => d.id))
+  if (order.length !== queue.length || order.some((id, i) => id !== queue[i])) setQueue(order)
+  const orderRef = useRef(order)
   const onShowRef = useRef(onShow)
   const onCloseRef = useRef(onClose)
 
   useLayoutEffect(() => {
     currentRef.current = current
     decisionsRef.current = decisions
-    orderRef.current = withPlaceOf(current, orderRef.current, decisions.map((d) => d.id))
+    orderRef.current = order
     onShowRef.current = onShow
     onCloseRef.current = onClose
   })
@@ -136,7 +141,7 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
   const liveIndex = decisions.findIndex((d) => d.id === current)
   const liveDecision = liveIndex !== -1 ? decisions[liveIndex]! : null
   const pendingEntry = pending.get(current) ?? null
-  const alertEntry = alert?.id === current && (liveDecision !== null || alert.keepIfGone) ? alert : null
+  const alertEntry = alert?.id === current && (liveDecision !== null || alert.gone || alert.left) ? alert : null
   const shown = liveDecision ?? pendingEntry?.decision ?? alertEntry?.decision ?? null
 
   // If the current decision disappears while nothing is being answered, move to the next one or close.
@@ -176,9 +181,11 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
     timersRef.current.set(id, timer)
 
     let failure: string | null = null
+    let gone = false
     try {
       const result = await onAnswer(id, answer)
-      if (result !== null) failure = errorSentence(result)
+      gone = result !== null && typeof result === 'object'
+      if (result !== null) failure = errorSentence(typeof result === 'object' ? result.gone : result)
     } catch (err) {
       failure = errorSentence(err)
     } finally {
@@ -214,17 +221,20 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
       }
     } else if (currentRef.current === id) {
       const stillLive = decisionsRef.current.some((d) => d.id === id)
-      setAlert({ id, message: failure, decision, keepIfGone: !stillLive })
+      setAlert({ id, message: failure, decision, gone, left: !stillLive })
     }
   }
 
   if (!shown) return null
 
   const busy = pendingEntry !== null || completedIds.has(shown.id)
-  const total = decisions.length
+  const total = order.length
   const showNav = total > 1
-  const canPrev = liveIndex > 0
-  const canNext = liveIndex !== -1 && liveIndex < total - 1
+  const place = order.indexOf(current)
+  const canPrev = place > 0
+  const canNext = place < total - 1
+  const gone = alertEntry?.gone ?? false
+  const nextId = gone ? nextDecisionId(current, order, completedIds) : null
   const expanded = expandedFor === shown.id
 
   const visibleChanges =
@@ -234,7 +244,7 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
         : shown.changes
       : []
 
-  const inlineChoices = shown.kind === 'question' && shown.choices.length > 3
+  const inlineChoices = shown.kind === 'question' && shown.choices.length > 3 && !gone
   const choiceButtons =
     shown.kind === 'question' ? (
       <div className="decide-choices">
@@ -286,7 +296,7 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
                   aria-label="Previous"
                   disabled={!canPrev}
                   onClick={() => {
-                    if (canPrev) onShow(decisions[liveIndex - 1]!.id)
+                    if (canPrev) onShow(order[place - 1]!)
                   }}
                 >
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -305,7 +315,7 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
                   aria-label="Next"
                   disabled={!canNext}
                   onClick={() => {
-                    if (canNext) onShow(decisions[liveIndex + 1]!.id)
+                    if (canNext) onShow(order[place + 1]!)
                   }}
                 >
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -370,7 +380,11 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
               </p>
             ) : null}
 
-            {shown.kind === 'proposal' ? (
+            {gone ? (
+              <button type="button" className="phone-button main" onClick={() => (nextId === null ? onClose() : onShow(nextId))}>
+                {nextId === null ? 'Close' : 'Next'}
+              </button>
+            ) : shown.kind === 'proposal' ? (
               <>
                 {shown.acceptBlocked && <p className="decide-blocked">{shown.acceptBlocked}</p>}
                 <div className="decide-actions">

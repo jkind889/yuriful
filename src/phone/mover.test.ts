@@ -148,10 +148,55 @@ describe('frames', () => {
     t.rest()
     expect(t.view()).toEqual(t.at('two'))
   })
-  it('a swipe over the whole board opens nothing', () => {
+  it('names the frame a drag or pinch from a frame at rest leaves in the middle, and goes on from there', () => {
+    // 'three' lies 900 below 'one'.
+    const drag = (t: ReturnType<typeof setup>) => t.pan(0, -900 * t.at('one').zoom)
+    const pinch = (t: ReturnType<typeof setup>) =>
+      t.mover.feed([{ type: 'start' }, { type: 'pinch', from: { x: 195, y: 452 }, to: { x: 195, y: 452 - 900 * t.at('one').zoom }, factor: 1.2 }, { type: 'end' }])
+    for (const move of [drag, pinch]) {
+      const t = open('one')
+      move(t)
+      t.rest()
+      const left = t.view()
+      expect([t.mover.frame, t.mover.whole]).toEqual(['three', false])
+      t.swipe('previous') // the view is no fitted frame, so a finger only pans
+      t.rest()
+      expect(t.view()).toMatchObject({ zoom: left.zoom, panX: left.panX + 90 })
+      expect(t.mover.frame).toBe('three')
+      t.mover.step(-1)
+      t.rest()
+      expect([t.mover.frame, t.view()]).toEqual(['two', t.at('two')])
+    }
+  })
+  it('names the frame in the middle after a second drag too, and however small it shows', () => {
+    const t = open('one')
+    t.pan(0, 200)
+    t.pan(0, -200 - 900 * t.at('one').zoom)
+    expect(t.mover.frame).toBe('three')
+    const u = open('one')
+    u.frames.three = { left: 450, top: 1200, right: 550, bottom: 1270 }
+    u.pan(0, -885 * u.at('one').zoom)
+    expect(u.mover.frame).toBe('three')
+  })
+  it('keeps the open frame named where there is none, or while it is in the middle itself', () => {
+    const t = open('one')
+    t.pan(0, -450 * t.at('one').zoom)
+    t.rest()
+    expect([t.mover.frame, t.mover.whole]).toEqual(['one', false])
+    t.mover.step(1)
+    t.rest()
+    expect(t.view()).toEqual(t.at('two'))
+    const u = open('one')
+    u.frames.three = { left: 0, top: 300, right: 1000, bottom: 1000 }
+    u.pan(0, -60)
+    expect(u.mover.frame).toBe('one')
+  })
+  it('a swipe or a pinch over the whole board opens nothing', () => {
     const t = setup()
     t.swipe('next')
     t.rest()
+    expect(t.mover.frame).toBeNull()
+    t.mover.feed([{ type: 'start' }, { type: 'pinch', from: { x: 100, y: 400 }, to: { x: 195, y: 452 }, factor: 3 }, { type: 'end' }])
     expect(t.mover.frame).toBeNull()
   })
 })
