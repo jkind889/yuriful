@@ -34,8 +34,14 @@ export interface FolderStatus {
   requests: number
 }
 
-/** How often the folder is looked at while the board is on the screen: a save made on the computer is told to nobody. */
-export const LOOK_MS = 5000
+/**
+ * How often the folder is looked at while the board is on the screen, for what the live link doesn't tell: a file
+ * changed or deleted outside Yuriful, a missed message, a computer that has gone. It is the longest the link itself
+ * waits before it tries again (`RETRY_MS.most`), so a phone that lost the computer finds out either way in that time.
+ */
+export const LOOK_MS = 15_000
+/** The same while an answer given here has not arrived, or the computer can’t be reached: the page says so until a look finds otherwise. */
+export const UNSETTLED_LOOK_MS = 5000
 /** The live link's name for a phone. No board file can have it, so an agent is never told that the board is open in a tab. */
 const LISTENER = { file: 'phone', id: 'phone' }
 
@@ -92,7 +98,7 @@ export function openPhone(el: HTMLElement, show: (page: PhonePage) => void, tell
       update({ unsent: open.editor.decisionsUnsent() })
     } finally {
       looking = false
-      if (!gone && document.visibilityState === 'visible') timer = setTimeout(() => void look(), LOOK_MS)
+      if (!gone && document.visibilityState === 'visible') timer = setTimeout(() => void look(), status.unsent || !status.reached ? UNSETTLED_LOOK_MS : LOOK_MS)
     }
   }
   /** After a time in which nothing was heard: the phone slept, or the link broke. */

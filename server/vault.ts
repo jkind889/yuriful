@@ -236,9 +236,12 @@ type Held = { kind: 'busy' }
 type OtherBoard = { kind: 'other' }
 /** A refusal of a save's kinds that an image, an action or a save can meet alike (not `other-board`, which only a list action meets). */
 type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
+/** What writing a board gives. That a tab holds it back is only said by `save`, to a phone. */
+type Written = Exclude<SaveAnswer, { error: 'being-edited' }>
 type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRename[] }
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
-type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean }
+/** `shown`: a person's screen has drawn the board's pictures, so they are not decoded again. */
+type DirectAgent = { author?: EntryAuthor; blocked?: () => boolean; shown?: true }
 type ConsumeProposalPass = (boardId: string, rev: string) => boolean
 export type ProposalArtifacts = (boardId: string, rev: string, writeStill: (asset: AssetMeta & { bytes: Buffer }) => Promise<ImageAnswer>) =>
   PassArtifacts | undefined | Promise<PassArtifacts | undefined>
@@ -1566,7 +1569,7 @@ export class Vault {
   }
 
   /** The refusal when the board stored is neither `base` nor one of `mine`, else null. */
-  private mismatch(slot: Slot, cur: Current, base: string | null, mine: readonly string[]): SaveAnswer | null {
+  private mismatch(slot: Slot, cur: Current, base: string | null, mine: readonly string[]): Written | null {
     if (cur.kind === 'file' && !cur.read.ok && cur.read.reason === 'newer') return { ok: false, error: 'newer', detail: cur.read.detail }
     const rev = cur.kind === 'file' ? cur.rev : null
     if (base === rev || (rev !== null && mine.includes(rev))) return null
@@ -1782,13 +1785,17 @@ export class Vault {
    * Rules 14 to 22: a save to the board file `board`, taken alone among the requests to that board.
    * `new` (B4) creates a board file named from the title, with `base: null`; when a file already holds
    * the id of the board sent (B4a, a first save whose answer was lost), it is a save to that file.
+   * `isBusy`: given for a phone's save, which is refused with nothing written while a tab is being edited.
    */
-  async save(board: string, req: SaveRequest, onLinks?: LinkUpdate): Promise<SaveAnswer> {
+  async save(board: string, req: SaveRequest, onLinks?: LinkUpdate, isBusy?: () => boolean): Promise<SaveAnswer> {
     if (board !== NEW_BOARD) {
-      const answer = await this.forBoard(board, req.id, (slot, cur) => this.saveNow(slot, req, cur, 'check-links'))
-      if (!('changes' in answer)) return answer
+      let held = false
+      const guard: DirectAgent | undefined = isBusy && { blocked: () => (held ||= isBusy()), shown: true }
+      const said = (answer: SaveAnswer): SaveAnswer => (held && !answer.ok ? { ok: false, error: 'being-edited' } : answer)
+      const answer = await this.forBoard(board, req.id, (slot, cur) => this.saveNow(slot, req, cur, 'check-links', guard))
+      if (!('changes' in answer)) return said(answer)
       // Release the single board's queue before joining all of them. The revision is checked again there.
-      return this.serialAllBoards(() => this.saveFrameRename(answer, req, onLinks))
+      return said(await this.serialAllBoards(() => this.saveFrameRename(answer, req, onLinks, guard)))
     }
     if (req.base !== null) return { ok: false, error: 'bad-request', detail: 'A new board is saved expecting no board (base: null).' }
     const first = await this.serialNew(async (): Promise<{ done: SaveAnswer } | { held: string } | { arrived: string }> => {
@@ -1828,10 +1835,10 @@ export class Vault {
   }
 
   /** A save, to the board of `slot`, or to a new board file when `slot` is null. `known`: the board file as just read in this turn of the slot's line. */
-  private saveNow(slot: Slot, req: SaveRequest, known: Current | undefined, check: 'check-links'): Promise<SaveAnswer | FrameSave>
-  private saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void, agent?: DirectAgent): Promise<SaveAnswer>
-  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: 'check-links' | ((file: string) => void), agent?: DirectAgent): Promise<SaveAnswer | FrameSave> {
-    const bad = (detail: string): SaveAnswer => ({ ok: false, error: 'bad-request', detail })
+  private saveNow(slot: Slot, req: SaveRequest, known: Current | undefined, check: 'check-links', agent?: DirectAgent): Promise<Written | FrameSave>
+  private saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: (file: string) => void, agent?: DirectAgent): Promise<Written>
+  private async saveNow(slot: Slot | null, req: SaveRequest, known?: Current, onArrived?: 'check-links' | ((file: string) => void), agent?: DirectAgent): Promise<Written | FrameSave> {
+    const bad = (detail: string): Written => ({ ok: false, error: 'bad-request', detail })
     const mine = Array.isArray(req.mine) ? req.mine.filter(isRev) : []
     if ((req.base !== null && typeof req.base !== 'string') || !isRev(req.rev)) return bad('A save names the revision it expects as a SHA-256 hash.')
     if (req.text === undefined && req.ops === undefined) return bad('A save carries the board or what changed.')
@@ -1845,6 +1852,7 @@ export class Vault {
       const refused = this.mismatch(slot, cur, req.base, mine)
       if (refused) return refused
       if (cur.rev === req.rev) return { ok: true, rev: cur.rev, file: slot.file } // already there (rule 19)
+      if (agent?.blocked?.()) return Vault.GONE
     }
 
     // Rule 14a: the board the save names, by its revision, whichever way it came.
@@ -1883,7 +1891,7 @@ export class Vault {
     if (missing.length > 0) return { ok: false, error: 'missing', ids: missing }
     // A direct write has no tab to decode new images before accepting them. A header
     // can survive a partial download, leaving the board read-only on its first open.
-    if (agent && found.size) {
+    if (agent && !agent.shown && found.size) {
       const existing = referencedAssetIds(baseBoard?.objects ?? [])
       const videos = new Set(board.objects.flatMap(o => o.type === 'video' ? [o.assetId] : []))
       for (const [id, file] of found) {
@@ -2171,7 +2179,7 @@ export class Vault {
   }
 
   /** X2. A frame rename, including Undo or Redo, and its references are a single folder operation. */
-  private async saveFrameRename(plan: FrameSave, req: SaveRequest, notify?: LinkUpdate): Promise<SaveAnswer> {
+  private async saveFrameRename(plan: FrameSave, req: SaveRequest, notify?: LinkUpdate, agent?: DirectAgent): Promise<SaveAnswer> {
     const { slot, revision, source, changes } = plan
     const current = await this.refresh(slot)
     if (current.kind === 'busy') return { ok: false, error: 'busy', file: slot.file }
@@ -2184,7 +2192,7 @@ export class Vault {
     let updatedBoards: string[] = []
     const result = await this.notes.withFrameLinks(changes, async () => {
       const boards = await this.rewriteBoards(changes, { slot, save: async () => {
-        saved = await this.saveNow(slot, req, current)
+        saved = await this.saveNow(slot, req, current, undefined, agent)
         return saved
       } })
       if (!boards.ok) return boards.refusal

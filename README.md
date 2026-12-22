@@ -666,7 +666,7 @@ npm run macs -- "D:\Yuriful" studio-mac my-iphone
 
 You can also name only phones. The command prints which devices get the editor and which get the phone view. Open the printed **/boards** link on the iPhone with Tailscale connected.
 
-On the phone you can look around a board, its pictures, videos and notes, accept or reject an agent's proposals, and answer its questions by tapping a choice. A proposal that changes the words of a note can only be accepted on a computer. Accepted changes save to the same board on the main computer. You cannot edit, rename, make or delete boards, change notes, add pictures or open Stash there. An iPhone or iPad never gets the full editor.
+On the phone you can look around a board, its pictures, videos and notes, accept or reject an agent's proposals, and answer its questions by tapping a choice. A proposal that changes the words of a note can only be accepted on a computer. Accepted changes save to the same board on the main computer. A tab open there shows them at once, and its Undo takes them back. While you are in the middle of an edit there, the phone asks you to try again in a moment. You cannot edit, rename, make or delete boards, change notes, add pictures or open Stash there. An iPhone or iPad never gets the full editor.
 
 Yuriful and this command must both be running on the main computer, and the computer must stay awake. To add a phone later, stop the command with Ctrl+C and restart it with every name. To save something from your phone, use [phone capture](#save-from-your-phone), which is a separate command and address that only adds to Stash.
 

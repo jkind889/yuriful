@@ -124,6 +124,9 @@ export class MissingAssetError extends Error {
   }
 }
 
+/** Rule D3 of the phone view: why a phone's save is refused while a tab holds something unsaved. Nothing was written. */
+export const BEING_EDITED = 'This board is being edited on the computer, so try again in a moment.'
+
 /** Storage did not become available in time (another tab is holding it). Nothing was written; retry later. */
 export class StorageBusyError extends Error {
   constructor(message = 'Storage is held by another yuriful tab. Close other yuriful tabs, then Retry.') {

@@ -33,6 +33,7 @@ import { followWikiLinks, noteRename } from '../model/wikiIndex.ts'
 import type { WikiRename } from '../model/wikiLinks.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
+  BEING_EDITED,
   BoardConflictError,
   BoardDeletedError,
   MissingAssetError,
@@ -62,6 +63,9 @@ export { cannotWriteMessage } from './cannotWrite.ts'
 
 /** What a closing page may send, with room to spare under the browser's 64 KB for all such requests (measurement M1). */
 const CLOSING_LIMIT = 60_000
+
+/** A refusal that gives no reason of its own: the private link's, for a device or a request it does not let through. */
+export const NOT_ACCEPTED = 'The computer didn’t accept this, so nothing was saved. Check the board there.'
 
 export interface HttpBoardStoreOptions {
   /** The server's address, such as `http://127.0.0.1:5173`; the page's own when absent. */
@@ -148,6 +152,10 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       return new Error(answer.detail)
     case 'deleted':
       return new BoardDeletedError() // B32
+    case 'being-edited':
+      return new Error(BEING_EDITED)
+    default:
+      return new Error(NOT_ACCEPTED)
   }
 }
 
@@ -631,7 +639,11 @@ export class HttpBoardStore implements BoardStore {
       if (!(e instanceof VaultElsewhereError)) lostIt() // another folder refused it before reading it
       throw e
     }
-    if (res.status === 401 || res.status === 403) throw new Error(`Yuriful refused this tab (${res.status}).`)
+    if (res.status === 401 || res.status === 403) {
+      // Yuriful's own refusal has a `detail`. The private link's has none.
+      const refusal = (await res.json().catch(() => null)) as { error?: unknown; detail?: unknown } | null
+      throw new Error(refusal?.error === 'refused' && refusal.detail === undefined ? NOT_ACCEPTED : `Yuriful refused this tab (${res.status}).`)
+    }
     try {
       const answer = (await res.json()) as SaveAnswer
       // A held board file (rule 17) and a write the folder refused (rule W5) were answered with nothing

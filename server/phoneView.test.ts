@@ -6,13 +6,15 @@ import path from 'node:path'
 import { WebSocket } from 'ws'
 import { expect, it, vi } from 'vitest'
 import { acceptRows, type Proposal } from '../src/model/proposals/index.ts'
-import { BoardConflictError } from '../src/persistence/boardStore.ts'
-import { HttpBoardStore } from '../src/persistence/httpBoardStore.ts'
+import type { BoardState } from '../src/model/ops.ts'
+import { BEING_EDITED, BoardConflictError } from '../src/persistence/boardStore.ts'
+import { HttpBoardStore, NOT_ACCEPTED } from '../src/persistence/httpBoardStore.ts'
 import { accessLines, deviceAccess, inlineScriptSources, macEditor, type Role } from './macEditor.ts'
 import type { RemoteMcp } from './remoteMcp.ts'
-import { apiRequest, makePng, postDraft, sendHttp, startProposalServer, STUDIO_COVER_ASSET_ID, type ProposalServer } from './proposals.testkit.ts'
+import { apiRequest, connectTab, makePng, postDraft, sendHttp, startProposalServer, STUDIO_COVER_ASSET_ID, type ProposalServer, type TabSocket } from './proposals.testkit.ts'
 import { callTool } from './readingTools.ts'
-import { wholeSave } from './testing.ts'
+import { removeDir, tempDir, wholeSave } from './testing.ts'
+import { Vault } from './vault.ts'
 import { videoBoard } from './video.testkit.ts'
 
 // Rules S1 and S2 of the phone view in docs/expected-behavior.md, with V7 where looking must not write.
@@ -509,4 +511,180 @@ it('attaches a phone to the live link only as a listener, whatever its address a
     link.close()
     await s.close()
   }
+})
+
+// Rules D3, V8 and S2 between a phone and the computer's own tabs: who is told of a save, and when a phone's save waits.
+
+/** Says what the tab on the computer is doing, and waits until the server has taken it in. */
+async function says(tab: TabSocket, s: ProposalServer, state: { busy: boolean; readOnly?: boolean }) {
+  tab.send({ type: 'context', boardFile: s.boardFile, boardId: s.boardId, ...state, selectedIds: [], visibleIds: [], active: true, at: 1,
+    viewport: { zoom: 1, panX: 0, panY: 0 }, canvasSize: { width: 800, height: 600 } })
+  const pong = once(tab.ws, 'pong')
+  tab.ws.ping()
+  await pong
+}
+
+/** A tab on the computer, a phone listening through the private link, and saves sent through the link by either device. */
+async function together() {
+  const s = await startProposalServer()
+  const link = await start(s.dir)
+  const tab = await connectTab(s, s.boardFile)
+  await says(tab, s, { busy: false })
+  const heard: Array<{ type: string }> = []
+  const listener = new WebSocket(`ws://127.0.0.1:${link.port}/api/live?role=tab&vault=${s.key}&board=phone`, { headers: { ...as(phone), origin } })
+  listener.on('message', data => heard.push(JSON.parse(String(data))))
+  await once(listener, 'open')
+  return {
+    s, link, tab,
+    /** A save of the studio board with `change` made to it. */
+    saveOf: (change: Partial<BoardState>, base = s.boardRev) => ({ ...wholeSave({ ...s.boardDoc, ...change }, base, 'naky', s.boardId), id: s.boardId }),
+    save: (ip: string, body: object, headers = {}) => sendHttp(link.port, 'POST', boardPath(s) + '/save', { ...writing(ip, s.key), ...headers }, JSON.stringify(body)),
+    /** The changed boards the tab and the phone have heard of by now. */
+    told: async () => {
+      for (const ws of [tab.ws, listener]) {
+        const pong = once(ws, 'pong')
+        ws.ping()
+        await pong
+      }
+      const [toTab, toPhone] = [tab.messages, heard].map(all => all.filter(m => m.type === 'board-changed'))
+      return { tab: toTab!, phone: toPhone! }
+    },
+    close: async () => {
+      tab.close()
+      listener.terminate()
+      link.close()
+      await s.close()
+    },
+  }
+}
+
+it('tells the tabs and the phones of a phone’s save, and what it was made from', async () => {
+  const t = await together()
+  const { s } = t
+  try {
+    const body = t.saveOf({ objects: s.boardDoc.objects.slice(0, -1) })
+    expect((await t.save(phone, body)).json).toMatchObject({ ok: true, rev: body.rev })
+    const change = { type: 'board-changed', boardId: s.boardId, boardFile: s.boardFile, base: s.boardRev, rev: body.rev }
+    expect(await t.told()).toEqual({ tab: [change], phone: [change] })
+    // A refused save is told to nobody.
+    expect((await t.save(phone, t.saveOf({ title: 'Older' }))).json).toMatchObject({ error: 'conflict' })
+    expect(await t.told()).toEqual({ tab: [change], phone: [change] })
+  } finally { await t.close() }
+})
+
+it('refuses a phone’s save before writing anything while a tab is being edited, and takes it once the tab is idle', async () => {
+  const t = await together()
+  const { s, tab } = t
+  try {
+    const drafted = await postDraft(s, s.boardFile, { reason: 'Credit', changes: [{ kind: 'add-text', words: 'Credit' }] }, { agent: 'Luna' })
+    const { id } = drafted.json!.proposal as Proposal
+    const body = t.saveOf({ objects: s.boardDoc.objects.slice(0, -1) })
+    await says(tab, s, { busy: true })
+    const before = contents(s.dir)
+    expect(await t.save(phone, body)).toMatchObject({ status: 409, json: { ok: false, error: 'being-edited' } })
+    expect(contents(s.dir)).toEqual(before)
+    expect(await t.told()).toEqual({ tab: [], phone: [] })
+
+    // Reading, rejecting and answering go on.
+    const post = (at: string, data: object) => sendHttp(t.link.port, 'POST', boardPath(s) + at, writing(phone, s.key), JSON.stringify(data))
+    expect((await sendHttp(t.link.port, 'GET', boardPath(s), as(phone))).status).toBe(200)
+    expect((await post(`/proposals/${id}/outcomes`, { outcomes: [{ n: 1, state: 'rejected' }] })).status).toBe(200)
+    expect((await callTool(s.dir, 'ask_question', { board: s.boardFile, items: ['K4'], words: 'Finish?', choices: ['Matte', 'Gloss'] }, { agent: 'Luna' })).isError).toBe(false)
+    const cards = '/requests?id=' + s.boardId
+    const [card] = (await sendHttp(t.link.port, 'GET', boardPath(s) + cards, as(phone))).json!.cards as Array<{ id: string; version: number }>
+    expect((await post(cards, { action: 'choose', id: card!.id, version: card!.version, choice: 'Matte' })).json).toMatchObject({ ok: true })
+
+    await says(tab, s, { busy: false })
+    expect((await t.save(phone, body)).json).toMatchObject({ ok: true })
+    // A save that landed and is asked about again, its answer lost, is still a yes, whatever the tab does since.
+    await says(tab, s, { busy: true })
+    expect((await t.save(phone, { ...body, mine: [body.rev] })).json).toMatchObject({ ok: true, rev: body.rev })
+  } finally { await t.close() }
+})
+
+it('does not wait for a tab that has stopped saving, or for one on another board', async () => {
+  const t = await together()
+  const { s } = t
+  try {
+    await says(t.tab, s, { busy: true, readOnly: true })
+    const other = await connectTab(s, 'Another.board.jsonl', 'other')
+    expect(s.hub.hasBusyBoard(s.boardFile, s.boardId)).toBe(true) // an agent's direct edit still waits
+    expect((await t.save(phone, t.saveOf({ objects: s.boardDoc.objects.slice(1) }))).json).toMatchObject({ ok: true })
+    other.close()
+  } finally { await t.close() }
+})
+
+it('marks every save of a phone and none of a Mac, whatever their pages send', async () => {
+  const t = await together()
+  const { s } = t
+  try {
+    await says(t.tab, s, { busy: true })
+    const body = t.saveOf({ objects: s.boardDoc.objects.slice(1) })
+    for (const headers of [{}, { 'X-Yuriful-Phone': '' }, { 'X-Yuriful-Phone': '0' }, { 'x-yuriful-phone': 'false' }, { Connection: 'X-Yuriful-Phone' }]) {
+      expect((await t.save(phone, body, headers)).json, JSON.stringify(headers)).toMatchObject({ error: 'being-edited' })
+    }
+    // A Mac's save goes in beside a busy tab as before. Phones hear of it and tabs don't.
+    expect((await t.save(mac, body, { 'X-Yuriful-Phone': '1' })).json).toMatchObject({ ok: true, rev: body.rev })
+    expect(await t.told()).toEqual({ tab: [], phone: [{ type: 'board-changed', boardId: s.boardId, boardFile: s.boardFile, base: s.boardRev, rev: body.rev }] })
+  } finally { await t.close() }
+})
+
+it('tells phones at once of a save or a rename made on the computer, and tells tabs nothing new', async () => {
+  const t = await together()
+  const { s } = t
+  try {
+    const body = t.saveOf({ objects: s.boardDoc.objects.slice(1) })
+    expect((await apiRequest(s, 'POST', boardPath(s) + '/save', body)).json).toMatchObject({ ok: true })
+    const saved = { type: 'board-changed', boardId: s.boardId, boardFile: s.boardFile, base: s.boardRev, rev: body.rev }
+    expect(await t.told()).toEqual({ tab: [], phone: [saved] })
+    const renamed = (await apiRequest(s, 'POST', boardPath(s) + '/rename', { id: s.boardId, title: 'Night sleeves' })).json!
+    const told = await t.told()
+    expect(told.phone[1]).toMatchObject({ boardId: s.boardId, boardFile: renamed.file, base: body.rev, title: 'Night sleeves' })
+    expect(told.tab).toEqual([])
+  } finally { await t.close() }
+})
+
+it('stops a phone’s save when a tab starts editing just before the file is replaced', async () => {
+  const dir = tempDir()
+  let editing = false
+  const vault = await Vault.open(dir, { device: 'naky', onStep(step) { if (step === 'temp') editing = true } })
+  try {
+    const board = { title: 'Study', frames: [], objects: [] }
+    const first = await vault.save('new', wholeSave(board, null, 'naky', 'board-1'))
+    if (!first.ok) throw Error(first.error)
+    editing = false
+    const next = { ...wholeSave({ ...board, title: 'Study two' }, first.rev, 'naky', 'board-1'), id: 'board-1' }
+    const before = contents(path.join(dir, 'boards'))
+    expect(await vault.save(first.file, next, undefined, () => editing)).toEqual({ ok: false, error: 'being-edited' })
+    expect(contents(path.join(dir, 'boards'))).toEqual(before)
+    expect(await vault.save(first.file, next, undefined, () => false)).toMatchObject({ ok: true })
+  } finally {
+    vault.close()
+    removeDir(dir)
+  }
+})
+
+it('gives a refused save a sentence, whoever refused it', async () => {
+  const t = await together()
+  const { s, link, tab } = t
+  vi.stubGlobal('fetch', phoneFetch(link.port, []))
+  const store = new HttpBoardStore({ baseUrl: 'http://127.0.0.1:' + link.port, vault: { key: s.key, folder: 'x' }, board: s.boardFile })
+  try {
+    const loaded = (await store.load())!
+    const doc = { ...loaded.doc, objects: loaded.doc.objects.slice(1) }
+    const outcome = (d = doc, bytes: Parameters<HttpBoardStore['save']>[2] = () => undefined) => store.save(d, loaded.token, bytes).then(() => 'saved', (e?: Error) => e?.message)
+    await says(tab, s, { busy: true })
+    expect(await outcome()).toBe(BEING_EDITED)
+    await says(tab, s, { busy: false })
+    // A proposed picture that has gone from the folder: the link takes no upload from a phone.
+    const image = { ...loaded.doc.objects.find(o => o.type === 'image')!, id: 'late', assetId: 'gone01', code: 'Z9' }
+    const asset = { id: 'gone01', name: 'gone.png', type: 'image/png', bytes: new Uint8Array(makePng(4, 4)).buffer }
+    expect(await outcome({ ...doc, objects: [...doc.objects, image] }, id => id === 'gone01' ? asset : undefined)).toBe(NOT_ACCEPTED)
+    for (const status of [400, 403, 404]) {
+      vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ ok: false, error: 'refused' }), { status }))
+      expect(await outcome(), String(status)).toBe(NOT_ACCEPTED)
+    }
+    vi.stubGlobal('fetch', phoneFetch(link.port, []))
+    expect(await outcome()).toBe('saved')
+  } finally { await t.close() }
 })

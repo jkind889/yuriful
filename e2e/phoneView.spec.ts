@@ -3,7 +3,8 @@
  *
  * Each test has its own folder and server, a 390 by 844 touch screen, and real touches sent through the
  * browser's own input (`Input.dispatchTouchEvent`), so that pointer events, capture and `touch-action` are
- * the browser's. The page never calls the Editor.
+ * the browser's. The page never calls the Editor. With `link`, the phone goes through the real private link
+ * (`phoneLink.ts`), as every phone does; without it the vault serves the page itself and takes it for a tab.
  */
 import type { Browser, CDPSession, Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
@@ -21,7 +22,9 @@ import type { ImageAnswer, ProposalDraftAnswer, ProposalDraftRequest, SaveAnswer
 import { AGENT_HEADER, NEW_BOARD, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import { expect, test } from './fixtures.ts'
 import { APP_READY_MS, pngBuffer } from './helpers.ts'
-import { startVaultProcess } from './vaultProcess.ts'
+import { startPhoneLink } from './phoneLink.ts'
+import type { PhoneLink } from './phoneLink.ts'
+import { boardAddress, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
 const FILE = 'Harbour study.board.jsonl'
@@ -67,13 +70,14 @@ interface Env {
 async function onPhone(
   browser: Browser,
   run: (env: Env) => Promise<void>,
-  opts: { board?: BoardState | null; notes?: Record<string, string>; open?: boolean; reduced?: boolean } = {},
+  opts: { board?: BoardState | null; notes?: Record<string, string>; open?: boolean; reduced?: boolean; link?: boolean } = {},
 ) {
   const board = opts.board === undefined ? harbour() : opts.board
   const vault = await startVaultProcess({
     folderName: 'Studio',
     ...(board && { seedBoardFile: { fileName: FILE, text: seedText(board) }, seedAssets: { [imageFileName(COVER)]: pngBuffer(200, 140) } }),
   })
+  let link: PhoneLink | null = null
   const context = await browser.newContext({
     viewport: SCREEN,
     hasTouch: true,
@@ -89,18 +93,38 @@ async function onPhone(
     }
     const page = await context.newPage()
     const fingers = new Fingers(await context.newCDPSession(page))
-    if (opts.open !== false) await openBoard(page, vault)
+    if (opts.link) link = await startPhoneLink(vault.folder, test.info().project.use.baseURL!)
+    if (opts.open !== false) await openBoard(page, vault, link)
     await run({ vault, page, fingers })
   } finally {
     await context.close()
+    link?.close()
     await vault.cleanup()
   }
 }
 
+/** The same board open in a tab on the computer, beside the phone. */
+async function onComputer(browser: Browser, vault: VaultProcess, run: (tab: Page) => Promise<void>) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  try {
+    const tab = await context.newPage()
+    await tab.goto(boardAddress(vault))
+    await waitVaultSaved(tab, vault.folderName, APP_READY_MS)
+    await expect(item(tab, 'tx-loose')).toBeVisible()
+    await tab.getByRole('button', { name: 'Fit to content', exact: true }).click()
+    await still(tab)
+    await run(tab)
+  } finally {
+    await context.close()
+  }
+}
+/** Has the phone look at the folder now, as it does when its network comes back, rather than at its next look. */
+const lookNow = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event('online')))
+
 const phoneUrl = (vault: VaultProcess, at: string) => `${vault.url}/phone.html?at=${encodeURIComponent(at)}`
 
-async function openBoard(page: Page, vault: VaultProcess) {
-  await page.goto(phoneUrl(vault, addressOf(FILE)))
+async function openBoard(page: Page, vault: VaultProcess, link: PhoneLink | null = null) {
+  await page.goto(link ? link.url + addressOf(FILE) : phoneUrl(vault, addressOf(FILE)))
   await expect(page.locator('.phone-top h1')).not.toBeEmpty({ timeout: APP_READY_MS })
   await still(page)
 }
@@ -232,7 +256,7 @@ async function propose(vault: VaultProcess, body: object): Promise<Proposal> {
   if (!answer.ok) throw new Error(JSON.stringify(answer))
   return answer.proposal
 }
-/** A save as the computer's own tab makes one, which the server tells nobody of. */
+/** A save as the computer's own tab makes one, which the server tells phones of and no tab. */
 async function saveOnComputer(vault: VaultProcess, change: (board: BoardState) => BoardState) {
   const { base, headers } = await server(vault)
   const now = fs.readFileSync(boardPath(vault), 'utf8')
@@ -376,7 +400,8 @@ test.describe('V: the board', () => {
         await fit(page).tap()
         await page.keyboard.press('Delete')
         await page.keyboard.press('Control+v')
-        await page.waitForTimeout(6500) // past the editor's own save, and one look at the folder
+        await lookNow(page)
+        await page.waitForTimeout(2000) // past the editor's own save, and that look at the folder
         await page.goto('about:blank')
         await page.waitForTimeout(700)
         expect(writes).toEqual([])
@@ -391,10 +416,18 @@ test.describe('V: the board', () => {
       await fingers.pinch([195, 420], 100, 190)
       await still(page)
       const before = await box(page, 'f-water')
+      await page.route('**/api/boards', (route) => route.abort()) // told by the live link, not found by a look at the folder
       await saveOnComputer(vault, withWords('tx-loose', 'The harbour master said yes'))
-      await expect(item(page, 'tx-loose')).toContainText('said yes', { timeout: 12_000 })
+      await expect(item(page, 'tx-loose')).toContainText('said yes', { timeout: 3000 })
       expect(await box(page, 'f-water')).toEqual(before)
-    })
+    }, { link: true })
+  })
+
+  test('finds a file changed outside Yuriful at its next look, which nothing announces', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      fs.writeFileSync(boardPath(vault), seedText(withWords('tx-loose', 'Written by another program')(harbour())))
+      await expect(item(page, 'tx-loose')).toContainText('another program', { timeout: 20_000 })
+    }, { link: true })
   })
 
   test('keeps the view when the open frame is deleted, and the frame bar goes', async ({ browser }) => {
@@ -404,10 +437,10 @@ test.describe('V: the board', () => {
       await expectFrame(page, 'f-water', 'The water', '2 of 3')
       const before = await box(page, 'f-morning')
       await saveOnComputer(vault, (b) => ({ ...b, frames: b.frames.filter((f) => f.id !== 'f-water'), objects: b.objects.filter((o) => o.frameId !== 'f-water') }))
-      await expect(frameBar(page)).toBeHidden({ timeout: 12_000 })
+      await expect(frameBar(page)).toBeHidden({ timeout: 3000 })
       expect(await box(page, 'f-morning')).toEqual(before)
       await expect(fit(page)).toBeVisible()
-    })
+    }, { link: true })
   })
 
   test('is no open tab to an agent, which hears of the computer’s own tab only', async ({ browser }) => {
@@ -423,6 +456,7 @@ test.describe('V: the board', () => {
   test('says so when the board is deleted, with a way back', async ({ browser }) => {
     await onPhone(browser, async ({ page, vault }) => {
       fs.rmSync(boardPath(vault))
+      await lookNow(page)
       await expect(page.getByRole('alert')).toContainText('This board was deleted.', { timeout: 12_000 })
       await page.getByRole('link', { name: 'Boards' }).tap()
       await expect(page).toHaveURL(/at=%2Fboards/)
@@ -432,6 +466,7 @@ test.describe('V: the board', () => {
   test('says so when the computer is away, and goes on when it is back', async ({ browser }) => {
     await onPhone(browser, async ({ page, vault }) => {
       await vault.stop()
+      await lookNow(page)
       await expect(page.getByText('Can’t reach the computer.')).toBeVisible({ timeout: 12_000 })
       await vault.restart()
       await saveOnComputer(vault, withWords('tx-loose', 'Back again'))
@@ -616,6 +651,74 @@ test.describe('D: what waits', () => {
       await expect(sheet(page)).toHaveCount(0)
       expect(wordsOnDisk(vault)).toEqual(expect.arrayContaining(['Changed on the computer', 'Photo by Ines Prado']))
     })
+  })
+
+  /** The credit goes on the board from the phone. A second one follows it at once, as a person working through what waits does. */
+  test('is taken by a tab on the computer, which goes on editing, saving and undoing it', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      await onComputer(browser, vault, async (tab) => {
+        await propose(vault, credit)
+        await propose(vault, { reason: 'Date the picture', changes: [{ kind: 'add-text', words: 'June 1974', place: { in: 'f-night' } }] })
+        await waiting(page, 2).tap()
+        await press(page, 'Accept')
+        await expect(sheet(page)).toContainText('Date the picture')
+        await press(page, 'Accept')
+        await expect(sheet(page)).toHaveCount(0)
+        await still(page)
+        const here = await where(page)
+        for (const words of ['Photo by Ines Prado', 'June 1974']) await expect(tab.locator('.scene-layer')).toContainText(words)
+
+        // The next edit on the computer saves over what the phone accepted, and the phone shows it.
+        await tab.mouse.click(...centre(await box(tab, 'tx-loose')))
+        await tab.keyboard.press('Delete')
+        await expect.poll(() => wordsOnDisk(vault)).not.toContain('Ask the harbour master')
+        expect(wordsOnDisk(vault)).toEqual(expect.arrayContaining(['Photo by Ines Prado', 'June 1974']))
+        await waitVaultSaved(tab, vault.folderName)
+        await expect(item(page, 'tx-loose')).toHaveCount(0, { timeout: 3000 })
+        expect(await where(page)).toEqual(here.filter(([id]) => id !== 'tx-loose')) // its view stayed
+
+        // Undo on the computer: its own edit first, then one acceptance at a time.
+        await tab.keyboard.press('Control+z')
+        await expect.poll(() => wordsOnDisk(vault)).toContain('Ask the harbour master')
+        await tab.keyboard.press('Control+z')
+        await expect.poll(() => wordsOnDisk(vault)).not.toContain('June 1974')
+        expect(wordsOnDisk(vault)).toContain('Photo by Ines Prado')
+        await tab.keyboard.press('Control+z')
+        await expect.poll(() => wordsOnDisk(vault)).not.toContain('Photo by Ines Prado')
+        await waitVaultSaved(tab, vault.folderName)
+        expect(objectsOnDisk(vault).map((o) => o.id).sort()).toEqual(harbour().objects.map((o) => o.id).sort())
+        await expect(page.locator('.scene-layer')).not.toContainText('Photo by Ines Prado', { timeout: 3000 })
+      })
+    }, { link: true })
+  })
+
+  test('waits while a text is being edited on the computer, and loses nothing on either side', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      await onComputer(browser, vault, async (tab) => {
+        const proposal = await propose(vault, credit)
+        await tab.mouse.dblclick(...centre(await box(tab, 'tx-loose')))
+        await expect(tab.locator('.ProseMirror-focused')).toBeVisible()
+        await tab.keyboard.press('Control+End')
+        await tab.keyboard.type(' about the tides')
+
+        await waiting(page, 1).tap()
+        await press(page, 'Accept')
+        await expect(sheet(page).getByRole('alert')).toHaveText('This board is being edited on the computer, so try again in a moment.', { timeout: 10_000 })
+        expect(wordsOnDisk(vault)).not.toContain('Photo by Ines Prado')
+        const kept = JSON.parse(fs.readFileSync(path.join(vault.folder, '.yuriful', 'proposals', ID, `${proposal.id}.json`), 'utf8')) as Proposal
+        expect(kept.items[0]!.outcome).toBeUndefined() // it still waits
+        await expect(page.locator('.scene-layer')).not.toContainText('Photo by Ines Prado')
+
+        await tab.keyboard.press('Escape')
+        await expect.poll(() => wordsOnDisk(vault)).toContain('Ask the harbour master about the tides')
+        await expect(item(page, 'tx-loose')).toContainText('about the tides', { timeout: 3000 })
+        await press(page, 'Accept')
+        await expect(sheet(page)).toHaveCount(0)
+        expect(wordsOnDisk(vault)).toEqual(expect.arrayContaining(['Ask the harbour master about the tides', 'Photo by Ines Prado']))
+        await expect(tab.locator('.scene-layer')).toContainText('Photo by Ines Prado')
+        await waitVaultSaved(tab, vault.folderName)
+      })
+    }, { link: true })
   })
 
   test('says so when the computer is away, and saves nothing later by itself', async ({ browser }) => {
