@@ -280,3 +280,49 @@ it('is not being edited for ever by a note that can’t be written, and keeps it
   await pass(3000)
   expect(folder.api.words(NOTE)).toBe('High at ten\n')
 })
+
+/** Whether closing the tab now asks first. */
+function asksBeforeLeaving() {
+  const leaving = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(leaving)
+  return leaving.defaultPrevented
+}
+
+it('asks before the tab closes until the note’s file has the words, and not otherwise', async () => {
+  expect(asksBeforeLeaving()).toBe(false)
+  let release = () => {}
+  const save = folder.notes.save
+  folder.notes.save = async (...args) => {
+    await new Promise<void>((done) => (release = done))
+    return save(...args)
+  }
+  await writeNote('High at ten')
+  expect(editor.getState().save.kind).toBe('saved')
+  expect(asksBeforeLeaving()).toBe(true)
+  release()
+  await pass()
+  expect(folder.api.words(NOTE)).toBe('High at ten\n')
+  expect(asksBeforeLeaving()).toBe(false)
+})
+
+it('stops asking about a note it has given up waiting for', async () => {
+  folder.notes.save = async () => ({ ok: false, error: 'busy', path: NOTE })
+  await writeNote('High at ten')
+  expect(asksBeforeLeaving()).toBe(true)
+  await pass(10_000)
+  expect(asksBeforeLeaving()).toBe(false)
+})
+
+it('writes a note’s words while the read after a break is slow, and doesn’t ask once they are written', async () => {
+  const slow = folder.api.holdRead(NOTE)
+  const looked = editor.lookForNewerBoard()
+  await pass()
+  await writeNote('High at ten')
+  expect(folder.api.words(NOTE)).toBe('High at ten\n')
+  expect(asksBeforeLeaving()).toBe(false)
+  slow.resolve({ ok: true, path: NOTE, content: 'High at nine\n', revision: 'r1', size: 13, modifiedAt: 1000 })
+  expect(await looked).toBe(true)
+  await pass(1500)
+  expect(folder.api.words(NOTE)).toBe('High at ten\n')
+  expect(shown()).toContain('High at ten')
+})

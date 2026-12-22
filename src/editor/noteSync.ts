@@ -11,9 +11,9 @@
  *   last known words, read-only. Until that first read has answered with the file, the card shows the
  *   words the board stored and cannot be changed, as a waiting copy cannot (N5): nothing typed is then
  *   replaced by the read. A read that fails is asked again every two seconds while the board names the
- *   note. All of them are read again when the live link comes back after a break (`reread`). A note
- *   whose words the tab already has (`adopt`: Add note…, Choose file…, Turn into note, a copy's file)
- *   needs no read.
+ *   note. All of them are read again when the live link comes back after a break (`reread`), which holds
+ *   back no save. A note whose words the tab already has (`adopt`: Add note…, Choose file…, Turn into
+ *   note, a copy's file) needs no read.
  * - S2. A card whose words differ from its file's (typed into, formatted, an undo or redo) writes them
  *   to the file, changing only the lines touched (`writeNoteMarkdown` over the file as last read, rule
  *   66), against the revision last read. Saves of one note go one at a time, half a second after the
@@ -210,9 +210,14 @@ interface NoteState {
   editBase: string | null
   /** Rule 67: Restore's words before, written back byte for byte while a card shows exactly them. */
   restore: { content: string; doc: NoteDocument } | null
+  /**
+   * Goes up each time the tab learns what the file holds, or that it is gone. The revision can't tell that:
+   * it is made from the words, so words written and taken back have the one they began with.
+   */
+  news: number
 }
 
-const freshState = (path: string): NoteState => ({ path, content: null, doc: null, revision: null, missing: false, outside: null, marked: [], editBase: null, restore: null })
+const freshState = (path: string): NoteState => ({ path, content: null, doc: null, revision: null, missing: false, outside: null, marked: [], editBase: null, restore: null, news: 0 })
 
 /** The words a card shows for one line of a note's Markdown (its markers and inline formatting taken off). */
 export function shownLine(line: string): string {
@@ -253,7 +258,7 @@ export class NoteSync {
   private readonly unmade = new Set<string>()
   /** Notes with words on their way to the file, from the change until the file holds them. */
   private readonly unsaved = new Set<string>()
-  /** One request at a time per note: reads, saves, bins and restores, in order. */
+  /** One request at a time per note: first reads, saves, bins and restores, in order. Reading again (`reread`) only uses its answer here. */
   private readonly chains = new Map<string, Promise<void>>()
   private readonly saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** How many times in a row a note's save has failed. */
@@ -522,6 +527,7 @@ export class NoteSync {
         return
       }
       if (!answer.binned) return
+      if (s) s.news++
       this.binned.set(path, answer.binId)
       this.owned.add(path)
       if (reason !== 'history') this.host.notify('info', `${noteBaseName(path)} moved to the bin`, true)
@@ -542,12 +548,13 @@ export class NoteSync {
     const s = this.notes.get(path) ?? freshState(path)
     this.notes.set(path, s)
     if (!answer.ok) {
-      if (answer.error === 'not-found' || answer.error === 'bad-path') s.missing = true
+      if (answer.error === 'not-found' || answer.error === 'bad-path') this.lost(s)
       else if (this.named.has(path)) setTimeout(() => void this.chain(path, () => this.read(path)), RETRY_MS)
       this.host.changed()
       return
     }
     s.missing = false
+    s.news++
     if (s.content !== null && s.revision === answer.revision) return this.host.changed()
     if (s.content !== null && (this.localChange(path) !== null || this.editing(path))) return this.mergeOutside(path, answer.content, answer.revision)
     this.take(path, answer.content, answer.revision)
@@ -577,16 +584,28 @@ export class NoteSync {
     return card.editing || markdown !== s.content ? markdown : null
   }
 
+  /** The tab learnt that the file holds `content` at `revision`. */
+  private holds(s: NoteState, content: string, revision: string) {
+    s.content = content
+    s.doc = readNoteMarkdown(content)
+    s.revision = revision
+    s.news++
+  }
+
+  /** The tab learnt that the file is not there. */
+  private lost(s: NoteState) {
+    s.missing = true
+    s.news++
+  }
+
   /** The file holds `content` at `revision`: the note's card shows that, in every history step (S1, S4, N1). */
   private take(path: string, content: string, revision: string) {
     const s = this.notes.get(path)
     if (!s) return
-    s.content = content
-    s.doc = readNoteMarkdown(content)
-    s.revision = revision
+    this.holds(s, content, revision)
     s.missing = false
     s.restore = null
-    this.show(path, s.doc)
+    this.show(path, s.doc!)
   }
 
   /**
@@ -658,9 +677,7 @@ export class NoteSync {
     if (this.disposed) return
     if (answer.ok) {
       this.failures.delete(path)
-      s.content = local
-      s.doc = readNoteMarkdown(local)
-      s.revision = answer.revision
+      this.holds(s, local, answer.revision)
       s.restore = null
       // A change made since goes in the next save.
       if (this.differs(path)) this.scheduleSave(path)
@@ -669,7 +686,7 @@ export class NoteSync {
     // S3: merged with the card's words as they are now, not as they were sent (typing while the save was out stays).
     if (answer.error === 'conflict') return this.mergeOutside(path, answer.content, answer.revision)
     if (answer.error === 'not-found') {
-      s.missing = true
+      this.lost(s)
       this.endEditOf(path)
       this.host.changed()
       return
@@ -702,9 +719,7 @@ export class NoteSync {
     const local = this.liveLocal(path)
     const base = s.editBase ?? s.content
     const merged = local !== null && local !== base ? mergeNoteLines(base, local, external) : null
-    s.content = external
-    s.doc = readNoteMarkdown(external)
-    s.revision = revision
+    this.holds(s, external, revision)
     s.missing = false
     s.restore = null
     // The edit's typing is now told apart from the file as this merge found it.
@@ -726,21 +741,24 @@ export class NoteSync {
 
   /**
    * Reads every note of the board again, for what the live link could not tell while it was broken, and takes
-   * what it finds as if it had been told. Each read waits behind the note's own saves, so words this tab has just
-   * written are never taken for a change made outside. False when a note could not be read.
+   * what it finds as if it had been told. The read is outside the note's queue, so a slow answer never holds back
+   * a save. Its answer is used in the queue, and only if the tab has learnt nothing of the file since it asked:
+   * words this tab wrote meanwhile are never replaced by older ones. False when a note could not be read.
    */
   async reread(): Promise<boolean> {
     const read = await Promise.all([...this.named].map(async (path) => {
-      let known = false
+      // The answer to a save already sent would make this one look out of date.
+      await this.chains.get(path)
+      const s = this.notes.get(path)
+      const news = s?.news
+      const answer = await this.host.api.read(path).catch(() => null)
+      if (this.disposed || !answer || (!answer.ok && answer.error !== 'not-found' && answer.error !== 'bad-path')) return false
       await this.chain(path, async () => {
-        const answer = await this.host.api.read(path).catch(() => null)
-        if (this.disposed || !answer) return
+        if (this.notes.get(path) !== s || s?.news !== news) return
         if (answer.ok) this.changedOutside(path, answer.content, answer.revision)
-        else if (answer.error === 'not-found' || answer.error === 'bad-path') this.goneOutside(path)
-        else return
-        known = true
+        else this.goneOutside(path)
       })
-      return known
+      return true
     }))
     return read.every(Boolean)
   }
@@ -764,7 +782,7 @@ export class NoteSync {
   private goneOutside(path: string) {
     const s = this.notes.get(path)
     if (!s || s.missing) return
-    s.missing = true
+    this.lost(s)
     s.outside = null
     s.editBase = null
     this.endEditOf(path)
@@ -798,11 +816,7 @@ export class NoteSync {
     for (const s of this.notes.values()) {
       if (s.content === null || s.missing) continue
       const content = rewriteWikiMarkdown(s.content, changes)
-      if (content !== s.content) {
-        s.content = content
-        s.doc = readNoteMarkdown(content)
-        s.revision = textRevision(content)
-      }
+      if (content !== s.content) this.holds(s, content, textRevision(content))
       if (s.editBase !== null) s.editBase = rewriteWikiMarkdown(s.editBase, changes)
     }
   }
