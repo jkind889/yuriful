@@ -84,6 +84,8 @@ export const SINGLE_BOARD_FILES: Readonly<Record<string, string>> = {
     'The reading command (Slice 4, R20 to R30): it writes its own boards straight into folders and opens a vault in one test only, to read beside a running Yuriful; that test lists every board in the folder and expects exactly the one it saved.',
   'server/liveHub.rules.test.ts':
     'The live link (Slice 6, L8 to L11): it is about sockets, the running mark and pictures handed over by a stand-in tab; it reads or writes no board of the folder but the one it writes itself to name a picture.',
+  'server/phoneView.test.ts':
+    'The phone view through the private link: it is about who is let through, marked and told. It opens a vault itself in one test only, to start an edit on that board just before the save is moved into place.',
   'server/guideFile.rules.test.ts':
     'The guide file (Slice 4, R38, R39): it starts missing, empty or unrelated folders to check AGENTS.md at the top of the folder, and runs the vault command as a child process loaded through Vite for --init, which the in-process seeding cannot reach. Its one test of saving and renaming without AGENTS.md is not recorded here.',
   'src/persistence/vaultHistory.sweep2.rules.test.ts':

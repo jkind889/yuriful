@@ -111,6 +111,9 @@ export type VaultAnswer = VaultInfo & { vault: string }
 /** The header that carries the tab's vault key (rule 28c). */
 export const VAULT_HEADER = 'X-Yuriful-Vault'
 
+/** Marks a request as a phone's. The private link writes it on what it forwards and passes on none a page sent. */
+export const PHONE_HEADER = 'X-Yuriful-Phone'
+
 /** Rule 28d: the request's key is not this folder's. Nothing was read or written; `folder` is the folder Yuriful runs on now. */
 export interface OtherVaultAnswer {
   ok: false
@@ -180,6 +183,8 @@ export type SaveAnswer =
   | { ok: false; error: 'bad-request'; detail: string }
   /** B32: the board lies in this computer's bin and not in `boards/`. Nothing was written. Sent with status 410. */
   | { ok: false; error: 'deleted' }
+  /** Only a phone's save: a tab has the board open with something unsaved in it. Nothing was written. Sent with status 409. */
+  | { ok: false; error: 'being-edited' }
 
 /**
  * What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the
@@ -188,7 +193,7 @@ export type SaveAnswer =
  */
 export type ActionAnswer =
   | { ok: true; file: string }
-  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' }>
   | { ok: false; error: 'other-board' }
 
 /**
@@ -244,7 +249,7 @@ export interface ImageUpload {
   ids: string[]
 }
 
-export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' }>
 
 /** The cookie that carries the access token (rule 28). */
 export const TOKEN_COOKIE = 'yuriful_token'
@@ -303,6 +308,8 @@ export interface LiveContext {
   active: boolean
   /** True while the tab has unsaved edits, a save in flight, or an open gesture/text/crop/field edit. */
   busy?: boolean
+  /** The tab has stopped saving for good: it is `busy`, but has no save to come. */
+  readOnly?: boolean
   /** When the tab took this, milliseconds since the epoch. */
   at: number
 }
@@ -340,7 +347,7 @@ export type LiveNoteMessage =
   | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
   | { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }
 
-/** Sent to open tabs when an agent or another view changes a board directly (direct edits, rename, or toggle). */
+/** Sent to tabs and phones when an agent or a phone changes a board (or its direct edits are switched), and to phones alone when the computer or a Mac does. */
 export interface LiveBoardMessage {
   type: 'board-changed'
   boardId: string

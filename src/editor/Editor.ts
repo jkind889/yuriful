@@ -6760,7 +6760,7 @@ export class Editor {
     const visibleIds = this.liveItems()
       .filter(({ box }) => box.right >= view.left && box.left <= view.right && box.bottom >= view.top && box.top <= view.bottom)
       .map(({ id }) => id)
-    return { selectedIds: this.selectedIds(), visibleIds, viewport: { ...this.getViewport() }, canvasSize: { ...this.state.canvasSize }, busy: this.isLiveBusy() || this.state.syncingExternal }
+    return { selectedIds: this.selectedIds(), visibleIds, viewport: { ...this.getViewport() }, canvasSize: { ...this.state.canvasSize }, busy: this.isLiveBusy() || this.state.syncingExternal, ...(this.state.readOnly !== null && { readOnly: true }) }
   }
 
   /**

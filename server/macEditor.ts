@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { LIVE_PATH, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
+import { LIVE_PATH, PHONE_HEADER, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import { findRunningVault } from './local.ts'
 import type { RemoteMcp } from './remoteMcp.ts'
 
@@ -174,10 +174,10 @@ type Running = { port: number; token: string }
 const cookie = (running: Running) => TOKEN_COOKIE + '=' + running.token
 
 /** `body`: the bytes already read from the request, sent on as they came. */
-function forward(req: IncomingMessage, res: ServerResponse, running: Running, path = req.url, body?: Buffer) {
+function forward(req: IncomingMessage, res: ServerResponse, running: Running, role: Role, path = req.url, body?: Buffer) {
   // Construct a local tab request from scratch. In particular, never forward
   // Authorization, agent identity, cookies or arbitrary connection headers.
-  const headers: http.OutgoingHttpHeaders = { cookie: cookie(running) }
+  const headers: http.OutgoingHttpHeaders = { cookie: cookie(running), ...(role === 'phone' && { [PHONE_HEADER]: '1' }) }
   for (const name of ['content-type', 'range', 'x-yuriful-name', VAULT_HEADER, PREVIEW_REVISION_HEADER]) {
     const value = req.headers[name.toLowerCase()]
     if (typeof value === 'string') headers[name] = value
@@ -286,7 +286,7 @@ export function macEditor(folder: string, access: EditorAccess, files: EditorFil
         if (role === 'phone' && path === '/api/images/details') url.searchParams.set('look', '1')
         const running = await findRunningVault(folder)
         if (!running) return refuse(req, res, 503)
-        if (!res.destroyed) forward(req, res, running, role === 'phone' ? url.pathname + url.search : req.url, body)
+        if (!res.destroyed) forward(req, res, running, role, role === 'phone' ? url.pathname + url.search : req.url, body)
         return
       }
       const name = fileAt(role, path)

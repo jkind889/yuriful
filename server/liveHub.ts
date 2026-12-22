@@ -74,7 +74,11 @@ export function linkNotes(vault: { onNoteEvent(listener: (event: NoteWatchEvent)
 export interface LiveHub {
   hasBoard(file: string, id: string): boolean
   hasBusyBoard(file: string, id: string): boolean
+  /** A tab holds work on this board that is still to be saved. Unlike `hasBusyBoard`, false for a tab that has stopped saving. */
+  isBeingEdited(file: string, id: string): boolean
   broadcastBoard(message: LiveBoardMessage): void
+  /** Tells the listeners alone: tabs are not told of each other's saves. */
+  tellListeners(message: LiveBoardMessage): void
   /** Answers an upgrade to `/api/live`; false for any other address, which is left to whoever else listens. */
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean
   /** What the tab used most recently shows. `agent`: who asks, pulsing every tab's header. */
@@ -127,8 +131,10 @@ function contextOf(m: Record<string, unknown>): LiveContext | null {
   if (typeof size !== 'object' || size === null || !isNumber(size.width) || !isNumber(size.height)) return null
   if (typeof m.active !== 'boolean' || !isNumber(m.at)) return null
   if (m.busy !== undefined && typeof m.busy !== 'boolean') return null
+  if (m.readOnly !== undefined && typeof m.readOnly !== 'boolean') return null
   return {
     ...(typeof m.busy === 'boolean' && { busy: m.busy }),
+    ...(typeof m.readOnly === 'boolean' && { readOnly: m.readOnly }),
     boardFile: m.boardFile,
     boardId: m.boardId,
     selectedIds: m.selectedIds,
@@ -287,8 +293,16 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
       return [...tabs.values()].some(tab => matches(tab, file, id) && tab.context?.busy !== false)
     },
 
+    isBeingEdited(file, id) {
+      return [...tabs.values()].some(tab => matches(tab, file, id) && tab.context?.busy !== false && tab.context?.readOnly !== true)
+    },
+
     broadcastBoard(message) {
       broadcast(message)
+    },
+
+    tellListeners(message) {
+      for (const socket of viewers) send(socket, message)
     },
 
     context(agent) {

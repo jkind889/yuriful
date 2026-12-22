@@ -2,9 +2,10 @@ import type { BoardState } from '../model/ops.ts'
 import type { BoardDoc, SaveState } from '../model/types.ts'
 import { Autosaver } from '../persistence/autosave.ts'
 import type { AutosaverOptions } from '../persistence/autosave.ts'
+import { BEING_EDITED } from '../persistence/boardStore.ts'
 import type { RevisionToken } from '../persistence/boardStore.ts'
 
-/** How long a decision's save waits before it asks again for an answer that did not come. */
+/** How long a decision's save waits before it asks again, when no answer came or a tab on the computer was in the middle of something. */
 const AGAIN_MS = [700, 1800] as const
 
 /**
@@ -46,7 +47,8 @@ export class ViewerSaver extends Autosaver {
    * Saves what `change` makes of the stored board and the one on screen, once, as the editor's own saver does (sizes, codes, the entry in its history
    * and the revision check), and says how it went: `saved` only when the folder has it. A save whose answer is
    * lost is asked about again a few times, since the store then finds out whether it was written. After that
-   * nothing is left running: no later try can save what the person was told was not saved.
+   * nothing is left running: no later try can save what the person was told was not saved. A save refused because the
+   * board is being edited is tried again as often, since a tab is also busy for a moment as it takes the save before.
    */
   async saveDecision(change: (stored: BoardState, shown: BoardDoc) => BoardDoc): Promise<SaveState> {
     const from = this.stored
@@ -67,7 +69,7 @@ export class ViewerSaver extends Autosaver {
     once.markDirty()
     await once.flush()
     for (const wait of AGAIN_MS) {
-      if (once.state.kind !== 'error' || !once.state.unreachable) break
+      if (once.state.kind !== 'error' || !(once.state.unreachable || once.state.message === BEING_EDITED)) break
       await new Promise((done) => setTimeout(done, wait))
       await once.retry()
     }

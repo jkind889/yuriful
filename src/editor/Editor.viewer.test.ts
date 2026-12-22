@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Proposal } from '../model/proposals/index.ts'
 import type { BoardDoc, StoredAsset, TextRecord } from '../model/types.ts'
-import { BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
+import { BEING_EDITED, BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
 import type { LoadedBoard } from '../persistence/boardStore.ts'
 import { CHANGED_MEANWHILE, Editor, NOT_REACHED } from './Editor.ts'
 import {
@@ -346,6 +346,47 @@ describe('D3, D4: accepting and rejecting', () => {
     expect((await settle(editor.acceptProposal('p-add'))).applied).toEqual([1, 2])
     expect(text(store.saves[0]!.doc, 'tx-loose')).toBe('Their words')
     expect(store.saves[0]!.expected).toEqual({ kind: 'rev', rev: 'r9' })
+  })
+
+  it('waits a little for a board being edited on the computer, then puts everything back and says so', async () => {
+    const doc = makeMoodboardDoc()
+    const { editor, store, proposals, getDoc, settle } = await open({ doc, proposals: [addCredit(doc)] })
+    store.saveError = new Error(BEING_EDITED)
+    const refused = await settle(editor.acceptProposal('p-add'))
+    expect(refused).toEqual({ applied: [], notApplied: [{ n: 1, why: BEING_EDITED }, { n: 2, why: BEING_EDITED }] })
+    expect(getDoc().objects).toHaveLength(doc.objects.length)
+    expect(editor.pendingProposals()).toHaveLength(1)
+    expect(proposals.decideCalls).toEqual([])
+    const tries = store.attempts.length
+    await settle(tick())
+    expect(store.attempts).toHaveLength(tries) // no later try of its own
+
+    // A tab that was only taking the save before is done by the next try.
+    const accepting = editor.acceptProposal('p-add')
+    await vi.advanceTimersByTimeAsync(100)
+    store.saveError = null
+    expect((await settle(accepting)).applied).toEqual([1, 2])
+    expect(store.saves).toHaveLength(1)
+  })
+
+  it.each(['before', 'after'] as const)('does not read or draw the board again for the message of its own save, heard %s the answer', async (when) => {
+    const doc = makeMoodboardDoc()
+    const { editor, store, called, getDoc, settle } = await open({ doc, proposals: [addCredit(doc)] })
+    editor.phone.setView({ zoom: 0.37, panX: 11, panY: -22 })
+    const hear = () => editor.externalBoardChanged({ type: 'board-changed', boardId: 'board-studio', boardFile: 'Studio sleeves.board.jsonl', base: 'stored', rev: 'spy-1' })
+    let release = () => {}
+    store.saveGate = { promise: new Promise<void>((done) => (release = done)) } as never
+    const accepting = editor.acceptProposal('p-add')
+    await vi.advanceTimersByTimeAsync(50)
+    if (when === 'before') hear()
+    release()
+    expect((await settle(accepting)).applied).toEqual([1, 2])
+    if (when === 'after') hear()
+    const drawn = getDoc().objects
+    await settle(tick())
+    expect(called).not.toContain('reloadExternal')
+    expect(getDoc().objects).toEqual(drawn)
+    expect(editor.phone.view()).toEqual({ zoom: 0.37, panX: 11, panY: -22 })
   })
 
   it('is still accepted when only the outcome could not be told, and tells it later', async () => {

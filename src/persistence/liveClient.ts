@@ -21,6 +21,7 @@ import { LIVE_PATH } from './vaultApi.ts'
 /** What the tab shows, from the editor (`Editor.liveView`). */
 export interface LiveView {
   busy?: boolean
+  readOnly?: boolean
   selectedIds: string[]
   visibleIds: string[]
   viewport: Viewport
