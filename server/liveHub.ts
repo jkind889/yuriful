@@ -12,6 +12,9 @@
  *   asked from another window, so the tab that last had the focus is the one the person was looking at.
  * - An agent's tools (`?role=agent&name=<client>`) only keep the link open, so every tab's header can
  *   say which agents are connected. Each tab hears the list as it connects and whenever it changes.
+ * - A listener (`?role=viewer&board=<file>`), a phone looking at a board, hears every broadcast a tab
+ *   hears. Everything it sends is dropped and it is never counted as an open tab, so it changes no
+ *   answer an agent gets and holds back no direct edit.
  *
  * - Every tab hears what changed in `notes/` (Slice 5, N14, T9): a note changed or created, deleted or
  *   renamed outside Yuriful (`linkNotes`), or renamed in it (`POST /api/notes/rename`, with the boards
@@ -38,6 +41,8 @@ const require = createRequire(import.meta.url)
 export const RENDER_TIMEOUT_MS = 10_000
 /** A picture of 2048 by 4096 pixels, as base64, stays far below this. */
 const MESSAGE_LIMIT = 48 * 1024 * 1024
+/** What a listener sends is dropped, but a phone's page still sends its context: 1 MiB holds that of a board of 20,000 items. */
+const VIEWER_MESSAGE_LIMIT = 1024 * 1024
 const PING_MS = 30_000
 
 export interface LiveHubOptions {
@@ -150,7 +155,11 @@ function refuseUpgrade(socket: Duplex, status: number, detail: string): void {
 export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS }: LiveHubOptions): LiveHub {
   const { WebSocketServer } = require('ws') as typeof WsModule
   const wss = new WebSocketServer({ noServer: true, maxPayload: MESSAGE_LIMIT })
+  const viewerWss = new WebSocketServer({ noServer: true, maxPayload: VIEWER_MESSAGE_LIMIT })
+  const clients = () => [...wss.clients, ...viewerWss.clients]
   const tabs = new Map<WebSocket, Tab>()
+  /** Listeners, kept apart from `tabs` so that nothing asked of the open tabs can count one. */
+  const viewers = new Set<WebSocket>()
   const matches = (tab: Tab, file: string, id: string) =>
     tab.board === file || tab.context?.boardFile === file || tab.context?.boardId === id
   const agents = new Map<WebSocket, { id: string; name: string }>()
@@ -163,14 +172,15 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
   const send = (socket: WebSocket, message: LiveServerMessage) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
-  const agentList = () => [...agents.values()].map((a) => ({ ...a }))
-  const tellAgents = () => {
-    for (const tab of tabs.values()) send(tab.socket, { type: 'agents', agents: agentList() })
+  /** Tells every open tab and every listener. */
+  const broadcast = (message: LiveServerMessage) => {
+    for (const socket of [...tabs.keys(), ...viewers]) send(socket, message)
   }
+  const agentList = () => [...agents.values()].map((a) => ({ ...a }))
+  const tellAgents = () => broadcast({ type: 'agents', agents: agentList() })
   const pulse = (agent: string | null | undefined, what: 'context' | 'picture') => {
     if (agent === undefined || agent === null || agent.trim() === '') return
-    const message: LiveServerMessage = { type: 'pulse', agent: agentName(agent), what, at: Date.now() }
-    for (const tab of tabs.values()) send(tab.socket, message)
+    broadcast({ type: 'pulse', agent: agentName(agent), what, at: Date.now() })
   }
   /** The tab with a context that was used most recently, among `among`. */
   const latest = (among: Iterable<Tab>) => {
@@ -181,7 +191,7 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
 
   // Rule 28 again for a link left open: a socket that stops answering pings is let go.
   const pinger = setInterval(() => {
-    for (const socket of wss.clients) {
+    for (const socket of clients()) {
       if (!alive.has(socket)) {
         socket.terminate()
         continue
@@ -222,7 +232,15 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
     alive.add(socket)
     socket.on('pong', () => alive.add(socket))
     socket.on('error', () => socket.terminate())
-    if (url.searchParams.get('role') === 'agent') {
+    const role = url.searchParams.get('role')
+    if (role === 'viewer') {
+      // No 'message' listener: ws reads what arrives and drops it.
+      viewers.add(socket)
+      socket.on('close', () => viewers.delete(socket))
+      send(socket, { type: 'agents', agents: agentList() })
+      return
+    }
+    if (role === 'agent') {
       agents.set(socket, { id: randomUUID(), name: agentName(url.searchParams.get('name')) })
       socket.on('close', () => {
         agents.delete(socket)
@@ -255,9 +273,9 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
       const role = url.searchParams.get('role')
       const vault = url.searchParams.get('vault')
       if (vault !== null && vault !== key) return void refuseUpgrade(socket, 409, 'Yuriful is running on another folder than the one this tab opened.'), true
-      if (role !== 'tab' && role !== 'agent') return void refuseUpgrade(socket, 400, 'The live link takes role=tab or role=agent.'), true
-      if (role === 'tab' && !url.searchParams.get('board')) return void refuseUpgrade(socket, 400, 'A tab names the board it has open.'), true
-      wss.handleUpgrade(req, socket, head, (ws) => accept(ws, url))
+      if (role !== 'tab' && role !== 'viewer' && role !== 'agent') return void refuseUpgrade(socket, 400, 'The live link takes role=tab, role=viewer or role=agent.'), true
+      if (role !== 'agent' && !url.searchParams.get('board')) return void refuseUpgrade(socket, 400, 'A tab names the board it has open.'), true
+      ;(role === 'viewer' ? viewerWss : wss).handleUpgrade(req, socket, head, (ws) => accept(ws, url))
       return true
     },
 
@@ -270,7 +288,7 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
     },
 
     broadcastBoard(message) {
-      for (const tab of tabs.values()) send(tab.socket, message)
+      broadcast(message)
     },
 
     context(agent) {
@@ -301,30 +319,31 @@ export function createLiveHub({ token, key, renderTimeoutMs = RENDER_TIMEOUT_MS 
     agents: agentList,
 
     broadcastNote(message) {
-      for (const tab of tabs.values()) send(tab.socket, message)
+      broadcast(message)
     },
 
     broadcastInbox() {
-      for (const tab of tabs.values()) send(tab.socket, { type: 'inbox' })
+      broadcast({ type: 'inbox' })
     },
 
     broadcastAgentInbox() {
-      for (const tab of tabs.values()) send(tab.socket, { type: 'agent-inbox' })
+      broadcast({ type: 'agent-inbox' })
     },
 
     broadcastRequests(boardFile) {
-      for (const tab of tabs.values()) send(tab.socket, { type: 'requests', boardFile })
+      broadcast({ type: 'requests', boardFile })
     },
 
     broadcastProposals(boardFile) {
-      for (const tab of tabs.values()) send(tab.socket, { type: 'proposals', boardFile })
+      broadcast({ type: 'proposals', boardFile })
     },
 
     close() {
       clearInterval(pinger)
       for (const p of [...pending.values()]) p.done({ ok: false, reason: 'tab-closed', message: 'Yuriful stopped before the picture was drawn.' })
-      for (const socket of wss.clients) socket.terminate()
+      for (const socket of clients()) socket.terminate()
       wss.close()
+      viewerWss.close()
     },
   }
 }
