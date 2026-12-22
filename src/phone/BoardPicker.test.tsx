@@ -64,6 +64,12 @@ describe('BoardPicker', () => {
     expect(links[1]!.textContent).not.toContain('waiting')
   })
 
+  it('counts questions with the proposals, as the board does, and a board with questions alone too', () => {
+    const boards = [row({ pending: 7, questions: 3 }), row({ file: 'Asks.board.jsonl', id: 'b-2', questions: 2 }), row({ file: 'Done.board.jsonl', id: 'b-3', pending: 1 }), row({ file: 'Quiet.board.jsonl', id: 'b-4' })]
+    act(() => root.render(<BoardPicker boards={boards} href={(f) => f} onRetry={vi.fn()} />))
+    expect([...container.querySelectorAll('li')].map((li) => li.querySelector('.phone-board-waiting')?.textContent)).toEqual(['10 waiting', '2 waiting', '1 waiting', undefined])
+  })
+
   it('shows non-ok boards with their short reason and makes them not openable', () => {
     const boards: BoardRow[] = [
       row({ file: 'Good.board.jsonl', title: 'Good', state: 'ok' }),

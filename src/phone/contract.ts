@@ -17,7 +17,7 @@ interface CardBase {
 export interface PhonePicture extends CardBase {
   kind: 'image' | 'video'
   assetId: string
-  /** The file in `assets/`, which picture details are asked for by; null when not known. */
+  /** The file in `assets/`, which the picture is shown from; null when not known. Its details are asked for by `assetId`. */
   fileName: string | null
   /** What the picture shows, for a screen reader. */
   alt: string
@@ -59,6 +59,16 @@ export interface PhoneBoard {
   pictureUrl(card: PhonePicture): string | null
 }
 
+/** One change of a proposal. */
+export interface PhoneChange {
+  /** The line that says what it does. */
+  says: string
+  /** The words it writes, as plain text, when it writes any. */
+  words?: string
+  /** They take the place of words that are on the board now. */
+  replaces?: true
+}
+
 /** One thing waiting for an answer, already put into words. */
 export type PhoneDecision =
   | {
@@ -67,8 +77,7 @@ export type PhoneDecision =
       agent: string
       /** The agent's own reason. */
       reason: string
-      /** One line per change. */
-      changes: string[]
+      changes: PhoneChange[]
       warnings: string[]
       /** Why it can't be accepted here, for example because it edits a note. Reject still works. */
       acceptBlocked: string | null

@@ -256,7 +256,7 @@ function PictureCard({ card, index, total, vault, url, onPrev, onNext, onClose }
   const view = clampView(rawView, stageSize, fitted)
   const swipeX = dragOffset.cardId === card.id ? dragOffset.x : 0
 
-  const requestKey = card.kind === 'image' && card.fileName ? `${card.id}\n${card.fileName}\n${vault ?? ''}` : null
+  const requestKey = card.kind === 'image' && card.fileName ? `${card.id}\n${card.assetId}\n${vault ?? ''}` : null
   const details = requestKey !== null && detailsState?.key === requestKey ? detailsState.data : null
 
   const hasPrev = index > 0
@@ -319,12 +319,12 @@ function PictureCard({ card, index, total, vault, url, onPrev, onNext, onClose }
     }
   }, [card.kind])
 
-  // Load companion details for images with a fileName; ignore stale answers or failures silently.
+  // Load companion details for images with a file; ignore stale answers or failures silently.
   useEffect(() => {
     if (card.kind !== 'image' || !card.fileName || !requestKey) return
     let cancelled = false
     const abort = new AbortController()
-    loadDetails(card.fileName, vault, fetch, abort.signal).then(
+    loadDetails(card.assetId, vault, fetch, abort.signal).then(
       (data) => {
         if (!cancelled && !abort.signal.aborted) setDetailsState({ key: requestKey, data })
       },
@@ -336,7 +336,7 @@ function PictureCard({ card, index, total, vault, url, onPrev, onNext, onClose }
       cancelled = true
       abort.abort()
     }
-  }, [card.kind, card.fileName, vault, requestKey])
+  }, [card.kind, card.fileName, card.assetId, vault, requestKey])
 
   // Pointer gesture tracking for image pinch/pan/double-tap and fitted sideways swipe.
   const pointersRef = useRef<Map<number, Point>>(new Map())

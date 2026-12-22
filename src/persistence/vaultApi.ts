@@ -69,6 +69,8 @@ export interface BoardRow {
   state: 'ok' | 'newer' | 'unreadable' | 'busy'
   /** P11: how many proposals of this board still have an undecided item (0 for none). */
   pending: number
+  /** How many questions of agents on this board wait for an answer; absent for none. The phone view's list alone counts them. */
+  questions?: number
   /** True only on an agent-created board whose owner enabled direct agent edits. */
   directEdits?: boolean
 }

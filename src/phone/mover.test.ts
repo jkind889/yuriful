@@ -30,6 +30,7 @@ function setup(opts: { reduced?: boolean; onTap?: (m: BoardMover, at: Point) => 
     bounds: () => BOARD,
     wholeView: (i) => fitInto(BOARD, size, i),
     frameView: (id, i) => (frames[id] ? fitInto(frames[id], size, i) : null),
+    frameBounds: (id) => frames[id] ?? null,
     frameOrder: () => Object.keys(frames),
     insets: () => insets,
     reduced: () => opts.reduced ?? false,
@@ -179,6 +180,35 @@ describe('fingers', () => {
     t.mover.feed([{ type: 'end' }])
     t.rest()
     expect(t.view()).toEqual(t.at('two'))
+  })
+  it.each([
+    { ms: 16, left: 'on the frame it came from', frame: 'one' },
+    { ms: 41, left: 'between the two', frame: null },
+    { ms: 110, left: 'on the frame it was going to', frame: 'two' },
+  ])('takes over from a move after $ms ms, and names what it leaves the view on: $left', ({ ms, frame }) => {
+    for (const [dx, dy, factor] of [[0, 60, 1], [40, 60, 1.2]] as const) {
+      const t = setup()
+      t.mover.showFrame('one')
+      t.rest()
+      t.mover.step(1)
+      t.frame(ms)
+      const from = t.view()
+      expect(from).not.toEqual(t.at('two'))
+      const mid = { x: 195, y: 452 }
+      t.mover.feed([{ type: 'start' }, factor === 1 ? { type: 'pan', dx, dy } : { type: 'pinch', from: mid, to: mid, factor }, { type: 'end' }])
+      t.rest()
+      expect(t.view().zoom).toBeCloseTo(from.zoom * factor)
+      if (factor === 1) expect(t.view()).toEqual({ ...from, panY: from.panY + dy })
+      expect([t.mover.frame, t.mover.whole]).toEqual([frame, false])
+    }
+  })
+  it('names no frame when a move that had just left the whole board is stopped', () => {
+    const t = setup()
+    t.mover.showFrame('one')
+    t.frame(4)
+    t.pan(0, 60)
+    t.rest()
+    expect([t.mover.frame, t.mover.whole]).toEqual([null, false])
   })
   it('zooms out no further than the whole board, and is then the whole board', () => {
     const t = setup()
