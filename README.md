@@ -62,7 +62,7 @@ There are two ways to start Yuriful:
 - Autosave to a folder on your computer (`npm run vault -- <folder>`) or to this browser's IndexedDB (`npm run dev`), including the original pictures and videos. The header always says what the save state really is, including failures.
 - Fail-closed loading: nothing is editable or saved until the stored board has loaded. If it cannot be fully restored (an image fails to decode, the document is unreadable, or storage is unavailable) the board opens **read-only** with a visible reason, pan/zoom still work, and the stored document and image bytes are never rewritten or deleted.
 
-Out of scope for now: published projects, guest viewing, mobile and touch, auth, any remote backend, frames inside frames, clipping content to a frame, rotating a frame, watching board files for live external edits (notes under `notes/` are watched live), and removing unused image files.
+Out of scope for now: published projects, guest viewing, editing on a phone or by touch, auth, any remote backend, frames inside frames, clipping content to a frame, rotating a frame, watching board files for live external edits (notes under `notes/` are watched live), and removing unused image files.
 
 ## Video cards
 
@@ -666,7 +666,7 @@ npm run macs -- "D:\Yuriful" studio-mac my-iphone
 
 You can also name only phones. The command prints which devices get the editor and which get the phone view. Open the printed **/boards** link on the iPhone with Tailscale connected.
 
-On the phone you can look around a board, its pictures, videos and notes, accept or reject an agent's proposals, and answer its questions by tapping a choice. A proposal that changes the words of a note can only be accepted on a computer. Accepted changes save to the same board on the main computer. A tab open there shows them at once, and its Undo takes them back. While you are in the middle of an edit there, the phone asks you to try again in a moment. You cannot edit, rename, make or delete boards, change notes, add pictures or open Stash there. An iPhone or iPad never gets the full editor.
+On the phone you can look around a board, its pictures, videos and notes, accept or reject an agent's proposals, and answer its questions by tapping a choice. A proposal that changes the words of a note, or deletes the board’s last card for one, can only be accepted on a computer. Accepted changes save to the same board on the main computer. A tab open there shows them at once, and its Undo takes them back. While you are in the middle of an edit there, the phone asks you to try again in a moment. You cannot edit, rename, make or delete boards, change notes, add pictures or open Stash there. An iPhone or iPad never gets the full editor.
 
 Yuriful and this command must both be running on the main computer, and the computer must stay awake. To add a phone later, stop the command with Ctrl+C and restart it with every name. To save something from your phone, use [phone capture](#save-from-your-phone), which is a separate command and address that only adds to Stash.
 
