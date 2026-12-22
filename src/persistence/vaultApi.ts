@@ -283,7 +283,8 @@ export type PreviewAnswer =
  * `GET /api/live` upgrades to a WebSocket, under rule 28 like every route. A tab connects with
  * `?role=tab&board=<file>&tabId=<id>&vault=<key>`, an agent's tools with `?role=agent&name=<client name>`.
  * A tab sends `LiveTabMessage`s and hears `LiveServerMessage`s; an agent sends nothing and only keeps
- * the link open, so the header can say it is connected.
+ * the link open, so the header can say it is connected. A phone's page asks for a tab, and the private link
+ * attaches it as `?role=viewer`: it hears what a tab hears, and what it sends is dropped.
  */
 export const LIVE_PATH = '/api/live'
 

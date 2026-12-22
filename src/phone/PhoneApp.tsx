@@ -10,21 +10,13 @@ import { BoardPicker } from './BoardPicker.tsx'
 import { CardView } from './CardView.tsx'
 import type { DecisionAnswer, PhoneDecision, PhoneInsets } from './contract.ts'
 import { DecisionSheet } from './DecisionSheet.tsx'
+import { usePhoneQuestions } from './decisions.ts'
 import { BoardMover } from './mover.ts'
 import { openPhone } from './openPhone.ts'
 import type { FolderStatus, OpenBoard, PhonePage } from './openPhone.ts'
 import { followFingers } from './touch.ts'
 import { around, fitInto } from './view.ts'
 import './phoneApp.css'
-
-type Question = Extract<PhoneDecision, { kind: 'question' }>
-const NO_QUESTIONS: { questions: Question[]; choose(id: string, choice: string): Promise<string | null> } = { questions: [], choose: async () => null }
-/** QUESTIONS PLUG IN HERE: delete this function and `NO_QUESTIONS`, and import `usePhoneQuestions` from './decisions.ts'. */
-function usePhoneQuestions(board: { file: string; id: string; vault?: string } | null, revision: number) {
-  void board
-  void revision
-  return NO_QUESTIONS
-}
 
 /** Space between the board and the screen's sides and bars, and above a frame for its name. */
 const MARGIN = 12
