@@ -1,0 +1,78 @@
+/**
+ * What the parts of the phone view hand each other. The phone view shows a board to look at and to
+ * decide on: nothing on it can be selected, moved or edited (`docs/expected-behavior.md`).
+ *
+ * `Editor` draws the board and gives a `PhoneBoard`; `PhoneApp` owns the gestures and which sheet is
+ * open; `CardView`, `BoardPicker` and `DecisionSheet` only show what they are given.
+ */
+import type { Viewport } from '../model/types.ts'
+import type { TextRecord } from '../model/types.ts'
+import type { Point } from '../model/viewport.ts'
+
+interface CardBase {
+  id: string
+  /** The frame that owns it, or null for a loose card. */
+  frameId: string | null
+}
+export interface PhonePicture extends CardBase {
+  kind: 'image' | 'video'
+  assetId: string
+  /** The file in `assets/`, which picture details are asked for by; null when not known. */
+  fileName: string | null
+  /** What the picture shows, for a screen reader. */
+  alt: string
+  /** The words of its attached caption. */
+  caption: string | null
+}
+export interface PhoneText extends CardBase {
+  kind: 'text'
+  record: TextRecord
+}
+export type PhoneCard = PhonePicture | PhoneText
+
+/** What a tap landed on. A card in front wins over the frame behind it. */
+export type PhoneHit = { kind: 'card' | 'frame'; id: string } | null
+
+/** The part of the screen left clear by the bars, as margins in CSS pixels. */
+export interface PhoneInsets {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+/** The board as the phone view reads it. Every point is in CSS pixels from the canvas's top left corner. */
+export interface PhoneBoard {
+  view(): Viewport
+  /** Moves the view. Never saved to the board. */
+  setView(view: Viewport): void
+  /** The view that shows the whole board. */
+  wholeView(insets: PhoneInsets): Viewport
+  /** The view that fits a frame, or null when it is gone. */
+  frameView(id: string, insets: PhoneInsets): Viewport | null
+  /** Frame ids in Frame tour's order. */
+  frameOrder(): string[]
+  hitAt(point: Point): PhoneHit
+  /** The cards of the frame that owns `id` (or the loose cards), in reading order. A picture's caption is part of the picture. */
+  cardsWith(id: string): PhoneCard[]
+  /** An address the page can show the original from, or null while there is none. */
+  pictureUrl(card: PhonePicture): string | null
+}
+
+/** One thing waiting for an answer, already put into words. */
+export type PhoneDecision =
+  | {
+      kind: 'proposal'
+      id: string
+      agent: string
+      /** The agent's own reason. */
+      reason: string
+      /** One line per change. */
+      changes: string[]
+      warnings: string[]
+      /** Why it can't be accepted here, for example because it edits a note. Reject still works. */
+      acceptBlocked: string | null
+    }
+  | { kind: 'question'; id: string; agent: string; words: string; choices: string[] }
+
+export type DecisionAnswer = { kind: 'accept' } | { kind: 'reject' } | { kind: 'choose'; choice: string }

@@ -332,6 +332,33 @@ The rules are those of the Slice 7 plan (`docs/agent-canvas-slice-7-plan.md`, A1
 - Ask for 3 arrangements posts a request for the selection or all cards and frames. The agent answers with three distinct open proposal IDs of its own on that board. Keep their order and links on the reply as each is decided. Ordinary requests can still link one proposal or none.
 - History reads the saved operations for this board on this computer, oldest first. Verify the board identity and replay without recording, repairing or restoring anything. Keep words and positions as saved. Use the available picture files, with a striped placeholder when missing. Show the save time and author when known. The preview leaves out the canvas pattern and overlays such as request cards. It cannot restore note files or earlier image bytes.
 
+## Phone view
+
+A phone opens a board to look at it and decide on what waits. It never makes or edits anything. Code: `phone.html`, `src/phone/`, and the Editor's viewer mode.
+
+- **V1 Opening.** A board opens showing all of it, with about 12 px of space at the sides and clear of the bars. A board that is empty or has one card opens the same way, never above 100%.
+- **V2 Pan and pinch.** One finger pans. Two fingers zoom around the point between them and pan as they move. Lifting one finger carries on as a pan without a jump. The page itself never zooms, scrolls or bounces.
+- **V3 Limits.** The furthest out is the whole board, even below the desktop's 5%. The furthest in is the desktop's limit. The board can't be pushed entirely off the screen.
+- **V4 Frames.** Tapping a frame, or an empty part of it, fits it to the screen with its neighbours still showing. The bar at the bottom names it and says which it is ("2 of 8"). Its arrows, or a sideways swipe, go to the next or previous frame in Frame tour's order and stop at the ends.
+- **V5 Swipe or pan.** A swipe changes frames only while the view is still the fitted frame. Once the person has zoomed in or panned away, one finger only pans.
+- **V6 Fit.** Fit shows the whole board and leaves the frame.
+- **V7 Look only.** Nothing can be selected, moved, typed in or changed by touch, mouse or keyboard. Opening, looking at and leaving a board writes nothing: no save, frame picture, note, view or cleanup, and no copy of a browser's own board into the folder.
+- **V8 Live.** A change made elsewhere appears without a reload and the view stays where it was. If the open frame was deleted the view stays and the frame bar goes. If the board can't be read, or was deleted, a sentence says so with a way back to the boards.
+- **V9 No frames.** The same without the frame bar.
+- **V10 Turning the phone.** The whole board or the fitted frame is fitted again. Any other view keeps its centre.
+- **C1 Cards.** Tapping a card opens it. A tap on a card wins over the frame behind it only when that frame is already open. With the whole board showing, a tap inside a frame opens the frame, and a loose card opens itself.
+- **C2 Pictures.** A picture opens on its own on black with its caption, and its description, notes and source when it has them. It can be pinched and dragged, up to 8 times, and a double tap zooms in and back. A video plays with the phone's own controls.
+- **C3 Text.** Text opens in a sheet at reading size with its headings, lists, quotes, code and links, and scrolls.
+- **C4 Next card.** At its normal size a sideways swipe goes to the next or previous card of the same frame, in reading order, and stops at the ends. Closing returns to the view that was there.
+- **D1 Waiting.** The bar at the top says "N waiting" for this board's open proposals and unanswered questions. It is absent at none.
+- **D2 Proposal.** Its sheet gives the agent, the reason, the changes and any warnings. The board moves to the change and marks it. Accept and Reject act on the whole proposal. Choosing some of its changes stays on the computer.
+- **D3 Accept.** It applies exactly what the desktop's Accept all applies, as one step that can be undone on the computer. "Saved" is said only once the folder has it. If the board changed meanwhile nothing is lost or overwritten, and the sheet says to look again.
+- **D4 Notes.** A proposal that changes the words of a note can only be accepted on the computer. The sheet says so. Reject still works.
+- **D5 Question.** Its sheet gives the question and one button for each answer the agent offered.
+- **D6 Next.** Answering one shows the next. After the last the sheet closes.
+- **S1 Who.** Only phones named when the link was started, on the owner's own account, get this view, and they never get the full editor.
+- **S2 What.** The server lets a phone read what the view shows, save a board, decide a proposal and choose an answer. It refuses everything else: renaming, deleting, duplicating, notes, uploads, Stash, fonts, descriptions, frame pictures and agent tools.
+
 ## Out of scope for now
 
 - Publishing, guest viewing, Yuriful accounts and a public backend; mobile canvas editing; frames inside frames; clipping content to a frame; rotating a frame; free-aspect or skew transforms of a group; adopting objects by drawing or moving a frame; copying items to other apps or browsers beyond the plain words; cropping the stored image bytes; aspect-locked crops, crop presets, and rotating or zooming an image inside its crop; filters and masks; watching board files for changes made outside Yuriful (notes in `notes/` are watched, see the Notes rule above); fetching images by individual URL on demand; public hosting and sign-in; removing unused image files.
