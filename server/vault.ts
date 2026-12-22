@@ -112,7 +112,7 @@ import { normalizeNotePath, noteKey, NoteStore } from './notes.ts'
 import type { BoardsUpdateResult, CreateNoteInput, CreateNoteResult, DeleteNoteResult, NoteListResult, ReadNoteResult, RenameNoteResult, RestoreNoteResult, SaveNoteResult } from './notes.ts'
 import { NoteWatcher } from './noteWatcher.ts'
 import type { NoteWatchEvent } from './noteWatcher.ts'
-import { pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
+import { outdatedPictures, pictureInfo, previewIdRefusal, prunePreviews, readPreview, removeBoardPreviews, writePreview } from './previews.ts'
 import type { PreviewEntry, PreviewType } from './previews.ts'
 import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.ts'
 import { DirectEditsStore } from './directEdits.ts'
@@ -1249,9 +1249,11 @@ export class Vault {
       this.putReadingRight(slot.file, cur.read) // point 4 of 4c: changed outside or not
       if (!cur.read.ok) return { state: cur.read.reason, device: this.device, detail: cur.read.detail }
       const found = findImageFiles(referencedAssetIds(cur.read.board.objects), listNames(this.assets))
-      const { meta } = cur.read
+      const { meta, board } = cur.read
+      const outdated = outdatedPictures(this.folder, meta.id, board.frames.map((f) => f.id))
       return { state: 'ok', device: this.device, file, rev: cur.rev, text: cur.text, images: [...found],
-        ...(meta.origin && this.isDirectEditsEnabled(meta.id) && { directEdits: true }) }
+        ...(meta.origin && this.isDirectEditsEnabled(meta.id) && { directEdits: true }),
+        ...(outdated.length > 0 && { outdatedPictures: outdated }) }
     })
   }
 
@@ -1626,17 +1628,17 @@ export class Vault {
   /**
    * Rule L7: `bytes`, a WebP or PNG picture of the frame `frameId`, stored as that frame's picture for the
    * board file `file` (followed by the board's id `id`, as a save is). `revision`: the board revision it
-   * was drawn from, or ''. Taken in the board's line, so it never lands between a save and the removal of
+   * was drawn from, or ''; `drawing`: the tab's `PREVIEW_DRAWING`, when it sent one. Taken in the board's line, so it never lands between a save and the removal of
    * a frame that save made: a frame not on the board as stored now is refused, and nothing is written.
    */
-  putPreview(file: string, id: unknown, frameId: string, bytes: Uint8Array, revision: string): Promise<PreviewAnswer> {
+  putPreview(file: string, id: unknown, frameId: string, bytes: Uint8Array, revision: string, drawing?: number): Promise<PreviewAnswer> {
     if (previewIdRefusal(frameId) !== null || pictureInfo(bytes) === null) return Promise.resolve({ ok: false, error: 'bad-request', detail: 'A frame picture is a WebP or PNG image for a frame id.' })
     return this.forBoard(file, id, async (slot, known): Promise<PreviewAnswer> => {
       const found = await this.previewBoard(slot, known, frameId)
       if ('refused' in found) return found.refused
       let entry: PreviewEntry | 'busy'
       try {
-        entry = await writePreview(this.folder, found.boardId, frameId, bytes, { revision, now: this.now(), owner: this.device, waitMs: this.waitMs })
+        entry = await writePreview(this.folder, found.boardId, frameId, bytes, { revision, drawing, now: this.now(), owner: this.device, waitMs: this.waitMs })
       } catch (e) {
         const refused = asCannotWrite(e, path.join(this.folder, '.yuriful'))
         if (refused instanceof CannotWriteError) return this.cannotWrite(refused)

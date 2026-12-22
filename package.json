@@ -20,7 +20,7 @@
     "test:watch": "vitest",
     "test:smoke": "playwright test --project=chromium --grep @smoke --workers=6",
     "test:e2e": "playwright test",
-    "test:e2e:install": "playwright install chromium"
+    "test:e2e:install": "playwright install chromium webkit"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

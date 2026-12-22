@@ -8,6 +8,9 @@
  * after another with the page given a turn between them, and hands each to the store. A picture that
  * cannot be drawn yet (its photos are not ready) or that the store does not take is tried again after
  * the next save. A newer save while it works makes it start again from that board.
+ *
+ * As a board opens it is also told which saved pictures an earlier version of the drawing code made
+ * (`outdated`), and draws those once in the same quiet way, with no save.
  */
 import type { FrameRecord, ObjectRecord, Scene } from '../model/types.ts'
 import { PAPER_BLEED, cardBleed, numberReach } from './renderFrameBitmap.ts'
@@ -65,8 +68,10 @@ export function frameSignature(scene: Scene, frame: FrameRecord): string {
 }
 
 interface Job {
-  scene: Scene
+  scene(): Scene
   revision: string
+  /** The frames to look at; absent: every frame. */
+  only?: ReadonlySet<string>
 }
 
 const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -93,7 +98,17 @@ export class PreviewCapture {
     // immediately rather than waiting for the delayed run (otherwise Delete -> Save -> Undo skips re-capture).
     const ids = new Set(scene.frames.map((f) => f.id))
     for (const id of [...this.captured.keys()]) if (!ids.has(id)) this.captured.delete(id)
-    this.job = { scene, revision }
+    this.job = { scene: () => scene, revision }
+    this.schedule()
+  }
+
+  /**
+   * The board opened at revision `revision` with outdated pictures of `frameIds`. `scene` is asked for when
+   * they are drawn. Once per opening: what fails waits for the next save, whose job replaces this one.
+   */
+  outdated(frameIds: readonly string[], scene: () => Scene, revision: string): void {
+    if (this.disposed || this.job || frameIds.length === 0) return
+    this.job = { scene, revision, only: new Set(frameIds) }
     this.schedule()
   }
 
@@ -114,10 +129,10 @@ export class PreviewCapture {
   }
 
   /** The frames of `scene` whose picture this session does not show their contents now. */
-  private changed(scene: Scene): Array<{ frame: FrameRecord; signature: string }> {
+  private changed(scene: Scene, only?: ReadonlySet<string>): Array<{ frame: FrameRecord; signature: string }> {
     const ids = new Set(scene.frames.map((f) => f.id))
     for (const id of [...this.captured.keys()]) if (!ids.has(id)) this.captured.delete(id)
-    return scene.frames.map((frame) => ({ frame, signature: frameSignature(scene, frame) })).filter(({ frame, signature }) => this.captured.get(frame.id) !== signature)
+    return scene.frames.filter((f) => !only || only.has(f.id)).map((frame) => ({ frame, signature: frameSignature(scene, frame) })).filter(({ frame, signature }) => this.captured.get(frame.id) !== signature)
   }
 
   private async run(): Promise<void> {
@@ -128,12 +143,13 @@ export class PreviewCapture {
     this.running = true
     let again = false
     try {
-      for (const { frame, signature } of this.changed(job.scene)) {
+      const scene = job.scene()
+      for (const { frame, signature } of this.changed(scene, job.only)) {
         if (this.disposed || this.job !== job) return void (again = true)
         if (this.deps.isBusy()) return void (again = true)
         let blob: Blob | null
         try {
-          blob = await this.deps.render(job.scene, frame)
+          blob = await this.deps.render(scene, frame)
         } catch {
           blob = null
         }

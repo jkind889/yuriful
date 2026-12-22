@@ -1182,6 +1182,11 @@ export class Editor {
     this.splitNoteCards()
     this.notes?.opened()
     this.pending?.ask() // T30: once the board has loaded
+    if (outcome.kind === 'restored' && outcome.outdatedPictures && this.editable) {
+      const { doc, token } = outcome
+      const objects = () => doc.objects.map((rec) => (rec.type === 'text' ? this.notes?.currentWords(rec) ?? rec : rec))
+      this.previews?.outdated(outcome.outdatedPictures, () => ({ ...doc, objects: objects() }), token.kind === 'rev' ? token.rev : '')
+    }
     if (open.kind === 'load' && open.notice) this.notify('info', open.notice)
   }
 

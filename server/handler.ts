@@ -31,11 +31,11 @@ import { pictureFromDisk } from './liveReading.ts'
 import { NO_BROWSER, previewUnavailable, type PreviewRenderer } from './previewBrowser.ts'
 import { newId } from '../src/model/id.ts'
 import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
-import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_DRAWING_HEADER, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import { agentName } from './liveHub.ts'
 import { errorCode, listNames } from './files.ts'
 import type { LiveHub } from './liveHub.ts'
-import { isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
+import { isPreviewDrawing, isPreviewRevision, pictureInfo, PREVIEW_LIMIT, previewIdRefusal } from './previews.ts'
 import { requests, CardRefusal } from './requests.ts'
 import { agentInbox } from './agentActivity.ts'
 import { boardVersions, BoardVersionsError } from './boardVersions.ts'
@@ -593,6 +593,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       req.resume()
       return send(res, 400, { ok: false, error: 'bad-request', detail: `${PREVIEW_REVISION_HEADER} is a board revision (a SHA-256 hash).` })
     }
+    const drawing = Number(req.headers[PREVIEW_DRAWING_HEADER.toLowerCase()])
     let body: Buffer
     try {
       body = await readBody(req, limits.preview ?? PREVIEW_LIMIT)
@@ -601,7 +602,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       throw e
     }
     if (pictureInfo(body)?.type !== type) return send(res, 415, { ok: false, error: 'bad-request', detail: `This is not an ${type} picture.` })
-    sendPreviewAnswer(res, await vault.putPreview(name, id, frameId, body, revision))
+    sendPreviewAnswer(res, await vault.putPreview(name, id, frameId, body, revision, isPreviewDrawing(drawing) ? drawing : undefined))
   } else if (parts.length === 3 && parts[0] === 'boards' && parts[2] === 'versions') {
     if (!only('GET')) return
     const file = boardName(parts[1]!, false)

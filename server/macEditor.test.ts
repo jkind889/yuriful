@@ -6,6 +6,8 @@ import { WebSocket } from 'ws'
 import { expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { inlineScriptSources, macAccess, macEditor } from './macEditor.ts'
+import { readPreviewIndex } from './previews.ts'
+import { PREVIEW_DRAWING, PREVIEW_DRAWING_HEADER } from '../src/persistence/vaultApi.ts'
 import { sendHttp, startProposalServer } from './proposals.testkit.ts'
 import { wholeSave } from './testing.ts'
 
@@ -87,6 +89,16 @@ it('saves through the existing vault, keeps stale-write checks and only connects
     const save = JSON.stringify(wholeSave({ ...vault.boardDoc, title: 'Posters' }, vault.boardRev, 'naky', vault.boardId))
     const post = (key: string) => sendHttp(editor.port, 'POST', board + '/save', { ...headers, 'x-yuriful-vault': key }, save)
     expect((await post('other')).status).toBe(409)
+    // A Mac's frame picture keeps the number of the drawing code that made it, or it would be drawn again at every opening.
+    const picture = Buffer.alloc(45)
+    picture.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    picture.write('IHDR', 12, 'latin1')
+    picture.writeUInt32BE(8, 16)
+    picture.writeUInt32BE(8, 20)
+    const frame = vault.boardDoc.frames[0]!.id
+    const kept = await sendHttp(editor.port, 'PUT', `${board}/previews/${frame}?id=${vault.boardId}`, { ...headers, 'content-type': 'image/png', [PREVIEW_DRAWING_HEADER]: String(PREVIEW_DRAWING) }, picture)
+    expect(kept.status, kept.text).toBe(200)
+    expect(readPreviewIndex(vault.dir, vault.boardId)[frame]?.drawing).toBe(PREVIEW_DRAWING)
     const ws = (role: string, overrides = {}) => new WebSocket('ws://127.0.0.1:' + editor.port + '/api/live?role=' + role + '&vault=' + vault.key + '&board=' + encodeURIComponent(vault.boardFile), { headers: { ...identity, origin, ...overrides } })
     for (const attempt of [() => ws('agent'), () => ws('tab', { origin: 'https://other.test' }), () => ws('tab', { 'x-forwarded-for': '100.64.1.3' })]) {
       const denied = attempt()

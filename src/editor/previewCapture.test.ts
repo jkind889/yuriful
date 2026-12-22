@@ -144,6 +144,48 @@ describe('L7: which frames a save redraws', () => {
   })
 })
 
+describe('pictures an earlier version of the drawing code made', () => {
+  it('draws those frames once, quietly and with no save, and never again by itself', async () => {
+    const { capture, rendered, saved, setBusy } = harness()
+    setBusy(true)
+    capture.outdated(['B', 'gone'], scene, 'r0')
+    await wait()
+    expect(rendered).toEqual([])
+    setBusy(false)
+    await wait()
+    expect(saved).toEqual([{ frameId: 'B', revision: 'r0' }])
+    await wait(DELAY * 100)
+    expect(rendered).toEqual(['B'])
+  })
+
+  it('one that cannot be kept waits for the next save instead of being tried in a loop', async () => {
+    let refuse = true
+    const { capture, rendered } = harness({ save: async () => { if (refuse) throw new Error('503') } })
+    capture.outdated(['B'], scene, 'r0')
+    await wait(DELAY * 100)
+    expect(rendered).toEqual(['B'])
+    refuse = false
+    capture.stored(scene(), 'r1')
+    await wait(DELAY * 100)
+    expect(rendered).toEqual(['B', 'A', 'B'])
+  })
+
+  it('a save before they are drawn takes their place and draws every frame', async () => {
+    const { capture, saved } = harness()
+    capture.outdated(['B'], scene, 'r0')
+    capture.stored(scene(), 'r1')
+    await wait()
+    expect(saved).toEqual([{ frameId: 'A', revision: 'r1' }, { frameId: 'B', revision: 'r1' }])
+  })
+
+  it('no outdated picture: opening a board draws nothing', async () => {
+    const { capture, rendered } = harness()
+    capture.outdated([], scene, 'r0')
+    await wait(DELAY * 100)
+    expect(rendered).toEqual([])
+  })
+})
+
 describe('L7: never in the person’s way', () => {
   it('waits while a gesture or text edit is under way, then draws', async () => {
     const { capture, rendered, setBusy } = harness()

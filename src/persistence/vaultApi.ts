@@ -125,8 +125,8 @@ export type LoadAnswer =
   | { state: 'newer' | 'unreadable'; device: string; detail: string }
   /** Another program held the board file for the whole wait, so it could not be read (rule 24). */
   | { state: 'busy'; device: string; file: string }
-  /** `text` is the board file as it is on disk; `images` pairs each image the board names with its file in `assets/`, or null when it has none. */
-  | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]>; directEdits?: boolean }
+  /** `outdatedPictures`: the frames whose saved picture an earlier `PREVIEW_DRAWING` drew; absent when there is none. `text` is the board file as it is on disk; `images` pairs each image the board names with its file in `assets/`, or null when it has none. */
+  | { state: 'ok'; device: string; file: string; rev: string; text: string; images: Array<[id: string, file: string | null]>; directEdits?: boolean; outdatedPictures?: string[] }
 
 /** One line of this computer's history of a board (rules 20 to 23), with its operations in full. On disk they are in the small form. */
 export interface HistoryLine {
@@ -261,7 +261,8 @@ export const vaultTokenCookieName = (key: string) => `${TOKEN_COOKIE}_${key}`
  *
  * - `PUT /api/boards/<file>/previews/<frameId>?id=<boardId>`: the picture's bytes (`image/webp`, or
  *   `image/png` from a browser that cannot encode WebP), at most `PREVIEW_UPLOAD_LIMIT`, with the board
- *   revision it was drawn from in `PREVIEW_REVISION_HEADER` (absent: not known). Answers `PreviewAnswer`.
+ *   revision it was drawn from in `PREVIEW_REVISION_HEADER` (absent: not known) and the tab's
+ *   `PREVIEW_DRAWING` in `PREVIEW_DRAWING_HEADER` (absent: a build before it). Answers `PreviewAnswer`.
  * - `GET /api/boards/<file>/previews/<frameId>?id=<boardId>`: the picture as stored, with when it was
  *   drawn (`PREVIEW_UPDATED_HEADER`, milliseconds since the epoch) and its revision; 404 when there is none.
  *
@@ -270,6 +271,13 @@ export const vaultTokenCookieName = (key: string) => `${TOKEN_COOKIE}_${key}`
  */
 export const PREVIEW_REVISION_HEADER = 'X-Yuriful-Revision'
 export const PREVIEW_UPDATED_HEADER = 'X-Yuriful-Updated-At'
+export const PREVIEW_DRAWING_HEADER = 'X-Yuriful-Drawing'
+/**
+ * Which version of the drawing code makes frame pictures. Raise it when pictures already saved may be
+ * wrong: one with a lower number, or none, is drawn again when its board is next opened. Pictures
+ * without a number are from before 2, when Safari drew text at the wrong size.
+ */
+export const PREVIEW_DRAWING = 2
 export const PREVIEW_UPLOAD_LIMIT = 16 * 1024 * 1024
 
 export type PreviewAnswer =

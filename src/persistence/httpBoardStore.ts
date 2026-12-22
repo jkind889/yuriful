@@ -53,7 +53,7 @@ import { createProposalsApi } from './proposalsClient.ts'
 import type { ProposalsApi } from './proposalsClient.ts'
 import { textRevision } from './sha256.ts'
 import type { BoardList, BoardRow, ImageAnswer, ImageUpload, LoadAnswer, OtherVaultAnswer, SaveAnswer, SaveRequest, VaultAnswer } from './vaultApi.ts'
-import { NEW_BOARD, PREVIEW_REVISION_HEADER, VAULT_HEADER } from './vaultApi.ts'
+import { NEW_BOARD, PREVIEW_DRAWING, PREVIEW_DRAWING_HEADER, PREVIEW_REVISION_HEADER, VAULT_HEADER } from './vaultApi.ts'
 import { createViewStore, viewFor } from './viewStore.ts'
 import type { ViewStore } from './viewStore.ts'
 
@@ -438,7 +438,8 @@ export class HttpBoardStore implements BoardStore {
 
   private loadedBoard(answer: OpenFile, read: Extract<ReadBoardFile, { ok: true }>, assets: Map<string, StoredAsset>): LoadedBoard {
     const doc: BoardDoc = { version: DOC_VERSION, ...read.board, viewport: viewFor(this.views, read.meta.id) }
-    return { doc, assets, token: { kind: 'rev', rev: answer.rev }, agentBoard: Boolean(read.meta.origin), directEdits: Boolean(read.meta.origin && answer.directEdits) }
+    return { doc, assets, token: { kind: 'rev', rev: answer.rev }, agentBoard: Boolean(read.meta.origin), directEdits: Boolean(read.meta.origin && answer.directEdits),
+      ...(answer.outdatedPictures && { outdatedPictures: answer.outdatedPictures }) }
   }
 
   private takeBoard(answer: OpenFile, read: Extract<ReadBoardFile, { ok: true }>, loaded: LoadedBoard) {
@@ -691,7 +692,7 @@ export class HttpBoardStore implements BoardStore {
   async saveFramePreview(frameId: string, blob: Blob, revision: string): Promise<void> {
     if (this.file === null) return
     const id = this.boardId === null ? '' : `?id=${encodeURIComponent(this.boardId)}`
-    const headers: Record<string, string> = { 'Content-Type': blob.type || 'image/webp' }
+    const headers: Record<string, string> = { 'Content-Type': blob.type || 'image/webp', [PREVIEW_DRAWING_HEADER]: String(PREVIEW_DRAWING) }
     if (revision) headers[PREVIEW_REVISION_HEADER] = revision
     const res = await this.request(`${boardPath(this.file)}/previews/${encodeURIComponent(frameId)}${id}`, { method: 'PUT', headers, body: blob })
     if (!res.ok) throw new Error(`Yuriful did not keep the frame picture (${res.status}).`)

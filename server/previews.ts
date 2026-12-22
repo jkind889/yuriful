@@ -3,7 +3,7 @@
  * Frame pictures saved with a board (agent canvas, Slice 6 plan, rule L7; spec rule 33). Node only.
  *
  *   .yuriful/previews/<board>/<frame>.webp   the frame's last picture (or `.png` from a browser that cannot encode WebP)
- *   .yuriful/previews/<board>/index.json     { [frameId]: { file, updatedAt, revision, width, height } }
+ *   .yuriful/previews/<board>/index.json     { [frameId]: { file, updatedAt, revision, width, height, drawing } }
  *
  * `<board>` and `<frame>` are the ids, kept as they are when they hold only lower-case letters, digits,
  * `_` and `-`; an id with capitals gets `~` and a hash after it, so two ids that differ only in case
@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { PREVIEW_UPLOAD_LIMIT } from '../src/persistence/vaultApi.ts'
+import { PREVIEW_DRAWING, PREVIEW_UPLOAD_LIMIT } from '../src/persistence/vaultApi.ts'
 import { errorCode, readOrNull, replaceWithRetry, tempPath, writeFlushed, writingIn } from './files.ts'
 
 /** The largest picture a tab may store (rule L7). */
@@ -32,6 +32,17 @@ export interface PreviewEntry {
   revision: string
   width: number
   height: number
+  /** The `PREVIEW_DRAWING` of the tab that drew it; absent on a picture from before those were numbered. */
+  drawing?: number
+}
+
+/** Whether an earlier version of the drawing code made the picture, so it may be wrong. */
+export const isOutdated = (entry: PreviewEntry): boolean => (entry.drawing ?? 0) < PREVIEW_DRAWING
+
+/** The frames among `frameIds` whose saved picture is outdated. Writes nothing. */
+export function outdatedPictures(folder: string, boardId: string, frameIds: readonly string[]): string[] {
+  const index = readPreviewIndex(folder, boardId)
+  return frameIds.filter((id) => index[id] !== undefined && isOutdated(index[id]))
 }
 
 export type PreviewIndex = Record<string, PreviewEntry>
@@ -57,6 +68,8 @@ export function previewStem(id: string): string {
 
 /** Whether `revision` can be recorded: a board revision (SHA-256, hex) or ''. */
 export const isPreviewRevision = (revision: unknown): revision is string => typeof revision === 'string' && REVISION.test(revision)
+
+export const isPreviewDrawing = (drawing: unknown): drawing is number => typeof drawing === 'number' && Number.isInteger(drawing) && drawing > 0
 
 /** The folder of a board's previews. */
 export const previewDir = (folder: string, boardId: string): string => path.join(folder, '.yuriful', 'previews', previewStem(boardId))
@@ -100,7 +113,7 @@ export function readPreviewIndex(folder: string, boardId: string): PreviewIndex 
   const index = emptyIndex()
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return index
   for (const [frameId, entry] of Object.entries(raw as Record<string, unknown>)) {
-    if (previewIdRefusal(frameId) === null && isEntry(entry)) index[frameId] = { file: entry.file, updatedAt: entry.updatedAt, revision: entry.revision, width: entry.width, height: entry.height }
+    if (previewIdRefusal(frameId) === null && isEntry(entry)) index[frameId] = { file: entry.file, updatedAt: entry.updatedAt, revision: entry.revision, width: entry.width, height: entry.height, ...(isPreviewDrawing(entry.drawing) && { drawing: entry.drawing }) }
   }
   return index
 }
@@ -147,7 +160,7 @@ export async function writePreview(
   boardId: string,
   frameId: string,
   bytes: Uint8Array,
-  opts: { revision: string; now: number; owner: string; waitMs: number },
+  opts: { revision: string; drawing?: number; now: number; owner: string; waitMs: number },
 ): Promise<PreviewEntry | 'busy'> {
   const info = pictureInfo(bytes)
   if (!info || previewIdRefusal(frameId) !== null || !isPreviewRevision(opts.revision)) throw new Error('This preview cannot be stored.')
@@ -157,7 +170,7 @@ export async function writePreview(
   if ((await replaceFile(dir, path.join(dir, file), bytes, opts.owner, opts.waitMs)) === 'busy') return 'busy'
   const index = readPreviewIndex(folder, boardId)
   const before = index[frameId]?.file
-  const entry: PreviewEntry = { file, updatedAt: opts.now, revision: opts.revision, width: info.width, height: info.height }
+  const entry: PreviewEntry = { file, updatedAt: opts.now, revision: opts.revision, width: info.width, height: info.height, ...(opts.drawing !== undefined && { drawing: opts.drawing }) }
   index[frameId] = entry
   if ((await replaceFile(dir, path.join(dir, 'index.json'), indexText(index), opts.owner, opts.waitMs)) === 'busy') return 'busy'
   if (before !== undefined && before !== file) removeQuietly(path.join(dir, before))

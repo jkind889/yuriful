@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import { LIVE_PATH, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
+import { LIVE_PATH, PREVIEW_DRAWING_HEADER, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import { findRunningVault } from './local.ts'
 import type { RemoteMcp } from './remoteMcp.ts'
 
@@ -107,7 +107,7 @@ function forward(req: IncomingMessage, res: ServerResponse, running: Running) {
   // Construct a local tab request from scratch. In particular, never forward
   // Authorization, agent identity, cookies or arbitrary connection headers.
   const headers: http.OutgoingHttpHeaders = { cookie: cookie(running) }
-  for (const name of ['content-type', 'range', 'x-yuriful-name', VAULT_HEADER, PREVIEW_REVISION_HEADER]) {
+  for (const name of ['content-type', 'range', 'x-yuriful-name', VAULT_HEADER, PREVIEW_REVISION_HEADER, PREVIEW_DRAWING_HEADER]) {
     const value = req.headers[name.toLowerCase()]
     if (typeof value === 'string') headers[name] = value
   }

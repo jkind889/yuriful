@@ -43,7 +43,7 @@ There are two ways to start Yuriful:
 | `npm run test:all`   | Full unit and Chromium suites, including the board-order variants |
 | `npm run test:smoke` | Focused Chromium checks for renaming, saving, frame dragging, captions and proposals |
 | `npm run test:e2e`  | Playwright real-browser regression tests |
-| `npm run test:e2e:install` | One-time: download Playwright's Chromium |
+| `npm run test:e2e:install` | One-time: download Playwright's Chromium and WebKit |
 
 ## What it does
 
@@ -376,7 +376,7 @@ Start Yuriful on a folder with `npm run vault -- <folder>` and open the address 
 - **Pasted images with no name of their own** (screenshots or "Copy image" from a browser, which arrive as `image.png`) are named after where they land, in lower case with hyphens: the board title, then the frame name if they landed in a frame, then the id (cut at 60 characters before the id). For example, a screenshot pasted onto `"Moodboard"` outside any frame becomes `moodboard-0d4e6a1221a6e4d00d4e6a1221a6e4d0.png`; pasted into the frame `"Hero"` on `"Moodboard"`, `moodboard-hero-51c09e7ff7e90c1551c09e7ff7e90c15.png`; pasted into `"Type & colour"` on `"Album review: Blonde"`, `album-review-blonde-type-colour-9c44e0b33b0e44c99c44e0b33b0e44c9.png`. The name is chosen once when you paste and does not change if you rename the board or frame or move the image later.
 - **`.yuriful/`** — per-computer state and save history under `.yuriful/local/<device>/`, plus a `.gitignore` so Git ignores it. Do not edit files inside `.yuriful/`; nothing there is needed to open the folder on another computer.
 - **`.yuriful/proposals/<board id>/`** — each proposal an agent made for the board, one file each, with what you decided about every change. It travels with the folder, so a proposal waits on whichever computer you open the board next.
-- **`.yuriful/previews/<board id>/`** — a picture of each frame, as last drawn by an open tab, and an `index.json` saying when each was drawn and from which saved state of the board. A tab draws them quietly after a save, only for frames whose contents changed, so an agent can see a frame while no tab is open. Deleting a frame or a board deletes its pictures.
+- **`.yuriful/previews/<board id>/`** — a picture of each frame, as last drawn by an open tab, and an `index.json` saying when each was drawn and from which saved state of the board. A tab draws them quietly after a save, only for frames whose contents changed, so an agent can see a frame while Yuriful is not running. When an update corrects how pictures are drawn, opening a board draws its older ones again. Deleting a frame or a board deletes its pictures.
 - **`notes/`** — notes, one plain `.md` file each, in folders if you like. Yuriful creates the folder with the first note. See Notes below.
 
 What happens if you touch files in the folder:
@@ -528,7 +528,7 @@ npm run --silent yuriful -- "D:\Yuriful" picture selection --width 512 --out sel
 
 - **`live`** (the tool `live_context`) names the board open in the tab you used last, then lists what is selected and what is in view, each with its label code and anchor. Yuriful not running, or no tab open on a board, gets one sentence saying so; it never guesses.
 - **`picture <target>`** (the tool `read_picture`) draws a picture of the board: `viewport` for what you see, `selection`, a frame by its name, label code or id, `board` for the whole board, or several cards and frames as label codes or ids separated by commas. When a Yuriful tab has that board open, the open tab draws it; when Yuriful is running with no tab open on that board, the server's hidden browser draws it fresh from disk (only `viewport` and `selection` still need an open tab). Label codes are drawn on it by default, with a list of what each one is; `--no-labels` (`labels: false`) leaves them off. It is 1024 pixels wide unless `--width` asks for 256 to 2048. `--board` picks a board other than the one in the tab you used last. The command writes the picture to `--out`, or to a file in the system's temporary folder, and prints its name.
-- With no tab open on the board, a picture of a frame comes from `.yuriful/previews/`: it says when it was drawn and whether the board has changed since, and has no labels on it. A view or a selection needs an open tab.
+- With no tab open on the board, Yuriful draws a picture of a frame from the saved board. While Yuriful is not running, the picture comes from `.yuriful/previews/`: it says when it was drawn, whether the board has changed since and whether an earlier version drew it, and has no labels on it. A view or a selection needs an open tab.
 - While an agent's tools are running on the folder, every open tab says so in the header: `"Codex connected"`, or `"2 agents connected"` with their names when you point at it. The dot by it flashes for a second each time an agent reads what you are looking at or takes a picture. It never takes the focus or stops what you are doing. The command line does not show there.
 - Neither writes to the folder, and neither is seen while Yuriful runs with `npm run dev`.
 
@@ -950,7 +950,7 @@ When started with `npm run dev` (without a folder), everything is stored in this
 ## Testing
 
 ```sh
-npm run test:e2e:install   # once, to download Chromium
+npm run test:e2e:install   # once, to download Chromium and WebKit
 npm run lint && npm run typecheck && npm run build
 npm run test:all           # runs npm test and npm run test:e2e
 ```

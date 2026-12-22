@@ -44,6 +44,8 @@ export interface LoadedBoard {
   agentBoard?: boolean
   /** True when the owner enabled direct agent edits on this agent-created board. */
   directEdits?: boolean
+  /** Frames whose saved picture an earlier version of the drawing code made: drawn again once the board is open. */
+  outdatedPictures?: string[]
 }
 
 /** Supplies the original bytes of an asset this session has seen, if it still has them. */

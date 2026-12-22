@@ -12,7 +12,7 @@ export type HydrationOutcome =
    * Everything stored was restored; saving may be enabled. `token` identifies the
    * stored revision that was read, and every later write must still match it.
    */
-  | { kind: 'restored'; doc: BoardDoc; token: RevisionToken; needsWireFence?: boolean }
+  | { kind: 'restored'; doc: BoardDoc; token: RevisionToken; needsWireFence?: boolean; outdatedPictures?: string[] }
   /**
    * The stored board could not be fully restored. The session must be read-only
    * (no edits, no saving, no pruning) so the original document and image bytes are
@@ -117,5 +117,5 @@ export async function hydrateBoard(
         : `${failed} saved image${plural} could not be loaded. The board is read-only so the original and its images stay exactly as stored.`,
     }
   }
-  return { kind: 'restored', doc: loaded.doc, token: loaded.token, ...(loaded.needsWireFence && { needsWireFence: true }) }
+  return { kind: 'restored', doc: loaded.doc, token: loaded.token, ...(loaded.needsWireFence && { needsWireFence: true }), ...(loaded.outdatedPictures && { outdatedPictures: loaded.outdatedPictures }) }
 }
