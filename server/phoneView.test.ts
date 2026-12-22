@@ -13,11 +13,12 @@ import { ALREADY_DECIDED, BEING_EDITED, BoardConflictError } from '../src/persis
 import { HttpBoardStore, NOT_ACCEPTED } from '../src/persistence/httpBoardStore.ts'
 import type { BoardList } from '../src/persistence/vaultApi.ts'
 import { openQuestionsFrom } from '../src/phone/decisions.ts'
+import { agentInbox } from './agentActivity.ts'
 import { accessLines, deviceAccess, inlineScriptSources, macEditor, type Role } from './macEditor.ts'
 import type { RemoteMcp } from './remoteMcp.ts'
 import { apiRequest, connectTab, makePng, postDraft, readStoredProposals, sendHttp, startProposalServer, STUDIO_COVER_ASSET_ID, type ProposalServer, type TabSocket } from './proposals.testkit.ts'
 import { callTool } from './readingTools.ts'
-import { removeDir, tempDir, wholeSave } from './testing.ts'
+import { holdExclusively, removeDir, tempDir, wholeSave } from './testing.ts'
 import { Vault } from './vault.ts'
 import { videoBoard } from './video.testkit.ts'
 
@@ -705,25 +706,60 @@ it('tells phones at once of a save or a rename made on the computer, and tells t
   } finally { await t.close() }
 })
 
-it('keeps the board’s save when the proposal’s file is held, and records the outcome once it is free', async () => {
+/** Holds a proposal's file as another program does: Windows refuses to replace it. Elsewhere the refusal is made. */
+async function holdProposal(s: ProposalServer, id: string): Promise<() => Promise<void>> {
+  if (process.platform === 'win32') return holdExclusively(path.join(s.dir, '.yuriful', 'proposals', s.boardId, id + '.json'), 'Read')
+  const rename = fs.renameSync
+  const held = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (path.basename(String(to)) === id + '.json') throw Object.assign(Error('held'), { code: 'EPERM', syscall: 'rename' })
+    rename(from, to)
+  })
+  return async () => held.mockRestore()
+}
+
+it('counts what a phone accepted as accepted everywhere while the proposal’s file is held, and records it once it is free', async () => {
   const s = await startProposalServer()
+  let release = async () => {}
   try {
     const accept = await waiting(s)
     const text = { type: 'text' as const, id: 'made-Credit', text: 'Credit', left: 0, top: 0, angle: 0, width: 200, fontSize: 16 }
     const body = { ...wholeSave({ ...s.boardDoc, objects: [...s.boardDoc.objects, text] }, s.boardRev, 'naky', s.boardId), id: s.boardId, accept }
-    const rename = fs.renameSync
-    const held = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
-      if (String(to).endsWith(accept.proposal + '.json')) throw Object.assign(Error('held'), { code: 'EPERM', syscall: 'rename' })
-      rename(from, to)
+    const seen = async () => ({
+      count: (await s.vault.list()).boards.find(b => b.id === s.boardId)!.pending,
+      inbox: (await agentInbox(s.vault)).proposals.length,
+      agent: String(JSON.stringify(await callTool(s.dir, 'list_proposals'))).includes(accept.proposal),
+      waiting: await s.vault.proposals(s.boardFile, 'pending'),
     })
+    expect(await seen()).toMatchObject({ count: 1, inbox: 1, agent: true, waiting: { proposals: [{ id: accept.proposal }] } })
+    release = await holdProposal(s, accept.proposal)
     expect(await s.vault.save(s.boardFile, body)).toMatchObject({ ok: true })
-    // Until it is recorded nobody can decide it again.
-    expect(await s.vault.decideProposal(s.boardFile, accept.proposal, [{ n: 1, state: 'rejected' }])).toMatchObject({ error: 'busy' })
-    held.mockRestore()
-    expect(await s.vault.proposals(s.boardFile, 'pending')).toMatchObject({ ok: true, proposals: [] })
+    const nothing = { count: 0, inbox: 0, agent: false, waiting: { ok: true, proposals: [] } }
+    expect(await seen()).toMatchObject(nothing)
+    expect(decisions(s)).toEqual({ Credit: [undefined] }) // the file itself still says it waits
+    expect(await s.vault.proposals(s.boardFile, 'all')).toMatchObject({ proposals: [{ items: [{ outcome: { state: 'accepted', made: 'made-Credit' } }] }] })
+    for (const state of ['accepted', 'rejected']) {
+      expect(await s.vault.decideProposal(s.boardFile, accept.proposal, [{ n: 1, state }])).toMatchObject({ ok: false, error: 'invalid-outcomes' })
+    }
+    // Sent again it is done, and another phone's Accept of the same rows is a second decision.
+    expect(await s.vault.save(s.boardFile, body)).toMatchObject({ ok: true, rev: body.rev })
+    const other = { ...wholeSave({ ...s.boardDoc, objects: [...s.boardDoc.objects, { ...text, id: 'twice' }] }, body.rev, 'naky', s.boardId), id: s.boardId, accept }
+    expect(await s.vault.save(s.boardFile, other)).toMatchObject({ ok: false, error: 'decided' })
+    // A save on the computer meanwhile changes nothing about it.
+    const later = { ...wholeSave({ ...s.boardDoc, title: 'Moved on' }, body.rev, 'naky', s.boardId), id: s.boardId }
+    const moved = await s.vault.save(s.boardFile, later)
+    if (!moved.ok) throw Error(moved.error)
+    s.boardFile = moved.file
+    expect(await seen()).toMatchObject(nothing)
+    await release()
+    release = async () => {}
+    expect(await seen()).toMatchObject(nothing)
     expect(decisions(s)).toEqual({ Credit: [['accepted', 'made-Credit']] })
-  } finally { await s.close() }
-})
+    expect(fs.readdirSync(path.join(s.dir, '.yuriful', 'local', 'naky', 'accepting'))).toEqual([])
+  } finally {
+    await release()
+    await s.close()
+  }
+}, 60_000)
 
 it('stops a phone’s save when a tab starts editing just before the file is replaced', async () => {
   const dir = tempDir()
@@ -898,6 +934,39 @@ it.each([
       // Sent again, it is done now if it was not then.
       expect(await again.save(made.file, body)).toMatchObject({ ok: true, rev: body.rev })
       expect(readStoredProposals(dir, 'board-1')[0]!.items[0]!.outcome).toMatchObject({ state: 'accepted', made: 'made-1' })
+    } finally { again.close() }
+  } finally { removeDir(dir) }
+})
+
+// The words go back to what they once were, so the board to be saved has the revision of an older one.
+it.each([
+  ['image', false], ['temp', false], ['move', true], ['history', true], ['answer', true],
+] as const)('takes no older board for the one an Accept was to save, stopped at “%s”', async (stop, landed) => {
+  const dir = tempDir()
+  let armed = false
+  const first = await Vault.open(dir, { device: 'naky', onStep(step) { if (armed && step === stop) throw Error('stopped') } })
+  try {
+    const saying = (words: string) => ({ title: 'Study', frames: [], objects: [{ type: 'text' as const, id: 'card', text: words, left: 0, top: 0, angle: 0, width: 200, fontSize: 16 }] })
+    const once = await first.save('new', wholeSave(saying('After'), null, 'naky', 'board-1'))
+    if (!once.ok) throw Error(once.error)
+    const now = await first.save(once.file, { ...wholeSave(saying('Before'), once.rev, 'naky', 'board-1'), id: 'board-1' })
+    if (!now.ok) throw Error(now.error)
+    const drafted = await first.propose(once.file, { reason: 'Words', changes: [{ kind: 'words', item: 'card', words: 'After' }] }, 'Luna')
+    if (!('ok' in drafted) || !drafted.ok) throw Error('no draft')
+    const accept = { proposal: drafted.proposal.id, outcomes: [{ n: 1, state: 'accepted' as const }] }
+    const body = { ...wholeSave(saying('After'), now.rev, 'naky', 'board-1'), id: 'board-1', accept }
+    expect(body.rev).toBe(once.rev)
+    armed = true
+    await expect(first.save(once.file, body)).rejects.toThrow('stopped')
+    first.abandon()
+
+    const again = await Vault.open(dir, { device: 'naky' })
+    try {
+      expect(readStoredProposals(dir, 'board-1')[0]!.items[0]!.outcome?.state).toBe(landed ? 'accepted' : undefined)
+      expect(await again.load(once.file)).toMatchObject({ rev: landed ? body.rev : now.rev })
+      expect(await again.proposals(once.file, 'pending')).toMatchObject({ proposals: landed ? [] : [{ id: accept.proposal }] })
+      expect(await again.save(once.file, body)).toMatchObject({ ok: true, rev: body.rev })
+      expect(readStoredProposals(dir, 'board-1')[0]!.items[0]!.outcome?.state).toBe('accepted')
     } finally { again.close() }
   } finally { removeDir(dir) }
 })

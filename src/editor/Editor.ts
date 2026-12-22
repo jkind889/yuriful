@@ -84,7 +84,7 @@ import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
 import type { AutosaverOptions } from '../persistence/autosave.ts'
 import { SETTLE_ON_LEAVE, settleFocusedField } from './settleOnLeave.ts'
-import { ABSENT, ALREADY_DECIDED, BoardConflictError } from '../persistence/boardStore.ts'
+import { ABSENT, ALREADY_DECIDED, BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
 import type { BoardStore, LoadedBoard } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
 import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
@@ -6653,6 +6653,7 @@ export class Editor {
   private flushDeferredExternal(): void {
     if (this.disposed || this.externalSync || !this.deferredExternal || this.isLiveBusy()) return
     const next = this.deferredExternal
+    if (next === UNTOLD) return void this.lookForNewerBoard()
     this.deferredExternal = null
     this.pendingExternal = next
     this.externalSync = this.syncExternalBoards()
@@ -6672,12 +6673,23 @@ export class Editor {
     if (!this.externalSync) this.externalSync = this.syncExternalBoards()
   }
 
-  /** The live link is back after a break. A newer board in the folder is taken as if it had been told of. */
-  lookForNewerBoard() {
-    if (this.viewer || !this.live || this.state.readOnly !== null) return
+  /**
+   * The live link is back after a break. A newer board in the folder is taken as if it had been told of, and then
+   * what changed in its notes: their words are saved with the board, so that must be the newest by then.
+   * False when it is not known whether something was missed: a read failed, or the tab is being edited. Until then
+   * the board can be edited. A save of it is taken if nothing was missed, and otherwise refused with the reason.
+   */
+  async lookForNewerBoard(): Promise<boolean> {
+    if (this.viewer) return true
+    while (this.externalSync) await this.externalSync
+    if (this.disposed || this.state.readOnly !== null) return true
+    if (!this.live) return false
+    this.caughtUp = false
     this.deferredExternal = null
     this.pendingExternal = UNTOLD
-    if (!this.externalSync) this.externalSync = this.syncExternalBoards()
+    await (this.externalSync = this.syncExternalBoards())
+    if (this.disposed || this.state.readOnly !== null) return true
+    return this.caughtUp && this.rereadNotes()
   }
 
   private async syncExternalBoards() {
@@ -6725,7 +6737,10 @@ export class Editor {
         return false
       }
       if (untold) {
-        if (board.token.kind === 'rev' && board.token.rev === this.store.currentRev?.()) return false
+        if (board.token.kind === 'rev' && board.token.rev === this.store.currentRev?.()) {
+          this.caughtUp = true
+          return false
+        }
         this.setState({ syncingExternal: true })
       }
       const outcome = await this.hydrateForEditing(board)
@@ -6739,7 +6754,8 @@ export class Editor {
     let loaded: LoadedBoard | null
     try {
       loaded = (await this.store.reloadExternal?.(message.boardFile || undefined, prepare, message.rev)) ?? null
-    } catch {
+    } catch (e) {
+      if (untold && e instanceof VaultUnreachableError) return // asked again
       return failed()
     }
     if (decodeFailed) return failed()
@@ -7050,16 +7066,12 @@ export class Editor {
     return this.caughtUp
   }
 
-  /** Viewer mode: reads the board's note files again, for what changed while the phone slept and heard nothing. */
-  async rereadNotes() {
-    const api = this.store.notes
-    if (!this.viewer || !api) return
-    for (const path of new Set(this.noteCards().map((c) => c.noteFile))) {
-      const answer = await api.read(path).catch(() => null)
-      if (this.disposed || !answer) return
-      if (answer.ok) this.noteEvent({ type: 'note-changed', path, revision: answer.revision, content: answer.content, mtimeMs: answer.modifiedAt })
-      else if (answer.error === 'not-found') this.noteEvent({ type: 'note-deleted', path })
-    }
+  /** Reads the board's note files again, for what changed while nothing was heard: the phone slept, or the live link was broken. False when one could not be read. */
+  async rereadNotes(): Promise<boolean> {
+    if (!this.notes) return true
+    const known = await this.notes.reread()
+    if (!this.disposed) for (const { noteFile } of this.noteCards()) this.pending?.noteChanged(noteFile)
+    return known
   }
 
   /** Opens the board again in place, with what waits on it: after a save whose answer never came, or one refused for a board not on screen. */

@@ -202,11 +202,13 @@ export function confirmImages(folder: string, given: Readonly<Record<string, Dra
  * A board's proposals as they are on disk, each file read once; files that are not proposals of this
  * board are skipped. Oldest first. A place for them that cannot be listed (a file standing where the
  * folder should be, a folder that cannot be read) holds none, so that it never stops the Boards list
- * or the other boards' proposals from answering. Writes nothing.
+ * or the other boards' proposals from answering. Rows accepted with a board that is in place count as
+ * accepted, also while their file still says that they wait (`landedNotes`). Writes nothing.
  */
 export function readProposals(folder: string, boardId: string): Proposal[] {
   const dir = proposalsDir(folder, boardId)
   if (dir === null) return []
+  const landed = landedNotes(folder) // before the files: a note goes only once its file is right
   let names: string[]
   try {
     names = listNames(dir)
@@ -217,7 +219,7 @@ export function readProposals(folder: string, boardId: string): Proposal[] {
   for (const name of names) {
     if (name.startsWith('.') || !name.endsWith('.json')) continue
     const read = readProposalFile(path.join(dir, name), boardId, name.slice(0, -'.json'.length))
-    if (read) found.push(read)
+    if (read) found.push(asAccepted(read, landed))
   }
   return found.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
@@ -284,6 +286,68 @@ export function decideOutcomes(proposal: Proposal, entries: readonly unknown[], 
   return next ? { ok: true, proposal: next } : { ok: false, refusals: ['These outcomes would leave a proposal Yuriful cannot read back.'] }
 }
 
+/** Where a board's histories on this computer ended at one moment: the size of each one's file. */
+export type HistoryMark = Readonly<Record<string, number>>
+
+/**
+ * A decision whose board is about to be written, in `local/<device>/accepting/<proposal id>.json` until both
+ * are stored. Once the board is in place the file is `<proposal id>.landed.json`: from then on the rows are
+ * accepted, whatever the proposal's own file still says.
+ */
+interface AcceptNote {
+  board: string
+  proposal: string
+  /** The board's revision once written. */
+  rev: string
+  /** Where the board's history ended before. An older entry can have the same revision. */
+  after: HistoryMark
+  at: number
+  outcomes: ProposalOutcomeEntry[]
+}
+
+const LANDED = '.landed.json'
+
+/** The notes of the device whose folder is `local`; null in place of one cut short. */
+function acceptNotes(local: string): Array<{ file: string; landed: boolean; note: AcceptNote | null }> {
+  const dir = path.join(local, 'accepting')
+  let names: string[] = []
+  try {
+    names = listNames(dir)
+  } catch {
+    // A folder that can't be listed now is looked at next time. It must not keep Yuriful from opening.
+  }
+  return names.flatMap((name) => {
+    const file = path.join(dir, name)
+    const landed = name.endsWith(LANDED)
+    try {
+      const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<AcceptNote> | null
+      const whole = typeof v?.board === 'string' && typeof v.proposal === 'string' && typeof v.rev === 'string' && typeof v.at === 'number' && isObj(v.after) && Array.isArray(v.outcomes)
+      return [{ file, landed, note: whole ? (v as AcceptNote) : null }]
+    } catch (e) {
+      return e instanceof SyntaxError ? [{ file, landed, note: null }] : []
+    }
+  })
+}
+
+/** The decisions whose board is in place and whose proposal's file could not be written yet, made on any computer that uses this folder. */
+function landedNotes(folder: string): AcceptNote[] {
+  const devices = path.join(folder, '.yuriful', 'local')
+  let names: string[]
+  try {
+    names = listNames(devices)
+  } catch {
+    return []
+  }
+  return names.flatMap((name) => acceptNotes(path.join(devices, name)).flatMap(({ landed, note }) => (landed && note ? [note] : [])))
+}
+
+/** `proposal` with what `landed` says of it: the rows as its file will have them. */
+function asAccepted(proposal: Proposal, landed: readonly AcceptNote[]): Proposal {
+  const note = landed.find((n) => n.board === proposal.board && n.proposal === proposal.id)
+  const decided = note && decideOutcomes(proposal, note.outcomes, note.at)
+  return decided?.ok ? decided.proposal : proposal // refused: its file has them already
+}
+
 /** What a draft turned into: the stored proposal, or every refusal sentence. */
 export type Drafted = { ok: true; proposal: Proposal } | { ok: false; refusals: string[] }
 
@@ -334,15 +398,6 @@ const NOT_AN_ACCEPT = 'An Accept names a proposal of this board and the items it
 /** What `accept` came to. `written`: what `write` answered, with the proposal as recorded when the board was saved. */
 export type Accepted<T> = { kind: 'done' | 'decided' | 'busy' } | { kind: 'refused'; detail: string } | { kind: 'written'; answer: T; proposal?: Proposal }
 
-/** A decision whose board is about to be written, in `local/<device>/accepting/<proposal id>.json` until both are stored. */
-interface AcceptNote {
-  board: string
-  proposal: string
-  /** The board's revision once written. */
-  rev: string
-  outcomes: ProposalOutcomeEntry[]
-}
-
 /**
  * The proposals of every board of one folder, one request after another per board (a decision reads
  * a file and writes it back). A write the folder refuses throws `CannotWriteError` (`files.ts`).
@@ -350,8 +405,14 @@ interface AcceptNote {
 export class ProposalStore {
   private readonly queues = new Map<string, Promise<unknown>>()
 
-  /** `local`: this computer's own folder in the vault. `landed`: whether the board was ever stored at `rev`, or null when a held file can't say. */
-  constructor(private readonly opts: { folder: string; local: string; device: string; waitMs: number; now: () => number; landed: (boardId: string, rev: string) => boolean | null }) {}
+  /**
+   * `local`: this computer's own folder in the vault. `mark`: where the board's history ends now. `landed`: whether the
+   * board is at `rev` now, or was stored at it later than `after` (ever, without one); null when a held file can't say.
+   */
+  constructor(private readonly opts: {
+    folder: string; local: string; device: string; waitMs: number; now: () => number
+    mark: (boardId: string) => HistoryMark; landed: (boardId: string, rev: string, after?: HistoryMark) => boolean | null
+  }) {}
 
   private serial<T>(boardId: string, work: () => Promise<T>): Promise<T> {
     const run = (this.queues.get(boardId) ?? Promise.resolve()).then(work, work)
@@ -429,8 +490,12 @@ export class ProposalStore {
   /** B6: outcomes recorded on the proposal `id` of `boardId`, all or nothing, its file replaced whole. */
   decide(boardId: string, id: string, entries: readonly unknown[]): Promise<StoreAnswer<Proposal>> {
     return this.serial(boardId, async () => {
-      if ((await this.settleNow(boardId)).has(id)) return HELD
-      return this.record(boardId, id, entries)
+      if ((await this.settleNow(boardId)).has(id)) {
+        const shown = this.list(boardId, 'all').find((p) => p.id === id)
+        const decided = shown && decideOutcomes(shown, entries, this.opts.now())
+        return decided && !decided.ok ? { ok: false, error: 'invalid-outcomes', refusals: decided.refusals } : HELD
+      }
+      return this.record(boardId, id, entries, this.opts.now())
     })
   }
 
@@ -439,26 +504,28 @@ export class ProposalStore {
    * as accepted, with no other decision on this board's proposals in between. `write` runs only while every
    * row still waits. 'done': this very save was stored before, and its answer lost.
    *
-   * The two files can't be written in one step, so a note of the decision goes first (`noteOf`). After a stop
+   * The two files can't be written in one step, so a note of the decision goes first (`AcceptNote`). After a stop
    * between them the note and the board's history say which way it went, and `settle` finishes it.
    */
   accept<T extends object>(boardId: string, id: string, entries: unknown, rev: string, write: () => Promise<T>): Promise<Accepted<T>> {
     return this.serial(boardId, async (): Promise<Accepted<T>> => {
-      if ((await this.settleNow(boardId)).has(id)) return { kind: 'busy' }
+      const open = (await this.settleNow(boardId)).has(id)
       const found = await this.read(boardId, id)
       if (!found.ok) return found.error === 'busy' ? { kind: 'busy' } : { kind: 'refused', detail: found.error === 'not-found' ? found.detail : NOT_AN_ACCEPT }
-      const { proposal } = found.value
+      const proposal = asAccepted(found.value.proposal, landedNotes(this.opts.folder))
       if (!Array.isArray(entries) || entries.length === 0 || !entries.every((e) => isObj(e) && e.state === 'accepted')) return { kind: 'refused', detail: NOT_AN_ACCEPT }
       const outcomes = (entries as ProposalOutcomeEntry[]).map((e) => proposal.items[e.n - 1]?.outcome)
       if (outcomes.some((o) => o !== undefined)) return { kind: outcomes.every((o) => o?.state === 'accepted') && this.opts.landed(boardId, rev) ? 'done' : 'decided' }
-      const checked = decideOutcomes(proposal, entries, this.opts.now())
+      if (open) return { kind: 'busy' }
+      const at = this.opts.now()
+      const checked = decideOutcomes(proposal, entries, at)
       if (!checked.ok) return { kind: 'refused', detail: checked.refusals.join(' ') }
 
-      const note = this.noteOf(id)
-      const dir = path.dirname(note)
+      const dir = path.join(this.opts.local, 'accepting')
+      const note = path.join(dir, `${id}.json`)
       writingIn(dir, () => {
         fs.mkdirSync(dir, { recursive: true })
-        writeFlushed(note, JSON.stringify({ board: boardId, proposal: id, rev, outcomes: entries } satisfies AcceptNote))
+        writeFlushed(note, JSON.stringify({ board: boardId, proposal: id, rev, after: this.opts.mark(boardId), at, outcomes: entries } satisfies AcceptNote))
       })
       flushDir(dir)
       const answer = await write() // thrown out of: the note stays, and says what to look for
@@ -467,57 +534,49 @@ export class ProposalStore {
         return { kind: 'written', answer }
       }
       // The board is saved, so the answer is yes. A proposal's file that can't be written now is settled later.
-      const recorded = await this.record(boardId, id, entries).catch(() => null)
-      if (recorded?.ok) removeQuietly(note)
+      const landed = await this.markLanded(note)
+      const recorded = await this.record(boardId, id, entries, at).catch(() => null)
+      if (recorded?.ok) removeQuietly(landed)
       return { kind: 'written', answer, ...(recorded?.ok && { proposal: recorded.value }) }
     })
   }
 
   /** Finishes what a stop, or a held file, left between a board and the decision saved with it. Every board's when none is named. */
   async settle(boardId?: string): Promise<void> {
-    const boards = new Set(this.notes().map(({ note }) => note?.board).filter((b): b is string => b !== undefined && (boardId === undefined || b === boardId)))
+    const boards = new Set(acceptNotes(this.opts.local).map(({ note }) => note?.board).filter((b): b is string => b !== undefined && (boardId === undefined || b === boardId)))
     for (const board of boards) await this.serial(board, () => this.settleNow(board))
   }
 
   /** The proposals of the board whose decision can't be settled yet. */
   private async settleNow(boardId: string): Promise<Set<string>> {
     const open = new Set<string>()
-    for (const { file, note } of this.notes()) {
+    for (const { file, landed: known, note } of acceptNotes(this.opts.local)) {
       if (note && note.board !== boardId) continue
       if (!note) {
         removeQuietly(file) // cut short while it was written, so before the board was
         continue
       }
-      const landed = this.opts.landed(boardId, note.rev)
-      const settled = landed === false || (landed === true && (await this.record(boardId, note.proposal, note.outcomes).then((r) => r.ok || r.error !== 'busy', () => false)))
-      if (settled) removeQuietly(file)
+      const landed = known || this.opts.landed(boardId, note.rev, note.after)
+      if (landed === false) {
+        removeQuietly(file)
+        continue
+      }
+      const at = landed && !known ? await this.markLanded(file) : file
+      const settled = landed === true && (await this.record(boardId, note.proposal, note.outcomes, note.at).then((r) => r.ok || r.error !== 'busy', () => false))
+      if (settled) removeQuietly(at)
       else open.add(note.proposal)
     }
     return open
   }
 
-  private noteOf(id: string): string {
-    return path.join(this.opts.local, 'accepting', `${id}.json`)
-  }
-
-  private notes(): Array<{ file: string; note: AcceptNote | null }> {
-    const dir = path.join(this.opts.local, 'accepting')
-    let names: string[] = []
+  /** The note's board is in place, so every reader takes its rows as accepted from now on. Gives the note's name; the old one when it can't be renamed now. */
+  private async markLanded(note: string): Promise<string> {
+    const landed = note.replace(/\.json$/, LANDED)
     try {
-      names = listNames(dir)
+      return (await replaceWithRetry(note, landed, this.opts.waitMs)) === 'moved' ? landed : note
     } catch {
-      // A folder that can't be listed now is looked at next time. It must not keep Yuriful from opening.
+      return note
     }
-    return names.flatMap((name) => {
-      const file = path.join(dir, name)
-      try {
-        const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<AcceptNote> | null
-        const whole = typeof v?.board === 'string' && typeof v.proposal === 'string' && typeof v.rev === 'string' && Array.isArray(v.outcomes)
-        return [{ file, note: whole ? (v as AcceptNote) : null }]
-      } catch (e) {
-        return e instanceof SyntaxError ? [{ file, note: null }] : []
-      }
-    })
   }
 
   private async read(boardId: string, id: string): Promise<StoreAnswer<{ dir: string; file: string; was: Buffer; proposal: Proposal }>> {
@@ -533,11 +592,11 @@ export class ProposalStore {
     return proposal ? { ok: true, value: { dir, file, was, proposal } } : notFound
   }
 
-  private async record(boardId: string, id: string, entries: readonly unknown[]): Promise<StoreAnswer<Proposal>> {
+  private async record(boardId: string, id: string, entries: readonly unknown[], at: number): Promise<StoreAnswer<Proposal>> {
     const found = await this.read(boardId, id)
     if (!found.ok) return found
     const { dir, file, was, proposal } = found.value
-    const decided = decideOutcomes(proposal, entries, this.opts.now())
+    const decided = decideOutcomes(proposal, entries, at)
     if (!decided.ok) return { ok: false, error: 'invalid-outcomes', refusals: decided.refusals }
     const temp = tempPath(dir, this.opts.device)
     try {

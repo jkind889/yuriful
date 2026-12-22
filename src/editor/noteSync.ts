@@ -11,8 +11,9 @@
  *   last known words, read-only. Until that first read has answered with the file, the card shows the
  *   words the board stored and cannot be changed, as a waiting copy cannot (N5): nothing typed is then
  *   replaced by the read. A read that fails is asked again every two seconds while the board names the
- *   note. A note whose words the tab already has (`adopt`: Add note…, Choose file…, Turn into note, a
- *   copy's file) needs no read.
+ *   note. All of them are read again when the live link comes back after a break (`reread`). A note
+ *   whose words the tab already has (`adopt`: Add note…, Choose file…, Turn into note, a copy's file)
+ *   needs no read.
  * - S2. A card whose words differ from its file's (typed into, formatted, an undo or redo) writes them
  *   to the file, changing only the lines touched (`writeNoteMarkdown` over the file as last read, rule
  *   66), against the revision last read. Saves of one note go one at a time, half a second after the
@@ -723,6 +724,27 @@ export class NoteSync {
 
   // ---- what the live link tells (S4 to S6)
 
+  /**
+   * Reads every note of the board again, for what the live link could not tell while it was broken, and takes
+   * what it finds as if it had been told. Each read waits behind the note's own saves, so words this tab has just
+   * written are never taken for a change made outside. False when a note could not be read.
+   */
+  async reread(): Promise<boolean> {
+    const read = await Promise.all([...this.named].map(async (path) => {
+      let known = false
+      await this.chain(path, async () => {
+        const answer = await this.host.api.read(path).catch(() => null)
+        if (this.disposed || !answer) return
+        if (answer.ok) this.changedOutside(path, answer.content, answer.revision)
+        else if (answer.error === 'not-found' || answer.error === 'bad-path') this.goneOutside(path)
+        else return
+        known = true
+      })
+      return known
+    }))
+    return read.every(Boolean)
+  }
+
   heard(message: LiveNoteMessage): { renamed?: { from: string; to: string; updatedBoards: string[] } } {
     if (this.disposed) return {}
     if (message.type === 'note-changed') {
@@ -732,20 +754,23 @@ export class NoteSync {
       return {}
     }
     if (message.type === 'note-deleted' || (message.type === 'note-renamed' && message.updatedBoards === undefined)) {
-      const path = message.type === 'note-deleted' ? message.path : message.from
-      const s = this.notes.get(path)
-      if (!s || s.missing) return {}
-      s.missing = true
-      s.outside = null
-      s.editBase = null
-      this.endEditOf(path)
-      // Rule 69: the board keeps the words the cards show now as their last known words.
-      if (this.host.editable()) this.host.persist()
-      this.host.changed()
+      this.goneOutside(message.type === 'note-deleted' ? message.path : message.from)
       return {}
     }
     if (message.type === 'note-renamed') return { renamed: { from: message.from, to: message.to, updatedBoards: message.updatedBoards ?? [] } }
     return {}
+  }
+
+  private goneOutside(path: string) {
+    const s = this.notes.get(path)
+    if (!s || s.missing) return
+    s.missing = true
+    s.outside = null
+    s.editBase = null
+    this.endEditOf(path)
+    // Rule 69: the board keeps the words the cards show now as their last known words.
+    if (this.host.editable()) this.host.persist()
+    this.host.changed()
   }
 
   private changedOutside(path: string, content: string, revision: string) {

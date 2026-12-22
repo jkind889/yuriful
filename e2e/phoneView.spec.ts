@@ -22,6 +22,7 @@ import type { ImageAnswer, ProposalDraftAnswer, ProposalDraftRequest, SaveAnswer
 import { AGENT_HEADER, NEW_BOARD, VAULT_HEADER } from '../src/persistence/vaultApi.ts'
 import { expect, test } from './fixtures.ts'
 import { APP_READY_MS, pngBuffer } from './helpers.ts'
+import { holdFileLikeAnotherProgram } from './boardPages.ts'
 import { startPhoneLink } from './phoneLink.ts'
 import type { PhoneLink } from './phoneLink.ts'
 import { boardAddress, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
@@ -1072,6 +1073,111 @@ test.describe('D: what waits', () => {
             link.connectToServer()
           }),
       )
+    }, { link: true })
+  })
+
+  /** A tab on the computer whose live link the test breaks and mends. */
+  async function onLinkedComputer(browser: Browser, vault: VaultProcess, run: (tab: Page, link: { cut(): Promise<void>; mend(): void }) => Promise<void>) {
+    let broken = false
+    const links: WebSocketRoute[] = []
+    const cut = async () => {
+      broken = true
+      for (const link of links.splice(0)) await link.close()
+    }
+    await onComputer(browser, vault, (tab) => run(tab, { cut, mend: () => (broken = false) }), (tab) =>
+      tab.routeWebSocket('**/api/live*', (link) => {
+        if (broken) return void link.close()
+        links.push(link)
+        link.connectToServer()
+      }),
+    )
+  }
+
+  test('is taken by a computer’s tab whose first look after a break failed', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      await onLinkedComputer(browser, vault, async (tab, link) => {
+        await link.cut()
+        await propose(vault, credit)
+        await waiting(page, 1).tap()
+        await press(page, 'Accept')
+        await expect(sheet(page)).toHaveCount(0)
+        let looks = 0
+        await tab.route((url) => decodeURIComponent(url.pathname) === `/api/boards/${FILE}`, (route) => (looks++ === 0 ? route.abort() : route.continue()))
+        link.mend()
+        await expect(tab.locator('.scene-layer')).toContainText('Photo by Ines Prado', { timeout: 20_000 })
+        expect(looks).toBe(2)
+        await tab.mouse.click(...centre(await box(tab, 'tx-loose')))
+        await tab.keyboard.press('Delete')
+        await expect.poll(() => wordsOnDisk(vault)).not.toContain('Ask the harbour master')
+        await waitVaultSaved(tab, vault.folderName)
+        expect(wordsOnDisk(vault)).toContain('Photo by Ines Prado')
+        await tab.waitForTimeout(2500)
+        expect(looks).toBe(2) // it stopped asking
+      })
+    }, { link: true })
+  })
+
+  test('comes with the newest words of a note changed on another computer during the break', async ({ browser }) => {
+    const board = harbour()
+    board.objects.push(card('nt-tide', 'N1', 'High at nine', 1500, 1300, { noteFile: NOTE }))
+    const note = (vault: VaultProcess) => fs.readFileSync(path.join(vault.folder, 'notes', NOTE), 'utf8')
+    await onPhone(
+      browser,
+      async ({ page, vault }) => {
+        await onLinkedComputer(browser, vault, async (tab, link) => {
+          await link.cut()
+          await onComputer(browser, vault, async (other) => {
+            await other.mouse.dblclick(...centre(await box(other, 'nt-tide')))
+            await expect(other.locator('.ProseMirror-focused')).toBeVisible()
+            await other.keyboard.press('Control+End')
+            await other.keyboard.type(' and at ten')
+            await other.keyboard.press('Escape')
+            await expect.poll(() => wordsOnDisk(vault)).toContain('High at nine and at ten')
+            await expect.poll(() => note(vault)).toContain('High at nine and at ten')
+            await waitVaultSaved(other, vault.folderName)
+          })
+          await propose(vault, credit)
+          await waiting(page, 1).tap()
+          await press(page, 'Accept')
+          await expect(sheet(page)).toHaveCount(0)
+          link.mend()
+          await expect(tab.locator('.scene-layer')).toContainText('Photo by Ines Prado', { timeout: 20_000 })
+          await expect(item(tab, 'nt-tide')).toContainText('High at nine and at ten')
+          await tab.mouse.click(...centre(await box(tab, 'tx-loose')))
+          await tab.keyboard.press('Delete')
+          await expect.poll(() => wordsOnDisk(vault)).not.toContain('Ask the harbour master')
+          await waitVaultSaved(tab, vault.folderName)
+          expect(wordsOnDisk(vault)).toEqual(expect.arrayContaining(['High at nine and at ten', 'Photo by Ines Prado']))
+          expect(note(vault)).toBe('High at nine and at ten\n')
+        })
+      },
+      { board, notes: { [NOTE]: 'High at nine\n' }, link: true },
+    )
+  })
+
+  test('can’t be accepted again on the computer while another program holds the proposal’s file', async ({ browser }) => {
+    test.skip(process.platform !== 'win32', 'Only Windows refuses to replace a file another program reads.')
+    test.setTimeout(90_000)
+    await onPhone(browser, async ({ page, vault }) => {
+      const proposal = await propose(vault, credit)
+      const release = await holdFileLikeAnotherProgram(path.join(vault.folder, '.yuriful', 'proposals', ID, `${proposal.id}.json`))
+      try {
+        await waiting(page, 1).tap()
+        await press(page, 'Accept')
+        await expect(sheet(page)).toHaveCount(0, { timeout: 15_000 })
+        expect(kept(vault, proposal.id)).toBeUndefined() // held, so not written yet
+        await onComputer(browser, vault, async (tab) => {
+          await expect(tab.locator('.scene-layer')).toContainText('Photo by Ines Prado')
+          await tab.waitForTimeout(4000) // longer than a list that waits for the held file
+          await expect(tab.getByRole('button', { name: /^Proposals.*waiting/ })).toHaveCount(0)
+          await expect(page.getByRole('button', { name: /waiting/ })).toHaveCount(0)
+        })
+      } finally {
+        await release()
+      }
+      await page.reload()
+      await expect.poll(() => kept(vault, proposal.id), { timeout: 15_000 }).toBe('accepted')
+      expect(wordsOnDisk(vault).filter((w) => w === 'Photo by Ines Prado')).toHaveLength(1)
     }, { link: true })
   })
 

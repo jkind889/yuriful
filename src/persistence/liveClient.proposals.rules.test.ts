@@ -54,7 +54,7 @@ function harness(opts: { board?: { file: string; id: string } | null; withOnProp
   const onNote = vi.fn()
   const onInbox = vi.fn()
   const onAgentInbox = vi.fn()
-  const onBack = vi.fn()
+  const onBack = vi.fn<NonNullable<LiveTab['onBack']>>()
   const tab: LiveTab = {
     board: () => board,
     view: () => VIEW,
@@ -252,5 +252,51 @@ describe('T30: LiveTab.onProposals after a break and before a board opens', () =
     h.socket().open()
     expect(h.onProposals.mock.calls).toEqual([['Sleeves.board.jsonl']])
     h.link.close()
+  })
+})
+
+describe('D3: LiveTab.onBack, which looks for what was missed during a break', () => {
+  const back = async (h: ReturnType<typeof harness>) => {
+    h.socket().drop()
+    await vi.advanceTimersByTimeAsync(RETRY_MS.first)
+    h.socket().open()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  it('is asked again after the link’s own waits until it has found out', async () => {
+    const h = harness()
+    h.socket().open()
+    h.onBack.mockResolvedValue(false)
+    await back(h)
+    let asked = 1
+    for (const wait of [1000, 2000, 4000, 8000, 15_000, 15_000]) {
+      await vi.advanceTimersByTimeAsync(wait - 1)
+      expect(h.onBack, `before ${wait} ms`).toHaveBeenCalledTimes(asked)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.onBack, `after ${wait} ms`).toHaveBeenCalledTimes(++asked)
+    }
+    h.onBack.mockResolvedValue(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(h.onBack).toHaveBeenCalledTimes(asked + 1)
+    expect(h.onProposals).toHaveBeenCalledTimes(1)
+    h.link.close()
+  })
+
+  it('starts over when the link drops again, and ends with the tab', async () => {
+    const h = harness()
+    h.socket().open()
+    h.onBack.mockResolvedValue(false)
+    await back(h)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(h.onBack).toHaveBeenCalledTimes(3)
+    h.socket().drop()
+    await vi.advanceTimersByTimeAsync(20_000) // the next link is still opening
+    expect(h.onBack).toHaveBeenCalledTimes(3)
+    h.socket().open()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(h.onBack).toHaveBeenCalledTimes(5) // at once, and a second later
+    h.link.close()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(h.onBack).toHaveBeenCalledTimes(5)
   })
 })
