@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { isDarkHexColor, studioThemeById } from '../model/studioThemes.ts'
-import { changeRefs, itemWords } from '../model/proposals/index.ts'
 import type { Point, Rect } from '../model/viewport.ts'
 import { useEditorState } from '../ui/useEditorState.ts'
 import { addressOf } from '../model/boardAddress.ts'
@@ -10,7 +9,7 @@ import { BoardPicker } from './BoardPicker.tsx'
 import { CardView } from './CardView.tsx'
 import type { DecisionAnswer, PhoneDecision, PhoneInsets } from './contract.ts'
 import { DecisionSheet } from './DecisionSheet.tsx'
-import { usePhoneQuestions } from './decisions.ts'
+import { phoneChanges, usePhoneQuestions } from './decisions.ts'
 import { BoardMover } from './mover.ts'
 import { openPhone } from './openPhone.ts'
 import type { FolderStatus, OpenBoard, PhonePage } from './openPhone.ts'
@@ -61,7 +60,6 @@ function PhoneFolder({ onRetry }: { onRetry: () => void }) {
 
 const never = () => () => {}
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
-const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
 
 function BoardScreen({ board, status, look, host }: { board: OpenBoard | null; status: FolderStatus; look: () => void; host: ReactNode }) {
   const editor = board?.editor ?? null
@@ -119,6 +117,7 @@ function BoardScreen({ board, status, look, host }: { board: OpenBoard | null; s
       bounds: phone.bounds,
       wholeView: phone.wholeView,
       frameView: phone.frameView,
+      frameBounds: (id) => editor.getState().frameDestinations.find((f) => f.id === id)?.bounds ?? null,
       frameOrder: phone.frameOrder,
       insets,
       reduced: reducedMotion,
@@ -126,7 +125,7 @@ function BoardScreen({ board, status, look, host }: { board: OpenBoard | null; s
       changed: () => setAt({ frame: made.frame, whole: made.whole }),
       now: () => performance.now(),
       nextFrame: (then) => requestAnimationFrame(then),
-      cancelFrame: cancelAnimationFrame,
+      cancelFrame: (id) => cancelAnimationFrame(id), // the browser's own refuses to run as a method of the host
     })
     made.showWhole(true)
     setMover(made)
@@ -164,18 +163,15 @@ function BoardScreen({ board, status, look, host }: { board: OpenBoard | null; s
   const decisions = useMemo((): PhoneDecision[] => {
     void words
     if (!editor || !pending) return []
-    const proposals = pending.map(({ proposal }): PhoneDecision => {
-      const name = changeRefs(proposal)
-      return {
-        kind: 'proposal',
-        id: proposal.id,
-        agent: proposal.author.name,
-        reason: proposal.reason,
-        changes: proposal.items.filter((i) => !i.outcome).map((i) => sentence(itemWords(i, name))),
-        warnings: proposal.warnings ?? [],
-        acceptBlocked: editor.acceptBlocked(proposal.id),
-      }
-    })
+    const proposals = pending.map(({ proposal }): PhoneDecision => ({
+      kind: 'proposal',
+      id: proposal.id,
+      agent: proposal.author.name,
+      reason: proposal.reason,
+      changes: phoneChanges(proposal),
+      warnings: proposal.warnings ?? [],
+      acceptBlocked: editor.acceptBlocked(proposal.id),
+    }))
     return [...proposals, ...questions]
   }, [editor, pending, questions, words])
 

@@ -50,6 +50,7 @@ export function BoardPicker({ boards, missing, href, onRetry }: BoardPickerProps
               const name = rowName(row)
               const showFile = duplicateFiles.has(row.file) && name !== row.file
               const when = whenChanged(row.changed, now)
+              const waiting = row.pending + (row.questions ?? 0)
               const content = (
                 <>
                   <span className="phone-board-main">
@@ -60,7 +61,7 @@ export function BoardPicker({ boards, missing, href, onRetry }: BoardPickerProps
                       {row.state !== 'ok' && <span className="phone-board-why">{WHY[row.state]}</span>}
                     </span>
                   </span>
-                  {row.pending > 0 && <span className="phone-board-waiting">{row.pending} waiting</span>}
+                  {waiting > 0 && <span className="phone-board-waiting">{waiting} waiting</span>}
                 </>
               )
 

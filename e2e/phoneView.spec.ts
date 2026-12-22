@@ -32,6 +32,8 @@ const ID = 'board-phone-view'
 const SCREEN = { width: 390, height: 844 }
 const COVER = { id: 'assetphonecover', name: 'cover.png', type: 'image/png' }
 const NOTE = 'Tide notes.md'
+/** How many times slower the board moves with `slow`, so that a finger is sure to land while it does. */
+const SLOWER = 3
 
 const card = (id: string, code: string, text: string, left: number, top: number, extra: object = {}): ObjectRecord =>
   ({ type: 'text', id, code, text, left, top, angle: 0, width: 300, fontSize: 24, surface: 'card', ...extra }) as ObjectRecord
@@ -70,7 +72,7 @@ interface Env {
 async function onPhone(
   browser: Browser,
   run: (env: Env) => Promise<void>,
-  opts: { board?: BoardState | null; notes?: Record<string, string>; open?: boolean; reduced?: boolean; link?: boolean } = {},
+  opts: { board?: BoardState | null; notes?: Record<string, string>; open?: boolean; reduced?: boolean; link?: boolean; slow?: boolean } = {},
 ) {
   const board = opts.board === undefined ? harbour() : opts.board
   const vault = await startVaultProcess({
@@ -92,6 +94,12 @@ async function onPhone(
       fs.writeFileSync(path.join(vault.folder, 'notes', name), words)
     }
     const page = await context.newPage()
+    // Only the clock a move is timed by: the browser's own frames, and its own way to call one off, stay.
+    if (opts.slow) await page.addInitScript((by) => {
+      const real = performance.now.bind(performance)
+      const start = real()
+      performance.now = () => start + (real() - start) / by
+    }, SLOWER)
     const fingers = new Fingers(await context.newCDPSession(page))
     if (opts.link) link = await startPhoneLink(vault.folder, test.info().project.use.baseURL!)
     if (opts.open !== false) await openBoard(page, vault, link)
@@ -150,6 +158,10 @@ class Fingers {
     }
     await this.send('touchEnd', [])
   }
+  /** A finger that lands and stays. */
+  async hold(x: number, y: number) {
+    await this.send('touchStart', [{ x, y }])
+  }
   /** Two fingers around `mid`, from `a` apart to `b` apart. */
   async pinch(mid: readonly [number, number], a: number, b: number, { up = true } = {}) {
     const at = (d: number) => [{ x: mid[0] - d / 2, y: mid[1] }, { x: mid[0] + d / 2, y: mid[1] }]
@@ -159,6 +171,9 @@ class Fingers {
       await new Promise((r) => setTimeout(r, 12))
     }
     if (up) await this.send('touchEnd', [])
+  }
+  async lift() {
+    await this.send('touchEnd', [])
   }
   /** Lifts the first of two fingers and moves the other, from `at` to `to`. */
   async leaveOne(first: readonly [number, number], at: readonly [number, number], to: readonly [number, number]) {
@@ -362,6 +377,75 @@ test.describe('V: the board', () => {
       expect(after.x).toBeLessThan(before.x - 150)
       await expect(frameBar(page)).toContainText('Morning')
     })
+  })
+
+  test('a swipe, a drag and a pinch take over from a view that is still moving', async ({ browser }) => {
+    await onPhone(
+      browser,
+      async ({ page, fingers }) => {
+        const errors: string[] = []
+        page.on('pageerror', (e) => errors.push(String(e)))
+        const morning = await box(page, 'f-morning')
+        await fingers.tap(morning.x + 12, morning.y + morning.height - 6)
+        await expectFrame(page, 'f-morning', 'Morning', '1 of 3')
+        const rest = await box(page, 'f-morning')
+        /** Sets off to The water and lands a finger when Morning has gone `gone` px to the left. */
+        const setOff = async (gone: number) => {
+          await page.getByRole('button', { name: 'Next frame' }).evaluate((b: HTMLElement) => b.click())
+          await page.waitForFunction((x) => document.querySelector('.scene-layer [data-id="f-morning"]')!.getBoundingClientRect().left < x, 12 - gone, { polling: 'raf' })
+        }
+        /** The frame bar names the frame in the middle of the screen, or is gone when none is there. */
+        const expectNamed = async () => {
+          await still(page)
+          const middle = { x: SCREEN.width / 2, y: SCREEN.height / 2 }
+          for (const [id, name] of [['f-morning', 'Morning'], ['f-water', 'The water']] as const) {
+            const b = await box(page, id)
+            if (b.x <= middle.x && middle.x <= b.x + b.width && b.y <= middle.y && middle.y <= b.y + b.height) return expect(frameBar(page)).toContainText(name)
+          }
+          await expect(frameBar(page)).toBeHidden()
+        }
+        const back = async () => {
+          await fit(page).tap()
+          await expectWhole(page)
+          await fingers.tap(morning.x + 12, morning.y + morning.height - 6)
+          await expectFrame(page, 'f-morning', 'Morning', '1 of 3')
+        }
+
+        // A finger stops it where it is, and lets it finish when it does nothing.
+        await setOff(40)
+        await fingers.hold(195, 420)
+        await still(page)
+        const held = await box(page, 'f-morning')
+        expect(held.x).toBeLessThan(0)
+        await page.waitForTimeout(500) // too long for a tap
+        expect((await box(page, 'f-water')).x).toBeGreaterThan(20)
+        await fingers.lift()
+        await expectFrame(page, 'f-water', 'The water', '2 of 3')
+
+        // A swipe goes on to the next frame.
+        await back()
+        expect(await box(page, 'f-morning')).toEqual(rest)
+        await setOff(40)
+        await fingers.drag([300, 420], [90, 430])
+        await expectFrame(page, 'f-night', 'Night', '3 of 3')
+
+        // A drag and a pinch leave it near where it was stopped: just off Morning, and nearly at The water.
+        await back()
+        await setOff(15)
+        await fingers.drag([200, 420], [205, 520])
+        await expectNamed()
+        const dragged = await box(page, 'f-morning')
+        expect(Math.abs(dragged.width - rest.width)).toBeLessThan(1)
+        expect(dragged.y).toBeGreaterThan(rest.y + 60)
+        await back()
+        await setOff(330)
+        await fingers.pinch([195, 420], 100, 130)
+        await expectNamed()
+        expect((await box(page, 'f-water')).width).toBeGreaterThan(rest.width * 1.2)
+        expect(errors).toEqual([])
+      },
+      { slow: true },
+    )
   })
 
   test('moves at once for less motion', async ({ browser }) => {
@@ -580,6 +664,42 @@ test.describe('C: cards', () => {
   })
 })
 
+test.describe('C2: what is known of a picture', () => {
+  test('shows its description, notes and source from the folder, and makes no file for a picture without any', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault, fingers }) => {
+      const before = listing(vault.folder)
+      const companion = path.join(vault.folder, 'assets', imageFileName(COVER).replace(/\.png$/, '.md'))
+      const answers: number[] = []
+      page.on('response', (r) => void (r.url().includes('/api/images/details') && answers.push(r.status())))
+      const dialog = page.getByRole('dialog')
+      const look = async () => {
+        const answered = page.waitForResponse('**/api/images/details?*')
+        await fingers.tap(...centre(await box(page, 'im-cover')))
+        await expect(dialog).toContainText('Harbour at six')
+        await answered
+      }
+      await fingers.tap(...centre(await box(page, 'im-cover')))
+      await expectFrame(page, 'f-morning', 'Morning', '1 of 3')
+      await look()
+      await expect(dialog).toContainText(COVER.name) // where it came from is all that is known
+      expect(fs.existsSync(companion)).toBe(false)
+      expect(listing(vault.folder)).toEqual(before)
+      await dialog.getByRole('button', { name: 'Close' }).tap()
+      await page.waitForTimeout(400) // the next tap is not the second of two
+
+      const words = ['---', `image: "${imageFileName(COVER)}"`, 'source: "https://example.org/harbour"', 'colours: ["#c8402a"]', '---', '', '## Your description', '', 'Warm grain, left in the sun.', '', '## Agent description', '', 'A red sail on a navy sea.', '']
+      fs.writeFileSync(companion, words.join('\n'))
+      const described = listing(vault.folder)
+      await look()
+      await expect(dialog).toContainText('Warm grain, left in the sun.')
+      await expect(dialog).toContainText('A red sail on a navy sea.')
+      await expect(dialog.getByRole('link', { name: 'https://example.org/harbour' })).toBeVisible()
+      expect(answers).toEqual([200, 200])
+      expect(listing(vault.folder)).toEqual(described)
+    }, { link: true })
+  })
+})
+
 test.describe('D: what waits', () => {
   const credit = { reason: 'Credit the photographer', changes: [{ kind: 'add-text', words: 'Photo by Ines Prado', place: { in: 'f-morning' } }] }
   const waiting = (page: Page, n: number) => page.getByRole('button', { name: `${n} waiting` })
@@ -631,6 +751,103 @@ test.describe('D: what waits', () => {
       expect((await where(page)).filter(([id]) => before.some((b) => b[0] === id))).toEqual(before)
       await expect.poll(() => writes.length).toBe(2)
       expect(writes).toEqual([`POST /api/boards/${FILE}/save`, `POST /api/boards/${FILE}/proposals/${proposal.id}/outcomes`])
+    })
+  })
+
+  /** Asks the owner a question about the loose card, as an agent does. */
+  const ask = async (vault: VaultProcess, words: string) => {
+    const { base, headers } = await server(vault)
+    const res = await fetch(`${base}/api/boards/${encodeURIComponent(FILE)}/requests?id=${ID}`, {
+      method: 'POST',
+      headers: { ...headers, [AGENT_HEADER]: 'Claude', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ask', items: ['tx-loose'], words, choices: ['Matte', 'Gloss'] }),
+    })
+    expect(await res.json()).toMatchObject({ ok: true })
+  }
+
+  test('shows the words a proposal would write, cut when they are long, with Accept always in reach', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      const long = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the harbour log.`).join('\n\n')
+      await propose(vault, { reason: 'Name the harbour', changes: [{ kind: 'words', item: 'tx-loose', words: 'Ask <b>Ines Prado</b> at Leith' }] })
+      await propose(vault, { reason: 'Keep the log', changes: [{ kind: 'words', item: 'tx-sky', words: long }] })
+      await propose(vault, { reason: 'Label the plates', changes: Array.from({ length: 40 }, (_, i) => ({ kind: 'add-text', words: `Plate ${i + 1}`, place: { in: 'f-night' } })) })
+      await waiting(page, 3).tap()
+      const lines = sheet(page).locator('.decide-changes li')
+      const inReach = async () => {
+        const { width, height } = page.viewportSize()!
+        const all = (await sheet(page).boundingBox())!
+        expect(all.height).toBeLessThanOrEqual(height / 2 + 1)
+        for (const name of ['Reject', 'Accept']) {
+          const b = (await sheet(page).getByRole('button', { name }).boundingBox())!
+          expect(b.y).toBeGreaterThan(all.y)
+          expect(b.y + b.height).toBeLessThanOrEqual(height)
+          expect(b.x + b.width).toBeLessThanOrEqual(width)
+        }
+      }
+      const next = () => sheet(page).getByRole('button', { name: 'Next' }).tap()
+      for (const size of [SCREEN, { width: SCREEN.height, height: SCREEN.width }]) {
+        await page.setViewportSize(size)
+        await expect(lines).toHaveText(['Changes the words of “Ask the harbour master” (T3)ProposedAsk <b>Ines Prado</b> at LeithShow more'])
+        await expect(sheet(page).getByRole('button', { name: 'Show more' })).toBeHidden()
+        await expect(lines.locator('.decide-words-text')).toBeInViewport({ ratio: 0.99 }) // without scrolling
+        await inReach()
+
+        await next()
+        const cut = (await lines.boundingBox())!.height
+        expect(cut).toBeLessThan(230)
+        await inReach()
+        await sheet(page).getByRole('button', { name: 'Show more' }).tap()
+        expect((await lines.boundingBox())!.height).toBeGreaterThan(cut * 3)
+        await lines.getByText('Line 60 of the harbour log.').scrollIntoViewIfNeeded()
+        await inReach()
+        await sheet(page).getByRole('button', { name: 'Show less' }).tap()
+        expect((await lines.boundingBox())!.height).toBe(cut)
+
+        await next()
+        await expect(lines).toHaveCount(3)
+        await expect(lines.nth(2)).toContainText('Plate 3')
+        await sheet(page).getByRole('button', { name: 'Show all 40 changes' }).tap()
+        await expect(lines).toHaveCount(40)
+        expect(new Set(await lines.allTextContents()).size).toBe(40)
+        await inReach()
+        await sheet(page).getByRole('button', { name: 'Show fewer' }).tap()
+        for (let i = 0; i < 2; i++) await sheet(page).getByRole('button', { name: 'Previous' }).tap()
+      }
+    })
+  })
+
+  test('goes on in the queue from wherever an answer was given, and the boards list counts all of it', async ({ browser }) => {
+    await onPhone(browser, async ({ page, vault }) => {
+      const list = async (says: string | null) => {
+        await page.goto(phoneUrl(vault, '/boards'))
+        await expect(page.getByRole('link', { name: /Harbour study/ })).toBeVisible()
+        await expect(page.locator('.phone-board-waiting')).toHaveText(says === null ? [] : [says])
+      }
+      await ask(vault, 'Which paper?')
+      await list('1 waiting')
+      for (const [reason, place] of [['First', 'f-morning'], ['Second', 'f-water'], ['Third', 'f-night'], ['Fourth', 'f-night']]) {
+        await propose(vault, { reason, changes: [{ kind: 'add-text', words: `${reason} words`, place: { in: place } }] })
+      }
+      await list('5 waiting')
+      await openBoard(page, vault)
+      await waiting(page, 5).tap()
+      const shown = page.getByRole('dialog').getByRole('heading')
+      const next = () => page.getByRole('dialog').getByRole('button', { name: 'Next' }).tap()
+      await next()
+      await expect(shown).toHaveText('Second')
+      await press(page, 'Reject')
+      await expect(shown).toHaveText('Third')
+      await press(page, 'Accept')
+      await expect(shown).toHaveText('Fourth')
+      await next()
+      await expect(shown).toHaveText('Which paper?')
+      await page.waitForTimeout(500)
+      await page.getByRole('dialog').getByRole('button', { name: 'Matte' }).tap()
+      await expect(shown).toHaveText('Fourth') // the question was the last
+      await press(page, 'Reject')
+      await expect(shown).toHaveText('First')
+      expect(wordsOnDisk(vault)).toContain('Third words')
+      await list('1 waiting')
     })
   })
 

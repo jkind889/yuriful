@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
+import { changeRefs, itemWords, proposedWords } from '../model/proposals/index.ts'
+import type { Proposal } from '../model/proposals/index.ts'
+import { isOpenQuestion } from '../model/requests.ts'
 import type { RequestCard } from '../model/requests.ts'
 import { VAULT_HEADER } from '../persistence/vaultApi.ts'
-import type { PhoneDecision } from './contract.ts'
+import type { PhoneChange, PhoneDecision } from './contract.ts'
 
 export type PhoneQuestion = Extract<PhoneDecision, { kind: 'question' }>
 
@@ -46,15 +49,22 @@ function sameQuestion(a: RequestCard, b: RequestCard): boolean {
   return a.question.choices.every((choice, i) => choice === b.question!.choices[i])
 }
 
-/** Keeps the cards whose `question` has choices and no `reply`, oldest first. */
+/** D2: the changes of a proposal still to decide, in the words of the computer's Proposals panel. */
+export function phoneChanges(proposal: Proposal): PhoneChange[] {
+  const name = changeRefs(proposal)
+  return proposal.items
+    .filter((item) => !item.outcome)
+    .map((item) => {
+      const says = itemWords(item, name)
+      const words = proposedWords(item)
+      const replaces = item.kind === 'words' || (item.kind === 'caption' && item.saw !== null)
+      return { says: says.charAt(0).toUpperCase() + says.slice(1), ...(words !== undefined && { words }), ...(replaces && { replaces }) }
+    })
+}
+
+/** The questions still to answer, oldest first. */
 export function openQuestionsFrom(cards: readonly RequestCard[]): PhoneQuestion[] {
-  const open = cards.filter(
-    (card): card is RequestCard & { question: NonNullable<RequestCard['question']> } =>
-      card.question !== undefined &&
-      Array.isArray(card.question.choices) &&
-      card.question.choices.length > 0 &&
-      !card.question.reply,
-  )
+  const open = cards.filter(isOpenQuestion)
   open.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
   return open.map((card) => ({
     kind: 'question',

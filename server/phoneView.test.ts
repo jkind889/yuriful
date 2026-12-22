@@ -7,8 +7,11 @@ import { WebSocket } from 'ws'
 import { expect, it, vi } from 'vitest'
 import { acceptRows, type Proposal } from '../src/model/proposals/index.ts'
 import type { BoardState } from '../src/model/ops.ts'
+import type { RequestCard } from '../src/model/requests.ts'
 import { BEING_EDITED, BoardConflictError } from '../src/persistence/boardStore.ts'
 import { HttpBoardStore, NOT_ACCEPTED } from '../src/persistence/httpBoardStore.ts'
+import type { BoardList } from '../src/persistence/vaultApi.ts'
+import { openQuestionsFrom } from '../src/phone/decisions.ts'
 import { accessLines, deviceAccess, inlineScriptSources, macEditor, type Role } from './macEditor.ts'
 import type { RemoteMcp } from './remoteMcp.ts'
 import { apiRequest, connectTab, makePng, postDraft, sendHttp, startProposalServer, STUDIO_COVER_ASSET_ID, type ProposalServer, type TabSocket } from './proposals.testkit.ts'
@@ -286,6 +289,47 @@ it('passes on the exact choose action and stops every other card action before t
     expect(await post(body)).toMatchObject({ status: 400, json: { ok: false, detail: 'The request changed. Try again.' } })
     // The Mac still sends every action.
     expect((await sendHttp(link.port, 'POST', at, writing(mac, s.key), JSON.stringify({ action: 'delete', id, version: version + 1 }))).json).toMatchObject({ ok: true })
+  } finally {
+    link.close()
+    await s.close()
+  }
+})
+
+it('counts each board’s open questions in the list, by the phone’s own rule and apart from its proposals', async () => {
+  const s = await startProposalServer({ withSecondBoard: true })
+  const link = await start(s.dir)
+  const row = async (id = s.boardId) => {
+    const { boards } = (await sendHttp(link.port, 'GET', '/api/boards', as(phone))).json as unknown as BoardList
+    const { pending, questions } = boards.find(b => b.id === id)!
+    return { pending, questions }
+  }
+  const at = boardPath(s) + '/requests?id=' + s.boardId
+  const cards = async () => (await sendHttp(link.port, 'GET', at, as(phone))).json!.cards as RequestCard[]
+  try {
+    expect(await row()).toEqual({ pending: 0 })
+    const ask = (words: string) => callTool(s.dir, 'ask_question', { board: s.boardFile, items: ['K4'], words, choices: ['Matte', 'Gloss'] }, { agent: 'Luna' })
+    for (const words of ['Finish?', 'Weight?', 'Sleeve?']) expect((await ask(words)).isError).toBe(false)
+    // The owner's own request to an agent is nothing to answer.
+    const request = JSON.stringify({ action: 'create', target: { ids: ['tx-loose'] }, words: 'What is missing?', x: 0, y: 0 })
+    expect((await sendHttp(link.port, 'POST', at, writing(mac, s.key), request)).json).toMatchObject({ ok: true })
+    expect(await row()).toEqual({ pending: 0, questions: 3 })
+    expect((await postDraft(s, s.boardFile, { reason: 'Credit', changes: [{ kind: 'add-text', words: 'Credit' }] })).status).toBe(201)
+    expect(await row()).toEqual({ pending: 1, questions: 3 })
+    expect(await row(s.secondId)).toEqual({ pending: 0 })
+    // Every phone asks for the list again and again: a card that did not change is not read again.
+    const reading = vi.spyOn(fs, 'readFileSync')
+    expect(await row()).toEqual({ pending: 1, questions: 3 })
+    expect(reading.mock.calls.map(([file]) => String(file)).filter(file => /[\\/]requests[\\/]/.test(file))).toEqual([])
+    reading.mockRestore()
+
+    for (let left = 2; left >= 0; left--) {
+      const [open] = openQuestionsFrom(await cards())
+      const { version } = (await cards()).find(c => c.id === open!.id)!
+      const answer = JSON.stringify({ action: 'choose', id: open!.id, version, choice: 'Matte' })
+      expect((await sendHttp(link.port, 'POST', at, writing(phone, s.key), answer)).json).toMatchObject({ ok: true })
+      expect(openQuestionsFrom(await cards())).toHaveLength(left)
+      expect(await row()).toEqual({ pending: 1, ...(left && { questions: left }) })
+    }
   } finally {
     link.close()
     await s.close()

@@ -117,6 +117,7 @@ import type { PreviewEntry, PreviewType } from './previews.ts'
 import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.ts'
 import { DirectEditsStore } from './directEdits.ts'
 import { draftProposal, ProposalStore } from './proposals.ts'
+import { OpenQuestions } from './requests.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
 import { docOf } from './readingFolder.ts'
 import { assetContentType, detectVideoContainer, isVideoMime, normalMime, VIDEO_VAULT_MAX_BYTES, videoExtension } from './videoMedia.ts'
@@ -491,6 +492,7 @@ export class Vault {
   private closed = false
   /** The proposals of the folder's boards (Slice 7, A1, A28). */
   private readonly proposalStore: ProposalStore
+  private readonly openQuestions: OpenQuestions
   private readonly directEdits: DirectEditsStore
   private readonly drafting = new Set<Proposal>()
   private readonly freshDrafts = new Map<string, { agent: string; at: number; file: string; description?: string }>()
@@ -516,6 +518,7 @@ export class Vault {
       onOwnWrite: (relPath, sha) => this.noteWatcher?.recordOwnWrite(relPath, sha),
     })
     this.proposalStore = new ProposalStore({ folder, device, waitMs: opts.busyWaitMs ?? 2000, now: () => this.now() })
+    this.openQuestions = new OpenQuestions(folder)
     this.directEdits = new DirectEditsStore(folder, device)
   }
 
@@ -1161,11 +1164,13 @@ export class Vault {
       }
       if (!bytes) continue
       const read = readBoardFile(bytes.toString('utf8'))
+      const questions = read.ok ? this.openQuestions.count(read.meta.id) : 0
       // P11: how many of the board's proposals still wait on a decision.
       rows.push(read.ok ? {
         file, id: read.meta.id, ...(read.meta.origin && { origin: read.meta.origin }),
         ...(read.meta.origin && this.isDirectEditsEnabled(read.meta.id) && { directEdits: true }),
         title: read.board.title, changed, state: 'ok', pending: this.proposalStore.pendingCount(read.meta.id),
+        ...(questions > 0 && { questions }),
       } : { file, id: null, title: null, changed, state: read.reason, pending: 0 })
     }
     rows.sort((a, b) => b.changed - a.changed || byName(a.file, b.file))

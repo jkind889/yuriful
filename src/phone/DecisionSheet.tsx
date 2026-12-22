@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DecisionAnswer, PhoneDecision } from './contract.ts'
+import type { DecisionAnswer, PhoneChange, PhoneDecision } from './contract.ts'
 import { Sheet } from './Sheet.tsx'
 import './decide.css'
 
@@ -34,45 +34,57 @@ interface AlertState {
   keepIfGone: boolean
 }
 
-function nextDecisionId(
-  currentId: string,
-  decisions: readonly PhoneDecision[],
-  prevOrder: readonly string[],
-): string | null {
-  const remaining = decisions.filter((d) => d.id !== currentId)
-  if (remaining.length === 0) return null
-  const remainingIds = new Set(remaining.map((d) => d.id))
+/**
+ * The ids that wait now, in order, with the one shown (`current`) kept in its place once it has left: behind the
+ * nearest one before it that still waits. What arrives after it left is then next, as it would have been.
+ */
+function withPlaceOf(current: string, was: readonly string[], now: readonly string[]): readonly string[] {
+  const at = was.indexOf(current)
+  if (at < 0 || now.includes(current)) return now
+  const before = was.slice(0, at).reverse().find((id) => now.includes(id))
+  const place = before === undefined ? 0 : now.indexOf(before) + 1
+  return [...now.slice(0, place), current, ...now.slice(place)]
+}
 
-  const liveIndex = decisions.findIndex((d) => d.id === currentId)
-  if (liveIndex !== -1) {
-    for (let i = liveIndex + 1; i < decisions.length; i++) {
-      const id = decisions[i]!.id
-      if (remainingIds.has(id)) return id
-    }
-    for (let i = liveIndex - 1; i >= 0; i--) {
-      const id = decisions[i]!.id
-      if (remainingIds.has(id)) return id
-    }
-  } else {
-    const prevIndex = prevOrder.indexOf(currentId)
-    if (prevIndex !== -1) {
-      for (let i = prevIndex + 1; i < prevOrder.length; i++) {
-        const id = prevOrder[i]!
-        if (remainingIds.has(id)) return id
-      }
-      for (let i = prevIndex - 1; i >= 0; i--) {
-        const id = prevOrder[i]!
-        if (remainingIds.has(id)) return id
-      }
-    }
-  }
-  return remaining[0]!.id
+/** D6: the one after `current`, or the one before it when it was the last, passing over what is already answered. */
+function nextDecisionId(current: string, order: readonly string[], answered: ReadonlySet<string>): string | null {
+  const at = order.indexOf(current)
+  const open = (id: string) => id !== current && !answered.has(id)
+  return order.slice(at + 1).find(open) ?? order.slice(0, Math.max(0, at)).reverse().find(open) ?? null
 }
 
 function errorSentence(reason: unknown): string {
   if (typeof reason === 'string' && reason.trim()) return reason.trim()
   if (reason instanceof Error && reason.message.trim()) return reason.message.trim()
   return 'Could not save your answer. Try again.'
+}
+
+/** The words a change writes, as plain text: cut to a few lines, with the rest behind Show more. */
+function Words({ words, replaces }: Pick<PhoneChange, 'words' | 'replaces'>) {
+  const text = useRef<HTMLParagraphElement>(null)
+  const more = useRef<HTMLButtonElement>(null)
+  const [whole, setWhole] = useState(false)
+  // Set on the button itself, so that the sheet has its full height when the board makes room for it.
+  useLayoutEffect(() => {
+    if (whole) return
+    const measure = () => {
+      more.current!.hidden = text.current!.scrollHeight <= text.current!.clientHeight + 1
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [words, whole])
+  return (
+    <div className="decide-words">
+      {replaces && <span className="decide-words-label">Proposed</span>}
+      <p ref={text} className={`decide-words-text${whole ? ' is-whole' : ''}`}>
+        {words}
+      </p>
+      <button ref={more} type="button" className="decide-more" aria-expanded={whole} onClick={() => setWhole(!whole)}>
+        {whole ? 'Show less' : 'Show more'}
+      </button>
+    </div>
+  )
 }
 
 export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }: DecisionSheetProps) {
@@ -89,13 +101,15 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
   const unmountedRef = useRef(false)
   const currentRef = useRef(current)
   const decisionsRef = useRef(decisions)
-  const prevOrderRef = useRef<string[]>([])
+  /** The queue, in which the one shown keeps its place after it has left (`withPlaceOf`). */
+  const orderRef = useRef<readonly string[]>([])
   const onShowRef = useRef(onShow)
   const onCloseRef = useRef(onClose)
 
   useLayoutEffect(() => {
     currentRef.current = current
     decisionsRef.current = decisions
+    orderRef.current = withPlaceOf(current, orderRef.current, decisions.map((d) => d.id))
     onShowRef.current = onShow
     onCloseRef.current = onClose
   })
@@ -129,15 +143,10 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
   useEffect(() => {
     if (liveDecision !== null || pendingEntry !== null || alertEntry !== null) return
     if (completedRef.current.has(current)) return
-    const nextId = nextDecisionId(current, decisions, prevOrderRef.current)
+    const nextId = nextDecisionId(current, orderRef.current, completedRef.current)
     if (nextId !== null) onShowRef.current(nextId)
     else onCloseRef.current()
   }, [liveDecision, pendingEntry, alertEntry, current, decisions])
-
-  // Record the latest decision order after disappearance checks run.
-  useEffect(() => {
-    prevOrderRef.current = decisions.map((d) => d.id)
-  }, [decisions])
 
   const submit = async (decision: PhoneDecision, answer: DecisionAnswer) => {
     const id = decision.id
@@ -199,7 +208,7 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
         return next
       })
       if (currentRef.current === id) {
-        const nextId = nextDecisionId(id, decisionsRef.current, prevOrderRef.current)
+        const nextId = nextDecisionId(id, orderRef.current, completedRef.current)
         if (nextId !== null) onShowRef.current(nextId)
         else onCloseRef.current()
       }
@@ -317,9 +326,12 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
 
           {shown.kind === 'proposal' && visibleChanges.length > 0 && (
             <>
-              <ul className={`decide-changes${shown.changes.length === 1 ? ' is-single' : ''}`}>
+              <ul key={shown.id} className={`decide-changes${shown.changes.length === 1 ? ' is-single' : ''}`}>
                 {visibleChanges.map((change, i) => (
-                  <li key={`${i}:${change}`}>{change}</li>
+                  <li key={`${i}:${change.says}`}>
+                    {change.says}
+                    {change.words !== undefined && <Words words={change.words} replaces={change.replaces} />}
+                  </li>
                 ))}
               </ul>
               {shown.changes.length > COLLAPSE_AFTER && (

@@ -3,9 +3,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RequestCard } from '../model/requests.ts'
+import type { Proposal, ProposalItem } from '../model/proposals/index.ts'
 import { VAULT_HEADER } from '../persistence/vaultApi.ts'
 import {
   PhoneQuestionsController,
+  phoneChanges,
   usePhoneQuestions,
   type PhoneQuestion,
   type PhoneQuestionBoard,
@@ -65,6 +67,34 @@ function deferred<T>() {
 
 const boardA: PhoneQuestionBoard = { file: 'Study #2.board.jsonl', id: 'board-a', vault: 'vault-key-1' }
 const boardB: PhoneQuestionBoard = { file: 'Second.board.jsonl', id: 'board-b', vault: 'vault-key-1' }
+
+describe('phoneChanges', () => {
+  const of = (...items: object[]) =>
+    phoneChanges({ items: items.map((item, i) => ({ n: i + 1, labels: { t1: '“Quay”', i1: 'the image “Boats”' }, ...item }) as unknown as ProposalItem) } as Proposal)
+
+  it('gives the words each change writes, and marks those that replace others', () => {
+    expect(
+      of(
+        { kind: 'words', item: 't1', words: '# Harbour\n\nat six', saw: 'Old' },
+        { kind: 'add-text', words: 'Photo by Ines' },
+        { kind: 'caption', image: 'i1', words: 'Boats at rest', saw: 'Boats' },
+        { kind: 'caption', image: 'i1', words: 'Boats at rest', saw: null },
+        { kind: 'add-image', asset: 'a', sourceWidth: 1, sourceHeight: 1, caption: 'Low water' },
+      ).map(({ words, replaces }) => [words, replaces]),
+    ).toEqual([['# Harbour\n\nat six', true], ['Photo by Ines', undefined], ['Boats at rest', true], ['Boats at rest', undefined], ['Low water', undefined]])
+  })
+
+  it('leaves every other change as its line alone, and drops what is decided', () => {
+    expect(
+      of(
+        { kind: 'words', item: 't1', words: 'New', saw: 'Old', outcome: { state: 'accepted', at: 1 } },
+        { kind: 'style', item: 't1', target: 'text', style: { fontSize: 30 }, saw: {} },
+        { kind: 'delete', item: 't1', saw: {} },
+        { kind: 'add-frame', title: 'Night' },
+      ),
+    ).toEqual([{ says: 'Styles “Quay” with size 30' }, { says: 'Deletes “Quay”' }, { says: 'Adds the frame “Night” wherever it fits' }])
+  })
+})
 
 describe('PhoneQuestionsController', () => {
   it('reads open questions oldest first with encoded URL and vault header', async () => {

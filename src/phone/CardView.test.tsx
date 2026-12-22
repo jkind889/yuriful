@@ -129,7 +129,7 @@ describe('CardView — pictures and videos', () => {
     expect(container.textContent).toContain('Stillwater 0.45 s after a kick')
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/images/details?asset=wave-a1.png',
+      '/api/images/details?asset=asset-1', // the server knows a picture by its ID, never by its file
       expect.objectContaining({
         headers: expect.objectContaining({ [VAULT_HEADER]: 'vault-key-9' }),
       }),
@@ -182,11 +182,11 @@ describe('CardView — pictures and videos', () => {
   it('ignores a late details answer that arrives after moving to another card', async () => {
     const first = deferred<Response>()
     const second = deferred<Response>()
-    const fetchMock = vi.fn((url: string) => (url.includes('first.png') ? first.promise : second.promise))
+    const fetchMock = vi.fn((url: string) => (url.includes('asset-a') ? first.promise : second.promise))
     vi.stubGlobal('fetch', fetchMock)
 
-    const cardA = makeImage({ id: 'a', fileName: 'first.png', caption: 'Card A' })
-    const cardB = makeImage({ id: 'b', fileName: 'second.png', caption: 'Card B' })
+    const cardA = makeImage({ id: 'a', assetId: 'asset-a', caption: 'Card A' })
+    const cardB = makeImage({ id: 'b', assetId: 'asset-b', caption: 'Card B' })
 
     await act(async () => {
       root.render(

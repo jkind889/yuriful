@@ -20,7 +20,7 @@ const proposal1: PhoneDecision = {
   id: 'p1',
   agent: 'Claude',
   reason: 'Add a one-line summary under the verdict',
-  changes: ['Adds a text in Verdict'],
+  changes: [{ says: 'Adds a text in Verdict', words: 'Glass beats foam' }],
   warnings: [],
   acceptBlocked: null,
 }
@@ -38,7 +38,7 @@ const proposal2: PhoneDecision = {
   id: 'p2',
   agent: 'Sol',
   reason: 'Tighten the caption spacing',
-  changes: ['Moves caption closer to the frame'],
+  changes: [{ says: 'Moves caption closer to the frame' }],
   warnings: ['One image sits close to the frame edge.'],
   acceptBlocked: null,
 }
@@ -129,18 +129,56 @@ describe('DecisionSheet', () => {
   it('shows a few changes first and reveals all 40 behind Show all 40 changes', () => {
     const forty: PhoneDecision = {
       ...proposal1,
-      changes: Array.from({ length: 40 }, (_, i) => `Change number ${i + 1}`),
+      changes: Array.from({ length: 40 }, (_, i) => ({ says: 'Adds a text in “Field notes”', words: `Label number ${i + 1}` })),
     }
     renderSheet({ decisions: [forty], current: 'p1' })
 
-    expect(host.textContent).toContain('Change number 1')
-    expect(host.textContent).not.toContain('Change number 40')
+    expect(host.textContent).toContain('Label number 1')
+    expect(host.textContent).not.toContain('Label number 40')
     const showAll = buttonByText('Show all 40 changes')!
     expect(showAll).toBeDefined()
 
     act(() => showAll.click())
-    expect(host.textContent).toContain('Change number 40')
-    expect(host.querySelectorAll('.decide-changes li')).toHaveLength(40)
+    const lines = [...host.querySelectorAll('.decide-changes li')].map((li) => li.textContent)
+    expect(lines).toHaveLength(40)
+    expect(new Set(lines).size).toBe(40)
+    expect(lines[39]).toContain('Label number 40')
+  })
+
+  it('shows the words a change writes as plain text, and says which ones replace others', () => {
+    const words = '<b>Harbour</b> <img src=x onerror=alert(1)>\n\n- at *six*'
+    renderSheet({ decisions: [{ ...proposal1, changes: [{ says: 'Changes the words of “Quay”', words, replaces: true }, { says: 'Adds a text', words: 'New' }, { says: 'Styles “Quay” with size 30' }] }] })
+    const lines = [...host.querySelectorAll('.decide-changes li')]
+    expect(lines.map((li) => li.querySelector('.decide-words-text')?.textContent)).toEqual([words, 'New', undefined])
+    expect(lines.map((li) => li.querySelector('.decide-words-label')?.textContent)).toEqual(['Proposed', undefined, undefined])
+    expect(host.querySelector('b, img')).toBeNull()
+    expect(lines[2]!.textContent).toBe('Styles “Quay” with size 30')
+  })
+
+  it('cuts long words, with the rest behind Show more, and starts the next proposal cut again', () => {
+    // jsdom lays nothing out: words of more than 100 characters are taller than their box while it is cut.
+    const heights = [
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) { return (this.textContent ?? '').length > 100 ? 400 : 60 }),
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return (this.textContent ?? '').length > 100 && !this.classList.contains('is-whole') ? 80 : 60 }),
+    ]
+    try {
+      const long = 'The tide turns at nine. '.repeat(40)
+      const of = (id: string): PhoneDecision => ({ ...proposal1, id, changes: [{ says: 'Adds a text', words: 'Short' }, { says: 'Adds a text', words: long }] })
+      renderSheet({ decisions: [of('p1'), of('p2')], current: 'p1' })
+      const toggles = () => [...host.querySelectorAll<HTMLButtonElement>('.decide-words button')]
+      expect(toggles().map((b) => b.hidden)).toEqual([true, false])
+      expect(host.textContent).toContain(long)
+      act(() => toggles()[1]!.click())
+      expect(toggles()[1]!.textContent).toBe('Show less')
+      expect(host.querySelectorAll('.decide-words-text.is-whole')).toHaveLength(1)
+      renderSheet({ decisions: [of('p1'), of('p2')], current: 'p2' })
+      expect(host.querySelectorAll('.decide-words-text.is-whole')).toHaveLength(0)
+      act(() => toggles()[1]!.click())
+      act(() => toggles()[1]!.click())
+      expect(toggles().map((b) => [b.hidden, b.textContent])).toEqual([[true, 'Show more'], [false, 'Show more']])
+    } finally {
+      for (const h of heights) h.mockRestore()
+    }
   })
 
   it('renders long reasons and both 1-choice and 6-choice questions cleanly', async () => {
@@ -359,6 +397,57 @@ describe('DecisionSheet', () => {
     await act(async () => buttonByText('The foamy plume')!.click())
     expect(onAnswer).toHaveBeenCalledWith('q1', { kind: 'choose', choice: 'The foamy plume' })
     expect(onShow).toHaveBeenCalledWith('p1')
+  })
+
+  describe('D6: what an answer shows next', () => {
+    const p = (id: string): PhoneDecision => ({ ...proposal1, id, reason: id })
+    const q = (id: string): PhoneDecision => ({ ...question1, id, words: id })
+    /** Every list the sheet is given while `current` is answered, and what it shows then. */
+    const cases: Array<{ name: string; lists: PhoneDecision[][]; current: string; next: string | null }> = [
+      { name: 'a proposal in the middle', lists: [[p('p1'), p('p2'), p('p3'), q('q1')], [p('p1'), p('p3'), q('q1')]], current: 'p2', next: 'p3' },
+      { name: 'the last proposal before the questions', lists: [[p('p1'), p('p2'), q('q1'), q('q2')], [p('p1'), q('q1'), q('q2')]], current: 'p2', next: 'q1' },
+      { name: 'a question in the middle', lists: [[p('p1'), q('q1'), q('q2')], [p('p1'), q('q2')]], current: 'q1', next: 'q2' },
+      { name: 'the last proposal', lists: [[p('p1'), p('p2'), p('p3')], [p('p1'), p('p2')]], current: 'p3', next: 'p2' },
+      { name: 'the last question', lists: [[p('p1'), p('p2'), q('q1')], [p('p1'), p('p2')]], current: 'q1', next: 'p2' },
+      { name: 'the first', lists: [[p('p1'), p('p2')], [p('p2')]], current: 'p1', next: 'p2' },
+      { name: 'the only one', lists: [[p('p1')], []], current: 'p1', next: null },
+      { name: 'a proposal, with another arriving after it left', lists: [[p('p1'), p('p2'), q('q1')], [p('p1'), q('q1')], [p('p1'), p('p3'), q('q1')]], current: 'p2', next: 'p3' },
+      { name: 'the last one, with another arriving after it left', lists: [[p('p1'), q('q1')], [p('p1')], [p('p1'), q('q2')]], current: 'q1', next: 'q2' },
+      { name: 'the only one, with another arriving after it left', lists: [[p('p1')], [], [p('p2')]], current: 'p1', next: 'p2' },
+      { name: 'one whose neighbours were decided on the computer', lists: [[p('p1'), p('p2'), p('p3'), p('p4')], [p('p1'), p('p2'), p('p4')], [p('p1'), p('p4')]], current: 'p3', next: 'p4' },
+    ]
+    for (const when of ['after', 'before'] as const) {
+      it.each(cases)(`$name, with the answer landing ${when} it leaves the list`, async ({ lists, current, next }) => {
+        const landing = deferred<string | null>()
+        onAnswer.mockReturnValueOnce(landing.promise)
+        renderSheet({ decisions: lists[0]!, current })
+        await settleGuard()
+        act(() => buttonByText(current.startsWith('p') ? 'Reject' : 'Neither')!.click())
+        // Landing first, the item is still in the list and nothing has arrived: what follows it there is next.
+        if (when === 'after') for (const list of lists.slice(1)) renderSheet({ decisions: list, current })
+        await act(async () => landing.resolve(null))
+        const there = lists[0]!.map((d) => d.id)
+        const at = there.indexOf(current)
+        const shown = when === 'after' ? next : (there[at + 1] ?? there[at - 1] ?? null)
+        expect(onShow.mock.calls).toEqual(shown === null ? [] : [[shown]])
+        expect(onClose).toHaveBeenCalledTimes(shown === null ? 1 : 0)
+        // The item leaving after that moves nobody.
+        if (when === 'before' && shown !== null) for (const list of lists.slice(1)) if (list.some((d) => d.id === shown)) renderSheet({ decisions: list, current: shown })
+        expect(onShow).toHaveBeenCalledTimes(shown === null ? 0 : 1)
+      })
+    }
+
+    it('never goes back to one that was answered and has not left the list yet', async () => {
+      const both = [p('p1'), p('p2')]
+      renderSheet({ decisions: both, current: 'p1' })
+      await settleGuard()
+      await act(async () => buttonByText('Reject')!.click())
+      renderSheet({ decisions: both, current: 'p2' })
+      await settleGuard()
+      await act(async () => buttonByText('Reject')!.click())
+      expect(onShow.mock.calls).toEqual([['p2']])
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('keeps showing an alert if the decision was already removed when the refusal landed', async () => {

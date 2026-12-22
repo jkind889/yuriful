@@ -28,6 +28,10 @@ export interface RequestCard extends Point {
   question?: { agent: string; choices: string[]; reply?: string }
 }
 
+/** An agent's question that waits for the owner: it offers choices and has no reply. */
+export const isOpenQuestion = (card: RequestCard): card is RequestCard & { question: NonNullable<RequestCard['question']> } =>
+  card.question !== undefined && Array.isArray(card.question.choices) && card.question.choices.length > 0 && !card.question.reply
+
 export type CardAction =
   | { action: 'create'; target: RequestTarget; words: string; x: number; y: number; arrangements?: true }
   | { action: 'move'; id: string; version: number; x: number; y: number }
