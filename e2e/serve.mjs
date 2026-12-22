@@ -30,7 +30,7 @@ const entries = [
 // while keeping import.meta.env.DEV true so the bare-new-text test preference still works.
 const mode = process.env.YURIFUL_E2E_DEV_REACT === '1' ? 'development' : 'production'
 process.env.NODE_ENV = mode
-const result = await build({
+const common = {
   configFile: false,
   resolve: {
     alias: [
@@ -42,6 +42,23 @@ const result = await build({
   mode,
   define: { 'import.meta.env.DEV': 'true' },
   logLevel: 'error',
+}
+// The phone view is a page of its own, with a style sheet the editor's page must not get.
+const phoneBuild = build({
+  ...common,
+  build: {
+    write: false,
+    cssCodeSplit: false,
+    cssMinify: false,
+    target: 'esnext',
+    rolldownOptions: {
+      input: 'src/phone/main.tsx',
+      output: { entryFileNames: 'phone/main.js', chunkFileNames: 'phone/[name]-[hash].js', assetFileNames: 'phone/[name][extname]' },
+    },
+  },
+})
+const result = await build({
+  ...common,
   build: {
     write: false,
     cssCodeSplit: false,
@@ -86,6 +103,14 @@ for (const asset of result.output) {
     files.set(path, ['text/javascript', Buffer.from(code)])
   } else if (asset.fileName.endsWith('.css')) files.set('/src/styles.css', ['text/css', Buffer.from(asset.source)])
 }
+let phoneHtml = readFileSync('phone.html', 'utf8').replace('/src/phone/main.tsx', '/phone/main.js')
+for (const asset of (await phoneBuild).output) {
+  const css = asset.fileName.endsWith('.css')
+  if (asset.type === 'chunk') files.set('/' + asset.fileName, ['text/javascript', Buffer.from(asset.code)])
+  else if (css) files.set('/' + asset.fileName, ['text/css', Buffer.from(asset.source)])
+  if (css) phoneHtml = phoneHtml.replace('</head>', '<link rel="stylesheet" href="/' + asset.fileName + '"></head>')
+}
+files.set('/phone.html', ['text/html', Buffer.from(phoneHtml)])
 files.set('/__blank', ['text/html', Buffer.from('<!doctype html><title>blank</title>')])
 files.set('/favicon.svg', ['image/svg+xml', readFileSync('public/favicon.svg')])
 const html = readFileSync('index.html', 'utf8').replace('</head>', '<link rel="stylesheet" href="/src/styles.css"></head>')
